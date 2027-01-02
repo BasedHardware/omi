@@ -287,7 +287,8 @@ _EMBEDDING_ENDPOINTS = [
 ]
 
 
-def test_v1_and_v2_inference_never_overlap():
+@pytest.mark.parametrize('infer_name', ['embedding_inference', 'embedding_inference_v2'])
+def test_same_version_inference_serializes(infer_name):
     mod = _load_module()
     guard = threading.Lock()
     active, peaks = [], []
@@ -302,10 +303,38 @@ def test_v1_and_v2_inference_never_overlap():
 
     mod._get_inference = lambda _version: fake_inference
     start = threading.Barrier(2)
+    infer = getattr(mod, infer_name)
 
-    def run(infer):
+    def run():
         start.wait()
         infer({})
+
+    threads = [threading.Thread(target=run) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5)
+
+    assert len(peaks) == 2
+    assert max(peaks) == 1
+
+
+def test_v1_and_v2_inference_run_concurrently():
+    mod = _load_module()
+    inside = threading.Barrier(2, timeout=2.0)
+
+    def fake_inference(_audio):
+        inside.wait()
+        return 'ok'
+
+    mod._get_inference = lambda _version: fake_inference
+    errors = []
+
+    def run(infer):
+        try:
+            infer({})
+        except Exception as exc:
+            errors.append(exc)
 
     threads = [
         threading.Thread(target=run, args=(infer,)) for infer in (mod.embedding_inference, mod.embedding_inference_v2)
@@ -315,8 +344,7 @@ def test_v1_and_v2_inference_never_overlap():
     for thread in threads:
         thread.join(timeout=5)
 
-    assert len(peaks) == 2
-    assert max(peaks) == 1
+    assert errors == []
 
 
 def _prepare_upload_endpoint(mod, inference_name):

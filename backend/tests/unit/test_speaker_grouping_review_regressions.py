@@ -329,6 +329,7 @@ async def test_actual_app_and_developer_webhook_payloads_are_public(monkeypatch,
     monkeypatch.setattr(apps, 'get_webhook_semaphore', lambda: asyncio.Semaphore(1))
     monkeypatch.setattr(apps, 'send_bounded', mock_post)
     monkeypatch.setattr(apps, 'get_pinned_delivery_client', lambda: SimpleNamespace(post=post))
+    monkeypatch.setattr(apps, 'get_pinned_keepalive_client', lambda _host='': SimpleNamespace(post=post))
     await apps.trigger_external_integrations('owner', c, require_delivery=True)
     monkeypatch.setattr(webhooks, 'run_blocking', blocking)
     monkeypatch.setattr(webhooks, 'user_webhook_status_db', lambda *a: True)

@@ -272,6 +272,7 @@ def test_audio_bytes_startup_unchanged_and_send_path_blocks_deleted_creator(monk
         {
             'run_blocking': _passthrough,
             'get_pinned_delivery_client': lambda: SimpleNamespace(post=post_spy),
+            'get_pinned_keepalive_client': lambda _host='': SimpleNamespace(post=post_spy),
         },
     )
     result = asyncio.run(app_integrations._async_trigger_realtime_audio_bytes(OTHER_UID, 16000, bytearray(b'\x00\x01')))

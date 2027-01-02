@@ -16,8 +16,8 @@ MIN_EMBEDDING_AUDIO_DURATION = float(os.getenv("MIN_EMBEDDING_AUDIO_DURATION", "
 
 _MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 _UPLOAD_COPY_CHUNK_BYTES = 1024 * 1024
-# Endpoint threads share one model per version; run one forward pass at a time.
-_INFERENCE_LOCK = threading.Lock()
+# Endpoint threads share one model per version; run one forward pass per version at a time.
+_INFERENCE_LOCKS: Dict[int, threading.Lock] = {1: threading.Lock(), 2: threading.Lock()}
 
 
 def _save_upload_bounded(src: BinaryIO, dst: BinaryIO, max_bytes: int = _MAX_UPLOAD_BYTES) -> None:
@@ -88,12 +88,12 @@ def initialize_embeddings(*, batch_only: bool = False) -> None:
 
 
 def embedding_inference(audio: Dict[str, Any]) -> Any:
-    with _INFERENCE_LOCK:
+    with _INFERENCE_LOCKS[1]:
         return _get_inference(1)(audio)
 
 
 def embedding_inference_v2(audio: Dict[str, Any]) -> Any:
-    with _INFERENCE_LOCK:
+    with _INFERENCE_LOCKS[2]:
         return _get_inference(2)(audio)
 
 

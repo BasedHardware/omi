@@ -169,6 +169,7 @@ def _wire_realtime(monkeypatch, app):
     client = SimpleNamespace(post=AsyncMock(return_value=SimpleNamespace(status_code=200, json=lambda: {})))
     monkeypatch.setattr(integrations, 'send_bounded', mock_post)
     monkeypatch.setattr(integrations, 'get_pinned_delivery_client', lambda: client)
+    monkeypatch.setattr(integrations, 'get_pinned_keepalive_client', lambda _host='': client)
     return client
 
 

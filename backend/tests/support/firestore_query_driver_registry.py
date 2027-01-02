@@ -5335,7 +5335,6 @@ _add(
         'database.chat_context.ChatContextStore.source_page',
         base={'self': _context_store, 'uid': UID, 'session_id': 'session', 'before_id': 'boundary'},
         domains={'limit': [1, 40], 'cursor': [None, {'id': 'previous', 'at': T0.isoformat()}]},
-        neutrals={'timeout': (None, 'RPC deadline only; the foreground access check reads by document path')},
         setup=_context_boundary,
     )
 )

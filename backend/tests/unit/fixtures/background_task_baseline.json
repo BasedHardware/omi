@@ -558,7 +558,7 @@
       "function": "schedule_refresh",
       "kind": "start_background_task",
       "count": 1,
-      "why": "Best-effort post-turn rolling summary refresh, deduplicated per session, capped by REFRESH_CONCURRENCY, and bounded by REFRESH_SECONDS. Losing it at SIGKILL preserves the last committed summary, and the next turn retries or carries the dropped span via cover_dropped_span."
+      "why": "Best-effort post-turn rolling summary refresh, deduplicated per session, capped by REFRESH_CONCURRENCY, and bounded by REFRESH_SECONDS. Losing it at SIGKILL preserves the last committed summary, and the next turn retries."
     }
   ]
 }

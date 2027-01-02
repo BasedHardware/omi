@@ -280,6 +280,7 @@ _http_mod = sys.modules.get("utils.http_client")
 if _http_mod is not None and not hasattr(_http_mod, '__file__'):
     # Stub module — safe to add mock attributes for import resolution
     _http_mod.get_pinned_delivery_client = MagicMock()
+    _http_mod.get_pinned_keepalive_client = MagicMock()
     _http_mod.WEBHOOK_BODY_CAP = 65536
     _http_mod.TOOL_BODY_CAP = 512 * 1024
     _http_mod.ResponseTooLarge = RuntimeError
@@ -683,7 +684,7 @@ class TestSSRFConfigRejection:
         cb.allow_request.return_value = True
 
         with patch.object(app_integrations, 'get_available_apps', return_value=[app]), patch.object(
-            app_integrations, 'get_pinned_delivery_client', return_value=client
+            app_integrations, 'get_pinned_keepalive_client', return_value=client
         ), patch.object(
             app_integrations, 'safe_request_target', side_effect=app_integrations.UnsafeWebhookURLError('private')
         ), patch.object(
@@ -723,7 +724,7 @@ class TestAsyncTriggerRealtimeAudioBytes:
         mock_client.post = AsyncMock(return_value=mock_response)
 
         with patch.object(app_integrations, "get_available_apps", return_value=[app1, app2]), patch.object(
-            app_integrations, "get_pinned_delivery_client", return_value=mock_client
+            app_integrations, "get_pinned_keepalive_client", return_value=mock_client
         ):
             await app_integrations.trigger_realtime_audio_bytes("uid-1", 8000, bytearray(b'\x00' * 10))
 
@@ -741,7 +742,7 @@ class TestAsyncTriggerRealtimeAudioBytes:
 
         with caplog.at_level(logging.DEBUG, logger="utils.app_integrations"):
             with patch.object(app_integrations, "get_available_apps", return_value=[app]), patch.object(
-                app_integrations, "get_pinned_delivery_client", return_value=mock_client
+                app_integrations, "get_pinned_keepalive_client", return_value=mock_client
             ):
                 await app_integrations.trigger_realtime_audio_bytes("uid-1", 8000, bytearray(b'\x00' * 10))
                 await app_integrations.trigger_realtime_audio_bytes("uid-1", 8000, bytearray(b'\x00' * 10))
@@ -766,7 +767,7 @@ class TestAsyncTriggerRealtimeAudioBytes:
         mock_client.post = AsyncMock(return_value=mock_response)
 
         with patch.object(app_integrations, "get_available_apps", return_value=[app]), patch.object(
-            app_integrations, "get_pinned_delivery_client", return_value=mock_client
+            app_integrations, "get_pinned_keepalive_client", return_value=mock_client
         ):
             await app_integrations.trigger_realtime_audio_bytes("uid-1", 16000, bytearray(b'\x00' * 10))
 
@@ -787,7 +788,7 @@ class TestAsyncTriggerRealtimeAudioBytes:
         mock_client.post = AsyncMock(return_value=mock_response)
 
         with patch.object(app_integrations, "get_available_apps", return_value=[app]), patch.object(
-            app_integrations, "get_pinned_delivery_client", return_value=mock_client
+            app_integrations, "get_pinned_keepalive_client", return_value=mock_client
         ):
             await app_integrations.trigger_realtime_audio_bytes("uid-1", 16000, bytearray(b'\x00' * 10))
 
@@ -818,7 +819,7 @@ class TestAsyncTriggerRealtimeAudioBytes:
         mock_client.post = AsyncMock(side_effect=_side_effect)
 
         with patch.object(app_integrations, "get_available_apps", return_value=[app1, app2]), patch.object(
-            app_integrations, "get_pinned_delivery_client", return_value=mock_client
+            app_integrations, "get_pinned_keepalive_client", return_value=mock_client
         ):
             # Should not raise
             await app_integrations.trigger_realtime_audio_bytes("uid-1", 8000, bytearray(b'\x00'))
@@ -843,7 +844,7 @@ class TestAsyncTriggerRealtimeAudioBytes:
         mock_client.post = AsyncMock(return_value=mock_response)
 
         with patch.object(app_integrations, "get_available_apps", return_value=[app1]), patch.object(
-            app_integrations, "get_pinned_delivery_client", return_value=mock_client
+            app_integrations, "get_pinned_keepalive_client", return_value=mock_client
         ):
             await app_integrations.trigger_realtime_audio_bytes("uid-1", 8000, bytearray(b'\x00'))
             mock_client.post.assert_awaited()
@@ -870,7 +871,7 @@ class TestAudioBytesChunkedFanOut:
         mock_client.post = AsyncMock(return_value=mock_response)
 
         with patch.object(app_integrations, "get_available_apps", return_value=apps), patch.object(
-            app_integrations, "get_pinned_delivery_client", return_value=mock_client
+            app_integrations, "get_pinned_keepalive_client", return_value=mock_client
         ):
             await app_integrations.trigger_realtime_audio_bytes("uid-1", 8000, bytearray(b'\x00' * 100))
 
@@ -903,7 +904,7 @@ class TestAsyncTriggerRealtimeIntegrations:
         mock_client.post = AsyncMock(return_value=mock_response)
 
         with patch.object(app_integrations, "get_available_apps", return_value=[app1, app2]), patch.object(
-            app_integrations, "get_pinned_delivery_client", return_value=mock_client
+            app_integrations, "get_pinned_keepalive_client", return_value=mock_client
         ):
             await app_integrations.trigger_realtime_integrations("uid-1", [{"text": "hi"}], "conv-1")
 
@@ -923,7 +924,7 @@ class TestAsyncTriggerRealtimeIntegrations:
         mock_client.post = AsyncMock(return_value=mock_response)
 
         with patch.object(app_integrations, "get_available_apps", return_value=[app1]), patch.object(
-            app_integrations, "get_pinned_delivery_client", return_value=mock_client
+            app_integrations, "get_pinned_keepalive_client", return_value=mock_client
         ), patch.object(
             app_integrations, "send_app_notification_async", new_callable=AsyncMock
         ) as mock_notify, patch.object(
@@ -948,7 +949,7 @@ class TestAsyncTriggerRealtimeIntegrations:
         mock_client.post = AsyncMock(return_value=mock_response)
 
         with patch.object(app_integrations, "get_available_apps", return_value=[app1]), patch.object(
-            app_integrations, "get_pinned_delivery_client", return_value=mock_client
+            app_integrations, "get_pinned_keepalive_client", return_value=mock_client
         ):
             await app_integrations.trigger_realtime_integrations("uid-1", [{"text": "hi"}], None)
 

@@ -308,9 +308,11 @@ async def test_mcp_delivery_between_messages(call, mcp_call, monkeypatch, transp
 
 
 @pytest.mark.asyncio
-async def test_large_tool_response_fails_inside_webhook_slot(call, monkeypatch):
+async def test_large_tool_response_fails_inside_chat_tool_slot(call, monkeypatch):
     slot = asyncio.Semaphore(1)
-    monkeypatch.setattr(app_tools, 'get_webhook_semaphore', lambda: slot)
+    webhook_slot = asyncio.Semaphore(1)
+    monkeypatch.setattr(app_tools, 'get_chat_tool_semaphore', lambda: slot)
+    monkeypatch.setattr(http_client, 'get_webhook_semaphore', lambda: webhook_slot)
     monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', lambda *args, **kw: False)
     monkeypatch.setattr(
         http_client,
@@ -320,6 +322,7 @@ async def test_large_tool_response_fails_inside_webhook_slot(call, monkeypatch):
 
     async def chunks():
         assert slot.locked()
+        assert not webhook_slot.locked()
         yield b'x' * 524288
         yield b'x'
         pytest.fail('consumed the tail')

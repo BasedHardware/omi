@@ -37,6 +37,7 @@ def delivery(monkeypatch):
     monkeypatch.setattr(apps, 'safe_request_target', lambda url: (url, {'headers': {}, 'extensions': {}}))
     monkeypatch.setattr(apps, 'send_bounded', mock_post)
     monkeypatch.setattr(apps, 'get_pinned_delivery_client', lambda: client)
+    monkeypatch.setattr(apps, 'get_pinned_keepalive_client', lambda _host='': client)
     monkeypatch.setattr(apps, 'get_webhook_circuit_breaker', lambda url: cb)
     monkeypatch.setattr(apps, 'get_webhook_semaphore', lambda: slot)
     monkeypatch.setattr(apps, 'record_app_webhook_failure', failure)
@@ -215,9 +216,12 @@ async def test_oversized_delivery_uses_pinned_client(delivery, event, registered
     response = httpx.Response(200, content=chunks())
     async with httpx.AsyncClient(transport=httpx.MockTransport(lambda request: response)) as client:
         pinned = Mock(return_value=client)
-        monkeypatch.setattr(apps, 'get_pinned_delivery_client', pinned)
+        if event == 'app_conversation':
+            monkeypatch.setattr(apps, 'get_pinned_delivery_client', pinned)
+        else:
+            monkeypatch.setattr(apps, 'get_pinned_keepalive_client', pinned)
         await delivery.send(event)
-    pinned.assert_called_once_with()
+    pinned.assert_called_once()
     assert response.is_closed
     delivery.cb.record_failure.assert_called_once()
     delivery.cb.record_success.assert_not_called()

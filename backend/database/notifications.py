@@ -68,10 +68,13 @@ def save_token(uid: str, data: Dict[str, Any], *, firestore_client: Any = None) 
     schedule_patch = {'time_zone': time_zone} if is_schedulable_time_zone(time_zone) else {}
     registration_order = data.get('registration_order')
 
+    needs_takeover_cleanup = False
     if registration_order is not None:
 
         @firestore.transactional
         def save_ordered(transaction):
+            nonlocal needs_takeover_cleanup
+            needs_takeover_cleanup = False
             require_active_account(transaction, client, uid)
             token_snapshot = token_ref.get(transaction=transaction)
             current = _typed_doc(token_snapshot) if token_snapshot.exists else {}
@@ -79,13 +82,21 @@ def save_token(uid: str, data: Dict[str, Any], *, firestore_client: Any = None) 
             if previous is not None and registration_order <= previous:
                 # A transport retry may repeat the accepted POST. Its timezone
                 # must not overwrite a newer schedule setting on that retry.
-                return registration_order == previous and (token, time_zone) == (
+                is_same_retry = registration_order == previous and (token, time_zone) == (
                     current.get('token'),
                     current.get('time_zone'),
                 )
+                if is_same_retry and current.get('takeover_cleaned') is False:
+                    needs_takeover_cleanup = True
+                return is_same_retry
+            token_changed = current.get('token') != token
+            needs_takeover_cleanup = token_changed or current.get('takeover_cleaned') is False
+            ordered_patch = {**token_patch, 'registration_order': registration_order}
+            if needs_takeover_cleanup:
+                ordered_patch['takeover_cleaned'] = False
             user_snapshot = user_ref.get(transaction=transaction)
             defaults = daily_summary_schedule_defaults(_typed_doc(user_snapshot) if user_snapshot.exists else {})
-            transaction.set(token_ref, {**token_patch, 'registration_order': registration_order}, merge=True)
+            transaction.set(token_ref, ordered_patch, merge=True)
             if defaults or schedule_patch:
                 transaction.set(user_ref, {**defaults, **schedule_patch}, merge=True)
             return True
@@ -94,6 +105,10 @@ def save_token(uid: str, data: Dict[str, Any], *, firestore_client: Any = None) 
             client.transaction, save_ordered, operation_name='notification_token_registration'
         ):
             return False
+    else:
+        existing_snapshot = token_ref.get()
+        existing = _typed_doc(existing_snapshot) if getattr(existing_snapshot, 'exists', False) else {}
+        needs_takeover_cleanup = existing.get('token') != token or existing.get('takeover_cleaned') is False
 
     # Migrate legacy tokens only after an ordered registration is accepted.
     user_doc = user_ref.get()
@@ -128,17 +143,27 @@ def save_token(uid: str, data: Dict[str, Any], *, firestore_client: Any = None) 
     if registration_order is None:
         # Released clients still use the unversioned request. Read schedule
         # defaults transactionally so migration cannot undo a concurrent opt-out.
-        set_for_account(uid, token_ref, token_patch, client=client, merge=True)
+        write_patch = {**token_patch, 'takeover_cleaned': False} if needs_takeover_cleanup else token_patch
+        set_for_account(uid, token_ref, write_patch, client=client, merge=True)
         _update_summary_schedule(uid, schedule_patch, firestore_client=client)
 
-    # A token names one app install: drop every other copy, under this account or an earlier one.
-    if isinstance(token, str) and token:
-        for doc in client.collection_group('fcm_tokens').where(filter=FieldFilter('token', '==', token)).stream():
-            if doc.reference.path != token_ref.path:
-                doc.reference.delete()
-        for doc in client.collection('users').where(filter=FieldFilter('fcm_token', '==', token)).stream():
-            if doc.id != uid:
-                _clear_legacy_token(doc.id, token, client=client)
+    # A token names one app install: only when the token actually changed, is new,
+    # or a previous cleanup attempt failed, drop every other copy under this account
+    # or an earlier one. Fail-soft so a transient Firestore error never turns save_token
+    # into a 500, while leaving takeover_cleaned=False so the next save_token retries.
+    if needs_takeover_cleanup and isinstance(token, str) and token:
+        try:
+            for doc in client.collection_group('fcm_tokens').where(filter=FieldFilter('token', '==', token)).stream():
+                if doc.reference.path != token_ref.path:
+                    owner_uid = _fcm_token_doc_owner(doc.reference)
+                    if owner_uid is not None:
+                        _delete_fcm_token_doc(owner_uid, doc.reference, token, client=client)
+            for doc in client.collection('users').where(filter=FieldFilter('fcm_token', '==', token)).stream():
+                if doc.id != uid:
+                    _clear_legacy_token(doc.id, token, client=client)
+            _mark_takeover_cleaned(uid, token_ref, token, client=client)
+        except Exception as e:
+            logger.warning('save_token cross-account token cleanup failed uid=%s error=%s', uid, type(e).__name__)
     return True
 
 
@@ -527,6 +552,57 @@ def remove_bulk_tokens(refused: Mapping[str, str]) -> int:
                 removed += 1
 
     return removed
+
+
+def _fcm_token_doc_owner(doc_ref: Any) -> Optional[str]:
+    path = getattr(doc_ref, 'path', None)
+    if isinstance(path, tuple) and len(path) >= 4 and path[0] == 'users' and path[2] == 'fcm_tokens':
+        return str(path[1])
+    if isinstance(path, str):
+        parts = path.split('/')
+        if len(parts) >= 4 and parts[0] == 'users' and parts[2] == 'fcm_tokens':
+            return parts[1]
+    parent = getattr(doc_ref, 'parent', None)
+    grandparent = getattr(parent, 'parent', None)
+    owner_id = getattr(grandparent, 'id', None)
+    return str(owner_id) if isinstance(owner_id, str) and owner_id else None
+
+
+def _mark_takeover_cleaned(uid: str, token_ref: Any, expected_token: str, *, client: Any) -> None:
+    @firestore.transactional
+    def write(transaction):
+        require_active_account(transaction, client, uid)
+        snapshot = token_ref.get(transaction=transaction)
+        if not getattr(snapshot, 'exists', False):
+            return
+        if _typed_doc(snapshot).get('token') != expected_token:
+            return
+        transaction.set(token_ref, {'takeover_cleaned': True}, merge=True)
+
+    run_transactional(client, write, transient=True)
+
+
+def _delete_fcm_token_doc(target_uid: str, doc_ref: Any, expected_token: str, *, client: Any) -> bool:
+    deleted = False
+
+    @firestore.transactional
+    def write(transaction):
+        nonlocal deleted
+        deleted = False
+        require_active_account(transaction, client, target_uid)
+        snapshot = doc_ref.get(transaction=transaction)
+        if not getattr(snapshot, 'exists', False):
+            return
+        if _typed_doc(snapshot).get('token') != expected_token:
+            return
+        transaction.delete(doc_ref)
+        deleted = True
+
+    try:
+        run_transactional(client, write, transient=True)
+    except (AccountUnavailable, FailedPrecondition, NotFound):
+        return False
+    return deleted
 
 
 def _clear_legacy_token(uid: str, expected_token: str, *, client: Any = None) -> bool:

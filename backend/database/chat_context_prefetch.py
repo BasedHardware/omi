@@ -107,22 +107,6 @@ def load(messaging, uid, session_id):
     return dict(state, generation=fence['generation'], revision=fence['revision'], prefetch_fence=fence)
 
 
-def check_access(messaging, uid, session_id, deadline):
-    """Non-transactional, non-retried access check whose reads all end by ``deadline``."""
-
-    def remaining():
-        seconds = deadline - time.monotonic()
-        if seconds <= 0:
-            raise TimeoutError()
-        return seconds
-
-    ref = messaging.user(uid).collection('chat_sessions').document(session_id)
-    row = ref.get(field_paths=['channel_link_id'], timeout=remaining(), retry=no_retry()).to_dict() or {}
-    link_id = row.get('channel_link_id')
-    documents = _batch(messaging, _refs(messaging, uid, session_id, link_id), remaining(), fields=FENCE_FIELDS)
-    _guard(documents, uid, link_id)
-
-
 def validate(messaging, uid, session_id, state, timeout):
     fence = state['prefetch_fence']
     documents = _batch(

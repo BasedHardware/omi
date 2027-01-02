@@ -151,7 +151,7 @@ async def test_mcp_oversize_401_triggers_auth_required(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('encoding', ['zstd', 'br', 'gzip, gzip'])
+@pytest.mark.parametrize('encoding', ['zstd', 'gzip, gzip'])
 async def test_unsupported_or_chained_content_encoding_rejected_without_reading(encoding):
     async_stream = Chunks(b'payload', expect_abort=True)
     with pytest.raises(httpx.DecodingError):
@@ -180,6 +180,76 @@ async def test_gzip_with_identity_encoding_decodes_bounded():
         len(raw),
     )
     assert body == raw
+
+
+@pytest.mark.asyncio
+async def test_br_encoding_is_not_rejected_and_enforces_limit(monkeypatch):
+    payload = b'{"ok":true}'
+    body = await http.read_bounded(
+        httpx.Response(200, headers={'content-encoding': 'br'}, stream=Chunks(payload)),
+        len(payload),
+    )
+    assert body == payload
+    stream = Chunks(b'x' * 5, b'y', expect_abort=True)
+    with pytest.raises(http.ResponseTooLarge):
+        await http.read_bounded(httpx.Response(200, headers={'content-encoding': 'br'}, stream=stream), 5)
+    assert stream.closed
+
+    # When a brotli library is present, bounded output_buffer_limit is required (never unbounded fallback).
+    class _BoundedFakeBrotli:
+        class Decompressor:
+            def __init__(self):
+                self._pending = False
+
+            def process(self, data, *, output_buffer_limit):
+                self._pending = True
+                return b'A' * output_buffer_limit
+
+            def can_accept_more_data(self):
+                return not self._pending
+
+    monkeypatch.setattr(http, '_brotli', _BoundedFakeBrotli)
+    bomb_stream = Chunks(b'compressed-bomb', b'tail', expect_abort=True)
+    with pytest.raises(http.ResponseTooLarge):
+        await http.read_bounded(httpx.Response(200, headers={'content-encoding': 'br'}, stream=bomb_stream), 8)
+    assert bomb_stream.closed
+
+    class _UnboundedLegacyBrotli:
+        class Decompressor:
+            def process(self, data):
+                return b'unbounded'
+
+    monkeypatch.setattr(http, '_brotli', _UnboundedLegacyBrotli)
+    legacy_stream = Chunks(b'compressed', expect_abort=True)
+    with pytest.raises(httpx.DecodingError):
+        await http.read_bounded(httpx.Response(200, headers={'content-encoding': 'br'}, stream=legacy_stream), 8)
+    assert legacy_stream.closed
+
+
+def test_bounded_body_decoder_finish_flushes_and_enforces_limit():
+    decoder = http._BoundedBodyDecoder('gzip', limit=5, status_code=200)
+    flushed = []
+
+    class _FakeDecompressor:
+        unconsumed_tail = b''
+
+        def decompress(self, data, max_length):
+            return b'abc'
+
+        def flush(self):
+            flushed.append(True)
+            return b'de'
+
+    decoder._stream._decompressor = _FakeDecompressor()
+    decoder.feed(b'wire')
+    assert decoder.finish() == b'abcde'
+    assert flushed == [True]
+
+    overflow = http._BoundedBodyDecoder('gzip', limit=4, status_code=200)
+    overflow._stream._decompressor = _FakeDecompressor()
+    overflow.feed(b'wire')
+    with pytest.raises(http.ResponseTooLarge):
+        overflow.finish()
 
 
 @pytest.mark.asyncio

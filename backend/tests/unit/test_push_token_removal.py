@@ -42,10 +42,10 @@ def test_a_token_taken_over_by_another_account_leaves_the_earlier_one(store, mon
     assert notification_db.get_all_tokens('uid-c') == []
 
 
-def test_one_token_under_two_device_keys_is_sent_once_and_saving_keeps_the_new_key(store, monkeypatch):
+def test_one_token_under_two_device_keys_is_sent_once_and_saving_new_key_replaces_old(store, monkeypatch):
     monkeypatch.setattr(notification_db, 'db', store)
     tokens = store.collection('users').document('uid-a').collection('fcm_tokens')
-    for device in ('ios_default', 'ios_abc'):
+    for device in ('ios_default', 'ios_dup'):
         tokens.document(device).set({'token': 'T'})
 
     assert notification_db.get_all_tokens('uid-a') == ['T']
@@ -53,6 +53,58 @@ def test_one_token_under_two_device_keys_is_sent_once_and_saving_keeps_the_new_k
     _save('uid-a', 'T', device='ios_abc')
 
     assert [doc.id for doc in tokens.stream()] == ['ios_abc']
+
+
+def test_repeat_save_with_unchanged_token_skips_global_scans(store, monkeypatch):
+    _save('uid-a', 'same-token', device='ios_one')
+
+    def _fail_global_scan(*args, **kwargs):
+        pytest.fail('global scan should not run when token is unchanged')
+
+    monkeypatch.setattr(store, 'collection_group', _fail_global_scan)
+    real_collection = store.collection
+
+    def _guarded_collection(name):
+        col = real_collection(name)
+        if name == 'users':
+            monkeypatch.setattr(col, 'where', _fail_global_scan)
+        return col
+
+    monkeypatch.setattr(store, 'collection', _guarded_collection)
+
+    _save('uid-a', 'same-token', device='ios_one')
+    assert _tokens(store, 'uid-a') == ['same-token']
+
+
+def test_cross_account_cleanup_error_is_fail_soft_and_retries_on_next_save(store, monkeypatch):
+    monkeypatch.setattr(notification_db, 'db', store)
+    _save('uid-old', 'shared-token', device='ios_one')
+
+    real_collection_group = store.collection_group
+    monkeypatch.setattr(store, 'collection_group', lambda _name: (_ for _ in ()).throw(RuntimeError('transient')))
+
+    # First save fails cleanup transiently -> fail-soft (succeeds), keeps token on uid-new.
+    _save('uid-new', 'shared-token', device='ios_one')
+    assert _tokens(store, 'uid-new') == ['shared-token']
+    assert _tokens(store, 'uid-old') == ['shared-token']
+
+    # Once Firestore recovers, a repeat save with the SAME token retries cleanup and removes uid-old.
+    monkeypatch.setattr(store, 'collection_group', real_collection_group)
+    _save('uid-new', 'shared-token', device='ios_one')
+    assert _tokens(store, 'uid-new') == ['shared-token']
+    assert _tokens(store, 'uid-old') == []
+
+
+def test_cross_account_takeover_respects_account_deletion_write_fence(store, monkeypatch):
+    monkeypatch.setattr(notification_db, 'db', store)
+    _save('uid-deleting', 'shared-token', device='ios_old')
+    store.collection('account_deletions').document('uid-deleting').set({'wipe_status': 'queued'})
+
+    _save('uid-active', 'shared-token', device='ios_new')
+
+    # Active account saves its token; deleting account's doc is protected by the write fence.
+    assert _tokens(store, 'uid-active') == ['shared-token']
+    assert _tokens(store, 'uid-deleting') == ['shared-token']
 
 
 def test_delete_route_forgets_only_the_named_token_of_the_caller(store):

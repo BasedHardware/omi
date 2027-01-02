@@ -153,6 +153,8 @@ _install_module("database.users", _users_mod)
 _http_client_mod = ModuleType("utils.http_client")
 _http_client_mod.get_stt_client = MagicMock()
 _http_client_mod.get_stt_semaphore = MagicMock()
+_http_client_mod.get_stt_aux_client = MagicMock()
+_http_client_mod.get_stt_aux_semaphore = MagicMock()
 _http_client_mod.get_stt_sync_client = MagicMock()
 _install_module("utils.http_client", _http_client_mod)
 
