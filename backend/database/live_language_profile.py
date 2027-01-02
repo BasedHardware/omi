@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from google.cloud.firestore_v1 import transactional
+from database._client import transactional
 
 from config.batch_pipeline_language import PROFILE_FIELD as FIELD
 from database._client import get_data_plane_firestore_client

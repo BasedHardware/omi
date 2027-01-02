@@ -34,3 +34,30 @@ def test_stationary_update_preserves_capture(monkeypatch, renewal_fails):
         assert 0 < client.ttl(key) <= 60
     else:
         assert 1798 <= client.ttl(key) <= 1800
+
+
+@pytest.mark.parametrize('change', ['address', 'google_place_id', 'location_type', 'legacy', 'unchanged'])
+def test_stationary_location_metadata(monkeypatch, change):
+    from unittest.mock import Mock
+
+    metadata = {'address': 'Main Street', 'google_place_id': 'place', 'location_type': 'home'}
+    cached = {'latitude': 1.0, 'longitude': 2.0}
+    if change != 'legacy':
+        cached.update(metadata)
+    if change in metadata:
+        metadata[change] = 'updated'
+    update = GeolocationInput(latitude=1.00001, longitude=2.00001, **metadata)
+    write, refresh = Mock(), Mock()
+    monkeypatch.setitem(set_user_geolocation.__globals__, 'get_cached_user_geolocation', lambda uid: cached)
+    monkeypatch.setitem(set_user_geolocation.__globals__, 'cache_user_geolocation', write)
+    monkeypatch.setitem(set_user_geolocation.__globals__, 'refresh_user_geolocation_ttl', refresh)
+
+    result = set_user_geolocation(update, uid='stationary')
+    if change == 'unchanged':
+        assert result == {'status': 'ok', 'message': 'Location not changed significantly.'}
+        refresh.assert_called_once_with('stationary')
+        write.assert_not_called()
+    else:
+        assert result == {'status': 'ok'}
+        write.assert_called_once_with('stationary', update.model_dump())
+        refresh.assert_not_called()

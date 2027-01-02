@@ -4,7 +4,7 @@ import uuid
 import logging
 
 from google.cloud.firestore_v1 import FieldFilter
-from google.cloud.firestore_v1 import transactional  # type: ignore[reportUnknownVariableType]
+from database._client import transactional
 
 from models.memory_contracts import deterministic_contract_id
 from models.memory_promotion import PROMOTION_GRAPH_ASSERTION_V2_VERSION, MemoryGraphAssertion

@@ -1,13 +1,13 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
-from functools import lru_cache
+from functools import lru_cache, wraps
 from itertools import islice
 import logging
 import random
 import re
 import time
 from threading import Lock
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterator, TypeVar, cast
 
 import os
 from google.api_core.exceptions import Aborted, DeadlineExceeded, InvalidArgument, ResourceExhausted, ServiceUnavailable
@@ -49,9 +49,30 @@ __all__ = [
     "recycle_mcp_auth_firestore_client",
     "run_in_transaction",
     "run_transactional",
+    "transactional",
 ]
 
 logger = logging.getLogger(__name__)
+
+
+F = TypeVar("F", bound=Callable[..., Any])
+
+
+def transactional(func: F) -> F:
+    """Keep the SDK's mutable transaction and retry IDs local to one invocation."""
+
+    @wraps(func)
+    def invoke(transaction: Any, *args: Any, **kwargs: Any) -> Any:
+        from google.cloud import firestore_v1
+        from google.cloud.firestore_v1.transaction import transactional as sdk_transactional
+
+        # The two public re-exports can be overridden independently.
+        factory = firestore.transactional
+        if factory is sdk_transactional:
+            factory = firestore_v1.transactional
+        return factory(func)(transaction, *args, **kwargs)
+
+    return cast(F, invoke)
 
 
 def _run_query_retry(transport: Any) -> Any:

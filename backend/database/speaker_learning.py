@@ -8,7 +8,7 @@ would invalidate the snapshot the attempt legitimately published against.
 
 from typing import Any, Optional
 
-from google.cloud.firestore_v1 import transactional
+from database._client import transactional
 
 from database.people_generation import bump_people_generation
 from models.other import VoiceReadiness, voice_readiness

@@ -9,7 +9,7 @@ import pytz
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
-from ._client import db, get_firestore_client
+from ._client import db, get_firestore_client, transactional
 from . import monthly_usage_totals
 from .firestore_document_probe import call_site
 from .firestore_read_origin import read_origin
@@ -436,7 +436,7 @@ def update_hourly_usage(
     monthly_usage_totals.commit_fenced(user_ref, write, firestore_client=client)
 
 
-@firestore.transactional
+@transactional
 def _update_hourly_usage_once_transaction(
     transaction: Any,
     marker_ref: Any,

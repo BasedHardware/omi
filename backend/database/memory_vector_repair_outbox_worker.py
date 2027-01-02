@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from functools import wraps
 from typing import Any, Callable, Dict, Iterable, List, Optional, cast
 
 from google.api_core.exceptions import FailedPrecondition
@@ -32,7 +33,12 @@ _TOMBSTONE_SOURCE_STATES = {SourceState.missing.value, SourceState.tombstoned.va
 
 def _typed_transactional(func: Callable[..., Any]) -> Callable[..., Any]:
     """Typed shim around firestore.transactional (SDK stub gap)."""
-    return firestore.transactional(func)  # type: ignore[reportUnknownMemberType]  # firestore transactional decorator is untyped
+
+    @wraps(func)
+    def invoke(transaction: Any, *args: Any, **kwargs: Any) -> Any:
+        return firestore.transactional(func)(transaction, *args, **kwargs)
+
+    return invoke
 
 
 @dataclass(frozen=True)

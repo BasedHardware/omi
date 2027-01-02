@@ -13,7 +13,8 @@ from database.people_generation import bump_people_generation, read_people_gener
 from typing import Any, Optional
 
 from google.api_core.exceptions import NotFound
-from google.cloud.firestore_v1 import FieldFilter, transactional
+from google.cloud.firestore_v1 import FieldFilter
+from database._client import transactional
 from utils.speakers import auto_enroll
 from utils.observability.fallback import record_fallback
 from utils.observability.people_scans import PEOPLE_SCAN_TOTAL, PEOPLE_SCAN_SITES

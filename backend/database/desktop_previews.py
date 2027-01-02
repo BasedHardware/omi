@@ -13,7 +13,7 @@ import re
 from typing import Any, cast
 from urllib.parse import urlparse
 
-from google.cloud.firestore import transactional
+from database._client import transactional
 
 from database._client import get_firestore_client
 

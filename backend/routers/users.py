@@ -519,13 +519,16 @@ def set_user_geolocation(geolocation: GeolocationInput, uid: str = Depends(auth.
         try:
             last_location = Geolocation(**last_location_data)
 
-            last_lat = round(last_location.latitude, 4)
-            last_lon = round(last_location.longitude, 4)
-            new_lat = round(validated_geolocation.latitude, 4)
-            new_lon = round(validated_geolocation.longitude, 4)
+            def location_key(location: Geolocation):
+                return (
+                    round(location.latitude, 4),
+                    round(location.longitude, 4),
+                    location.google_place_id,
+                    location.address,
+                    location.location_type,
+                )
 
-            # Only update if location has changed up to 4 decimal places
-            if last_lat == new_lat and last_lon == new_lon:
+            if location_key(last_location) == location_key(validated_geolocation):
                 refresh_user_geolocation_ttl(uid)
                 return {'status': 'ok', 'message': 'Location not changed significantly.'}
 

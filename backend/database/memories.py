@@ -23,7 +23,7 @@ except Exception:  # pragma: no cover - lightweight tests may stub only google.c
 
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
-from google.cloud.firestore_v1 import transactional  # type: ignore[reportUnknownVariableType]  # firestore transactional decorator is untyped
+from database._client import transactional
 
 from utils.memory.index_window_cursor import BookmarkDict, decode_cursor, query_scope
 from utils.observability.fallback import record_fallback

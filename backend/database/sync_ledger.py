@@ -10,7 +10,7 @@ from typing import Any, Dict, Optional, cast
 from google.cloud import firestore
 
 from config.sync_telemetry import SYNC_REPEAT_FAILURE_PERSISTENCE_FINGERPRINTS
-from database._client import get_firestore_client
+from database._client import get_firestore_client, transactional
 from database.sync_jobs import get_sync_job
 from database.sync_content_documents import LEDGER_RETENTION_DAYS as LEDGER_RETENTION_DAYS
 from database.sync_content_documents import sync_content_document
@@ -219,7 +219,7 @@ def _processing_claim_updates(
     return updates
 
 
-@firestore.transactional
+@transactional
 def _claim_transaction(
     transaction: Any, ref: Any, job_id: str, lane: str, now: datetime, missing_owner: Optional[str] = None
 ) -> Dict[str, Any]:
@@ -313,7 +313,7 @@ def claim_sync_content(
     return claim
 
 
-@firestore.transactional
+@transactional
 def _bind_run_token_transaction(
     transaction: Any,
     ref: Any,
@@ -417,7 +417,7 @@ _SIDE_EFFECT_FIELDS = {
 }
 
 
-@firestore.transactional
+@transactional
 def _side_effect_transaction(
     transaction: Any,
     ref: Any,
@@ -518,7 +518,7 @@ SEGMENT_ALREADY_PROCESSED = 'already_processed'
 SEGMENT_FOREIGN_OWNER = 'foreign_owner'
 
 
-@firestore.transactional
+@transactional
 def _checkpoint_and_mark_transaction(
     transaction: Any,
     ref: Any,
@@ -584,7 +584,7 @@ def checkpoint_and_mark_sync_segment(
     )
 
 
-@firestore.transactional
+@transactional
 def _processed_segment_transaction(
     transaction: Any,
     ref: Any,
@@ -631,7 +631,7 @@ def add_processed_sync_segment_id(
     )
 
 
-@firestore.transactional
+@transactional
 def _mark_completed_transaction(
     transaction: Any,
     ref: Any,
@@ -698,7 +698,7 @@ def mark_sync_content_completed(
     )
 
 
-@firestore.transactional
+@transactional
 def _release_claim_transaction(
     transaction: Any,
     ref: Any,
@@ -761,7 +761,7 @@ def release_sync_content_claim(
     )
 
 
-@firestore.transactional
+@transactional
 def _release_claim_after_job_retired_transaction(
     transaction: Any,
     ref: Any,

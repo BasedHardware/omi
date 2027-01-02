@@ -5,7 +5,7 @@ import re
 from typing import Any, cast
 
 from google.api_core.exceptions import AlreadyExists
-from google.cloud.firestore import transactional
+from database._client import transactional
 
 from database._client import get_firestore_client
 from desktop_release_manifest import ManifestError, validate_manifest

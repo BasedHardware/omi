@@ -8,7 +8,7 @@ import json
 import re
 from typing import Any, cast
 
-from google.cloud.firestore import transactional
+from database._client import transactional
 
 from database._client import get_firestore_client
 from database.desktop_update_cache import fence_beta_pointer
