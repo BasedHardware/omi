@@ -5494,7 +5494,7 @@
       "owner_uid": "omi-core-features",
       "panel": {
         "id": 63,
-        "title": "Pendant sockets that sent audio"
+        "title": "Pendant sent audio"
       },
       "pointer": "/panels/1/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
@@ -5512,7 +5512,7 @@
       "owner_uid": "omi-core-features",
       "panel": {
         "id": 2,
-        "title": "Finalization job succeeded"
+        "title": "Finalization success"
       },
       "pointer": "/panels/3/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
@@ -5585,7 +5585,7 @@
       "owner_uid": "omi-core-features",
       "panel": {
         "id": 36,
-        "title": "Cloud PTT transport"
+        "title": "Cloud voice (PTT)"
       },
       "pointer": "/panels/11/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
@@ -5603,25 +5603,25 @@
       "owner_uid": "omi-core-features",
       "panel": {
         "id": 36,
-        "title": "Cloud PTT transport"
+        "title": "Cloud voice (PTT)"
       },
       "pointer": "/panels/11/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(100 * (sum((sum_over_time(increase(omi_conversation_summary_vector_upserts_total{outcome=\"success\",project_id=\"based-hardware\"}[1h])[$__range:1h]) / ${__range_s})) or 0 * sum((sum_over_time(increase(omi_conversation_summary_vector_upserts_total{outcome=~\"success|error\",project_id=\"based-hardware\"}[1h])[$__range:1h]) / ${__range_s}))) / sum((sum_over_time(increase(omi_conversation_summary_vector_upserts_total{outcome=~\"success|error\",project_id=\"based-hardware\"}[1h])[$__range:1h]) / ${__range_s}))) and on() (vector(${__range_s}) >= 300)",
+      "expression": "(100 * (sum(increase(omi_client_journey_terminal_total{project_id=\"based-hardware\",job=\"omi-cloud-run-application-metrics\",journey=\"conversation_finalization\",outcome=\"success\"}[$__range])) or 0 * sum(increase(omi_client_journey_terminal_total{project_id=\"based-hardware\",job=\"omi-cloud-run-application-metrics\",journey=\"conversation_finalization\",outcome=~\"success|failure\"}[$__range]))) / (sum(increase(omi_client_journey_terminal_total{project_id=\"based-hardware\",job=\"omi-cloud-run-application-metrics\",journey=\"conversation_finalization\",outcome=~\"success|failure\"}[$__range])) > 0)) and on() (vector(${__range_s}) >= 300)",
       "file": "dashboards/general/omi-core-features.json",
       "issues": [
         "dashboard variables/macros require explicit expansion before shadow"
       ],
       "metrics": [
-        "omi_conversation_summary_vector_upserts_total"
+        "omi_client_journey_terminal_total"
       ],
       "owner_title": "Omi Core Features",
       "owner_uid": "omi-core-features",
       "panel": {
         "id": 70,
-        "title": "Index write succeeded"
+        "title": "Offline finalized"
       },
       "pointer": "/panels/12/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
@@ -5663,13 +5663,13 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(100 * (sum(increase(omi_conversation_summary_vector_upserts_total{outcome=\"success\"}[$__interval])) or 0 * sum(increase(omi_conversation_summary_vector_upserts_total{outcome=~\"success|error\"}[$__interval]))) / sum(increase(omi_conversation_summary_vector_upserts_total{outcome=~\"success|error\"}[$__interval]))) >= 0",
+      "expression": "(100 * (sum(increase(omi_client_journey_terminal_total{project_id=\"based-hardware\",job=\"omi-cloud-run-application-metrics\",journey=\"conversation_finalization\",outcome=\"success\"}[$__interval])) or 0 * sum(increase(omi_client_journey_terminal_total{project_id=\"based-hardware\",job=\"omi-cloud-run-application-metrics\",journey=\"conversation_finalization\",outcome=~\"success|failure\"}[$__interval]))) / (sum(increase(omi_client_journey_terminal_total{project_id=\"based-hardware\",job=\"omi-cloud-run-application-metrics\",journey=\"conversation_finalization\",outcome=~\"success|failure\"}[$__interval])) > 0)) >= 0",
       "file": "dashboards/general/omi-core-features.json",
       "issues": [
         "dashboard variables/macros require explicit expansion before shadow"
       ],
       "metrics": [
-        "omi_conversation_summary_vector_upserts_total"
+        "omi_client_journey_terminal_total"
       ],
       "owner_title": "Omi Core Features",
       "owner_uid": "omi-core-features",
@@ -7467,7 +7467,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(0.005 - (sum(increase(omi_translation_errors_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[30d])) / ((sum(increase(omi_translation_requests_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[30d])) + sum(increase(omi_translation_errors_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[30d]))) > 0))) / 0.005",
+      "expression": "100 * (1 - sum(increase(omi_translation_errors_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[30d])) / ((sum(increase(omi_translation_requests_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[30d])) + sum(increase(omi_translation_errors_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[30d]))) > 0))",
       "file": "dashboards/general/omi-weekly-reliability.json",
       "issues": [],
       "metrics": [
@@ -7478,28 +7478,42 @@
       "owner_uid": "omi-weekly-reliability",
       "panel": {
         "id": 3,
-        "title": "Translation 30d error budget"
+        "title": "Translation success (30d)"
       },
       "pointer": "/panels/2/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(sum(increase(omi_fallback_total{from_mode=\"nllb\",to_mode=\"luna\"}[$__range])) / (sum(increase(omi_translation_requests_total[$__range])) > 0)) * 100",
+      "expression": "100 * sum(increase(omi_translation_errors_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[7d])) / ((sum(increase(omi_translation_requests_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[7d])) + sum(increase(omi_translation_errors_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[7d]))) > 0)",
       "file": "dashboards/general/omi-weekly-reliability.json",
-      "issues": [
-        "dashboard variables/macros require explicit expansion before shadow"
-      ],
+      "issues": [],
       "metrics": [
-        "omi_fallback_total",
+        "omi_translation_errors_total",
         "omi_translation_requests_total"
       ],
       "owner_title": "Weekly Reliability & Hidden Debt",
       "owner_uid": "omi-weekly-reliability",
       "panel": {
         "id": 4,
-        "title": "NLLB \u2192 Luna fallback share"
+        "title": "Translation failures (7d)"
       },
       "pointer": "/panels/3/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(sum(increase(omi_batch_asr_audio_seconds_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-batch-pipeline-worker\",stage=\"primary\"}[1h])) / 3600) / count(count by (Hostname, gpu) (last_over_time(DCGM_FI_DEV_GPU_UTIL{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",Hostname=~\"gke-prod-omi-gke-batch-.*\"}[10m])))",
+      "file": "dashboards/general/omi-weekly-reliability.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_asr_audio_seconds_total"
+      ],
+      "owner_title": "Weekly Reliability & Hidden Debt",
+      "owner_uid": "omi-weekly-reliability",
+      "panel": {
+        "id": 5,
+        "title": "Batch speech GPUs"
+      },
+      "pointer": "/panels/4/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -7520,7 +7534,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "sum by (cause) (max by (symptom, cause, age) (last_over_time(omi_stuck_people{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"refused_upload\"}[2h]) and on (instance, symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"refused_upload\"}[2h]) == on (symptom) group_left () max by (symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"refused_upload\"}[2h])))))",
+      "expression": "topk(8, sum by (symptom, cause) (max by (symptom, cause, age) (last_over_time(omi_stuck_people{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"refused_upload\"}[2h]) and on (instance, symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"refused_upload\"}[2h]) == on (symptom) group_left () max by (symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"refused_upload\"}[2h]))))) or sum by (symptom, cause) (max by (symptom, cause, age) (last_over_time(omi_stuck_people{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"held_upload\"}[2h]) and on (instance, symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"held_upload\"}[2h]) == on (symptom) group_left () max by (symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"held_upload\"}[2h]))))))",
       "file": "dashboards/general/omi-weekly-reliability.json",
       "issues": [],
       "metrics": [
@@ -7530,27 +7544,10 @@
       "owner_title": "Weekly Reliability & Hidden Debt",
       "owner_uid": "omi-weekly-reliability",
       "panel": {
-        "id": 11,
-        "title": "People with stuck recordings"
+        "id": 15,
+        "title": "Why recordings are stuck"
       },
-      "pointer": "/panels/6/targets/1/expr",
-      "scope": "normalized-omi-consumer-source-review"
-    },
-    {
-      "expression": "sum by (cause) (max by (symptom, cause, age) (last_over_time(omi_stuck_people{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"held_upload\"}[2h]) and on (instance, symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"held_upload\"}[2h]) == on (symptom) group_left () max by (symptom) (last_over_time(omi_stuck_people_observed_at_seconds{cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",symptom=\"held_upload\"}[2h])))))",
-      "file": "dashboards/general/omi-weekly-reliability.json",
-      "issues": [],
-      "metrics": [
-        "omi_stuck_people",
-        "omi_stuck_people_observed_at_seconds"
-      ],
-      "owner_title": "Weekly Reliability & Hidden Debt",
-      "owner_uid": "omi-weekly-reliability",
-      "panel": {
-        "id": 11,
-        "title": "People with stuck recordings"
-      },
-      "pointer": "/panels/6/targets/2/expr",
+      "pointer": "/panels/7/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -7566,7 +7563,7 @@
         "id": 12,
         "title": "Oldest waiting recording by stage"
       },
-      "pointer": "/panels/7/targets/0/expr",
+      "pointer": "/panels/8/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -7582,11 +7579,11 @@
         "id": 12,
         "title": "Oldest waiting recording by stage"
       },
-      "pointer": "/panels/7/targets/1/expr",
+      "pointer": "/panels/8/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(sum by (journey) (increase(omi_journey_terminal_total{outcome=\"success\"}[1h])) / sum by (journey) (increase(omi_journey_terminal_total{outcome=~\"success|failure\"}[1h]))) and on (journey) (sum by (journey) (increase(omi_journey_terminal_total{outcome=~\"success|failure\"}[1h])) > 0)",
+      "expression": "sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-pusher-bulk\",journey=\"capture_finalization\",outcome=\"success\"}[1h])) / (sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-pusher-bulk\",journey=\"capture_finalization\",outcome=~\"success|failure\"}[1h])) > 0)",
       "file": "dashboards/general/omi-weekly-reliability.json",
       "issues": [],
       "metrics": [
@@ -7596,13 +7593,61 @@
       "owner_uid": "omi-weekly-reliability",
       "panel": {
         "id": 13,
-        "title": "Journey terminal success rate"
+        "title": "Did the job finish?"
       },
-      "pointer": "/panels/8/targets/0/expr",
+      "pointer": "/panels/9/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "sum by (provider) (increase(omi_live_stt_accepted_total{job=\"backend-listen-metrics\"}[1h]))",
+      "expression": "sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",journey=\"capture_finalization\",outcome=\"success\"}[1h])) / (sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",journey=\"capture_finalization\",outcome=~\"success|failure\"}[1h])) > 0)",
+      "file": "dashboards/general/omi-weekly-reliability.json",
+      "issues": [],
+      "metrics": [
+        "omi_journey_terminal_total"
+      ],
+      "owner_title": "Weekly Reliability & Hidden Debt",
+      "owner_uid": "omi-weekly-reliability",
+      "panel": {
+        "id": 13,
+        "title": "Did the job finish?"
+      },
+      "pointer": "/panels/9/targets/1/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",journey=\"chat_response\",outcome=\"success\"}[1h])) / (sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",journey=\"chat_response\",outcome=~\"success|failure\"}[1h])) > 0)",
+      "file": "dashboards/general/omi-weekly-reliability.json",
+      "issues": [],
+      "metrics": [
+        "omi_journey_terminal_total"
+      ],
+      "owner_title": "Weekly Reliability & Hidden Debt",
+      "owner_uid": "omi-weekly-reliability",
+      "panel": {
+        "id": 13,
+        "title": "Did the job finish?"
+      },
+      "pointer": "/panels/9/targets/2/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-pusher-bulk\",journey=\"pusher_session\",outcome=\"success\"}[1h])) / (sum(increase(omi_journey_terminal_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-pusher-bulk\",journey=\"pusher_session\",outcome=~\"success|failure\"}[1h])) > 0)",
+      "file": "dashboards/general/omi-weekly-reliability.json",
+      "issues": [],
+      "metrics": [
+        "omi_journey_terminal_total"
+      ],
+      "owner_title": "Weekly Reliability & Hidden Debt",
+      "owner_uid": "omi-weekly-reliability",
+      "panel": {
+        "id": 13,
+        "title": "Did the job finish?"
+      },
+      "pointer": "/panels/9/targets/3/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum by (provider) (increase(omi_live_stt_accepted_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-backend-listen-bulk\"}[1h]))",
       "file": "dashboards/general/omi-weekly-reliability.json",
       "issues": [],
       "metrics": [
@@ -7612,13 +7657,13 @@
       "owner_uid": "omi-weekly-reliability",
       "panel": {
         "id": 22,
-        "title": "Live STT provider mix & failures"
+        "title": "Live speech: sessions by vendor, and failures"
       },
-      "pointer": "/panels/12/targets/0/expr",
+      "pointer": "/panels/13/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(sum(increase(omi_live_stt_terminal_total{outcome=\"failure\"}[1h])) / clamp_min(sum(increase(omi_live_stt_accepted_total[1h])), 1)) and (sum(increase(omi_live_stt_accepted_total[1h])) > 0)",
+      "expression": "sum(increase(omi_live_stt_terminal_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-backend-listen-bulk\",outcome=\"failure\"}[1h])) / (sum(increase(omi_live_stt_accepted_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-backend-listen-bulk\"}[1h])) > 0)",
       "file": "dashboards/general/omi-weekly-reliability.json",
       "issues": [],
       "metrics": [
@@ -7629,13 +7674,13 @@
       "owner_uid": "omi-weekly-reliability",
       "panel": {
         "id": 22,
-        "title": "Live STT provider mix & failures"
+        "title": "Live speech: sessions by vendor, and failures"
       },
-      "pointer": "/panels/12/targets/1/expr",
+      "pointer": "/panels/13/targets/1/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(sum(increase(omi_fallback_total{job=\"backend-listen-metrics\",component=\"stt_selection\",outcome=\"exhausted\"}[1h])) / clamp_min(sum(increase(omi_listen_accepted_total{job=\"backend-listen-metrics\"}[1h])), 1)) and (sum(increase(omi_listen_accepted_total{job=\"backend-listen-metrics\"}[1h])) > 0)",
+      "expression": "(sum(increase(omi_fallback_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-backend-listen-bulk\",component=\"stt_selection\",outcome=\"exhausted\"}[1h])) or vector(0)) / (sum(increase(omi_listen_accepted_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-backend-listen-bulk\"}[1h])) > 0)",
       "file": "dashboards/general/omi-weekly-reliability.json",
       "issues": [],
       "metrics": [
@@ -7646,13 +7691,13 @@
       "owner_uid": "omi-weekly-reliability",
       "panel": {
         "id": 22,
-        "title": "Live STT provider mix & failures"
+        "title": "Live speech: sessions by vendor, and failures"
       },
-      "pointer": "/panels/12/targets/2/expr",
+      "pointer": "/panels/13/targets/2/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "sum by (outcome, platform) (rate(omi_sync_upload_total[1h]))",
+      "expression": "sum by (platform) (increase(omi_sync_upload_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",platform=~\"ios|android\",outcome=\"failed\"}[1h])) / (sum by (platform) (increase(omi_sync_upload_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",platform=~\"ios|android\",outcome=~\"accepted|failed\"}[1h])) > 0)",
       "file": "dashboards/general/omi-weekly-reliability.json",
       "issues": [],
       "metrics": [
@@ -7662,9 +7707,25 @@
       "owner_uid": "omi-weekly-reliability",
       "panel": {
         "id": 23,
-        "title": "Client upload admission outcomes"
+        "title": "Upload attempts refused or failed, by phone"
       },
-      "pointer": "/panels/13/targets/0/expr",
+      "pointer": "/panels/14/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(increase(omi_batch_asr_audio_seconds_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-batch-pipeline-worker\",stage=\"primary\"}[1h])) / 3600",
+      "file": "dashboards/general/omi-weekly-reliability.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_asr_audio_seconds_total"
+      ],
+      "owner_title": "Weekly Reliability & Hidden Debt",
+      "owner_uid": "omi-weekly-reliability",
+      "panel": {
+        "id": 24,
+        "title": "Batch speech: audio processed and GPU use"
+      },
+      "pointer": "/panels/15/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -8024,188 +8085,7 @@
         "id": 35,
         "title": "Error Budget Remaining (99.5% SLO)"
       },
-      "pointer": "/panels/8/targets/0/expr",
-      "scope": "normalized-omi-consumer-source-review"
-    },
-    {
-      "expression": "(sum(rate(omi_fallback_total{from_mode=\"nllb\",to_mode=\"luna\"}[$__rate_interval])) / (sum(rate(omi_translation_requests_total[$__rate_interval])) > 0)) * 100",
-      "file": "dashboards/omi-services/omi-translation.json",
-      "issues": [
-        "dashboard variables/macros require explicit expansion before shadow"
-      ],
-      "metrics": [
-        "omi_fallback_total",
-        "omi_translation_requests_total"
-      ],
-      "owner_title": "Omi Translation Pipeline",
-      "owner_uid": "omi-translation-pipeline",
-      "panel": {
-        "id": 37,
-        "title": "NLLB \u2192 Luna Fallback Rate"
-      },
-      "pointer": "/panels/10/targets/0/expr",
-      "scope": "normalized-omi-consumer-source-review"
-    },
-    {
-      "expression": "sum(rate(omi_translation_requests_total[$__rate_interval])) by (provider)",
-      "file": "dashboards/omi-services/omi-translation.json",
-      "issues": [
-        "dashboard variables/macros require explicit expansion before shadow"
-      ],
-      "metrics": [
-        "omi_translation_requests_total"
-      ],
-      "owner_title": "Omi Translation Pipeline",
-      "owner_uid": "omi-translation-pipeline",
-      "panel": {
-        "id": 21,
-        "title": "Translation Request Rate by Provider"
-      },
-      "pointer": "/panels/28/targets/0/expr",
-      "scope": "normalized-omi-consumer-source-review"
-    },
-    {
-      "expression": "histogram_quantile(0.50, sum(rate(omi_translation_latency_seconds_bucket[$__rate_interval])) by (le))",
-      "file": "dashboards/omi-services/omi-translation.json",
-      "issues": [
-        "dashboard variables/macros require explicit expansion before shadow"
-      ],
-      "metrics": [
-        "omi_translation_latency_seconds_bucket"
-      ],
-      "owner_title": "Omi Translation Pipeline",
-      "owner_uid": "omi-translation-pipeline",
-      "panel": {
-        "id": 22,
-        "title": "Translation End-to-End Latency (p50 / p90 / p99)"
-      },
-      "pointer": "/panels/30/targets/0/expr",
-      "scope": "normalized-omi-consumer-source-review"
-    },
-    {
-      "expression": "histogram_quantile(0.90, sum(rate(omi_translation_latency_seconds_bucket[$__rate_interval])) by (le))",
-      "file": "dashboards/omi-services/omi-translation.json",
-      "issues": [
-        "dashboard variables/macros require explicit expansion before shadow"
-      ],
-      "metrics": [
-        "omi_translation_latency_seconds_bucket"
-      ],
-      "owner_title": "Omi Translation Pipeline",
-      "owner_uid": "omi-translation-pipeline",
-      "panel": {
-        "id": 22,
-        "title": "Translation End-to-End Latency (p50 / p90 / p99)"
-      },
-      "pointer": "/panels/30/targets/1/expr",
-      "scope": "normalized-omi-consumer-source-review"
-    },
-    {
-      "expression": "histogram_quantile(0.99, sum(rate(omi_translation_latency_seconds_bucket[$__rate_interval])) by (le))",
-      "file": "dashboards/omi-services/omi-translation.json",
-      "issues": [
-        "dashboard variables/macros require explicit expansion before shadow"
-      ],
-      "metrics": [
-        "omi_translation_latency_seconds_bucket"
-      ],
-      "owner_title": "Omi Translation Pipeline",
-      "owner_uid": "omi-translation-pipeline",
-      "panel": {
-        "id": 22,
-        "title": "Translation End-to-End Latency (p50 / p90 / p99)"
-      },
-      "pointer": "/panels/30/targets/2/expr",
-      "scope": "normalized-omi-consumer-source-review"
-    },
-    {
-      "expression": "sum(rate(omi_translation_cache_ops_total{result=\"hit\", layer=\"memory\"}[$__rate_interval]))",
-      "file": "dashboards/omi-services/omi-translation.json",
-      "issues": [
-        "dashboard variables/macros require explicit expansion before shadow"
-      ],
-      "metrics": [
-        "omi_translation_cache_ops_total"
-      ],
-      "owner_title": "Omi Translation Pipeline",
-      "owner_uid": "omi-translation-pipeline",
-      "panel": {
-        "id": 23,
-        "title": "Cache Hit/Miss Rate (Memory + Redis)"
-      },
-      "pointer": "/panels/31/targets/0/expr",
-      "scope": "normalized-omi-consumer-source-review"
-    },
-    {
-      "expression": "sum(rate(omi_translation_cache_ops_total{result=\"hit\", layer=\"redis\"}[$__rate_interval]))",
-      "file": "dashboards/omi-services/omi-translation.json",
-      "issues": [
-        "dashboard variables/macros require explicit expansion before shadow"
-      ],
-      "metrics": [
-        "omi_translation_cache_ops_total"
-      ],
-      "owner_title": "Omi Translation Pipeline",
-      "owner_uid": "omi-translation-pipeline",
-      "panel": {
-        "id": 23,
-        "title": "Cache Hit/Miss Rate (Memory + Redis)"
-      },
-      "pointer": "/panels/31/targets/1/expr",
-      "scope": "normalized-omi-consumer-source-review"
-    },
-    {
-      "expression": "sum(rate(omi_translation_cache_ops_total{result=\"hit\", layer=\"negative\"}[$__rate_interval]))",
-      "file": "dashboards/omi-services/omi-translation.json",
-      "issues": [
-        "dashboard variables/macros require explicit expansion before shadow"
-      ],
-      "metrics": [
-        "omi_translation_cache_ops_total"
-      ],
-      "owner_title": "Omi Translation Pipeline",
-      "owner_uid": "omi-translation-pipeline",
-      "panel": {
-        "id": 23,
-        "title": "Cache Hit/Miss Rate (Memory + Redis)"
-      },
-      "pointer": "/panels/31/targets/2/expr",
-      "scope": "normalized-omi-consumer-source-review"
-    },
-    {
-      "expression": "sum(rate(omi_translation_cache_ops_total{result=\"miss\"}[$__rate_interval]))",
-      "file": "dashboards/omi-services/omi-translation.json",
-      "issues": [
-        "dashboard variables/macros require explicit expansion before shadow"
-      ],
-      "metrics": [
-        "omi_translation_cache_ops_total"
-      ],
-      "owner_title": "Omi Translation Pipeline",
-      "owner_uid": "omi-translation-pipeline",
-      "panel": {
-        "id": 23,
-        "title": "Cache Hit/Miss Rate (Memory + Redis)"
-      },
-      "pointer": "/panels/31/targets/3/expr",
-      "scope": "normalized-omi-consumer-source-review"
-    },
-    {
-      "expression": "sum(rate(omi_translation_cache_ops_total{result=\"hit\"}[$__rate_interval])) / (sum(rate(omi_translation_cache_ops_total[$__rate_interval])) > 0)",
-      "file": "dashboards/omi-services/omi-translation.json",
-      "issues": [
-        "dashboard variables/macros require explicit expansion before shadow"
-      ],
-      "metrics": [
-        "omi_translation_cache_ops_total"
-      ],
-      "owner_title": "Omi Translation Pipeline",
-      "owner_uid": "omi-translation-pipeline",
-      "panel": {
-        "id": 24,
-        "title": "Cache Hit Ratio"
-      },
-      "pointer": "/panels/32/targets/0/expr",
+      "pointer": "/panels/1/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -8223,7 +8103,169 @@
         "id": 25,
         "title": "Translation Errors"
       },
-      "pointer": "/panels/33/targets/0/expr",
+      "pointer": "/panels/2/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(rate(omi_translation_requests_total[$__rate_interval])) by (provider)",
+      "file": "dashboards/omi-services/omi-translation.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_translation_requests_total"
+      ],
+      "owner_title": "Omi Translation Pipeline",
+      "owner_uid": "omi-translation-pipeline",
+      "panel": {
+        "id": 21,
+        "title": "Translation Request Rate by Provider"
+      },
+      "pointer": "/panels/4/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.50, sum(rate(omi_translation_latency_seconds_bucket[$__rate_interval])) by (le))",
+      "file": "dashboards/omi-services/omi-translation.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_translation_latency_seconds_bucket"
+      ],
+      "owner_title": "Omi Translation Pipeline",
+      "owner_uid": "omi-translation-pipeline",
+      "panel": {
+        "id": 22,
+        "title": "Translation End-to-End Latency (p50 / p90 / p99)"
+      },
+      "pointer": "/panels/5/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.90, sum(rate(omi_translation_latency_seconds_bucket[$__rate_interval])) by (le))",
+      "file": "dashboards/omi-services/omi-translation.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_translation_latency_seconds_bucket"
+      ],
+      "owner_title": "Omi Translation Pipeline",
+      "owner_uid": "omi-translation-pipeline",
+      "panel": {
+        "id": 22,
+        "title": "Translation End-to-End Latency (p50 / p90 / p99)"
+      },
+      "pointer": "/panels/5/targets/1/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.99, sum(rate(omi_translation_latency_seconds_bucket[$__rate_interval])) by (le))",
+      "file": "dashboards/omi-services/omi-translation.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_translation_latency_seconds_bucket"
+      ],
+      "owner_title": "Omi Translation Pipeline",
+      "owner_uid": "omi-translation-pipeline",
+      "panel": {
+        "id": 22,
+        "title": "Translation End-to-End Latency (p50 / p90 / p99)"
+      },
+      "pointer": "/panels/5/targets/2/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(rate(omi_translation_cache_ops_total{result=\"hit\", layer=\"memory\"}[$__rate_interval]))",
+      "file": "dashboards/omi-services/omi-translation.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_translation_cache_ops_total"
+      ],
+      "owner_title": "Omi Translation Pipeline",
+      "owner_uid": "omi-translation-pipeline",
+      "panel": {
+        "id": 23,
+        "title": "Cache Hit/Miss Rate (Memory + Redis)"
+      },
+      "pointer": "/panels/6/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(rate(omi_translation_cache_ops_total{result=\"hit\", layer=\"redis\"}[$__rate_interval]))",
+      "file": "dashboards/omi-services/omi-translation.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_translation_cache_ops_total"
+      ],
+      "owner_title": "Omi Translation Pipeline",
+      "owner_uid": "omi-translation-pipeline",
+      "panel": {
+        "id": 23,
+        "title": "Cache Hit/Miss Rate (Memory + Redis)"
+      },
+      "pointer": "/panels/6/targets/1/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(rate(omi_translation_cache_ops_total{result=\"hit\", layer=\"negative\"}[$__rate_interval]))",
+      "file": "dashboards/omi-services/omi-translation.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_translation_cache_ops_total"
+      ],
+      "owner_title": "Omi Translation Pipeline",
+      "owner_uid": "omi-translation-pipeline",
+      "panel": {
+        "id": 23,
+        "title": "Cache Hit/Miss Rate (Memory + Redis)"
+      },
+      "pointer": "/panels/6/targets/2/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(rate(omi_translation_cache_ops_total{result=\"miss\"}[$__rate_interval]))",
+      "file": "dashboards/omi-services/omi-translation.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_translation_cache_ops_total"
+      ],
+      "owner_title": "Omi Translation Pipeline",
+      "owner_uid": "omi-translation-pipeline",
+      "panel": {
+        "id": 23,
+        "title": "Cache Hit/Miss Rate (Memory + Redis)"
+      },
+      "pointer": "/panels/6/targets/3/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(rate(omi_translation_cache_ops_total{result=\"hit\"}[$__rate_interval])) / (sum(rate(omi_translation_cache_ops_total[$__rate_interval])) > 0)",
+      "file": "dashboards/omi-services/omi-translation.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_translation_cache_ops_total"
+      ],
+      "owner_title": "Omi Translation Pipeline",
+      "owner_uid": "omi-translation-pipeline",
+      "panel": {
+        "id": 24,
+        "title": "Cache Hit Ratio"
+      },
+      "pointer": "/panels/7/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -8241,7 +8283,7 @@
         "id": 26,
         "title": "Characters Translated per Second by Provider"
       },
-      "pointer": "/panels/34/targets/0/expr",
+      "pointer": "/panels/8/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -8259,7 +8301,33 @@
         "id": 34,
         "title": "Translation Skip Rate (Already in Target Language)"
       },
-      "pointer": "/panels/35/targets/0/expr",
+      "pointer": "/panels/9/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "label_values(omi_translation_skip_total, target_lang)",
+      "file": "dashboards/omi-services/omi-translation.json",
+      "issues": [],
+      "metrics": [
+        "omi_translation_skip_total"
+      ],
+      "owner_title": "Omi Translation Pipeline",
+      "owner_uid": "omi-translation-pipeline",
+      "panel": null,
+      "pointer": "/templating/list/0/definition",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "label_values(omi_translation_skip_total, target_lang)",
+      "file": "dashboards/omi-services/omi-translation.json",
+      "issues": [],
+      "metrics": [
+        "omi_translation_skip_total"
+      ],
+      "owner_title": "Omi Translation Pipeline",
+      "owner_uid": "omi-translation-pipeline",
+      "panel": null,
+      "pointer": "/templating/list/0/query/query",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -8495,7 +8563,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 554
+    "query_consumers": 559
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

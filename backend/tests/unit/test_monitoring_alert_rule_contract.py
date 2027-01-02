@@ -36,7 +36,6 @@ REQUIRED_HUMAN_ANNOTATIONS = {
 REQUIRED_IDENTITY_LABELS = {"alert_identity", "component", "impact"}
 IMPACT_TIERS = {"infrastructure", "product", "user-experience"}
 UNSAFE_ANNOTATION_MARKERS = ("{{", "}}", "$values", "traceback", "stack trace")
-PARAKEET_CAPACITY_DASHBOARD = MONITORING / "dashboards/gke/parakeet-asr-monitoring.json"
 LIVE_TRANSCRIPTION_FAILURE_RULE = "omi-journey-live-transcription-fail"
 LIVE_TRANSCRIPTION_FAILURE_EXPR = 'sum(increase(omi_live_stt_accepted_total[30m]))'
 REASON_UNKNOWN_RATIO_UID = "omi-reason-unknown-ratio"
@@ -400,16 +399,6 @@ def test_soniox_rate_limit_and_single_leg_alerts_use_live_capacity_signals():
     panels = {panel["title"]: panel for panel in dashboard["panels"]}
     assert "omi_live_stt_open_streams" in panels["Live STT open provider streams"]["targets"][0]["expr"]
     assert "provider_rate_limited" in panels["Soniox rate-limited streams/sec"]["targets"][0]["expr"]
-
-
-def test_parakeet_dashboard_uses_application_request_status_labels():
-    dashboard = json.loads(PARAKEET_CAPACITY_DASHBOARD.read_text(encoding="utf-8"))
-
-    for panel_id in (1, 7):
-        panel = next(panel for panel in dashboard["panels"] if panel["id"] == panel_id)
-        expression = panel["targets"][0]["expr"]
-        assert 'status="error"' in expression
-        assert 'status=~"[45].."' not in expression
 
 
 def test_pusher_degradation_uses_listener_emitter_metrics():

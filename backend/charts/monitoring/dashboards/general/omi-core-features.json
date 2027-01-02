@@ -167,7 +167,7 @@
           "instant": true
         }
       ],
-      "title": "Pendant sockets that sent audio",
+      "title": "Pendant sent audio",
       "type": "stat",
       "links": [
         {
@@ -243,7 +243,7 @@
           "refId": "A"
         }
       ],
-      "title": "Live audio session kept",
+      "title": "Live audio kept",
       "type": "stat",
       "links": [
         {
@@ -312,7 +312,7 @@
           "refId": "A"
         }
       ],
-      "title": "Finalization job succeeded",
+      "title": "Finalization success",
       "type": "stat",
       "links": [
         {
@@ -848,7 +848,7 @@
           "refId": "A"
         }
       ],
-      "title": "Gateway requests",
+      "title": "AI gateway success",
       "type": "stat",
       "links": [
         {
@@ -940,7 +940,7 @@
           "refId": "B"
         }
       ],
-      "title": "Cloud PTT transport",
+      "title": "Cloud voice (PTT)",
       "type": "stat"
     },
     {
@@ -948,12 +948,12 @@
         "type": "prometheus",
         "uid": "gmp-cloud-run"
       },
-      "description": "Not 'the user found the conversation'. Successful summary-vector writes divided by successes plus errors. Skips (too short, stale, no structured summary, discarded) are excluded on purpose and are not failed searches. No attempted writes reads 'no traffic'. Select a time range of at least 5 minutes to see this panel.",
+      "description": "Recordings uploaded after the fact that were turned into a conversation: success / (success + failure). Cancelled jobs are left out. The live tile beside it covers live recordings only. No finished jobs reads 'not measured'. Select a time range of at least 5 minutes to see this panel.",
       "fieldConfig": {
         "defaults": {
           "max": 100,
           "min": 0,
-          "noValue": "no traffic",
+          "noValue": "not measured",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -1001,7 +1001,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(100 * (sum((sum_over_time(increase(omi_conversation_summary_vector_upserts_total{outcome=\"success\",project_id=\"based-hardware\"}[1h])[$__range:1h]) / ${__range_s})) or 0 * sum((sum_over_time(increase(omi_conversation_summary_vector_upserts_total{outcome=~\"success|error\",project_id=\"based-hardware\"}[1h])[$__range:1h]) / ${__range_s}))) / sum((sum_over_time(increase(omi_conversation_summary_vector_upserts_total{outcome=~\"success|error\",project_id=\"based-hardware\"}[1h])[$__range:1h]) / ${__range_s}))) and on() (vector(${__range_s}) >= 300)",
+          "expr": "(100 * (sum(increase(omi_client_journey_terminal_total{project_id=\"based-hardware\",job=\"omi-cloud-run-application-metrics\",journey=\"conversation_finalization\",outcome=\"success\"}[$__range])) or 0 * sum(increase(omi_client_journey_terminal_total{project_id=\"based-hardware\",job=\"omi-cloud-run-application-metrics\",journey=\"conversation_finalization\",outcome=~\"success|failure\"}[$__range]))) / (sum(increase(omi_client_journey_terminal_total{project_id=\"based-hardware\",job=\"omi-cloud-run-application-metrics\",journey=\"conversation_finalization\",outcome=~\"success|failure\"}[$__range])) > 0)) and on() (vector(${__range_s}) >= 300)",
           "instant": true,
           "range": false,
           "datasource": {
@@ -1010,7 +1010,7 @@
           }
         }
       ],
-      "title": "Index write succeeded",
+      "title": "Offline finalized",
       "type": "stat"
     },
     {
@@ -1318,9 +1318,9 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(100 * (sum(increase(omi_conversation_summary_vector_upserts_total{outcome=\"success\"}[$__interval])) or 0 * sum(increase(omi_conversation_summary_vector_upserts_total{outcome=~\"success|error\"}[$__interval]))) / sum(increase(omi_conversation_summary_vector_upserts_total{outcome=~\"success|error\"}[$__interval]))) >= 0",
+          "expr": "(100 * (sum(increase(omi_client_journey_terminal_total{project_id=\"based-hardware\",job=\"omi-cloud-run-application-metrics\",journey=\"conversation_finalization\",outcome=\"success\"}[$__interval])) or 0 * sum(increase(omi_client_journey_terminal_total{project_id=\"based-hardware\",job=\"omi-cloud-run-application-metrics\",journey=\"conversation_finalization\",outcome=~\"success|failure\"}[$__interval]))) / (sum(increase(omi_client_journey_terminal_total{project_id=\"based-hardware\",job=\"omi-cloud-run-application-metrics\",journey=\"conversation_finalization\",outcome=~\"success|failure\"}[$__interval])) > 0)) >= 0",
           "range": true,
-          "legendFormat": "Index write succeeded",
+          "legendFormat": "Offline finalized",
           "datasource": {
             "type": "prometheus",
             "uid": "gmp-cloud-run"
@@ -1382,8 +1382,8 @@
             {
               "type": "value",
               "options": {
-                "604800": {
-                  "text": "\u2265 7 days",
+                "5184000": {
+                  "text": "\u2265 60 days",
                   "index": 0
                 }
               }
@@ -1438,7 +1438,7 @@
       "gridPos": {
         "x": 0,
         "y": 12,
-        "w": 3,
+        "w": 6,
         "h": 3
       }
     },
@@ -1513,7 +1513,7 @@
       "gridPos": {
         "x": 0,
         "y": 15,
-        "w": 3,
+        "w": 6,
         "h": 2
       },
       "maxDataPoints": 48,
@@ -1552,8 +1552,8 @@
             {
               "type": "value",
               "options": {
-                "86400": {
-                  "text": "\u2265 1 day",
+                "2592000": {
+                  "text": "\u2265 30 days",
                   "index": 0
                 }
               }
@@ -1606,9 +1606,9 @@
         }
       },
       "gridPos": {
-        "x": 3,
+        "x": 6,
         "y": 12,
-        "w": 3,
+        "w": 6,
         "h": 3
       }
     },
@@ -1681,9 +1681,9 @@
       "transparent": true,
       "type": "timeseries",
       "gridPos": {
-        "x": 3,
+        "x": 6,
         "y": 15,
-        "w": 3,
+        "w": 6,
         "h": 2
       },
       "maxDataPoints": 48,
@@ -1776,9 +1776,9 @@
         }
       },
       "gridPos": {
-        "x": 6,
+        "x": 12,
         "y": 12,
-        "w": 3,
+        "w": 6,
         "h": 3
       }
     },
@@ -1851,9 +1851,9 @@
       "transparent": true,
       "type": "timeseries",
       "gridPos": {
-        "x": 6,
+        "x": 12,
         "y": 15,
-        "w": 3,
+        "w": 6,
         "h": 2
       },
       "maxDataPoints": 48,
@@ -1946,9 +1946,9 @@
         }
       },
       "gridPos": {
-        "x": 9,
+        "x": 18,
         "y": 12,
-        "w": 3,
+        "w": 6,
         "h": 3
       }
     },
@@ -2021,9 +2021,9 @@
       "transparent": true,
       "type": "timeseries",
       "gridPos": {
-        "x": 9,
+        "x": 18,
         "y": 15,
-        "w": 3,
+        "w": 6,
         "h": 2
       },
       "maxDataPoints": 48,
@@ -2106,9 +2106,9 @@
         }
       },
       "gridPos": {
-        "x": 12,
-        "y": 12,
-        "w": 3,
+        "x": 0,
+        "y": 17,
+        "w": 6,
         "h": 3
       }
     },
@@ -2181,9 +2181,9 @@
       "transparent": true,
       "type": "timeseries",
       "gridPos": {
-        "x": 12,
-        "y": 15,
-        "w": 3,
+        "x": 0,
+        "y": 20,
+        "w": 6,
         "h": 2
       },
       "maxDataPoints": 48,
@@ -2216,7 +2216,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Terminal share"
+              "options": "Share"
             },
             "properties": [
               {
@@ -2232,9 +2232,9 @@
         ]
       },
       "gridPos": {
-        "x": 15,
-        "y": 12,
-        "w": 3,
+        "x": 6,
+        "y": 17,
+        "w": 6,
         "h": 3
       },
       "id": 78,
@@ -2263,7 +2263,7 @@
           "expr": "sum(increase(omi_journey_terminal_total{job=\"prod-omi-pusher-bulk\",journey=\"capture_finalization\",outcome=\"stale\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[3h]))",
           "instant": true,
           "refId": "A",
-          "legendFormat": "Lifecycle/discard fences"
+          "legendFormat": "Events"
         },
         {
           "datasource": {
@@ -2273,7 +2273,7 @@
           "expr": "100 * sum(increase(omi_journey_terminal_total{job=\"prod-omi-pusher-bulk\",journey=\"capture_finalization\",outcome=\"stale\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[3h])) / (sum(increase(omi_journey_terminal_total{job=\"prod-omi-pusher-bulk\",journey=\"capture_finalization\",project_id=\"based-hardware\",cluster=\"prod-omi-gke\"}[3h])) > 0)",
           "instant": true,
           "refId": "B",
-          "legendFormat": "Terminal share"
+          "legendFormat": "Share"
         }
       ],
       "title": "Stale (3h)",
@@ -2345,9 +2345,9 @@
       "transparent": true,
       "type": "timeseries",
       "gridPos": {
-        "x": 15,
-        "y": 15,
-        "w": 3,
+        "x": 6,
+        "y": 20,
+        "w": 6,
         "h": 2
       },
       "maxDataPoints": 48,
@@ -2408,9 +2408,9 @@
         "overrides": []
       },
       "gridPos": {
-        "x": 18,
-        "y": 12,
-        "w": 3,
+        "x": 12,
+        "y": 17,
+        "w": 6,
         "h": 3
       },
       "id": 29,
@@ -2529,9 +2529,9 @@
       "transparent": true,
       "type": "timeseries",
       "gridPos": {
-        "x": 18,
-        "y": 15,
-        "w": 3,
+        "x": 12,
+        "y": 20,
+        "w": 6,
         "h": 2
       },
       "maxDataPoints": 48,
@@ -2601,9 +2601,9 @@
         ]
       },
       "gridPos": {
-        "x": 21,
-        "y": 12,
-        "w": 3,
+        "x": 18,
+        "y": 17,
+        "w": 6,
         "h": 3
       },
       "id": 30,
@@ -2670,9 +2670,9 @@
         "overrides": []
       },
       "gridPos": {
-        "x": 21,
-        "y": 15,
-        "w": 3,
+        "x": 18,
+        "y": 20,
+        "w": 6,
         "h": 2
       },
       "id": 121,
@@ -2708,7 +2708,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 17,
+        "y": 22,
         "w": 24,
         "h": 1
       },
@@ -2741,7 +2741,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 18,
+        "y": 23,
         "w": 6,
         "h": 3
       },
@@ -2840,7 +2840,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 21,
+        "y": 26,
         "w": 6,
         "h": 2
       },
@@ -2871,7 +2871,7 @@
       },
       "gridPos": {
         "x": 6,
-        "y": 18,
+        "y": 23,
         "w": 6,
         "h": 3
       },
@@ -2970,7 +2970,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 6,
-        "y": 21,
+        "y": 26,
         "w": 6,
         "h": 2
       },
@@ -3001,7 +3001,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 18,
+        "y": 23,
         "w": 6,
         "h": 3
       },
@@ -3100,7 +3100,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 21,
+        "y": 26,
         "w": 6,
         "h": 2
       },
@@ -3131,7 +3131,7 @@
       },
       "gridPos": {
         "x": 18,
-        "y": 18,
+        "y": 23,
         "w": 6,
         "h": 3
       },
@@ -3230,7 +3230,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 18,
-        "y": 21,
+        "y": 26,
         "w": 6,
         "h": 2
       },
@@ -3321,7 +3321,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 23,
+        "y": 28,
         "w": 24,
         "h": 8
       },
@@ -3364,7 +3364,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 31,
+        "y": 36,
         "w": 24,
         "h": 1
       },
@@ -3397,7 +3397,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 32,
+        "y": 37,
         "w": 6,
         "h": 3
       },
@@ -3495,7 +3495,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 35,
+        "y": 40,
         "w": 6,
         "h": 5
       },
@@ -3537,7 +3537,7 @@
       },
       "gridPos": {
         "x": 6,
-        "y": 32,
+        "y": 37,
         "w": 18,
         "h": 8
       },
@@ -3576,7 +3576,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 40,
+        "y": 45,
         "w": 24,
         "h": 1
       },
@@ -3623,7 +3623,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 41,
+        "y": 46,
         "w": 6,
         "h": 3
       },
@@ -3733,7 +3733,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 44,
+        "y": 49,
         "w": 6,
         "h": 5
       },
@@ -3818,7 +3818,7 @@
       },
       "gridPos": {
         "x": 6,
-        "y": 41,
+        "y": 46,
         "w": 18,
         "h": 8
       }
@@ -3989,7 +3989,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 49,
+        "y": 54,
         "w": 24,
         "h": 9
       },
@@ -4060,7 +4060,7 @@
       "title": "Stuck-work detail \u2014 finalization dead letters, journeys reporting",
       "gridPos": {
         "x": 0,
-        "y": 58,
+        "y": 63,
         "w": 24,
         "h": 1
       },
@@ -4097,7 +4097,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 1,
+            "y": 6,
             "w": 6,
             "h": 3
           },
@@ -4164,7 +4164,7 @@
           },
           "gridPos": {
             "x": 0,
-            "y": 4,
+            "y": 9,
             "w": 6,
             "h": 2
           },
@@ -4231,7 +4231,7 @@
           },
           "gridPos": {
             "x": 6,
-            "y": 1,
+            "y": 6,
             "w": 6,
             "h": 3
           },
@@ -4331,7 +4331,7 @@
           "type": "timeseries",
           "gridPos": {
             "x": 6,
-            "y": 4,
+            "y": 9,
             "w": 6,
             "h": 2
           },
@@ -4344,7 +4344,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 59,
+        "y": 64,
         "w": 24,
         "h": 1
       },
@@ -4376,7 +4376,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 59
+            "y": 64
           },
           "id": 6,
           "interval": "15m",
@@ -4432,7 +4432,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 59
+            "y": 64
           },
           "id": 7,
           "interval": "15m",
@@ -4498,7 +4498,7 @@
             "h": 7,
             "w": 24,
             "x": 0,
-            "y": 67
+            "y": 72
           },
           "id": 8,
           "interval": "5m",
@@ -4553,7 +4553,7 @@
             "h": 7,
             "w": 24,
             "x": 0,
-            "y": 74
+            "y": 79
           },
           "id": 9,
           "interval": "15m",
@@ -4591,7 +4591,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 60,
+        "y": 65,
         "w": 24,
         "h": 1
       },
@@ -4622,7 +4622,7 @@
             "h": 8,
             "w": 6,
             "x": 0,
-            "y": 60
+            "y": 65
           },
           "id": 28,
           "options": {
@@ -4677,7 +4677,7 @@
             "h": 8,
             "w": 8,
             "x": 6,
-            "y": 60
+            "y": 65
           },
           "id": 32,
           "interval": "5m",
@@ -4735,7 +4735,7 @@
             "h": 8,
             "w": 8,
             "x": 14,
-            "y": 60
+            "y": 65
           },
           "id": 33,
           "interval": "5m",
@@ -4808,7 +4808,7 @@
             "h": 8,
             "w": 8,
             "x": 0,
-            "y": 68
+            "y": 73
           },
           "id": 34,
           "interval": "5m",
@@ -4936,7 +4936,7 @@
             "h": 8,
             "w": 14,
             "x": 8,
-            "y": 68
+            "y": 73
           },
           "id": 90,
           "interval": "15m",
@@ -4975,7 +4975,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 61,
+        "y": 66,
         "w": 24,
         "h": 1
       },
@@ -5007,7 +5007,7 @@
             "h": 4,
             "w": 12,
             "x": 0,
-            "y": 61
+            "y": 66
           },
           "id": 62,
           "options": {
@@ -5062,7 +5062,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 61
+            "y": 66
           },
           "id": 64,
           "interval": "15m",
@@ -5110,7 +5110,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 62,
+        "y": 67,
         "w": 24,
         "h": 1
       },
@@ -5142,7 +5142,7 @@
             "h": 8,
             "w": 8,
             "x": 0,
-            "y": 62
+            "y": 67
           },
           "id": 46,
           "interval": "15m",
@@ -5223,7 +5223,7 @@
             "h": 8,
             "w": 8,
             "x": 8,
-            "y": 62
+            "y": 67
           },
           "id": 47,
           "interval": "15m",
@@ -5264,7 +5264,7 @@
             "h": 8,
             "w": 8,
             "x": 16,
-            "y": 62
+            "y": 67
           },
           "id": 48,
           "title": "Sync intake: created vs merged per hour",
@@ -5334,7 +5334,7 @@
             "h": 8,
             "w": 8,
             "x": 0,
-            "y": 70
+            "y": 75
           },
           "id": 49,
           "interval": "1h",
@@ -5383,7 +5383,7 @@
             "h": 10,
             "w": 24,
             "x": 0,
-            "y": 78
+            "y": 83
           },
           "id": 77,
           "options": {
@@ -5417,7 +5417,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 63,
+        "y": 68,
         "w": 24,
         "h": 1
       },
@@ -5452,7 +5452,7 @@
             "h": 4,
             "w": 6,
             "x": 0,
-            "y": 63
+            "y": 68
           },
           "hideTimeOverride": true,
           "id": 74,
@@ -5519,7 +5519,7 @@
             "h": 4,
             "w": 6,
             "x": 6,
-            "y": 63
+            "y": 68
           },
           "hideTimeOverride": true,
           "id": 75,
@@ -5585,7 +5585,7 @@
             "h": 4,
             "w": 6,
             "x": 12,
-            "y": 63
+            "y": 68
           },
           "hideTimeOverride": true,
           "id": 76,
@@ -5657,7 +5657,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 67
+            "y": 72
           },
           "id": 66,
           "options": {
@@ -5750,7 +5750,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 67
+            "y": 72
           },
           "id": 67,
           "options": {
@@ -5834,7 +5834,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 75
+            "y": 80
           },
           "id": 68,
           "options": {
@@ -5895,7 +5895,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 75
+            "y": 80
           },
           "id": 69,
           "options": {
@@ -5932,7 +5932,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 64,
+        "y": 69,
         "w": 24,
         "h": 1
       },
@@ -5972,7 +5972,7 @@
             "h": 4,
             "w": 6,
             "x": 0,
-            "y": 64
+            "y": 69
           },
           "id": 22,
           "options": {
@@ -6035,7 +6035,7 @@
             "h": 4,
             "w": 6,
             "x": 6,
-            "y": 64
+            "y": 69
           },
           "id": 23,
           "options": {
@@ -6090,7 +6090,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 64
+            "y": 69
           },
           "id": 24,
           "interval": "5m",
@@ -6145,7 +6145,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 72
+            "y": 77
           },
           "id": 25,
           "interval": "15m",
@@ -6201,7 +6201,7 @@
             "h": 7,
             "w": 24,
             "x": 0,
-            "y": 80
+            "y": 85
           },
           "id": 26,
           "interval": "5m",
@@ -6256,7 +6256,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 87
+            "y": 92
           },
           "id": 91,
           "interval": "5m",
@@ -6311,7 +6311,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 87
+            "y": 92
           },
           "id": 92,
           "interval": "5m",
@@ -6348,7 +6348,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 65,
+        "y": 70,
         "w": 24,
         "h": 1
       },
@@ -6380,7 +6380,7 @@
             "h": 4,
             "w": 6,
             "x": 0,
-            "y": 65
+            "y": 70
           },
           "id": 37,
           "options": {
@@ -6443,7 +6443,7 @@
             "h": 4,
             "w": 6,
             "x": 6,
-            "y": 65
+            "y": 70
           },
           "id": 38,
           "options": {
@@ -6498,7 +6498,7 @@
             "h": 8,
             "w": 8,
             "x": 0,
-            "y": 69
+            "y": 74
           },
           "id": 40,
           "interval": "5m",
@@ -6553,7 +6553,7 @@
             "h": 8,
             "w": 8,
             "x": 16,
-            "y": 69
+            "y": 74
           },
           "id": 42,
           "interval": "5m",
@@ -6590,7 +6590,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 66,
+        "y": 71,
         "w": 24,
         "h": 1
       },
@@ -6632,7 +6632,7 @@
             "h": 4,
             "w": 6,
             "x": 0,
-            "y": 66
+            "y": 71
           },
           "id": 51,
           "options": {
@@ -6697,7 +6697,7 @@
             "h": 4,
             "w": 6,
             "x": 6,
-            "y": 66
+            "y": 71
           },
           "id": 52,
           "options": {
@@ -6762,7 +6762,7 @@
             "h": 4,
             "w": 6,
             "x": 12,
-            "y": 66
+            "y": 71
           },
           "id": 53,
           "options": {
@@ -6827,7 +6827,7 @@
             "h": 4,
             "w": 6,
             "x": 18,
-            "y": 66
+            "y": 71
           },
           "id": 54,
           "options": {
@@ -6892,7 +6892,7 @@
             "h": 4,
             "w": 6,
             "x": 0,
-            "y": 70
+            "y": 75
           },
           "id": 55,
           "options": {
@@ -6957,7 +6957,7 @@
             "h": 4,
             "w": 6,
             "x": 6,
-            "y": 70
+            "y": 75
           },
           "id": 56,
           "options": {
@@ -7012,7 +7012,7 @@
             "h": 4,
             "w": 6,
             "x": 12,
-            "y": 70
+            "y": 75
           },
           "id": 57,
           "options": {
@@ -7067,7 +7067,7 @@
             "h": 4,
             "w": 6,
             "x": 18,
-            "y": 70
+            "y": 75
           },
           "id": 58,
           "options": {
@@ -7132,7 +7132,7 @@
             "h": 4,
             "w": 6,
             "x": 0,
-            "y": 74
+            "y": 79
           },
           "id": 59,
           "options": {
@@ -7187,7 +7187,7 @@
             "h": 4,
             "w": 6,
             "x": 6,
-            "y": 74
+            "y": 79
           },
           "id": 60,
           "interval": "5m",
@@ -7242,7 +7242,7 @@
             "h": 8,
             "w": 24,
             "x": 0,
-            "y": 78
+            "y": 83
           },
           "id": 79,
           "interval": "5m",
@@ -7282,7 +7282,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 67,
+        "y": 72,
         "w": 24,
         "h": 1
       },
@@ -7326,7 +7326,7 @@
             "h": 8,
             "w": 24,
             "x": 0,
-            "y": 67
+            "y": 72
           },
           "id": 71,
           "options": {
@@ -7362,7 +7362,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 68,
+        "y": 73,
         "w": 24,
         "h": 1
       },
@@ -7377,7 +7377,7 @@
             "h": 3,
             "w": 24,
             "x": 0,
-            "y": 68
+            "y": 73
           },
           "id": 11,
           "options": {
@@ -7414,7 +7414,7 @@
             "h": 8,
             "w": 24,
             "x": 0,
-            "y": 71
+            "y": 76
           },
           "id": 16,
           "interval": "5m",
@@ -7469,7 +7469,7 @@
             "h": 7,
             "w": 12,
             "x": 0,
-            "y": 79
+            "y": 84
           },
           "id": 17,
           "interval": "5m",
@@ -7524,7 +7524,7 @@
             "h": 7,
             "w": 12,
             "x": 12,
-            "y": 79
+            "y": 84
           },
           "id": 18,
           "interval": "5m",
@@ -7561,7 +7561,7 @@
       "collapsed": true,
       "gridPos": {
         "x": 0,
-        "y": 69,
+        "y": 74,
         "w": 24,
         "h": 1
       },
@@ -7610,7 +7610,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 69
+            "y": 74
           },
           "id": 101,
           "options": {
@@ -7695,7 +7695,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 69
+            "y": 74
           },
           "id": 102,
           "options": {
@@ -7768,7 +7768,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 77
+            "y": 82
           },
           "id": 103,
           "options": {
@@ -7828,7 +7828,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 77
+            "y": 82
           },
           "id": 104,
           "options": {
@@ -7920,7 +7920,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 85
+            "y": 90
           },
           "id": 105,
           "options": {
@@ -8034,7 +8034,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 85
+            "y": 90
           },
           "id": 106,
           "options": {
@@ -8148,7 +8148,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 93
+            "y": 98
           },
           "id": 107,
           "options": {
@@ -8250,7 +8250,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 93
+            "y": 98
           },
           "id": 108,
           "options": {
@@ -8341,7 +8341,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 101
+            "y": 106
           },
           "id": 109,
           "options": {
@@ -8432,7 +8432,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 101
+            "y": 106
           },
           "id": 110,
           "options": {
@@ -8523,7 +8523,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 109
+            "y": 114
           },
           "id": 111,
           "options": {
@@ -8614,7 +8614,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 109
+            "y": 114
           },
           "id": 112,
           "options": {
@@ -8705,7 +8705,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 117
+            "y": 122
           },
           "id": 113,
           "options": {
@@ -8796,7 +8796,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 117
+            "y": 122
           },
           "id": 114,
           "options": {
@@ -8887,7 +8887,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 125
+            "y": 130
           },
           "id": 115,
           "options": {
@@ -8970,7 +8970,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 125
+            "y": 130
           },
           "id": 116,
           "options": {
@@ -9053,7 +9053,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 133
+            "y": 138
           },
           "id": 117,
           "options": {
@@ -9136,7 +9136,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 133
+            "y": 138
           },
           "id": 118,
           "options": {
