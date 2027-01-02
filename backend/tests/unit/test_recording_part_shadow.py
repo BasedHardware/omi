@@ -29,6 +29,10 @@ UPLOAD = dict(uid='secret-uid', cid='secret-cid', sid='secret-sid', source='omi'
 PACKET = struct.pack('<I', 320) + struct.pack('<h', 900) * 160
 
 
+COUNTERS = (shadow.uploads, shadow.multi_uploads, shadow.multi_files, shadow.gaps)
+PREFIX = {shadow.multi_uploads: ('multi',), shadow.multi_files: ('file',)}
+
+
 def wal(seconds=1.0):
     return PACKET * round(seconds * 100)
 
@@ -42,11 +46,12 @@ def refusal(branch='session_mismatch', bound=True):
 
 def counts():
     found = {}
-    for counter in (shadow.uploads, shadow.gaps):
+    for counter in COUNTERS:
         for metric in counter.collect():
             for sample in metric.samples:
                 if sample.name.endswith('_total') and sample.value:
-                    found[tuple(sample.labels.values())] = sample.value
+                    labels = tuple(value for value in sample.labels.values() if value)
+                    found[(*PREFIX.get(counter, ()), *labels)] = sample.value
     return found
 
 
@@ -86,12 +91,13 @@ def world(monkeypatch):
     monkeypatch.setattr(shadow, 'submit_with_context', run_now)
     monkeypatch.setattr(shadow, 'offline_pcm_speech_segments', lambda pcm: state.speech(pcm))
     monkeypatch.setattr(recording_parts, '_authority', lambda *args: state.authority(*args))
-    monkeypatch.setattr(recording_parts, 'held_spans', lambda *args: state.spans(*args))
+    monkeypatch.setattr(shadow, 'touching_units', lambda *args: state.spans(*args))
+    monkeypatch.setattr(shadow, 'sound_spans', lambda store, units, deadline, known: units)
     monkeypatch.setattr(go_session, 'recording_offer_shadow', offer)
     # It can only list: any write to storage is an AttributeError, which would count as ``error``.
     bucket = SimpleNamespace(list_blobs=lambda **_: state.packs)
     monkeypatch.setattr(storage, 'get_private_cloud_sync_bucket', lambda: bucket)
-    for counter in (shadow.uploads, shadow.gaps):
+    for counter in COUNTERS:
         counter.clear()
     yield state
     assert shadow._slot.acquire(blocking=False), 'the slot leaked'
@@ -107,7 +113,8 @@ def observe(raw=None, response=None, name=NAME, files=1, **changes):
     file = SimpleNamespace(read=lambda size: done((wal() if raw is None else raw)[:size]))
     response = response or refusal()
     body = bytes(response.body)
-    asyncio.run(shadow.observe_early([file] * files, [name] * files, response, **{**UPLOAD, **changes}))
+    names = [name] * files if isinstance(name, str) else name
+    asyncio.run(shadow.observe_early([file] * files, names, response, **{**UPLOAD, **changes}))
     assert response.status_code == 409 and bytes(response.body) == body
     return counts()
 
@@ -116,12 +123,31 @@ async def done(value):
     return value
 
 
-def pack(raw=None, **fields):
+def pack(raw=None, generation=1, name='x', **fields):
     metadata = dict(capture_start=str(START), capture_end=str(START + 60), codec='opus')
     raw = wal() if raw is None else raw
     return SimpleNamespace(
-        name='x', size=len(raw), generation=1, metadata={**metadata, **fields}, download_as_bytes=lambda **_: raw
+        name=name,
+        size=len(raw),
+        generation=generation,
+        metadata={**metadata, **fields},
+        download_as_bytes=lambda **_: raw,
     )
+
+
+def many(outcome, reason='', files=2, *, each=None, gap=None):
+    """The counts of one upload of several files. ``each``: the labels of its files, when they differ."""
+    labels = tuple(filter(None, (outcome, reason)))
+    found = {
+        ('session_mismatch', 'ineligible', 'multi_file'): 1,
+        ('multi', 'session_mismatch', *labels): 1,
+        **{('file', 'session_mismatch', *key): count for key, count in (each or {labels: files}).items()},
+    }
+    return found | ({('session_mismatch', 'many', gap): 1} if gap else {})
+
+
+def names(count, step=1):
+    return [NAME.replace(str(START), str(START + step * index)) for index in range(count)]
 
 
 def test_unset_samples_one_percent(monkeypatch):
@@ -143,7 +169,7 @@ def test_the_sample_follows_the_percentage(monkeypatch, world):
     draws = iter([0.0051, 0.0049])
     monkeypatch.setattr(shadow.random, 'random', lambda: next(draws))
     assert observe() == {}
-    assert observe() == {('session_mismatch', 'would_receipt'): 1, ('session_mismatch', 'none'): 1}
+    assert observe() == {('session_mismatch', 'would_receipt'): 1, ('session_mismatch', 'one', 'none'): 1}
 
 
 @pytest.mark.parametrize('branch', shadow.BRANCHES)
@@ -154,29 +180,46 @@ def test_both_branches_plan_on_the_server_clock(world, branch):
 
 
 @pytest.mark.parametrize(
-    'changes',
+    'changes,reason',
     [
-        dict(response=refusal(bound=False)),
-        dict(device=None),
-        dict(sid=None),
-        dict(files=2),
-        dict(name=f'audio_omi_{START}.bin'),
-        dict(raw=b'\x09\x00\x00\x00torn'),
+        (dict(response=refusal(bound=False)), 'unbound'),
+        (dict(device=None), 'no_device'),
+        (dict(sid=None), 'no_session'),
+        (dict(sid=None, clock=None), 'no_session'),
+        (dict(name=f'audio_omi_{START}.bin'), 'wal_name'),
+        (dict(name=f'audio_omi_opus_16000_1_fs320_clke1_{START}.bin'), 'wal_name'),
+        (dict(name=f'audio_omi_mulaw_16000_1_fs160_{START}.bin'), 'wal_format'),
+        (dict(raw=b'\x09\x00\x00\x00torn'), 'wal_format'),
     ],
 )
-def test_uploads_custody_would_not_take_are_ineligible(world, changes):
-    assert observe(**changes) == {('session_mismatch', 'ineligible'): 1}
+def test_uploads_custody_would_not_take_are_ineligible(world, changes, reason):
+    assert observe(**changes) == {('session_mismatch', 'ineligible', reason): 1}
     assert not world.offers
 
 
 def test_an_upload_with_a_handoff_is_ineligible(world):
     next(iter(world.rows.values()))['record_wal_handoff_present'] = True
-    assert observe() == {('session_mismatch', 'ineligible'): 1}
+    assert observe() == {('session_mismatch', 'ineligible', 'handoff_held'): 1}
 
 
-@pytest.mark.parametrize('clock', [None, (None, SENT), (SENT + 2, SENT), (SENT - 2, SENT), (START - 5, START - 5)])
-def test_clock(world, clock):
-    assert observe(clock=clock) == {('session_mismatch', 'clock_untrusted'): 1}
+@pytest.mark.parametrize(
+    'clock,reason',
+    [
+        (None, 'missing'),
+        ((None, SENT), 'missing'),
+        (('soon', SENT), 'missing'),
+        (('nan', SENT), 'missing'),
+        ((SENT + 2, SENT), 'ahead'),
+        ((SENT + 7200, SENT), 'ahead'),
+        ((SENT - 2, SENT), 'late_1_5s'),
+        ((SENT - 5, SENT), 'late_1_5s'),
+        ((SENT - 6, SENT), 'late_over_5s'),
+        ((SENT - 7200, SENT), 'late_over_5s'),
+        ((START - 5, START - 5), 'future_end'),
+    ],
+)
+def test_clock(world, clock, reason):
+    assert observe(clock=clock) == {('session_mismatch', 'clock_untrusted', reason): 1}
 
 
 def raises(error):
@@ -186,39 +229,67 @@ def raises(error):
     return call
 
 
+def blocked(reason, sync_disabled=False):
+    error = BatchPrivacyBlocked(reason)
+    error.account_sync_disabled = sync_disabled
+    return error
+
+
 @pytest.mark.parametrize(
-    'error,outcome',
+    'error,labels',
     [
-        (recording_parts.CloudSyncOff('cloud sync unavailable'), 'privacy_refused'),
-        (BatchPrivacyBlocked('conversation_deleted'), 'privacy_refused'),
-        (recording_parts._RecordingChanged('recording erased'), 'privacy_refused'),
-        (recording_parts._RecordingChanged('recording changed'), 'boundary_ambiguous'),
-        (KeyError('finished_at'), 'boundary_ambiguous'),
-        (TimeoutError('deadline'), 'budget_skipped'),
-        (RuntimeError('secret-uid secret-cid'), 'error'),
+        (blocked('conversation_deleted'), ('privacy_refused', 'deleted_overlap')),
+        (blocked('recording_privacy_changed', sync_disabled=True), ('privacy_refused', 'sync_off')),
+        (blocked('recording_privacy_changed'), ('privacy_refused', 'other')),
+        (blocked('account_deleted'), ('privacy_refused', 'other')),
+        (recording_parts._RecordingChanged('recording erased'), ('privacy_refused', 'deleted_overlap')),
+        (recording_parts._RecordingChanged('unknown deleted interval'), ('privacy_refused', 'merged_marker')),
+        (recording_parts._RecordingChanged('recording changed'), ('boundary_ambiguous',)),
+        (KeyError('finished_at'), ('boundary_ambiguous',)),
+        (TimeoutError('deadline'), ('budget_skipped',)),
+        (RuntimeError('secret-uid secret-cid'), ('error',)),
     ],
 )
-def test_refusals_by_the_ownership_check(world, error, outcome, caplog):
+def test_refusals_by_the_ownership_check(world, error, labels, caplog):
     world.authority = raises(error)
     with caplog.at_level(logging.DEBUG):
-        assert observe() == {('session_mismatch', outcome): 1}
+        assert observe() == {('session_mismatch', *labels): 1}
     assert not world.offers and 'secret' not in caplog.text
 
 
 @pytest.mark.parametrize(
-    'path,row',
+    'user,reason',
     [
-        ('account_deletions', {'wipe_status': 'running'}),
+        ({'private_cloud_sync_enabled': False}, 'sync_off'),
+        ({}, 'sync_unset'),
+        ({'private_cloud_sync_enabled': True, 'data_protection_level': 'e2ee'}, 'other'),
+    ],
+)
+def test_a_missing_sync_setting_is_told_from_one_that_is_off(world, user, reason):
+    world.rows['users', UPLOAD['uid']] = user
+    # the real account check of custody
+    world.authority = lambda client, tx, uid, context: recording_parts._check_account(user)
+    assert observe(files=3) == many('privacy_refused', reason, files=3)
+    assert not world.offers
+
+
+@pytest.mark.parametrize(
+    'path,row,reason',
+    [
+        ('account_deletions', {'wipe_status': 'running'}, 'other'),
         (
             legal_holds.LEGAL_HOLDS_COLLECTION,
             dict(schema_version=legal_holds.LEGAL_HOLD_SCHEMA_VERSION, issuer='admin', active=True),
+            'legal_hold',
         ),
     ],
 )
-def test_a_held_or_deleted_account_is_refused_before_its_recording_is_read(world, path, row):
+@pytest.mark.parametrize('files', [1, 2])
+def test_a_held_or_deleted_account_is_refused_before_its_recording_is_read(world, path, row, reason, files):
     world.rows[(path, UPLOAD['uid'])] = row
     world.authority = raises(AssertionError('read anyway'))
-    assert observe() == {('session_mismatch', 'privacy_refused'): 1}
+    expected = {('session_mismatch', 'privacy_refused', reason): 1}
+    assert observe(files=files) == (expected if files == 1 else many('privacy_refused', reason, files=2))
 
 
 def test_an_upload_outside_its_own_conversation_is_ambiguous(world):
@@ -226,15 +297,17 @@ def test_an_upload_outside_its_own_conversation_is_ambiguous(world):
     assert observe() == {('session_mismatch', 'boundary_ambiguous'): 1}
 
 
-@pytest.mark.parametrize('refused,outcome', [('bounds', 'boundary_ambiguous'), ('privacy', 'privacy_refused')])
-def test_refusals_by_the_cutter(world, refused, outcome):
+@pytest.mark.parametrize(
+    'refused,labels', [('bounds', ('boundary_ambiguous',)), ('privacy', ('privacy_refused', 'other'))]
+)
+def test_refusals_by_the_cutter(world, refused, labels):
     world.reply = dict(version=1, refused=refused)
-    assert observe() == {('session_mismatch', outcome): 1}
+    assert observe() == {('session_mismatch', *labels): 1}
 
 
 def test_silence(world):
     world.speech = lambda pcm: []
-    assert observe() == {('session_mismatch', 'silent_only'): 1, ('session_mismatch', 'none'): 1}
+    assert observe() == {('session_mismatch', 'silent_only'): 1, ('session_mismatch', 'one', 'none'): 1}
 
 
 @pytest.mark.parametrize(
@@ -245,7 +318,7 @@ def test_silence(world):
         ([], 'coverage_bytes_unknown'),
         ([pack(codec='pcm16')], 'coverage_bytes_unknown'),
         ([pack(b'torn')], 'coverage_bytes_unknown'),
-        ([pack()] * (shadow.MAX_PACK_READS + 1), 'coverage_bytes_unknown'),
+        ([pack(generation=n) for n in range(shadow.MAX_PACK_READS + 1)], 'coverage_bytes_unknown'),
         ([pack()] * (shadow.MAX_PACKS + 1), 'coverage_bytes_unknown'),
         ([pack(capture_start=str(START + 50))], 'coverage_bytes_unknown'),
     ],
@@ -276,13 +349,13 @@ def test_gap_buckets_leave_out_the_clock_edge(world, monkeypatch, spans, gap):
     world.spans = lambda *args: spans
     found = observe(wal(140))
     assert found['session_mismatch', 'would_receipt'] == 1
-    assert found['session_mismatch', gap] == 1
+    assert found['session_mismatch', 'one', gap] == 1
 
 
 @pytest.mark.parametrize('spans', [lambda *args: None, raises(Unclear('unit_holes'))])
 def test_unclear_coverage_is_an_unknown_gap(world, spans):
     world.spans = spans
-    assert observe() == {('session_mismatch', 'would_receipt'): 1, ('session_mismatch', 'unknown'): 1}
+    assert observe() == {('session_mismatch', 'would_receipt'): 1, ('session_mismatch', 'one', 'unknown'): 1}
 
 
 @pytest.mark.parametrize('limit,value', [('MAX_BYTES', len(wal()) - 1), ('MAX_SECONDS', 0.5), ('WORK_SECONDS', -1)])
@@ -348,7 +421,7 @@ def test_a_refused_start_releases_the_slot(world, monkeypatch):
     [
         (
             refusal('audio_coverage_unproven'),
-            {('audio_coverage_unproven', 'would_receipt'): 1, ('audio_coverage_unproven', 'none'): 1},
+            {('audio_coverage_unproven', 'would_receipt'): 1, ('audio_coverage_unproven', 'one', 'none'): 1},
         ),
         (refusal('recovery_invalid'), {}),
         (JSONResponse(status_code=202, content={}), {}),
@@ -402,8 +475,149 @@ def test_a_failed_route_releases_the_slot(world, monkeypatch, tmp_path):
 def test_metrics_and_logs_name_nobody(world, caplog):
     with caplog.at_level(logging.DEBUG):
         observe()
+        observe(files=2)
     assert 'secret' not in caplog.text and NAME not in caplog.text
-    for counter in (shadow.uploads, shadow.gaps):
+    reasons = {reason for each in shadow.REASONS.values() for reason in each}
+    known = {*shadow.BRANCHES, *shadow.OUTCOMES, *reasons, *shadow.GAPS, 'one', 'many'}
+    for counter in COUNTERS:
         for metric in counter.collect():
             for sample in metric.samples:
-                assert set(sample.labels.values()) <= {*shadow.BRANCHES, *shadow.OUTCOMES, *shadow.GAPS}
+                assert set(sample.labels.values()) <= known
+
+
+def reads(world, refuse=lambda start, end: None):
+    """Record each ownership read, and refuse those ``refuse`` has an error for."""
+    asked = []
+    allowed = world.authority
+
+    def authority(client, tx, uid, context):
+        asked.append((context['start'] - START, context['end'] - START))
+        error = refuse(*asked[-1])
+        if error:
+            raise error
+        return allowed()
+
+    world.authority = authority
+    return asked
+
+
+def test_several_files_are_planned_after_one_ownership_read_and_one_unit_read(world):
+    asked, near, packs = reads(world), [], pack()
+    downloads = []
+    packs.download_as_bytes = lambda **_: downloads.append(1) or wal()
+    world.packs, world.spans = [packs], lambda *args: near.append(args[0]) or [(START - 5, START + 60)]
+    assert observe(files=4, name=names(4)) == many('coverage_byte_match', files=4, gap='none')
+    assert asked == [(0, 4)]
+    assert [offer['edges'][0] - START for offer in world.offers] == [0, 1, 2, 3]
+    assert len(near) == 4 and len(set(map(id, near))) == 1  # one snapshot, which remembers what it read
+    assert len(downloads) == 1
+
+
+def test_one_refused_file_refuses_the_upload_and_is_found_by_halves(world):
+    # Only the third second is refused.
+    asked = reads(
+        world,
+        lambda start, end: recording_parts._RecordingChanged('unproven conversation') if start < 3 <= end else None,
+    )
+    expected = many('boundary_ambiguous', each={('boundary_ambiguous',): 1, ('would_receipt',): 3})
+    assert observe(files=4, name=names(4)) == expected
+    assert asked == [(0, 4), (0, 2), (2, 4), (2, 3), (3, 4)]
+
+
+def test_ownership_reads_are_limited(world):
+    asked = reads(world, lambda start, end: recording_parts._RecordingChanged('recording changed'))
+    found = observe(files=20, name=names(20))
+    assert len(asked) == shadow.MAX_AUTHORITY_READS
+    assert found['multi', 'session_mismatch', 'boundary_ambiguous'] == 1
+    assert sum(count for key, count in found.items() if key[0] == 'file') == 20
+    assert found['file', 'session_mismatch', 'budget_skipped'] > 0 and not world.offers
+
+
+def test_a_late_merge_marker_refuses_every_file_after_two_reads(world):
+    asked = reads(world, lambda start, end: recording_parts._RecordingChanged('unknown deleted interval'))
+    assert observe(files=20, name=names(20)) == many('privacy_refused', 'merged_marker', files=20)
+    assert asked == [(0, 20), (19, 20)]
+
+
+def test_a_merge_marker_that_only_the_early_files_see(world):
+    reads(
+        world, lambda start, end: recording_parts._RecordingChanged('unknown deleted interval') if start < 1 else None
+    )
+    each = {('privacy_refused', 'merged_marker'): 1, ('would_receipt',): 3}
+    assert observe(files=4, name=names(4)) == many('privacy_refused', 'merged_marker', each=each)
+
+
+@pytest.mark.parametrize(
+    'error', [blocked('data_protection_changed'), blocked('recording_privacy_changed', sync_disabled=True)]
+)
+def test_an_account_that_refuses_is_asked_once(world, error):
+    asked = reads(world, lambda start, end: error)
+    reason = 'sync_off' if error.account_sync_disabled else 'other'
+    assert observe(files=8, name=names(8)) == many('privacy_refused', reason, files=8)
+    assert len(asked) == 1
+
+
+def test_a_file_outside_the_conversation_gets_no_window_of_another_file(world):
+    window = dict(id=UPLOAD['cid'], start=START, end=START + 1)
+    world.authority = lambda *args: dict(windows=[window], deleted=[])
+    each = {('would_receipt',): 1, ('boundary_ambiguous',): 1}
+    assert observe(files=2, name=names(2, step=10)) == many('boundary_ambiguous', each=each)
+    assert len(world.offers) == 1
+
+
+def test_a_bad_file_does_not_hide_the_others(world):
+    each = {('ineligible', 'wal_name'): 1, ('would_receipt',): 1}
+    assert observe(files=2, name=[f'audio_omi_{START}.bin', NAME]) == many('ineligible', 'wal_name', each=each)
+
+
+@pytest.mark.parametrize(
+    'changes,reason', [(dict(sid=None), 'no_session'), (dict(response=refusal(bound=False)), 'unbound')]
+)
+def test_several_files_that_custody_is_never_offered(world, changes, reason):
+    assert observe(files=3, **changes) == many('ineligible', reason, files=3)
+
+
+def test_the_file_count_comes_before_the_clock(world):
+    assert observe(files=2, clock=(SENT - 2, SENT)) == many('clock_untrusted', 'late_1_5s')
+
+
+def test_the_longest_gap_of_all_files_is_counted(world, monkeypatch):
+    monkeypatch.setattr(shadow, 'MAX_BYTES', 2 * len(wal(30)))
+    world.spans = lambda view, uid, cid, start, end: [] if start > START else [(START, START + 30)]
+    found = observe(wal(30), files=2, name=names(2, step=30))
+    assert found == many('would_receipt', each={('would_receipt',): 1, ('coverage_bytes_unknown',): 1}, gap='10_30s')
+
+
+@pytest.mark.parametrize('limit,value', [('MAX_BYTES', 2 * len(wal()) - 1), ('MAX_FILES', 1), ('WORK_SECONDS', -1)])
+def test_limits_are_for_all_files_together(world, monkeypatch, limit, value):
+    monkeypatch.setattr(shadow, limit, value)
+    assert observe(files=2) == many('budget_skipped')
+    assert not world.offers
+
+
+def test_the_length_limit_is_for_all_files_together(world, monkeypatch):
+    monkeypatch.setattr(shadow, 'MAX_SECONDS', 1.5)
+    assert observe(files=2) == many('budget_skipped', each={('would_receipt',): 1, ('budget_skipped',): 1})
+
+
+def test_reading_stops_at_the_limit(monkeypatch, tmp_path):
+    monkeypatch.setattr(shadow, 'MAX_BYTES', 9)
+    path = tmp_path / 'x'
+    path.write_bytes(b'1234567')
+    assert shadow._read_staged([path] * 3) == [b'1234567', b'123', b'']
+    file = SimpleNamespace(read=lambda size: done(b'1234567'[:size]))
+    assert asyncio.run(shadow._read_request([file] * 3)) == [b'1234567', b'123', b'']
+
+
+def test_staged_files_are_planned_together(world, tmp_path):
+    paths = []
+    for name in names(2):
+        paths.append(tmp_path / name)
+        paths[-1].write_bytes(wal())
+
+    async def run():
+        sample = await shadow.keep_staged([str(path) for path in paths])
+        sample.finish(refusal(), **UPLOAD)
+
+    asyncio.run(run())
+    assert counts() == many('would_receipt', gap='none')
