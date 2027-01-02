@@ -20,9 +20,11 @@ from fastapi import WebSocketException
 
 from config import reliability_experiments
 from routers.listen import live_words as module
+from routers.listen import local_preview
 from routers.listen import watched_stream
 
 EXPERIMENT = 'vendor_recognizer_on_opened_app'
+SHIPPED_BUILD_FLOOR = local_preview.LIVE_WORDS_FALLBACK_MIN_BUILD
 FRAME = b'\x01\x00' * 1600  # 100 ms
 
 
@@ -31,7 +33,7 @@ class Phone:
 
     def __init__(self, install='abc'):
         self.query_params = {}
-        self.headers = {'x-app-platform': 'ios', 'x-device-id-hash': install}
+        self.headers = {'x-app-platform': 'ios', 'x-device-id-hash': install, 'x-app-version': '9.9.9+9000'}
         self.inbox: asyncio.Queue = asyncio.Queue()
         self.sent: list[dict] = []
         self.accepted = False
@@ -506,6 +508,7 @@ async def test_failed_reopen_returns_held_audio_to_the_next_stream_before_finish
 
 @pytest.fixture
 def fallback(h, monkeypatch):
+    monkeypatch.setattr(local_preview, 'LIVE_WORDS_FALLBACK_MIN_BUILD', 9000)
     monkeypatch.setattr(module.reliability_experiments, 'enabled', lambda *args: False)
     monkeypatch.setattr(module, 'check_rate_limit', Mock(return_value=(True, 19, 0)))
     monkeypatch.setattr(module, 'local_preview_batch_owned', lambda uid: True)
@@ -539,6 +542,34 @@ async def test_fallback_refuses_before_dial(fallback, monkeypatch, refusal):
     assert error.value.code == 1008
     module.check_rate_limit.assert_called_once_with('owner', 'live_words:v4', 20, 300)
     assert not phone.accepted
+    fallback.dial.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ('floor', 'version'),
+    [
+        (9000, '1.0.623+2003'),
+        (9000, '9.9.9+8999'),
+        (9000, '9.9.9'),
+        (9000, ''),
+        (9000, None),
+        (9000, '1.0.623+2003+9001'),
+        (9000, '9.9.9+9001+1'),
+        (SHIPPED_BUILD_FLOOR, '9.9.9+9000'),
+    ],
+)
+async def test_fallback_refuses_a_build_below_the_floor_before_any_work(fallback, monkeypatch, floor, version):
+    monkeypatch.setattr(local_preview, 'LIVE_WORDS_FALLBACK_MIN_BUILD', floor)
+    phone = Phone()
+    if version is None:
+        del phone.headers['x-app-version']
+    else:
+        phone.headers['x-app-version'] = version
+    with pytest.raises(WebSocketException) as error:
+        await asyncio.wait_for(start(phone), timeout=1)
+    assert error.value.code == 1008
+    assert not phone.accepted
+    module.check_rate_limit.assert_not_called()
     fallback.dial.assert_not_awaited()
 
 

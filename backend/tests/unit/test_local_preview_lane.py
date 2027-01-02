@@ -31,11 +31,16 @@ from utils.metrics import (
 KILL = 'LOCAL_PREVIEW_BATCH_ENABLED'
 
 
+# Read before the fixture below replaces it. The change that ships the app build sets the number and this case.
+SHIPPED_BUILD_FLOOR = local_preview_module.LIVE_WORDS_FALLBACK_MIN_BUILD
+
+
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch):
     monkeypatch.delenv(KILL, raising=False)
     monkeypatch.delenv('CLOUD_LIVE_STT_MODE', raising=False)
     monkeypatch.setattr(local_preview_module, 'local_preview_batch_owned', lambda uid: uid == 'batch-owner')
+    monkeypatch.setattr(local_preview_module, 'LIVE_WORDS_FALLBACK_MIN_BUILD', 9000)
 
 
 def counter(metric, **labels):
@@ -61,7 +66,7 @@ def make_host(**overrides):
         use_custom_stt=False,
         is_multi_channel=False,
         private_cloud_sync_enabled=True,
-        client_device_context=SimpleNamespace(platform='ios'),
+        client_device_context=SimpleNamespace(platform='ios', app_version='9.9.9+9000'),
     )
     values.update(overrides)
     return SimpleNamespace(**values)
@@ -570,6 +575,41 @@ def test_ready_event_identifies_server_batch_without_confusing_deferred_stream()
     runtime.use_custom_stt = True
     assert 'server_batch_only' not in runtime._ready_event().to_json()
     assert 'server_batch_only' not in MessageServiceStatusEvent(status='initiating').to_json()
+
+
+@pytest.mark.parametrize(
+    ('floor', 'version', 'offered'),
+    [
+        (9000, '9.9.9+9000', True),
+        (9000, '9.9.9+9001', True),
+        (9000, '9.9.9+10000', True),
+        (9000, ' 9.9.9+2100000000 ', True),
+        (9000, '9.9.9+8999', False),
+        (9000, '1.0.623+2003', False),
+        (9000, '9.9.9', False),
+        (9000, None, False),
+        (9000, '1.0.623+2003+9001', False),
+        (9000, '9.9.9+9001+1', False),
+        (9000, '1.0.623+2003_12', False),
+        (9000, '9001', False),
+        (SHIPPED_BUILD_FLOOR, '9.9.9+9000', False),
+    ],
+)
+def test_live_words_fallback_is_offered_from_the_build_floor_only(monkeypatch, floor, version, offered):
+    monkeypatch.setattr(local_preview_module, 'LIVE_WORDS_FALLBACK_MIN_BUILD', floor)
+    host = make_host(client_device_context=SimpleNamespace(platform='android', app_version=version))
+    # The build decides only the display offer. Batch custody of the recording is unchanged.
+    assert admit_local_preview(host)
+    status = local_preview_module.preview_status_fields(host, True)
+    assert status == {
+        'mobile_standard_batch': True,
+        'local_preview': True,
+        'live_words_fallback': True if offered else None,
+    }
+    fallback = {'reason': 'locale_asset_missing', 'fallback': 'live_words'}
+    assert local_preview_module.rescind_local_preview(host, fallback)
+    # Without the offer the socket returns to the ordinary restore path, as with the switch off.
+    assert renew_local_preview(host) is offered
 
 
 @pytest.mark.asyncio

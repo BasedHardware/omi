@@ -50,7 +50,10 @@ from config import reliability_experiments
 from config.batch_live_preview import local_preview_batch_owned
 from database.redis_db import check_rate_limit, get_async_redis_client
 from database.users import get_user_private_cloud_sync_enabled, is_byok_active
-from routers.listen.local_preview import display_only_live_words_fallback_enabled
+from routers.listen.local_preview import (
+    display_only_live_words_fallback_enabled,
+    live_words_fallback_build_supported,
+)
 from utils.byok import BYOK_HEADERS, get_byok_keys
 from utils.executors import db_executor, run_blocking
 from utils.observability.demand_cohort import DISPLAY_ONLY_CONNECTED
@@ -716,6 +719,8 @@ def _fallback_daily_key(uid: str) -> str:
 def _admit_fallback(uid: str, websocket: WebSocket) -> None:
     if not display_only_live_words_fallback_enabled():
         raise WebSocketException(code=1008, reason='Live words are off')
+    if not live_words_fallback_build_supported(websocket.headers.get('x-app-version')):
+        raise WebSocketException(code=1008, reason='Live words unavailable')
     try:
         allowed, _, _ = check_rate_limit(uid, 'live_words:v4', 20, 300)
     except Exception as error:
