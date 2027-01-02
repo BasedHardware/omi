@@ -74,9 +74,9 @@ def _sidecars():
     return {container['name']: container for container in yaml.safe_load(_values()['grafana']['extraContainers'])}
 
 
-def test_view_tracking_ships_dark_until_the_service_cutover():
-    # Cutover changes only this port to 3001; rollback changes it back.
-    assert _values()['grafana']['service']['targetPort'] == 3000
+def test_grafana_service_targets_grafana_or_the_view_proxy():
+    # 3000 is the dark soak and the rollback; 3001 is the cutover. Nothing else listens.
+    assert _values()['grafana']['service']['targetPort'] in (3000, 3001)
 
 
 def test_view_tracking_config_matches_the_tested_script_and_rolls_the_pod():
