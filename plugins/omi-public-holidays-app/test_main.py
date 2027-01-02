@@ -361,6 +361,13 @@ class NextHolidayDefaultLimitTests(unittest.TestCase):
         self.assertEqual(main.HolidayRequest(country_code="US", year=2026).limit, main.MAX_ITEMS)
         self.assertEqual(main.LongWeekendRequest(country_code="US", year=2026).limit, main.MAX_ITEMS)
 
+    def test_yearly_list_reaches_december_for_countries_with_regional_holidays(self):
+        holidays = [{"date": f"2027-{1 + i // 4:02d}-{1 + i % 4:02d}", "name": f"Holiday {i}"} for i in range(48)]
+        with patch.object(main, "_request_json", new=AsyncMock(return_value=holidays)):
+            response = asyncio.run(main.get_public_holidays(main.HolidayRequest(country_code="ES", year=2027)))
+        self.assertIn("2027-12-04: Holiday 47", response.result)
+        self.assertNotIn("more", response.result)
+
     def test_explicit_limit_still_wins(self):
         self.assertEqual(main.NextHolidayRequest(country_code="US", limit=3).limit, 3)
 
