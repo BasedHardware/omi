@@ -156,6 +156,7 @@ firestore_collections:
   selfheal_pilot_runs: {"retention_class": "user_data", "owner": "code"}
   shopify_prepaid_grants: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   space_keys: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  unattributed_app_checkouts: {"retention_class": "user_data", "owner": "none", "notes": "Reconciliation receipts keyed by Stripe checkout session ID with marketplace app ID only. No verified account or buyer data."}
   stripe_webhook_events: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   stripe_webhook_subscription_order: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   stuck_backfill_runs: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}

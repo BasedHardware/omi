@@ -759,6 +759,15 @@ def modify_subscription(subscription_id: str, **kwargs: Any) -> Any:
         raise
 
 
+def deactivate_app_payment_link(link_id: str) -> None:
+    try:
+        stripe.PaymentLink.modify(link_id, active=False)
+    except stripe.InvalidRequestError as error:
+        if error.code != 'resource_missing':
+            raise
+        logger.warning("Previous app payment link no longer exists link=%s", link_id)
+
+
 def create_app_payment_link(price_id: str, app_id: str, stripe_acc_id: str):
     """Create a payment link for the specified price."""
     payment_link = stripe.PaymentLink.create(
