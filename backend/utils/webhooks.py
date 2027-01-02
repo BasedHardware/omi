@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime, timezone
 from functools import partial
 from typing import Callable, Iterable, List, Optional
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 from weakref import WeakValueDictionary
 
 import httpx
@@ -36,11 +36,14 @@ from utils.conversations.render import populate_speaker_names, populate_folder_n
 from utils.conversations.render import conversation_to_dict, redact_conversation_for_integration
 from utils.executors import db_executor, run_blocking
 from utils.http_client import (
+    WEBHOOK_BODY_CAP,
+    ResponseTooLarge,
     UnsafeWebhookURLError,
     get_pinned_delivery_client,
     get_webhook_circuit_breaker,
     get_webhook_semaphore,
     safe_request_targets,
+    send_bounded,
 )
 from utils.journey_metrics_contract import ClientKind, bounded_client_kind, resolve_client_kind
 from utils.observability.journeys import ClientJourneyAttempt
@@ -217,6 +220,7 @@ async def _post_dev_webhook(
     live: bool = False,
     build_json: Optional[Callable[[], dict]] = None,
     source_id: Optional[str] = None,
+    source_kind: Optional[str] = None,
     **request_kwargs,
 ):
     """``build_json`` makes the body of ``source_id`` right before each send, because a send can wait.
@@ -272,7 +276,12 @@ async def _post_dev_webhook(
                     # Live transcripts and one-second audio chunks share the cache to avoid a read per user per second.
                     await check_delivery(dlq_uid, event_type=event_type, fresh=not live)
                     try:
-                        response = await client.post(pinned_url, **attempt_kwargs)
+                        response = await send_bounded(
+                            client, 'POST', pinned_url, max_bytes=WEBHOOK_BODY_CAP, **attempt_kwargs
+                        )
+                    except ResponseTooLarge as exc:
+                        # The receiver answered: keep its status, drop the body.
+                        response = httpx.Response(exc.status_code or 200)
                     except Exception as exc:
                         if _is_privacy_blocked(exc):
                             raise
@@ -345,6 +354,8 @@ async def _post_dev_webhook(
             idempotency_key=headers.get('Idempotency-Key'),
             uid=dlq_uid,
             payload=request_kwargs.get('json'),
+            source_kind=source_kind,
+            source_id=source_id,
         )
         return last_response
 
@@ -361,6 +372,8 @@ async def _post_dev_webhook(
         idempotency_key=headers.get('Idempotency-Key'),
         uid=dlq_uid,
         payload=request_kwargs.get('json'),
+        source_kind=source_kind,
+        source_id=source_id,
     )
     raise last_exception
 
@@ -437,9 +450,11 @@ async def _enqueue_conversation_created_dlq_on_open_circuit(uid: str, memory: Co
         webhook_url=webhook_url,
         status_code=0,
         error='circuit_open',
-        idempotency_key=str(uuid.uuid4()),
+        idempotency_key=str(memory.id or uuid.uuid4()),
         uid=uid,
         payload=payload,
+        source_kind='conversation',
+        source_id=memory.id,
     )
 
 
@@ -470,6 +485,8 @@ async def conversation_created_webhook(uid, memory: Conversation):
                 webhook_url,
                 build_json=partial(_build_conversation_webhook_payload_sync, uid, memory),
                 source_id=memory.id,
+                source_kind='conversation',
+                idempotency_key=str(memory.id or uuid.uuid4()),
                 headers={'Content-Type': 'application/json'},
                 dlq_uid=uid,
             )
@@ -560,6 +577,32 @@ async def _post_conversation_ready(uid: str, agents: List[voice_inbox.LeadAgent]
     await asyncio.gather(*(post(agent) for agent in agents))
 
 
+async def _enqueue_day_summary_dlq_on_open_circuit(
+    uid: str, webhook_url: str, summary_json: Optional[dict], summary_date: str, idempotency_key: str
+) -> None:
+    """Keep a day summary skipped by an open circuit breaker replayable."""
+    try:
+        await _authorize_unsent_dispatch()
+        if summary_json:
+            await run_blocking(db_executor, _check_summary_source, uid, summary_json)
+        await _check_before_queueing(uid, 'dev_day_summary')
+    except Exception as e:
+        logger.info(f'day_summary_webhook: not queued ({type(e).__name__})')
+        return
+    await run_blocking(
+        db_executor,
+        enqueue_dev_webhook_dlq,
+        webhook_name='day_summary_webhook',
+        webhook_url=webhook_url,
+        status_code=0,
+        error='circuit_open',
+        idempotency_key=idempotency_key,
+        uid=uid,
+        source_kind='day_summary',
+        source_id=summary_date,
+    )
+
+
 async def day_summary_webhook(uid, summary: str, summary_json: Optional[dict] = None):
     """Send the daily summary to the developer webhook.
 
@@ -574,9 +617,16 @@ async def day_summary_webhook(uid, summary: str, summary_json: Optional[dict] = 
         if not webhook_url:
             return
         webhook_url = _append_query_params(webhook_url, {'uid': uid})
+        # The summarized day, else when it was made, so a redelivery keeps its key.
+        day = (summary_json or {}).get('date') or (summary_json or {}).get('created_at')
+        summary_date = str(day or datetime.now(timezone.utc).isoformat())[:10]
+        idempotency_key = f'{uid}:day_summary:{summary_date}'
         cb = get_webhook_circuit_breaker(webhook_url)
         if not cb.allow_request():
             logger.info(f'day_summary_webhook: circuit breaker open for {_redact_webhook_url(webhook_url)[:80]}')
+            await _enqueue_day_summary_dlq_on_open_circuit(
+                uid, webhook_url, summary_json, summary_date, idempotency_key
+            )
             return
         try:
             response = await _post_dev_webhook(
@@ -589,6 +639,9 @@ async def day_summary_webhook(uid, summary: str, summary_json: Optional[dict] = 
                     'created_at': datetime.now(timezone.utc).isoformat(),
                 },
                 headers={'Content-Type': 'application/json'},
+                idempotency_key=idempotency_key,
+                source_kind='day_summary',
+                source_id=summary_date,
                 dlq_uid=uid,
             )
             if response.status_code >= 200 and response.status_code < 300:
@@ -664,12 +717,17 @@ async def realtime_transcript_webhook(
                 cb.record_success()
                 await run_blocking(db_executor, record_dev_webhook_success, uid, WebhookType.realtime_transcript)
                 try:
-                    if response.status_code == 200:
+                    if (
+                        response.status_code == 200
+                        and urlparse(webhook_url).scheme.lower() == 'https'
+                        and response.content
+                        and len(response.content) <= WEBHOOK_BODY_CAP
+                    ):
                         response_data = response.json()
                         if not response_data:
                             return
                         message = response_data.get('message', '')
-                        if len(message) > 5:
+                        if isinstance(message, str) and 5 < len(message) <= 240:
                             await check_delivery(uid, event_type='dev_transcript', fresh=False)
                             await run_blocking(db_executor, send_webhook_notification, uid, message)
                 except (DeliveryBlocked, DeliveryCheckUnavailable):
@@ -832,10 +890,6 @@ async def _button_event_webhook_serialized(
     if not webhook_url:
         return
     webhook_url = _append_query_params(webhook_url, {'uid': uid})
-    cb = get_webhook_circuit_breaker(webhook_url)
-    if not cb.allow_request():
-        logger.info(f'button_event_webhook: circuit breaker open for {_redact_webhook_url(webhook_url)[:80]}')
-        return
     payload = {
         'event_type': 'button_event',
         'button_event': button_event,
@@ -844,6 +898,27 @@ async def _button_event_webhook_serialized(
         'timestamp': timestamp,
         'session_id': session_id,
     }
+    cb = get_webhook_circuit_breaker(webhook_url)
+    if not cb.allow_request():
+        logger.info(f'button_event_webhook: circuit breaker open for {_redact_webhook_url(webhook_url)[:80]}')
+        try:
+            await _check_before_queueing(uid, _DELIVERY_EVENTS['button_event_webhook'])
+        except DeliveryBlocked:
+            return
+        await run_blocking(
+            db_executor,
+            enqueue_dev_webhook_dlq,
+            webhook_name='button_event_webhook',
+            webhook_url=webhook_url,
+            status_code=0,
+            error='circuit_open',
+            idempotency_key=event_id,
+            uid=uid,
+            payload=payload,
+            source_kind='button_event',
+            source_id=event_id,
+        )
+        return
     try:
         response = await _post_dev_webhook(
             'button_event_webhook',
@@ -851,6 +926,8 @@ async def _button_event_webhook_serialized(
             json=payload,
             headers={'Content-Type': 'application/json'},
             idempotency_key=event_id,
+            source_kind='button_event',
+            source_id=event_id,
             dlq_uid=uid,
         )
         if 200 <= response.status_code < 300:

@@ -13,6 +13,7 @@ from prometheus_client import REGISTRY
 
 from database import webhook_health
 from models.users import WebhookType
+from testing.bounded_http import mock_post
 from utils import http_client, webhook_delivery, webhooks
 
 PUBLIC_IP = '8.8.8.8'
@@ -30,6 +31,7 @@ def delivery(monkeypatch):
     client = MagicMock()
     client.post = AsyncMock(return_value=httpx.Response(200))
     monkeypatch.setattr(webhooks, 'get_pinned_delivery_client', lambda: client)
+    monkeypatch.setattr(webhooks, 'send_bounded', mock_post)
     monkeypatch.setattr(webhooks.asyncio, 'sleep', AsyncMock())
     monkeypatch.setattr(webhooks, 'enqueue_dev_webhook_dlq', MagicMock())
     monkeypatch.setattr(webhooks, 'user_webhook_status_db', MagicMock(return_value=True))

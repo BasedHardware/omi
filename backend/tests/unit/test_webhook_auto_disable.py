@@ -17,7 +17,7 @@ from unittest.mock import MagicMock, AsyncMock, patch
 import httpx
 import pytest
 
-from testing.bounded_http import mock_request
+from testing.bounded_http import mock_post, mock_request
 from utils import http_client as http_client_module
 
 from testing.import_isolation import load_module_fresh, stub_modules
@@ -279,6 +279,7 @@ class TestDevWebhookAutoDisable:
         monkeypatch.setattr("utils.webhooks.get_user_webhook_db", MagicMock(return_value="https://example.com/webhook"))
         monkeypatch.setattr(socket, "getaddrinfo", lambda *_: [(2, 1, 6, "", ("8.8.8.8", 0))])
         monkeypatch.setattr(webhooks_module, "enqueue_dev_webhook_dlq", MagicMock())
+        monkeypatch.setattr(webhooks_module, "send_bounded", mock_post)
 
     def test_append_query_params_preserves_existing_query(self):
         from utils.webhooks import _append_query_params
@@ -446,6 +447,8 @@ class TestDevWebhookAutoDisable:
             idempotency_key="event-123",
             uid="uid-1",
             payload={"hello": "world"},
+            source_kind=None,
+            source_id=None,
         )
 
     def test_enqueue_dev_webhook_dlq_caps_entries_and_sets_ttl(self, monkeypatch):
@@ -1870,6 +1873,7 @@ class TestDevWebhookIntegrationPaths:
         monkeypatch.setattr("utils.webhooks.get_user_webhook_db", MagicMock(return_value="https://example.com/webhook"))
         monkeypatch.setattr(socket, "getaddrinfo", lambda *_: [(2, 1, 6, "", ("8.8.8.8", 0))])
         monkeypatch.setattr(webhooks_module, "enqueue_dev_webhook_dlq", MagicMock())
+        monkeypatch.setattr(webhooks_module, "send_bounded", mock_post)
 
     @pytest.mark.asyncio
     async def test_conversation_created_records_success(self):

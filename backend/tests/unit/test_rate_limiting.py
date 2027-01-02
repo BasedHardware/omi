@@ -483,7 +483,7 @@ class TestWithRateLimitWrapper(unittest.TestCase):
     @patch('utils.other.endpoints._enforce_rate_limit')
     def test_check_rate_limit_inline_calls_enforce(self, mock_enforce):
         self.ep.check_rate_limit_inline("app1:uid1", "integration:memories")
-        mock_enforce.assert_called_once_with("app1:uid1", "integration:memories")
+        mock_enforce.assert_called_once_with("app1:uid1", "integration:memories", fail_closed=False)
 
     def test_rate_limit_key_for_context_prefers_app_key_identity(self):
         context = types.SimpleNamespace(uid="uid1", app_id="app1", key_id="key1")
@@ -885,9 +885,9 @@ class TestRouterWiring(unittest.TestCase):
         self.assertIn("min(limit, 200)", mcp_source)
 
     def test_integration_router_has_rate_limits(self):
-        matches = self._grep_file("routers/integration.py", r"check_rate_limit_inline.*integration:")
-        # conversations + memories = 2
-        self.assertGreaterEqual(len(matches), 2, "integration.py missing rate limit wiring")
+        matches = self._grep_file("routers/integration.py", r"_charge_(read|write)_quota.*integration:")
+        # two writes + four reads
+        self.assertEqual(len(matches), 6, "integration.py missing rate limit wiring")
 
     def test_apps_router_has_rate_limit(self):
         matches = self._grep_file("routers/apps.py", r"with_rate_limit.*apps:")

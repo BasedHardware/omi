@@ -1,10 +1,12 @@
 package integrations
 
 import (
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
@@ -44,6 +46,30 @@ func TestSlice1aSurface(t *testing.T) {
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
 		t.Fatalf("Slice 1a routes = %v, want %v", got, want)
+	}
+}
+
+func TestAppReadsDeclarePythonsRateLimits(t *testing.T) {
+	t.Parallel()
+	want := map[string]int{
+		"/v2/integrations/{app_id}/memories":             120,
+		"/v2/integrations/{app_id}/conversations":        60,
+		"/v2/integrations/{app_id}/search/conversations": 60,
+		"/v2/integrations/{app_id}/tasks":                120,
+	}
+	got := map[string]int{}
+	for _, route := range Unit(Handlers{}).Routes {
+		limit := route.Policy.RateLimit
+		if !strings.HasPrefix(route.Pattern, "/v2/") {
+			continue
+		}
+		if limit.Window != time.Hour || limit.Outage != apix.OutageRefuse || limit.Subject != apix.SubjectCustom {
+			t.Errorf("%s limit = %+v", route.Pattern, limit)
+		}
+		got[route.Pattern] = limit.Max
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("read limits = %v, want %v", got, want)
 	}
 }
 
