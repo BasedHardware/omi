@@ -93,7 +93,7 @@ def test_single_canary_same_processes_hardware_and_image_no_surge_and_restoratio
     [
         'autoscaling.useGpuStageBusy=false',
         'autoscaling.targetQueuedUnitsPerWorker=40',
-        'autoscaling.scheduledFloor=false',
+        'autoscaling.targetChainBusyPerWorker=0.56',
         'autoscaling.minReplicas=1',
         'borrowedNodePools.enabled=true',
     ],
@@ -109,8 +109,9 @@ def test_every_rendered_metric_and_competing_demands_preserve_fleet():
     source = CHART.parent / 'monitoring/prometheus-adapter/prod_omi_prometheus_adapter.yaml'
     external = yaml.safe_load(source.read_text())['rules']['external']
     overlay = canary_overlay(external)
-    assert overlay[:-3] == external
-    for metric, alias in zip(on['metrics'], overlay[-3:]):
+    assert len(on['metrics']) == len(CANARY_TARGETS) == 2
+    assert overlay[:-2] == external
+    for metric, alias in zip(on['metrics'], overlay[-2:]):
         assert metric['external']['metric']['name'] == alias['name']['as']
 
     def recommendation(spec, demand, reserve):
@@ -121,9 +122,8 @@ def test_every_rendered_metric_and_competing_demands_preserve_fleet():
 
     for queue in (0, 1, 123, 246, 247, 329, 492, 984):
         for busy in (0, 2.2, 4.2, 5.65, 9):
-            for floor in (0, 6, 10):
-                demand = (queue, busy, floor)
-                assert recommendation(on, demand, 1) + 1 == recommendation(off, demand, 0)
+            demand = (queue, busy)
+            assert recommendation(on, demand, 1) + 1 == recommendation(off, demand, 0)
 
 
 def test_promql_subtracts_a_slot_and_keeps_fleet_tolerance_and_missing_data(tmp_path):
@@ -344,7 +344,7 @@ def test_autonomous_stop_orders_real_rollback_commands_without_surge(monkeypatch
             if args[1] == 'deployment':
                 return json.dumps({'spec': trial if args[2] == ops.PB else primary})
             if args[1] == 'pods':
-                count = trial['replicas'] if args[3].endswith(ops.PB) else 2
+                count = trial['replicas'] if args[3].endswith(ops.PB) else 3
                 return json.dumps(
                     {'items': [{'metadata': {'name': 'test'}, 'spec': trial['template']['spec']}] * count}
                 )
@@ -405,10 +405,10 @@ def test_autonomous_stop_orders_real_rollback_commands_without_surge(monkeypatch
     monkeypatch.setattr(ops, 'scrape', scrape)
     monkeypatch.setattr(ops, 'server', lambda elapsed: evidence()[2])
     if stop == 'clean':
-        ops.execute('watch', START, 3)
+        ops.execute('watch', START, 4)
     else:
         with pytest.raises(Refused, match='cutoff|reallocations'):
-            ops.execute('watch', START, 3)
+            ops.execute('watch', START, 4)
     assert events == ['deactivate', 'off_and_drain', 'restart', 'probe', 'probe', 'off_and_drain', 'restore']
 
 
@@ -460,7 +460,7 @@ def test_cleanup_requires_full_pool_for_two_hours(cluster):
         'status': {'conditions': [{'type': 'Ready', 'status': 'True'}]},
     }
     cluster.rule.return_value = json.dumps(owner_rule(0))
-    cluster.pods[ops.MAIN] = [control] * 3
+    cluster.pods[ops.MAIN] = [control] * main['replicas']
     cluster.deployments[ops.MAIN] = main
     cluster.hpa = off[HPA]
     with pytest.raises(Refused, match='hold_two_hours'):
@@ -521,7 +521,7 @@ def test_reservation_transfers_exactly_one_existing_slot(cluster):
 def test_snapshot_detects_runtime_drift_before_admission(cluster):
     on = render(True)
     main, trial = on[PRIMARY], on[TRIAL]
-    controls = [deepcopy(main['template']) for _ in range(2)]
+    controls = [deepcopy(main['template']) for _ in range(main['replicas'])]
     canary = deepcopy(trial['template'])
     for i, pod in enumerate(controls + [canary]):
         pod['metadata']['uid'] = str(i)
@@ -529,7 +529,7 @@ def test_snapshot_detects_runtime_drift_before_admission(cluster):
     cluster.pods = {ops.MAIN: controls, ops.PB: [canary]}
     cluster.deployments = {ops.MAIN: main, ops.PB: trial}
     cluster.hpa = on[HPA]
-    assert len(ops.snapshot(START)) == 3
+    assert len(ops.snapshot(START)) == 4
     canary['spec']['containers'][0]['image'] = 'test@sha256:' + 'a' * 64
     with pytest.raises(Refused, match='pod_drift'):
         ops.snapshot(START)

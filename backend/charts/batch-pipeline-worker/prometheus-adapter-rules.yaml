@@ -180,7 +180,7 @@ external:
   # split by the non-deep share of flight time, so idle-only deep release
   # still buys no GPU (worker_flight_deep excluded exactly as above). Lock
   # backstop: never below 0.66 x worker_flight, so a pod whose lock is
-  # 85% held (queueing, HOT_CHAIN_PER_WORKER) still reads the 0.56 target.
+  # 85% held (queueing, HOT_CHAIN_PER_WORKER) contributes at least 0.56.
   # Fail to max: if the fleet's GPU timers vanish or read under 5% of
   # flight time (7d min 0.17, 24h min 0.61), every fresh pod reports a
   # saturated chain (1.0 s/s), which drives the HPA to maxReplicas.
@@ -235,30 +235,5 @@ external:
         (
           (up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"} == 1)
           and (time() - timestamp(up{<<.LabelMatchers>>,job="batch-pipeline-worker-metrics"}) < 60)
-        )
-      )
-  # Scheduled floor (SCA-5987, David 2026-12-19): 10 workers in the weekday US
-  # day (Mon-Fri 08:00Z to Tue-Sat 04:00Z = 03:00-23:00 EST), 6 otherwise. A zonal
-  # L4 stockout can last all day and a node lands about once an hour while short, so
-  # the weekday fleet is held before the peak instead of bought on demand. The batch
-  # HPA reads it with target 1 when autoscaling.scheduledFloor is true.
-  # Keep the live 10 / 6 schedule while SCA-5987 holds the measured auto-floor
-  # cutover (omi:batch_gpu_auto_floor_replicas) until 2027-01-06T13:00Z, so the
-  # Cohere HPA rules can ship independently (SCA-11838).
-  - seriesQuery: 'omi_batch_pipeline_worker_present{namespace!="",worker_release!=""}'
-    resources:
-      overrides:
-        namespace: {resource: namespace}
-    name:
-      matches: '^omi_batch_pipeline_worker_present$'
-      as: omi_batch_pipeline_scheduled_floor_replicas
-    metricsQuery: |-
-      max by (namespace, worker_release) (
-        0 * omi_batch_pipeline_worker_present{<<.LabelMatchers>>}
-      )
-      + scalar(
-        6 + 4 * (
-          (day_of_week() >= bool 1) * (day_of_week() <= bool 5) * (hour() >= bool 8)
-          + (day_of_week() >= bool 2) * (day_of_week() <= bool 6) * (hour() < bool 4)
         )
       )

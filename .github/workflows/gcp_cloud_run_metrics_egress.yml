@@ -614,6 +614,7 @@ jobs:
           # both APIService specs, and this release's Helm ownership.
           "$py" backend/scripts/diff_prod_adapter.py \
             --rendered "$ADAPTER_REVIEW_DIR/rendered.yaml" \
+            --hpas "$ADAPTER_REVIEW_DIR/hpas.json" \
             --configmap "$ADAPTER_REVIEW_DIR/configmap.yaml" \
             --deployment "$ADAPTER_REVIEW_DIR/deployment.yaml" \
             --apiservices "$ADAPTER_REVIEW_DIR/apiservices.yaml"
