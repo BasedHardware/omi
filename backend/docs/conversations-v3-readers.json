@@ -1704,6 +1704,10 @@
     "disclosure": "shared_read_rule",
     "reason": "Deletion fence: the screen-frame writer refuses a conversation that is missing, soft-deleted or tombstoned before writing bytes; reads only the deleted field, scoped to its owner."
   },
+  "backend/utils/support/waiting_recordings.py:collection": {
+    "policy": "operator",
+    "reason": "Support command for one account: reads marker and date fields through a field mask and prints only counts and one date, never a product read."
+  },
   "backend/database/go_conversation_purge.py:collection": {
     "policy": "storage",
     "disclosure": "storage_metadata_only",

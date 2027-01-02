@@ -310,6 +310,41 @@ python scripts/support/ops.py --ticket T --actor A --reason R early-recordings o
 python scripts/support/ops.py --ticket T --actor A --reason R early-recordings undo UID --apply
 ```
 
+`status` answers a ticket about a missing recording. It reads only and prints counts and days, never a title, text or
+recording id. With made-up data:
+
+```json
+{
+  "closed": {"conversations": 0, "source_recordings": 1},
+  "opened": {"conversations": 0, "source_recordings": 0},
+  "customer_reply": {"may_be_sent": false, "because": ["a recording is from before the first pairing"]},
+  "waiting": {
+    "recordings": 3,
+    "since": "2026-12-28",
+    "reasons": {
+      "from_before_first_pairing": {"recordings": 1, "since": "2026-12-29"},
+      "owner_not_confirmed_yet": {"recordings": 2, "since": "2026-12-28"}
+    },
+    "due_for_manual_review": 0
+  },
+  "on_hold": 0,
+  "unclear": 0,
+  "without_speech": 0,
+  "erased": 0,
+  "account_deletion_pending": false
+}
+```
+
+- `since` is the day the server received the oldest of them, in UTC, or `null` when that was not stored.
+- A recording that its owner deleted is not counted. One without speech, or whose sound is erased in full or in part, is
+  counted apart.
+- `on_hold` counts every stored recording and card with a hold. `unclear` counts those whose stored details are missing
+  or have an unknown form.
+- `due_for_manual_review` counts the recordings that the automatic check left open for a day. Nothing is stored about
+  the day a person looks at them.
+- `customer_reply` says whether the approved reply from the private support notes may be sent, and if not, why. Anything
+  unclear means no. If the command fails, there is no answer either: do not send the reply.
+
 - There is no way to open a whole account. Everything that is not on the list stays closed, and later recordings are
   judged by their date as before.
 - List recordings, not the cards made from them. A card opens only when all of its recordings are open; the dry run
