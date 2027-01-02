@@ -369,7 +369,7 @@ func TestDeveloperCardStandaloneRanges(t *testing.T) {
 	}
 }
 
-// A withdrawn conversation keeps its slot and is not listed, as a locked one. A conversation whose
+// A withdrawn conversation is not listed and the next one takes its place. A conversation whose
 // recording was withdrawn is not listed either.
 func TestDeveloperCardsHideWithdrawnRows(t *testing.T) {
 	c, _ := openCards(t, false)
@@ -410,8 +410,8 @@ func TestDeveloperCardsHideWithdrawnRows(t *testing.T) {
 			if ids := listed(""); ids != "zvur" {
 				t.Errorf("%s=%v: %q", field, value, ids)
 			}
-			if ids := listed("?limit=3"); ids != "z" {
-				t.Errorf("%s=%v limit 3: %q, want the slot of w kept", field, value, ids)
+			if ids := listed("?limit=3"); ids != "zv" {
+				t.Errorf("%s=%v limit 3: %q, want the live v in the place of w", field, value, ids)
 			}
 		}
 		merge("w", map[string]any{field: false})
@@ -429,5 +429,34 @@ func TestDeveloperCardsHideWithdrawnRows(t *testing.T) {
 	merge("source", map[string]any{"v3_owner_deleted": false})
 	if ids := listed(""); ids != "zwvur" {
 		t.Errorf("recording kept: %q", ids)
+	}
+}
+
+// A full page reads every recording behind its cards, far more than an MCP page may.
+func TestDeveloperCardsReadManyRecordings(t *testing.T) {
+	c, _ := openCards(t, false)
+	rows := "users/" + c.owner + "/conversations/"
+	saved, err := c.fs.Raw.Doc(rows + "w").Get(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const cards = 150
+	set := func(id string, row map[string]any) {
+		if _, err := c.fs.Raw.Doc(rows+id).Set(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range cards {
+		row := saved.Data()
+		id := fmt.Sprintf("many-%03d", i)
+		row["id"], row["v3_derived"], row["v3_recording_ids"] = id, true, []any{id + "-a", id + "-b"}
+		set(id, row)
+		for _, source := range []string{id + "-a", id + "-b"} {
+			set(source, map[string]any{"id": source, "recording": true, "v3_owner_deleted": i == 0 && source == id+"-b"})
+		}
+	}
+	w, _ := c.request(t, "?limit=200", c.token, 200)
+	if got := strings.Count(w.Body.String(), `"id":"many-`); got != cards-1 || strings.Contains(w.Body.String(), `"many-000"`) {
+		t.Fatalf("%d cards, want %d", got, cards-1)
 	}
 }

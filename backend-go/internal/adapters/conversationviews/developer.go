@@ -18,15 +18,15 @@ import (
 
 // DeveloperCards shares the MCP card-page disclosure rule. Only ranged rows, and rows with a
 // withdrawn source, need a transcript reload, and no lines enter the Developer response. The
-// first function checks the sources of a window before the second projects its rows.
+// first function checks the sources of a window before the second projects its rows. A page may
+// hold 200 cards with several recordings each, so it has the list allowance, not MCP's 500.
 func (s *Store) DeveloperCards(tx docstore.TenantReadTx, uid string, now time.Time) (func([]docstore.ScanRow) error, func(docstore.ScanRow) (map[string]any, bool, error)) {
-	list := s.newMCPList(tx, uid, &viewBudget{MaxDocuments: 25_000, ReadDeadline: now.Add(24 * time.Second), clk: clock.System{}})
+	list := s.newCardList(tx, uid, &viewBudget{MaxDocuments: 25_000, ReadDeadline: now.Add(24 * time.Second), clk: clock.System{}})
 	withdrawn := map[string]bool{}
 	check := func(rows []docstore.ScanRow) error { return withdrawnCards(list.cards, rows, withdrawn) }
 	return check, func(r docstore.ScanRow) (map[string]any, bool, error) {
 		if playback.Withdrawn(r.Fields) {
-			_, visible := s.list.cfg.developerCard(r, now)
-			return nil, visible, nil // dropped after paging, as a locked row is
+			return nil, false, nil // conversation_cards_page_core fills the place of a hidden card
 		}
 		if withdrawn[r.Path] || disclosure.StandaloneRanges(r.Fields) {
 			// The reduced view deliberately omits relevance, merge and
