@@ -160,6 +160,40 @@ def test_non_https_links_are_dropped_and_hrefs_escape_markup():
     assert 'https://example.com/a' in plain
 
 
+@pytest.mark.parametrize(
+    'text',
+    [
+        'Your profile: designer in Berlin',
+        '**Data:** the survey has 40 answers',
+        '- Profile: designer\n- Metadata: none',
+        'The log file: server.log',
+        'JavaScript: finish the course by Friday',
+        'Use `file:` in the config',
+        'Collected data:\n- 40 answers',
+    ],
+)
+def test_words_that_look_like_a_link_scheme_stay_in_the_reply(text):
+    assert rendering.source_phrases(text) == text
+
+
+@pytest.mark.parametrize(
+    'text',
+    [
+        'see javascript:alert',
+        'see data:text/html;base64,PGI+',
+        'see file:///etc/passwd',
+        'see vbscript:msgbox',
+        'see http://example.com',
+        'see http:**//example.com**',
+        'see _file:///etc/passwd_',
+        'see http:` //example.com `',
+        'see 打开file:///etc/passwd',
+    ],
+)
+def test_bare_unsafe_links_are_still_dropped(text):
+    assert ':' not in rendering.source_phrases(text)
+
+
 def test_button_labels_do_not_split_joiners_or_leak_into_urls():
     title = ('x' * 30) + '👨\u200d👩'
     rows = rendering.item_buttons([dict(title=title, url=rendering.item_link('memory', 'id'))])['inline_keyboard']
