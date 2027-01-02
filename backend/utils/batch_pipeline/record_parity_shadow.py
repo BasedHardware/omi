@@ -161,14 +161,14 @@ async def _run(uid, source, chunks, units, read, walk, labels):
 
 async def _compare(uid, source, chunks, units, read, walk, labels):
     began = time.monotonic()
-    refused = None
+    prepared, refused = None, 'error'
     try:
         prepared = await run_blocking(storage_executor, go_session.RetainedRecord, uid, source, False)
     except GoAdmissionUnavailable as error:
         refused = _refusal(error)
-    if refused not in ('go_busy', 'error'):
+    if prepared is not None or refused not in ('go_busy', 'error'):
         PREPARE_SECONDS.labels(*labels).observe(time.monotonic() - began)
-    if refused:
+    if prepared is None:
         return refused
     wire = prepared.wire
     keys, starts = wire['chunk_keys'], [span['start'] for span in wire['record_ranges']]
@@ -225,7 +225,7 @@ class _Digests:
     def __init__(self, units, read):
         self.read, self.done = read, []
         self.gap, self.left, self.room = False, 0, 0
-        self.hash, self.identity, self.source = None, None, b''
+        self.hash, self.identity, self.source = hashlib.sha256(), None, b''
         end = None
         for start, duration, refs in units:
             cursor = 0
