@@ -176,7 +176,7 @@ async def keep_staged(paths) -> Sample | None:
     if not _sampled():
         return None
     sample = Sample()
-    if len(paths) != 1:
+    if not paths or len(paths) != 1:
         sample.skip('ineligible')
     elif not sample.skipped:
         await sample.read(Path(paths[0]).name, run_blocking(sync_executor, _read, paths[0]))

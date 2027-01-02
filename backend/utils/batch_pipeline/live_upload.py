@@ -719,7 +719,7 @@ async def registered_record_response(
     # Only fresh admission may resolve policy. Pinned replay follows its existing owner.
     if policy is None and replay_pin is None:
         policy = resolve_batch_policy(uid)
-    sample = await recording_part_shadow.keep_staged(kwargs['paths']) if expired else None
+    sample = await recording_part_shadow.keep_staged(kwargs.get('paths')) if expired else None
     try:
         response = await _registered_record_response(
             uid=uid, policy=policy, replay_pin=replay_pin, expired=expired, **kwargs
@@ -729,10 +729,10 @@ async def registered_record_response(
             sample.finish(
                 response,
                 uid=uid,
-                cid=kwargs['conversation_id'],
+                cid=kwargs.get('conversation_id'),
                 sid=kwargs.get('recording_session_id'),
-                source=kwargs['source'],
-                device=kwargs['client_device_id'],
+                source=kwargs.get('source'),
+                device=kwargs.get('client_device_id'),
                 clock=kwargs.get('measurement_clock'),
             )
     finally:

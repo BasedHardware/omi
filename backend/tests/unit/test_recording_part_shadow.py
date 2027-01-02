@@ -377,6 +377,20 @@ def test_the_full_route_keeps_its_answer_and_its_bytes(world, monkeypatch, tmp_p
     assert counts() == expected
 
 
+@pytest.mark.parametrize('percent', ['0', '100'])
+def test_a_call_without_its_upload_keeps_its_answer(world, monkeypatch, percent):
+    answer = refusal('audio_coverage_unproven')
+
+    async def route(**kwargs):
+        return answer
+
+    monkeypatch.setenv('SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT', percent)
+    monkeypatch.setattr(live_upload, '_registered_record_response', route)
+    call = live_upload.registered_record_response(uid='u', policy=object(), audio_end_seconds=START)
+    assert asyncio.run(call) is answer
+    assert counts() == ({('audio_coverage_unproven', 'ineligible'): 1} if percent == '100' else {})
+
+
 def test_a_failed_route_releases_the_slot(world, monkeypatch, tmp_path):
     path = tmp_path / NAME
     path.write_bytes(wal())
