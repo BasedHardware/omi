@@ -11,6 +11,7 @@ import (
 
 // The phone's new upload is accepted, and the worker reads the copy that was there.
 func TestAHeldCopySentAgainIsTranscribed(t *testing.T) {
+	t.Parallel()
 	f := newResendFixture(t)
 	handle := f.mustSend(0, clipAt(handoverKeyStart)).Handle
 	f.expireHolds()
@@ -32,6 +33,7 @@ func TestAHeldCopySentAgainIsTranscribed(t *testing.T) {
 // The bucket keeps a copy under a hold past its age and refuses to replace it, so the hold on a
 // new upload runs from that upload.
 func TestAHeldCopySentAgainWithoutMinutesGetsItsFullTime(t *testing.T) {
+	t.Parallel()
 	f := newResendFixture(t)
 	handle := f.mustSend(0, clipAt(handoverKeyStart)).Handle
 	f.expireHolds() // the copy is past six days now
@@ -49,6 +51,7 @@ func TestAHeldCopySentAgainWithoutMinutesGetsItsFullTime(t *testing.T) {
 // A copy that another upload wrote days ago and left without a hold ends with its age, so the
 // new hold ends before the bucket deletes it.
 func TestAnotherUploadsOldCopyKeepsItsOwnTime(t *testing.T) {
+	t.Parallel()
 	f := newResendFixture(t)
 	f.mustSend(0, clipAt(handoverKeyStart))
 	f.expireHolds()
@@ -81,6 +84,7 @@ func (f *resendFixture) readGone() {
 // The hold ended early and the bucket deleted the old copy before a worker read it. The phone may
 // send the recording again, and its minutes are taken once.
 func TestAHeldCopyThatIsGoneMayBeSentAgain(t *testing.T) {
+	t.Parallel()
 	f := newResendFixture(t)
 	handle := f.mustSend(0, clipAt(handoverKeyStart)).Handle
 	f.expireHolds()
@@ -103,6 +107,7 @@ func TestAHeldCopyThatIsGoneMayBeSentAgain(t *testing.T) {
 
 // A new upload replaced the copy after the claim. The chunk stays open for the next claim to read it.
 func TestAReplacedCopyIsNotTakenForGone(t *testing.T) {
+	t.Parallel()
 	f := newResendFixture(t)
 	f.mustSend(600, clipAt(handoverKeyStart))
 	f.failGPU(nil)

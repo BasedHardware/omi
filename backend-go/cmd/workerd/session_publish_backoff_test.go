@@ -22,6 +22,7 @@ func expireHolds(p *recordPublisher) {
 }
 
 func TestPublicationDelayDoublesPerFailure(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		err          error
 		waited, want time.Duration
@@ -43,6 +44,7 @@ func TestPublicationDelayDoublesPerFailure(t *testing.T) {
 }
 
 func TestPublicationHoldEndsWithNewText(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	p := recordPublisher{}
 	row := sessionprivacy.PublicationCandidate{UID: "a", ID: "s", Since: now, Revision: 1}
@@ -75,6 +77,7 @@ func TestPublicationHoldEndsWithNewText(t *testing.T) {
 }
 
 func TestOversizedHoldOutlastsNewText(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	p := recordPublisher{}
 	row := sessionprivacy.PublicationCandidate{UID: "a", ID: "s", Since: now, Revision: 1}
@@ -100,6 +103,7 @@ func TestOversizedHoldOutlastsNewText(t *testing.T) {
 
 // Forty sessions that always fail together must not all return in the same minute.
 func TestLongestPublicationWaitsSpread(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	p := recordPublisher{}
 	perMinute := map[int]int{}
@@ -125,6 +129,7 @@ func TestLongestPublicationWaitsSpread(t *testing.T) {
 }
 
 func TestFiftyFailingSessionsDoNotDelayAFreshOne(t *testing.T) {
+	t.Parallel()
 	b := openRecordBench(t, true)
 	ctx := t.Context()
 	// Every session looks fresh and has its own owner, so neither the lanes nor the

@@ -19,6 +19,7 @@ import (
 // A pull that fails after its claim reaches no worker, so it must not hold the recording
 // until the lease ends, nor use up the attempts that keep the recording alive.
 func TestAFailedPullGivesItsRecordingsBack(t *testing.T) {
+	t.Parallel()
 	store, _, pool, q := openSessionHTTPTestStores(t)
 	gpu := sessionGPU{store: store, queue: q, lease: time.Minute, maxAttempts: 5}
 	seedVendorWork(t, &gpu, []session.Route{session.GPU, session.GPU})
@@ -57,6 +58,7 @@ func TestAFailedPullGivesItsRecordingsBack(t *testing.T) {
 }
 
 func TestARecordingIsGivenBackOnceWhenTheReplyIsLost(t *testing.T) {
+	t.Parallel()
 	store, _, pool, q := openSessionHTTPTestStores(t)
 	gpu := sessionGPU{store: store, queue: q, lease: time.Minute, maxAttempts: 5}
 	seedVendorWork(t, &gpu, []session.Route{session.GPU})

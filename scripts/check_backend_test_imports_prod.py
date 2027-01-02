@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = Path(__file__).with_name("backend_test_imports_prod_baseline.txt")
 PRODUCTION = set(
-    "routers utils database services models config dependencies pusher main app_roles llm_gateway omi_logging scripts".split()
+    "routers utils database services models config dependencies pusher main app_roles llm_gateway omi_logging scripts charts".split()
 )
 
 

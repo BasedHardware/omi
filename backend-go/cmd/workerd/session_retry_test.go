@@ -11,6 +11,7 @@ import (
 )
 
 func TestRecordingHeldThenFailedActivity(t *testing.T) {
+	t.Parallel()
 	f, wire := closedUpload(t, false)
 	f.store.RecordingReads = true
 	f.runtime.writer.RecordingReads = true

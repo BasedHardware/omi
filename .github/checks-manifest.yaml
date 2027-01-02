@@ -1435,6 +1435,11 @@ checks:
     triggers: ["web/admin/grafana/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "the Business Omi TV board artifact must stay aligned with its source builder and embed contract"
+  - id: grafana-dashboard-lint
+    command: ["python3", "backend/scripts/audit_grafana_panels.py", "--lint-only", "backend/charts/monitoring/dashboards"]
+    triggers: ["backend/charts/monitoring/dashboards/**", "backend/scripts/audit_grafana_panels.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "2027-01-01 panel audit: Backend API Monitoring shipped two tables Cloud Monitoring rejected with HTTP 400 (ALIGN_NONE plus a reducer) and three log panels that stayed silently empty without a projectId; no check read these files"
   - id: web-llm-gateway-only
     command: ["python3", ".github/scripts/check_web_llm_gateway_only.py"]
     triggers: ["web/**/*.js", "web/**/*.jsx", "web/**/*.mjs", "web/**/*.ts", "web/**/*.tsx", "web/**/package.json", ".github/scripts/check_web_llm_gateway_only.py", ".github/checks-manifest.yaml"]

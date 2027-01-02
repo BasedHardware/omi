@@ -112,10 +112,6 @@ repository capability, not a deployed or currently serving value.
    `update_channel` was measured unreliable (person-side channel null or
    `stable` for most Beta installs). Bundle identity is the authority.
 
-`BetaDogfoodRollout` is the shared client shape: non-production requires an
-explicit `OMI_FORCE_*=1` (except where noted), Beta is on unless the kill is
-true, stable is on only when the enable flag is true.
-
 ## Running experiments
 
 Every running experiment links its preregistration doc. `decision: kill`
@@ -426,7 +422,6 @@ and an explicit empty literal renders as `''`.
 | `prepaid-trial-overlap` | Default off. Only verified accounts enrolled in the prepaid-trial-overlap cohort may stop a matching Pro trial after successful prepaid redemption. | backend | firestore | closed | — | — | — | — | pending | undecided | 2026-12-29 | Goal: Churn |
 | `proactivity_v2` | Server v2 proactivity admission; absent or unknown denies | backend, llm-gateway | posthog | closed | — | — | — | expected (enable) | pending | undecided | 2026-11-17 | auditfix |
 | `receipt_long_poll` | Foreground phones wait on the 16 newest upload jobs. Finished jobs write Redis notes before waking the waiter. Only named jobs are read; paced status polling recovers missed notes. Off: ordinary status polling only. | mobile, backend | posthog | closed | — | — | — | absent (enable) | pending | undecided | 2026-12-09 | Goal: Pipeline |
-| `screen_activity_lossless_sync` | Enable lossless screen sync on stable | macos | posthog | closed | — | — | — | absent (enable) | graduate | on | 2026-11-06 | uicleanup |
 | `shared_capture_receipts` | Negotiate 15-second foreground custody packs and borrow verified original frames on WAL upload. | backend, mobile | posthog | closed | — | — | — | absent (enable) | pending | undecided | 2026-12-18 | Goal: Pipeline |
 | `stage_queues` | Rollout switch for the builder queue split; it only chooses where the next stage of an account's conversation work runs. On: the grouping task (grouping, outline, title; queue conversations-v3) enqueues one task per owed summary to conversations-v3-summary (the rewrite of an automatic conversation's summary to conversations-v3-memory, the lowest priority), a summary leaves memory extraction owed on the conversation and a task on conversations-v3-memory does it, and a builder wake that carries a user's End travels on conversations-v3-user, where one task groups the account and writes that conversation's summary. An enqueue that fails (a queue that does not exist yet included) runs the stage in the task that tried. Absent or false: every stage runs inside the grouping task on the shared queue. | backend | posthog | closed | — | — | — | absent (enable) | pending | on | 2026-12-14 | Goal: Pipeline |
 | `summary-generation-v2` | Mobile conversation-detail summary redesign: Not summarized yet card, Summarize with template sheet, summary source chips and inline failure cards; client-evaluated, default off; reliability fixes and the single in-tab progress state ship without it | mobile | posthog | closed | — | — | — | absent (enable) | pending | undecided | 2026-11-16 | uicleanup |
@@ -1006,7 +1001,7 @@ and an explicit empty literal renders as `''`.
 | `mobile-wal-temporary-503-retry-off` | True lets a 503 at least 72 hours after the first refusal park a phone recording for good; false or absent retries it once a day | mobile | posthog | inverted | — | — | — | expected (kill) | keep | keep | — | Goal: Pipeline |
 | `negative_feedback_remediation_kill` | Stop negative-feedback remediation on macOS | macos | posthog | inverted | — | — | — | expected (kill) | keep | keep | — | unowned |
 | `pendant_stop_question_off` | True suppresses the in-app pendant-stop question. False, absent or unreadable keeps it on. | mobile | posthog | open | — | — | — | absent (kill) | keep | keep | — | Goal: Churn |
-| `screen_activity_lossless_sync_kill` | Beta lossless screen sync stop | macos | posthog | inverted | — | — | — | expected (kill) | keep | keep | — | auditfix |
+| `screen_activity_lossless_sync_kill` | Lossless screen sync stop, beta and stable | macos | posthog | inverted | — | — | — | expected (kill) | keep | keep | — | auditfix |
 | `screen_task_jev_gate` | Default-on screen OCR text dedupe gate using Jev; explicit false is the kill switch; flag read failures keep it on | macos | posthog | open | — | — | — | expected (enable) | keep | keep | — | auditfix |
 | `silent-device-push` | Normal switch and values of the 24 h silent-device push. No rule leaves the push to SILENT_DEVICE_PUSH_MODE with its built-in values; an inactive rule turns it off; variant dry_run makes it a dry run. The payload sets its two titles, body, tap target, send hour, daily cap, hours of silence and text in other languages. | backend | posthog | open | — | — | — | absent (payload) | keep | keep | — | Goal: Churn |
 | `summary-ready-push` | Normal switch and values of the summary-ready push. No rule leaves the push to SUMMARY_READY_PUSH_MODE with its built-in values; an inactive rule turns it off; variant dry_run makes it a dry run. The payload sets its title, plain body, whether the body is built from the summary, tap target, local send hours, daily cap and text in other languages. | backend | posthog | open | — | — | — | absent (payload) | keep | keep | — | Goal: Churn |
@@ -2573,3 +2568,4 @@ admission.
 | `CALLS_RECAP_MODE_SERVE_UID_SHA256S` | 2026-11-28 | David 2026-11-28 (card prod-shadows-settled-retire-the-dead): retire; 24h readout 6% agree. #26580 bound off on every reader; no serve cohort was ever set in prod, so every account served legacy. Code path deleted. |
 | `RECAP_WINDOW_MODE` | 2026-12-22 | SCA-6618: recap inputs are the finished conversations no earlier recap covered; the calendar_day window and its backfill walk are deleted. Never set in prod config. |
 | `FIRST_WEEK_FORCED_CLOSE_ENABLED` | 2027-01-01 | K-086. Removed the forced first-week attempt, which never ran in production; the first-week guarantee stays. |
+| `screen_activity_lossless_sync` | 2027-01-01 | David 2026-11-09 and 2026-11-17: graduate. 100% on stable Macs since 2026-12-08; new Macs are on unless screen_activity_lossless_sync_kill is on. Macs released before this ignore that kill switch and read this rule: leave it at 100%. To roll them back: omi_flags.py set screen_activity_lossless_sync --rollout 0 --reason <incident>; to roll back newer ones: omi_flags.py set screen_activity_lossless_sync_kill --active --rollout 100 --reason <incident>. |

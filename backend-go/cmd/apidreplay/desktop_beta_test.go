@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
 
 type betaVector struct {
@@ -149,18 +149,25 @@ func (v betaFixtures) source(t *testing.T, row betaVector) *githubreleases.Candi
 	return githubreleases.NewCandidates(token, nil, localEvidence{target})
 }
 
-func TestDesktopBeta(t *testing.T)      { replayBeta(t, "beta", 55) }
-func TestDesktopIncidents(t *testing.T) { replayBeta(t, "incidents", 64) }
+func TestDesktopBeta(t *testing.T) {
+	t.Parallel()
+	replayBeta(t, "beta", 55)
+}
+
+func TestDesktopIncidents(t *testing.T) {
+	t.Parallel()
+	replayBeta(t, "incidents", 64)
+}
+
 func replayBeta(t *testing.T, file string, count int) {
 	t.Helper()
-	host := os.Getenv("FIRESTORE_EMULATOR_HOST")
+	host := docstoretest.Host()
 	if host == "" && os.Getenv("TEST_FIRESTORE_REQUIRED") != "1" {
 		t.Skip("run through scripts/with-firestore.sh")
 	}
 	if host == "" {
 		t.Fatal("missing Firestore emulator")
 	}
-	redis := redistest.Open(t, os.Getenv)
 	var v betaFixtures
 	readPublisherCases(t, file, &v)
 	if len(v.Cases) != count {
@@ -177,12 +184,13 @@ func replayBeta(t *testing.T, file string, count int) {
 
 	for _, row := range v.Cases {
 		t.Run(row.Name, func(t *testing.T) {
+			t.Parallel()
 			source := v.source(t, row)
 			mount := publisherMount(source)
 			if file == "incidents" {
 				mount = operatorMount(source)
 			}
-			replayOne(t, host, redis, v.expand(t, row), row.Path, "desktop-control-beta-"+row.Name, mount, nil)
+			replayOne(t, host, leaseRedis(t), v.expand(t, row), row.Path, "desktop-control-beta-"+row.Name, mount, nil)
 		})
 	}
 }

@@ -4,8 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"os"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -17,37 +15,20 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
+// testStore gives the test its own copy of the migrated database.
 func testStore(t *testing.T) (*Store, *queue.Store) {
 	t.Helper()
-	h := queuetest.Open(t, queuetest.Policy())
-	pool, poolErr := pgxpool.New(t.Context(), h.URL)
-	if poolErr != nil {
-		t.Fatal(poolErr)
+	h := queuetest.OpenCopy(t, migrated, queuetest.Policy())
+	pool, err := pgxpool.New(t.Context(), h.URL)
+	if err != nil {
+		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	s := New(pool, h.Store)
-	if err := s.Migrate(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Migrate(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Ready(t.Context()); err == nil || !strings.Contains(err.Error(), "sessionprivacy.Migrate") {
-		t.Fatalf("missing publication dependency: %v", err)
-	}
-	for _, file := range []string{"002_privacy.sql", "004_purge.sql", "005_refused_staging.sql", "008_purge_wait.sql"} {
-		raw, err := os.ReadFile("../sessionprivacy/migrations/" + file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := pool.Exec(t.Context(), string(raw)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return s, h.Store
+	return New(pool, h.Store), h.Store
 }
 
 func TestAdmitIdempotentAndOwnerScoped(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	in := session.Chunk{UID: "owner", Key: session.Key("owner", 100, sha256.Sum256([]byte("clip"))),
 		CaptureStart: 100, CaptureEnd: 101, State: session.Pending, Route: session.GPU,
@@ -88,6 +69,7 @@ func TestAdmitIdempotentAndOwnerScoped(t *testing.T) {
 }
 
 func TestSilentIntakeRecordsWithoutCreatingSession(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	intake := session.Intake{Queue: q, Store: s}
 	audio := session.Audio{Bytes: []byte("quiet"), CaptureStart: 100, Duration: 1, Silent: true}
@@ -102,6 +84,7 @@ func TestSilentIntakeRecordsWithoutCreatingSession(t *testing.T) {
 }
 
 func TestSealRejectsLateAppendAtPriorEpoch(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	const uid = "sealing-owner"
 	in := session.Chunk{UID: uid, Key: session.Key(uid, 100, sha256.Sum256([]byte("clip"))),
@@ -137,12 +120,14 @@ func TestSealRejectsLateAppendAtPriorEpoch(t *testing.T) {
 }
 
 func TestSealBetweenExternalPartsNeverCommitsPartialCustody(t *testing.T) {
+	t.Parallel()
 	for _, full := range []bool{true, false} {
 		name := "seal_between_parts"
 		if full {
 			name = "committed_manifest_survives_seal"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s, q := testStore(t)
 			const uid = "external-owner"
 			key := session.Key(uid, 100, sha256.Sum256([]byte("one")))

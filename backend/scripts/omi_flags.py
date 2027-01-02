@@ -79,7 +79,12 @@ def load_registry(path: Path = REGISTRY_PATH) -> dict[str, dict[str, Any]]:
         if getattr(yaml, '__with_libyaml__', False)
         else yaml.safe_load(source)
     )
-    return {row['key']: row for row in data.get('flags', []) if row.get('kind') == 'posthog'}
+    rows = {row['key']: row for row in data.get('flags', []) if row.get('kind') == 'posthog'}
+    # A retired row that still names `surfaces` has a rule released apps read: keep it writable for a rollback.
+    for row in data.get('retired') or []:
+        if row.get('kind') == 'posthog' and row.get('surfaces'):
+            rows[row['key']] = {**row, 'lifecycle': 'retired'}
+    return rows
 
 
 def registry_entry(registry: dict[str, dict[str, Any]], key: str) -> dict[str, Any]:
@@ -628,6 +633,7 @@ def cmd_delete(args: argparse.Namespace) -> None:
 def cmd_import(args: argparse.Namespace) -> None:
     registry = load_registry()
     rows = posthog_rows()
+    registry = {key: row for key, row in registry.items() if row.get('lifecycle') != 'retired'}
     requested = args.keys.split(',') if args.keys else sorted(set(rows) & set(registry))
     keys = []
     for key in requested:

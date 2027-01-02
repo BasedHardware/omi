@@ -110,6 +110,7 @@ func checkUploadLookup(t *testing.T, name string, plans map[string]uploadPlanNod
 // One owner holds 3,000 chunks among 2,500 tenants. Upload status polls must
 // read only the polled upload's chunks and probe queue_tenants by key.
 func TestUploadStatusPlans(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	if _, err := s.pool.Exec(ctx, `
@@ -193,6 +194,7 @@ func tenantArgs(name string) []any {
 }
 
 func TestUploadLookupFastUpdateOff(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	var options []string
 	if err := s.pool.QueryRow(t.Context(), "SELECT reloptions FROM pg_class WHERE oid='session_upload_lookup'::regclass").Scan(&options); err != nil {

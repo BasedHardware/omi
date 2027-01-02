@@ -9,6 +9,7 @@ import (
 )
 
 func TestCoveredReplacementUsesOnlyItsNewReservation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		claim session.AllowanceClaim
@@ -18,6 +19,7 @@ func TestCoveredReplacementUsesOnlyItsNewReservation(t *testing.T) {
 		{"funded", fullCover, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newCoverFixture(t)
 			admitClaimed(t, f.Store, "owner", 1000, 60, metered(60))
 			leases, claimErr := f.Claim(t.Context(), session.GPU, 1, 120, time.Minute)

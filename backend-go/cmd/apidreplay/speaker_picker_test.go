@@ -12,6 +12,7 @@ import (
 )
 
 func TestSpeakerPicker(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "speakers-picker"), func(t *testing.T, e env) apix.Unit {
 		t.Helper()
 		s := &speakerstailstore.Store{Docs: e.Docs, Clock: e.Clock, Codec: crypt.New(speechTestKey)}

@@ -21,23 +21,20 @@ enum ScreenActivitySyncState: Int {
 }
 
 enum ScreenActivityLosslessSyncFeature {
-  static let flagName = "screen_activity_lossless_sync"
   static let killSwitchFlagName = "screen_activity_lossless_sync_kill"
   private static let localOverrideName = "OMI_FORCE_LOSSLESS_SCREEN_SYNC"
 
-  /// Development bundles dogfood by default. Beta is on unless killed — it is the channel this
-  /// is meant to be exercised on, and its backend is the one carrying the rest of the rollout.
-  /// Stable stays on the legacy path until the PostHog flag is explicitly enabled, so the
-  /// migration ships dark without changing production traffic.
+  /// On for every Mac unless the kill switch is on. A missing or unread kill switch leaves it on.
   @MainActor static var isEnabled: Bool {
-    if AppBuild.isNonProduction {
-      return ProcessInfo.processInfo.environment[localOverrideName] != "0"
-    }
-    return BetaDogfoodRollout.isEnabled(
-      flagName: flagName,
-      killSwitchFlagName: killSwitchFlagName,
-      localOverrideName: localOverrideName
+    isEnabled(
+      isNonProduction: AppBuild.isNonProduction,
+      localOverrideValue: ProcessInfo.processInfo.environment[localOverrideName],
+      isKilled: PostHogManager.shared.isFeatureEnabled(killSwitchFlagName)
     )
+  }
+
+  static func isEnabled(isNonProduction: Bool, localOverrideValue: String?, isKilled: Bool) -> Bool {
+    isNonProduction ? localOverrideValue != "0" : !isKilled
   }
 }
 
@@ -47,7 +44,7 @@ enum ScreenActivityLosslessSyncFeature {
 /// activity questions.
 ///
 /// The lossless path uses durable per-row delivery state and treats embeddings as an optional,
-/// later projection. The legacy cursor remains only as the flag-off rollback path.
+/// later projection. The legacy cursor remains only as the kill-switch rollback path.
 actor ScreenActivitySyncService {
   static let shared = ScreenActivitySyncService()
 

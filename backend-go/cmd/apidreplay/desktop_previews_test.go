@@ -24,6 +24,7 @@ func publisherMount(source updates.CandidateSource) build {
 }
 
 func TestDesktopPublishersPython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "desktop-control"), publisherMount(nil))
 }
 
@@ -54,12 +55,13 @@ func readPublisherCases(t *testing.T, name string, out any) {
 }
 
 func TestDesktopPublisherValidation(t *testing.T) {
+	t.Parallel()
 	replayDesktopValidation(t, "validation", 108, publisherMount(nil))
 }
 
 func replayDesktopValidation(t *testing.T, fixture string, count int, mount build) {
 	t.Helper()
-	host, redis := desktopStores(t)
+	host := desktopStores(t)
 	var cases []json.RawMessage
 	readPublisherCases(t, fixture, &cases)
 	if len(cases) != count {
@@ -70,6 +72,9 @@ func replayDesktopValidation(t *testing.T, fixture string, count int, mount buil
 		if err := json.Unmarshal(raw, &c); err != nil {
 			t.Fatal(err)
 		}
-		t.Run(c.ID, func(t *testing.T) { replayOne(t, host, redis, raw, c.When.Path, c.ID, mount, nil) })
+		t.Run(c.ID, func(t *testing.T) {
+			t.Parallel()
+			replayOne(t, host, leaseRedis(t), raw, c.When.Path, c.ID, mount, nil)
+		})
 	}
 }
