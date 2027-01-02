@@ -132,10 +132,13 @@ func serve(ctx context.Context, cfg config, store *queue.Store, kit *kitstore.St
 	stopChecks := startEntitlementChecks(ctx, store, units.Entitlement)
 	defer stopChecks()
 
+	// Open requests keep their context through the shutdown and lose it after.
+	requests, cancelRequests := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelRequests()
 	api := &api{store: store, workers: workers, client: client, final: final, units: units, kit: kit, metrics: m}
 	server := &http.Server{Handler: withRequestDeadline(api.routes()), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
 		WriteTimeout: 90 * time.Second, IdleTimeout: 75 * time.Second, MaxHeaderBytes: 32 << 10,
-		BaseContext: func(net.Listener) context.Context { return ctx },
+		BaseContext: func(net.Listener) context.Context { return requests },
 	}
 	if cfg.replayListen {
 		if _, err := fmt.Fprintln(os.Stdout, ln.Addr().String()); err != nil {
@@ -159,7 +162,9 @@ func serve(ctx context.Context, cfg config, store *queue.Store, kit *kitstore.St
 	// The root context is already cancelled; shutdown gets its own deadline.
 	shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTime)
 	defer cancel()
-	if server.Shutdown(shutdown) != nil {
+	shutdownErr := server.Shutdown(shutdown)
+	cancelRequests()
+	if shutdownErr != nil {
 		if err := server.Close(); err != nil {
 			slog.Warn("forced server close failed")
 		}

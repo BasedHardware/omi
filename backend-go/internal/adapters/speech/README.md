@@ -50,8 +50,8 @@ At-most-once charging still applies once the request may have reached Modulate.
 The client uses a private transport with no environment proxy, so a customer
 upload cannot share `http.DefaultTransport`. The reserved Soniox client uses the
 same kind of transport and no whole-request timeout: uploads and the paid create
-run until the caller's deadline, and each poll, transcript read or DELETE gets
-at most 20 seconds. Callers must keep the vendor route
+run until the caller's deadline or the 120 seconds `SendReserved` allows one call,
+whichever is first. Each poll, transcript read or DELETE gets at most 20 seconds. Callers must keep the vendor route
 fixed for the operation. `Recover` reads successfully committed replies;
 otherwise it returns `ErrNotCommitted` for operator reconciliation. This policy
 favors at-most-once charging over guaranteed completion. The stored response

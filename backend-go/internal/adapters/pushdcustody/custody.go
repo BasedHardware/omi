@@ -39,6 +39,9 @@ var (
 // callTimeout is the timeout=10 every Python storage call in this path carries.
 const callTimeout = 10 * time.Second
 
+// recheckTimeout bounds the tombstone check repeated after the caller's deadline.
+const recheckTimeout = 5 * time.Second
+
 // Fence is the owner's write fence, checked around every object.
 type Fence interface {
 	// WithWriteFence includes the same checks in each route transaction.
@@ -212,6 +215,13 @@ func (w Writer) archive(ctx context.Context, o object) (committed, error) {
 	// A purge may list this prefix while the upload is in flight: re-check after the
 	// commit and never issue custody for data deleted during the write.
 	deleted, err := w.Fence.CheckCommitted(ctx, o.uid, o.conversationID)
+	if err != nil && fresh && ctx.Err() != nil {
+		// The caller's time ran out with this object just written. Ask once more, so that a
+		// deletion already made still erases it. Any other answer leaves the outcome unknown.
+		if gone, againErr := w.recheck(ctx, o); gone || errors.Is(againErr, docstore.ErrOwnerDeleting) {
+			deleted, err = gone, againErr
+		}
+	}
 	if fresh && errors.Is(err, docstore.ErrOwnerDeleting) {
 		// The account purge may already have swept this prefix. Remove only what this call
 		// wrote: a reused generation has a receipt, and a cancelled deletion keeps it.
@@ -225,6 +235,12 @@ func (w Writer) archive(ctx context.Context, o object) (committed, error) {
 		return committed{}, errors.Join(ErrDeleted, w.erase(context.WithoutCancel(ctx), path, generation))
 	}
 	return committed{path: path, generation: strconv.FormatInt(generation, 10), digest: digest}, nil
+}
+
+func (w Writer) recheck(ctx context.Context, o object) (bool, error) {
+	call, cancel := context.WithTimeout(context.WithoutCancel(ctx), recheckTimeout)
+	defer cancel()
+	return w.Fence.CheckCommitted(call, o.uid, o.conversationID)
 }
 
 const maxManifestBytes = 4 << 20

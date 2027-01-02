@@ -75,8 +75,8 @@ func readyAfter(started <-chan struct{}, ready func(context.Context) error) func
 }
 
 func runTasks(ctx context.Context, tasks []func(context.Context) error) error {
-	lifetime, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
+	lifetime, cancel := context.WithCancel(ctx)
+	defer cancel()
 	ended := make(chan error, len(tasks))
 	for _, task := range tasks {
 		go func() { ended <- task(lifetime) }()
@@ -85,7 +85,7 @@ func runTasks(ctx context.Context, tasks []func(context.Context) error) error {
 	for range tasks {
 		if err := <-ended; err != nil {
 			failed = errors.Join(failed, err)
-			cancel(err)
+			cancel()
 		}
 	}
 	return failed

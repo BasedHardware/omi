@@ -38,9 +38,13 @@ func serve(ctx, startup context.Context, cfg config, store *queue.Store, sink *s
 		return err
 	}
 	defer func() { err = errors.Join(err, closeLeader(ctx, leader)) }()
+	// held ends only when leadership is lost. The tasks' context cannot say so: a signal or
+	// another task's error may cancel it first.
+	held, lost := context.WithCancel(context.WithoutCancel(ctx))
+	defer lost()
 	started := make(chan struct{})
 	tasks := []func(context.Context) error{
-		func(ctx context.Context) error { return watchLeader(ctx, leader, m) },
+		func(ctx context.Context) error { return watchLeader(ctx, leader, lost, m) },
 		func(ctx context.Context) error {
 			return serveHTTP(ctx, ":8080", healthHandler(ctx.Done(), readyAfter(started, rt.ready)))
 		},
@@ -48,7 +52,7 @@ func serve(ctx, startup context.Context, cfg config, store *queue.Store, sink *s
 		func(ctx context.Context) error { rt.purge(ctx); return nil },
 	}
 	if cfg.ingest && len(cfg.cohort) != 0 {
-		tasks = append(tasks, func(ctx context.Context) error { return rt.runActive(ctx, started) })
+		tasks = append(tasks, func(ctx context.Context) error { return rt.runActive(ctx, held, started) })
 	} else {
 		close(started)
 	}
@@ -87,7 +91,7 @@ func (rt runtime) ready(ctx context.Context) error {
 	return nil
 }
 
-func (rt runtime) runActive(ctx context.Context, started chan<- struct{}) (err error) {
+func (rt runtime) runActive(ctx, held context.Context, started chan<- struct{}) (err error) {
 	cfg := rt.config
 	startup, cancel := context.WithTimeout(ctx, 20*time.Second)
 	reader, err := openMeteredReader(startup, cfg, rt.budget)
@@ -113,7 +117,7 @@ func (rt runtime) runActive(ctx context.Context, started chan<- struct{}) (err e
 		Queue: rt.store, Python: source, Sink: rt.sink, Units: units, Clock: rt.clock, Budget: passLimit,
 		Config: shadow.Config{Cohort: cfg.cohort, Namespace: cfg.namespace, MaxUnitsPerPass: cfg.maxUnits},
 	}
-	return runWorkers(ctx, rt.store, map[string]queue.Handler{
+	return runWorkers(ctx, held, rt.store, map[string]queue.Handler{
 		batchunit.Kind: cohortHandler{units: units, cohort: cfg.cohort, budget: rt.budget},
 	}, drainTime, func() {
 		close(started)
@@ -138,8 +142,9 @@ const drainTime = 20 * time.Second
 
 // runWorkers runs workers while poll does. The end of ctx ends poll, never a running
 // handler: Drain stops intake, gives handlers the grace, then cancels them and returns
-// their leases. A replica that lost leadership gets no grace, as another may now lead.
-func runWorkers(ctx context.Context, store *queue.Store, handlers map[string]queue.Handler, grace time.Duration, poll func()) error {
+// their leases. The end of held, which is the loss of leadership, ends the grace at any
+// point, as another replica may now lead.
+func runWorkers(ctx, held context.Context, store *queue.Store, handlers map[string]queue.Handler, grace time.Duration, poll func()) error {
 	parent, cancelWorkers := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancelWorkers()
 	workers, err := queue.Start(parent, store, handlers, func(error) { slog.Warn("shadow queue operation failed") })
@@ -148,10 +153,7 @@ func runWorkers(ctx context.Context, store *queue.Store, handlers map[string]que
 	}
 	defer workers.Stop()
 	poll()
-	if errors.Is(context.Cause(ctx), errLeadershipLost) {
-		grace = 0
-	}
-	drain, cancelDrain := context.WithTimeout(parent, grace)
+	drain, cancelDrain := context.WithTimeout(held, grace)
 	defer cancelDrain()
 	if workers.Drain(drain) != nil {
 		return errors.New("shadow worker drain failed")

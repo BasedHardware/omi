@@ -278,6 +278,68 @@ func TestTombstonedMediaIsErasedAfterTheCallersDeadline(t *testing.T) {
 	}
 }
 
+// lateFence loses its first committed check to the end of the caller's context. Later
+// checks get the embedded fence's answer.
+type lateFence struct {
+	*fence
+	expire context.CancelFunc
+	checks int
+}
+
+func (f *lateFence) CheckCommitted(ctx context.Context, uid, cid string) (bool, error) {
+	if f.checks++; f.checks == 1 {
+		f.expire()
+	}
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	return f.fence.CheckCommitted(ctx, uid, cid)
+}
+
+func TestFreshMediaIsRecheckedWhenTheDeadlineCutsTheCommittedCheck(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		answer  *fence
+		reused  bool
+		want    error
+		deletes int
+	}{
+		{"tombstoned", &fence{tombstoned: true}, false, ErrDeleted, 1},
+		{"owner deleting", &fence{commitErr: docstore.ErrOwnerDeleting}, false, docstore.ErrOwnerDeleting, 1},
+		{"not deleted", &fence{}, false, context.Canceled, 0},
+		{"second check fails", &fence{commitErr: errUnreadable}, false, context.Canceled, 0},
+		{"reused generation", &fence{tombstoned: true}, true, context.Canceled, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			store, w := writer(t, &fence{})
+			sealed := window(t, "conv-1")
+			if tc.reused {
+				if _, err := w.Commit(t.Context(), "uid-1", false, sealed); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, _, before := store.counts()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			late := &lateFence{fence: tc.answer, expire: cancel}
+			w.Fence = late
+			_, err := w.Commit(ctx, "uid-1", false, sealed)
+			if !errors.Is(err, tc.want) || (tc.deletes == 0 && errors.Is(err, ErrDeleted)) {
+				t.Fatalf("Commit() = %v, want %v", err, tc.want)
+			}
+			wantChecks, wantObjects := 2, before+1-tc.deletes
+			if tc.reused {
+				wantChecks, wantObjects = 1, before
+			}
+			if _, deletes, objects := store.counts(); deletes != tc.deletes || objects != wantObjects || late.checks != wantChecks {
+				t.Fatalf("deletes=%d objects=%d checks=%d; want %d, %d, %d", deletes, objects, late.checks, tc.deletes, wantObjects, wantChecks)
+			}
+		})
+	}
+}
+
 // storageProbe is a GCS endpoint that counts every request and fails it.
 func storageProbe(t *testing.T) (*gcs.ObjectsService, *atomic.Int64) {
 	t.Helper()
