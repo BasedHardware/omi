@@ -22,7 +22,11 @@
 
 #if CODEC_OPUS
 #define CODEC_PACKAGE_SAMPLES 160
-#define CODEC_OUTPUT_MAX_BYTES CODEC_PACKAGE_SAMPLES * 2 // Let's assume that 16bit is enough
+// The phone decodes each notification as one Opus frame. Limit the encoder
+// itself to the smallest supported ATT MTU minus ATT and audio headers.
+#define MINIMAL_PACKET_SIZE 100
+#define NET_BUFFER_HEADER_SIZE 3
+#define CODEC_OUTPUT_MAX_BYTES (MINIMAL_PACKET_SIZE - 3 - NET_BUFFER_HEADER_SIZE)
 #define CODEC_OPUS_APPLICATION OPUS_APPLICATION_RESTRICTED_LOWDELAY
 #define CODEC_OPUS_BITRATE 32000
 #define CODEC_OPUS_VBR 1 // Or 1

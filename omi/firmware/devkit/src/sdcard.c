@@ -352,7 +352,8 @@ int save_offset(uint32_t offset)
     sys_put_le32(offset, buf);
     struct fs_file_t file;
     fs_file_t_init(&file);
-    int rc = fs_open(&file, "/SD:/info.txt", FS_O_WRITE | FS_O_CREATE);
+    /* A short overwrite must not retain the previous cursor's high bytes. */
+    int rc = fs_open(&file, "/SD:/info.txt", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC);
     if (rc < 0) {
         return rc;
     }
