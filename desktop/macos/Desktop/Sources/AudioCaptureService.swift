@@ -75,10 +75,30 @@ class AudioCaptureService: @unchecked Sendable {
   // can otherwise freeze both the main thread and the microphone callback.
   private var captureDeviceIsBuiltIn = false
   private var captureDeviceIsBluetooth = false
+  private var streamFormat: AudioStreamBasicDescription?
   private var ioProcID: AudioDeviceIOProcID?
   private var defaultDeviceListenerBlock: AudioObjectPropertyListenerBlock?
   private var deviceFormatListenerBlock: AudioObjectPropertyListenerBlock?
-  private var isCapturing = false
+  private let captureLock = NSLock()
+  private var captureEpoch: UInt64 = 0
+  private var captureActive = false
+  private var isCapturing: Bool {
+    get { captureLock.withLock { captureActive } }
+    set { captureLock.withLock { captureActive = newValue } }
+  }
+
+  func currentCaptureEpoch() -> UInt64 {
+    captureLock.withLock { captureEpoch }
+  }
+
+  static func shouldCommitReconfiguredStart(isCapturing: Bool, epochAtStart: UInt64, epochNow: UInt64) -> Bool {
+    isCapturing && epochAtStart == epochNow
+  }
+
+  static func shouldTearDownIOProc(isCapturing: Bool, hasProc: Bool) -> Bool {
+    hasProc
+  }
+
   /// When the current reconfiguration episode began, on a monotonic clock; nil when not
   /// reconfiguring. Deliberately not `Date`: this is a budget, and a wall clock can be
   /// stepped by NTP or by the user mid-episode, which would either cut the retries short
@@ -193,7 +213,11 @@ class AudioCaptureService: @unchecked Sendable {
   private let decayRate: Float = 0.85  // Decay multiplier per frame (lower = faster decay)
 
   // Device change handling
-  private var isReconfiguring = false
+  private var reconfiguring = false
+  private var isReconfiguring: Bool {
+    get { captureLock.withLock { reconfiguring } }
+    set { captureLock.withLock { reconfiguring = newValue } }
+  }
   private let listenerQueue = DispatchQueue(label: "com.omi.audiocapture.listener")
 
   // Silent-mic watchdog state — tracks peak amplitude within a ~1 second window
@@ -387,11 +411,12 @@ class AudioCaptureService: @unchecked Sendable {
     registerActiveCapture(deviceID: inputDeviceID)
 
     // 2. Get device stream format
-    guard let streamFormat = getStreamFormat(for: deviceID) else {
+    guard let streamFormat = AudioInputStream.getStreamFormat(for: deviceID) else {
       unregisterActiveCapture()
       throw AudioCaptureError.noInputAvailable
     }
 
+    self.streamFormat = streamFormat
     detectedSampleRate = streamFormat.mSampleRate
     log("AudioCapture: Hardware format - \(streamFormat.mSampleRate)Hz, \(streamFormat.mChannelsPerFrame) channels")
 
@@ -440,13 +465,11 @@ class AudioCaptureService: @unchecked Sendable {
           userInfo: [NSLocalizedDescriptionKey: "Failed to create IOProc: \(ioProcStatus)"])
       )
     }
-    self.ioProcID = validProcID
 
     // 7. Start the device
     let startStatus = AudioDeviceStart(deviceID, validProcID)
     guard startStatus == noErr else {
       AudioDeviceDestroyIOProcID(deviceID, validProcID)
-      self.ioProcID = nil
       unregisterActiveCapture()
       throw AudioCaptureError.engineStartFailed(
         NSError(
@@ -455,55 +478,65 @@ class AudioCaptureService: @unchecked Sendable {
       )
     }
 
-    isCapturing = true
+    captureLock.withLock {
+      ioProcID = validProcID
+      captureActive = true
+    }
     log("AudioCapture: Started capturing")
 
     // 8. Install property listeners for device changes
     installPropertyListeners()
   }
 
+  private func takeIOProc() -> AudioDeviceIOProcID? {
+    captureLock.withLock {
+      defer { ioProcID = nil }
+      return ioProcID
+    }
+  }
+
   /// Stop capturing audio
   func stopCapture() {
-    resetSilentMicWatchdog()
-    guard isCapturing else { return }
-
-    removePropertyListeners()
-
-    // Capture values before clearing state so we can dispatch the heavy
-    // CoreAudio calls off the main thread.
-    let procID = self.ioProcID
-    let devID = self.deviceID
-
+    captureLock.lock()
+    captureEpoch &+= 1
+    guard captureActive || reconfiguring || ioProcID != nil else {
+      captureLock.unlock()
+      resetSilentMicWatchdog()
+      return
+    }
+    captureActive = false
+    reconfiguring = false
+    // Take exclusive ownership. The queue can only publish a different proc after this.
+    let procID = ioProcID
+    let devID = procID == nil ? kAudioObjectUnknown : deviceID
     ioProcID = nil
-    deviceID = kAudioObjectUnknown
-    isCapturing = false
-    isReconfiguring = false
-    isTrackingOverrideDevice = false
+    captureLock.unlock()
+    resetSilentMicWatchdog()
 
-    // Do NOT release the state handleAudioInput reads (callbacks, converter,
-    // formats, detectedSampleRate) here: the CoreAudio HAL IO thread can still be
-    // inside handleAudioInput until AudioDeviceStop below returns, and nil-ing
-    // ARC references from the main thread races its reads (torn retain/release →
-    // intermittent crash on stop; detectedSampleRate=0 would divide-by-zero the
-    // resample math). The serial audioQueue quiesces the IOProc first and then
-    // clears; startCapture assigns this state on the same queue, so a stop's
-    // clear and a restart's fresh assignment can never interleave.
-    // AudioDeviceStop can block waiting for the IO thread — run off main thread.
+    // Serialize listener removal with installation, even if the owner drops its last reference.
+    audioQueue.async { self.removePropertyListeners() }
     let teardownToken = activeCaptureToken
     audioQueue.async { [weak self] in
-      if let procID = procID, devID != kAudioObjectUnknown {
+      if let procID, devID != kAudioObjectUnknown {
         AudioDeviceStop(devID, procID)
         AudioDeviceDestroyIOProcID(devID, procID)
       }
-      // Token unregister: releases physical ownership only after the HAL
-      // teardown above completes, still runs if the service was deallocated
-      // while this block waited, and can never collide with a replacement
-      // service's registration (no reliance on weak self or address identity).
+      // Drain any other proc published before this queue block ran.
+      if let self {
+        if let live = self.takeIOProc(), self.deviceID != kAudioObjectUnknown {
+          AudioDeviceStop(self.deviceID, live)
+          AudioDeviceDestroyIOProcID(self.deviceID, live)
+        }
+        self.deviceID = kAudioObjectUnknown
+        self.isTrackingOverrideDevice = false
+      }
       AudioCaptureService.unregisterActiveCapture(token: teardownToken)
+      // Only release callback state once both HAL stops have quiesced the IO thread.
       guard let self else { return }
       self.onAudioChunk = nil
       self.onAudioLevel = nil
       self.audioConverter = nil
+      self.streamFormat = nil
       self.inputFormat = nil
       self.targetFormat = nil
       self.detectedSampleRate = 0.0
@@ -754,29 +787,6 @@ class AudioCaptureService: @unchecked Sendable {
     return string as String
   }
 
-  /// Get stream format for a device on input scope
-  private func getStreamFormat(for deviceID: AudioObjectID) -> AudioStreamBasicDescription? {
-    var address = AudioObjectPropertyAddress(
-      mSelector: kAudioDevicePropertyStreamFormat,
-      mScope: kAudioDevicePropertyScopeInput,
-      mElement: kAudioObjectPropertyElementMain
-    )
-
-    var format = AudioStreamBasicDescription()
-    var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
-
-    let status = AudioObjectGetPropertyData(
-      deviceID,
-      &address,
-      0,
-      nil,
-      &size,
-      &format
-    )
-
-    return status == noErr ? format : nil
-  }
-
   /// Frames a `sourceSampleRate`→`targetSampleRate` conversion of `frameCount` input
   /// frames produces. Returns 0 when the source rate is unknown (0): dividing by a
   /// zero rate yields `.infinity`, and `AVAudioFrameCount(.infinity)` traps the
@@ -786,7 +796,8 @@ class AudioCaptureService: @unchecked Sendable {
     frameCount: AVAudioFrameCount, sourceSampleRate: Double, targetSampleRate: Double
   ) -> AVAudioFrameCount {
     guard frameCount > 0, sourceSampleRate > 0, targetSampleRate > 0 else { return 0 }
-    return AVAudioFrameCount(ceil(Double(frameCount) * targetSampleRate / sourceSampleRate))
+    // Allow one extra frame for fractional resampler carry between callbacks.
+    return AVAudioFrameCount(exactly: ceil(Double(frameCount) * targetSampleRate / sourceSampleRate) + 1) ?? 0
   }
 
   /// Linear16 chunks at or below the watchdog's five-count floor are silence.
@@ -807,42 +818,16 @@ class AudioCaptureService: @unchecked Sendable {
   private func handleAudioInput(_ inputData: UnsafePointer<AudioBufferList>?, timestamp: UnsafePointer<AudioTimeStamp>?)
   {
     guard isCapturing,
-      let bufferList = inputData?.pointee,
-      let converter = audioConverter,
-      let targetFmt = targetFormat,
-      let inputFmt = inputFormat
+      let inputData, let streamFormat,
+      let converter = audioConverter, let targetFmt = targetFormat, let inputFmt = inputFormat,
+      let decoder = AudioPCMDecoder(inputData, format: streamFormat),
+      let inputBuffer = AVAudioPCMBuffer(pcmFormat: inputFmt, frameCapacity: decoder.frameCount),
+      let mono = inputBuffer.floatChannelData?[0]
     else { return }
-
-    let buffer = bufferList.mBuffers
-    guard let data = buffer.mData, buffer.mDataByteSize > 0 else { return }
-
-    let bytesPerFrame = UInt32(MemoryLayout<Float32>.size) * buffer.mNumberChannels
-    guard bytesPerFrame > 0 else { return }
-    let frameCount = buffer.mDataByteSize / bytesPerFrame
-    guard frameCount > 0 else { return }
-
-    // Create mono input buffer for converter
-    guard let inputBuffer = AVAudioPCMBuffer(pcmFormat: inputFmt, frameCapacity: frameCount) else { return }
+    let frameCount = decoder.frameCount
     inputBuffer.frameLength = frameCount
+    decoder.decodeMono(into: mono)
 
-    let srcPtr = data.assumingMemoryBound(to: Float32.self)
-    let channelCount = Int(buffer.mNumberChannels)
-    guard let floatData = inputBuffer.floatChannelData else { return }
-    let monoPtr = floatData[0]
-
-    if channelCount >= 2 {
-      // Mix stereo to mono by averaging channels
-      for i in 0..<Int(frameCount) {
-        let left = srcPtr[i * channelCount]
-        let right = srcPtr[i * channelCount + 1]
-        monoPtr[i] = (left + right) / 2.0
-      }
-    } else {
-      // Already mono, just copy
-      memcpy(monoPtr, srcPtr, Int(buffer.mDataByteSize))
-    }
-
-    // Convert to target format (16kHz mono)
     let outputFrameCapacity = Self.resampledFrameCapacity(
       frameCount: frameCount, sourceSampleRate: detectedSampleRate, targetSampleRate: targetSampleRate)
     guard outputFrameCapacity > 0,
@@ -862,10 +847,11 @@ class AudioCaptureService: @unchecked Sendable {
       return inputBuffer
     }
 
-    converter.convert(to: outputBuffer, error: &error, withInputFrom: inputBlock)
+    let conversion = converter.convert(to: outputBuffer, error: &error, withInputFrom: inputBlock)
 
-    if let error = error {
-      logError("AudioCapture: Conversion error", error: error)
+    if conversion == .error || error != nil {
+      converter.reset()
+      if let error { logError("AudioCapture: Conversion error", error: error) }
       return
     }
 
@@ -878,7 +864,7 @@ class AudioCaptureService: @unchecked Sendable {
     var windowPeak: Int16 = 0
 
     for i in 0..<processedFrameLength {
-      let sample = channelData[i]
+      let sample = channelData[i].isFinite ? channelData[i] : 0
       // Clamp and convert to Int16 range (-32768 to 32767)
       let pcmSample = Int16(max(-32768, min(32767, sample * 32767)))
       pcmData.append(pcmSample)
@@ -1082,8 +1068,13 @@ class AudioCaptureService: @unchecked Sendable {
   /// Handle audio configuration change (e.g., user switched microphone)
   /// Runs on audioQueue to avoid blocking the main thread.
   private func handleConfigurationChange() {
-    guard isCapturing, !isReconfiguring else { return }
-    isReconfiguring = true
+    guard
+      captureLock.withLock({
+        guard capturing, !reconfiguring else { return false }
+        reconfiguring = true
+        return true
+      })
+    else { return }
     // One clock per reconfiguration episode, not per attempt: the budget is how long the
     // device may take to come back, so it must span the whole retry chain.
     reconfigurationStartedAt = DispatchTime.now()
@@ -1093,10 +1084,10 @@ class AudioCaptureService: @unchecked Sendable {
     DispatchQueue.main.async { routeHandler?() }
 
     // Stop IOProc on old device
-    if let procID = ioProcID, deviceID != kAudioObjectUnknown {
+    if let procID = takeIOProc(), deviceID != kAudioObjectUnknown {
       AudioDeviceStop(deviceID, procID)
       AudioDeviceDestroyIOProcID(deviceID, procID)
-      ioProcID = nil
+      streamFormat = nil
     }
 
     // Remove old format listener (device may have changed).
@@ -1149,6 +1140,7 @@ class AudioCaptureService: @unchecked Sendable {
   }
 
   private func reconfigureAfterChange(retryCount: Int) {
+    let epochAtStart = currentCaptureEpoch()
     guard
       Self.shouldRunDeferredReconfiguration(
         isCapturing: isCapturing,
@@ -1171,7 +1163,7 @@ class AudioCaptureService: @unchecked Sendable {
     registerActiveCapture(deviceID: newDeviceID)
 
     // Get new format
-    guard let streamFormat = getStreamFormat(for: deviceID) else {
+    guard let streamFormat = AudioInputStream.getStreamFormat(for: deviceID) else {
       log("AudioCapture: Failed to get stream format (attempt \(retryCount + 1))")
       retryOrGiveUp(retryCount: retryCount)
       return
@@ -1183,6 +1175,7 @@ class AudioCaptureService: @unchecked Sendable {
       return
     }
 
+    self.streamFormat = streamFormat
     detectedSampleRate = streamFormat.mSampleRate
     log(
       "AudioCapture: New hardware format - \(streamFormat.mSampleRate)Hz, \(streamFormat.mChannelsPerFrame) channels (attempt \(retryCount + 1))"
@@ -1224,18 +1217,37 @@ class AudioCaptureService: @unchecked Sendable {
       retryOrGiveUp(retryCount: retryCount)
       return
     }
-    self.ioProcID = validProcID
 
-    // Start device
+    guard
+      Self.shouldCommitReconfiguredStart(
+        isCapturing: isCapturing, epochAtStart: epochAtStart, epochNow: currentCaptureEpoch())
+    else {
+      AudioDeviceDestroyIOProcID(deviceID, validProcID)
+      // The new proc remains local until start succeeds, so stop cannot destroy it twice.
+      isReconfiguring = false
+      self.streamFormat = nil
+      return
+    }
     let startStatus = AudioDeviceStart(deviceID, validProcID)
     guard startStatus == noErr else {
       logError("AudioCapture: Failed to start device: \(startStatus) (attempt \(retryCount + 1))")
       AudioDeviceDestroyIOProcID(deviceID, validProcID)
-      self.ioProcID = nil
       retryOrGiveUp(retryCount: retryCount)
       return
     }
 
+    let committed = captureLock.withLock {
+      guard captureEpoch == epochAtStart, captureActive else { return false }
+      ioProcID = validProcID
+      return true
+    }
+    guard committed else {
+      // Stop arrived inside AudioDeviceStart. Quiesce before releasing callback state.
+      AudioDeviceStop(deviceID, validProcID)
+      AudioDeviceDestroyIOProcID(deviceID, validProcID)
+      self.streamFormat = nil
+      return
+    }
     updateDefaultDeviceListener()
     installDeviceFormatListener()
 
@@ -1377,24 +1389,15 @@ class AudioCaptureService: @unchecked Sendable {
   }
 
   deinit {
-    if isCapturing {
-      removePropertyListeners()
-      if let procID = ioProcID, deviceID != kAudioObjectUnknown {
-        // Call the HAL teardown directly — do NOT `audioQueue.sync` here.
-        // deinit can run *on* audioQueue (e.g. the last reference is released
-        // inside an audioQueue block), and dispatching sync to the current
-        // queue deadlocks. The object has no remaining references, so no
-        // concurrent audioQueue work can touch it; these HAL calls are
-        // thread-safe, so a direct call completes cleanup before deallocation
-        // (which `audioQueue.async` could not guarantee).
-        AudioDeviceStop(deviceID, procID)
-        AudioDeviceDestroyIOProcID(deviceID, procID)
-      }
-      // Direct-teardown path only: after stopCapture() the queued audioQueue
-      // block owns the release (by owner identity, surviving dealloc) and it
-      // must not happen before AudioDeviceStop completes — unregistering here
-      // in that case would mark the device free while its IOProc is alive.
-      unregisterActiveCapture()
+    if isCapturing { removePropertyListeners() }
+    // The last reference can be released on audioQueue itself. Never sync-dispatch here.
+    if Self.shouldTearDownIOProc(isCapturing: isCapturing, hasProc: ioProcID != nil),
+      let procID = ioProcID, deviceID != kAudioObjectUnknown
+    {
+      AudioDeviceStop(deviceID, procID)
+      AudioDeviceDestroyIOProcID(deviceID, procID)
     }
+    // A queued stop owns its token until physical teardown completes.
+    if isCapturing { unregisterActiveCapture() }
   }
 }
