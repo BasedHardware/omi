@@ -510,7 +510,7 @@ integration.
 
 The maintenance leader can also hand recently admitted, still-held units to the same path, oldest first:
 
-- `BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS` (60 seconds to six hours) plus account admission to `recovery_fresh_dispatch` enable this
+- `BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS` (60 seconds to six hours) enables this
   pass. `BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS` must exceed the fresh window and may extend to the seven-day held expiry, draining
   older work in batches of one eighth the dispatch size. Both default to off; the ordinary sweep keeps serving other units.
 - Past the catch-up window the sweep parks a dormant `held` unit (`quarantine_parked`), except a language-guarded unit with no recovery
@@ -717,13 +717,12 @@ Writers without this code keep the wait.
 [Ambient ASR](changes/2026-12-16-fresh-ambient.md) uses idle capacity above 15 min.
 Fresh head waits cap at 10 s.
 
-### Head wait: retry timer and gone-head skip (per-account rules)
+### Head wait: retry timer and gone-head skip
 
-Both are parts of Omi flag store rule `commit_wake`, read per owner on every
-ordered-merge commit (`config/reliability_experiments.py`,
-`merge_wait.timer_on` and `merge_wait.skip_on`); no rule or an inactive rule
-is off, and the head wait itself is unchanged. The serving scans' pace has a
-rule of its own, `batch_scan_pace`, which is one switch for every account.
+Both apply to every account on every ordered-merge commit; the head wait itself
+is unchanged. The serving scans read old stock at most once per 900 s per process, and so the follow-up
+discovery page unless `BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS` is set (`0` reads every
+pass). The newest-commits read runs on every pass.
 
 Retry timer: a commit refused only because a ready row is still inside the head wait leaves the instant that wait ends
 (`OrderedMerge.wait_due`). The GPU pump sets one in-memory timer per owner (at most 4,096) and drains the owner again one to three seconds

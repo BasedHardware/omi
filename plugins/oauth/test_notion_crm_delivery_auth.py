@@ -60,7 +60,6 @@ class NotionCrmDeliveryAuthTests(unittest.TestCase):
         )
         env.start()
         self.addCleanup(env.stop)
-        os.environ.pop('OMI_NOTION_CRM_AUTH_MODE', None)
 
         self.redis = FakeRedis()
         redis_patch = patch.object(plugin_db, 'r', self.redis)
@@ -102,22 +101,22 @@ class NotionCrmDeliveryAuthTests(unittest.TestCase):
             json=payload if payload is not None else self.conversation,
         )
 
-    def test_enforce_rejects_unsigned_request_without_reading_credentials_or_writing(self):
-        with patch.dict(os.environ, OMI_NOTION_CRM_AUTH_MODE='enforce'):
-            response = self.post(uid=self.uid)
-        self.assertEqual(response.status_code, 401)
+    def test_unsigned_request_is_rejected_without_reading_credentials_or_writing(self):
+        self.assertEqual(self.post(uid=self.uid).status_code, 401)
+        # The retired setting must not reopen the route.
+        with patch.dict(os.environ, {'OMI_NOTION_CRM_AUTH_MODE': 'transition'}):
+            self.assertEqual(self.post(uid=self.uid).status_code, 401)
         self.connection_mock.assert_not_called()
         self.row_mock.assert_not_called()
 
     def test_signed_delivery_uses_verified_subject_and_consumes_nonce(self):
         headers = self.signed_headers()
-        with patch.dict(os.environ, OMI_NOTION_CRM_AUTH_MODE='enforce'):
-            response = self.post(uid=self.other, headers=headers)
-            self.assertEqual(response.status_code, 401)
-            self.row_mock.assert_not_called()
+        response = self.post(uid=self.other, headers=headers)
+        self.assertEqual(response.status_code, 401)
+        self.row_mock.assert_not_called()
 
-            response = self.post(uid=self.uid, headers=headers)
-            self.assertEqual(response.status_code, 200)
+        response = self.post(uid=self.uid, headers=headers)
+        self.assertEqual(response.status_code, 200)
         self.connection_mock.assert_called_once_with(self.uid)
         self.row_mock.assert_called_once()
         self.assertEqual(self.row_mock.call_args.args[0], 'notion-key')
@@ -127,8 +126,7 @@ class NotionCrmDeliveryAuthTests(unittest.TestCase):
         self.assertIn(nonce_key(claims), self.redis.store)
         self.assertGreater(nonce_ttl(claims), 0)
 
-        with patch.dict(os.environ, OMI_NOTION_CRM_AUTH_MODE='enforce'):
-            replay = self.post(uid=self.uid, headers=headers)
+        replay = self.post(uid=self.uid, headers=headers)
         self.assertEqual(replay.status_code, 401)
         self.assertEqual(self.row_mock.call_count, 1)
 
@@ -147,25 +145,13 @@ class NotionCrmDeliveryAuthTests(unittest.TestCase):
             ('changed JSON', valid, {**self.conversation, 'id': 'changed'}),
             ('blank signature', {DELIVERY_HEADER: ''}, self.conversation),
         )
-        with patch.dict(os.environ, OMI_NOTION_CRM_AUTH_MODE='enforce'):
-            for label, headers, payload in cases:
-                with self.subTest(label=label):
-                    response = self.post(uid=self.uid, headers=headers, payload=payload)
-                    self.assertEqual(response.status_code, 401)
+        for label, headers, payload in cases:
+            with self.subTest(label=label):
+                response = self.post(uid=self.uid, headers=headers, payload=payload)
+                self.assertEqual(response.status_code, 401)
         self.row_mock.assert_not_called()
 
-    def test_transition_keeps_legacy_unsigned_delivery_and_counts_it(self):
-        with self.assertLogs('oauth.notion_crm_auth', level='WARNING') as logs:
-            response = self.post(uid=self.uid)
-        self.assertEqual(response.status_code, 200)
-        self.connection_mock.assert_called_once_with(self.uid)
-        self.row_mock.assert_called_once()
-        self.assertEqual(
-            [record.getMessage() for record in logs.records],
-            ['notion_crm_unsigned_request_count=1'],
-        )
-
-    def test_transition_never_accepts_malformed_or_mismatched_credentials(self):
+    def test_malformed_or_mismatched_credentials_are_rejected(self):
         valid = self.signed_headers()
         wrong_subject = self.signed_headers(uid=self.other)
         with patch.object(conversation_created, 'get_notion_crm_connection') as lookup:
@@ -180,29 +166,16 @@ class NotionCrmDeliveryAuthTests(unittest.TestCase):
                     self.assertEqual(response.status_code, 401)
             lookup.assert_not_called()
 
-    def test_enforce_fails_closed_when_configuration_is_missing(self):
-        with patch.dict(os.environ, OMI_NOTION_CRM_AUTH_MODE='enforce'):
-            with patch.dict(os.environ, OMI_PLUGIN_VERIFY_KEYS=''):
-                self.assertEqual(self.post(uid=self.uid).status_code, 503)
-            with patch.dict(os.environ, OMI_NOTION_CRM_AUTH_MODE='unknown'):
-                self.assertEqual(self.post(uid=self.uid).status_code, 503)
+    def test_missing_keys_fail_closed(self):
+        headers = self.signed_headers()
+        with patch.dict(os.environ, OMI_PLUGIN_VERIFY_KEYS=''):
+            self.assertEqual(self.post(uid=self.uid).status_code, 503)
+            self.assertEqual(self.post(uid=self.uid, headers=headers).status_code, 503)
+        self.connection_mock.assert_not_called()
         self.row_mock.assert_not_called()
 
-    def test_transition_keeps_legacy_unsigned_delivery_without_keys(self):
-        with patch.dict(os.environ, OMI_PLUGIN_VERIFY_KEYS=''), self.assertLogs(
-            'oauth.notion_crm_auth', level='WARNING'
-        ) as logs:
-            response = self.post(uid=self.uid)
-        self.assertEqual(response.status_code, 200)
-        self.row_mock.assert_called_once()
-        self.assertEqual(
-            [record.getMessage() for record in logs.records],
-            ['notion_crm_unsigned_request_count=1'],
-        )
-
-    def test_unsigned_request_without_account_is_rejected_in_transition(self):
-        response = self.post(uid=False)
-        self.assertEqual(response.status_code, 400)
+    def test_unsigned_request_without_account_is_rejected(self):
+        self.assertEqual(self.post(uid=False).status_code, 401)
         self.row_mock.assert_not_called()
 
 

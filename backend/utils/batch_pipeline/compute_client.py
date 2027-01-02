@@ -386,7 +386,7 @@ class ComputeClient:
         return receipt
 
     def commit_wake(self, owner_ids: list[str]) -> int:
-        """Reliability experiment commit_wake: tell the serving backend which owners just got a commit.
+        """Tell the serving backend which owners just got a commit.
 
         One attempt with a short timeout. The wake is a hint; the serving sweep stays the backstop.
         """

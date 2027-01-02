@@ -106,7 +106,7 @@ for _stopped in ('under_a_day', 'over_a_day'):
 END_LOCK_WAIT_SECONDS = Histogram(
     'omi_conversations_v3_end_lock_wait_seconds',
     'Seconds the builder pass of a user End spent getting the account builder lock, by how it ended: free '
-    '(not held), busy (held, answered at once), got or gave_up (after waiting, end_priority.py), stopped',
+    '(not held), got or gave_up (after waiting, end_priority.py), stopped',
     ['outcome'],
     buckets=(0.25, 0.5, 1, 2, 3, 5, 8, 12),
 )

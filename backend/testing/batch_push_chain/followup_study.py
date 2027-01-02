@@ -2,13 +2,11 @@
 
 Arms, each in a world of its own on its own Firestore emulator, with the same old stock and the same load:
 
-- ``A``: today. The follow-up discovery read runs on every serving pass of every process.
+- ``A``: The follow-up discovery read runs on every serving pass of every process.
 - ``B``: that read paced to the interval and nothing else
   (``BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS``, the way ``push_pace`` reads it).
 
-Rule ``commit_wake`` is on for the cohort accounts in every arm and rule ``batch_scan_pace`` is off in
-every arm, so the first scan (the projection sweep) reads on every pass everywhere and only the follow-up
-step differs.
+The projection sweep runs every pass in both arms. Only the follow-up interval differs.
 
 What runs is the harness of ``tests/integration/test_batch_push_wakes_whole_chain_firestore.py``: the
 production pump with a scripted GPU, several writing instances running ``start_serving_from_env`` and the
@@ -76,7 +74,6 @@ os.environ.setdefault('ENCRYPTION_SECRET', 'omi_emulator_proof_key_32_bytes_ok')
 os.environ.setdefault('OPENAI_API_KEY', 'fake-key-for-hermetic-tests')
 
 from testing.batch_push_chain import collect as rows  # noqa: E402 - the environment above comes first
-from testing.batch_push_chain.common import RULES  # noqa: E402
 from testing.batch_push_chain.plans import COMPRESSED, PRODUCTION, Timing, account, owner_id, unit  # noqa: E402
 from testing.batch_push_chain.stack import Instance, Stack, World, free_port, listening, wait_for  # noqa: E402
 
@@ -594,11 +591,8 @@ def run_arm(arm: str, shape: Shape, root: Path, seed_only: bool = False) -> dict
     try:
         plan = study_plan(stack.run, shape)
         settings = {**timing.settings(), INTERVAL_SETTING: str(shape.interval if spec['paced'] else 0)}
-        # ``pace=False`` in every arm on purpose: that argument is rule ``batch_scan_pace``, which also
-        # paces the projection sweep. A paced arm is paced through INTERVAL_SETTING above, the setting
-        # ``push_pace.followup_interval_seconds`` reads with the rule off, so only the follow-up step
-        # differs between arms.
-        world = stack.world(f'arm-{arm.lower()}', rules=RULES, pace=False, settings=settings, tick=timing.tick)
+        # Keep the sweep unpaced and vary only the explicit follow-up interval.
+        world = stack.world(f'arm-{arm.lower()}', pace=False, settings=settings, tick=timing.tick)
         marks = {'begin': time.time()}
         # Seeding: the worker commits the whole stock with no instance up, then seeding instances on a
         # short tick write it. Both orders of work contend for the emulator's collection locks otherwise.

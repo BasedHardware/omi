@@ -226,7 +226,7 @@ def speech_floor_evidence():
 
 
 def speech_floor_payload(duration, spans, worker_seconds=None):
-    """A unit with less speech than the floor closes without a vendor call (speech_first_lid).
+    """A unit with less speech than the floor closes without a vendor call.
 
     ``spans`` are the strict CPU VAD spans (possibly none); ``worker_seconds`` is the bound GPU VAD receipt's
     measure when there is one. It projects as silence does; the evidence and provider name the floor."""

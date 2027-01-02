@@ -18,7 +18,7 @@ setup or cleanup fails or reclamation is disabled. See the [change note](changes
 
 Python `FIRESTORE_READ_LEVERS` default to 100. Use 0 to revert. Only when `conversation_day_list_cursor` echoes `X-Omi-Day-Cursor: 1` can the client resume via `X-Omi-Next-Cursor`. Send cumulative offset for fallback. Off ignores cursors. Home unchanged.
 Commit checks each joining recording’s deletion marker. [Rules](changes/2026-12-26-builder-reads-the-deletion-marker.md).
-`conversation_reconcile_snapshot_reuse` lets the first `lean_builder_pass` load reuse pending snapshots of linked sources. Retries read fresh. Commit checks lease, revisions and tombstones. [Checks](changes/2026-12-19-firestore-origin-reads.md).
+`conversation_reconcile_snapshot_reuse` lets the first live builder load reuse pending snapshots of linked sources. Retries read fresh. Commit checks lease, revisions and tombstones. [Checks](changes/2026-12-19-firestore-origin-reads.md).
 
 Exports omit deleted spans, require claims for pending sources and set `export_complete: false` for unknown bounds. [Rules](changes/2026-12-23-interval-disclosure.md).
 [Apps](changes/2026-12-24-app-reads-deleted-pieces.md), [MCP and the developer API](changes/2026-12-25-mcp-developer-deleted-pieces.md) read only retained intervals.
@@ -38,7 +38,7 @@ A card's delete mark commits with `deleted_spans` on its recordings, or with `se
 
 ## Manual End and builder lock contention
 
-The per-account `end_lock_priority` rule defaults off and applies to manual End deliveries on the independent user lane. On its first pass, an admitted delivery that finds the builder lease held may make 8 more claim attempts at one-second intervals over an eight-second retry budget. An already-started Firestore claim can finish later. A two-second Redis marker identifies the waiting End. Before an outline model call, a background pass may yield the lease and schedule a next-minute wake. It retains previously completed outlines. The first yield opens a 60-second window per account. Up to four passes can yield in that window, and later yields do not extend it. Once capped, the next background pass ignores the marker for the rest of its run. A Redis fault leaves the ordinary builder lease authoritative. The task retry response remains the existing route contract.
+This applies to manual End deliveries on the independent user lane. On its first pass, a delivery that finds the builder lease held may make 8 more claim attempts at one-second intervals over an eight-second retry budget. An already-started Firestore claim can finish later. A two-second Redis marker identifies the waiting End. Before an outline model call, a background pass may yield the lease and schedule a next-minute wake. It retains previously completed outlines. The first yield opens a 60-second window per account. Up to four passes can yield in that window, and later yields do not extend it. Once capped, the next background pass ignores the marker for the rest of its run. A Redis fault leaves the ordinary builder lease authoritative. The task retry response remains the existing route contract.
 
 ## Recording-derived conversations v3
 
@@ -92,7 +92,7 @@ They must share a device clock, source and lock setting. Closed batch-live captu
 explicit producer origin. A manual End, another published interval or the two-hour cap bounds the extension.
 A qualifying burst can finish appending speech after the card's single late notes rewrite has been used.
 See the [change note](changes/2026-12-04-home-receipts-and-late-bursts.md).
-With `pending_audio_card` enabled, the phone's first default Home page shows one unstored `processing`
+The phone's first default Home page shows one unstored `processing`
 row (`tile_state: transcribing`) for queued, untranscribed audio captured in the last 2 hours. A stretch
 qualifies with at least 60 s of audio ending at least 120 s ago. Omit it if a conversation overlaps it
 or an open conversation's last speech falls within 5 minutes of it.

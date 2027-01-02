@@ -67,7 +67,7 @@ def test_terminal_empty_policy_cannot_dispose_positive_worker_speech_without_cpu
         soniox.assert_not_called()
 
 
-@pytest.mark.parametrize('seconds', [0.032, 1.5, 4.384])
+@pytest.mark.parametrize('seconds', [1.5, 4.384])
 def test_ordinary_worker_speech_survives_zero_cpu_vad(setup, monkeypatch, legacy_dependencies, seconds):
     client, _, binding, artifacts, modulate, soniox, recovery, _ = ordinary(setup, monkeypatch, legacy_dependencies)
     worker_receipt(client, seconds)
@@ -85,8 +85,6 @@ def test_ordinary_worker_speech_survives_zero_cpu_vad(setup, monkeypatch, legacy
         (20.00025, 2.008125, 'no_owned_words'),
         (6.4294375, 1.0828125, 'empty_asr'),
         (10, 1.38375, 'no_owned_words'),
-        (8.1, 0.945, 'no_owned_words'),
-        (10, 0.725625, 'no_owned_words'),
         (30.4655625, 2.87775, 'no_owned_words'),
         (10.66, 4.62375, 'empty_asr'),
     ],
@@ -117,6 +115,21 @@ def test_observed_held_geometry_recovers_without_erasing_acoustic_speech(
     soniox.assert_not_called()
     assert recovery.recover('bad', binding.owner_id) == 'held'
     modulate.assert_called_once()
+
+
+@pytest.mark.parametrize('seconds', [0.032, 0.725625, 0.945])
+def test_ordinary_worker_speech_under_the_floor_closes_without_a_vendor_call(
+    setup, monkeypatch, legacy_dependencies, seconds
+):
+    client, _, binding, artifacts, modulate, soniox, recovery, _ = ordinary(setup, monkeypatch, legacy_dependencies)
+    worker_receipt(client, seconds)
+    assert recovery.recover('bad', binding.owner_id) == 'recovered'
+    payload = artifacts.persist_recovery_result.call_args.args[1]
+    assert payload['outcome'] == 'no_recoverable_speech'
+    assert payload['words'] == []
+    assert payload['worker_vad_speech_seconds'] == pytest.approx(seconds)
+    modulate.assert_not_called()
+    soniox.assert_not_called()
 
 
 @pytest.mark.parametrize('proof', ['missing', 'wrong_input', 'subframe'])

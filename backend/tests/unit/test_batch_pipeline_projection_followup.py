@@ -12,7 +12,7 @@ import logging
 import pytest
 
 from database.batch_pipeline_projection import ProjectionBlocked, ProjectionReplay, ProjectionStore
-from utils.batch_pipeline import projection, projection_followup
+from utils.batch_pipeline import projection, projection_followup, push_pace
 from utils.batch_pipeline.contracts import WorkItem, Priority, ProjectionBinding
 from utils.batch_pipeline.serving import Serving
 from utils.batch_pipeline.scheduler import owner_key as binding_owner_key
@@ -121,6 +121,10 @@ def test_owner_claim_covers_assignment_but_not_slow_followup_when_enabled(monkey
 
 @pytest.fixture
 def followup(monkeypatch, owner_claim):
+    monkeypatch.delenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', raising=False)
+    monkeypatch.setattr(
+        push_pace, 'SCAN_PACE_SECONDS', 0.0
+    )  # every schedule() here is a pass whose discovery read is due
     projector = projection.Projector(Mock(namespace='synthetic'), Mock())
     binding = ProjectionBinding('owner', 'job', 'content', ('head', 'later'), native_record=True)
     jobs = {
