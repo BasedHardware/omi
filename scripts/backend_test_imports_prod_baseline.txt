@@ -27,7 +27,6 @@ test_backend_test_runner.py
 test_backend_test_runner_selection.py
 test_backend_typecheck_predicate.py
 test_backend_unit_ci_runner.py
-test_backend_unit_selector_output.py
 test_background_task_ratchet.py
 test_batch_admission_stage_metric_is_scraped.py
 test_batch_held_contract.py

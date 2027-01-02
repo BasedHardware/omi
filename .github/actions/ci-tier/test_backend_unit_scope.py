@@ -30,17 +30,30 @@ class Scope(unittest.TestCase):
     def decide(self, files, event="pull_request", text=TEXT, pr="7", code=0, group_files=None):
         return scope.decide(event, text, "BasedHardware/omi", pr, gh(files, code), merge_group_files=group_files)
 
-    def test_app_reader_scope(self):
+    def test_scope_uses_the_selectors_rules(self):
         for event in ("pull_request", "merge_group"):
             for path, expected in (
                 ("app/lib/pages/home/home_deep_links.dart", True),
                 ("app/lib/pages/settings/about_page.dart", False),
+                ("app/lib/models/announcement.dart", True),
+                ("app/lib/models/subscription.dart", True),
+                ("app/lib/models/user_usage.dart", True),
+                ("backend-go/docs/contracts/testdata/listen-edge-v1/audio_batch/added.json", True),
+                ("backend-go/docs/contracts/testdata/listen-edge-v1/sibling/added.json", False),
+                ("contracts/note_citation_contract.json", True),
+                ("contracts/other/note_citation_contract.json", False),
+                ("desktop/macos/Desktop/Sources/Onboarding/OnboardingMemoryLogImportService.swift", True),
+                ("desktop/macos/Desktop/Sources/Onboarding/Removed.swift", True),
+                ("desktop/macos/Desktop/Sources/Services/APIClient/APIClient+Apps.swift", True),
+                ("desktop/windows/src/renderer/src/lib/apiClient.ts", True),
+                ("desktop/windows/README.md", False),
+                ("backend-go/deploy/workerd/values-prod.yaml", True),
             ):
                 with self.subTest(event=event, path=path):
                     applies, reason = self.decide([path], event, group_files=[path])
                     self.assertEqual(applies, expected, reason)
-                    if applies:
-                        self.assertIn("app path referenced by backend unit test", reason)
+                    if applies and event == "merge_group":
+                        self.assertIn("selects backend unit test", reason)
 
     def test_reads_the_workflows_own_push_paths(self):
         paths = scope.workflow_paths(TEXT, "push")
@@ -95,7 +108,9 @@ class Scope(unittest.TestCase):
 
     def test_merge_group_scope_uses_changed_paths_and_cleanly_skips_noops(self):
         self.assertTrue(self.decide([], event="merge_group", group_files=["backend/routers/sync.py"])[0])
-        self.assertFalse(self.decide([], event="merge_group", group_files=[".github/workflows/new.yml"])[0])
+        self.assertFalse(self.decide([], event="merge_group", group_files=[".github/ISSUE_TEMPLATE/new.md"])[0])
+        # The workflow contracts scan every workflow, so the queue runs them for a new one too.
+        self.assertTrue(self.decide([], event="merge_group", group_files=[".github/workflows/new.yml"])[0])
         applies, reason = self.decide([], event="merge_group", group_files=["README.md"])
         self.assertFalse(applies)
         self.assertIn("none of 1", reason)

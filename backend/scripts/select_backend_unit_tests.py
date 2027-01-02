@@ -3,10 +3,11 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Set, Tuple, cast
+from typing import Any, Callable, Dict, Iterable, List, Set, Tuple, cast
 
 import argparse
 import fnmatch
+import functools
 import json
 import os
 import re
@@ -26,7 +27,9 @@ from tests.support.firestore_serving_query_inventory import is_serving_query_inv
 from tests.support.background_task_ratchet_scope import is_background_task_ratchet_path  # noqa: E402
 from tests.support.sync_legacy_ratchet_scope import is_sync_legacy_ratchet_path  # noqa: E402
 from scripts.backend_import_graph import ImportGraph, cached_import_graph  # noqa: E402
+from scripts.inventory_app_client_schemas import MODEL_REST_DTO_FILES, repo_relative_path  # noqa: E402
 from scripts.people_generation_inventory import INVENTORY, SCANNED  # noqa: E402
+from scripts.repo_files_read_by_tests import TREE_SCAN, module_reference, repo_reads  # noqa: E402
 
 # Kill switch for import-graph selection: on unless set to 0/false/off. Off
 # restores the pre-graph behaviour exactly (every graph-eligible path forces
@@ -73,6 +76,7 @@ FULL_RUN_PATHS = (
     'backend/tests/conftest.py',
     'backend/tests/unit/conftest.py',
     'backend/scripts/select_backend_unit_tests.py',
+    'backend/scripts/repo_files_read_by_tests.py',
     'backend/scripts/backend_import_graph.py',
 )
 
@@ -425,6 +429,8 @@ AREA_TESTS = (
             'tests/unit/test_batch_final_pass_runtime.py',
             'tests/unit/test_batch_pipeline_chart.py',
             'tests/unit/test_config_train.py',
+            # Compares the names each deploy drops; #30572 changed them without running it.
+            'tests/unit/test_gpu_fleet_retirement.py',
             'tests/unit/test_runtime_env_sources.py',
             # Renders the listen chart for the seal overlap switch; it went stale unselected after #25660.
             'tests/unit/test_record_seal_cluster_repair_deploy.py',
@@ -879,6 +885,9 @@ def is_selectable_backend_path(path: str) -> bool:
 def path_matches(path: str, pattern: str) -> bool:
     if pattern.endswith('/**'):
         return path.startswith(pattern[:-3].rstrip('/') + '/')
+    if not any(wildcard in pattern for wildcard in '*?['):
+        # PurePath.match compares from the right: package.json would also match web/admin/package.json.
+        return path == pattern
     return PurePosixPath(path).match(pattern)
 
 
@@ -984,8 +993,12 @@ def tests_for_changed_paths(
     max_hops: int | None = None,
 ) -> tuple[list[str], str]:
     full, reason = _select_paths(changed_paths, all_tests, allow_full_suite, None)
-    # App-only changes have no backend import edges to bound. Avoid scanning every test twice.
-    if max_hops is None or not full or all(path.startswith('app/') for path in changed_paths):
+    # Changes outside backend/ have no backend import edges to bound. Avoid scanning every test twice.
+    if (
+        max_hops is None
+        or not full
+        or not any(normalize_changed_path(path).startswith('backend/') for path in changed_paths)
+    ):
         return full, reason
 
     # Use the same fallback and guard decisions as the merge group. Even
@@ -998,34 +1011,101 @@ def tests_for_changed_paths(
     return sorted(nearby | protected_tests(list(reachable - nearby))), reason
 
 
-def app_reader_tests(changed_paths: list[str], all_tests: list[str]) -> set[str]:
-    paths = {path for path in changed_paths if path.startswith('app/')}
+# Modules a test loads to read repository files. Production modules never read outside backend/.
+READER_HELPER_ROOTS = ('tests', 'testing', 'scripts')
+# Names client paths as selection rules, not as files it reads.
+SELECTOR_MODULE = 'scripts/select_backend_unit_tests.py'
+
+
+@functools.lru_cache(maxsize=1)
+def reader_sources(backend: Path, all_tests: tuple[str, ...]) -> tuple[dict[str, str], dict[str, str]]:
+    """The text of every test and of every helper, read once per process."""
+
+    def texts(names: Iterable[str]) -> dict[str, str]:
+        return {name: (backend / name).read_text(encoding='utf-8') for name in names}
+
+    modules = (path.relative_to(backend) for root in READER_HELPER_ROOTS for path in (backend / root).rglob('*.py'))
+    helpers = {module.as_posix() for module in modules if not any(part.startswith('.') for part in module.parts)}
+    return texts(all_tests), texts(sorted(helpers - {*all_tests, SELECTOR_MODULE}))
+
+
+def repo_reader_tests(changed_paths: list[str], all_tests: list[str]) -> set[str]:
+    # Backend sources and workflow contracts already have their own selection rules.
+    paths = {path for path in changed_paths if '/' in path and not path.startswith(('backend/', '.github/'))}
     if not paths:
         return set()
-    tails = {path.removeprefix('app/lib/') for path in paths if path.startswith('app/lib/')}
-    # Collapse pathlib (`/`) and os.path.join (`,`) literal chains, then match path/call refs.
-    join_sep = re.compile(r"""['"]\s*(?:/|,)\s*['"]""")
-    reference = re.compile(
-        r"""(?:(?:/|\b(?:Path|open)\(|\bjoin\([^\n]*?,\s*|\bjoin\(|\b_?read_app_file\()\s*f?['"]([^'"\n]+)['"])"""
-    )
-    readers: set[str] = set()
-    for test in all_tests:
-        source = (BACKEND_DIR / test).read_text(encoding='utf-8')
-        if not any(marker in source for marker in ("'app'", '"app"', 'app/')):
-            continue
-        collapsed = join_sep.sub('/', source)
-        raw_refs = reference.findall(collapsed)
-        refs = {re.sub(r'^(?:\.\./)+', '', ref).split('{', 1)[0].rstrip('/') for ref in raw_refs}
-        has_app_lib = 'app/lib' in refs
-        if paths & refs or (
-            has_app_lib and any(t == r or t.startswith(r + '/') for t in tails for r in refs if '/' in r)
-        ):
-            readers.add(test)
-            continue
-        # Directory refs like `app/scripts` or `app/test/fixtures/storefront_v2` (exclude broad `app/lib`).
-        if any(r.startswith('app/') and r != 'app/lib' and any(p.startswith(r + '/') for p in paths) for r in refs):
-            readers.add(test)
+    reads_paths = _repo_path_matcher(paths)
+    sources, helpers = reader_sources(BACKEND_DIR, tuple(all_tests))
+    readers = {test for test in all_tests if reads_paths(sources[test], test)}
+    # The inventory helper owns these paths. Deleted files are still inputs to its test.
+    schema_test = 'tests/unit/test_app_client_schema_inventory.py'
+    if schema_test in sources and paths & {repo_relative_path(model) for model in MODEL_REST_DTO_FILES}:
+        readers.add(schema_test)
+    pending = [name for name, source in helpers.items() if reads_paths(source, name)]
+    seen = set(pending)
+    while pending:
+        loads = module_reference(pending.pop())
+        readers.update(test for test in all_tests if test not in readers and loads(sources[test]))
+        found = [name for name, source in helpers.items() if name not in seen and loads(source)]
+        seen.update(found)
+        pending.extend(found)
     return readers
+
+
+# Collapse pathlib (`/`) and os.path.join (`,`) literal chains, then match path/call refs.
+JOINED_LITERALS = re.compile(r"""['"]\s*(?:/|,)\s*['"]""")
+PATH_REFERENCE = re.compile(
+    r"""(?:(?:/|\b(?:Path|open)\(|\bjoin\([^\n]*?,\s*|\bjoin\(|\b_?read_app_file\()\s*f?['"]([^'"\n]+)['"])"""
+)
+
+
+@functools.lru_cache(maxsize=None)
+def app_references(source: str) -> frozenset[str]:
+    raw_refs = PATH_REFERENCE.findall(JOINED_LITERALS.sub('/', source))
+    return frozenset(re.sub(r'^(?:\.\./)+', '', ref).split('{', 1)[0].rstrip('/') for ref in raw_refs)
+
+
+def _repo_path_matcher(paths: set[str]) -> Callable[[str, str], bool]:
+    roots = {path.split('/', 1)[0] for path in paths}
+    markers = tuple(marker for root in roots for marker in (f"'{root}'", f'"{root}"', f'{root}/'))
+    names = {PurePosixPath(path).name for path in paths}
+    parents = {str(PurePosixPath(path).parent) for path in paths}
+    folder_parts = [set(folder.split('/')) for folder in parents if '/' in folder]
+    app_paths = {path for path in paths if path.startswith('app/')}
+    tails = {path.removeprefix('app/lib/') for path in app_paths if path.startswith('app/lib/')}
+
+    def names_a_path(source: str) -> bool:
+        # Splitting is slow, so first check that the parts occur at all.
+        if not any(name in source for name in names) and not any(
+            all(part in source for part in parts) for parts in folder_parts
+        ):
+            return False
+        words = set(re.split(r'''['"/\s]''', source))
+        return not names.isdisjoint(words) or any(parts <= words for parts in folder_parts)
+
+    def reads_paths(source: str, module: str) -> bool:
+        # The bare folder name settles most sources in one pass.
+        if not any(root in source for root in roots) or not any(marker in source for marker in markers):
+            return False
+        # Parse only plausible readers. A variable filename can still match its literal parent folder.
+        scans = 'glob(' in source or 'os.walk(' in source
+        if (scans and TREE_SCAN.search(source)) or names_a_path(source):
+            if repo_reads(source, module).match(paths):
+                return True
+        # App tests also use helpers, joins and dynamic directory references.
+        if not app_paths or not any(marker in source for marker in ("'app'", '"app"', 'app/')):
+            return False
+        refs = app_references(source)
+        if app_paths & refs or (
+            'app/lib' in refs and any(t == r or t.startswith(r + '/') for t in tails for r in refs if '/' in r)
+        ):
+            return True
+        # Directory refs like `app/scripts` or `app/test/fixtures/storefront_v2` (exclude broad `app/lib`).
+        return any(
+            r.startswith('app/') and r != 'app/lib' and any(p.startswith(r + '/') for p in app_paths) for r in refs
+        )
+
+    return reads_paths
 
 
 def _select_paths(
@@ -1042,7 +1122,7 @@ def _select_paths(
             ):
                 return all_tests, f'{path} requires the full backend unit suite'
 
-    selected = app_reader_tests(changed_paths, all_tests)
+    selected = repo_reader_tests(changed_paths, all_tests)
     # Cross-cutting cap guard: a new model endpoint must declare a funded gate.
     # Keep this separate from AREA_TESTS so unknown sources retain full-suite fallback.
     if any(
@@ -1076,7 +1156,7 @@ def _select_paths(
         )
     if any(is_firestore_index_guard_path(path) for path in changed_paths):
         selected.update(test for test in FIRESTORE_INDEX_GUARD_TESTS if test in all_tests)
-    if any(is_background_task_ratchet_path(path) for path in changed_paths):
+    if any(path.startswith('backend/') and is_background_task_ratchet_path(path) for path in changed_paths):
         selected.update(test for test in BACKGROUND_TASK_RATCHET_TESTS if test in all_tests)
     if any(is_reason_label_scope_path(path) for path in changed_paths):
         selected.update(test for test in REASON_LABEL_ENUM_TESTS if test in all_tests)
@@ -1103,7 +1183,7 @@ def _select_paths(
         for test, patterns in SOURCE_GUARD_TESTS.items()
         if test in all_tests and any(fnmatch.fnmatch(path, pattern) for path in guarded_paths for pattern in patterns)
     )
-    if any(is_sync_legacy_ratchet_path(path) for path in changed_paths):
+    if any(path.startswith('backend/') and is_sync_legacy_ratchet_path(path) for path in changed_paths):
         selected.update(test for test in SYNC_LEGACY_RATCHET_TESTS if test in all_tests)
     if any(path.startswith(CENSUS_GUARD_PREFIXES) for path in changed_paths):
         selected.update(test for test in CENSUS_GUARD_TESTS if test in all_tests)

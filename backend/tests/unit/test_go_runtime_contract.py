@@ -310,8 +310,24 @@ def test_selector_runs_this_contract_for_every_input(repo):
     assert PurePosixPath(__file__).as_posix().endswith(TEST_PATH)
 
 
+WORKERD_PROD_TESTS = {
+    TEST_PATH,
+    'tests/unit/test_runtime_env_sources.py',
+    'tests/unit/test_serving_podmonitoring_chart.py',
+}
+
+
 def test_selector_picks_this_test_for_a_backend_go_only_change():
     selected, _ = selector.tests_for_changed_paths(
-        [contract.WORKERD_VALUES_PROD], [TEST_PATH, 'tests/unit/test_unrelated.py'], allow_full_suite=False
+        [contract.WORKERD_VALUES_PROD], selector.discover_all_tests(), allow_full_suite=False
     )
-    assert TEST_PATH in selected
+    assert selected == sorted(WORKERD_PROD_TESTS)
+
+
+def test_selector_combines_go_runtime_mapping_with_repository_readers():
+    selected, _ = selector.tests_for_changed_paths(
+        [contract.WORKERD_VALUES_PROD, 'contracts/note_citation_contract.json'],
+        selector.discover_all_tests(),
+        allow_full_suite=False,
+    )
+    assert selected == sorted(WORKERD_PROD_TESTS | {'tests/unit/test_meeting_notes_citation_contract.py'})

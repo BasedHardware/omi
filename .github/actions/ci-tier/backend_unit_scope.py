@@ -6,8 +6,9 @@ check until `ready_for_review`. Non-draft pull requests publish this check and c
 pull request that changes nothing the suite covers, the shards are skipped and the gate job reports success.
 
 Pull requests use the unit workflow's push paths plus Flutter backend client paths. Merge groups
-use backend and Flutter backend client paths. Other callers can use the workflow's pull-request
-paths. Missing or unreadable changed files fail closed.
+use backend and Flutter backend client paths. Both also check paths referenced by backend unit tests.
+Other callers can use the workflow's pull-request paths.
+Missing or unreadable changed files fail closed.
 
     backend_unit_scope.py --workflow .github/workflows/backend-unit-tests.yml --event pull_request \
         --repo OWNER/REPO --pr 123        # writes applies=true|false and reason=... to $GITHUB_OUTPUT
@@ -88,11 +89,13 @@ def changed_files(repo, pr, runner=subprocess.run):
     return [line for line in done.stdout.splitlines() if line]
 
 
-def app_reader(files):
-    if not any(name.startswith("app/") for name in files):
+def selected_test(files):
+    """A backend unit test the selector picks for these paths, by the same rules that later build the shards."""
+    if not any("/" in name and not name.startswith("backend/") for name in files):
         return None
     selector = runpy.run_path(str(Path(__file__).resolve().parents[3] / "backend/scripts/select_backend_unit_tests.py"))
-    return min(selector["app_reader_tests"](files, selector["discover_all_tests"]()), default=None)
+    tests, _ = selector["tests_for_changed_paths"](files, selector["discover_all_tests"](), allow_full_suite=False)
+    return min(tests, default=None)
 
 
 def decide(
@@ -121,8 +124,8 @@ def decide(
             hit = covers(patterns, files) if files else None
             if hit:
                 return True, f"changes {hit!r}"
-            if merge_group_filter == "backend" and (reader := app_reader(files)):
-                return True, f"app path referenced by backend unit test: {reader}"
+            if merge_group_filter == "backend" and (test := selected_test(files)):
+                return True, f"selects backend unit test: {test}"
             if not files:
                 return False, "merge group has no changed paths"
             return False, f"none of {len(files)} merge-group changed paths is covered by the suite"
@@ -148,8 +151,8 @@ def decide(
         hit = covers(patterns, files)
         if hit:
             return True, f"changes {hit}"
-        if reader := app_reader(files):
-            return True, f"app path referenced by backend unit test: {reader}"
+        if test := selected_test(files):
+            return True, f"selects backend unit test: {test}"
         return False, f"none of {len(files)} changed paths is covered by the suite"
     except Exception as error:  # noqa: BLE001 - run the suite rather than skip it on any doubt
         return True, f"scope lookup failed: {error}"
