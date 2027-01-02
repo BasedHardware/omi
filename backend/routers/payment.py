@@ -3022,8 +3022,12 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                 if app_id and uid:
                     if await _deletion_webhook_blocks_entitlement(uid, subscription_id):
                         return {"status": "success", "message": "Account deletion is in progress."}
-                    await run_blocking(db_executor, paid_app, app_id, uid, subscription.get('current_period_end'))
-                    logger.info(f"Paid app entitlement renewed for user {uid}. App: {app_id}")
+                    # Both invoice event types can describe the same payment.
+                    paid_at = (invoice.get('status_transitions') or {}).get('paid_at') or event['created']
+                    await run_blocking(
+                        db_executor, paid_app, app_id, uid, subscription.get('current_period_end'), paid_at
+                    )
+                    logger.info(f"Processed paid app renewal for app {app_id}")
                 if not app_id:
                     await _restore_paid_cancel_grace(invoice, subscription)
                 if metadata.get(monthly_switch.SUPERSEDED_INVOICE_KEY):

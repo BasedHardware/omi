@@ -1082,12 +1082,16 @@ def is_permit_payment_plan_get(uid: str):
 _PAID_APP_RENEWAL_GRACE_SECONDS = 60 * 60 * 24
 
 
-def paid_app(app_id: str, uid: str, current_period_end: Optional[int] = None):
-    expired_seconds = 60 * 60 * 24 * 30  # 30 days
+def paid_app(app_id: str, uid: str, current_period_end: Optional[int] = None, paid_at: Optional[int] = None):
+    now = int(datetime.now(timezone.utc).timestamp())
+    # Checkout uses processing time. Invoice retries share the original payment time.
+    anchor = now if paid_at is None else paid_at
     if current_period_end:
-        period_remaining = current_period_end - int(datetime.now(timezone.utc).timestamp())
-        expired_seconds = max(period_remaining, 0) + _PAID_APP_RENEWAL_GRACE_SECONDS
-    set_user_paid_app(app_id, uid, expired_seconds)
+        expires_at = max(current_period_end, anchor) + _PAID_APP_RENEWAL_GRACE_SECONDS
+    else:
+        expires_at = anchor + 30 * 24 * 60 * 60
+    if expires_at > now:
+        set_user_paid_app(app_id, uid, expires_at)
 
 
 def set_user_app_sub_customer_id(app_id: str, uid: str, customer_id: str):

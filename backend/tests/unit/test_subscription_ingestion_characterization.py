@@ -1202,7 +1202,7 @@ def test_missing_profile_currently_does_not_block_subscription_mutation(lane):
 def test_invoice_only_renews_creator_app(lane, monkeypatch, kind):
     lane.stripe_obj = event(EVENTS[1], 'active')['data']['object']
     lane.stripe_obj['metadata']['app_id'] = 'creator-fixture'
-    lane.event = {'type': kind, 'data': {'object': {'subscription': 'sub-current'}}}
+    lane.event = {'type': kind, 'created': 1900000000, 'data': {'object': {'subscription': 'sub-current'}}}
     monkeypatch.setattr(payment, 'paid_app', lambda *args: lane.calls.append(('paid_app', args)))
     run(lane)
     assert [name for name, _ in lane.calls] == ['paid_app']
