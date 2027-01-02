@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-desktop-macos-settings-on-header-off.png",
+      "platform": "desktop-macos",
+      "description": "Before the fix (0.12.585): Screen Capture switched on in Settings while the header icon still shows capture off",
+      "captured_by": "human",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-desktop-macos-settings-off-header-on.png",
+      "platform": "desktop-macos",
+      "description": "Before the fix (0.12.585): Screen Capture switched off in Settings while the header icon still shows capture on",
+      "captured_by": "human",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-desktop-macos-after-settings-on-header-on.png",
+      "platform": "desktop-macos",
+      "description": "After the fix (local dev build): Screen Capture on in Settings, and the header icon and menu bar show it on",
+      "captured_by": "human",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-desktop-macos-after-settings-off-header-off.png",
+      "platform": "desktop-macos",
+      "description": "After the fix (local dev build): Screen Capture off in Settings, and the header icon and menu bar show it off",
+      "captured_by": "human",
+      "source": "screencapture"
+    }
+  ]
+}
