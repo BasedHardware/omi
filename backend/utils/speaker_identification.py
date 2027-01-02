@@ -160,14 +160,18 @@ def _trim_pcm_audio(pcm_data: bytes, sample_rate: int, start_sec: float, end_sec
 _LATIN_UPPERCASE = ''.join(
     char for char in map(chr, [*range(0x0041, 0x0250), *range(0x1E00, 0x1F00)]) if char.isupper()
 )
-_LATIN_NAME = rf"[{_LATIN_UPPERCASE}][^\W\d_]*"
+_GREEK_UPPERCASE = ''.join(
+    char for char in map(chr, [*range(0x0370, 0x0400), *range(0x1F00, 0x2000)]) if char.isupper()
+)
+_NAME_HYPHEN = r"(?<=[^\W\d_]{2})-"
+_LATIN_NAME = rf"[{_LATIN_UPPERCASE}][^\W\d_]*(?:{_NAME_HYPHEN}[{_LATIN_UPPERCASE}][^\W\d_]+){{0,3}}"
 
 # Language-specific patterns for speaker identification from text
 # Each pattern should have a capture group for the name.
 # The name is expected to be the last capture group.
 SPEAKER_IDENTIFICATION_PATTERNS = {
     'bg': [  # Bulgarian
-        r"\b(Аз съм|аз съм|Казвам се|казвам се|Името ми е|името ми е)\s+([А-Я][а-я]*)\b",
+        rf"\b(Аз съм|аз съм|Казвам се|казвам се|Името ми е|името ми е)\s+([А-Я][а-я]*(?:{_NAME_HYPHEN}[А-Я][а-я]+)*)\b",
     ],
     'ca': [  # Catalan
         rf"\b(Sóc|sóc|Em dic|em dic|El meu nom és|el meu nom és)\s+({_LATIN_NAME})\b",
@@ -186,7 +190,7 @@ SPEAKER_IDENTIFICATION_PATTERNS = {
         rf"\b(ich bin|Ich bin|ich heiße|Ich heiße|mein Name ist|Mein Name ist)\s+({_LATIN_NAME})\b",
     ],
     'el': [  # Greek
-        r"\b(Είμαι|είμαι|Με λένε|με λένε|Το όνομά μου είναι|το όνομά μου είναι)\s+([\u0370-\u03ff\u1f00-\u1fff]+)\b",
+        rf"\b(Είμαι|είμαι|Με λένε|με λένε|Το όνομά μου είναι|το όνομά μου είναι)\s+([\u0370-\u03ff\u1f00-\u1fff]+(?:{_NAME_HYPHEN}[{_GREEK_UPPERCASE}][\u0370-\u03ff\u1f00-\u1fff]+)*)\b",
     ],
     'en': [  # English
         rf"\b(I am|I'm|i am|i'm|My name is|my name is)\s+({_LATIN_NAME})\b",
@@ -250,7 +254,7 @@ SPEAKER_IDENTIFICATION_PATTERNS = {
         rf"\b(Sunt|sunt|Mă numesc|mă numesc|Numele meu este|numele meu este)\s+({_LATIN_NAME})\b",
     ],
     'ru': [  # Russian; Ё/ё sit outside the А-Я/а-я ranges ("Фёдор", "Пётр")
-        r"\b(Я|я|Меня зовут|меня зовут|Моё имя|моё имя)\s+([А-ЯЁ][а-яё]*)\b",
+        rf"\b(Я|я|Меня зовут|меня зовут|Моё имя|моё имя)\s+([А-ЯЁ][а-яё]*(?:{_NAME_HYPHEN}[А-ЯЁ][а-яё]+)*)\b",
     ],
     'sk': [  # Slovak
         rf"\b(Som|som|Volám sa|volám sa)\s+({_LATIN_NAME})\b",
@@ -265,7 +269,7 @@ SPEAKER_IDENTIFICATION_PATTERNS = {
         rf"\b(Benim adım|benim adım)\s+({_LATIN_NAME})\b",
     ],
     'uk': [  # Ukrainian
-        r"\b(Я|я|Мене звати|мене звати|Моє ім'я|моє ім'я)\s+([А-ЯІЇЄҐ][а-яіїєґ]*)\b",
+        rf"\b(Я|я|Мене звати|мене звати|Моє ім'я|моє ім'я)\s+([А-ЯІЇЄҐ][а-яіїєґ]*(?:{_NAME_HYPHEN}[А-ЯІЇЄҐ][а-яіїєґ]+)*)\b",
     ],
     'vi': [  # Vietnamese
         rf"\b(Tôi là|tôi là|Tên tôi là|tên tôi là)\s+({_LATIN_NAME})\b",

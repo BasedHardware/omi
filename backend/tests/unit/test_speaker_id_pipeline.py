@@ -665,6 +665,30 @@ class TestDetectSpeakerFromText:
         assert detection.name == expected_name
         assert detect_speaker_from_text(text, language=lang) == expected_name
 
+    HYPHENATED_CASES = [
+        ("en", "My name is Jean-Pierre.", "Jean-Pierre"),
+        ("en", "Hi, I'm Mary-Kate from design.", "Mary-Kate"),
+        ("en", "Anne-Marie is my name", "Anne-Marie"),
+        ("de", "Ich heiße Karl-Heinz.", "Karl-Heinz"),
+        ("fr", "Je m'appelle Jean-Noël.", "Jean-Noël"),
+        ("hu", "Anna-Mária vagyok", "Anna-Mária"),
+        ("ru", "Меня зовут Анна-Мария.", "Анна-Мария"),
+        ("uk", "Мене звати Анна-Марія.", "Анна-Марія"),
+        ("bg", "Казвам се Ана-Мария.", "Ана-Мария"),
+        ("el", "Με λένε Άννα-Μαρία.", "Άννα-Μαρία"),
+        ("en", "My name is Anna - nice to meet you.", "Anna"),
+        ("en", "My name is Anna-and this is Bob.", "Anna"),
+        ("en", "My name is Bob-I mean Robert.", "Bob"),
+        ("en", "My name is K-A-T-E.", None),
+        ("ru", "Меня зовут А-Н-Н-А.", None),
+        ("el", "Με λένε Άννα-και αυτός είναι ο Νίκος.", "Άννα"),
+    ]
+
+    @pytest.mark.parametrize("lang,text,expected_name", HYPHENATED_CASES)
+    def test_hyphenated_name_is_kept_whole(self, lang, text, expected_name):
+        for language in (lang, None):
+            assert detect_speaker_from_text(text, language=language) == expected_name
+
     def test_lowercase_first_letter_is_still_capitalized(self):
         """The Greek pattern accepts a lowercase name; only its first letter changes."""
         assert detect_speaker_from_text("Με λένε νίκος", language="el") == "Νίκος"
