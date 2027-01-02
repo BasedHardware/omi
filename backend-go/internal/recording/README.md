@@ -34,14 +34,16 @@ explicit Go ownership throughout rollback.
 
 Both commands print aggregate counts and default to preview. They scan at
 most 20 pages of 100 candidates per invocation and require explicit enabling
-of both recording switches for writes. Run a preview first.
+of both recording switches for writes. Run a preview first. An account being
+deleted is skipped and counted as `skipped_deleting`; any other failed read or
+write stops the run. A preview reads in a read-only transaction.
 
 - `workerd recording-import --since 14d --max-usd 50` limits estimated spend.
   Apply with `--apply`. The shared Firestore ledger at
   `recording_maintenance/sca11601-import` reserves one dollar per started
   minute with the owner change and outbox fact. The cap is cumulative across
   restarts. The reservation is a conservative planning allowance, not a
-  billing reconciliation.
+  billing reconciliation. A preview prints its own total as `reserved_cents`.
 - `workerd repair-10783` checks the matching, flushed SQL revision and
   repairs only old, single-source transcription failures. The original
   dead letter remains history. A second apply finds the completed source

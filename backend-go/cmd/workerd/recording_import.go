@@ -173,7 +173,7 @@ func scanRecordings(ctx context.Context, docs *docstore.Store, conn *pgx.Conn, o
 		scanPage = docs.ScanCollection
 		scan = docstore.GroupScan{Collection: "conversation_finalization_jobs", Fields: []string{"uid", "conversation_id", "status"}, Filters: []docstore.Filter{{Field: "status", Operator: "==", Value: "dead_letter"}, {Field: "last_failure_code", Operator: "==", Value: "processing_failed"}}, Limit: 100}
 	}
-	totals := map[string]int{}
+	totals := map[string]int64{}
 	var preview int64
 	if !opt.apply {
 		opt.preview = &preview
@@ -187,21 +187,42 @@ func scanRecordings(ctx context.Context, docs *docstore.Store, conn *pgx.Conn, o
 			totals["scanned"]++
 			scan.AfterPath = candidate.Path
 			changed, err := processCandidate(ctx, docs, conn, candidate, start, opt, &scan)
-			if err != nil {
-				return errors.New("recording maintenance stopped before completing page")
-			}
-			if changed {
-				totals["eligible"]++
-				if opt.apply {
-					totals["committed"]++
-				}
+			if err = countCandidate(totals, changed, opt.apply, err); err != nil {
+				return err
 			}
 		}
 		if len(rows) < scan.Limit {
 			break
 		}
 	}
+	if !repair && !opt.apply {
+		totals["reserved_cents"] = preview
+	}
 	return json.NewEncoder(out).Encode(totals)
+}
+
+func countCandidate(totals map[string]int64, changed, apply bool, err error) error {
+	switch {
+	case errors.Is(err, docstore.ErrOwnerDeleting):
+		// The fence refused this owner, so nothing was written for it.
+		totals["skipped_deleting"]++
+	case err != nil:
+		return errors.New("recording maintenance stopped before completing page")
+	case changed:
+		totals["eligible"]++
+		if apply {
+			totals["committed"]++
+		}
+	}
+	return nil
+}
+
+// maintenanceFence checks the deletion marker in both modes. A preview takes no locks.
+func maintenanceFence(docs *docstore.Store, apply bool) func(context.Context, docstore.Live, string, func(*docstore.Tx) error) error {
+	if apply {
+		return docs.Fenced
+	}
+	return docs.FencedRead
 }
 
 func processCandidate(ctx context.Context, docs *docstore.Store, conn *pgx.Conn, candidate docstore.ScanRow, start time.Time, opt recordingOptions, scan *docstore.GroupScan) (bool, error) {
@@ -237,7 +258,7 @@ func importReserve(start, end time.Time) int64 {
 func importOrphan(ctx context.Context, docs *docstore.Store, uid, cid string, since time.Time, opt recordingOptions) (bool, error) {
 	changed := false
 	var reserved int64
-	e := docs.Fenced(ctx, maintenanceOwner(uid), uid, func(tx *docstore.Tx) error {
+	e := maintenanceFence(docs, opt.apply)(ctx, maintenanceOwner(uid), uid, func(tx *docstore.Tx) error {
 		changed = false
 		ref, f, e := maintenanceRead(tx, "users", uid, "conversations", cid)
 		if e != nil {

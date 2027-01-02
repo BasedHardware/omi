@@ -132,7 +132,7 @@ from utils.batch_pipeline.intake_support import empty_upload_response, status_re
 from utils.sync.assignment_errors import SyncAssignmentSuperseded
 from utils.analytics import record_sync_v1_usage as record_usage
 from utils.other import endpoints as auth
-from utils.other.request_deadline import reset_request_deadline, set_request_deadline
+from utils.other.request_deadline import request_deadline_at
 from utils.account_cutover.access import should_skip_background_account_mutation
 from utils.other.storage import (
     delete_rejected_upload_archives,
@@ -2110,11 +2110,8 @@ async def _sync_status_deadline(request: Request):
     if budget is None:
         yield None
         return
-    token = set_request_deadline(budget.deadline - time.monotonic())
-    try:
+    with request_deadline_at(budget.deadline):
         yield budget
-    finally:
-        reset_request_deadline(token)
 
 
 @router.get("/v2/sync-local-files/{job_id}", response_model=SyncJobStatusResponse, response_model_exclude_none=True)

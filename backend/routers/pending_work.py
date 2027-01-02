@@ -10,6 +10,7 @@ from utils.conversations.media_disclosure import refuse_deleted_text
 
 import hashlib
 import logging
+import time
 from typing import Any, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
@@ -25,9 +26,7 @@ from database import sync_jobs
 from database._client import db, run_transactional
 from utils.other.request_deadline import (
     REPROCESS_REQUEST_BUDGET_SECONDS,
-    request_deadline_absolute,
-    reset_request_deadline,
-    set_request_deadline,
+    request_deadline_at,
 )
 from models.pending_work import (
     AttentionItemsPage,
@@ -153,34 +152,30 @@ def run_claimed_retry(
             store.finish(uid, operation, 'failed', item_id)
             operation['state'] = 'failed'
             return
-        # The same synchronous budget as a user's Reprocess, unless the caller already set a tighter one.
-        deadline = (
-            None if request_deadline_absolute() is not None else set_request_deadline(REPROCESS_REQUEST_BUDGET_SECONDS)
-        )
         token = recording_writes.admission.set((uid, operation['conversation_id']))
         try:
-            result = execute_reprocess(
-                uid,
-                conversation.id,
-                conversation,
-                conversation.language or 'en',
-                None,
-                None,
-                bool(raw.get('discarded')),
-                background_tasks,
-                None,
-                first_party_only=first_party_only,
-                automatic_retry=automatic,
-                before_persist=refuse_deleted_text(uid, conversation.id, raw, admitted=card),
-            )
+            # The same synchronous budget as a user's Reprocess, unless the caller already set a tighter one.
+            with request_deadline_at(time.monotonic() + REPROCESS_REQUEST_BUDGET_SECONDS):
+                result = execute_reprocess(
+                    uid,
+                    conversation.id,
+                    conversation,
+                    conversation.language or 'en',
+                    None,
+                    None,
+                    bool(raw.get('discarded')),
+                    background_tasks,
+                    None,
+                    first_party_only=first_party_only,
+                    automatic_retry=automatic,
+                    before_persist=refuse_deleted_text(uid, conversation.id, raw, admitted=card),
+                )
         except recording_writes.SourceChanged:
             store.finish(uid, operation, 'failed', item_id)
             operation['state'] = 'failed'
             return
         finally:
             recording_writes.admission.reset(token)
-            if deadline is not None:
-                reset_request_deadline(deadline)
         state = 'failed' if not result.structured.overview else 'succeeded'
     except Exception:
         store.finish(uid, operation, 'failed', item_id)
