@@ -208,7 +208,11 @@ async function requestGate(
   return withTimeout(GATE_TIMEOUT_MS, async (requestSignal) => {
     const response = await net.fetch(`${session.apiBase}/v1/screen-task/gate`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${session.token}`, 'Content-Type': 'application/json' },
+      headers: {
+        Authorization: `Bearer ${session.token}`,
+        'Content-Type': 'application/json',
+        'X-Omi-Client-Platform': geminiClientPlatform(process.platform)
+      },
       body: JSON.stringify(body),
       signal: requestSignal
     })

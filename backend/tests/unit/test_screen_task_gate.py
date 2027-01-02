@@ -152,14 +152,23 @@ async def test_gate_has_separate_burst_and_daily_budgets_and_typed_quota(monkeyp
 
 
 @pytest.mark.asyncio
-async def test_runtime_stop_is_typed_and_admission_lease_is_bounded(monkeypatch):
+@pytest.mark.parametrize(
+    'switch,headers',
+    [
+        ('SCREEN_TASK_STOP', {}),
+        ('OMI_WINDOWS_TASKS_PAUSED', {}),
+        ('OMI_MACOS_TASKS_PAUSED', {'X-App-Platform': 'macos'}),
+    ],
+)
+async def test_runtime_stop_is_typed_and_admission_lease_is_bounded(monkeypatch, switch, headers):
     app = FastAPI()
     app.include_router(route.router)
     app.dependency_overrides[route.get_current_user_uid] = lambda: 'synthetic-user'
     monkeypatch.setattr(route, 'decide_screen_task', lambda *a: pytest.fail('stopped request spent provider work'))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url='http://local') as client:
+        client.headers.update(headers)
         before = await client.get('/v1/screen-task/admission')
-        monkeypatch.setenv('SCREEN_TASK_STOP', 'true')
+        monkeypatch.setenv(switch, 'true')
         after = await client.get('/v1/screen-task/admission')
         stopped = await client.post('/v1/screen-task/gate', json={'ocr_text': 'synthetic'})
     assert before.json() == {'enabled': True, 'lease_seconds': 55}

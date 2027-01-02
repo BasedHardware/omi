@@ -2595,3 +2595,15 @@ async def test_flagged_screen_task_proxy_for_an_ineligible_owner_is_a_typed_409(
     assert refused.value.status_code == 409
     assert refused.value.detail == {"error": "screen_task_not_eligible"}
     assert refused.value.headers["X-Omi-Retryable"] == "false"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('action', ['generateContent', 'streamGenerateContent'])
+async def test_desktop_lane_paused(monkeypatch, action):
+    monkeypatch.setenv('OMI_WINDOWS_FOCUS_PAUSED', 'true')
+    request = make_request(client_platform='windows')
+    request.scope['headers'].append((b'x-omi-lane', b'focus'))
+    with pytest.raises(HTTPException) as caught:
+        await desktop_proxy._proxy(request, f'models/gemini-2.5-flash:{action}', action.startswith('stream'), 'sample')
+    assert caught.value.detail == {'error': 'lane_paused'}
+    assert caught.value.headers['X-Omi-Retryable'] == 'false'

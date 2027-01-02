@@ -180,6 +180,18 @@ describe('screen-task gateway requests', () => {
     expect(results[0]).toMatchObject({ title: 'Send Sarah the Q4 budget spreadsheet today', sourceApp: 'Slack' })
   })
 
+  it.each([['win32', 'windows'], ['linux', 'linux']])('identifies %s at the gate', async (host, platform) => {
+    const original = Object.getOwnPropertyDescriptor(process, 'platform')!
+    try {
+      Object.defineProperty(process, 'platform', {value: host, configurable:true})
+      h.fetch.mockResolvedValueOnce(new Response('{}', { status: 503 }))
+      await expect(requestGate(session(), { app_name: 'Editor', ocr_text: 'sample', related_tasks: [], user_context: '' })).rejects.toThrow('503')
+      expect(h.fetch.mock.lastCall?.[1].headers['X-Omi-Client-Platform']).toBe(platform)
+    } finally {
+      Object.defineProperty(process, 'platform', original)
+    }
+  })
+
   it('keeps non-retryable stop/quota gate responses terminal', async () => {
     h.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ detail: { error: 'screen_task_stopped' } }), {
       status: 409, headers: { 'X-Omi-Retryable': 'false' }

@@ -58,7 +58,7 @@ from utils.journey_metrics_contract import ClientKind, resolve_client_kind_from_
 from utils.observability.journeys import ClientJourneyAttempt
 from utils.metrics import SCREEN_TASK_CLIENT_BYPASS_TOTAL
 from utils.managed_compute import Decision, authorize_managed_compute
-from utils.llm import desktop_ocr_embedding, screen_task_eligibility, screen_vector_gate
+from utils.llm import desktop_lanes, desktop_ocr_embedding, screen_task_eligibility, screen_vector_gate
 from utils.llm.screen_task_admission import enforce_flagged_screen_task_proxy
 from utils.other.endpoints import get_current_user_uid
 from utils.stt import server_text, server_text_send
@@ -1139,6 +1139,7 @@ async def _proxy_unobserved(request: Request, path: str, streaming: bool, uid: s
         telemetry.model = model
         telemetry.action = action
         telemetry.payer = 'omi' if model == LUNA_MODEL else ('byok' if get_byok_key('gemini') else 'omi')
+        desktop_lanes.enforce_lane(request.headers, action, body)
         desktop_ocr_embedding.refuse_company_paid_ocr_embedding(uid, action, body, request.headers)
         await screen_vector_gate.refuse_unentitled_document_embedding(uid, action, body)
         if llm_stub_enabled():
