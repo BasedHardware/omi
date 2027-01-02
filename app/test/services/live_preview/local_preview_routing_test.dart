@@ -94,11 +94,12 @@ void main() {
     Map<String, Object> prefs = const {},
     Future<void> Function(List<Wal>)? persist,
     bool connect = true,
+    bool journal = true,
   }) async {
     world = await CaptureReplayWorld.boot(
         tempDir: directory, pendantCodec: codec, initialPrefs: {'uid': 'owner', ...prefs}, phonePersistWals: persist);
     world.deviceConnection = ScriptedDeviceConnection();
-    world.controller.installMobileStandardBatch(lane);
+    if (journal) world.controller.installMobileStandardBatch(lane);
     if (livePreview != null) world.controller.installLivePreview(livePreview);
     if (!connect) return;
     await world.controller.streamDeviceRecording(device: BtDevice(id: 'omi', name: 'Omi', type: type, rssi: -40));
@@ -1061,6 +1062,35 @@ void main() {
     world.socket!.emitServerMessage(_admitted);
     await world.settle();
     expect(world.controller.localPreviewAdmitted, false, reason: 'a grant to a socket that did not ask is ignored');
+  });
+
+  group('the Omi connects before the recording index has loaded', () {
+    final omi = BtDevice(id: 'omi', name: 'Omi', type: DeviceType.omi, rssi: -40);
+
+    Future<void> connect() async {
+      await boot(livePreview: preview(), connect: false, journal: false);
+      await world.controller.streamDeviceRecording(device: omi);
+      await world.settle();
+    }
+
+    test('sound is kept from the start, and the first socket asks for local preview', () async {
+      await connect();
+      expect(world.localPreviewRequests, isEmpty);
+      world.deviceConnection!.emitAudio(value: 1);
+      await world.settle();
+      expect(world.wal.syncs.phone.testFrames, isNotEmpty);
+      world.controller.installMobileStandardBatch(lane);
+      await world.elapse(const Duration(seconds: 21));
+      expect(world.localPreviewRequests, [true]);
+      expect(telemetry.whereType<LivePreviewNotRequested>(), isEmpty);
+    });
+
+    test('a journal that never comes delays the socket, not for good', () async {
+      await connect();
+      await world.elapse(const Duration(seconds: 30));
+      expect(world.localPreviewRequests, [false]);
+      expect(telemetry.whereType<LivePreviewNotRequested>().single.properties['reason'], 'no_journal');
+    });
   });
 
   test('audio taps are multicast: onboarding keeps its slot and listeners get the same packet', () async {

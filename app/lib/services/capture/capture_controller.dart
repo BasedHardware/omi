@@ -292,6 +292,14 @@ class CaptureController extends ChangeNotifier
     if (reporter != null) unawaited(reporter.report(signal));
   }
 
+  /// The file journal is installed once the recording index has loaded, which can be after the Omi
+  /// connects. A socket opened before that streams to the cloud for as long as it lives, so none opens
+  /// for the first [journalWait]; the live recovery tries again. Capture does not wait: the safety WAL
+  /// keeps the audio meanwhile.
+  static const journalWait = Duration(seconds: 10);
+  DateTime? _journalMissingSince;
+  bool get _awaitingJournal => _now().difference(_journalMissingSince ??= _now()) < journalWait;
+
   void installMobileStandardBatch(MobileStandardBatch lane) {
     if (_captureControllerDisposed) {
       unawaited(lane.close());
@@ -2241,6 +2249,13 @@ class CaptureController extends ChangeNotifier
     final refusal = allowed
         ? _localPreviewRefusal(codec, customStt: effectiveConfig != null)
         : LocalPreviewClientRefusal.killSwitch;
+    if (refusal == LocalPreviewClientRefusal.noJournal &&
+        _localPreview.preview != null &&
+        _microphone == null &&
+        effectiveConfig == null &&
+        _awaitingJournal) {
+      return null;
+    }
     final localPreview = _localPreview.preview != null && refusal == null && !_localPreview.engineUnavailableForCapture;
     if (refusal != null) _localPreview.preview?.clientRefused(refusal.wireName, midSession: false);
     _localPreview.language = language;
