@@ -255,7 +255,10 @@ def test_poison_row_does_not_stall_expiry(upload, monkeypatch):
     due = {'review_at': now, 'proof': {str(i): now - timedelta(days=8) for i in range(3)}}
     jobs.document(handle).update(due)
     poison = user._client.collection('users').document('0-first').collection(parts.COLLECTION).document(handle)
-    poison.set(dict(jobs.document(handle).get().to_dict(), review_at=now - timedelta(days=1)))
+    row = jobs.document(handle).get().to_dict()
+    for part in row['parts']:
+        part['path'] = part['path'].replace(uid, '0-first')  # objects that are already gone
+    poison.set(dict(row, review_at=now - timedelta(days=1)))
 
     def coverage(store, owner, part):
         if owner != uid:
