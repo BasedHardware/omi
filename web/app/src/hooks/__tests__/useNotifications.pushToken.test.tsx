@@ -56,6 +56,32 @@ describe('push token registration', () => {
     expect(firebase.deleteFCMToken).not.toHaveBeenCalled();
   });
 
+  it('registers the same token again a day later', async () => {
+    (await openApp()).unmount();
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now + 25 * 60 * 60 * 1000);
+    (await openApp()).unmount();
+    await openApp();
+    expect(registerFCMToken.mock.calls).toEqual([['token'], ['token']]);
+    expect(firebase.deleteFCMToken).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['the account is not known yet', null, 'granted'],
+    ['notifications are not allowed yet', 'first', 'default'],
+    ['notifications are blocked', 'first', 'denied'],
+  ])(
+    'sends nothing and asks nothing at a start when %s',
+    async (_case, owner, permission) => {
+      setCacheOwner(owner);
+      vi.stubGlobal('Notification', { permission });
+      firebase.getNotificationPermission.mockReturnValue(permission);
+      await openApp();
+      expect(registerFCMToken).not.toHaveBeenCalled();
+      expect(firebase.requestNotificationPermission).not.toHaveBeenCalled();
+    },
+  );
+
   it('replaces a token stored without an owner once', async () => {
     localStorage.setItem('omi-fcm-token', 'bare:token');
     (await openApp()).unmount();
