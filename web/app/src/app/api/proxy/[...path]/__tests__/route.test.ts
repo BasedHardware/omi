@@ -242,3 +242,40 @@ describe('conversation search connection resets', () => {
     expect(fetch).toHaveBeenCalledTimes(4);
   });
 });
+
+describe('JSON cache policy', () => {
+  async function cacheControl(path: string, body: unknown, status = 200) {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(body, { status })));
+    const response = await GET(
+      new Request('https://app.example.com/api/proxy/' + path, {
+        headers: { Authorization: 'Bearer synthetic' },
+      }),
+    );
+    expect(response.status).toBe(status);
+    return response.headers.get('cache-control');
+  }
+
+  it.each([
+    [200, []],
+    [200, [{ id: 'monthly_recurring', title: 'Monthly Recurring' }]],
+    [500, { detail: 'boom' }],
+  ])('never stores the per-user plan list (%s %j)', async (status, body) => {
+    expect(await cacheControl('v1/app/plans', body, status)).toBe('private, no-store');
+  });
+
+  it.each(['v1/app-categories', 'v1/app-capabilities'])(
+    'publicly caches only successful %s responses',
+    async (path) => {
+      expect(await cacheControl(path, [])).toBe(
+        'public, max-age=3600, stale-while-revalidate=86400',
+      );
+      expect((await cacheControl(path, {}, 500)) ?? '').not.toContain('public');
+    },
+  );
+
+  it('does not apply the public policy to other paths', async () => {
+    expect((await cacheControl('v1/app/payment-plans', [])) ?? '').not.toContain(
+      'public',
+    );
+  });
+});

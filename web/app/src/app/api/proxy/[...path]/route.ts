@@ -12,6 +12,9 @@ const FORWARDED_RESPONSE_HEADERS = [
   'X-Omi-Has-More',
 ];
 
+// Identical for every caller, so safe for shared caches.
+const STATIC_REFERENCE_PATHS = new Set(['v1/app-categories', 'v1/app-capabilities']);
+
 function forwardedResponseHeaders(response: Response, initial?: HeadersInit): Headers {
   const headers = new Headers(initial);
   for (const name of FORWARDED_RESPONSE_HEADERS) {
@@ -178,16 +181,13 @@ async function handleRequest(request: Request) {
     if (responseContentType?.includes('application/json')) {
       const data = await response.json();
 
-      // Add Cache-Control headers for static/rarely-changing endpoints
       const cacheHeaders: HeadersInit = {};
-      if (
-        path.includes('app-categories') ||
-        path.includes('app-capabilities') ||
-        path.includes('app/plans')
-      ) {
-        // Static reference data - cache for 1 hour
+      if (response.ok && STATIC_REFERENCE_PATHS.has(path)) {
         cacheHeaders['Cache-Control'] =
           'public, max-age=3600, stale-while-revalidate=86400';
+      } else if (path === 'v1/app/plans') {
+        // The plan list depends on the caller's uid.
+        cacheHeaders['Cache-Control'] = 'private, no-store';
       }
 
       return moonshineJson(data, {
