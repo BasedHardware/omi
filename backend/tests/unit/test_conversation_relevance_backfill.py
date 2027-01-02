@@ -1,7 +1,10 @@
 """scripts/conversation_relevance_backfill.py: which stored rows it hides, and never more."""
 
+from types import SimpleNamespace
+
 import pytest
 
+import scripts.conversation_relevance_backfill as script
 from scripts.conversation_relevance_backfill import Summary, backfill_user, decision_record, verdict_for
 
 
@@ -99,3 +102,44 @@ def test_apply_writes_through_the_lifecycle_owner_and_counts_refusals():
     assert calls[0][2] == decision_record('filler_only')
     assert calls[0][2]['trigger'] == 'backfill'
     assert (summary.written, summary.refused) == (1, 1)
+
+
+@pytest.fixture
+def main_calls(monkeypatch):
+    calls = []
+    monkeypatch.setattr(script, 'get_firestore_client', lambda: SimpleNamespace(project='based-hardware'))
+    monkeypatch.setattr(script.conversations_db, 'iter_all_conversations', lambda uid, **_: [_row()])
+    monkeypatch.setattr(script.lifecycle, 'discard_by_relevance', lambda uid, *_: calls.append(uid) or True)
+    return calls
+
+
+@pytest.mark.parametrize(
+    'argv',
+    [
+        ['--apply'],
+        ['--apply', '--uid', 'u'],
+        ['--apply', '--confirm-project', 'based-hardware', '--limit', '0'],
+        ['--apply', '--confirm-project', 'other', '--limit', '1'],
+    ],
+)
+def test_unconfirmed_apply_exits_2_before_any_discard(main_calls, argv):
+    with pytest.raises(SystemExit) as exit_info:
+        script.main(argv)
+    assert exit_info.value.code == 2
+    assert main_calls == []
+
+
+def test_confirmed_one_user_apply_discards_and_writes_the_cursor(main_calls, tmp_path):
+    cursor = tmp_path / 'cursor'
+    script.main(
+        ['--apply', '--uid', 'u', '--limit', '1', '--confirm-project', 'based-hardware', '--cursor-file', str(cursor)]
+    )
+    assert main_calls == ['u']
+    assert cursor.read_bytes() == b'u'
+
+
+def test_dry_run_leaves_the_cursor_file_alone(main_calls, tmp_path):
+    cursor = tmp_path / 'cursor'
+    script.main(['--uid', 'u', '--cursor-file', str(cursor)])
+    assert not cursor.exists()
+    assert main_calls == []

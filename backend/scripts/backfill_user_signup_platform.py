@@ -23,18 +23,22 @@ After this runs, live traffic takes over via the `get_current_user_uid`
 dependency that calls `record_user_platform` on every authenticated request.
 
 Users with zero usable signals are skipped — they'll get populated the next
-time they hit the backend with `X-App-Platform` set.
+time they hit the backend with `X-App-Platform` set. So are users whose signals
+carry no timestamp.
+
+Dry-run is the default. ``--checkpoint`` records the last uid of an apply run after
+each page and resumes after it.
 
 Usage:
-    python scripts/backfill_user_signup_platform.py --dry-run --limit 50
-    python scripts/backfill_user_signup_platform.py                 # full run
-    python scripts/backfill_user_signup_platform.py --force         # overwrite
+    python scripts/backfill_user_signup_platform.py --limit 50                 # dry run
+    python scripts/backfill_user_signup_platform.py --apply --checkpoint <PATH>
+    python scripts/backfill_user_signup_platform.py --apply --force --confirm-force
 """
 
 import argparse
-from datetime import datetime, timezone
 from pathlib import Path
 import sys
+import time
 from typing import Any, cast
 
 import firebase_admin
@@ -114,9 +118,14 @@ def main() -> None:
 
     install_write_fence()
     parser = argparse.ArgumentParser()
-    parser.add_argument('--dry-run', action='store_true', help='Only print what would change')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--apply', action='store_true', help='Write to Firestore. Default is a dry run.')
+    mode.add_argument('--dry-run', action='store_true', help='Only print what would change (default)')
     parser.add_argument('--limit', type=int, default=0, help='Max users to process (0 = all)')
     parser.add_argument('--force', action='store_true', help='Overwrite existing signup_platform even if set')
+    parser.add_argument('--confirm-force', action='store_true', help='Required with --force')
+    parser.add_argument('--checkpoint', type=Path, help='File holding the last finished uid of an apply run')
+    parser.add_argument('--page-sleep', type=float, default=0.1, help='Seconds between pages when applying')
     parser.add_argument(
         '--scan-conversations',
         action='store_true',
@@ -129,6 +138,8 @@ def main() -> None:
         dest='scan_conversations',
     )
     args = parser.parse_args()
+    if args.force and not args.confirm_force:
+        parser.error('--force requires --confirm-force')
 
     app = fa.get_app() if fa._apps else fa.initialize_app()
     db: Any = migration_firestore_client(app)
@@ -141,7 +152,13 @@ def main() -> None:
     updated = 0
     skipped_no_signal = 0
     skipped_already_set = 0
+    skipped_no_timestamp = 0
     last_doc: Any = None
+    checkpoint: Path | None = args.checkpoint if args.apply else None
+    if checkpoint and checkpoint.exists():
+        last_doc = {'__name__': checkpoint.read_text().strip()}
+    finished_uid: str | None = None
+    failed = False
 
     while True:
         if args.limit and scanned >= args.limit:
@@ -163,10 +180,12 @@ def main() -> None:
 
             if existing.get('signup_platform') and not args.force:
                 skipped_already_set += 1
+                finished_uid = finished_uid if failed else uid
                 continue
 
             earliest: _Earliest | None = None
             platforms_used: set[str] = set()
+            user_scan_failed = False
 
             try:
                 for token in user_snapshot.reference.collection('fcm_tokens').stream():
@@ -177,6 +196,7 @@ def main() -> None:
                     created = cast(dict[str, Any], token.to_dict() or {}).get('created_at')
                     earliest = consider(klass, created, earliest)
             except Exception as e:  # noqa: BLE001 — one user's subcollection shouldn't abort the run
+                user_scan_failed = True
                 print(f'WARN fcm_tokens scan failed for {uid}: {e}')
 
             if args.scan_conversations:
@@ -196,29 +216,42 @@ def main() -> None:
                         created = data.get('created_at')
                         earliest = consider(klass, created, earliest)
                 except Exception as e:  # noqa: BLE001
+                    user_scan_failed = True
                     print(f'WARN conversations scan failed for {uid}: {e}')
 
+            # A partial scan could pick the wrong platform: write nothing, and
+            # never checkpoint past a failed user, so a rerun retries it.
+            if user_scan_failed:
+                failed = True
+                continue
             if not earliest:
                 skipped_no_signal += 1
+                finished_uid = finished_uid if failed else uid
                 continue
 
             signup_at, coarse, os_value = earliest
+            if signup_at is None:
+                skipped_no_timestamp += 1
+                finished_uid = finished_uid if failed else uid
+                continue
             update: dict[str, Any] = {
                 'signup_platform': coarse,
                 'signup_os': os_value,
-                'signup_platform_at': signup_at or datetime.now(timezone.utc),
+                'signup_platform_at': signup_at,
                 'platforms_used': fs.ArrayUnion(sorted(platforms_used)),
             }
 
-            if args.dry_run:
+            if not args.apply:
                 print(f'DRY {uid}: signup={coarse}/{os_value} used={sorted(platforms_used)}')
             else:
                 try:
                     user_snapshot.reference.set(update, merge=True)
                 except Exception as e:  # noqa: BLE001
+                    failed = True
                     print(f'WARN write failed for {uid}: {e}')
                     continue
             updated += 1
+            finished_uid = finished_uid if failed else uid
 
             if scanned % 1000 == 0:
                 print(
@@ -228,12 +261,17 @@ def main() -> None:
                 )
 
         last_doc = batch[-1]
+        if checkpoint and finished_uid:
+            checkpoint.write_text(finished_uid)
         if len(batch) < page_size:
             break
+        if args.apply:
+            time.sleep(args.page_sleep)
 
     print(
         f'Done. scanned={scanned} updated={updated} '
-        f'skipped_no_signal={skipped_no_signal} skipped_already_set={skipped_already_set}'
+        f'skipped_no_signal={skipped_no_signal} skipped_already_set={skipped_already_set} '
+        f'skipped_no_timestamp={skipped_no_timestamp}'
     )
 
 
