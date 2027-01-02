@@ -1721,33 +1721,36 @@ def get_person_speaker_embedding(uid: str, person_id: str) -> Optional[list]:
     return person_data.get('speaker_embedding')
 
 
-def update_person_speech_samples_after_migration(
-    uid: str,
-    person_id: str,
+_UNSET = object()
+
+
+@transactional
+def _update_speech_samples_after_migration_transaction(
+    transaction,
+    person_ref,
     samples: list,
     transcripts: list,
     version: int,
     speaker_embedding: Optional[list] = None,
+    expected_updated_at: Any = _UNSET,
+    expected_samples: Any = _UNSET,
+    expected_version: Any = _UNSET,
+    expected_speaker_embedding: Any = _UNSET,
 ) -> bool:
-    """
-    Replace all samples/transcripts/embedding and set version atomically.
-    Used after v1 to v2 migration to update all related fields together.
+    snapshot = person_ref.get(transaction=transaction)
+    if not snapshot.exists:
+        return False
 
-    Args:
-        uid: User ID
-        person_id: Person ID
-        samples: List of sample paths (may have dropped invalid samples)
-        transcripts: List of transcript strings (parallel array with samples)
-        version: Version number to set (typically 2)
-        speaker_embedding: Optional new speaker embedding, or None to clear
-
-    Returns:
-        True if updated successfully, False if person not found
-    """
-    person_ref = db.collection('users').document(uid).collection('people').document(person_id)
-    person_doc = person_ref.get()
-
-    if not person_doc.exists:
+    person_data = snapshot.to_dict() or {}
+    if expected_updated_at is not _UNSET and person_data.get('updated_at') != expected_updated_at:
+        return False
+    if expected_samples is not _UNSET and (person_data.get('speech_samples') or []) != expected_samples:
+        return False
+    if expected_version is not _UNSET:
+        current_version = person_data.get('speech_samples_version')
+        if (1 if current_version is None else current_version) != expected_version:
+            return False
+    if expected_speaker_embedding is not _UNSET and person_data.get('speaker_embedding') != expected_speaker_embedding:
         return False
 
     update_data = {
@@ -1763,8 +1766,55 @@ def update_person_speech_samples_after_migration(
     else:
         update_data['speaker_embedding'] = firestore.DELETE_FIELD
 
-    write_person(db, person_ref, 'update', update_data)
+    transaction.update(person_ref, update_data)
+    bump_people_generation(transaction, person_ref)
     return True
+
+
+def update_person_speech_samples_after_migration(
+    uid: str,
+    person_id: str,
+    samples: list,
+    transcripts: list,
+    version: int,
+    speaker_embedding: Optional[list] = None,
+    expected_updated_at: Any = _UNSET,
+    expected_samples: Any = _UNSET,
+    expected_version: Any = _UNSET,
+    expected_speaker_embedding: Any = _UNSET,
+) -> bool:
+    """
+    Replace all samples/transcripts/embedding and set version atomically.
+    Used after migration to update all related fields together.
+
+    Args:
+        uid: User ID
+        person_id: Person ID
+        samples: List of sample paths (may have dropped invalid samples)
+        transcripts: List of transcript strings (parallel array with samples)
+        version: Version number to set (typically 2 or 3)
+        speaker_embedding: Optional new speaker embedding, or None to clear
+        expected_updated_at: Optional optimistic-concurrency guard on updated_at (None checks absence)
+        expected_samples: Optional optimistic-concurrency guard on speech_samples
+        expected_version: Optional optimistic-concurrency guard on speech_samples_version
+        expected_speaker_embedding: Optional optimistic-concurrency guard on speaker_embedding
+
+    Returns:
+        True if updated successfully, False if person not found or CAS check failed
+    """
+    person_ref = db.collection('users').document(uid).collection('people').document(person_id)
+    return _update_speech_samples_after_migration_transaction(
+        db.transaction(),
+        person_ref,
+        samples,
+        transcripts,
+        version,
+        speaker_embedding,
+        expected_updated_at,
+        expected_samples,
+        expected_version,
+        expected_speaker_embedding,
+    )
 
 
 def clear_person_speaker_embedding(uid: str, person_id: str) -> bool:

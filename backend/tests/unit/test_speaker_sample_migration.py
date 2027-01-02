@@ -110,7 +110,7 @@ def test_migrate_deletes_quality_failures_and_updates(monkeypatch):
     def fake_extract(_bytes, _name):
         return _FakeEmbedding([0.1, 0.2])
 
-    def fake_update(uid, person_id, samples, transcripts, version, speaker_embedding):
+    def fake_update(uid, person_id, samples, transcripts, version, speaker_embedding, **_kwargs):
         updates.append(
             {
                 "uid": uid,
@@ -175,7 +175,7 @@ def test_migrate_missing_sample_marks_for_deletion(monkeypatch):
     def fake_extract(_bytes, _name):
         return _FakeEmbedding([1.0])
 
-    def fake_update(uid, person_id, samples, transcripts, version, speaker_embedding):
+    def fake_update(uid, person_id, samples, transcripts, version, speaker_embedding, **_kwargs):
         updates.append(
             {
                 "uid": uid,
@@ -290,7 +290,7 @@ def test_migrate_v2_to_v3_regenerates_embedding(monkeypatch):
     def fake_extract(_bytes, _name):
         return _FakeEmbedding([0.5, 0.6, 0.7])  # new v2 embedding
 
-    def fake_update(uid, person_id, samples, transcripts, version, speaker_embedding):
+    def fake_update(uid, person_id, samples, transcripts, version, speaker_embedding, **_kwargs):
         updates.append(
             {
                 "uid": uid,
@@ -330,25 +330,44 @@ def test_migrate_v2_to_v3_no_samples_just_updates_version(monkeypatch):
         "speech_samples": [],
         "speech_sample_transcripts": [],
     }
-    version_updates = []
+    updates = []
 
     def fake_get_person(_uid, _person_id):
         return person
 
-    def fake_update_version(_uid, _person_id, version):
-        version_updates.append(version)
+    def fake_update(uid, person_id, samples, transcripts, version, speaker_embedding, **_kwargs):
+        updates.append(
+            {
+                "uid": uid,
+                "person_id": person_id,
+                "samples": samples,
+                "transcripts": transcripts,
+                "version": version,
+                "speaker_embedding": speaker_embedding,
+            }
+        )
+        return True
 
     monkeypatch.setattr(migration.users_db, "get_person", fake_get_person)
-    monkeypatch.setattr(migration.users_db, "update_person_speech_samples_version", fake_update_version)
+    monkeypatch.setattr(migration.users_db, "update_person_speech_samples_after_migration", fake_update)
 
     result = _run(migration.migrate_person_samples_v2_to_v3("uid-1", person))
 
-    assert version_updates == [3]
+    assert updates == [
+        {
+            "uid": "uid-1",
+            "person_id": "person-1",
+            "samples": [],
+            "transcripts": [],
+            "version": 3,
+            "speaker_embedding": None,
+        }
+    ]
     assert result["speech_samples_version"] == 3
 
 
 def test_migrate_v2_to_v3_no_samples_clears_stale_embedding(monkeypatch):
-    """Bug fix #6238: when no samples exist, old 512-dim embedding must be cleared."""
+    """Bug fix #6238: when no samples exist, old 512-dim embedding must be cleared atomically."""
     person = {
         "id": "person-1",
         "speech_samples_version": 2,
@@ -356,87 +375,137 @@ def test_migrate_v2_to_v3_no_samples_clears_stale_embedding(monkeypatch):
         "speech_sample_transcripts": [],
         "speaker_embedding": [0.1] * 512,  # stale v1/v2 embedding
     }
-    version_updates = []
-    cleared_embeddings = []
+    updates = []
 
     def fake_get_person(_uid, _person_id):
         return person
 
-    def fake_update_version(_uid, _person_id, version):
-        version_updates.append(version)
-
-    def fake_clear_embedding(_uid, _person_id):
-        cleared_embeddings.append(_person_id)
+    def fake_update(uid, person_id, samples, transcripts, version, speaker_embedding, **_kwargs):
+        updates.append(
+            {
+                "uid": uid,
+                "person_id": person_id,
+                "samples": samples,
+                "transcripts": transcripts,
+                "version": version,
+                "speaker_embedding": speaker_embedding,
+            }
+        )
+        return True
 
     monkeypatch.setattr(migration.users_db, "get_person", fake_get_person)
-    monkeypatch.setattr(migration.users_db, "update_person_speech_samples_version", fake_update_version)
-    monkeypatch.setattr(migration.users_db, "clear_person_speaker_embedding", fake_clear_embedding)
+    monkeypatch.setattr(migration.users_db, "update_person_speech_samples_after_migration", fake_update)
+    monkeypatch.setattr(
+        migration.users_db,
+        "clear_person_speaker_embedding",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should use transactional update")),
+    )
+    monkeypatch.setattr(
+        migration.users_db,
+        "update_person_speech_samples_version",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should use transactional update")),
+    )
 
     result = _run(migration.migrate_person_samples_v2_to_v3("uid-1", person))
 
-    assert version_updates == [3]
+    assert updates == [
+        {
+            "uid": "uid-1",
+            "person_id": "person-1",
+            "samples": [],
+            "transcripts": [],
+            "version": 3,
+            "speaker_embedding": None,
+        }
+    ]
     assert result["speech_samples_version"] == 3
     assert result["speaker_embedding"] is None
-    assert cleared_embeddings == ["person-1"]
 
 
 def test_migrate_v2_to_v3_no_samples_no_embedding_skips_clear(monkeypatch):
-    """No-op when no samples and no existing embedding."""
+    """Uses single atomic migration update without calling clear_person_speaker_embedding."""
     person = {
         "id": "person-1",
         "speech_samples_version": 2,
         "speech_samples": [],
         "speech_sample_transcripts": [],
     }
-    cleared_embeddings = []
+    updates = []
 
     def fake_get_person(_uid, _person_id):
         return person
 
-    def fake_update_version(_uid, _person_id, version):
-        pass
-
-    def fake_clear_embedding(_uid, _person_id):
-        cleared_embeddings.append(_person_id)
+    def fake_update(_uid, _person_id, samples, transcripts, version, speaker_embedding, **_kwargs):
+        updates.append((samples, transcripts, version, speaker_embedding))
+        return True
 
     monkeypatch.setattr(migration.users_db, "get_person", fake_get_person)
-    monkeypatch.setattr(migration.users_db, "update_person_speech_samples_version", fake_update_version)
-    monkeypatch.setattr(migration.users_db, "clear_person_speaker_embedding", fake_clear_embedding)
+    monkeypatch.setattr(migration.users_db, "update_person_speech_samples_after_migration", fake_update)
+    monkeypatch.setattr(
+        migration.users_db,
+        "clear_person_speaker_embedding",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should not call clear_person_speaker_embedding")),
+    )
 
     result = _run(migration.migrate_person_samples_v2_to_v3("uid-1", person))
 
     assert result["speech_samples_version"] == 3
-    assert cleared_embeddings == []  # no clear called
+    assert updates == [([], [], 3, None)]
 
 
 def test_migrate_v1_to_v2_no_samples_clears_stale_embedding(monkeypatch):
-    """Same bug fix for v1→v2 path: clear stale embedding when no samples."""
+    """Same bug fix for v1→v2 path: atomically clear stale embedding when no samples."""
     person = {
         "id": "person-1",
         "speech_samples_version": 1,
         "speech_samples": [],
         "speaker_embedding": [0.2] * 512,  # stale v1 embedding
     }
-    cleared_embeddings = []
+    updates = []
 
     def fake_get_person(_uid, _person_id):
         return person
 
-    def fake_update_version(_uid, _person_id, version):
-        pass
-
-    def fake_clear_embedding(_uid, _person_id):
-        cleared_embeddings.append(_person_id)
+    def fake_update(uid, person_id, samples, transcripts, version, speaker_embedding, **_kwargs):
+        updates.append(
+            {
+                "uid": uid,
+                "person_id": person_id,
+                "samples": samples,
+                "transcripts": transcripts,
+                "version": version,
+                "speaker_embedding": speaker_embedding,
+            }
+        )
+        return True
 
     monkeypatch.setattr(migration.users_db, "get_person", fake_get_person)
-    monkeypatch.setattr(migration.users_db, "update_person_speech_samples_version", fake_update_version)
-    monkeypatch.setattr(migration.users_db, "clear_person_speaker_embedding", fake_clear_embedding)
+    monkeypatch.setattr(migration.users_db, "update_person_speech_samples_after_migration", fake_update)
+    monkeypatch.setattr(
+        migration.users_db,
+        "clear_person_speaker_embedding",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should use transactional update")),
+    )
+    monkeypatch.setattr(
+        migration.users_db,
+        "update_person_speech_samples_version",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should use transactional update")),
+    )
 
     result = _run(migration.migrate_person_samples_v1_to_v2("uid-1", person))
 
     assert result["speech_samples_version"] == 2
     assert result["speaker_embedding"] is None
-    assert cleared_embeddings == ["person-1"]
+    assert updates == [
+        {
+            "uid": "uid-1",
+            "person_id": "person-1",
+            "samples": [],
+            "transcripts": [],
+            "version": 2,
+            "speaker_embedding": None,
+        }
+    ]
 
 
 def test_migrate_v2_to_v3_transient_failure_skips_update(monkeypatch):
