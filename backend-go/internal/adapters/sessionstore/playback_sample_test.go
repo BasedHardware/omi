@@ -23,6 +23,10 @@ func TestPlaybackSamplePlan(t *testing.T) {
  ANALYZE session_chunks; ANALYZE sessions`); err != nil {
 		t.Fatal(err)
 	}
+	// The covering index must be enough: a later release drops the other one.
+	if _, err := s.pool.Exec(ctx, "DROP INDEX session_audio_age"); err != nil {
+		t.Fatal(err)
+	}
 	rows, err := s.pool.Query(ctx, "EXPLAIN (ANALYZE,BUFFERS) "+playbackSampleSQL, now, now.AddDate(0, 0, -14), now.AddDate(0, 0, -12))
 	if err != nil {
 		t.Fatal(err)

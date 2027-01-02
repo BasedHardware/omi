@@ -32,9 +32,24 @@ func TestOweAudioPlanAndSplit(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := AudioRepair{Conn: conn}
-	for _, undo := range []bool{false, true} {
-		if err = a.CheckPlans(ctx, !undo, undo, func(p AudioPlanCheck) error { t.Logf("%+v", p); return nil }); err != nil {
+	// PostgreSQL may use either age index. The covering one is enough once a later release drops the old one.
+	for _, drop := range []string{"", "DROP INDEX session_audio_age"} {
+		if _, err = conn.Exec(ctx, drop); err != nil {
 			t.Fatal(err)
+		}
+		for _, undo := range []bool{false, true} {
+			var index string
+			if err = a.CheckPlans(ctx, !undo, undo, func(p AudioPlanCheck) error {
+				if p.Step == "inventory" {
+					index = p.Index
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if !undo && !isAudioAge(index) || !undo && drop != "" && index != "session_audio_age_cover" {
+				t.Fatalf("after %q the inventory reads %q", drop, index)
+			}
 		}
 	}
 	now := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)

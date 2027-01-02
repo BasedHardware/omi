@@ -1,26 +1,19 @@
-# Add a default-off retention pass for settled `session_chunks` rows
+# Count settled `session_chunks` rows past retention, and add a command that deletes them
 
 - **Date:** 2027-01-02
-- **Area:** Go Batch session log (`backend-go/internal/adapters/sessionstore/chunk_retention.go`, `backend-go/cmd/workerd/session_chunk_retention.go`)
+- **Area:** Go Batch session log (`backend-go/internal/adapters/sessionstore/chunk_retention.go`, `backend-go/cmd/workerd/session_chunk_retention.go`, `session_chunk_prune.go`)
 
 ## Summary
 
-Nothing deleted a `session_chunks` row except an owner's own deletion, so the table only grew. One workerd replica can now walk the table in storage order and delete rows that are old, settled and no longer needed. The [rules and what changes once a row is gone](../../../../backend-go/internal/adapters/sessionstore/README.md#chunk-retention) are in the session log's README.
+Nothing deletes a `session_chunks` row except an owner's own deletion, so the table only grows. The [rules for what may go, and what changes once a row is gone](../../../../backend-go/internal/adapters/sessionstore/README.md#chunk-retention) are in the session log's README.
 
-- **Off by default, twice.** `GO_SESSION_CHUNKS_RETENTION_ENABLED` must be `true`, and then it only counts until `GO_SESSION_CHUNKS_RETENTION_DRY_RUN` is `false`. No chart or deployment sets either one. A malformed value, or fewer than 14 days, stops the start.
-- **Bounded.** By default a pass takes 10 batches a minute. Each reads 8 MB of the table, deletes at most 500 rows in one transaction, skips locked rows and has a 5 second statement timeout.
-- **Totals only.** `omi_go_batch_chunk_retention_rows_total{outcome}` and `omi_go_batch_chunk_retention_walks_total` count rows and walks. One log line per walk gives the same totals. Neither names an owner, a session or an object.
+- **A background count, on by default.** One workerd replica walks the table and counts eligible rows. It deletes nothing, and no setting changes that. `GO_SESSION_CHUNKS_RETENTION_ENABLED=false` (chart value `intake.chunkRetention`) stops it.
+- **Gentle.** Every 5 minutes it reads at most 5 parts of 8 MB, with a 5 second statement timeout.
+- **Totals only.** `omi_go_batch_chunk_retention_rows_total{outcome="eligible"}`, `omi_go_batch_chunk_retention_walks_total` and one log line per walk. None names an owner, a session or an object.
+- **Deleting is a command.** `workerd session-chunks-retention --execute` deletes in bounded batches, skips locked rows and checks each row again under its lock. Without `--execute` it only counts. The hold on production deletes of December 25, 2026 still applies to it.
 
-## Rollout note
-
-Enabling it is a separate, reviewed change. The chart does not wire these settings, and the install preflight in `.github/workflows/gcp_backend.yml` refuses environment names it does not list, so both need an edit.
-
-1. Run a dry run for one complete walk and compare `eligible` with the expected share of the table.
-2. Set `GO_SESSION_CHUNKS_RETENTION_DRY_RUN=false` with the default limits. Watch replication, autovacuum and lock waits.
-3. To stop, set `GO_SESSION_CHUNKS_RETENTION_ENABLED=false`. Deleted rows come back only from a database backup.
-
-Deletion makes space reusable and stops growth. It does not shrink the files: that needs a separate table rebuild.
+Deletion makes space reusable. It does not shrink the files: that needs a separate table rebuild.
 
 ## Verification
 
-`go test ./internal/adapters/sessionstore -run 'Retention|Prun'` and `go test ./cmd/workerd -run 'ChunkRetention|ChunkPruner'` against Postgres 16.
+`go test ./internal/adapters/sessionstore -run 'Retention|Prun'` and `go test ./cmd/workerd -run 'ChunkRetention|ChunkCounter|ChunkPrune'` against Postgres 16.

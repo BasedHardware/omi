@@ -24,8 +24,8 @@ type audioNode struct {
 	Plans []audioNode `json:"Plans"`
 }
 
-// The covering index has replaced session_audio_age. Until migration 032 drops the old one,
-// PostgreSQL may still choose it: the query's predicate implies both.
+// session_audio_age_cover replaces session_audio_age. Until a later migration drops the old one,
+// PostgreSQL may choose either: the query's predicate implies both.
 func isAudioAge(index string) bool {
 	return index == "session_audio_age_cover" || index == "session_audio_age"
 }

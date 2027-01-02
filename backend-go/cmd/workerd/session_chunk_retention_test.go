@@ -32,28 +32,27 @@ func TestChunkRetentionSettings(t *testing.T) {
 		err := cfg.readAll(envLookup(env))
 		return cfg.chunkRetention, err
 	}
-	// Off by default, and nothing but true turns it on.
-	for _, settings := range []map[string]string{
-		{}, {"ENABLED": ""}, {"ENABLED": "false"}, {"DRY_RUN": "false", "DAYS": "30"}, {"ENABLED": "false", "DAYS": "1"},
-	} {
-		if got, err := read(settings); err != nil || got != (chunkRetention{}) {
+	defaults := chunkRetention{on: true, batches: 5, interval: 5 * time.Minute, pause: 500 * time.Millisecond,
+		policy: sessionstore.RetentionPolicy{Age: 21 * 24 * time.Hour, Rows: 500, DryRun: true, StatementTimeout: 5 * time.Second}}
+	// On by default. No setting can make the background pass delete.
+	for _, settings := range []map[string]string{{}, {"ENABLED": ""}, {"ENABLED": "true"}, {"ENABLED": "typo"}, {"DRY_RUN": "false"}} {
+		if got, err := read(settings); err != nil || got != defaults {
 			t.Errorf("%v: %+v %v", settings, got, err)
 		}
 	}
-	defaults := chunkRetention{on: true, batches: 10, interval: time.Minute, pause: 250 * time.Millisecond,
-		policy: sessionstore.RetentionPolicy{Age: 21 * 24 * time.Hour, Rows: 500, DryRun: true, StatementTimeout: 5 * time.Second}}
-	if got, err := read(map[string]string{"ENABLED": "true"}); err != nil || got != defaults {
-		t.Errorf("enabled: %+v %v", got, err)
+	for _, value := range []string{"false", "FALSE ", "off", "0", "no"} {
+		if got, err := read(map[string]string{"ENABLED": value, "DAYS": "1"}); err != nil || got != (chunkRetention{}) {
+			t.Errorf("%q did not stop it: %+v %v", value, got, err)
+		}
 	}
-	all := map[string]string{"ENABLED": "true", "DRY_RUN": "false", "DAYS": "14", "BATCH_ROWS": "1000", "BATCHES": "100",
+	all := map[string]string{"DAYS": "14", "BATCH_ROWS": "1000", "BATCHES": "100",
 		"INTERVAL_SECONDS": "10", "PAUSE_MS": "0", "STATEMENT_TIMEOUT_MS": "100"}
 	want := chunkRetention{on: true, batches: 100, interval: 10 * time.Second,
-		policy: sessionstore.RetentionPolicy{Age: 14 * 24 * time.Hour, Rows: 1000, StatementTimeout: 100 * time.Millisecond}}
+		policy: sessionstore.RetentionPolicy{Age: 14 * 24 * time.Hour, Rows: 1000, DryRun: true, StatementTimeout: 100 * time.Millisecond}}
 	if got, err := read(all); err != nil || got != want {
 		t.Errorf("bounds: %+v %v", got, err)
 	}
 	for name, values := range map[string][]string{
-		"ENABLED": {"on", "1", "TRUE", "true ", "yes"}, "DRY_RUN": {"off", "0", "False", "no"},
 		"DAYS": {"13", "0", "-21", "21d", "3651"}, "BATCH_ROWS": {"0", "1001", "x"}, "BATCHES": {"0", "101"},
 		"INTERVAL_SECONDS": {"9", "86401", "1m"}, "PAUSE_MS": {"-1", "60001"}, "STATEMENT_TIMEOUT_MS": {"0", "99", "30001"},
 	} {
@@ -67,88 +66,106 @@ func TestChunkRetentionSettings(t *testing.T) {
 	}
 }
 
-func TestChunkPrunerIsAbsentWhenOff(t *testing.T) {
+func TestChunkCounterIsAbsentWhenOff(t *testing.T) {
 	registry := prometheus.NewRegistry()
-	p := newChunkPruner(chunkRetention{}, nil, "", registry, slog.New(slog.DiscardHandler))
+	c := newChunkCounter(chunkRetention{}, nil, "", registry, slog.New(slog.DiscardHandler))
 	var group sync.WaitGroup
-	p.start(t.Context(), &group, func(time.Duration, func(context.Context) error) { t.Error("started") })
+	c.start(t.Context(), &group, func(time.Duration, func(context.Context) error) { t.Error("started") })
 	group.Wait()
-	if found, err := registry.Gather(); p != nil || err != nil || len(found) != 0 {
-		t.Fatal(p, found, err)
+	if found, err := registry.Gather(); c != nil || err != nil || len(found) != 0 {
+		t.Fatal(c, found, err)
 	}
 }
 
-func TestChunkPrunerPass(t *testing.T) {
+// retentionBench is a migrated database with 25 rows past retention and 5 recent ones.
+type retentionBench struct {
+	url  string
+	pool *pgxpool.Pool
+}
+
+func newRetentionBench(t *testing.T) retentionBench {
+	t.Helper()
 	ctx := t.Context()
-	url := pgtest.New(t)
-	q, err := queue.Open(ctx, url, queuetest.Policy(), nil, nil, clock.System{})
+	b := retentionBench{url: pgtest.New(t)}
+	q, err := queue.Open(ctx, b.url, queuetest.Policy(), nil, nil, clock.System{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(q.Close)
-	if err = migrateWorkerd(ctx, q, url, slog.New(slog.DiscardHandler)); err != nil {
+	if err = migrateWorkerd(ctx, q, b.url, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
 	}
-	pool, err := pgxpool.New(ctx, url)
-	if err != nil {
+	if b.pool, err = pgxpool.New(ctx, b.url); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
-	if _, err = pool.Exec(ctx, `INSERT INTO queue_tenants(uid) VALUES ('private-owner');
+	t.Cleanup(b.pool.Close)
+	b.exec(t, `INSERT INTO queue_tenants(uid) VALUES ('private-owner');
  INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,flushed,last_chunk_at,summary_at)
- VALUES ('private-owner','private-session','private-card',0,1,1,1,now()-interval '100 days',now());
+ VALUES ('private-owner','private-session','private-card',0,1,1,1,now()-interval '100 days',now()),
+  ('private-owner','private-new','private-other',0,1,1,1,now(),now());
  INSERT INTO session_chunks(uid,session_id,chunk_key,state,capture_start_s,capture_end_s,received_at,settled_at,audio_state,object_uri,object_generation)
- SELECT 'private-owner','private-session','private-piece'||n,'complete',0,1,at,at,'saved','gs://private-bucket/x',1
- FROM generate_series(1,25) n,(SELECT now()-interval '100 days' AS at) a`); err != nil {
+ SELECT 'private-owner',CASE WHEN n>25 THEN 'private-new' ELSE 'private-session' END,'private-piece'||n,'complete',0,1,at,at,'saved','gs://private-bucket/x',1
+ FROM generate_series(1,30) n CROSS JOIN LATERAL (SELECT now()-CASE WHEN n>25 THEN 1 ELSE 100 END*interval '1 day' AS at) a`)
+	return b
+}
+
+func (b retentionBench) exec(t *testing.T, sql string) {
+	t.Helper()
+	if _, err := b.pool.Exec(t.Context(), sql); err != nil {
 		t.Fatal(err)
 	}
-	left := func() (n int) {
-		t.Helper()
-		if scanErr := pool.QueryRow(ctx, "SELECT count(*) FROM session_chunks").Scan(&n); scanErr != nil {
-			t.Fatal(scanErr)
-		}
-		return n
+}
+
+func (b retentionBench) left(t *testing.T) (n int) {
+	t.Helper()
+	if err := b.pool.QueryRow(t.Context(), "SELECT count(*) FROM session_chunks").Scan(&n); err != nil {
+		t.Fatal(err)
 	}
+	return n
+}
+
+func TestChunkCounterNeverDeletes(t *testing.T) {
+	ctx := t.Context()
+	b := newRetentionBench(t)
 	var logs bytes.Buffer
-	open := func(dry bool) *chunkPruner {
+	open := func() *chunkCounter {
+		// Even a policy that asks for deletion only counts here.
 		setting := chunkRetention{on: true, batches: 2, interval: time.Minute, policy: sessionstore.RetentionPolicy{
-			Age: 21 * 24 * time.Hour, Rows: 10, DryRun: dry, StatementTimeout: 5 * time.Second}}
-		p := newChunkPruner(setting, sessionstore.New(pool, q), url, prometheus.NewRegistry(), slog.New(slog.NewTextHandler(&logs, nil)))
-		t.Cleanup(func() { p.leader.Close(context.WithoutCancel(ctx)) })
-		return p
+			Age: 21 * 24 * time.Hour, Rows: 10, StatementTimeout: 5 * time.Second}}
+		c := newChunkCounter(setting, sessionstore.New(nil, nil), b.url, prometheus.NewRegistry(), slog.New(slog.NewTextHandler(&logs, nil)))
+		t.Cleanup(func() { c.leader.Close(context.WithoutCancel(ctx)) })
+		return c
 	}
-	check := func(p *chunkPruner, eligible, deleted, walks float64, rows int) {
+	check := func(c *chunkCounter, eligible, walks float64) {
 		t.Helper()
-		if passErr := p.pass(ctx); passErr != nil {
-			t.Fatal(passErr)
+		if err := c.pass(ctx); err != nil {
+			t.Fatal(err)
 		}
-		got := [3]float64{counted(t, p.rows.WithLabelValues("eligible")), counted(t, p.rows.WithLabelValues("deleted")), counted(t, p.walks)}
-		if got != [3]float64{eligible, deleted, walks} || left() != rows {
-			t.Fatalf("eligible, deleted, walks = %v and %d rows left, want %v %v %v and %d", got, left(), eligible, deleted, walks, rows)
+		if got := counted(t, c.rows.WithLabelValues("eligible")); got != eligible || counted(t, c.walks) != walks || b.left(t) != 30 {
+			t.Fatalf("eligible %v, walks %v, %d rows left", got, counted(t, c.walks), b.left(t))
 		}
 	}
-	dry := open(true)
-	check(dry, 20, 0, 0, 25) // Two batches a pass.
-	check(dry, 25, 0, 1, 25) // The walk ends early.
+	first := open()
+	check(first, 20, 0) // Two batches a pass.
+	check(first, 25, 1) // The walk ends early.
 	// Another replica waits for the lock, and starts from the beginning when it gets it.
-	live := open(false)
-	check(live, 0, 0, 0, 25)
-	dry.leader.Close(ctx)
-	check(live, 20, 20, 0, 5)
-	check(live, 25, 25, 1, 0)
-	if counted(t, live.rows.WithLabelValues("skipped")) != 0 {
-		t.Fatal("skipped rows that nothing held")
-	}
-	if text := logs.String(); strings.Contains(text, "private") || !strings.Contains(text, "eligible=25 deleted=25 failed_batches=0") ||
-		!strings.Contains(text, "dry_run=true eligible=25 deleted=0") {
+	second := open()
+	check(second, 0, 0)
+	first.leader.Close(ctx)
+	check(second, 20, 0)
+	check(second, 25, 1)
+	if text := logs.String(); strings.Contains(text, "private") || !strings.Contains(text, "complete=true eligible=25 failed_batches=0") {
 		t.Fatal(text)
 	}
-	// Failures are bounded too, and reported.
-	if _, err = pool.Exec(ctx, "DROP TABLE recordings"); err != nil {
-		t.Fatal(err)
+	// Failures are bounded, and a walk that had one is not a complete count.
+	second.failed = 1
+	second.setting.batches = 100
+	check(second, 50, 1)
+	if !strings.Contains(logs.String(), "complete=false eligible=25 failed_batches=1") {
+		t.Fatal(logs.String())
 	}
-	live.setting.batches = 100
-	if err = live.pass(ctx); err == nil || live.failed != retentionFailures {
-		t.Fatal(live.failed, err)
+	b.exec(t, "DROP TABLE recordings")
+	if err := second.pass(ctx); err == nil || second.failed != retentionFailures {
+		t.Fatal(second.failed, err)
 	}
 }

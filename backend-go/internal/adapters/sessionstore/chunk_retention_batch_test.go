@@ -28,10 +28,12 @@ func TestPruneChunksSkipsLockedRows(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	start := time.Now()
-	total, _ := f.walk(retentionPolicy())
-	if total.Eligible != 6 || total.Deleted != 3 || time.Since(start) > 400*time.Millisecond {
-		t.Errorf("%+v in %v", total, time.Since(start))
+	// A batch that waited for one of these locks would fail on its timeout.
+	policy := retentionPolicy()
+	policy.StatementTimeout = 2 * time.Second
+	total, _ := f.walk(policy)
+	if total.Eligible != 6 || total.Deleted != 3 {
+		t.Errorf("%+v", total)
 	}
 	if f.left("free") != 0 || f.left("session locked") != 2 || f.left("chunk locked") != 1 {
 		t.Error("deleted a locked row")

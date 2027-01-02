@@ -46,8 +46,8 @@
 
 ## Chunk retention
 
-`PruneChunks` (`chunk_retention.go`) deletes settled `session_chunks` rows. It is off: see the
-`GO_SESSION_CHUNKS_RETENTION_*` settings in [workerd](../../../cmd/workerd/README.md).
+`PruneChunks` (`chunk_retention.go`) counts settled `session_chunks` rows, and deletes them only for
+`workerd session-chunks-retention --execute`. See [workerd](../../../cmd/workerd/README.md#session-chunk-retention).
 
 `staging_purge_at` is when a deletion of the stored copy is **due**, not when it happened. A purge clears it
 together with `object_uri`, so a row that still has it is never deleted. Neither is a row with a held or
@@ -79,6 +79,7 @@ included. NULL is a piece no save has settled. A conflict is not retried on a ti
 again gives the same answer.
 
 In pull mode, `ClaimAudio` walks `session_audio_age_cover` from the oldest write the bucket can still hold.
+While that index is missing or not valid, it walks `session_audio_age` instead.
 Settlement deleted most staged copies until December 23, 2026 at 04:29 UTC but left their names. Some
 still exist and the row cannot tell which, so they keep their place in write order. The saver checks
 each object once and settles a missing one for good.
