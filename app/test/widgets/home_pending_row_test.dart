@@ -335,14 +335,14 @@ void main() {
     test('the catching-up check reuses its view until a WAL actually changes', () {
       final wals = [_wal('long', 40, WalStatus.miss)];
       final sync = _FakeSync(wals: wals);
-      expect(SyncPendingWork.isLargeBacklog(sync), isTrue);
-      final totals = sync.derivedWals.pendingSecondsByDay;
-      expect(identical(sync.derivedWals.pendingSecondsByDay, totals), isTrue);
+      expect(sync.audioBacklog.totalSeconds, 2400);
+      final totals = sync.audioBacklog;
+      expect(identical(sync.audioBacklog, totals), isTrue);
       // A real mutation invalidates the contribution even with stable membership.
       wals.first.seconds = 60;
-      expect(SyncPendingWork.isLargeBacklog(sync), isFalse);
+      expect(sync.audioBacklog.totalSeconds, 60);
       // A newly published inventory produces the same updated answer.
-      expect(SyncPendingWork.isLargeBacklog(_FakeSync(wals: [...wals])), isFalse);
+      expect(_FakeSync(wals: [...wals]).audioBacklog.totalSeconds, 60);
     });
 
     test('a device drain counts its audio once toward catching up', () {
@@ -363,7 +363,7 @@ void main() {
         originalStorage: WalStorage.sdcard,
         device: 'pendant',
       );
-      expect(SyncPendingWork.isLargeBacklog(_FakeSync(wals: [source, copied])), isFalse);
+      expect(_FakeSync(wals: [source, copied]).audioBacklog.totalSeconds, 1200);
     });
 
     testWidgets('a refused recording earns no attention line the user cannot act on', (tester) async {

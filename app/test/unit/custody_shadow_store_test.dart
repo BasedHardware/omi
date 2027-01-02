@@ -125,6 +125,24 @@ void main() {
   CustodyShadowReport pass(WalSqliteStore store, {int limit = 500, bool take = false, int? nowMs}) =>
       store.custodyShadowPass(owner: 'owner-a', pairedDevices: {}, limit: limit, takeCounts: take, nowMs: nowMs);
 
+  test('Stage 2 waits survive SQLite reopen in typed columns and the downgrade payload', () {
+    final row = _row(0);
+    final wal = Wal.fromJson(row)
+      ..noteRecordWait(
+          nowSeconds: 100, longestServerHint: false, reason: CustodyReason.recordCaptureConflict, retryAt: 86500);
+    use((store) {
+      store.applyDelta(changed: [(row: row, original: null)]);
+      store.applyDelta(changed: [(row: wal.toJson(), original: row)]);
+    });
+    use((store) {
+      final custody = store.custodyOf(WalSqliteStore.rowKey(row))!;
+      expect(custody.state, CustodyState.waitingServer);
+      expect(custody.reason, CustodyReason.recordCaptureConflict);
+      expect(custody.nextAttemptAt, 86500);
+      expect(store.allRows().single, wal.toJson());
+    });
+  });
+
   group('battery-RC2 1/2', () {
     test('an interrupted upgrade, opened again twice, keeps every row and identity once', () {
       priorFixture();

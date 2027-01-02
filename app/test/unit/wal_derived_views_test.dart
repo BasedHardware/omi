@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/audio_backlog.dart';
 import 'package:omi/services/wals/wal_derived_views.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
 import 'package:omi/pages/settings/device/device_catching_up_card.dart';
@@ -11,6 +12,64 @@ Wal _row(int start, WalStatus status, {WalStorage storage = WalStorage.disk}) =>
     Wal(timerStart: start, codec: BleAudioCodec.opus, seconds: 30, status: status, storage: storage);
 
 void main() {
+  test('Stage 2 ring freshness, saved ranges, virtual rows and device-specific gate', () {
+    final source = _row(1700000000, WalStatus.miss, storage: WalStorage.sdcard)..fileNum = -1;
+    final copy = _row(1700000000, WalStatus.miss)
+      ..filePath = 'download.bin'
+      ..downloadRingId = 7
+      ..originalStorage = WalStorage.sdcard
+      ..downloadSeqStart = 10
+      ..downloadSeqEnd = 70;
+    AudioBacklog backlog(int now) => AudioBacklog.fromWals([source, copy],
+        now: now,
+        ringDevice: source.device,
+        observation: (
+          device: source.device,
+          ringId: 7,
+          start: 10,
+          end: 110,
+          observedAt: 100,
+          usedBytes: 44400,
+          secondsPerRecord: 0.5
+        ));
+    expect(backlog(101).totalSeconds, 50);
+    expect(backlog(101).deviceRecordings('other'), 0);
+    expect(backlog(101).deviceRecordings(source.device), 1);
+    copy.downloadSeqEnd = 110;
+    expect(backlog(101).deviceRecordings(source.device), 0);
+    expect(backlog(101).phoneSeconds, 30);
+    expect(backlog(220).totalSeconds, isNull);
+    expect(backlog(220).pendantUsedBytes, 44400);
+    expect(backlog(220).isSynced, isFalse);
+    expect(backlog(220).deviceRecordings(source.device), 1);
+  });
+
+  test('Stage 2 cleanup requires confirmed evidence for the current file digest', () {
+    final row = _row(1700000000, WalStatus.synced)
+      ..syncedAt = 1700000100
+      ..audioEvidence = WalAudioEvidence.serverAudio
+      ..custodyDigest = 'a' * 64
+      ..fileSha256 = 'b' * 64;
+    expect(row.needsAudioProofForCleanup, isTrue);
+    row.fileSha256 = row.custodyDigest;
+    expect(row.needsAudioProofForCleanup, isFalse);
+    row.syncedAt = 0;
+    expect(row.needsAudioProofForCleanup, isTrue);
+    row.syncedAt = 1700000100;
+    row.status = WalStatus.miss;
+    expect(row.needsAudioProofForCleanup, isTrue);
+  });
+
+  test('Stage 2 loading, stale bytes and zero-length pending rows never report synced', () {
+    AudioBacklog project({bool loading = false, int? used}) =>
+        AudioBacklog.fromWals([], now: 1, isLoading: loading, pendantUsedBytes: used);
+    expect(project(loading: true).totalSeconds, isNull);
+    expect(project(used: 410000000).isSynced, isFalse);
+    expect(project().isSynced, isTrue);
+    final wal = _row(1, WalStatus.miss)..seconds = 0;
+    expect(AudioBacklog.fromWals([wal], now: 1).isSynced, isFalse);
+  });
+
   test('ring receipts neither appear in Sync nor hide pending device audio with the same id', () {
     final device = _row(1700000000, WalStatus.miss, storage: WalStorage.sdcard);
     final marker = _row(device.timerStart, WalStatus.synced)
@@ -82,8 +141,10 @@ void main() {
     final amounts = SyncPipelineAmounts.of(rows);
     expect(amounts.processingSeconds, catchUpStaleHandleOff ? 60 : 30);
     expect(amounts.onDeviceSeconds, 0);
-    expect(views.pendingSeconds, deviceCatchUpLocal(rows).pendingSeconds);
-    expect(deviceCatchUpLocal(views.pendingWork, alreadyCollapsed: true).pendingSeconds, views.pendingSeconds);
+    expect(views.audioBacklog.totalSeconds, 0);
+    expect(views.audioBacklog.checkingSeconds, 60);
+    expect(
+        deviceCatchUpLocal(views.pendingWork, alreadyCollapsed: true, backlog: views.audioBacklog).pendingSeconds, 0);
     expect(stale.status, WalStatus.uploaded);
     expect(walDeletionAllowed(stale), isFalse);
   });
@@ -207,8 +268,8 @@ void main() {
     expect(views.refusalSummary().count, oldRefusals.count);
     expect(views.refusalSummary().seconds, oldRefusals.seconds);
     expect(identical(views.refusalSummary(), views.refusalSummary()), isTrue);
-    expect(views.pendingSecondsByDay.values.fold<int>(0, (a, b) => a + b), views.pendingSeconds);
-    expect(views.pendingSeconds, catchUpStaleHandleOff ? 220 : 190);
+    expect(views.audioBacklog.totalSeconds, 190);
+    expect(views.audioBacklog.lostCount, 1);
   });
 
   test('incremental status, identity, duration and runtime changes match fresh full-scan views', () {
@@ -244,7 +305,7 @@ void main() {
       expect(incremental.uploaded, full.uploaded);
       expect(incremental.syncing, full.syncing);
       expect(incremental.attention, full.attention);
-      expect(incremental.pendingSecondsByDay, full.pendingSecondsByDay);
+      expect(incremental.audioBacklog.totalSeconds, full.audioBacklog.totalSeconds);
       expect(incremental.refusalSummary().seconds, full.refusalSummary().seconds);
       final ids = rows.map((w) => w.id).toSet();
       expect(incremental.rowsForIds(ids).toSet(), rows.toSet());

@@ -1,7 +1,10 @@
 // Reads the legacy `Wal` JSON fields as one explicit custody row, and replays a legacy change as
 // state-machine events, so Stage 1 can count where the two disagree (SCA-9544). Pure.
 import 'package:omi/services/wals/custody_state_machine.dart';
-import 'package:omi/services/wals/wal.dart' show WalUploadRejection, isRingMarkerName;
+import 'package:omi/services/wals/wal.dart' show Wal, WalUploadRejection, isRingMarkerName;
+
+/// The in-flight lease is owned by the live uploader and never survives a restart.
+CustodyRow custodyOfWal(Wal wal) => wal.sendingCustody ?? custodyFromLegacy(wal.toJson());
 
 /// The custody a stored legacy row stands for. Ambiguity never becomes proof: a `synced` row is
 /// [CustodyState.serverConfirmed] only with the evidence and digest existing cleanup also demands.
@@ -80,8 +83,11 @@ CustodyRow custodyFromLegacy(Map<String, dynamic> row) {
             row['kept_for_allowance'] == true ? CustodyReason.keptForAllowance : CustodyReason.onDeviceTranscription);
       }
       if (row['record_wait_copy'] == true) {
-        final until = seconds('record_wait_until');
-        return at(CustodyState.waitingServer, CustodyReason.recordCapturePending, until > 0 ? until : null);
+        final retry = seconds('record_wait_next_attempt');
+        final until = retry > 0 ? retry : seconds('record_wait_until');
+        final reason = CustodyReason.parse(row['record_wait_reason']) ?? CustodyReason.recordCapturePending;
+        if (reason == CustodyReason.privacyBlocked) return at(CustodyState.needsUser, reason);
+        return at(CustodyState.waitingServer, reason, until > 0 ? until : null);
       }
       return at(CustodyState.queued);
     default: // inProgress, or a status this build does not know: never claim it is safe to act on
@@ -91,6 +97,10 @@ CustodyRow custodyFromLegacy(Map<String, dynamic> row) {
 
 const _verdicts = {
   CustodyReason.recordCapturePending: ServerVerdict.recordCapturePending,
+  CustodyReason.recordCaptureConflict: ServerVerdict.recordCaptureConflict,
+  CustodyReason.byokConflict: ServerVerdict.byokConflict,
+  CustodyReason.contentInProgress: ServerVerdict.contentInProgress,
+  CustodyReason.privacyBlocked: ServerVerdict.privacyBlocked,
   CustodyReason.allowanceHeld: ServerVerdict.allowanceHeld,
   CustodyReason.serverHeld: ServerVerdict.serverHeld,
   CustodyReason.serverRefused: ServerVerdict.refused,

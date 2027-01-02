@@ -528,7 +528,11 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     final paired = provider.pairedDevice;
     final connected = provider.connectedDevice;
     final isRayBan = paired?.type == DeviceType.raybanMeta;
-    final pendingSeconds = context.select<SyncProvider?, int>((s) => s?.missingWalsInSeconds ?? 0);
+    final pendingSeconds = context.select<SyncProvider?, int>((s) {
+      if (s == null) return 0;
+      if (!s.custodyOwnerEnabled) return s.missingWalsInSeconds;
+      return s.audioBacklog.knownSeconds;
+    });
     // getDeviceInfo() leaves pairedDevice as BtDevice.empty() (id '') when nothing is remembered;
     // native diagnostics are keyed by device id, so an empty id has no history to send.
     final diagnosticsId = (paired?.id.isNotEmpty ?? false) ? paired!.id : connected?.id;
@@ -819,7 +823,8 @@ extension _DeviceLiveSections on _DeviceSettingsState {
       final (local, pipeline) = context.select<SyncProvider?, (DeviceCatchUpLocal, AudioPipelineStatus)>((s) {
         final rows = s?.derivedWals.pendingMembers ?? const <Wal>[];
         return (
-          deviceCatchUpLocal(rows, alreadyCollapsed: true),
+          deviceCatchUpLocal(rows,
+              alreadyCollapsed: true, backlog: s?.custodyOwnerEnabled == true ? s!.audioBacklog : null),
           s?.pipelineStatus(online: online, rows: rows) ?? AudioPipelineStatus.calm,
         );
       });

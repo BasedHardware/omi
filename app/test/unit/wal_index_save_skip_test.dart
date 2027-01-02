@@ -11,6 +11,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/custody_state_machine.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/wal_file_manager.dart';
@@ -76,6 +77,8 @@ Wal _fullyPopulated() => Wal(
       keptForTranscriptRecovery: true,
       clockRun: 'run',
       recordWaitCopy: true,
+      recordWaitReason: CustodyReason.recordCaptureConflict,
+      recordWaitNextAttempt: 100,
       recordWaitLongAnswers: 4,
       recordWaitUntil: 6,
       clockRecoveryValidBatches: 11,
@@ -139,6 +142,10 @@ final _mutations = <String, void Function(Wal)>{
   'kept_for_transcript_recovery': (w) => w.keptForTranscriptRecovery = false,
   'clock_run': (w) => w.clockRun = 'run-2',
   'record_wait_copy': (w) => w.clearRecordWait(),
+  'record_wait_reason': (w) =>
+      w.noteRecordWait(nowSeconds: 1, longestServerHint: false, reason: CustodyReason.byokConflict, retryAt: 100),
+  'record_wait_next_attempt': (w) => w.noteRecordWait(
+      nowSeconds: 1, longestServerHint: false, reason: CustodyReason.recordCaptureConflict, retryAt: 200),
   'record_wait_long_answers': (w) => w.noteRecordWait(nowSeconds: 1, longestServerHint: false),
   // The count is already at its cap, so another long answer moves only the deadline.
   'record_wait_until': (w) => w.noteRecordWait(nowSeconds: 100, longestServerHint: true),

@@ -424,7 +424,7 @@ void main() {
 
       expect(views.pendingWorkAt(nowSeconds: seconds()), [active]);
       expect(views.stalledUploadsAt(nowSeconds: seconds()), isEmpty);
-      expect(views.pendingSecondsByDayAt(nowSeconds: seconds()).values.fold(0, (a, b) => a + b), 30);
+      expect(views.audioBacklog.serverProcessingSeconds, 30);
       expect(SyncPipelineAmounts.of(rows, nowSeconds: seconds()).processingSeconds, 30);
       expect(SyncPipelineAmounts.fromPending(views.pendingWorkAt(nowSeconds: seconds())).processingSeconds, 30);
       expect(uploadsAwaitingResults(views.uploaded), 1);

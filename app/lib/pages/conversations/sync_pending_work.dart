@@ -22,11 +22,6 @@ import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/sync/auto_upload_gate.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
 
-/// Pending audio at or above this reads as "catching up" on Home instead of a
-/// count of conversations: a long backlog is normal after a day off the phone,
-/// and an hour figure on Home reads as a problem.
-const int largeSyncBacklogSeconds = 30 * 60;
-
 /// The short reason a refused recording shows, shared by On the Way rows and
 /// the Offline Sync pages. A server refusal names which refusal it was; a
 /// refusal with no stored token (records refused before the token existed)
@@ -90,7 +85,10 @@ abstract final class SyncPendingWork {
 
   static bool hasServerJobs(SyncProvider p) => hasUploadedJobs(p) || p.syncState.isProcessing;
 
-  static bool shouldShow(SyncProvider p) => hasServerJobs(p) || p.derivedWals.pendingWork.isNotEmpty;
+  static bool shouldShow(SyncProvider p) =>
+      hasServerJobs(p) ||
+      p.derivedWals.pendingWork.isNotEmpty ||
+      (p.custodyOwnerEnabled && p.audioBacklog.deviceSeconds > 0);
 
   /// Ids of device recordings whose phone copy already moved on: lagging
   /// bookkeeping, not audio still on the device.
@@ -115,8 +113,6 @@ abstract final class SyncPendingWork {
 
   /// Recordings the server refused or that ran out of retries; the Offline Sync page owns them.
   static List<Wal> attention(SyncProvider p) => p.attentionWals;
-
-  static bool isLargeBacklog(SyncProvider p) => p.derivedWals.pendingSeconds >= largeSyncBacklogSeconds;
 
   /// Where the pending work is right now, in one short line.
   static String stageLabel(SyncProvider p, AppLocalizations l) => stageLabelFor(
@@ -199,8 +195,8 @@ Future<void> openDeviceOfflineSync(
 /// The page still renders device rows read-only without the wearable, which is
 /// exactly what a phone problem needs.
 void openOfflineSyncDetails(BuildContext context, SyncProvider p, {bool? multiFileSync, bool phoneLocal = false}) {
-  final hidden = SyncPendingWork.hiddenDeviceTwinIds(p.allWals);
-  final hasDeviceWork = p.allWals.any((w) => w.status == WalStatus.miss && walIsOnDevice(w) && !hidden.contains(w.id));
+  final hasDeviceWork =
+      p.custodyOwnerEnabled ? p.audioBacklog.hasDeviceWork : p.derivedWals.pendingMembers.any(walIsOnDevice);
   final multi = multiFileSync ?? SharedPreferencesUtil().deviceSupportsMultiFileSync;
   if (!phoneLocal && hasDeviceWork) {
     unawaited(openDeviceOfflineSync(context, context.read<DeviceProvider>(), multiFileSync: multi));

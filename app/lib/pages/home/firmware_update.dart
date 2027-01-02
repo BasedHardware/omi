@@ -487,8 +487,12 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
     final debugCount = debugUnsyncedDeviceRecordings;
     if (debugCount != null) return debugCount();
     try {
-      final wals = Provider.of<SyncProvider>(context, listen: false).missingWalsOnDevice;
-      return unsyncedRecordingsOnPendant(wals, widget.device!.id);
+      final sync = context.read<SyncProvider>();
+      final id = widget.device!.id;
+      if (!sync.custodyOwnerEnabled) return unsyncedRecordingsOnPendant(sync.missingWalsOnDevice, id);
+      final backlog = sync.audioBacklog;
+      if (backlog.isLoading) return 1;
+      return backlog.deviceRecordings(id);
     } on ProviderNotFoundException {
       return 0;
     }

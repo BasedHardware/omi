@@ -7,6 +7,12 @@
 // passes double-upload (app/lib/services/capture/OWNERSHIP.md,
 // app/lib/services/wals/CUSTODY.md).
 import 'package:omi/utils/wal_sync_upload.dart';
+import 'package:provider/provider.dart' show ReadContext;
+import 'package:omi/providers/device_provider.dart';
+import 'package:omi/services/wals/audio_backlog.dart';
+import 'package:omi/services/wals/custody_legacy_projection.dart';
+import 'package:omi/services/wals/custody_state_machine.dart';
+import 'package:omi/utils/features/custody_stage2.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
 import 'package:omi/utils/analytics/lag_work_registry.dart';
 import 'dart:async';
@@ -123,10 +129,29 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   WalDerivedViews? _derived;
   List<Wal>? _derivedSource;
   int _derivedLength = -1;
+  bool _loadedInventory = false;
+
+  BacklogInputs _backlogInputs() {
+    final syncs = _deviceSyncs;
+    final observation = syncs?.ring.backlogObservation;
+    var device = syncs?.fleetRingDeviceId ?? observation?.device;
+    final paired = globalNavigatorKey.currentContext?.read<DeviceProvider?>();
+    final current = paired?.connectedDevice;
+    if (current != null && WalSyncs.isRingBufferFirmware(current.firmwareRevision)) {
+      device ??= current.id;
+    }
+    if (device == null && syncs != null && syncs.attachedDeviceId == null) {
+      final saved = SharedPreferencesUtil().accountSavedDevice;
+      if (saved.id.isNotEmpty && WalSyncs.isRingBufferFirmware(saved.firmwareRevision)) device = saved.id;
+    }
+    final bytes = current != null && current.id == device ? paired?.ringStatus?.usedBytes : null;
+    return (loading: !_loadedInventory || _isLoadingWals, device: device, ring: observation, usedBytes: bytes);
+  }
+
   WalDerivedViews get derivedWals {
     final source = allWals;
     if (_derived == null) {
-      _derived = WalDerivedViews(source, onPendingWorkExpired: () {
+      _derived = WalDerivedViews(source, backlogInputs: _backlogInputs, onPendingWorkExpired: () {
         if (!_isDisposed) notifyListeners();
       });
     } else if (!identical(source, _derivedSource) || source.length != _derivedLength) {
@@ -170,7 +195,6 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   List<Wal> get attentionWals => derivedWals.attention;
   List<Wal> get refusedWals => derivedWals.refused;
   List<Wal> get pendingWorkWals => derivedWals.pendingWork;
-  Map<DateTime, int> get pendingSecondsByDay => derivedWals.pendingSecondsByDay;
 
   bool _isLoadingWals = false;
   bool get isLoadingWals => _isLoadingWals;
@@ -454,7 +478,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 
   /// Offline Sync chip seconds; copies of saved conversations ([walIsConversationCopy]) are being checked.
   int get missingWalsInSeconds {
-    return derivedWals.pendingNonConversationSeconds;
+    return custodyOwnerEnabled ? audioBacklog.knownSeconds : derivedWals.pendingNonConversationSeconds;
   }
 
   /// Missing WALs that are still on device storage (SD card or Limitless flash page)
@@ -577,6 +601,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     _captureWedgeMonitor.reset();
     _backlogPacing.end();
     _allWals = [];
+    _loadedInventory = false;
     _derived?.dispose();
     _derived = null;
     _isLoadingWals = false;
@@ -944,6 +969,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       final wals = await _walService.getSyncs().getAllWals();
       if (!_isCurrent(generation)) return;
       _allWals = wals;
+      _loadedInventory = true;
       _observeColdHistory();
       if (_isLegacySdReadError && _deviceSyncs?.hasLegacySdReadRejection == false) _syncState = _syncState.toIdle();
       // Locked: skip the display and stall views (the drain reads [_allWals]); resume rebuilds them (SCA-9445).
@@ -1064,7 +1090,8 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   /// Hours of audio per Manage Storage row, from the rows [clearStorage] targets,
   /// cold history included (it is cleared too).
   StorageAmounts get storageAmounts {
-    final warm = StorageAmounts.of(_allWals, freshDeviceSeconds: readyRingSeconds);
+    final warm = StorageAmounts.of(_allWals,
+        backlog: custodyOwnerEnabled ? audioBacklog : null, freshDeviceSeconds: readyRingSeconds);
     final cold = syncedHistory?.summary?.amounts;
     return cold == null ? warm : warm.plus(cold);
   }
@@ -1318,6 +1345,31 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     );
   }
 
+  /// Revisit an accepted job through its poller. Never re-post accepted audio.
+  /// A tap targets one disk file, never a same-second sibling or a device twin.
+  Future<void> retryRecording(String walId) async {
+    final matches = derivedWals.rowsForIds({walId}).where((w) => w.storage == WalStorage.disk && !w.playbackCopy);
+    final wal = matches.singleOrNull;
+    if (wal == null) throw StateError('Recording is missing or ambiguous');
+    if (!custodyOwnerEnabled) return syncWal(wal);
+    if (wal.isSyncing || _deviceSyncs?.transfersHeldForClear == true || _isTransferSeamBusy()) {
+      throw StateError('Recording transfer is busy');
+    }
+    if (wal.status == WalStatus.uploaded) {
+      await syncWals(trigger: WakeTrigger.userRetry);
+      return;
+    }
+    if (wal.holdForUser ||
+        wal.onDeviceOnly ||
+        wal.serverHeld ||
+        wal.onDeviceConversation != null ||
+        wal.onDevicePreparedUpload != null ||
+        !const {WalStatus.miss, WalStatus.uploadRejected, WalStatus.unsupportedAudio}.contains(wal.status)) {
+      throw StateError('Recording is not eligible for upload');
+    }
+    await SyncUploadGate.retryOne(wal, () => syncWal(wal));
+  }
+
   Future<void> syncWal(Wal wal) async {
     if (_deviceSyncs?.transfersHeldForClear == true) return;
     if (_deviceSyncs?.usesIndependentRingDrain == true && wal.storage == WalStorage.sdcard && wal.fileNum == -1) {
@@ -1331,7 +1383,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       }
       return;
     }
-    if (wal.status == WalStatus.uploadRejected) return;
+    if (wal.status == WalStatus.uploadRejected && !SyncUploadGate.retryRequested(wal)) return;
     final generation = _sessionGeneration;
     wal.prepareManualRetry();
     // UI Sync/Auto Sync still call syncWal for a single row, but must not
@@ -1958,11 +2010,24 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 
 /// The one status every sync surface reads ([AudioPipelineStatus]); an extension, so fakes provide only its inputs.
 extension SyncPipelineStatusView on SyncProvider {
+  bool get custodyOwnerEnabled => CustodyStage2.enabled;
+  AudioBacklog get audioBacklog => derivedWals.audioBacklog;
+  CustodyRow? custodyStateOf(String walId) {
+    final rows = derivedWals.rowsForIds({walId});
+    final disk = rows.where((w) => w.storage == WalStorage.disk);
+    final wal = disk.isEmpty ? rows.singleOrNull : disk.singleOrNull;
+    return wal == null ? null : custodyOfWal(wal);
+  }
+
+  List<Wal> get lostRecordings =>
+      derivedWals.corrupted.where((w) => custodyOfWal(w).state == CustodyState.lost).toList(growable: false);
+
   /// [rows] lets a caller that already read `derivedWals.pendingWork` in the same pass reuse it.
   AudioPipelineStatus pipelineStatus({required bool online, int? nowSeconds, List<Wal>? rows}) {
     final transfer = isPendantTransferActive;
     return AudioPipelineStatus.of(
       rows ?? derivedWals.pendingWork,
+      backlog: custodyOwnerEnabled ? audioBacklog : null,
       transferActive: transfer,
       uploadsFailing: uploadsFailing,
       online: online,

@@ -1,3 +1,4 @@
+import 'package:omi/services/wals/audio_backlog.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/sync/auto_upload_gate.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
@@ -74,6 +75,7 @@ class AudioPipelineStatus {
     bool manualSyncOnly = false,
     int ringSeconds = 0,
     int? nowSeconds,
+    AudioBacklog? backlog,
   }) {
     final now = nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
     // Sync progress notifies with the same row list; a per-minute memo on its identity and length
@@ -81,6 +83,7 @@ class AudioPipelineStatus {
     final key = (
       rows is List<Wal> ? rows.length : -1,
       now ~/ 60,
+      backlog,
       transferActive,
       uploadsFailing,
       online,
@@ -92,6 +95,7 @@ class AudioPipelineStatus {
       if (memo != null && memo.$1 == key) return memo.$2;
     }
     final result = _compute(rows,
+        backlog: backlog,
         transferActive: transferActive,
         uploadsFailing: uploadsFailing,
         online: online,
@@ -112,20 +116,13 @@ class AudioPipelineStatus {
     required bool manualSyncOnly,
     required int ringSeconds,
     required int now,
+    required AudioBacklog? backlog,
   }) {
-    var device = 0, phone = 0, recordings = 0, waitsForSync = false;
-    for (final wal in rows) {
-      if (!walCountsTowardPipeline(wal, nowSeconds: now)) continue;
-      final seconds = wal.seconds > 0 ? wal.seconds : 0;
-      if (walIsOnDevice(wal)) {
-        device += seconds;
-      } else {
-        phone += seconds;
-        recordings++;
-        waitsForSync = waitsForSync || (manualSyncOnly && walWaitsForManualSync(wal));
-      }
-    }
-    if (ringSeconds > 0) device += ringSeconds;
+    final amounts = backlog ??
+        AudioBacklog.fromWals(rows.where((w) => walCountsTowardPipeline(w, nowSeconds: now)), now: now, legacy: true);
+    final device = amounts.deviceSeconds + (backlog == null ? ringSeconds : 0);
+    final phone = amounts.phoneSeconds, recordings = amounts.phoneCount;
+    final waitsForSync = manualSyncOnly && phone > 0 && rows.any(walWaitsForManualSync);
     final AudioPipelineState state;
     if (phone > 0 && online && uploadsFailing) {
       // A failure is never hidden behind a transfer: it wins, and [transferring] keeps the transfer.

@@ -11,6 +11,7 @@ import 'package:omi/models/transcription_allowance.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/capture/transcription_allowance_cache.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/custody_state_machine.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -156,6 +157,24 @@ void main() {
     await syncProvider.initialized;
     return syncProvider;
   }
+
+  test('Stage 2 retry targets a refused recording without draining its siblings', () async {
+    final at = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final refused = await diskWal('rejected.bin', timerStart: at - 90)
+      ..markUploadRejected(reasonCode: WalUploadRejection.tooLarge, statusCode: 413);
+    final other = await diskWal('other.bin', timerStart: at - 180);
+    final lost = await diskWal('lost.bin', timerStart: at - 270)
+      ..markCorrupted();
+    final sync = await start([refused, other, lost]);
+    expect(sync.custodyStateOf(refused.id)?.state, CustodyState.needsUser);
+    expect(sync.lostRecordings, [lost]);
+    await sync.retryRecording(refused.id);
+    expect(uploads, [
+      ['rejected.bin']
+    ]);
+    expect(sync.custodyStateOf(refused.id)?.state, CustodyState.serverProcessing);
+    expect(other.status, WalStatus.miss);
+  });
 
   test('Use this month’s minutes reaches the allowance ledger through the real provider', () async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;

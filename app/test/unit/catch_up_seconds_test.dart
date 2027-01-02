@@ -20,7 +20,7 @@ void main() {
   int card(List<Wal> rows, int at) =>
       deviceCatchUpLocal(rows, now: DateTime.fromMillisecondsSinceEpoch(at * 1000)).pendingSeconds;
   int total(WalDerivedViews views, int at) =>
-      views.pendingSecondsByDayAt(nowSeconds: at).values.fold(0, (a, b) => a + b);
+      views.pendingWorkAt(nowSeconds: at).fold<int>(0, (n, wal) => n + wal.seconds);
 
   test('dead handle contributes zero without retiring the row or audio', () {
     final wal = _uploaded(now, confirmedAgo: 301);

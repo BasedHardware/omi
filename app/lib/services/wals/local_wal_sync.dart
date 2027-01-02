@@ -84,6 +84,9 @@ import 'package:omi/services/wals/native_batch_file_lock.dart';
 import 'package:omi/services/wals/mobile_held_wal_signal.dart';
 import 'package:omi/services/experiments/mobile_batch_upload_hold_gate.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/custody_legacy_projection.dart';
+import 'package:omi/services/wals/custody_state_machine.dart';
+import 'package:omi/utils/features/custody_stage2.dart';
 import 'package:omi/services/wals/cv1_wal_repair.dart';
 import 'package:omi/services/experiments/cv1_wal_repair_gate.dart';
 import 'dart:typed_data';
@@ -817,16 +820,70 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   bool _recordWaitHolds(Wal wal, int nowSeconds, [WalCoverageTurn? coverage]) =>
       wal.recordWaitHolds(nowSeconds) && !(coverage ?? syncWalCoverageTurn()).recoveryDue(_coverageName(wal));
 
-  /// Keeps each recording's record-wait streak in step with the answer its upload just got.
-  /// The gate's own pre-dispatch wait is not an answer and changes nothing.
-  void _noteUploadAnswer(Iterable<Wal> wals, SyncUploadHttpException e) {
-    if (e is SyncRecordingWaitException) return;
-    final recordWait = isRecordingScopedSyncWaitReasonCode(e.reasonCode);
-    final longest = (e.recordingWaitSeconds ?? 0) >= RecordingWaitDeferrals.maxServerWaitSeconds;
-    final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
+  void _onDispatch(List<Wal> wals, int generation) {
+    _observePendantWals(wals);
+    if (!CustodyStage2.enabled || !_isCurrent(generation)) return;
+    final now = _now().millisecondsSinceEpoch ~/ 1000;
     for (final wal in wals) {
+      // The gate has admitted this attempt, including any deliberate retry.
+      final previous = custodyOfWal(wal);
+      final admitted = previous.state == CustodyState.phoneOnly && wal.holdForUser
+          ? transition(previous, const ReleasedToCloud()).next
+          : previous;
+      wal.beginSending(
+          transition(admitted, UploadStarted(leaseOwner: 'dart', leaseUntil: now + 300, retryAdmitted: true)).next);
+    }
+    _notifyUpdated(generation);
+  }
+
+  // The real uploader reports a 409 without a job handle as a paced admission.
+  void _notePacedAnswer(Iterable<Wal> wals, SyncRateLimitedException e) {
+    if (e.reasonCode == 'sync_content_in_progress') {
+      _noteUploadAnswer(
+          wals,
+          SyncUploadHttpException(409, 'Content in progress',
+              reasonCode: e.reasonCode, retryAfterSeconds: e.retryAfterSeconds));
+    }
+  }
+
+  void _noteUploadAnswer(Iterable<Wal> wals, SyncUploadHttpException e) {
+    if (e is SyncRecordingWaitException || e.localWait) return;
+    final verdict = ServerVerdict.classify(statusCode: e.statusCode, reasonCode: e.serverCode ?? e.reasonCode);
+    final wait = verdict == ServerVerdict.recordCapturePending ||
+        (e.statusCode == 409 &&
+            (verdict == ServerVerdict.recordCaptureConflict ||
+                verdict == ServerVerdict.byokConflict ||
+                verdict == ServerVerdict.contentInProgress ||
+                verdict == ServerVerdict.privacyBlocked));
+    final now = _now().millisecondsSinceEpoch ~/ 1000;
+    for (final wal in wals) {
+      if (!wait) {
+        if (e.statusCode != 409) wal.clearRecordWait();
+        continue;
+      }
+      if (wal.status == WalStatus.uploadRejected || wal.status == WalStatus.unsupportedAudio) {
+        wal.status = WalStatus.miss;
+      }
       if (wal.status != WalStatus.miss) continue;
-      recordWait ? wal.noteRecordWait(nowSeconds: nowSeconds, longestServerHint: longest) : wal.clearRecordWait();
+      final group = recordingWaitGroupKey(wal);
+      final deadlines = [
+        _uploadGate.recordingWaitEndsAt(filePath: wal.filePath),
+        if (group != null) _uploadGate.recordingWaitEndsAt(recordingGroup: group),
+      ].whereType<int>();
+      final hint = max(e.recordingWaitSeconds ?? 0, e.retryAfterSeconds ?? 0);
+      final retryAt = deadlines.isNotEmpty
+          ? (deadlines.reduce(max) + 999) ~/ 1000
+          : hint > 0
+              ? now + hint
+              : null;
+      final next = transition(wal.sendingCustody ?? const CustodyRow(CustodyState.queued),
+              ServerAnswered(verdict, now: now, retryAt: retryAt))
+          .next;
+      wal.noteRecordWait(
+          nowSeconds: now,
+          reason: next.reason,
+          retryAt: next.nextAttemptAt,
+          longestServerHint: (e.recordingWaitSeconds ?? 0) >= RecordingWaitDeferrals.maxServerWaitSeconds);
     }
   }
 
@@ -3190,6 +3247,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     bool eligible(Wal wal) =>
         _pastSignOutWindow(wal, currentEpochSeconds) &&
         LocalAudioRetention.existingInstallEligible(wal, now) &&
+        !wal.needsAudioProofForCleanup &&
         !_playbackLeases.containsKey(wal.id);
     final candidates = <(Wal, Map<String, dynamic>?)>[];
     if (selection == null) {
@@ -4522,6 +4580,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         // A phone batch hold ends on an event this drain does not see.
         if (batchHold?.isHeld(wal) ?? false) return SyncUploadDrain.unbounded;
         if (!eligible(wal)) return _refusalRetryAt(wal, batchNowSeconds);
+        final retry = wal.recordWaitNextAttempt;
+        if (retry != null &&
+            retry > batchNowSeconds &&
+            retry - batchNowSeconds <= Duration.secondsPerDay &&
+            !coverage.recoveryDue(_coverageName(wal))) {
+          return retry * 1000;
+        }
         final waits = checkWait &&
             _isRecordingWaitingWith(
               wal,
@@ -4564,7 +4629,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           if (attempted(wal)) drain.retire(wal);
           return false;
         }
-        return !wal.recordWaitHolds(batchNowSeconds) || admits(wal);
+        return (wal.recordWaitNextAttempt == null && !wal.recordWaitHolds(batchNowSeconds)) || admits(wal);
       }
 
       if (!scanned &&
@@ -4848,7 +4913,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
             () => _uploadGate.upload(
               files,
               sessionCurrent: () => current() && batchWals.every(_walAdmittedAtLoad),
-              onDispatch: () => _observePendantWals(batchWals),
+              onDispatch: () => _onDispatch(batchWals, generation),
               conversationId: batchWals.first.conversationId,
               captureEvidence: captureEvidenceUploadHeader(batchWals, files),
               recordingSessionId: batchWals.first.recordingSessionId,
@@ -4925,7 +4990,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         batchesCompleted++;
         serverUnavailableStreak = 0;
         reportUploadProgress();
-      } on SyncRateLimitedException {
+      } on SyncRateLimitedException catch (e) {
+        _notePacedAnswer(batchWals, e);
         UploadTrace.instance.noteGate('rate_limited');
         // The cooldown is account-global, so every remaining batch would hit it too.
         DebugLogManager.logEvent('local_upload_rate_limited', {
@@ -5183,7 +5249,17 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     // Home's Process now may retry a held refusal after a server fix. It never
     // releases the hold or the automatic drain's consent fence. Deterministic
     // byte/part limits keep their existing no-retry guard.
-    if (wal.status == WalStatus.uploadRejected &&
+    final manual = SyncUploadGate.retryRequested(wal) && CustodyStage2.enabled;
+    if (manual &&
+        (wal.holdForUser ||
+            wal.playbackCopy ||
+            wal.serverHeld ||
+            wal.onDevicePreparedUpload != null ||
+            wal.onDeviceConversation != null)) {
+      throw StateError('Recording is not eligible for cloud retry');
+    }
+    if (!manual &&
+        wal.status == WalStatus.uploadRejected &&
         (!wal.holdForUser ||
             wal.uploadRejectionReason == WalUploadRejection.tooLarge ||
             wal.uploadRejectionReason == WalUploadRejection.tooManyParts ||
@@ -5203,7 +5279,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final walToSync = matches.first;
     await syncWalCoverageReady();
     if (!_isCurrent(generation)) return null;
-    if (!SyncRateLimiter.instance.isLimited && _isRecordingWaiting(walToSync)) throw const SyncRecordingWaitException();
+    if (!SyncRateLimiter.instance.isLimited &&
+        _isRecordingWaiting(walToSync) &&
+        (!manual || syncWalCoverageTurn().isPaced(_coverageName(walToSync)))) {
+      throw const SyncRecordingWaitException();
+    }
     // A deliberate single-recording retry is a fresh start, so it restores the
     // auto-upload budget a previous failure spent. It costs at most one extra
     // upload for a permanently refused recording: the reconciler spends the
@@ -5314,7 +5394,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
               _isCurrent(generation) &&
               session == SharedPreferencesUtil().accountSession &&
               _walAdmittedAtLoad(walToSync),
-          onDispatch: () => _observePendantWals([walToSync]),
+          onDispatch: () => _onDispatch([walToSync], generation),
           conversationId: walToSync.conversationId,
           captureEvidence: captureEvidenceUploadHeader([walToSync], [uploadFile]),
           recordingSessionId: walToSync.recordingSessionId,
@@ -5380,7 +5460,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       }
       if (!result.keptOnDevice) _observePendantWals([walToSync], accepted: true);
       onRecordingUploadAccepted?.call(walToSync.recordingSessionId);
-    } on SyncRateLimitedException {
+    } on SyncRateLimitedException catch (e) {
+      _notePacedAnswer([walToSync], e);
       UploadTrace.instance.noteGate('rate_limited');
       // Account-level rate limit — leave the WAL pending without consuming its
       // retry budget. The global upload gate owns the cooldown.

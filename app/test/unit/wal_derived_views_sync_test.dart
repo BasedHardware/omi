@@ -60,7 +60,7 @@ Object _snapshot(WalDerivedViews v, int now) => {
         v.hasPhoneKeptWaiting,
         v.hasReviewCandidates
       ],
-      'byDay': v.pendingSecondsByDayAt(nowSeconds: now),
+      'backlog': (v.audioBacklog.totalSeconds, v.audioBacklog.checkingSeconds, v.audioBacklog.lostCount),
       'refusals': [v.refusalSummary(nowSeconds: now).count, v.refusalSummary(nowSeconds: now).seconds],
     };
 

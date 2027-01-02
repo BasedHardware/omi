@@ -1,4 +1,5 @@
 import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/audio_backlog.dart';
 import 'dart:async';
 import 'package:omi/services/wals/ring_custody_diagnostics.dart';
 import 'dart:io';
@@ -224,6 +225,27 @@ class RingStorageSyncImpl implements RingStorageSync {
   int _discoveryGeneration = 0;
   ({int seconds, int bytes})? _backlog;
   DateTime? _backlogObservedAt;
+  RingObservation? _observation;
+  RingObservation? get backlogObservation => _observation;
+
+  void _observeRange(String device, int packets,
+      {RingInfo? info, int? epoch, int? usedBytes, double secondsPerRecord = 0}) {
+    final read = info?.readSeq ?? 0;
+    final ringId = info?.ringId;
+    final durable = epoch != null && ringId != null && _custody.acknowledgedReadSeqFor(device, epoch, ringId) != null
+        ? _custody.durableFrontierFor(device, epoch)
+        : null;
+    final end = read + packets;
+    _observation = (
+      device: device,
+      ringId: ringId,
+      start: (durable ?? read).clamp(read, end),
+      end: end,
+      observedAt: _clock().millisecondsSinceEpoch ~/ 1000,
+      usedBytes: usedBytes ?? (info?.unreadPackets ?? packets) * RingProtocol.recordSize,
+      secondsPerRecord: secondsPerRecord
+    );
+  }
 
   ({int seconds, int bytes})? get freshBacklog {
     final observed = _backlogObservedAt;
@@ -250,7 +272,12 @@ class RingStorageSyncImpl implements RingStorageSync {
   void _publishBacklog(DeviceConnection connection, String deviceId, RingInfo info, BleAudioCodec codec,
       {required bool reading}) {
     final packets = _packetsOutsideLiveTail(connection, deviceId, info);
-    final seconds = _framing.estimateFrames(deviceId, info.ringId, codec, packets) ~/ codec.getFramesPerSecond();
+    final frames = _framing.estimateFrames(deviceId, info.ringId, codec, packets);
+    final seconds = frames ~/ codec.getFramesPerSecond();
+    _observeRange(deviceId, packets,
+        info: info,
+        epoch: connection.ringCustodyEpoch,
+        secondsPerRecord: packets > 0 ? frames / (codec.getFramesPerSecond() * packets) : 0);
     _backlog = (seconds: seconds, bytes: packets * RingProtocol.recordSize);
     _backlogObservedAt = _clock();
     final droppedDelta = _droppedBaselines.peekDelta('$deviceId:${info.ringId}', info.droppedPackets,
@@ -479,6 +506,7 @@ class RingStorageSyncImpl implements RingStorageSync {
       cancelSync();
       _wals = [];
       _backlogObservedAt = null;
+      _observation = null;
       _discoveryCodec = null;
       _lastUploadWake = null;
       _formatFailure = null;
@@ -596,6 +624,7 @@ class RingStorageSyncImpl implements RingStorageSync {
 
       RingInfo? info;
       int unread;
+      int? usedBytes;
       if (independent) {
         // The independent lane has already joined its previous reader through
         // STOP and write settlement. INFO is safe without a discovery STOP.
@@ -608,25 +637,31 @@ class RingStorageSyncImpl implements RingStorageSync {
         }
         unread = _packetsOutsideLiveTail(connection, device.id, info);
         if (unread == 0) {
+          _observeRange(device.id, 0, info: info, epoch: epoch);
           _backlog = (seconds: 0, bytes: 0);
           _backlogObservedAt = _clock();
           await _markPairedIfNewEmptyRing(connection, info: info, stillValid: current);
           if (!current()) return;
-          final hadInventory = _wals.isNotEmpty;
           _wals = [];
-          if (hadInventory) listener.onWalUpdated();
+          listener.onWalUpdated();
           return;
         }
       } else {
         final status = await connection.getRingStatus();
         if (!current()) return;
-        unread = status?.unreadPackets ?? 0;
+        if (status == null) return;
+        usedBytes = status.usedBytes;
+        unread = status.unreadPackets;
         if (unread == 0 || await _unreadIsLiveTail(connection)) {
           if (!current()) return;
           await _ringCustodyReadyOf(connection);
           if (!current()) return;
           await _markPairedIfNewEmptyRing(connection, stillValid: current);
-          if (current()) _wals = [];
+          if (current()) {
+            _observeRange(device.id, 0, usedBytes: usedBytes);
+            _wals = [];
+            listener.onWalUpdated();
+          }
           return;
         }
         if (!current()) return;
@@ -649,6 +684,9 @@ class RingStorageSyncImpl implements RingStorageSync {
       final ring = info ?? _lastRingInfoOf(connection);
       final estimatedFrames = _framing.estimateFrames(device.id, ring?.ringId, codec, unread);
       final estimatedSecs = fps > 0 ? estimatedFrames ~/ fps : 0;
+      if (info == null && unread > 0 && fps > 0) {
+        _observeRange(device.id, unread, usedBytes: usedBytes, secondsPerRecord: estimatedFrames / (fps * unread));
+      }
       // Skip very small rings (<10s of audio) — same threshold as the file-based path. Not when they lie
       // before the live run: nothing after them can be released until they are read.
       final liveFrom = _custody.liveProofStartSeq(device.id, epoch);

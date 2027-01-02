@@ -1,7 +1,10 @@
 // Manage Storage clear model: which recordings each clear removes, the hours
 // of audio per storage row, and the verified outcome of a clear. Pure and
 // synchronous; SyncProvider.clearStorage owns running a clear.
+import 'package:omi/services/wals/audio_backlog.dart';
 import 'package:omi/services/wals/wal.dart';
+
+export 'audio_backlog.dart' show walIsSavedConversationBackup;
 
 /// "Free up space" only removes playback copies or proven audio. The server
 /// upload window cannot establish whether the sound was actually saved.
@@ -48,18 +51,6 @@ enum StorageClearScope {
         _ => null,
       };
 }
-
-/// A phone backup of a saved conversation that waits only for transcript coverage
-/// ([WalProcessing.phoneBackup] with a conversation). Recovery and recording-wait copies are
-/// excluded: they may still hold the only copy of speech the conversation lacks.
-bool walIsSavedConversationBackup(Wal wal) =>
-    wal.storage == WalStorage.disk &&
-    wal.status == WalStatus.miss &&
-    !wal.isRingMarker &&
-    wal.conversationId != null &&
-    !wal.keptForTranscriptRecovery &&
-    !wal.recordWaitCopy &&
-    wal.processing == WalProcessing.phoneBackup;
 
 enum StorageClearPhase { stopping, deleting, verifying }
 
@@ -118,13 +109,16 @@ class StorageAmounts {
     this.unconfirmedCount = 0,
   });
 
-  factory StorageAmounts.of(Iterable<Wal> wals, {int? freshDeviceSeconds}) {
+  factory StorageAmounts.of(Iterable<Wal> wals, {int? freshDeviceSeconds, AudioBacklog? backlog}) {
     var uploadedSeconds = 0, uploadedCount = 0;
-    var phonePending = 0, devicePending = 0, phonePendingCount = 0, devicePendingCount = 0;
+    // A cold-history cursor is single pass. The warm inventory already
+    // counted the physical targets when it projected its custody rows.
+    final physical = backlog == null ? PendingStorage() : null;
     var allCount = 0, allSeconds = 0, otherUnuploadedSeconds = 0, otherUnuploadedCount = 0;
     var backupSeconds = 0, backupCount = 0;
     var unconfirmedSeconds = 0, unconfirmedCount = 0;
     for (final wal in wals) {
+      physical?.include(wal);
       final scope = storageClearScopeOf(wal);
       if (scope == null) continue;
       final seconds = _storageAudioSeconds(wal);
@@ -139,12 +133,8 @@ class StorageAmounts {
       if (scope == StorageClearScope.uploaded) {
         uploadedCount++;
         uploadedSeconds += seconds;
-      } else if (scope == StorageClearScope.notUploadedOmi) {
-        devicePendingCount++;
-        devicePending += seconds;
-      } else if (scope == StorageClearScope.notUploadedPhone) {
-        phonePendingCount++;
-        phonePending += seconds;
+      } else if (scope.isNotUploaded) {
+        continue;
       } else if (scope == StorageClearScope.savedBackups) {
         backupCount++;
         backupSeconds += seconds;
@@ -158,9 +148,13 @@ class StorageAmounts {
         unconfirmedSeconds += seconds;
       }
     }
+    final targets = backlog?.storage ?? physical!.totals;
+    var devicePending = targets.deviceSeconds, devicePendingCount = targets.deviceCount;
     // Fresh INFO supplies the duration when the pendant inventory has none.
     // An unlisted backlog contributes one row to the counts.
-    final fresh = freshDeviceSeconds ?? 0;
+    // Do not hide physical deletion targets (notably holds and refused copies)
+    // just because they do not contribute to the transfer headline.
+    final fresh = backlog?.deviceSeconds ?? freshDeviceSeconds ?? 0;
     if (devicePending == 0 && fresh > 0) {
       devicePending = fresh;
       allSeconds += fresh;
@@ -172,9 +166,9 @@ class StorageAmounts {
     return StorageAmounts(
       uploadedSeconds: uploadedSeconds,
       uploadedCount: uploadedCount,
-      phonePendingSeconds: phonePending,
+      phonePendingSeconds: targets.phoneSeconds,
       devicePendingSeconds: devicePending,
-      phonePendingCount: phonePendingCount,
+      phonePendingCount: targets.phoneCount,
       devicePendingCount: devicePendingCount,
       allCount: allCount,
       allSeconds: allSeconds,

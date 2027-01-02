@@ -18,6 +18,8 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/capture/capture_end.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/custody_state_machine.dart';
+import 'package:omi/services/wals/custody_legacy_projection.dart';
 import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
@@ -1467,6 +1469,69 @@ void main() {
       now = DateTime.utc(2026, 12, 6, 12);
       posts = [];
       answer = () => recordWait;
+    });
+
+    for (final (code, reason) in [
+      ('record_capture_conflict', CustodyReason.recordCaptureConflict),
+      ('record_capture_byok_conflict', CustodyReason.byokConflict),
+      ('record_capture_pending', CustodyReason.recordCapturePending),
+      ('sync_content_in_progress', CustodyReason.contentInProgress),
+    ]) {
+      test('Stage 2 dispatch and durable wait for $code', () async {
+        final phone = ledger();
+        final copy = await seed(phone);
+        CustodyRow? during;
+        answer = () {
+          during = custodyOfWal(copy);
+          if (code == recordCapturePending) return recordWait;
+          if (code == 'sync_content_in_progress') {
+            return SyncRateLimitedException(
+                kind: SyncRateLimitKind.edgeThrottle, reasonCode: code, retryAfterSeconds: 60);
+          }
+          return SyncUploadHttpException.refused(http.Response(jsonEncode({'code': code}), 409));
+        };
+        await phone.syncAll();
+        expect(during?.state, CustodyState.sending);
+        final restored = (await WalFileManager.loadWals()).single;
+        final row = custodyOfWal(restored);
+        expect(row.state, CustodyState.waitingServer);
+        expect(row.reason, reason);
+        expect(row.nextAttemptAt, greaterThan(now.millisecondsSinceEpoch ~/ 1000));
+        expect(restored.recordWaitCopy, isTrue);
+        expect(await File('${tempDir.path}/copy.bin').exists(), isTrue);
+        final restarted = ledger()..testWals = [restored];
+        await restarted.syncAll();
+        expect(posts, hasLength(1));
+        if (code != 'sync_content_in_progress') {
+          answer = () => null;
+          await SyncUploadGate.retryOne(restored, () => restarted.syncWal(wal: restored));
+          expect(posts, hasLength(2));
+          expect(restored.status, WalStatus.uploaded);
+          expect(restored.recordWaitReason, isNull);
+          expect(restored.recordWaitNextAttempt, isNull);
+        }
+      });
+    }
+
+    test('Stage 2 manual retry submits a previously refused row through the same gate', () async {
+      final phone = ledger();
+      final copy = await seed(phone);
+      copy.markUploadRejected(reasonCode: 'server_refused', statusCode: 400);
+      answer = () => null;
+      await SyncUploadGate.retryOne(copy, () => phone.syncWal(wal: copy));
+      expect(posts, hasLength(1));
+      expect(copy.status, WalStatus.uploaded);
+    });
+
+    test('Stage 2 manual retry never opens a privacy park', () async {
+      final phone = ledger();
+      final copy = await seed(phone);
+      answer = () => SyncUploadHttpException.refused(http.Response('{"code":"record_capture_privacy_blocked"}', 409));
+      await phone.syncAll();
+      expect(custodyOfWal(copy).reason, CustodyReason.privacyBlocked);
+      await expectLater(
+          SyncUploadGate.retryOne(copy, () => phone.syncWal(wal: copy)), throwsA(isA<SyncRecordingWaitException>()));
+      expect(posts, hasLength(1));
     });
 
     test('the first three answers double from 30 minutes, the fourth waits six hours', () async {

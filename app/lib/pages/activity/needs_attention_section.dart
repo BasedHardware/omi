@@ -72,8 +72,11 @@ class NeedsAttentionSection extends StatefulWidget {
       monitor?.hasCaptureAttention == true;
 
   /// Recordings kept on the phone while uploads fail with a server or account error; 0 otherwise.
-  static int _failingRecordings(SyncProvider? sync) =>
-      sync == null || !sync.uploadsFailing ? 0 : sync.pipelineStatus(online: true).phoneRecordings;
+  static int _failingRecordings(SyncProvider? sync) => sync == null || !sync.uploadsFailing
+      ? 0
+      : sync.custodyOwnerEnabled
+          ? sync.audioBacklog.phoneCount
+          : sync.pipelineStatus(online: true).phoneRecordings;
 
   static int _recordingCount(SyncProvider? sync) =>
       sync == null ? 0 : groupRecordingBlocks(SyncPendingWork.attention(sync)).length;
@@ -110,6 +113,9 @@ class _NeedsAttentionSectionState extends State<NeedsAttentionSection> {
         final recordings = NeedsAttentionSection._recordingCount(sync);
         final storage = monitor.storageAtRisk;
         final upload = monitor.uploadStall;
+        final backlog = upload != null && sync != null && sync.custodyOwnerEnabled ? sync.audioBacklog : null;
+        final pending = backlog != null && !backlog.isLoading ? backlog : null;
+        final pendingSeconds = pending?.phoneSeconds ?? upload?.pendingSeconds ?? 0;
         final failingRecordings = NeedsAttentionSection._failingRecordings(sync);
         final syncSilence = monitor.syncSilence;
         final acute = monitor.acuteEpisode;
@@ -236,9 +242,9 @@ class _NeedsAttentionSectionState extends State<NeedsAttentionSection> {
                       subtitle: failingRecordings > 0
                           ? l.uploadsSafeOnPhone(failingRecordings)
                           : [
-                              l.activityAttentionUploadRecordings(upload!.pendingCount),
+                              l.activityAttentionUploadRecordings(pending?.phoneCount ?? upload!.pendingCount),
                               // The kept-audio length, compact: "5 recordings waiting · 47m".
-                              if (upload.pendingSeconds > 0) OmiDuration.compact(upload.pendingSeconds, l),
+                              if (pendingSeconds > 0) OmiDuration.compact(pendingSeconds, l),
                             ].join(' · '),
                       onTap: sync == null ? null : () => openOfflineSyncDetails(context, sync, phoneLocal: true),
                     ),

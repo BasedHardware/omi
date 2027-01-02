@@ -21,6 +21,7 @@ import 'package:omi/services/wals/sync_rate_limit_reconciliation.dart';
 import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_job_poller.dart';
+import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart' show WalRefusalRecoveryDaily;
 import 'package:omi/utils/logger.dart';
@@ -70,6 +71,11 @@ class SyncParkedUplinkHeldException extends SyncRateLimitedException {
   SyncParkedUplinkHeldException() : super(kind: SyncRateLimitKind.backendCapacity, reasonCode: 'parked_uplink');
 }
 
+class _ManualRetry {
+  _ManualRetry(this.wal);
+  Wal? wal;
+}
+
 /// Account-global admission gate for every `custody upload` upload.
 ///
 /// Uploads are serialized so independent WAL, live-capture, and Transcribe
@@ -77,6 +83,22 @@ class SyncParkedUplinkHeldException extends SyncRateLimitedException {
 /// use state is reconciled through a single in-flight status request before an
 /// upload is admitted.
 class SyncUploadGate {
+  // Carries a tap through the existing WalSyncs transfer/clear fence. Only the
+  // selected instance may request the one-file exception under the upload lock.
+  static final _manualTarget = Object();
+  static Future<T> retryOne<T>(Wal wal, Future<T> Function() run) async {
+    final retry = _ManualRetry(wal);
+    try {
+      return await runZoned(run, zoneValues: {_manualTarget: retry});
+    } finally {
+      // A callback scheduled by this transfer can outlive the tap.
+      retry.wal = null;
+    }
+  }
+
+  static _ManualRetry? get _retry => Zone.current[_manualTarget] as _ManualRetry?;
+  static bool retryRequested(Wal wal) => identical(_retry?.wal, wal);
+
   SyncUploadGate({
     required SyncRateLimiter limiter,
     required SyncFilesUploader uploader,
@@ -439,7 +461,19 @@ class SyncUploadGate {
       };
       final coverageRecovery = files.length == 1 && syncWalCoverageRecoveryDue(files.single.path);
       final attemptWaitKeys = {...fileKeys, if (!coverageRecovery && recordingKey != null) recordingKey};
-      if (attemptWaitKeys.any(coverageRecovery ? _recordingWaits.blocksRecovery : _recordingWaits.isWaiting)) {
+      final retry = _retry?.wal;
+      final manual = retry != null &&
+          files.length == 1 &&
+          retry.fileBasename == files.single.uri.pathSegments.last &&
+          !retry.onDeviceOnly &&
+          !retry.holdForUser;
+      if (manual) _retry!.wal = null;
+      // A tap can bring forward a transient or daily probe. A privacy park
+      // still requires its normal account and file checks below.
+      if (attemptWaitKeys.any((key) {
+        if (manual && !_recordingWaits.isParked(key)) return false;
+        return coverageRecovery ? _recordingWaits.blocksRecovery(key) : _recordingWaits.isWaiting(key);
+      })) {
         throw const SyncRecordingWaitException();
       }
 

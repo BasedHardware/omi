@@ -147,6 +147,7 @@ const syncUploadServerCodes = {
   'invalid_file',
   'malformed_multipart',
   'record_capture_byok_conflict',
+  'record_capture_conflict',
   'record_capture_pending',
   'record_capture_privacy_blocked',
   'sync_batch_privacy_blocked',
