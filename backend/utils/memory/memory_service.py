@@ -39,6 +39,7 @@ from database.conversation_markers import ConversationMarkersUnavailable, has_ma
 from database.conversation_sources import (
     deletions_carried_out,
     memory_conversation_ids,
+    names_a_document,
     visible_records,
 )
 from database.pinecone_query_metrics import HISTORICAL_KEYWORD_SEARCHES
@@ -747,6 +748,24 @@ class HistoricalMemoryAdapter:
             payload["updated_at"] = payload["created_at"]
         if not include_locked_content and payload.get("is_locked") and isinstance(payload.get("content"), str):
             payload["content"] = _truncate_locked_preview_text(payload["content"])
+        # Older legacy rows stored the origin conversation id in ``memory_id``
+        # without setting ``conversation_id``. Preserve it before ``MemoryDB``
+        # normalizes ``memory_id`` back to ``id``, except on user-edited,
+        # manually added, or already-sourced rows.
+        raw_conversation_id = payload.get("conversation_id")
+        raw_memory_id = payload.get("memory_id")
+        candidate_conversation_id = raw_memory_id.strip() if isinstance(raw_memory_id, str) else ""
+        existing_sources = {cid for cid in memory_conversation_ids(payload) if isinstance(cid, str) and cid.strip()}
+        if (
+            payload.get("edited") is not True
+            and payload.get("manually_added") is not True
+            and not existing_sources
+            and (not isinstance(raw_conversation_id, str) or not raw_conversation_id.strip())
+            and candidate_conversation_id
+            and candidate_conversation_id != payload.get("id")
+            and names_a_document(candidate_conversation_id)
+        ):
+            payload["conversation_id"] = candidate_conversation_id
         memory = MemoryDB.model_validate(payload)
         # Historical rows are logically grandfathered Long-term records.  This
         # adapter classification is deliberately not a fabricated promotion
@@ -4903,6 +4922,8 @@ class MemoryService:
                     status_code=503,
                     detail="Conversation memory replacement receipt cleanup unavailable",
                 ) from exc
+        if not (historical_ids and cascade_sources):
+            self._invalidate_prompt_cache(uid)
 
     def replace_conversation_memories(
         self,

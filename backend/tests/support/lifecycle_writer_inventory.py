@@ -2445,6 +2445,7 @@ FIELD_SITES = {
                 'subject_entity_id',
                 'superseded_by',
                 'updated_at',
+                'valid_to',
                 'version',
             ),
         ),

@@ -98,8 +98,11 @@ def store():
     client_stub.data_plane_db = MagicMock(name="data_plane_db")
     client_stub.get_data_plane_firestore_client = MagicMock(return_value=client_stub.data_plane_db)
 
+    from google.cloud.firestore_v1 import FieldFilter as real_field_filter
+
     firestore_v1_stub = ModuleType("google.cloud.firestore_v1")
     firestore_v1_stub.transactional = _fake_transactional()
+    firestore_v1_stub.FieldFilter = real_field_filter
     google_pkg = ModuleType("google")
     google_pkg.__path__ = []  # type: ignore[attr-defined]
     google_cloud_pkg = ModuleType("google.cloud")
@@ -195,6 +198,9 @@ class _FakeReceiptQuery:
         self._path = path
         self._cutoff = None
         self._limit = 128
+
+    def document(self, doc_id):
+        return _FakeDocumentRef(f"{self._path}/{doc_id}", self._db)
 
     def where(self, field, operator, value):
         assert field == "expires_at" and operator == "<="
