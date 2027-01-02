@@ -1,3 +1,4 @@
+import { finalizeAndClose } from './drain';
 import type { StreamingTranscriber, TranscriptHandler } from './types';
 
 /**
@@ -21,18 +22,6 @@ export function createDeepgramTranscriber(options: {
   const ws = options.createWebSocket(url, headers);
   ws.binaryType = 'arraybuffer';
   let stopped = false;
-  let finished = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const finish = () => {
-    if (finished) return;
-    finished = true;
-    if (timer !== undefined) clearTimeout(timer);
-    try {
-      ws.close();
-    } catch {
-      // ignore
-    }
-  };
   ws.onmessage = (event) => {
     try {
       const data =
@@ -53,26 +42,11 @@ export function createDeepgramTranscriber(options: {
     stop() {
       if (stopped) return;
       stopped = true;
-      const previousClose = ws.onclose;
-      ws.onclose = (event) => {
-        finish();
-        if (typeof previousClose === 'function') previousClose.call(ws, event);
-      };
-      let sentClose = false;
-      try {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'CloseStream' }));
-          sentClose = true;
-        }
-      } catch {
-        // CloseStream is best-effort; still tear down the socket.
-      }
-      const drainTimeoutMs = options.drainTimeoutMs ?? 0;
-      if (!sentClose || finished || drainTimeoutMs <= 0) {
-        finish();
-        return;
-      }
-      timer = setTimeout(finish, drainTimeoutMs);
+      finalizeAndClose(
+        ws,
+        JSON.stringify({ type: 'CloseStream' }),
+        options.drainTimeoutMs
+      );
     },
   };
 }
