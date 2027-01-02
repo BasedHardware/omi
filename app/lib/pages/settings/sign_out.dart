@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/app_globals.dart';
+import 'package:omi/backend/http/api/notifications.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/core/app_shell.dart';
 import 'package:omi/services/chat_location_service.dart';
@@ -12,6 +15,7 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/utils/firmware_update_hold.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/utils/wal_file_manager.dart';
@@ -89,6 +93,29 @@ Future<void> confirmAndSignOut(BuildContext context, {VoidCallback? onSignedOut}
   await signOutToAuthScreen(onSignedOut: onSignedOut);
 }
 
+/// Stops this phone receiving the outgoing account's pushes. Call while that account is still signed
+/// in. Best effort: each step is bounded, so an offline sign-out still completes.
+Future<void> unregisterPushTokenForSignOut({
+  Future<String?> Function()? readToken,
+  Future<bool> Function(String token) deleteOnServer = deleteFcmTokenServer,
+  Future<void> Function()? deleteOnDevice,
+  Duration timeout = const Duration(seconds: 3),
+}) async {
+  Future<void> attempt(Future<void> Function() step) async {
+    try {
+      await step().timeout(timeout);
+    } catch (error) {
+      Logger.debug('Push unregister on sign-out skipped: ${error.runtimeType}');
+    }
+  }
+
+  await attempt(() async {
+    final token = await (readToken ?? FirebaseMessaging.instance.getToken)();
+    if (token != null && token.isNotEmpty) await deleteOnServer(token);
+  });
+  await attempt(() => (deleteOnDevice ?? FirebaseMessaging.instance.deleteToken)());
+}
+
 /// Signs out and returns to the auth screen.
 Future<void> signOutToAuthScreen({VoidCallback? onSignedOut}) async {
   // The caller's context (often the Settings sheet) may be gone after this; route through the
@@ -96,6 +123,7 @@ Future<void> signOutToAuthScreen({VoidCallback? onSignedOut}) async {
   final rootCtx = globalNavigatorKey.currentContext;
   if (rootCtx != null && rootCtx.mounted) await rootCtx.read<AuthenticationProvider>().retireUserState(rootCtx);
   await ChatLocationService.instance.clearForSignOut();
+  await unregisterPushTokenForSignOut();
   await clearPreferencesForSignOut();
   await AuthService.instance.signOut();
   onSignedOut?.call();

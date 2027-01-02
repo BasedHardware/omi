@@ -60,6 +60,22 @@ class _Collection(strict.StrictFirestoreCollection):
         return _Document(self._database, (*self._path, name))
 
 
+class _CollectionGroup:
+    def __init__(self, database, name):
+        self._database, self._name = database, name
+
+    def where(self, *, filter):
+        self._filter = filter
+        return self
+
+    def stream(self):
+        return [
+            MagicMock(reference=_Document(self._database, path))
+            for path, row in list(self._database.rows.items())
+            if path[-2] == self._name and row.get(self._filter.field_path) == self._filter.value
+        ]
+
+
 class _Store(strict.StrictFirestore):
     unreadable = projected = False
 
@@ -68,6 +84,9 @@ class _Store(strict.StrictFirestore):
 
     def transaction(self, max_attempts=None):
         return _Transaction(self)
+
+    def collection_group(self, name):
+        return _CollectionGroup(self, name)
 
     def written(self, uid):
         """Rows that belong to ``uid``, without the seeded grant and deletion marker."""

@@ -29,6 +29,30 @@ def _tokens(store, uid):
     )
 
 
+def test_a_token_taken_over_by_another_account_leaves_the_earlier_one(store, monkeypatch):
+    monkeypatch.setattr(notification_db, 'db', store)
+    _save('uid-a', 'one-phone')
+    _save('uid-a', 'tablet', device='ios_two')
+
+    _save('uid-b', 'one-phone')
+
+    assert notification_db.get_all_tokens('uid-a') == ['tablet']
+    assert notification_db.get_all_tokens('uid-b') == ['one-phone']
+
+
+def test_one_token_under_two_device_keys_is_sent_once_and_saving_keeps_the_new_key(store, monkeypatch):
+    monkeypatch.setattr(notification_db, 'db', store)
+    tokens = store.collection('users').document('uid-a').collection('fcm_tokens')
+    for device in ('ios_default', 'ios_abc'):
+        tokens.document(device).set({'token': 'T'})
+
+    assert notification_db.get_all_tokens('uid-a') == ['T']
+
+    _save('uid-a', 'T', device='ios_abc')
+
+    assert [doc.id for doc in tokens.stream()] == ['ios_abc']
+
+
 def test_delete_route_forgets_only_the_named_token_of_the_caller(store):
     app = FastAPI()
     app.include_router(notification_routes.router)
