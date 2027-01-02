@@ -1,6 +1,7 @@
 """Shared datetime input formats for the CLI's API-facing options."""
 
 from datetime import datetime, time, timezone
+from typing import Any
 
 import click
 
@@ -25,8 +26,8 @@ class EndDate(click.DateTime):
     def __init__(self) -> None:
         super().__init__(formats=ISO_DATETIME_FORMATS)
 
-    def convert(self, value, param, ctx):
-        moment = super().convert(value, param, ctx)
+    def convert(self, value: Any, param: click.Parameter | None, ctx: click.Context | None) -> datetime:
+        moment: datetime = super().convert(value, param, ctx)
         if isinstance(value, str):
             try:
                 return datetime.combine(datetime.strptime(value, "%Y-%m-%d"), time.max)
