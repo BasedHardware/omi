@@ -110,3 +110,48 @@ increase above 0.5 percentage points or a p95 increase above one second.
   webhooks. Use `receipt="ledger"` for deduplicated events. With the event
   ledger off, `receipt="delivery"` includes retries and cannot prove unique
   purchases. These counts exclude renewals and creator-app payments.
+
+### Verified checkout opt-in
+
+This path is off by default. The same fresh document read must select the buyer
+under **both** the existing rule and its optional `verified_checkout` map. The
+map has its own `enabled`, `disabled`, `qa_uid_sha256s` and `percent` fields,
+with the same allowed percentages and a separate cohort salt. Missing, disabled,
+malformed or nonmatching inner rules leave the existing lane unchanged.
+Disabling the outer rule still selects legacy. Security review and separate
+release approval are required before enabling this path.
+
+For this intersection only, the handler checks the linked customer and searches
+subscription metadata by owner across all pages, without an age limit. It
+retrieves candidates by ID and requires the same customer and owner, a current
+billing period, automatic collection, and a positive recurring paid catalog
+price. Active, trialing and past-due plans qualify while still renewing.
+Creator apps, paused collection, fixed ends, prepaid codes, scheduled cancellations
+and terminal plans cannot establish a duplicate. Before resuming a stored or
+recovered cancellation on the same plan, check the customer and owner for an
+existing renewal. A verified match takes the management path before any
+subscription modification. An inconclusive probe emits a signal and preserves
+the existing reactivation path. The stored-ID rules above, Play
+eligibility, price validation and trial restrictions remain in force.
+
+A completed Checkout also needs a live verified plan. A verified recent plan or
+completion uses the existing 400 pending-sync response. Older owner-search matches
+use the existing 409 management response. A failed or inconclusive probe permits
+checkout and emits `omi_fallback_total` with `to_mode="checkout"` and a fixed
+`checkout_*` source. Other candidates are still checked. The guard never links
+a discovered subscription, changes entitlements, refunds or cancels a plan.
+
+A repeat request may return the prior receipt or recover an in-flight attempt.
+It must belong to the same owner and customer. The full offer digest includes
+trial, platform, attribution, currency, promotions, coupon, redirects and display
+terms. Stripe must still show an open, unexpired hosted Checkout with matching
+line items, currency, promotion setting and applied discounts. Check completions
+before choosing a link, fence expiry against the current intent and reread the
+chosen link before publishing. A changed offer replaces the prior form.
+Use `lane="verified"` on checkout outcomes, latency and completion metrics.
+
+Search is eventually consistent. An outage, an incomplete provider response,
+or a payment racing the last read can still allow duplicates. The session list
+covers the most recent 100 sessions in one day, in addition to the saved receipt.
+This limit does not apply to owner subscription search. Test with fake providers
+using `bash test.sh tests/unit/test_checkout*.py` from the backend directory.

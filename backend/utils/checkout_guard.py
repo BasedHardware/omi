@@ -10,15 +10,13 @@ from uuid import uuid4
 import stripe
 
 from database import checkout_intents
+from utils import checkout_reuse, checkout_verification
+from utils.checkout_verification import AlreadySubscribed as AlreadySubscribed, ExistingPlan
 from utils.observability.fallback import record_fallback
 from utils.observability import checkout as metrics
 
 logger = logging.getLogger(__name__)
 T = TypeVar('T')
-
-
-class AlreadySubscribed(Exception):
-    pass
 
 
 def _degraded(error: stripe.StripeError) -> None:
@@ -172,19 +170,32 @@ def _guarded(uid: str, params: dict[str, Any], lane: str) -> tuple[stripe.checko
     billing_customer = params.get('customer')
     pending = checkout_intents.intent(uid, billing_customer)
     # Check across billing identities before expiring or replacing any link.
-    try:
-        _check_legacy(uid)
-    except stripe.StripeError as error:
-        _degraded(error)
-    terms = {k: params.get(k) for k in ('line_items', 'currency', 'discounts', 'allow_promotion_codes')}
-    terms['subscription_data'] = {k: v for k, v in params['subscription_data'].items() if k != 'metadata'}
-    offer = hashlib.sha256(json.dumps(terms, sort_keys=True).encode()).hexdigest()
+    verified = lane == 'verified'
+    if verified:
+        checkout_verification.check_owner(uid)
+        offer = checkout_reuse.offer(params)
+    else:
+        try:
+            _check_legacy(uid)
+        except stripe.StripeError as error:
+            _degraded(error)
+        terms = {k: params.get(k) for k in ('line_items', 'currency', 'discounts', 'allow_promotion_codes')}
+        terms['subscription_data'] = {k: v for k, v in params['subscription_data'].items() if k != 'metadata'}
+        offer = hashlib.sha256(json.dumps(terms, sort_keys=True).encode()).hexdigest()
+
+    def replace_receipt(attempt: str | None):
+        if verified:
+            return checkout_reuse.replace(uid, pending, attempt, offer, params)
+        prior = _replace(uid, pending, lane, attempt, offer, billing_customer)
+        if prior is not None and (prior.get('status') != 'open' or prior.get('expires_at', 0) <= time.time()):
+            return None, prior.id
+        return prior, None
+
     if pending.get('billing_customer') != billing_customer:
         if pending.get('customer') != billing_customer:
-            _replace(uid, pending, lane, None, offer, billing_customer)
+            replace_receipt(None)
         pending = checkout_intents.intent(uid, billing_customer, previous=pending)
-    # Every completed POST advances the receipt. Concurrent requests reading
-    # its predecessor share a key regardless of attribution or customer timeout.
+    # Requests replacing the same receipt share one key, even after a customer timeout.
     predecessor = pending.get('session') or ''
     attempt = hashlib.sha256(f"{pending['seed']}:{predecessor}".encode()).hexdigest()
     # A sibling can finish while this handler is still doing admission checks
@@ -203,13 +214,14 @@ def _guarded(uid: str, params: dict[str, Any], lane: str) -> tuple[stripe.checko
         pending = checkout_intents.intent(uid, billing_customer, previous=pending, customer=customer)
         customer = pending.get('customer')
 
-    session = _replace(uid, pending, lane, attempt, offer, billing_customer)
-    if session is not None and (session.get('status') != 'open' or session.get('expires_at', 0) <= time.time()):
+    session, retired_id = replace_receipt(attempt)
+    if retired_id:
         # A lost create response can outlive its session. Do not replay
         # Stripe's cached original open response after expiry or cancellation.
-        attempt = hashlib.sha256(f"{pending['seed']}:{session.id}".encode()).hexdigest()
-        session = None
+        attempt = hashlib.sha256(f"{pending['seed']}:{retired_id}".encode()).hexdigest()
     outcome = 'recovered'
+    if verified and session is not None:
+        attempt = session['metadata']['omi_attempt']
     if session is None:
         if customer:
             params.update(customer=customer, customer_update={'name': 'auto', 'address': 'auto'})
@@ -229,18 +241,7 @@ def _guarded(uid: str, params: dict[str, Any], lane: str) -> tuple[stripe.checko
 
 
 def create(uid: str, params: dict[str, Any]) -> stripe.checkout.Session:
-    try:
-        lane = checkout_intents.rollout(uid)
-    except Exception as error:
-        logger.warning('Checkout switch unavailable: %s', type(error).__name__)
-        record_fallback(
-            component='feature_flags',
-            from_mode='checkout_guard',
-            to_mode='legacy',
-            reason='unavailable',
-            outcome='degraded',
-        )
-        lane = 'legacy'
+    lane = checkout_verification.lane(uid)
     metrics.mark(lane, 'error')
     if lane == 'legacy':
         session = stripe.checkout.Session.create(idempotency_key=str(uuid4()), **params)
@@ -248,8 +249,8 @@ def create(uid: str, params: dict[str, Any]) -> stripe.checkout.Session:
         return session
     try:
         session, outcome = _guarded(uid, params, lane)
-    except AlreadySubscribed:
-        metrics.mark(lane, 'guard_400')
+    except AlreadySubscribed as error:
+        metrics.mark(lane, 'guard_409' if isinstance(error, ExistingPlan) else 'guard_400')
         raise
     except checkout_intents.AccountChanged:
         metrics.mark(lane, 'guard_409')
