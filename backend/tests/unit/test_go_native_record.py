@@ -1854,7 +1854,7 @@ def test_declared_server_batch_routes_to_go_and_settles_usage_once(external_reco
     )
 
 
-@pytest.mark.parametrize('raw', [None, '', 'false', 'TRUE', ' true ', '1', 'yes', 'on', 'typo'])
+@pytest.mark.parametrize('raw', [None, '', 'false', 'TRUE', ' true ', '1', 'yes', 'on', 'typo', 'shadow:100'])
 def test_declared_record_requires_exact_opt_in(monkeypatch, raw):
     key = 'GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED'
     if raw is None:
@@ -2814,3 +2814,31 @@ def test_retained_single_pass_fallback(external_record, monkeypatch, phase, reas
         assert result == {'outcome': 'batch'}
         admit.assert_called_once()
         assert not store.rows.get(FENCE) and go_native_record.MARKER not in store.rows[JOB]
+
+
+@pytest.mark.parametrize('broken', [False, True])
+def test_parity_probe_leaves_admission_unchanged(external_record, monkeypatch, broken):
+    from unittest.mock import Mock
+
+    from utils.batch_pipeline import record_parity_shadow
+
+    row = external_record.rows[TARGET]
+    live, store, pending = _serving_off_admission(monkeypatch, row, external_record)
+    store.namespace = 'test'
+    _stub_record_audio(monkeypatch, live)
+    monkeypatch.setattr(go_native_record, 'native_record_cohort_contains', lambda uid, **_: False)
+    monkeypatch.setattr(go_session, '_call', lambda *a, **k: pytest.fail('admission called workerd'))
+    monkeypatch.setattr(live, 'load_job_policy', lambda *a: (None, None))
+    monkeypatch.setattr(live, 'attest', lambda *a: None)
+    admit = Mock(return_value={'outcome': 'batch'})
+    monkeypatch.setattr(live, 'admit_record_units', admit)
+    started = Mock(side_effect=RuntimeError('probe') if broken else None)
+    monkeypatch.setattr(record_parity_shadow, 'start', started)
+
+    for value, calls in (('false', 0), ('shadow:100', 1)):
+        monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', value)
+        assert asyncio.run(live.admit_recording(store, pending, now=SEALED.timestamp() + 1)) == {'outcome': 'batch'}
+        assert started.call_count == calls
+    assert admit.call_count == 2 and FENCE not in store.rows
+    tail = started.call_args.args[5]
+    assert tail['inventory'] == hashlib.sha256(b'b\x00a\x001\x00').hexdigest()

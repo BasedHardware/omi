@@ -23,7 +23,8 @@ failed middle download or decode. In workerd, `TestRecordBurst` and
 Wire contract (`go_session.py` <-> `workerd` `admitSource`): Prepare returns a
 required 64-hex `source_digest` bound to `Summary` and checks `inventory_digest`
 against Python's discovered fragments; Commit re-sends `source_digest` and verifies
-it matches the second read. Only explicit `503` refusals with `reason` in
+it matches the second read. Prepare answers `503` `record_inventory` when its own listing
+differs from `inventory_digest`; the parity probe counts it and Python treats it like any other failed prepare. Only explicit `503` refusals with `reason` in
 `{record_busy, record_timeout}` prove refusal preceded publication and authorize
 immediate Python fallback; post-stage errors or lost replies remain ambiguous and
 stay fenced on Go's handle.

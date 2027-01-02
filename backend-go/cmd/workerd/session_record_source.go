@@ -170,6 +170,10 @@ func (s sessionHTTP) prepareSource(ctx context.Context, w http.ResponseWriter, r
 		s.refuseSource(w, r, "record_timeout")
 		return
 	}
+	if errors.Is(err, session.ErrRecordManifestKey) {
+		s.rejectSession(w, r, http.StatusServiceUnavailable, "record_inventory", "")
+		return
+	}
 	if err != nil || !rules.CompleteRecord(m.Ranges, src.Revision, len(m.Keys)) {
 		batchComputeError(w, http.StatusServiceUnavailable)
 		return

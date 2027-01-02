@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -133,6 +134,35 @@ func TestRecordBurst(t *testing.T) {
 	}
 	if w := sourceRequest(t.Context(), edge, testSourceWire()); w.Code != 503 || len(edge.recordSlots) != 0 {
 		t.Fatal("leaked on failure")
+	}
+}
+
+// The edge has no store, queue or intake, so any write would panic.
+func TestRecordPrepareOnly(t *testing.T) {
+	reads := 0
+	edge := sessionHTTP{recordSlots: make(chan struct{}, recordReadSlots)}
+	edge.walkRecord = func(_ context.Context, _, _ string, emit func(string, string, int64, int64, float64, []byte) error) error {
+		reads++
+		return emit("b", "p", 1, 1, 1700000000.5, []byte{1, 0, 2, 0})
+	}
+	wire := testSourceWire()
+	wire.Source.Tail.Current = 1700000000.5
+	for _, prepare := range []bool{true, false} {
+		wire.Source.Prepare = prepare
+		if w := sourceRequest(t.Context(), edge, wire); w.Code != 403 || reads != 0 {
+			t.Fatal("record kinds are off", prepare, w.Code, reads)
+		}
+	}
+	edge.nativeRecord = true
+	wire.Source.Prepare = true
+	w := sourceRequest(t.Context(), edge, wire)
+	// The same key is asserted by test_unit_bytes_and_key_match_workerd in backend/tests/unit/test_record_parity_shadow.py.
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "b238d2cb4f03f532609adb4f1e01d234131e3488de2c56bbcc3f5bc67a9febb4") {
+		t.Fatal(w.Code, w.Body)
+	}
+	wire.Source.Tail.Inventory = strings.Repeat("0", 64)
+	if w := sourceRequest(t.Context(), edge, wire); w.Code != 503 || w.Header().Get("X-Omi-Session-Rejection") != "record_inventory" || len(edge.recordSlots) != 0 {
+		t.Fatal(w.Code, w.Header())
 	}
 }
 
