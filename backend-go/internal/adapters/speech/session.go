@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"syscall"
-	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
@@ -16,7 +15,9 @@ func NewReservedModulate(key string, observe429 func()) *Modulate {
 	return &Modulate{
 		endpoint: ModulateOrigin + modulatePath, key: key, observe429: observe429,
 		http: &http.Client{
-			Timeout:       300 * time.Second,
+			// No whole-request limit: it would cut off the caller's longer deadline.
+			Timeout:       0,
+			Transport:     modulateTransport(),
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}
