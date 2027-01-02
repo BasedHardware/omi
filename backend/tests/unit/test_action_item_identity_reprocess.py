@@ -464,6 +464,7 @@ def test_real_vector_write_fence_failure_prevents_reprocess_delivery(world, monk
     monkeypatch.setattr(
         process_conversation, 'upsert_action_item_vectors_batch', vector_db.upsert_action_item_vectors_batch
     )
+    monkeypatch.setattr(vector_db, 'owner_index', lambda raw, uid, **kwargs: raw)
     monkeypatch.setattr(vector_db, 'index', SimpleNamespace(upsert=lambda **kwargs: None))
     monkeypatch.setattr(vector_db, 'embeddings', SimpleNamespace(embed_documents=lambda texts: [[0.0] for _ in texts]))
 
