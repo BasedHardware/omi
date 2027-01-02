@@ -134,6 +134,7 @@ class _FakeDocumentRef:
 def test_ownerless_app_visibility_for_signed_out_visitors(monkeypatch):
     """Only approved public records are visible to signed-out callers."""
     monkeypatch.setattr(apps_utils, 'is_tester', lambda _u: False)
+    monkeypatch.setattr(apps_utils, 'can_tester_access_app', lambda _u, _a: False)
 
     public_unapproved = {'id': 'pub-unapproved', 'uid': None, 'private': False, 'approved': False}
     public_approved = {'id': 'pub-approved', 'uid': None, 'private': False, 'approved': True}
@@ -320,6 +321,8 @@ def test_kept_record_is_invisible_and_unusable_across_product_surfaces(monkeypat
         {
             'account_deletion_blocks_user_work': lambda u, **kwargs: u == UID,
             'is_tester': lambda _u: True,
+            'can_tester_access_app': lambda _u, _a: True,
+            'get_tester_allowed_app_ids': lambda _u: {'kept-app-1'},
             'get_app_cache_by_id': lambda aid: deleted_app if aid == 'kept-app-1' else None,
             'get_app_by_id_db': lambda aid: deleted_app if aid == 'kept-app-1' else None,
             'get_persona_by_uid_db': lambda u: deleted_persona if u == UID else None,
