@@ -44,7 +44,7 @@
 {{- /* Existing keys only: references to the backend's Secret, never new secrets. */}}
 {{- $secretNames := list "GITHUB_TOKEN" "ADMIN_KEY" "GOOGLE_MAPS_API_KEY" "ENCRYPTION_SECRET" "MEMORY_V3_CURSOR_SECRET" }}
 {{- $envNames := list "ADMIN_KEY_AUTH_ENABLED" "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD" "REVIEW_SURFACE_MODE" "DREAM_AGENT_ELIGIBILITY" "DESKTOP_UPDATE_POINTERS_MODE" "OMI_DESKTOP_SPARKLE_BRIDGE_BUILD" "OMI_DESKTOP_SPARKLE_BRIDGE_TAG" "APID_DELETION_MARKER_CACHE" "FSR_DELETION_NEGATIVE_TTL_SECONDS" "APID_DATABASE_URL" "APID_DATABASE_IAM_AUTH" "MCP_AUTHORIZATION_SERVER_URL" "MCP_RESOURCE_URL"
-  "SUBSCRIPTION_LAUNCH_DATE" "FSR_USAGE_MONTH_TOTAL_EPOCH" "FIRESTORE_READ_LEVERS" "HTTP_GET_TIMEOUT" "GO_RECORDING_STATE_READS" "GO_OWNER_RETRY" "HOME_SETTLED_EMPTY_WIRE_ENABLED" "HOME_TRANSCRIPTION_PRESENTATION_GATE" "HOME_TRANSCRIPTION_DEADLINE_SECONDS" "HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED" "HOME_TRANSCRIPTION_MAX_AGE_SECONDS" "HOME_PROCESSING_MAX_AGE_SECONDS" "ENRICHMENT_MAX_AGE_HOURS" "FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED" "CONVERSATIONS_V3" "CONVERSATIONS_V3_STAGE" "OMI_HOME_VISIBILITY_INDEX_STAGE" "OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT" "OMI_INDEXED_LIST_READS_ENABLED" "BUCKET_CHAT_FILES" "CHAT_THUMBNAIL_SIGNING_ENABLED" "CHAT_THUMBNAIL_SIGNER_EMAIL" }}
+  "SUBSCRIPTION_LAUNCH_DATE" "FSR_USAGE_MONTH_TOTAL_EPOCH" "FIRESTORE_READ_LEVERS" "HTTP_GET_TIMEOUT" "GO_RECORDING_STATE_READS" "GO_OWNER_RETRY" "HOME_SETTLED_EMPTY_WIRE_ENABLED" "HOME_TRANSCRIPTION_PRESENTATION_GATE" "HOME_TRANSCRIPTION_DEADLINE_SECONDS" "HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED" "HOME_TRANSCRIPTION_MAX_AGE_SECONDS" "HOME_PROCESSING_MAX_AGE_SECONDS" "ENRICHMENT_MAX_AGE_HOURS" "FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED" "CONVERSATIONS_V3" "CONVERSATIONS_V3_STAGE" "OMI_HOME_VISIBILITY_INDEX_STAGE" "OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT" "OMI_INDEXED_LIST_READS_ENABLED" "BUCKET_CHAT_FILES" "CHAT_THUMBNAIL_SIGNER_EMAIL" }}
 {{- if $upload }}
 {{- $secretNames = append $secretNames "GO_BATCH_SESSION_UID_ALLOWLIST" }}
 {{- $envNames = concat $envNames (list "FAIR_USE_ENABLED" "GO_BATCH_SESSION_BUCKET" "GO_BATCH_SESSION_NAMESPACE" "BATCH_PIPELINE_ENABLED" "BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED" "SYNC_BACKFILL_ENABLED" "SYNC_LEDGER_FENCE_MODE" "UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED") }}
@@ -92,19 +92,16 @@
 {{- fail "APID_DATABASE_IAM_AUTH must be \"true\": apid logs in to Cloud SQL as its own service account, never with a password" }}
 {{- end }}
 {{- end }}
-{{- /* apid refuses to start on half a thumbnail signer (cmd/apid/chat_signing.go); refuse it here first. */}}
-{{- $thumbs := dict "BUCKET_CHAT_FILES" "" "CHAT_THUMBNAIL_SIGNING_ENABLED" "" "CHAT_THUMBNAIL_SIGNER_EMAIL" "" }}
+{{- /* apid refuses to start on a bad thumbnail signer (cmd/apid/chat_signing.go); refuse it here first. */}}
+{{- $thumbs := dict "BUCKET_CHAT_FILES" "" "CHAT_THUMBNAIL_SIGNER_EMAIL" "" }}
 {{- range $canary.env }}{{- if hasKey $thumbs .name }}{{- $_ := set $thumbs .name (trim .value) }}{{- end }}{{- end }}
-{{- $signing := get $thumbs "CHAT_THUMBNAIL_SIGNING_ENABLED" }}
-{{- if not (has $signing (list "" "false" "true")) }}
-{{- fail "CHAT_THUMBNAIL_SIGNING_ENABLED must be \"true\" or \"false\"" }}
+{{- with get $thumbs "CHAT_THUMBNAIL_SIGNER_EMAIL" }}
+{{- if not (regexMatch "^[a-z0-9-]+@[a-z0-9.-]+\\.gserviceaccount\\.com$" .) }}
+{{- fail "CHAT_THUMBNAIL_SIGNER_EMAIL must be a service account" }}
 {{- end }}
-{{- $signer := get $thumbs "CHAT_THUMBNAIL_SIGNER_EMAIL" }}
-{{- if and (eq $signing "true") (not (and (get $thumbs "BUCKET_CHAT_FILES") (regexMatch "^[a-z0-9-]+@[a-z0-9.-]+\\.gserviceaccount\\.com$" $signer))) }}
-{{- fail "CHAT_THUMBNAIL_SIGNING_ENABLED=true requires BUCKET_CHAT_FILES and a service account in CHAT_THUMBNAIL_SIGNER_EMAIL" }}
+{{- if not (get $thumbs "BUCKET_CHAT_FILES") }}
+{{- fail "CHAT_THUMBNAIL_SIGNER_EMAIL requires BUCKET_CHAT_FILES" }}
 {{- end }}
-{{- if and $signer (ne $signing "true") }}
-{{- fail "CHAT_THUMBNAIL_SIGNER_EMAIL requires CHAT_THUMBNAIL_SIGNING_ENABLED=true" }}
 {{- end }}
 {{- if has "mcp-metadata" $allowlist }}
 {{- /* Python serves these from secrets; the documents are public (waves.json unitPreconditions). */}}

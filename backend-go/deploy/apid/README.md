@@ -487,13 +487,13 @@ Python serves. Go now projects those as Python does (`chatsessionstore/rich.go`,
 503 `chat_thumbnail_unsigned`, counted by `omi_apid_chat_thumbnail_unsigned_total`, unless apid's
 own signer is on. It returns under `routePreconditions["msg-reconcile"]`.
 
-The signer (`cmd/apid/chat_signing.go`) is off by default. Turn it on in this order:
-1. Grant the service account apid signs as (`prod-omi-apid`'s Google identity)
-   `iam.serviceAccounts.signBlob` on itself and `storage.objects.get` on the chat-files bucket.
-   Both come first: with `signBlob` alone apid signs URLs that answer 403 and puts them in the
+The signer (`cmd/apid/chat_signing.go`) is off while `CHAT_THUMBNAIL_SIGNER_EMAIL` is unset. Turn it on in this order:
+1. Grant apid's Google identity (`prod-omi-apid`'s) `iam.serviceAccounts.signBlob` on the signer
+   account, and the signer `storage.objects.get` on the chat-files bucket. They can be one account.
+   Both grants come first: with `signBlob` alone apid signs URLs that answer 403 and puts them in the
    Redis cache Python also serves from, for up to four days.
-2. Set `BUCKET_CHAT_FILES` (the backend's value), `CHAT_THUMBNAIL_SIGNER_EMAIL` and
-   `CHAT_THUMBNAIL_SIGNING_ENABLED: "true"` in `canary.env`. The chart and apid refuse a partial set.
+2. Set `BUCKET_CHAT_FILES` (the backend's value), `CHAT_THUMBNAIL_SIGNER_EMAIL` in
+   `canary.env`. The chart and apid refuse a signer that is malformed or has no bucket.
 
 A failed signature refuses the page (the same counted 503). Python serves it with a blank
 thumbnail, which would hide a missing grant.

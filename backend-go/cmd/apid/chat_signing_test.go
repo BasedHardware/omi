@@ -30,46 +30,40 @@ const (
 func TestChatSigningConfig(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name, enabled, bucket, email string
-		on, refused                  bool
+		name, bucket, email string
+		signs, refused      bool
 	}{
 		{name: "nothing set"},
-		{name: "explicitly off", enabled: "false"},
-		{name: "off with a bucket serves Python's cache", bucket: signingBucket},
-		{name: "on", enabled: "true", bucket: signingBucket, email: signingEmail, on: true},
-		{name: "default compute account", enabled: "true", bucket: signingBucket, email: "1234-compute@developer.gserviceaccount.com", on: true},
-		{name: "on without bucket", enabled: "true", email: signingEmail, refused: true},
-		{name: "on with blank bucket", enabled: "true", bucket: " ", email: signingEmail, refused: true},
-		{name: "on without email", enabled: "true", bucket: signingBucket, refused: true},
-		{name: "on with a person's email", enabled: "true", bucket: signingBucket, email: "someone@example.invalid", refused: true},
-		{name: "email that changes the IAM path", enabled: "true", bucket: signingBucket, email: "x/../" + signingEmail, refused: true},
-		{name: "email while off", bucket: signingBucket, email: signingEmail, refused: true},
-		{name: "email while explicitly off", enabled: "false", bucket: signingBucket, email: signingEmail, refused: true},
-		{name: "not a boolean", enabled: "yes", bucket: signingBucket, email: signingEmail, refused: true},
+		{name: "bucket alone serves Python's cache", bucket: signingBucket},
+		{name: "blank email", bucket: signingBucket, email: " "},
+		{name: "signer", bucket: signingBucket, email: signingEmail, signs: true},
+		{name: "default compute account", bucket: signingBucket, email: "1234-compute@developer.gserviceaccount.com", signs: true},
+		{name: "signer without bucket", email: signingEmail, refused: true},
+		{name: "signer with blank bucket", bucket: " ", email: signingEmail, refused: true},
+		{name: "a person's email", bucket: signingBucket, email: "someone@example.invalid", refused: true},
+		{name: "email that changes the IAM path", bucket: signingBucket, email: "x/../" + signingEmail, refused: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			env := map[string]string{"CHAT_THUMBNAIL_SIGNING_ENABLED": tc.enabled, "BUCKET_CHAT_FILES": tc.bucket,
-				"CHAT_THUMBNAIL_SIGNER_EMAIL": tc.email}
+			env := map[string]string{"BUCKET_CHAT_FILES": tc.bucket, "CHAT_THUMBNAIL_SIGNER_EMAIL": tc.email}
 			cfg, err := chatSigningConfig(func(name string) string { return env[name] })
-			if (err != nil) != tc.refused || cfg.Enabled != tc.on {
+			if (err != nil) != tc.refused || (cfg.SignerEmail != "") != tc.signs {
 				t.Fatalf("config = %+v, %v", cfg, err)
 			}
 		})
 	}
 }
 
-func setSigning(t *testing.T, enabled, bucket, email string) {
+func setSigning(t *testing.T, bucket, email string) {
 	t.Helper()
-	t.Setenv("CHAT_THUMBNAIL_SIGNING_ENABLED", enabled)
 	t.Setenv("BUCKET_CHAT_FILES", bucket)
 	t.Setenv("CHAT_THUMBNAIL_SIGNER_EMAIL", email)
 }
 
-func TestHalfConfiguredChatSigningRefusesTheUnit(t *testing.T) {
-	setSigning(t, "true", signingBucket, "")
+func TestChatSignerWithoutBucketRefusesTheUnit(t *testing.T) {
+	setSigning(t, "", signingEmail)
 	if _, err := (&batch{}).chats(); err == nil {
-		t.Fatal("chats() built with half a signer")
+		t.Fatal("chats() built a signer with no bucket")
 	}
 }
 
@@ -80,7 +74,7 @@ func TestChatThumbnailSigning(t *testing.T) {
 	redis := redistest.Open(t, os.Getenv)
 	for _, tc := range []struct {
 		name      string
-		enabled   bool
+		signer    bool
 		iamStatus int
 		thumbnail string // %s is the caller's uid
 		cachedFor time.Duration
@@ -91,14 +85,14 @@ func TestChatThumbnailSigning(t *testing.T) {
 		calls   int32
 		refused float64
 	}{
-		{name: "signs", enabled: true, thumbnail: "%s/a b.png", status: 200, signed: true, calls: 1},
-		{name: "signs over an expiring URL", enabled: true, thumbnail: "%s/a b.png", cachedFor: 47 * time.Hour, status: 200, signed: true, calls: 1},
-		{name: "reuses a fresh URL", enabled: true, thumbnail: "%s/a b.png", cachedFor: 100 * time.Hour, status: 200, cached: true},
-		{name: "never signs another user's path", enabled: true, thumbnail: "x%s/a b.png", status: 200},
-		{name: "never signs a traversal", enabled: true, thumbnail: "%s/../other/a b.png", status: 200},
-		{name: "refuses without the IAM grant", enabled: true, iamStatus: 403, thumbnail: "%s/a b.png", status: 503, calls: 1, refused: 1},
-		{name: "disabled refuses", thumbnail: "%s/a b.png", status: 503, refused: 1},
-		{name: "disabled serves Python's URL", thumbnail: "%s/a b.png", cachedFor: 100 * time.Hour, status: 200, cached: true},
+		{name: "signs", signer: true, thumbnail: "%s/a b.png", status: 200, signed: true, calls: 1},
+		{name: "signs over an expiring URL", signer: true, thumbnail: "%s/a b.png", cachedFor: 47 * time.Hour, status: 200, signed: true, calls: 1},
+		{name: "reuses a fresh URL", signer: true, thumbnail: "%s/a b.png", cachedFor: 100 * time.Hour, status: 200, cached: true},
+		{name: "never signs another user's path", signer: true, thumbnail: "x%s/a b.png", status: 200},
+		{name: "never signs a traversal", signer: true, thumbnail: "%s/../other/a b.png", status: 200},
+		{name: "refuses without the IAM grant", signer: true, iamStatus: 403, thumbnail: "%s/a b.png", status: 503, calls: 1, refused: 1},
+		{name: "no signer refuses", thumbnail: "%s/a b.png", status: 503, refused: 1},
+		{name: "no signer serves Python's URL", thumbnail: "%s/a b.png", cachedFor: 100 * time.Hour, status: 200, cached: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			owner := fmt.Sprintf("chat-signing-%d", time.Now().UnixNano())
@@ -124,10 +118,10 @@ func TestChatThumbnailSigning(t *testing.T) {
 				}
 			}))
 			defer iam.Close()
-			if tc.enabled {
-				setSigning(t, "true", signingBucket, signingEmail)
+			if tc.signer {
+				setSigning(t, signingBucket, signingEmail)
 			} else {
-				setSigning(t, "", signingBucket, "")
+				setSigning(t, signingBucket, "")
 			}
 			key := "urls:chat_files/" + signingBucket + "/" + owner + "/a b.png"
 			const cachedURL = "https://storage.googleapis.com/from-python"

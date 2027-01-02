@@ -165,7 +165,7 @@ func (b *batch) review() (apix.Unit, error) {
 }
 
 // chats signs chat file thumbnails from Python's signed URL cache, and signs the rest itself
-// only when chatSigning is on. A thumbnail neither can answer refuses the page (503), counted
+// only when CHAT_THUMBNAIL_SIGNER_EMAIL names a signer. A thumbnail neither can answer refuses the page (503), counted
 // from startup.
 func (b *batch) chats() (apix.Unit, error) {
 	codec := crypt.New(b.secret)
@@ -174,7 +174,7 @@ func (b *batch) chats() (apix.Unit, error) {
 		return apix.Unit{}, err
 	}
 	thumbs := &chatsessionstore.Thumbnails{Bucket: signing.Bucket, RefuseFailed: true}
-	if signing.Enabled {
+	if signing.SignerEmail != "" {
 		if thumbs.Sign, err = b.chatSigner(signing); err != nil {
 			return apix.Unit{}, err
 		}

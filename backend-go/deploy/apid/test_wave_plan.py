@@ -293,7 +293,7 @@ def test_chart_refuses_unreviewed_units_or_env(tmp_path, changes):
     assert refuses(*PROD_INSTALL[:2], *wave_values(tmp_path, "2A", **changes), *PROD_INSTALL[2:])
 
 
-SIGNING = {"BUCKET_CHAT_FILES": "chat-files-test", "CHAT_THUMBNAIL_SIGNING_ENABLED": "true",
+SIGNING = {"BUCKET_CHAT_FILES": "chat-files-test",
            "CHAT_THUMBNAIL_SIGNER_EMAIL": "apid-test@sample-project.iam.gserviceaccount.com"}
 
 
@@ -305,7 +305,6 @@ def signing_values(tmp_path, names):
 @pytest.mark.parametrize("names", [
     {},
     {"BUCKET_CHAT_FILES": "chat-files-test"},  # Python's cached URLs only
-    {"CHAT_THUMBNAIL_SIGNING_ENABLED": "false"},
     SIGNING,
 ])
 def test_chart_renders_thumbnail_signing_only_as_given(tmp_path, names):
@@ -313,17 +312,15 @@ def test_chart_renders_thumbnail_signing_only_as_given(tmp_path, names):
     assert {n: env[n] for n in SIGNING if n in env} == names
 
 
-@pytest.mark.parametrize("change", [
-    {"BUCKET_CHAT_FILES": ""},
-    {"CHAT_THUMBNAIL_SIGNER_EMAIL": ""},
-    {"CHAT_THUMBNAIL_SIGNER_EMAIL": "someone@example.invalid"},
-    {"CHAT_THUMBNAIL_SIGNING_ENABLED": "false"},  # a signer that would sit unused
-    {"CHAT_THUMBNAIL_SIGNING_ENABLED": "yes"},
+@pytest.mark.parametrize("change, error", [
+    ({"BUCKET_CHAT_FILES": ""}, "requires BUCKET_CHAT_FILES"),
+    ({"BUCKET_CHAT_FILES": " "}, "requires BUCKET_CHAT_FILES"),
+    ({"CHAT_THUMBNAIL_SIGNER_EMAIL": "someone@example.invalid"}, "must be a service account"),
 ])
-def test_chart_refuses_half_a_thumbnail_signer(tmp_path, change):
+def test_chart_refuses_a_bad_thumbnail_signer(tmp_path, change, error):
     options = signing_values(tmp_path, {**SIGNING, **change})
     out = subprocess.run(["helm", "template", "dark", HERE, *options], capture_output=True, text=True)
-    assert out.returncode != 0 and re.search(r"CHAT_THUMBNAIL_SIGN\w+(=true)? (must|requires)", out.stderr)
+    assert out.returncode != 0 and f"CHAT_THUMBNAIL_SIGNER_EMAIL {error}" in out.stderr
 
 
 def test_no_committed_values_turn_thumbnail_signing_on():
