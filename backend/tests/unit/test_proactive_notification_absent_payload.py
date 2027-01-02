@@ -17,7 +17,6 @@ fully documented shape reached ``_process_proactive_notification`` with
 ``data=None``, whose combined guard
 ``not app.has_capability(...) or not data`` logged the absence at ERROR level
 on every such webhook call. The capability half of that guard was unreachable
-from testing.bounded_http import mock_post
 from this call site (the caller had already checked it), so in production the
 signature was exclusively the benign-absence case.
 
@@ -48,6 +47,8 @@ from typing import Any, Iterator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+
+from testing.bounded_http import mock_post
 
 from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
 

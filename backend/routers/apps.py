@@ -3002,7 +3002,6 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
                     detail='This app has an invalid setup endpoint. Contact its developer.',
                 )
             res = None
-            oversized = False
             for pinned_url, pin_kwargs in pinned_targets:
                 try:
                     async with get_webhook_semaphore():
@@ -3022,7 +3021,7 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
                         status_code=503, detail='App setup is temporarily unavailable. Please try again shortly.'
                     ) from None
                 except ResponseTooLarge:
-                    oversized = True
+                    # A response arrived, but cannot establish completed setup.
                     break
                 except (UnsafeWebhookURLError, httpx.InvalidURL):
                     # InvalidURL: a malformed developer URL that survived pinning (e.g. illegal
@@ -3042,9 +3041,8 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
                         f'app setup probe: pinned address unreachable reason={type(exc).__name__}; '
                         'trying next resolved address'
                     )
-                    res = None
                     continue
-            if res is None and not oversized:
+            else:
                 logger.warning('app_install_failure class=setup_unavailable')
                 raise HTTPException(
                     status_code=503,

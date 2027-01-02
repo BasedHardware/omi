@@ -4,8 +4,6 @@ The signed claims bind the account, request path, method and body digest
 (backend/docs/plugin-transport.md). Unregistered apps keep their existing contract.
 """
 
-from testing.bounded_http import mock_request
-from testing.bounded_http import mock_post
 import asyncio
 import hashlib
 import json
@@ -13,6 +11,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+
+from testing.bounded_http import mock_post, mock_request
 
 import utils.app_integrations as integrations
 import utils.device_tools as device_tools

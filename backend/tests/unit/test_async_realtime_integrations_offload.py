@@ -13,13 +13,14 @@ test_async_app_integrations.py so the heavy router-tier imports resolve without
 real Firestore / Redis / langchain / httpx packages.
 """
 
-from testing.bounded_http import mock_post
 import os
 import sys
 import types
 from unittest.mock import MagicMock, AsyncMock, patch
 
 import pytest
+
+from testing.bounded_http import mock_post
 
 os.environ.setdefault(
     "ENCRYPTION_SECRET",

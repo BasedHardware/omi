@@ -4,7 +4,6 @@ Verifies that trigger_realtime_audio_bytes and trigger_realtime_integrations
 use asyncio.gather + httpx instead of Thread+join + requests.
 """
 
-from testing.bounded_http import mock_post
 import inspect
 import logging
 import os
@@ -13,6 +12,8 @@ import types
 from unittest.mock import MagicMock, AsyncMock, patch
 
 import pytest
+
+from testing.bounded_http import mock_post
 
 os.environ.setdefault(
     "ENCRYPTION_SECRET",

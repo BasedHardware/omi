@@ -1,6 +1,5 @@
 """Independent review regressions through authority, storage and webhook sinks."""
 
-from testing.bounded_http import mock_post
 import asyncio
 import json
 import zlib
@@ -10,6 +9,8 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+
+from testing.bounded_http import mock_post
 
 from database import conversations as db
 from models.conversation import Conversation

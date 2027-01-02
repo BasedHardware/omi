@@ -1,6 +1,5 @@
 """Real app HTTP metadata and real finalized-webhook composition with fake IO."""
 
-from testing.bounded_http import mock_post
 import json
 import os
 from types import SimpleNamespace
@@ -9,6 +8,8 @@ from urllib.parse import parse_qs, urlsplit
 
 import fakeredis
 import pytest
+
+from testing.bounded_http import mock_post
 from redis.exceptions import ConnectionError
 from fastapi import FastAPI
 from fastapi.testclient import TestClient

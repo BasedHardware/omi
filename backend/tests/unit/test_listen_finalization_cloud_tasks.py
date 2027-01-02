@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from testing.bounded_http import mock_post
 import asyncio
 import json
 import logging
@@ -15,6 +14,8 @@ from types import SimpleNamespace
 from unittest.mock import DEFAULT, AsyncMock, MagicMock, patch
 
 import pytest
+
+from testing.bounded_http import mock_post
 import yaml
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient

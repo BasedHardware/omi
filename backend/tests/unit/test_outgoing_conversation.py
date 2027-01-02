@@ -1,6 +1,5 @@
 """An app or a webhook is sent what an app could read at that moment, however long the send waited."""
 
-from testing.bounded_http import mock_post
 import asyncio
 import json
 import zlib
@@ -10,6 +9,8 @@ from unittest.mock import MagicMock, Mock
 
 import httpx
 import pytest
+
+from testing.bounded_http import mock_post
 from google.api_core.exceptions import ServiceUnavailable
 
 from database import conversations as conversations_db

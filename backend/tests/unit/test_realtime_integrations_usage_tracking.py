@@ -5,7 +5,6 @@ therefore loads fresh production modules inside ``stub_modules`` so no partial
 database/model stubs survive collection or leak into another test file.
 """
 
-from testing.bounded_http import mock_post
 import asyncio
 import functools
 import threading
@@ -17,6 +16,8 @@ from typing import Any, Iterator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+
+from testing.bounded_http import mock_post
 
 from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
 

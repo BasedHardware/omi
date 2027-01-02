@@ -1,12 +1,13 @@
 """Hosted app sends check delivery inside the outbound slot."""
 
-from testing.bounded_http import mock_post
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, call
 
 import httpx
 import pytest
+
+from testing.bounded_http import mock_post
 from prometheus_client import REGISTRY
 
 from utils import app_integrations as apps, http_client, webhook_delivery

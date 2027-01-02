@@ -8,7 +8,6 @@ Verifies:
 - Circuit breaker + health tracking in chat tool endpoints
 """
 
-from testing.bounded_http import mock_request
 import json
 import os
 import socket
@@ -17,6 +16,8 @@ from unittest.mock import MagicMock, AsyncMock, patch
 
 import httpx
 import pytest
+
+from testing.bounded_http import mock_request
 
 from testing.import_isolation import load_module_fresh, stub_modules
 from utils.apps import validate_app_endpoints_for_reenable
