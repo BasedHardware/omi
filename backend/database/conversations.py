@@ -27,6 +27,7 @@ from utils.sync import processing_hold, bridge_pending
 from config.refactor_modes import serving_for, shadow_or_serve
 from config.summary_guarantee import first_week_enabled, first_week_open, first_week_window_can_open
 import copy
+import hashlib
 import json
 import logging
 import math
@@ -73,6 +74,7 @@ from models.pre_pairing_quarantine import PAIRING_READ_FIELDS, is_pre_pairing_qu
 from utils.conversations.media_disclosure import PAIRING_FIELDS, pairing_allows, read_card
 from models.conversation_photo import ConversationPhoto
 from models.capture_window_proof import CaptureWindowProof
+from models.transcript_segment import legacy_conversation_segment_id
 from utils import encryption
 from utils.conversation_page_cursor import BookmarkDict, decode_cursor, encode_cursor, query_scope
 from config.firestore_read_levers import lever_enabled
@@ -170,8 +172,7 @@ from utils.other.storage import list_audio_chunks
 from utils.observability.fallback import record_fallback
 from config.translation import resolve_ondemand_config
 from database.translation_admission import TranslationReservation, reservation_is_current
-from database import translation_materialization
-from database.translation_materialization import TranslationWrite as TranslationWrite
+from utils.llm.model_constants import LUNA_MODEL
 
 logger = logging.getLogger(__name__)
 
@@ -6345,7 +6346,24 @@ def translation_materialization_is_current(
         metadata = _reveal_json_value(raw, uid, True) if raw is not None else {}
     except (ValueError, TypeError, json.JSONDecodeError, zlib.error):
         return False
-    return translation_materialization.is_current(metadata, segment, target, policy_version, source_hint)
+    if not isinstance(metadata, dict):
+        return False
+    segment_records = metadata.get(segment.get('id'))
+    record = segment_records.get(target) if isinstance(segment_records, dict) else None
+    stored_translations = segment.get('translations')
+    candidates = stored_translations if isinstance(stored_translations, list) else []
+    translation = next((item for item in candidates if isinstance(item, dict) and item.get('lang') == target), None)
+    source_text = segment.get('text')
+    translated_text = translation.get('text') if isinstance(translation, dict) else None
+    return bool(
+        isinstance(record, dict)
+        and isinstance(source_text, str)
+        and isinstance(translated_text, str)
+        and record.get('source') == hashlib.sha256(source_text.encode('utf-8')).hexdigest()
+        and record.get('translation') == hashlib.sha256(translated_text.encode('utf-8')).hexdigest()
+        and record.get('policy') == policy_version
+        and record.get('source_hint') == (source_hint.strip().lower() or 'detect-v1')
+    )
 
 
 def materialize_translation(
@@ -6364,63 +6382,45 @@ def materialize_translation(
     live_producer: LiveProducer | None = None,
 ) -> Optional[Dict[str, Any]]:
     """Fence a display translation against the current source and merge one target."""
-    entry = TranslationWrite(segment_id, source_text, target, translated_text, source_hint, policy_version, reservation)
-    return materialize_translations(
-        uid,
-        conversation_id,
-        [entry],
-        admission_kind=admission_kind,
-        firestore_client=firestore_client,
-        live_producer=live_producer,
-    ).get(0)
-
-
-def materialize_translations(
-    uid: str,
-    conversation_id: str,
-    entries: Sequence[TranslationWrite],
-    *,
-    admission_kind: str = 'live',
-    firestore_client: Any = None,
-    live_producer: LiveProducer | None = None,
-) -> dict[int, dict[str, Any]]:
-    """Merge one conversation in one transaction. Only accepted input positions have a result."""
-
-    def admitted(config, entry):
-        return entry.policy_version == 'legacy' or (
-            config.gate_enabled if admission_kind == 'live' else config.onopen_enabled
-        )
-
+    if not segment_id or not source_text or not target or not translated_text:
+        return None
     config = resolve_ondemand_config()
-    candidates = [
-        (i, entry)
-        for i, entry in enumerate(entries)
-        if entry.segment_id and entry.source_text and entry.target and entry.translated_text and admitted(config, entry)
-    ]
-    if not candidates:
-        return {}
+    if policy_version != 'legacy' and not (config.gate_enabled if admission_kind == 'live' else config.onopen_enabled):
+        return None
     client = firestore_client if firestore_client is not None else get_firestore_client()
     doc_ref = client.collection('users').document(uid).collection(conversations_collection).document(conversation_id)
+    source_digest = hashlib.sha256(source_text.encode('utf-8')).hexdigest()
+    value_digest = hashlib.sha256(translated_text.encode('utf-8')).hexdigest()
 
     @track_queue_transaction(firestore.transactional)
     def _write(transaction):
-        # Recheck the kill switch on every transaction attempt.
+        # Kill-switch recheck at COMMIT time (Luna R3-4): a transaction retry
+        # must not land a viewed result after the gate flipped off mid-flight.
         commit_config = resolve_ondemand_config()
-        allowed = [(i, entry) for i, entry in candidates if admitted(commit_config, entry)]
-        if not allowed:
-            return {}
+        if policy_version != 'legacy' and not (
+            commit_config.gate_enabled if admission_kind == 'live' else commit_config.onopen_enabled
+        ):
+            return None
         snapshot = doc_ref.get(transaction=transaction)
         if not getattr(snapshot, 'exists', False):
-            return {}
+            return None
         current = snapshot.to_dict() or {}
         if admission_kind == 'live' and not permits_flush(
             client, transaction, uid, conversation_id, current, live_producer
         ):
-            return {}
+            return None
         if is_soft_deleted(current) or current.get('is_locked'):
-            return {}
+            return None
         segments = _decode_transcript_segments_strict(
             uid, current.get('transcript_segments', []), bool(current.get('transcript_segments_compressed'))
+        )
+        selected = next(
+            (
+                segment
+                for index, segment in enumerate(segments)
+                if (segment.get('id') or legacy_conversation_segment_id(conversation_id, index)) == segment_id
+            ),
+            None,
         )
         projected = segments
         if current.get('has_transcript_corrections'):
@@ -6429,6 +6429,9 @@ def materialize_translations(
             projected = apply_entries(
                 segments, load_entries(uid, conversation_id, firestore_client=client, transaction=transaction)
             )
+        visible = projected[segments.index(selected)] if selected is not None else None
+        if visible is None or visible.get('text') != source_text:
+            return None
         raw_metadata = current.get('translation_materializations')
         try:
             metadata = _reveal_json_value(raw_metadata, uid, True) if raw_metadata is not None else {}
@@ -6436,11 +6439,35 @@ def materialize_translations(
             metadata = {}
         if not isinstance(metadata, dict):
             metadata = {}
-        accepted, changed, used = translation_materialization.merge_translations(
-            conversation_id, segments, projected, metadata, allowed, reservation_is_current
+        by_target = metadata.get(segment_id)
+        if not isinstance(by_target, dict):
+            by_target = {}
+        prior = by_target.get(target)
+        existing = next(
+            (value for value in selected.get('translations', []) or [] if value.get('lang') == target), None
         )
-        if not changed:
-            return accepted
+        if (
+            policy_version == 'legacy'
+            and isinstance(prior, dict)
+            and prior.get('policy') == 'viewed_v1'
+            and prior.get('source') == source_digest
+            and isinstance(existing, dict)
+            and prior.get('translation') == hashlib.sha256(existing.get('text', '').encode('utf-8')).hexdigest()
+        ):
+            return selected
+        selected['translations'] = [
+            value for value in selected.get('translations', []) or [] if value.get('lang') != target
+        ] + [{'lang': target, 'text': translated_text}]
+        by_target[target] = {
+            'source': source_digest,
+            'translation': value_digest,
+            'source_hint': source_hint.strip().lower() or 'detect-v1',
+            'policy': policy_version,
+            # Policy model identity; provider usage records the actual route, including BYOK.
+            'model': LUNA_MODEL if policy_version == 'viewed_v1' else 'legacy-configured',
+            'prompt': 'v1' if policy_version == 'viewed_v1' else 'legacy',
+        }
+        metadata[segment_id] = by_target
         level = current.get('data_protection_level', 'standard')
         payload = _prepare_conversation_for_write(
             {'transcript_segments': segments},
@@ -6453,8 +6480,8 @@ def materialize_translations(
         )
         payload['translation_materializations'] = _protect_json_value(metadata, uid, 'enhanced')
         payload['translation_materializations_compressed'] = True
-        if any(not reservation_is_current(reservation) for reservation in used):
-            return {}
+        if reservation is not None and not reservation_is_current(reservation):
+            return None
         replacement = transcript_part_retirement.plan_replacement(
             transaction,
             doc_ref,
@@ -6468,7 +6495,11 @@ def materialize_translations(
         if replacement is not None:
             replacement.stage(transaction, doc_ref)
         transaction.update(doc_ref, payload)
-        return accepted
+        return {
+            **selected,
+            'text': source_text,
+            **({'original_text': selected['text']} if current.get('has_transcript_corrections') else {}),
+        }
 
     try:
         return run_preloaded_transactional(client, _write)
@@ -6477,7 +6508,7 @@ def materialize_translations(
         transcript_pointer.TranscriptShredded,
         transcript_multipart.InvalidMultipartTranscript,
     ):
-        return {}
+        return None
 
 
 # ***********************************

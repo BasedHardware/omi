@@ -25,8 +25,8 @@ def test_live_translation_frames_never_carry_capture_fields(monkeypatch, gated):
 
     class Persistence:
         async def call(self, fn, *a, **k):
-            if fn is transcripts.conversations_db.materialize_translations:
-                return {0: dict(segment, translations=[dict(lang='es', text='hola')])}
+            if fn is transcripts.conversations_db.materialize_translation:
+                return dict(segment, translations=[dict(lang='es', text='hola')])
             if fn is transcripts.conversations_db.update_conversation_segments:
                 return deepcopy(a[2])
             return deepcopy(conversation)
@@ -49,12 +49,7 @@ def test_live_translation_frames_never_carry_capture_fields(monkeypatch, gated):
     monkeypatch.setattr(
         transcripts, 'resolve_ondemand_config', lambda: SimpleNamespace(gate_enabled=gated, admits=lambda uid: True)
     )
-
-    async def deliver():
-        assert await processor._on_translation_ready('s', 'hola', 'en', 'c')
-        await processor.flush_translations()
-
-    asyncio.run(deliver())
+    assert asyncio.run(processor._on_translation_ready('s', 'hola', 'en', 'c'))
     assert len(events) == 1
     assert events[0]['type'] == 'translating'
     sent = events[0]['segments'][0]

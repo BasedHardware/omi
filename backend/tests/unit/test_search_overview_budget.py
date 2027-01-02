@@ -1,4 +1,4 @@
-"""GET /v1/search/overview is rate limited and bounds its folder counts and their concurrency."""
+"""GET /v1/search/overview is rate limited and bounds its folder counts."""
 
 import asyncio
 from types import SimpleNamespace
@@ -69,7 +69,7 @@ def _instrument(monkeypatch, count_call):
     return state
 
 
-async def test_at_most_four_counts_run_at_once(monkeypatch):
+async def test_counts_run_concurrently_without_low_semaphore_cap(monkeypatch):
     async def quick():
         await asyncio.sleep(0.001)
         return 1
@@ -79,12 +79,12 @@ async def test_at_most_four_counts_run_at_once(monkeypatch):
 
     response = await search.get_search_overview(Mock(), 'uid1')
 
-    assert state['peak'] == 4
+    assert state['peak'] == 55
     assert state['started'] == 55
     assert [folder.count for folder in response.folders] == [1] * 50
 
 
-async def test_a_count_still_waiting_for_a_slot_when_the_budget_ends_is_none(monkeypatch):
+async def test_a_count_that_exceeds_the_budget_is_none(monkeypatch):
     async def stuck():
         await asyncio.Event().wait()
 
@@ -94,6 +94,6 @@ async def test_a_count_still_waiting_for_a_slot_when_the_budget_ends_is_none(mon
 
     response = await asyncio.wait_for(search.get_search_overview(Mock(), 'uid1'), timeout=0.5)
 
-    assert state['peak'] == 4
+    assert state['started'] == 55
     assert response.starred is None
     assert [folder.count for folder in response.folders] == [None] * 50

@@ -169,16 +169,16 @@ func TestAudioPostsOneSecondChunksWithSampleRateAndStopsAtTheFirstFailure(t *tes
 		got[0].query != "sample_rate=16000&uid="+b.uid || got[0].contentType != "application/octet-stream" {
 		t.Fatalf("chunks: %d %+v", len(got), got[0].query)
 	}
-	failing := newEndpoint(t, "", http.StatusOK, http.StatusNotFound, http.StatusOK)
+	failing := newEndpoint(t, "", http.StatusOK, http.StatusNotFound)
 	b2 := open(t, failing.server.Client().Transport, Config{})
 	b2.configure(t, AudioBytes, "true", failing.server.URL+",5")
 	if err := b2.hooks.Audio(t.Context(), b2.uid, pushd.AudioItem{SampleRate: 8000, Data: make([]byte, 48000)}); err != nil {
 		t.Fatal(err)
 	}
 	letters := b2.deadLetters(t)
-	if n := len(failing.requests()); n != 3 || len(letters) != 1 || letters[0]["source_id"] != nil ||
+	if n := len(failing.requests()); n != 2 || len(letters) != 1 || letters[0]["source_id"] != nil ||
 		letters[0]["webhook_name"] != "send_audio_bytes_developer_webhook" {
-		t.Fatalf("continue remaining chunks after failure: %d requests, letters %v", n, letters)
+		t.Fatalf("stop at first failure: %d requests, letters %v", n, letters)
 	}
 }
 

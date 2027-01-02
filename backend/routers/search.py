@@ -25,7 +25,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 _MAX_FOLDERS = 100
-_COUNT_CONCURRENCY = 4
 
 
 def _count_or_none(uid: str, field: str, count: Callable[[], int]) -> Optional[int]:
@@ -67,7 +66,7 @@ def _list_folders(uid: str) -> List[FolderEntity]:
 @router.get('/v1/search/overview', tags=['search'], response_model=SearchOverviewResponse)
 async def get_search_overview(
     request: Request,
-    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "search:overview", fail_closed=True)),
+    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "search:overview")),
 ) -> SearchOverviewResponse:
     """
     Counts for the global-search tiles shown before the user types.
@@ -89,15 +88,13 @@ async def get_search_overview(
     """
     budget = list_read_budget_for_request(request, route='/v1/search/overview')
     folders = await run_blocking(db_executor, _list_folders, uid)
-    slots = asyncio.Semaphore(_COUNT_CONCURRENCY)
 
     async def count(field: str, fn: Callable[..., int], *args: Any, **kwargs: Any) -> Optional[int]:
-        async def run() -> Optional[int]:
-            async with slots:
-                return await run_blocking(db_executor, _count_or_none, uid, field, partial(fn, uid, *args, **kwargs))
-
         try:
-            return await asyncio.wait_for(run(), timeout=budget.remaining_seconds)
+            return await asyncio.wait_for(
+                run_blocking(db_executor, _count_or_none, uid, field, partial(fn, uid, *args, **kwargs)),
+                timeout=budget.remaining_seconds,
+            )
         except asyncio.TimeoutError:
             record_fallback(
                 component='firestore_read',

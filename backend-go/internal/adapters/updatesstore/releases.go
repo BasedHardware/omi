@@ -233,8 +233,32 @@ func (s *ReleaseLists) recheckLive(ctx context.Context, feed updates.Feed) (raw 
 	return raw, false
 }
 
+func (s *ReleaseLists) tryImmediateFill(ctx context.Context, live interface{ Err() error }, feed updates.Feed) (Loaded, bool) {
+	if live.Err() != nil || ctx.Err() != nil {
+		return Loaded{}, false
+	}
+	if raw, _ := s.recheckLive(ctx, feed); raw != nil {
+		return s.loaded(feed, raw, rules.ListFresh), true
+	}
+	if live.Err() != nil || ctx.Err() != nil {
+		return Loaded{}, false
+	}
+	if raw, ok := s.read(ctx, feed, feedPath(feed)+":lkg"); ok && len(raw) > 0 {
+		if live.Err() != nil || ctx.Err() != nil {
+			return Loaded{}, false
+		}
+		return s.serveLastGood(ctx, feed, raw, rules.CauseNone), true
+	}
+	return Loaded{}, false
+}
+
 // A waiter never publishes the last good list over the holder's in-flight refresh.
+// Recheck cancellation and live cache first; if lastGood is present, serve it
+// immediately instead of sleeping for the holder.
 func (s *ReleaseLists) waitForFill(ctx context.Context, live interface{ Err() error }, feed updates.Feed) (Loaded, bool) {
+	if loaded, ok := s.tryImmediateFill(ctx, live, feed); ok || live.Err() != nil || ctx.Err() != nil {
+		return loaded, ok
+	}
 	const tick, budget = 50 * time.Millisecond, 2 * time.Second
 	wait, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
@@ -256,9 +280,6 @@ func (s *ReleaseLists) waitForFill(ctx context.Context, live interface{ Err() er
 		if raw != nil {
 			return s.loaded(feed, raw, rules.ListFresh), true
 		}
-	}
-	if raw, ok := s.read(ctx, feed, feedPath(feed)+":lkg"); ok && len(raw) > 0 {
-		return s.serveLastGood(ctx, feed, raw, rules.CauseNone), true
 	}
 	return Loaded{}, false
 }
