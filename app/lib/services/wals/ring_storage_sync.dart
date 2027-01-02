@@ -1,5 +1,7 @@
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'dart:async';
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'package:omi/services/wals/ring_custody_diagnostics.dart';
 import 'dart:io';
 import 'dart:math' as math;
@@ -117,7 +119,7 @@ class _RingPass {
     required this.legacyAppReclaim,
     required this.manual,
     required this.custodyCapable,
-    required this.isStableHardwareSerial,
+    required this.captureDeviceKey,
     required this.wasLocallyPaired,
     required this.nowUtc,
     this.pairingState,
@@ -143,7 +145,8 @@ class _RingPass {
   final bool legacyAppReclaim;
   final bool manual;
   final bool custodyCapable;
-  final bool isStableHardwareSerial;
+  final String? captureDeviceKey;
+  bool get isStableHardwareSerial => captureDeviceKey != null;
   final bool wasLocallyPaired;
   final DateTime nowUtc;
   DevicePairingState? pairingState;
@@ -1075,7 +1078,10 @@ class RingStorageSyncImpl implements RingStorageSync {
       legacyAppReclaim: usesLegacyFraming && RingProtocol.baseFirmwareVersion(firmware) == '3.0.20',
       manual: manual,
       custodyCapable: custodyCapable,
-      isStableHardwareSerial: isStableHardwareSerial,
+      // Match hash_device_key on the normalized pairing serial. Never use the current device at upload time.
+      captureDeviceKey: isStableHardwareSerial
+          ? sha256.convert(utf8.encode(keyInfo.deviceKey.toLowerCase())).toString().substring(0, 32)
+          : null,
       wasLocallyPaired: wasLocallyPaired,
       nowUtc: _clock().toUtc(),
       pairingState: initialPairingState,
@@ -1528,6 +1534,7 @@ class RingStorageSyncImpl implements RingStorageSync {
                     timerStart: chunkTimerStart,
                     admittedGeneration: admittedGeneration,
                     clockRun: chunkClockRun,
+                    captureDeviceKey: pass.captureDeviceKey,
                     downloadRingId: indexedRing,
                     downloadSeqStart: indexedRing != null ? chunkSeqs.first : null,
                     downloadSeqEnd: indexedRing != null ? chunkSeqs.last + 1 : null,
