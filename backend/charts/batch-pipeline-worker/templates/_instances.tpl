@@ -122,8 +122,8 @@ replica count, an extra pod label and its selector (its own instance name). */ -
 {{- if or (not $a.enabled) $a.balancedPools.enabled .Values.cpuCanary.enabled .Values.borrowedNodePools.enabled (lt $min 2) (lt (int .Values.replicaCount) 2) -}}
 {{- fail "phraseBoostCanary needs a single primary HPA with a control and a reserved slot" -}}
 {{- end -}}
-{{- if not (and $a.useClaimableReady $a.claimableExcludesDeep $a.useGpuStageBusy $a.scheduledFloor (eq $readyTarget 41) (eq $chainTarget 0.56)) -}}
-{{- fail "phraseBoostCanary requires the reviewed foreground (41), GPU stage (0.56) and scheduled floor adapter rules" -}}
+{{- if not (and $a.useClaimableReady $a.claimableExcludesDeep $a.useGpuStageBusy (eq $readyTarget 41) (eq $chainTarget 0.72)) -}}
+{{- fail "phraseBoostCanary requires the reviewed foreground (41) and GPU stage (0.72) adapter rules" -}}
 {{- end -}}
 {{- if .Release.IsUpgrade -}}
 {{- fail "phraseBoostCanary requires an ordered reserve/drain/start, never a one-shot Helm upgrade" -}}

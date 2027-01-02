@@ -1447,7 +1447,6 @@ EXTERNAL_ALERT_METRICS = {
     # node_exporter textfile; it is not a backend process.
     "omi_pipeline_ledger_gate_receipt_generated_at_seconds": "workspace census gate textfile",
     "omi_pipeline_ledger_gate_verdict": "workspace census gate textfile",
-    "omi:batch_gpu_auto_floor_peak": "kube-prometheus-stack/prod_omi_monitoring_values.yaml",
     "omi_go_batch_cohere_decisions_total": "backend-go/cmd/workerd/cohere_lane.go",
     "omi_go_batch_cohere_fallback_total": "backend-go/internal/adapters/sessionstore/cohere.go",
     "omi_go_batch_extra_try_total": "backend-go/internal/adapters/sessionstore/second_error.go",

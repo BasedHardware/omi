@@ -294,7 +294,7 @@ autoscaling:
   # The original deployment name stays on OD; a -spot deployment shares its
   # queue metric scope but has a distinct pod selector and PodMonitoring.
   # Superseded as the cutover shape 10-28 (lead f05065): the qualified path is
-  # a single OD-pinned HPA (prod floor 6, ceiling target 24); balanced stays machinery-only.
+  # a single OD-pinned HPA (prod floor 4, ceiling 12); balanced stays machinery-only.
   balancedPools:
     enabled: false
     onDemandNodePool: batch-pipeline-pool
@@ -307,15 +307,15 @@ autoscaling:
   # not double-count time waiting for that slot. Keep stage profiling enabled.
   # Frontier: 41 is the largest integer ready target passing the unchanged
   # sustained-step wait bound; 42 fails. 0.56 preserves zero starvation in the
-  # older 24h replay; 0.561 already starves. The 3h replay at the prod floor
+  # older 24h replay; 0.561 already starves. The 3h replay at the former floor
   # of 6 has mean/max 6.0/6 and zero hot minutes (12.0/12 at a floor of 12). The historical 4/16 synthetic
   # 3.7x replay has mean/max 11.46/16 and six hot minutes.
   # See docs/batch-pipeline-hpa-frontier.md; the reverted 40/0.6 starved 35 min.
   # Opt in only after the adapter serves the two-clock claimable rule.
   useClaimableReady: false
   # Chain signal (SCA-5987): true sizes on GPU leaf stage time (vad+asr+diarize)
-  # of non-deep flights, floored at 0.66 x worker_flight so lock saturation still
-  # scales; false keeps worker_flight lock-held wall time. Needs the adapter's
+  # of non-deep flights, floored at 0.66 x worker_flight.
+  # False keeps worker_flight lock-held wall time. Needs the adapter's
   # omi_batch_pipeline_gpu_stage_busy_seconds rule. HPA-only, zero pod restarts.
   useGpuStageBusy: false
   # SCA-5987: with useClaimableReady, size the backlog signal on FRESH + RECENT
@@ -324,11 +324,6 @@ autoscaling:
   # it must not hold replicas either. Needs the adapter's
   # omi_batch_pipeline_foreground_claimable_ready_units rule. HPA-only switch.
   claimableExcludesDeep: false
-  # SCA-5987: a third HPA signal, the adapter's time-of-day replica floor
-  # (omi_batch_pipeline_scheduled_floor_replicas, read with target 1). It holds
-  # weekday capacity before the peak, because an L4 released at night may not come
-  # back during a stockout. The schedule lives in the adapter rule. HPA-only switch.
-  scheduledFloor: false
   targetQueuedUnitsPerWorker: 41
   targetChainBusyPerWorker: "0.56"
   # Preserve stockout protection: the older replay does not faithfully model

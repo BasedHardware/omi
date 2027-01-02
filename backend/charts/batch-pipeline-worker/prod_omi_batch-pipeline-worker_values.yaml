@@ -42,39 +42,8 @@ podMonitoring:
   dropMetrics: 'omi_batch_pipeline_(stage_seconds_bucket|inter_upload_gap_seconds(_(bucket|sum|count|created))?)'
 namespace: batch_pipeline_prod
 secretName: prod-omi-backend-secrets
-# Floor 3 (2026-12-19, SCA-5987, pre-approved net-negative cost cut): one L4
-# per zone a/b/c. Floor 6 (2026-12-09) held about 3 idle L4s off-peak: with the
-# HPA on gpu_stage_busy (applied 2026-12-19 06:28Z), 12 pods read 117m of 560m
-# average busy at 06:49Z, about 2.5 busy L4s. Live /v2/embedding (liveEmbedding
-# below) sets the bound: its 7-day 5-minute peak of 16.05 req/s (ro-prod GMP,
-# read 2026-12-19 06:51Z) over 3 pods is 5.35 req/s per pod, inside the 6 req/s
-# Bench B proof. The weekday peak still scales to the ceiling; the floor only
-# sets the overnight standing fleet. A fleet that has scaled in to 3 can start
-# the 12:00Z ramp short on a GCE L4 stockout day (one node an hour or slower,
-# 16-30 Nov); queues absorb it, and a higher floor is an owner cost decision.
-# Falsifier: off-peak ready_to_text p95 up more than 30 s, more than 4 HPA
-# scale-ups in an hour, or /v2/embedding p95 above 150 ms at the floor.
-# Rollback: 6 for both values below, then the pool minimum back to 6.
-# The batch-pipeline-pool node minimum must match the floor (operator-managed,
-# docs/runbooks/batch-vendor-routing-capacity.md).
-# Ceiling 24 is a target until applied. The batch-pipeline-pool total maximum
-# was 24 only during the temporary expansion of 2026-12-10 16:01Z to 2026-12-12
-# 16:00Z; it is 12 again, with the live HPA at min 6 / max 12 (read 2026-12-13).
-# Keep the HPA ceiling within the pool maximum: a full Helm roll of this file at
-# a pool maximum of 12 leaves 12 workers Pending and the rollout cannot finish.
-# What it is for: on 2026-12-01 all 12 workers were saturated all day while a
-# backlog waited for hours. GCE delivers L4 nodes at about one an hour or slower
-# while the fleet is short, so the ceiling drains a backlog that lasts hours; it
-# does not help the first hour of a peak. A worker above the standing node count
-# is Pending until its node arrives, so roll the worker only when none is Pending.
-# Ceiling rollback: 12 (a tuning rollback; it keeps the floor). An HPA
-# maximum lowered below the live count removes the extra workers at once, not
-# one per 10 minutes; they drain and their leases retry.
-# replicaCount and autoscaling.minReplicas are one floor setting; change both
-# with the matching node pool minimum (see the capacity runbook): lower the pool
-# minimum only after this floor serves, raise it before this floor rises.
-# OD-first placement stays unchanged.
-replicaCount: 3
+# Match the regional batch-pipeline-pool minimum. See the capacity runbook.
+replicaCount: 4
 autoscaling:
   enabled: true
   # Rollback: useClaimableReady: false (HPA-only Helm update, zero pod restarts)
@@ -84,11 +53,9 @@ autoscaling:
   # SCA-5987: idle-only DEEP work no longer holds replicas through the backlog.
   # Rollback: claimableExcludesDeep: false (HPA-only Helm update, zero pod restarts)
   claimableExcludesDeep: true
-  # SCA-5987 (David, 2026-12-19): weekday floor 10, 6 nights and weekends, from the
-  # adapter schedule; minReplicas 3 is the floor only without it.
-  # Rollback: scheduledFloor: false (HPA-only Helm update, zero pod restarts)
-  scheduledFloor: true
-  minReplicas: 3
+  minReplicas: 4
+  targetChainBusyPerWorker: "0.72"
+  scaleDownStabilizationSeconds: 3600
   maxReplicas: 12
   balancedPools:
     enabled: false
@@ -122,13 +89,7 @@ t4Fallback:
   preserveLiveEnv:
     - UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED
     - UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS
-# SCA-5987 (David, 2026-12-17): every primary worker also serves live
-# /v2/embedding as a third MPS client, capped at 2560M (dev L4 Bench B: batch
-# -0.90%, p95 125-128 ms at 6 req/s on one L4, VRAM 9.5 of 22.5 GiB). With the
-# floor of 3 pods across zones a/b/c, the 7-day 5-minute peak of 16.05 req/s is
-# at most 5.35 req/s per pod. Serving it moves no traffic: the diarizer release's
-# liveEmbeddingL4.percent does. Needs a full Helm roll of this release (image-only
-# rolls keep the live pod template). Rollback: percent 0 there first, then false.
+# The embedding server shares MPS with the three pumps. Shift traffic off before disabling it.
 liveEmbedding:
   enabled: true
 tolerations:
@@ -186,14 +147,9 @@ worker:
   BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED: "off"
   BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED: "off"
   BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: "true"
-  # Two pump processes share each L4 (cl2-gpueff 2026-11-04, data/run-2026-11-04-gpueff
-  # in omi-workspace): prod is claim-path bound (GPU util 16%, ~1.6 units per
-  # 3.2s pull), so a second independent pump doubles concurrent claims per GPU.
-  # Dev L4 bench 1p 112.6 -> 2p 172.8 audio-h/GPU-h, 11.8 of 23 GB VRAM, same
-  # words/speakers. Pod sizing comes from processResources."2" (fits the
-  # g2-standard-8 node with daemons). The T4 fallback stays at t4Fallback.processes 1.
-  # Kill switch / rollback: processes: 1 (values-only Helm roll).
-  processes: 2
+  # CP-02. Roll back to two processes and remove the per-client cap together.
+  processes: 3
+  mpsClientMemoryLimit: 7G
   # Three pump lanes per process (cl2-gpueff 2026-11-05, queue v3 #2): after the claim-ceiling
   # lift (#24626) the fleet is bound by per-lane claim/publish latency, not GPU-lock time; more
   # lanes overlap more claims per GPU. Dev L4 bench under a 3.2 s simulated claim: 2 processes x 2

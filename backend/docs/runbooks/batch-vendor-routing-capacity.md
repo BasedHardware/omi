@@ -12,8 +12,8 @@ ladder, the failover drills and the guard interlocks. Numbers marked
 
 | Setting | Where | Owner | Rollback |
 | --- | --- | --- | --- |
-| GPU floor (HPA min and baseline) | `charts/batch-pipeline-worker/prod_omi_batch-pipeline-worker_values.yaml` `replicaCount` + `autoscaling.minReplicas` | Release, live HPA patch or a full Helm roll that passes the pool-capacity check below | Tuning rollbacks keep 6. Raising the floor (12 was proposed on 2026-12-01) is an owner cost decision: both values plus the pool minimum, applied while that many nodes are standing |
-| GPU ceiling (HPA max) | same file, `autoscaling.maxReplicas` | Release, live HPA patch or a full Helm roll with a ceiling that fits the pool | 12 (a tuning rollback: the floor stays 6) |
+| GPU floor (HPA min and baseline) | `charts/batch-pipeline-worker/prod_omi_batch-pipeline-worker_values.yaml` `replicaCount` + `autoscaling.minReplicas` | Release, live HPA patch or a full Helm roll that passes the pool-capacity check below | Keep the flat minimum at 4 |
+| GPU ceiling (HPA max) | same file, `autoscaling.maxReplicas` | Release, live HPA patch or a full Helm roll with a ceiling that fits the pool | 12 |
 | L4 node pool minimum | GKE `batch-pipeline-pool` total minimum (operator-managed, not in this repo) | Release / op1 | Not part of a values-only rollback: it stays where it is until a separate operator step lowers it to the floor (until then the pool keeps its nodes) |
 | L4 node pool maximum | GKE `batch-pipeline-pool` total maximum (operator-managed, not in this repo) | Release / op1 | Lower the HPA maximum first, then the pool maximum; the HPA maximum is never above it |
 | Worker roll strategy | `templates/deployment.yaml` (RollingUpdate, `maxSurge: 0`) + `rollout.maxUnavailable` (prod: `1`) | Release, live Deployment patch plus the next worker Helm roll; preserve-live image rolls keep the live strategy | `rollout.maxUnavailable: 50%` (or `100%`); Recreate only by reverting the chart change |
@@ -26,195 +26,35 @@ config-train change, never a code change.
 
 ## GPU floor
 
-The pre-November 20 settings were HPA/baseline 4 and node minimum 0
-(`--total-min-nodes 0`). Release may restore those settings only as part of an
-explicit rollback of #25842’s capacity policy approved by the Pipeline owner.
-That rollback removes the six-node stockout protection.
+The production worker and the regional on-demand pool share bounds of **4–12**.
+The HPA takes the larger of foreground demand (41 per worker) and GPU stage
+busy time (0.72 per worker). Downscaling stabilizes for one hour and removes
+at most one pod every ten minutes. Keep the Cohere release on `batch-cohere-pool`.
 
-**Target bounds (2026-12-09): baseline/min 6, max 24, and a `batch-pipeline-pool`
-total minimum of 6 and total maximum of 24.**
-Keep the live HPA at min 6 / max 12 while the pool's total maximum is 12
-(read 2026-12-13, with total minimum 6; it was 24 only during the temporary
-expansion of 2026-12-10 to 2026-12-12). Apply those bounds by patching the live
-HPA directly when only the bounds need changing. A full Helm roll at that pool
-size requires a ceiling of 12 from the start (see below). The chart's ceiling
-of 24 requires the pool's total maximum to reach at least 24 first.
-
-Use `preserve_live_worker: true` for image rolls. It changes only the worker
-image and preserves the live HPA bounds, Deployment replica count and rollout
-strategy. The last full Helm roll was 2026-11-13. Every worker deploy since then
-used the preserve-live image path, and the live HPA bounds were patched by hand.
-
-**The floor is 6 by owner decision (2026-12-09), on cost.** A floor of 12 was
-committed on 2026-12-01 and never applied. Six more always-on L4 nodes cost at
-most 6 x $0.8536/h, about $3,700 a month at list price (less by every hour in
-which demand holds them anyway), and subscription margin is negative. Over
-2-9 Dec the floor did not bind: the HPA asked for its maximum of 12 in every
-hour the worker ran (it was stopped for about two hours on 5-6 Dec; the ready
-count never fell below 9,596, far above 12 x 41), so the fleet stood at 12 with
-the floor at 6 and the two floors cost the same. The floor matters again once
-the HPA scales in overnight. What 6 gives up is the case made for
-12 on 2026-12-01, kept here as the record of that cost:
-
-- **Need.** The busiest hour of each normal weekday (16-30 Nov, 12:00-24:00Z)
-  needs 12.5 to 14.7 workers at the yield measured at saturation.
-- **Nodes cannot be bought on the day.** Workers were Pending on all 15 days.
-  While they were, the fleet gained about one node an hour on 16-23 Nov and
-  less than half a node an hour on 24-30 Nov; on 28 Nov it gained none for
-  eight hours. Demand doubles between 11:00Z and 16:00Z, about one and a half
-  workers' worth an hour, so a fleet that starts that ramp at 7-10 workers
-  (23, 24, 25 and 30 Nov) stays short for the whole working day.
-- **So the capacity has to be standing before the ramp.** An L4 stockout fails
-  scale-up but does not take back running on-demand nodes, so whatever is
-  standing when it starts is what batch has until it ends.
-- **Why the proposal was 12 and not more.** 12 was the pool's total maximum when the
-  floor was proposed (read 2026-12-01). A floor or a ceiling above the pool maximum
-  leaves the extra workers Pending for good, so raise the pool maximum first,
-  then the HPA maximum with it, never ahead of it. David set the HPA maximum to
-  12 on 2026-12-01 for that reason: the earlier ceiling of 16 left four workers
-  Pending for good and blocked any rollout that waits for every desired replica.
-- **Why a ceiling of 24 (target until applied).** On 2026-12-01 all 12 workers
-  were saturated all day while about 1.5 million ready units waited in the
-  recent class (median wait about 5 hours). With the ceiling equal to the floor
-  the fleet cannot grow into a backlog like that. The ceiling of 24 lets the HPA
-  add up to 12 more workers once the pool's total maximum is 24. Regional L4
-  quota in us-central1 is 160 with 12 in use (read 2026-12-01), so quota does
-  not block 24. What it does not do: at about one new node an hour or slower
-  (above), it drains a backlog that lasts hours and does not help the first
-  hour of a peak. Only standing workers help the weekday ramp.
-- **Ceiling cost and scale-in.** A ceiling costs nothing until the HPA uses it;
-  each extra L4 node is $0.8536 an hour at list price while it runs. Scale-in
-  is unchanged: one worker per 10 minutes after the 30-minute window, so a fleet
-  at 24 is back on 12 about two to two and a half hours after the backlog clears,
-  and on the floor of 6 an hour after that.
-- **Pending workers and rolls.** Between the standing node count and the
-  ceiling, a worker the HPA asks for is Pending until GCE delivers its node.
-  A rollout that waits for every desired replica cannot finish while one is
-  Pending, so roll the worker when none is (checklist below).
-- **Cost and effect of a floor of 12.** About 27% more worker node-hours than ran over 16-30 Nov.
-  In a replay of those weekdays the mean wait for a lease in the peak window
-  about halves against what really ran. It does not reach zero: the three
-  busiest days still need 14-15 workers for a few hours. Closing that gap takes
-  a higher pool maximum (floor 14, about 48% more node-hours) or more units per
-  worker.
-- **Applying a higher floor, if the owner approves one.** Raise the HPA minimum
-  while that many nodes are already standing (a weekday evening), then the pool
-  minimum. Raised at the nightly low, the extra nodes must be bought from GCE at
-  the rates above.
-- **Applying the ceiling.** Before any full Helm roll, verify the node pool's
-  total maximum and check the HPA ceiling rendered by the exact values and
-  overrides for that roll. At a pool maximum of 12, defer full Helm rolls until
-  Release has an approved procedure that applies a ceiling of 12 on the initial
-  upgrade. Use preserve-live for image rolls and a live HPA patch for bounds-only
-  changes. The manual `standard` workflow applies the chart's ceiling of 24, so
-  wait until the pool's total maximum is at least 24 before using it. Check
-  demand before raising the ceiling. At the sustained demand seen on 2-9 Dec,
-  the HPA could request 24 workers around the clock.
-- **Ceiling rollback.** Set the HPA maximum to 12 with a live HPA patch.
-  This is a tuning rollback and keeps the floor of 6. An HPA maximum lowered
-  below the live count removes the extra workers at once, not one per 10
-  minutes; they drain and their leases retry. The pool maximum may stay at 24.
-
-The floor of 6 (2026-11-20, David, superseding D4's floor 4 of 2026-11-06) is
-stockout insurance only: over the three days before that change the HPA never
-asked for fewer than 6 workers, so it added about zero machine-hours.
-
-Incident SCA-3274 (2026-11-20) is why the node minimum and the roll strategy sit
-beside the HPA floor. A preserve-live image roll under `Recreate` stopped all ten
-workers at 04:14Z. Nine exited within a minute; one hung for its full 1500 s
-grace, and Recreate creates no replacement until every old pod is gone. The
-cluster autoscaler removed the nine empty L4 nodes ten minutes later, into a
-three-zone stockout, and the pool sat at one node for about 40 minutes. The HPA
-floor did not help: it counts pods, and Recreate had deliberately removed them.
-
-- **Roll strategy:** RollingUpdate with `maxSurge: 0` (never a surge GPU; each pod
-  requests a whole `nvidia.com/gpu`). A replacement is created as soon as its
-  predecessor is told to stop and takes the freed node seconds after that pod
-  exits, so no node is idle long enough for scale-down. `rollout.maxUnavailable`
-  bounds how much capacity drains at once. Production rolls one worker at a time
-  (`1`, David 2026-12-02). At the six-worker floor, five workers are Ready
-  during each of six steps. At an estimated 2–2.5 min per step, the roll takes
-  about 12–15 min, inside the deploy workflow's 90-minute rollout wait. The chart
-  default, 50%, is two drain-plus-startup waves.
-- **Paused Deployment:** the preserve-live helper refuses a paused worker
-  Deployment (inventory and deploy). A paused Deployment admits an image patch but
-  never rolls it; on 2026-12-02 a hand canary left it paused and two deployer rolls
-  timed out with nothing replaced. Resume it (`kubectl rollout resume`) first.
-- **Node minimum:** the pool minimum equals the HPA floor, so even a roll or
-  manual action that removes every pod cannot return those nodes. With
-  `locationPolicy: ANY` the minimum is regional, not per zone.
-
-These approved bounds are not full-volume capacity qualification. The historical
-3.7x replay's 4/16 hot-minute and catch-up witnesses retain their original
-bounds. Even with the former 6/12, the synthetic 12 chain-second/second step
-does not catch up within the model's 90-minute window (12 workers at its 0.93 per-worker ceiling
-provide 11.16 chain-seconds/second). At the target 6/24 the same model catches
-up in 13 minutes (12 from a floor of 12), but it assumes a new worker serves five minutes after the HPA
-asks; with L4 nodes arriving at about one an hour that is what the ceiling
-permits, not a prediction. Assess actual demand, scheduling and
-throughput before expansion; do not change the live bounds to clear a replay.
-
-Current operator checklist:
-
-1. Before a worker roll, confirm HPA min 6, an HPA maximum
-   no higher than the pool's total maximum (24 once the pool maximum is 24; 12 until then),
-   the pool's total minimum 6,
-   the Deployment strategy RollingUpdate with `maxSurge: 0`, and at least 6 Ready
-   on-demand L4 nodes. If workers are Pending on an L4 stockout, a roll still keeps
-   its nodes, but prefer to wait: a hung drain holds that slot for up to 480 s, and
-   a rollout that waits for every desired replica does not finish while a worker is Pending.
-2. Use the preserve-live path for image rolls. For a full Helm roll, check the
-   rendered HPA ceiling against the pool's total maximum before applying it.
-   At a pool maximum of 12, defer full Helm rolls until Release has an approved
-   procedure that applies a ceiling of 12 on the initial upgrade. Use a live HPA
-   patch for bounds-only changes. Keep chart `replicaCount` and
-   `autoscaling.minReplicas` at 6 and the node minimum equal to the floor. Let
-   Helm preserve the live replica count during an outage.
-3. Use the current chart's scale-in policy. The older sizing, prices,
-   recommendations and scale-in procedures below are dated evidence only.
-
-### Self-adjusting scheduled floor (2026-12-22)
-
-The third batch HPA signal, `omi_batch_pipeline_scheduled_floor_replicas`, holds a
-weekday floor (Mon-Fri 08:00Z to Tue-Sat 04:00Z) and an off-peak floor. The static
-values are 10 and 6. David approved a measured floor on 2026-12-22 (SCA-5987):
-
-- `omi-batch-gpu-auto-floor` under `additionalPrometheusRulesMap` in
-  `charts/monitoring/kube-prometheus-stack/prod_omi_monitoring_values.yaml` records HPA
-  demand in L4 workers every 5 minutes. Each floor is the 7-day p95 of its own hours,
-  clamped to 4-14 on weekdays and 3-8 off-peak. The 0.56 HPA target is the only headroom.
-- The adapter reads `omi:batch_gpu_auto_floor_replicas`. While that series is absent or
-  15 minutes old, or its hours have under 24 h of samples, the floor is 10 or 6.
-
-**Limits to know before trusting it:**
-
-- **The window is shorter than 7 days.** Prometheus drops data at 80 GB. The replica the
-  adapter reads held 5.0 days on 2026-12-22. At 5 days the off-peak half has under 24 h of
-  samples from Saturday 00:00Z to 12:00Z, so Saturday starts at 6.
-- **It follows a holiday down.** Mon 2026-12-21 alone would give 6. The first normal
-  Monday after a quiet week starts from the quiet week's floor. Before that Monday, go
-  back to the static floor (below).
-- **A saturated backlog reads as demand.** With a full queue the signal grows with the
-  fleet (GMP, week of 2026-12-07: p95 13 with 12 workers, 20-21 on the two days the
-  ceiling was 24). The clamp is what bounds it.
-- **A floor above the HPA maximum does nothing.** The live maximum was 12 on 2026-12-22,
-  so 13 and 14 hold 12 workers until the pool maximum and then the HPA maximum are raised.
-
-**Holiday rollout:** install the recording rules first: dispatch
-`gcp_cloud_run_metrics_egress.yml` from `main` with `environment=prod`, `scope=all`,
-`import_grafana=false`, `adapter_only=false`. It does not touch the adapter. Switch
-the adapter only after a normal weekday is in the window (2027-01-05 to 2027-01-08).
-
-**Back to the static floor:** remove the `omi-batch-gpu-auto-floor` entry from
-`additionalPrometheusRulesMap`, merge, and dispatch the same workflow with the same inputs.
-Helm deletes the PrometheusRule and the adapter answers 10 or 6 within 15 minutes, with no
-HPA, adapter or pod change. Restoring the entry resumes from the samples already recorded.
-
-Alerts in `alerts/batch-gpu-capacity.json`: `omi-batch-gpu-ramp-pending` (Pending worker
-in the weekday ramp), `omi-batch-gpu-fresh-wait-rising` (fresh first-lease p95 over 102 s)
-and `omi-batch-gpu-floor-at-cap` (weekday floor at 14 for 2 h). The wait alert is
-agent-tier and silent on Telegram, because it fired 8 times in a 5-day replay. The other two
-reach Telegram.
+1. Check the on-demand nodes are Ready, with no Pending workers. Confirm
+   reservation affinity and machine properties against the running nodes.
+   Reserve four automatically consumed `g2-standard-8` instances with one
+   NVIDIA L4 each in `us-central1` (two in a, one in b, one in c). Check the
+   consuming instances belong to `batch-pipeline-pool`. Unused reservations
+   are billable. Recheck consumption after scale-in because regional bounds
+   do not guarantee a zonal split.
+2. Roll the worker with the approved image and a reviewed full Helm diff.
+   Image-only rolls preserve the old environment. Check three MPS processes
+   with a 7G cap each, embedding health, memory, first lease wait and Pending
+   pods during the serial rollout. Confirm the two HPA signals and 4–12 bounds.
+   Keep overflow at 600 seconds for eligible fresh and recent English units,
+   Modulate first and Soniox second. See [overflow](#overflow-when-the-gpu-floor-is-full).
+3. Once the new HPA serves, set the regional pool totals with
+   `gcloud container node-pools update batch-pipeline-pool --cluster prod-omi-gke --region us-central1 --project based-hardware --enable-autoscaling --total-min-nodes=4 --total-max-nodes=12`.
+   Confirm totals, Ready nodes and all four reservation consumers.
+4. Upgrade the adapter after the worker HPA drops the schedule. Retire the
+   obsolete Grafana alert `omi-batch-gpu-floor-at-cap` before removing the
+   recording rules via the monitoring release. Refresh the weekly dashboard.
+   Verify primary ASR plus completed Cohere audio, excluding vendor fallback.
+5. To undo worker tuning, restore two processes, remove the client cap,
+   and restore the 0.56 target and 1800-second window. For a full rollback,
+   raise the pool minimum to six first and restore the previous adapter
+   before reinstating the old HPA.
 
 ### Earlier four-worker sizing (2026-11-01)
 
