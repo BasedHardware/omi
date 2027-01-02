@@ -52,6 +52,7 @@ def users():
             get_customer_firestore_client=MagicMock(),
             data_plane_db=MagicMock(),
             run_transactional=MagicMock(),
+            is_expired_transaction_error=lambda error: False,
             transactional=firestore_v1.transactional,
         ),
         "database.firestore_cache": _module(

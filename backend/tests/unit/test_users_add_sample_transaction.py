@@ -39,6 +39,7 @@ def users_db():
     )
     client_stub.data_plane_db = client_stub.db
     client_stub.run_transactional = MagicMock()
+    client_stub.is_expired_transaction_error = lambda error: False
 
     firestore_stub = ModuleType("google.cloud.firestore")
     google_pkg = ModuleType("google")

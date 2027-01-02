@@ -67,7 +67,7 @@ def transactional(func: F) -> F:
 
         # The two public re-exports can be overridden independently.
         factory = firestore.transactional
-        if factory is firestore_v1.transaction.transactional:
+        if getattr(factory, '__module__', None) == 'google.cloud.firestore_v1.transaction':
             factory = firestore_v1.transactional
         return factory(func)(transaction, *args, **kwargs)
 
