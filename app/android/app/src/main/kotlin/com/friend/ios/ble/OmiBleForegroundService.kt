@@ -564,6 +564,15 @@ class OmiBleForegroundService : Service() {
             setUserDisconnected(this, true)
             stopRequested = true
             stopSelfResult(lastStartId)
+        } else {
+            val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            val saved = prefs.getString(PREFS_KEY, null)
+            if (saved != null && saved.substringBefore("|").equals(addr, ignoreCase = true)) {
+                val replacement = managedDevices.values.first()
+                prefs.edit()
+                    .putString(PREFS_KEY, "${replacement.address}|${replacement.requiresBond}")
+                    .apply()
+            }
         }
     }
 

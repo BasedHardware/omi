@@ -212,4 +212,20 @@ class DartReconnectStuckAutoConnectTest {
 
         assertNull(manager.connectedGatts[address])
     }
+
+    @Test fun `unmanaging the persisted device replaces managed_device with a remaining peer`() {
+        val second = "CC:DD:EE:FF:00:11"
+        val startA = Intent().putExtra("device_address", address).putExtra("requires_bond", true).putExtra("caller", "Dart")
+        service.onStartCommand(startA, 0, 1)
+        val startB = Intent().putExtra("device_address", second).putExtra("requires_bond", false).putExtra("caller", "Dart")
+        service.onStartCommand(startB, 0, 2)
+
+        val prefs = service.getSharedPreferences("ble_config", Context.MODE_PRIVATE)
+        assertEquals("$second|false", prefs.getString("managed_device", null))
+
+        service.unmanageDevice(second)
+
+        assertEquals("$address|true", prefs.getString("managed_device", null))
+        assertFalse(prefs.getBoolean("user_disconnected", false))
+    }
 }

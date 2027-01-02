@@ -347,11 +347,23 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
     final deadline = _revisionDeadline = Timer(const Duration(minutes: 3), _unconfirmed);
 
     Future<void> checkRevision() async {
+      void scheduleRetry() {
+        if (deadline.isActive) _revisionRetry = Timer(const Duration(seconds: 5), checkRevision);
+      }
+
       try {
         final connection = await _connect();
-        if (!deadline.isActive || connection is! OmiGlassConnection) return;
+        if (!deadline.isActive) return;
+        if (connection is! OmiGlassConnection) {
+          scheduleRetry();
+          return;
+        }
         final revision = DeviceUtils.normalizeFirmwareVersion(await connection.readFirmwareRevision());
-        if (!deadline.isActive || !isKnownFirmwareVersion(revision)) return;
+        if (!deadline.isActive) return;
+        if (!isKnownFirmwareVersion(revision)) {
+          scheduleRetry();
+          return;
+        }
         _connection = connection;
         if (revision != DeviceUtils.normalizeFirmwareVersion(_latestVersion)) {
           _unconfirmed();
@@ -366,8 +378,7 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
         });
       } catch (e) {
         Logger.debug('OmiGlassOtaUpdate: waiting for firmware revision: $e');
-      } finally {
-        if (deadline.isActive) _revisionRetry = Timer(const Duration(seconds: 5), checkRevision);
+        scheduleRetry();
       }
     }
 
