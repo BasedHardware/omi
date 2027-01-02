@@ -418,6 +418,6 @@ def test_execute_tool_runs_sync_tools_off_the_event_loop(loaded_route_modules):
     raw_response = asyncio.run(scenario())
     elapsed = time.monotonic() - began
 
-    assert raw_response == {'result': 'done'}
+    assert raw_response['result'].endswith('content_quoted="done"')
     pool.shutdown(wait=False)
     assert elapsed < 1.0, f'event loop was blocked for {elapsed:.2f}s by a sync tool invoke'

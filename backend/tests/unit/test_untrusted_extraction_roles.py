@@ -1,6 +1,7 @@
 """Untrusted message, email and folder text reaches the model in the human role only."""
 
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 from langchain_core.runnables import RunnableLambda
 
@@ -42,8 +43,10 @@ def test_message_text_and_source_are_human_evidence(monkeypatch):
 def test_folder_assignment_conversation_is_human_evidence(monkeypatch):
     messages = _capture(monkeypatch, conversation_folder, '{"folder_id": "f1", "confidence": 1, "reasoning": "r"}')
 
+    folder = SimpleNamespace(id='f1', name='Work', description='', is_default=True, category_mapping=None)
+
     folder_id, _, _ = conversation_folder.assign_conversation_to_folder(
-        'SENTINEL_TITLE', 'SENTINEL_OVERVIEW {braces}', 'work', [{'id': 'f1', 'name': 'Work'}]
+        'SENTINEL_TITLE', 'SENTINEL_OVERVIEW {braces}', 'work', [folder]
     )
 
     assert folder_id == 'f1'
