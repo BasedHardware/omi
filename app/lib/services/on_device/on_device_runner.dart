@@ -325,10 +325,10 @@ class OnDeviceRunner with WidgetsBindingObserver {
         }
         throw PreparedContinuationDisabled();
       }
-      // Android's model follows the transcription language, which can change while the app runs:
+      // The model follows the transcription language, which can change while the app runs:
       // re-check which model that needs and whether it is on disk (cheap; no network).
       final model = controller.model;
-      if (model is SherpaOnDeviceModel) await model.refresh();
+      if (model is SherpaOnDeviceModel || model is AppleOnDeviceModel) await model.refresh();
       final hasModel = controller.model.status.isInstalled;
       if (!hasModel) {
         if (work.any((w) => w.keptForAllowance) || serverHeldEligible) {

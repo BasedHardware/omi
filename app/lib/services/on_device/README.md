@@ -16,7 +16,10 @@ read on this path and still holds the at-cap storefront. When a subscription rea
 on the phone without uploading it (`PhoneFirst.knownOutOfMinutes`); with no fresh read it uploads
 and the server decides. Plan & Usage and On the Way show the kept
 hours with Process on Phone Now, Use This Month's Minutes and Upgrade
-(`pages/held_audio/held_audio_cards.dart`). A debug build can override it with
+(`pages/held_audio/held_audio_cards.dart`). A kept recording this phone cannot transcribe (no engine, or
+speech recognition is denied for Apple's older recogniser), or has not transcribed after 48 hours, goes to
+the cloud once (`PhoneReturn`). Uploads say so in `X-Omi-Phone-Return`: `ready` when this app can give a
+recording back, `used` when this one already came back. A debug build can override it with
 `--dart-define=OMI_ON_DEVICE_OVERFLOW=true`. No remote flag is changed by the app.
 
 The existing WAL / native batch writer owns audio. `on_device_only` excludes a WAL
@@ -28,8 +31,8 @@ is fenced by the WAL session generation; retries use a stable from-segments
 word times from native engines and one unlabeled voice.
 
 Apple SpeechTranscriber is preferred on supported iOS 26 devices/locales. Its
-assets use AssetInventory reservations and OS installation progress. English
-Parakeet TDT v2 uses FluidAudio revision
+assets use AssetInventory reservations and OS installation progress. Parakeet
+TDT (v2 for English, v3 for its other 24 European languages) uses FluidAudio revision
 `19600a485baa4998812e4654b70d2bab8f2c9949` on iOS 17+. The app remains iOS 15:
 a separate iOS-17 framework is embedded and dynamically loaded after an
 availability check. Older/unsupported locales retain lower-quality SFSpeech.
@@ -53,7 +56,7 @@ charging by default. Losing either pauses a transfer. HTTP range requests
 resume partial files, and SHA-256 verifies each file. Changing the choice
 deletes the other model. When the language moves to a model that is not installed, its audio stays
 pending and the status offers that download. The live on-device STT setting (Settings ›
-Transcription) still uses whisper.cpp. iOS Parakeet v2 is approximately 443 MiB;
+Transcription) still uses whisper.cpp. iOS Parakeet v2 is approximately 443 MiB and v3 461 MiB;
 there is no Omi package download for Apple speech.
 Wi-Fi-only setup checks connectivity and cancels native setup if Wi-Fi leaves.
 Apple ultimately manages its asset lifetime; there is no remove-model button
