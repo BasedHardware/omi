@@ -1043,6 +1043,34 @@ def _unchanged_action_item_patch(current: Dict[str, Any], patch: Dict[str, Any])
     )
 
 
+def claim_action_item_export(uid: str, item_id: str) -> str:
+    """Reserve a direct cloud create before contacting the provider."""
+    ref = db.collection('users').document(uid).collection(action_items_collection).document(item_id)
+
+    def claim(transaction: firestore.Transaction) -> str:
+        snapshot = ref.get(transaction=transaction)
+        if not snapshot.exists:
+            return 'missing'
+        data = typed_doc(snapshot)
+        if data.get('exported') is True:
+            return 'already_exported'
+        if data.get('export_claim') == 'creating':
+            return 'in_progress'
+        transaction.update(ref, {'export_claim': 'creating'})
+        return 'claimed'
+
+    return run_in_transaction(db, claim)
+
+
+def release_action_item_export_claim(uid: str, item_id: str) -> None:
+    """Allow retry only after a known non-create. Never recreate a deleted item."""
+    ref = db.collection('users').document(uid).collection(action_items_collection).document(item_id)
+    try:
+        ref.update({'export_claim': firestore.DELETE_FIELD})
+    except NotFound:
+        pass
+
+
 @after_write('action_items')
 def update_action_item(
     uid: str, action_item_id: str, update_data: Dict[str, Any], *, expected_chat_state: Optional[Dict[str, Any]] = None

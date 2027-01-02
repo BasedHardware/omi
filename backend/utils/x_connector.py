@@ -85,6 +85,7 @@ _SYNC_JOB_USER_SPACING_SEC = 1.5  # gap between users to stay gentle on X limits
 MAX_TWEET_PAGES = 4  # ~4 * 100 = up to 400 recent tweets per sync
 MAX_BOOKMARK_PAGES = 2
 MEMORY_BATCH_CHARS = 8000  # group post text into ~8k-char chunks for extraction
+X_VECTOR_BATCH_SIZE = 100
 MAX_PENDING_MEMORY_EXTRACTION_POSTS = 200  # bounded incremental replay of durable raw sources
 
 
@@ -569,17 +570,24 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
         items_to_index = [
             {'post_id': p['id'], 'content': p.get('text', ''), 'kind': p.get('kind', 'tweet')} for p in pending_posts
         ]
-        for i in range(0, len(items_to_index), 100):
+        failed_post_ids: set[str] = set()
+        first_vector_error: Optional[Exception] = None
+        for i in range(0, len(items_to_index), X_VECTOR_BATCH_SIZE):
+            chunk = items_to_index[i : i + X_VECTOR_BATCH_SIZE]
             try:
-                await run_blocking(db_executor, upsert_x_post_vectors_batch, uid, items_to_index[i : i + 100])
+                await run_blocking(db_executor, upsert_x_post_vectors_batch, uid, chunk)
             except Exception as e:
+                if first_vector_error is None:
+                    first_vector_error = e
+                failed_post_ids.update(item['post_id'] for item in chunk)
                 logger.warning(
                     'x_connector: failed to index x_posts chunk[%s:%s] for uid=%s (error_type=%s)',
                     i,
-                    i + 100,
+                    i + len(chunk),
                     uid,
                     type(e).__name__,
                 )
+        extractable_posts = [p for p in pending_posts if p['id'] not in failed_post_ids]
         extraction_llm = (
             background_flex.llm_for_uid(
                 uid,
@@ -590,18 +598,24 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
             if background_flex is not None
             else None
         )
-        if extraction_llm is None:
+        if not extractable_posts:
+            memories_created = 0
+        elif extraction_llm is None:
             # Flag-off and manual/OAuth callers retain the exact legacy call.
-            memories_created = await run_blocking(db_executor, _extract_and_index, uid, pending_posts)
+            memories_created = await run_blocking(db_executor, _extract_and_index, uid, extractable_posts)
         else:
             memories_created = await run_blocking(
                 db_executor,
                 _extract_and_index,
                 uid,
-                pending_posts,
+                extractable_posts,
                 llm=extraction_llm,
                 result_guard=background_flex.assert_result_current if background_flex else None,
             )
+        if first_vector_error is not None:
+            raise RuntimeError(
+                f'x_connector: vector upsert failed for {len(failed_post_ids)} post(s)'
+            ) from first_vector_error
         post_count = await run_blocking(db_executor, x_posts_db.count_x_posts, uid)
 
         await run_blocking(

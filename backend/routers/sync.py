@@ -2673,6 +2673,7 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
     if not lock_token:
         return JSONResponse(status_code=409, content={'status': 'locked'})
 
+    release_lock = True
     try:
         if await run_blocking(db_executor, should_skip_background_account_mutation, uid):
             return JSONResponse(status_code=200, content={'status': 'skipped', 'reason': 'account_cutover'})
@@ -2798,8 +2799,13 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
             record_playback_ready(payload, 'file')
         logger.debug(f'audio_merge: built artifact conv={conversation_id} file={audio_file_id} size={len(mp3_data)}')
         return JSONResponse(status_code=200, content={'status': 'done'})
+    except asyncio.CancelledError:
+        # Cancellation cannot stop a running executor build. Let the lock expire.
+        release_lock = False
+        raise
     finally:
-        await run_blocking(db_executor, release_job_run_lock, lock_key, lock_token)
+        if release_lock:
+            await run_blocking(db_executor, release_job_run_lock, lock_key, lock_token)
 
 
 async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
@@ -2829,6 +2835,7 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
             return JSONResponse(status_code=200, content={'status': 'superseded'})
         return JSONResponse(status_code=409, content={'status': 'locked'})
 
+    release_lock = True
     try:
         if await run_blocking(db_executor, should_skip_background_account_mutation, uid):
             return JSONResponse(status_code=200, content={'status': 'skipped', 'reason': 'account_cutover'})
@@ -3049,8 +3056,13 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
             payload.get('piece_readiness_deferrals', 0),
         )
         return JSONResponse(status_code=200, content={'status': 'done'})
+    except asyncio.CancelledError:
+        # Cancellation cannot stop a running executor build. Let the lock expire.
+        release_lock = False
+        raise
     finally:
-        await run_blocking(db_executor, release_job_run_lock, lock_key, lock_token)
+        if release_lock:
+            await run_blocking(db_executor, release_job_run_lock, lock_key, lock_token)
 
 
 @router.post('/v2/cap-hold-recovery/sweep', include_in_schema=False)
