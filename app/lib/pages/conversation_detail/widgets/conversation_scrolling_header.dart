@@ -70,25 +70,24 @@ class ConversationScrollingHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     return _HeaderInset(
       notifier: controller.height,
-      child: ClipRect(
-        child: _HitAllStack(
-          children: [
-            // Nothing is shown under the header until its height is known, one frame after the
-            // first layout: the pages would otherwise start under it and jump down.
-            Positioned.fill(
-              child: ValueListenableBuilder<double>(
-                valueListenable: controller.height,
-                builder: (context, height, child) => Offstage(offstage: height == 0, child: child),
-                child: body,
+      child: RepaintBoundary(
+        child: ClipRect(
+          child: _HitAllStack(
+            children: [
+              // Nothing is shown under the header until its height is known, one frame after the
+              // first layout: the pages would otherwise start under it and jump down.
+              Positioned.fill(
+                child: ValueListenableBuilder<double>(
+                  valueListenable: controller.height,
+                  builder: (context, height, child) => Offstage(offstage: height == 0, child: child),
+                  child: RepaintBoundary(child: body),
+                ),
               ),
-            ),
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              // Move a retained header without repainting either its contents or the
-              // page behind it. The transcript scrolls independently underneath.
-              child: RepaintBoundary(
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                // Move the retained header over the independently scrolling tab pages.
                 child: AnimatedBuilder(
                   animation: Listenable.merge([tabAnimation, controller.height, ...controller.offsets]),
                   builder: (context, child) => Transform.translate(offset: Offset(0, -_shift()), child: child),
@@ -98,8 +97,8 @@ class ConversationScrollingHeader extends StatelessWidget {
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
