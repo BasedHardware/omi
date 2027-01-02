@@ -35,6 +35,10 @@ class _Blob:
     def exists(self):
         return self.name in self.bucket.objects
 
+    def reload(self):
+        if not self.exists():
+            raise NotFound(self.name)
+
     def download_as_bytes(self, **kwargs):
         if self.name not in self.bucket.objects:
             raise NotFound('missing')
