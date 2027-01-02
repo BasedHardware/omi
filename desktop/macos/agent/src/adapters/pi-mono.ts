@@ -1,3 +1,4 @@
+import { AdapterRuntimeError, isRuntimeFailureCode, type RuntimeFailureCode } from "../runtime/failures.js";
 // PiMonoAdapter — pi-mono harness adapter using SDK in-process
 //
 // Uses createAgentSession() from pi-mono SDK to run the agent loop
@@ -9,7 +10,7 @@
 import { ChildProcess, spawn } from "child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { dirname, join } from "path";
+import { dirname, join, resolve } from "path";
 import { createInterface, Interface as ReadlineInterface } from "readline";
 import { adapterCapabilitiesFor, HarnessFeature } from "./interface.js";
 import type {
@@ -39,7 +40,26 @@ import { StaleAdapterBindingError } from "../runtime/kernel-types.js";
 type PiMonoConfig = HarnessConfig & {
   onRestart?: (reason: string) => void;
   onDisposed?: () => void;
+  /**
+   * Total wall-clock deadline for a single prompt, in milliseconds. `0`
+   * disables it. Defaults to `OMI_PI_MONO_PROMPT_TIMEOUT_MS` or
+   * `DEFAULT_PI_MONO_PROMPT_TIMEOUT_MS`.
+   *
+   * The kernel's run deadline is the primary bound and covers every adapter;
+   * this is an adapter-level backstop for deployments that disable it. It is a
+   * total deadline, not a no-progress watchdog: a quiet prompt can be healthy
+   * (a long tool call), so silence alone must not be read as death.
+   */
+  promptTimeoutMs?: number;
 };
+
+const DEFAULT_PI_MONO_PROMPT_TIMEOUT_MS = 0;
+
+function parsePositiveInt(value: string | undefined): number | undefined {
+  if (!value) return undefined;
+  const parsed = Number.parseInt(value, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+}
 
 // Pi-mono RPC command/event types
 interface PiRpcCommand {
@@ -59,10 +79,6 @@ interface PiMonoRelayContext {
   requestId: string;
   /** Per-turn effort lane ("adaptive" | "fast") relayed to the gateway. */
   reasoningEffort?: string;
-  /** Qualification-only JIT budget; never present on normal chat. */
-  jitBudget?: PiJitBudget;
-  /** Parent-owned JSONL side channel for trusted gateway receipts. */
-  jitReceiptPath?: string;
   /** Kernel-derived adapter-native capability policy. */
   builtInToolPolicy: "default" | "read_only";
 }
@@ -121,32 +137,6 @@ interface PiUsage {
     cacheWrite: number;
     total: number;
   };
-}
-
-interface PiJitBudget {
-  contractVersion: string;
-  executionID: string;
-  maxProviderAttempts: number;
-  maxOutputTokensPerAttempt: number;
-  maxNormalizedInputTokensPerAttempt: number;
-  maxEstimatedSpendMicroUSD: number;
-}
-
-interface PiJitUsageTotals {
-  attempts: number;
-  input: number;
-  output: number;
-  cacheRead: number;
-  cacheWrite: number;
-  costUsd: number | null;
-  providerAttempts: number;
-  receiptCostMicroUSD: number | null;
-  receiptInput: number;
-  receiptOutput: number;
-  receiptCacheRead: number;
-  receiptCacheWrite: number;
-  receiptAttemptIDs: Set<string>;
-  receiptSeen: boolean;
 }
 
 function normalizeProviderHTTPErrorMessage(message: string): string {
@@ -500,10 +490,6 @@ export class PiMonoAdapter implements HarnessAdapter {
   private requiredAgentControlFailures = new Map<string, string>();
   private requiredControlInputs = new Map<string, Record<string, unknown>>();
   private currentAbortController: AbortController | null = null;
-  /** Aggregate every provider turn in an explicitly bounded JIT execution.
-   * Normal chat keeps its existing final-message result semantics. */
-  private activeJitBudget: PiJitBudget | undefined;
-  private activeJitUsage: PiJitUsageTotals | undefined;
   /** State for projecting gateway-owned public-web progress without waiting for
    * the terminal turn before forwarding model text. */
   private activePublicWebTurn: PublicWebTurnState | null = null;
@@ -526,23 +512,27 @@ export class PiMonoAdapter implements HarnessAdapter {
     tmpdir(),
     `omi-pi-mono-context-${process.pid}-${Math.random().toString(36).slice(2)}.json`
   );
-  private readonly jitReceiptFilePath = `${this.contextFilePath}.receipts`;
   /** Current system prompt baked into the spawned pi process via --system-prompt.
    *  Pi has no set_system_prompt RPC, so changing this requires a subprocess restart. */
   private currentSystemPrompt: string | undefined;
+  /** Kernel-admitted directory bound to this pinned worker process. Pi's
+   * native file tools resolve relative paths from the subprocess cwd. */
+  private currentWorkingDirectory: string | undefined;
   private currentExecutionRole: "coordinator" | "leaf" = "coordinator";
   private currentToolProjection: {
     surfaceKind?: string;
     chatFirstUi: boolean;
     controlGeneration: number | null;
-    jitKnowledgeToolsEnabled: boolean;
-    jitProactivity: boolean;
-  } = { chatFirstUi: false, controlGeneration: null, jitKnowledgeToolsEnabled: false, jitProactivity: false };
+  } = { chatFirstUi: false, controlGeneration: null };
   private readonly sessionPrefix: string;
-  /** True when a token refresh was deferred because a prompt was active */
-  private pendingTokenRefresh = false;
+  /** Numeric HTTP classification correlated with the active provider request. */
+  private providerFailureCode: RuntimeFailureCode | undefined;
+  private providerRequestId: string | undefined;
   /** True when a system-prompt change was deferred because a prompt was active */
   private pendingSystemPromptRefresh = false;
+  /** Total prompt deadline backstop for the in-flight prompt. */
+  private readonly promptTimeoutMs: number;
+  private promptDeadlineTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(config: PiMonoConfig, piPath?: string, extensionPath?: string) {
     this.config = config;
@@ -552,6 +542,9 @@ export class PiMonoAdapter implements HarnessAdapter {
       extensionPath ||
       process.env.PI_EXTENSION_PATH ||
       resolveBundledExtension();
+    this.promptTimeoutMs = config.promptTimeoutMs
+      ?? parsePositiveInt(process.env.OMI_PI_MONO_PROMPT_TIMEOUT_MS)
+      ?? DEFAULT_PI_MONO_PROMPT_TIMEOUT_MS;
   }
 
   async start(): Promise<void> {
@@ -575,22 +568,10 @@ export class PiMonoAdapter implements HarnessAdapter {
       args.push("--system-prompt", this.currentSystemPrompt);
     }
 
-    // SECURITY: require a Firebase ID token. We MUST NOT fall back to
-    // ANTHROPIC_API_KEY — the Omi backend rejects provider keys and forwarding
-    // one here would leak the upstream secret to api.omi.me.
-    if (!this.config.authToken) {
-      throw new Error(
-        "pi-mono adapter requires config.authToken (Firebase ID token)"
-      );
+    const env: Record<string, string> = { ...process.env as Record<string, string> };
+    for (const key of Object.keys(env)) {
+      if (["ANTHROPIC_API_KEY", "OMI_AUTH_TOKEN", "OMI_API_KEY"].includes(key) || key.startsWith("OMI_BYOK_")) delete env[key];
     }
-
-    // Scrub any ANTHROPIC_API_KEY from the child env so the extension cannot
-    // accidentally read it as a credential. pi-mono talks to api.omi.me with
-    // OMI_API_KEY only.
-    const env: Record<string, string> = {
-      ...process.env as Record<string, string>,
-    };
-    delete env.ANTHROPIC_API_KEY;
 
     // SECURITY: OMI_YOLO_MODE bypasses the extension's entire tool denylist.
     // Scrub it from the subprocess env, then only re-inject when explicitly
@@ -603,10 +584,6 @@ export class PiMonoAdapter implements HarnessAdapter {
       process.stderr.write("[pi-mono] WARNING: OMI_YOLO_MODE=1 — denylist bypass active\n");
     }
 
-    // Pass the raw Firebase ID token. pi's openai-completions client already
-    // prepends `Authorization: Bearer ${apiKey}` — adding our own "Bearer "
-    // prefix here would produce a malformed `Bearer Bearer <token>` header.
-    env.OMI_API_KEY = this.config.authToken;
     if (this.config.omiApiBaseUrl) {
       env.OMI_API_BASE_URL = this.config.omiApiBaseUrl;
     }
@@ -635,17 +612,6 @@ export class PiMonoAdapter implements HarnessAdapter {
       delete env.OMI_CHAT_FIRST_UI;
       delete env.OMI_CHAT_FIRST_CONTROL_GENERATION;
     }
-    // JIT knowledge-ledger tools are projected into Pi's process-local
-    // extension at spawn time. Always scrub the inherited environment first:
-    // an ambient true value must never survive a false per-turn gate.
-    delete env.OMI_JIT_KNOWLEDGE_TOOLS_ENABLED;
-    if (this.currentToolProjection.jitKnowledgeToolsEnabled) {
-      env.OMI_JIT_KNOWLEDGE_TOOLS_ENABLED = "true";
-    }
-    delete env.OMI_JIT_PROACTIVITY_MODE;
-    if (this.currentToolProjection.jitProactivity) {
-      env.OMI_JIT_PROACTIVITY_MODE = "true";
-    }
     env.OMI_CONTEXT_FILE = this.contextFilePath;
     // User-authored skills from the Apps page: point pi's agent dir at the
     // managed plugin root so pi's native skill catalog discovers
@@ -660,6 +626,7 @@ export class PiMonoAdapter implements HarnessAdapter {
     this.process = spawn(this.piPath, args, {
       stdio: ["pipe", "pipe", "pipe"],
       env,
+      ...(this.currentWorkingDirectory ? { cwd: this.currentWorkingDirectory } : {}),
     });
 
     if (!this.process.stdout || !this.process.stdin) {
@@ -687,13 +654,13 @@ export class PiMonoAdapter implements HarnessAdapter {
       this.process = null;
       this.readline = null;
       this.sessions.clear();
+      this.clearPromptDeadline();
       // Reject pending requests
       for (const [, req] of this.pendingRequests) {
         req.reject(new Error(`pi-mono process exited (code ${code})`));
       }
       this.pendingRequests.clear();
       this.activePromptGeneration = 0;
-      this.clearJitUsage();
       this.finishPublicWebProgress(this.activePublicWebTurn, "failed");
       this.activePublicWebTurn = null;
       rmSync(this.contextFilePath, { force: true });
@@ -722,7 +689,7 @@ export class PiMonoAdapter implements HarnessAdapter {
     this.sessions.clear();
     this.pendingRequests.clear();
     this.activePromptGeneration = 0;
-    this.clearJitUsage();
+    this.clearPromptDeadline();
     this.finishPublicWebProgress(this.activePublicWebTurn, "failed");
     this.activePublicWebTurn = null;
     rmSync(this.contextFilePath, { force: true });
@@ -740,6 +707,18 @@ export class PiMonoAdapter implements HarnessAdapter {
     const mapped = opts.model ? mapModel(opts.model) : undefined;
     await this.setExecutionRole(opts.executionRole ?? "coordinator");
 
+    const admittedWorkingDirectory = resolve(opts.cwd);
+    if (
+      this.currentWorkingDirectory !== undefined
+      && this.currentWorkingDirectory !== admittedWorkingDirectory
+      && this.process
+    ) {
+      // A pinned worker may be reassigned only while idle. Process-local Pi
+      // sessions cannot cross artifact roots, so restart before rebinding it.
+      await this.stop();
+    }
+    this.currentWorkingDirectory = admittedWorkingDirectory;
+
     // Pi bakes the system prompt at spawn time via --system-prompt. If the
     // caller requested a different prompt than the currently-running process,
     // restart the subprocess with the new flag. Callers that want this handled
@@ -751,7 +730,7 @@ export class PiMonoAdapter implements HarnessAdapter {
 
     const sessionId = `${this.sessionPrefix}-session-${this.nextSessionId++}`;
     this.sessions.set(sessionId, {
-      cwd: opts.cwd,
+      cwd: admittedWorkingDirectory,
       model: mapped,
       systemPrompt: opts.systemPrompt,
     });
@@ -782,15 +761,11 @@ export class PiMonoAdapter implements HarnessAdapter {
     surfaceKind?: string;
     chatFirstUi: boolean;
     controlGeneration: number | null;
-    jitKnowledgeToolsEnabled?: boolean;
-    jitProactivity?: boolean;
   }): Promise<void> {
     const normalized: {
       surfaceKind?: string;
       chatFirstUi: boolean;
       controlGeneration: number | null;
-      jitKnowledgeToolsEnabled: boolean;
-      jitProactivity: boolean;
     } = projection.surfaceKind === "main_chat" || projection.surfaceKind === "floating_chat"
       ? {
           surfaceKind: projection.surfaceKind,
@@ -802,21 +777,15 @@ export class PiMonoAdapter implements HarnessAdapter {
             && (projection.controlGeneration ?? -1) >= 0
             ? projection.controlGeneration
             : null,
-          jitKnowledgeToolsEnabled: projection.jitKnowledgeToolsEnabled === true,
-          jitProactivity: projection.jitProactivity === true,
         }
       : {
           chatFirstUi: false,
           controlGeneration: null,
-          jitKnowledgeToolsEnabled: projection.jitKnowledgeToolsEnabled === true,
-          jitProactivity: projection.jitProactivity === true,
         };
     if (
       normalized.surfaceKind === this.currentToolProjection.surfaceKind
       && normalized.chatFirstUi === this.currentToolProjection.chatFirstUi
       && normalized.controlGeneration === this.currentToolProjection.controlGeneration
-      && normalized.jitKnowledgeToolsEnabled === this.currentToolProjection.jitKnowledgeToolsEnabled
-      && normalized.jitProactivity === this.currentToolProjection.jitProactivity
     ) return;
     this.currentToolProjection = normalized;
     if (this.process) await this.stop();
@@ -849,30 +818,12 @@ export class PiMonoAdapter implements HarnessAdapter {
     this.toolExecutor = onToolCall;
     this.requiredAgentControlFailures.clear();
     this.requiredControlInputs.clear();
-    this.activeJitBudget = relayContext?.jitBudget;
-    this.activeJitUsage = this.activeJitBudget
-      ? {
-          attempts: 0,
-          input: 0,
-          output: 0,
-          cacheRead: 0,
-          cacheWrite: 0,
-          costUsd: null,
-          providerAttempts: 0,
-          receiptCostMicroUSD: 0,
-          receiptInput: 0,
-          receiptOutput: 0,
-          receiptCacheRead: 0,
-          receiptCacheWrite: 0,
-          receiptAttemptIDs: new Set(),
-          receiptSeen: false,
-        }
-      : undefined;
-    if (this.activeJitBudget) writeFileSync(this.jitReceiptFilePath, "", { encoding: "utf8", mode: 0o600 });
     this.currentAbortController = new AbortController();
     this.writeRelayContext(relayContext);
 
     const generation = this.nextPromptGeneration++;
+    this.providerFailureCode = undefined;
+    this.providerRequestId = relayContext?.requestId;
     this.activePromptGeneration = generation;
 
     if (signal) {
@@ -919,7 +870,6 @@ export class PiMonoAdapter implements HarnessAdapter {
       this.activePublicWebTurn = null;
       this.activePromptGeneration = 0;
       this.currentAbortController = null;
-      this.clearJitUsage();
       this.eventHandler = null;
       this.toolExecutor = null;
       this.clearRelayContext(relayContext?.capabilityRef);
@@ -930,10 +880,52 @@ export class PiMonoAdapter implements HarnessAdapter {
     return new Promise<PromptResult>((resolve, reject) => {
       this.pendingRequests.set(generation, {
         sessionId,
-        resolve: (value: unknown) => resolve(value as PromptResult),
-        reject,
+        resolve: (value: unknown) => {
+          this.clearPromptDeadline();
+          resolve(value as PromptResult);
+        },
+        reject: (error: Error) => {
+          this.clearPromptDeadline();
+          reject(error);
+        },
       });
+      if (this.promptTimeoutMs > 0) {
+        this.promptDeadlineTimer = setTimeout(() => {
+          this.promptDeadlineTimer = null;
+          if (this.activePromptGeneration !== generation) return;
+          this.pendingRequests.delete(generation);
+          this.activePromptGeneration = 0;
+          this.finishPublicWebProgress(this.activePublicWebTurn, "failed");
+          this.activePublicWebTurn = null;
+          this.eventHandler = null;
+          this.toolExecutor = null;
+          try {
+            this.sendCommand({ type: "abort" });
+          } catch {
+            // The subprocess may already be gone; the rejection below still
+            // releases the kernel worker.
+          }
+          this.currentAbortController?.abort();
+          reject(new AdapterRuntimeError({
+            code: "adapter_prompt_timeout",
+            failureCode: "timeout",
+            source: "adapter_execution",
+            adapterId: "pi-mono",
+            retryable: false,
+            userMessage: `The agent prompt exceeded its ${Math.round(this.promptTimeoutMs / 1000)}-second deadline and was stopped.`,
+            technicalMessage: `pi-mono prompt exceeded the ${this.promptTimeoutMs}ms deadline`,
+          }));
+        }, this.promptTimeoutMs);
+        this.promptDeadlineTimer.unref?.();
+      }
     });
+  }
+
+  private clearPromptDeadline(): void {
+    if (this.promptDeadlineTimer) {
+      clearTimeout(this.promptDeadlineTimer);
+      this.promptDeadlineTimer = null;
+    }
   }
 
   abort(sessionId: string): void {
@@ -956,29 +948,15 @@ export class PiMonoAdapter implements HarnessAdapter {
     const pending = this.pendingRequests.get(generation);
     if (pending) {
       this.pendingRequests.delete(generation);
-      const jitUsage = this.activeJitBudget ? this.activeJitUsage : undefined;
-      // Abort can race a provider response, so consume any receipt already
-      // written before clearing the accumulator. The result is deliberately
-      // unknown: a cancelled turn cannot prove that all provider work settled.
-      if (jitUsage) this.recordJitGatewayReceipts();
       pending.resolve({
         text: "",
         sessionId: pending.sessionId || sessionId,
         costUsd: 0,
-        inputTokens: jitUsage?.input ?? 0,
-        outputTokens: jitUsage?.output ?? 0,
-        cacheReadTokens: jitUsage?.cacheRead ?? 0,
-        cacheWriteTokens: jitUsage?.cacheWrite ?? 0,
-        ...(jitUsage ? {
-          jitCostStatus: "unknown" as const,
-          jitEstimatedCostUsd: null,
-          jitProviderAttempts: jitUsage.providerAttempts,
-          jitReceiptAttemptIDs: [...jitUsage.receiptAttemptIDs],
-        } : {}),
+        inputTokens: 0,
+        outputTokens: 0,
       });
     }
     this.activePromptGeneration = 0;
-    this.clearJitUsage();
   }
 
   clearRelayContextForCapability(capabilityRef: string): void {
@@ -1052,45 +1030,22 @@ export class PiMonoAdapter implements HarnessAdapter {
     return true;
   }
 
-  /** Update auth token by restarting the subprocess when idle.
-   *  The pi-mono extension bakes OMI_API_KEY at startup, so the only way
-   *  to refresh is to restart the process. If a prompt is active, marks a
-   *  pending restart that handleTurnEnd will execute after the prompt completes.
-   *  Returns true if restart happened immediately, false if deferred. */
-  async updateAuthToken(token: string): Promise<boolean> {
-    this.config.authToken = token;
-    if (this.pendingRequests.size > 0) {
-      this.pendingTokenRefresh = true;
-      process.stderr.write("[pi-mono] auth token stored (restart deferred, prompt active)\n");
-      return false;
-    }
-    await this.stop();
-    await this.start();
-    this.config.onRestart?.("token_refresh");
-    this.pendingTokenRefresh = false;
-    process.stderr.write("[pi-mono] subprocess restarted with refreshed auth token\n");
-    return true;
-  }
-
   /** Whether a prompt is currently in-flight */
   get isIdle(): boolean {
     return this.pendingRequests.size === 0;
   }
 
-  /** Whether a deferred restart is pending (token or system prompt) */
+  /** Whether a system-prompt restart is pending. */
   get hasPendingRestart(): boolean {
-    return this.pendingTokenRefresh || this.pendingSystemPromptRefresh;
+    return this.pendingSystemPromptRefresh;
   }
 
   /** Execute the deferred restart (call after prompt completes).
-   *  Handles both token refresh and system-prompt change — both baked at
-   *  spawn time, both requiring a restart. */
+   *  System prompts are baked at spawn time. Credentials are request-scoped. */
   async executePendingRestart(): Promise<void> {
-    if (!this.pendingTokenRefresh && !this.pendingSystemPromptRefresh) return;
+    if (!this.pendingSystemPromptRefresh) return;
     const reasons: string[] = [];
-    if (this.pendingTokenRefresh) reasons.push("token");
     if (this.pendingSystemPromptRefresh) reasons.push("systemPrompt");
-    this.pendingTokenRefresh = false;
     this.pendingSystemPromptRefresh = false;
     await this.stop();
     await this.start();
@@ -1174,8 +1129,6 @@ export class PiMonoAdapter implements HarnessAdapter {
         capabilityRef: context.capabilityRef,
         requestId: context.requestId,
         ...(context.reasoningEffort ? { reasoningEffort: context.reasoningEffort } : {}),
-        ...(context.jitBudget ? { jitBudget: context.jitBudget } : {}),
-        ...(context.jitBudget ? { jitReceiptPath: this.jitReceiptFilePath } : {}),
         builtInToolPolicy: context.builtInToolPolicy,
       })
     );
@@ -1219,6 +1172,10 @@ export class PiMonoAdapter implements HarnessAdapter {
     }
 
     switch (event.type) {
+      case "omi_provider_status":
+        if (!this.activePromptGeneration || event.requestId !== this.providerRequestId) return;
+        this.providerFailureCode = isRuntimeFailureCode(event.failureCode) ? event.failureCode : undefined;
+        return;
       case "message_update":
         this.handleMessageUpdate(event);
         break;
@@ -1488,112 +1445,6 @@ export class PiMonoAdapter implements HarnessAdapter {
     });
   }
 
-  /** Consume only gateway-signed receipt lines; pi's configured zero-rate
-   * model usage is never used as a JIT money estimate. */
-  private recordJitGatewayReceipts(): boolean {
-    const budget = this.activeJitBudget;
-    const totals = this.activeJitUsage;
-    if (!budget || !totals || !existsSync(this.jitReceiptFilePath)) return false;
-    let lines: string[];
-    try {
-      lines = readFileSync(this.jitReceiptFilePath, "utf8").split(/\r?\n/).filter(Boolean);
-    } catch {
-      return false;
-    }
-    let added = 0;
-    for (const line of lines) {
-      let receipt: any;
-      try { receipt = JSON.parse(line); } catch { return false; }
-      if (receipt?.schema_version !== "jit-gateway-receipt-v1"
-        || receipt.run_id !== budget.executionID
-        || receipt.contract_version !== budget.contractVersion
-        || !Array.isArray(receipt.attempts)
-        || !receipt.aggregate
-        || receipt.aggregate.attempt_count !== receipt.attempts.length) return false;
-      for (const attempt of receipt.attempts) {
-        const attemptID = attempt?.attempt_id;
-        if (typeof attemptID !== "string" || totals.receiptAttemptIDs.has(attemptID)) continue;
-        const numeric = [
-          attempt.normalized_uncached_input_tokens,
-          attempt.cached_input_tokens,
-          attempt.cache_write_tokens,
-          attempt.output_tokens,
-        ];
-        if (!numeric.every((value: unknown) => Number.isSafeInteger(value) && Number(value) >= 0)) return false;
-        totals.receiptAttemptIDs.add(attemptID);
-        totals.providerAttempts += 1;
-        totals.receiptInput += Number(attempt.normalized_uncached_input_tokens);
-        totals.receiptCacheRead += Number(attempt.cached_input_tokens);
-        totals.receiptCacheWrite += Number(attempt.cache_write_tokens);
-        totals.receiptOutput += Number(attempt.output_tokens);
-        if (attempt.cost_status === "estimated" && Number.isSafeInteger(attempt.estimated_cost_micro_usd)
-          && Number(attempt.estimated_cost_micro_usd) >= 0 && totals.receiptCostMicroUSD !== null) {
-          totals.receiptCostMicroUSD += Number(attempt.estimated_cost_micro_usd);
-        } else {
-          totals.receiptCostMicroUSD = null;
-        }
-        added += 1;
-      }
-    }
-    if (added === 0) return false;
-    totals.receiptSeen = true;
-    totals.attempts = totals.providerAttempts;
-    totals.input = totals.receiptInput;
-    totals.output = totals.receiptOutput;
-    totals.cacheRead = totals.receiptCacheRead;
-    totals.cacheWrite = totals.receiptCacheWrite;
-    totals.costUsd = totals.receiptCostMicroUSD === null
-      ? null : totals.receiptCostMicroUSD / 1_000_000;
-    return totals.providerAttempts <= budget.maxProviderAttempts
-      && (totals.receiptCostMicroUSD === null || totals.receiptCostMicroUSD <= budget.maxEstimatedSpendMicroUSD)
-      && totals.receiptCostMicroUSD !== null;
-  }
-
-  private rejectJitGatewayReceipt(
-    generation: number,
-    pending: { sessionId: string; reject: (err: Error) => void },
-  ): void {
-    const message = "JIT gateway receipt unavailable or unpriced";
-    try { this.sendCommand({ type: "abort" }); } catch { /* process may be exiting */ }
-    this.currentAbortController?.abort();
-    this.eventHandler?.({ type: "error", message, adapterSessionId: pending.sessionId });
-    this.pendingRequests.delete(generation);
-    this.activePromptGeneration = 0;
-    this.activePublicWebTurn = null;
-    pending.reject(new Error(message));
-    this.clearJitUsage();
-    this.eventHandler = null;
-    this.toolExecutor = null;
-  }
-
-  private clearJitUsage(): void {
-    this.activeJitBudget = undefined;
-    this.activeJitUsage = undefined;
-    rmSync(this.jitReceiptFilePath, { force: true });
-  }
-
-  private rejectJitAttemptBudget(
-    generation: number,
-    pending: { sessionId: string; reject: (err: Error) => void },
-  ): void {
-    const message = "JIT provider attempt budget exhausted";
-    try {
-      this.sendCommand({ type: "abort" });
-    } catch {
-      // The process may already be exiting; the generation fence below is
-      // sufficient to drop a late turn_end.
-    }
-    this.currentAbortController?.abort();
-    this.eventHandler?.({ type: "error", message, adapterSessionId: pending.sessionId });
-    this.pendingRequests.delete(generation);
-    this.activePromptGeneration = 0;
-    this.activePublicWebTurn = null;
-    pending.reject(new Error(message));
-    this.clearJitUsage();
-    this.eventHandler = null;
-    this.toolExecutor = null;
-  }
-
   private handleTurnEnd(event: PiRpcEvent): void {
     // Drop stray turn_end events that don't belong to an in-flight prompt.
     // This happens after abort() or when the subprocess emits a late
@@ -1617,12 +1468,6 @@ export class PiMonoAdapter implements HarnessAdapter {
     }
 
     const message = event.message as PiAssistantMessage | undefined;
-    if (this.activeJitBudget) {
-      if (!this.recordJitGatewayReceipts()) {
-        this.rejectJitGatewayReceipt(generation, pending);
-        return;
-      }
-    }
     const errorMessage = typeof message?.errorMessage === "string" && message.errorMessage.trim()
       ? normalizeProviderHTTPErrorMessage(message.errorMessage)
       : undefined;
@@ -1636,8 +1481,17 @@ export class PiMonoAdapter implements HarnessAdapter {
       this.pendingRequests.delete(generation);
       this.activePromptGeneration = 0;
       this.activePublicWebTurn = null;
-      pending.reject(new Error(errorMessage));
-      this.clearJitUsage();
+      pending.reject(this.providerFailureCode ? new AdapterRuntimeError({
+        code: this.providerFailureCode === "authentication" ? "omi_session_authentication" : "omi_provider_failed",
+        failureCode: this.providerFailureCode,
+        provider: "omi",
+        adapterId: "pi-mono",
+        source: "adapter_execution",
+        userMessage: this.providerFailureCode === "authentication" ? "Your session expired. Sign in to continue." : errorMessage,
+        technicalMessage: errorMessage,
+        retryable: !["authentication", "provider_setup_needed", "quota_exceeded"].includes(this.providerFailureCode),
+      }) : new Error(errorMessage));
+      this.providerFailureCode = undefined;
       this.eventHandler = null;
       this.toolExecutor = null;
       return;
@@ -1651,11 +1505,6 @@ export class PiMonoAdapter implements HarnessAdapter {
     // snake_case "tool_use". Check both for robustness.
     const stopReason = message?.stopReason;
     if (stopReason === "toolUse" || stopReason === "tool_use") {
-      if (this.activeJitBudget && this.activeJitUsage
-        && this.activeJitUsage.attempts >= this.activeJitBudget.maxProviderAttempts) {
-        this.rejectJitAttemptBudget(generation, pending);
-        return;
-      }
       // The continuation's text opens a new provider iteration. If text was
       // already forwarded this prompt, the two sides must not render as one
       // run-on line — the next text delta carries the separator.
@@ -1678,7 +1527,6 @@ export class PiMonoAdapter implements HarnessAdapter {
       this.activePromptGeneration = 0;
       this.activePublicWebTurn = null;
       pending.reject(new Error(controlFailure));
-      this.clearJitUsage();
       this.eventHandler = null;
       this.toolExecutor = null;
       return;
@@ -1706,30 +1554,22 @@ export class PiMonoAdapter implements HarnessAdapter {
 
     // Extract usage
     const usage = message?.usage;
-    const jitUsage = this.activeJitUsage;
-    const costUsd = jitUsage ? (jitUsage.costUsd ?? 0) : (usage?.cost?.total ?? 0);
+    const costUsd = usage?.cost?.total ?? 0;
 
     const result: PromptResult = {
       text,
       sessionId: pending.sessionId,
       costUsd,
-      inputTokens: jitUsage?.input ?? usage?.input ?? 0,
-      outputTokens: jitUsage?.output ?? usage?.output ?? 0,
-      cacheReadTokens: jitUsage?.cacheRead ?? usage?.cacheRead ?? 0,
-      cacheWriteTokens: jitUsage?.cacheWrite ?? usage?.cacheWrite ?? 0,
-      ...(jitUsage ? {
-        jitCostStatus: jitUsage.costUsd === null ? "unknown" : "estimated",
-        jitEstimatedCostUsd: jitUsage.costUsd,
-        jitProviderAttempts: jitUsage.providerAttempts,
-        jitReceiptAttemptIDs: [...jitUsage.receiptAttemptIDs],
-      } : {}),
+      inputTokens: usage?.input ?? 0,
+      outputTokens: usage?.output ?? 0,
+      cacheReadTokens: usage?.cacheRead ?? 0,
+      cacheWriteTokens: usage?.cacheWrite ?? 0,
     };
 
     // Resolve + clear the in-flight state
     this.pendingRequests.delete(generation);
     this.activePromptGeneration = 0;
     pending.resolve(result);
-    this.clearJitUsage();
 
     this.eventHandler = null;
     this.toolExecutor = null;
@@ -1790,37 +1630,10 @@ function relayReasoningEffort(metadata: Record<string, unknown> | undefined): st
   return raw === "adaptive" || raw === "fast" ? raw : undefined;
 }
 
-function relayJitBudget(metadata: Record<string, unknown> | undefined): PiJitBudget | undefined {
-  const value = metadata?.jitBudget;
-  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const budget = value as Record<string, unknown>;
-  const strings = ["contractVersion", "executionID"];
-  if (!strings.every((key) => typeof budget[key] === "string" && (budget[key] as string).length > 0)) {
-    return undefined;
-  }
-  const numbers = [
-    "maxProviderAttempts",
-    "maxOutputTokensPerAttempt",
-    "maxNormalizedInputTokensPerAttempt",
-    "maxEstimatedSpendMicroUSD",
-  ];
-  if (!numbers.every((key) => Number.isSafeInteger(budget[key]) && Number(budget[key]) > 0)) return undefined;
-  return {
-    contractVersion: budget.contractVersion as string,
-    executionID: budget.executionID as string,
-    maxProviderAttempts: Number(budget.maxProviderAttempts),
-    maxOutputTokensPerAttempt: Number(budget.maxOutputTokensPerAttempt),
-    maxNormalizedInputTokensPerAttempt: Number(budget.maxNormalizedInputTokensPerAttempt),
-    maxEstimatedSpendMicroUSD: Number(budget.maxEstimatedSpendMicroUSD),
-  };
-}
-
 export function toolProjectionFromMetadata(metadata: Record<string, unknown> | undefined): {
   surfaceKind?: string;
   chatFirstUi: boolean;
   controlGeneration: number | null;
-  jitKnowledgeToolsEnabled: boolean;
-  jitProactivity: boolean;
 } {
   const generation = Number(metadata?.chatFirstControlGeneration);
   const typedSurface = metadata?.surfaceKind === "main_chat"
@@ -1832,20 +1645,15 @@ export function toolProjectionFromMetadata(metadata: Record<string, unknown> | u
     && metadata?.chatFirstUi === true
     && Number.isSafeInteger(generation)
     && generation >= 0;
-  const jitProactivity = relayJitBudget(metadata) !== undefined;
   return typedSurface
     ? {
         surfaceKind: typedSurface,
         chatFirstUi: enabled,
         controlGeneration: enabled ? generation : null,
-        jitKnowledgeToolsEnabled: metadata?.jitKnowledgeToolsEnabled === true,
-        jitProactivity,
       }
     : {
         chatFirstUi: false,
         controlGeneration: null,
-        jitKnowledgeToolsEnabled: metadata?.jitKnowledgeToolsEnabled === true,
-        jitProactivity,
       };
 }
 
@@ -1898,20 +1706,32 @@ export class PiMonoRuntimeAdapter implements RuntimeAdapter {
     sink: AdapterEventSink,
     signal: AbortSignal
   ): Promise<AdapterAttemptResult> {
+    const providerTargets = new Set<string>();
+    const modelsUsed = new Set<string>();
+    const observingSink: AdapterEventSink = (event) => {
+      if (event.type === "model_used") {
+        if (typeof event.provider === "string" && event.provider.length > 0) {
+          providerTargets.add(event.provider);
+        }
+        if (typeof event.model === "string" && event.model.length > 0) {
+          modelsUsed.add(event.model);
+        }
+      }
+      sink(event);
+    };
     try {
       const result = await this.harness.sendPrompt(
         context.binding.adapterNativeSessionId,
         context.prompt,
         context.tools ?? [],
         context.mode,
-        sink,
+        observingSink,
         async () => "",
         signal,
         {
           capabilityRef: context.toolCapabilityRef,
           requestId: context.requestId,
           reasoningEffort: relayReasoningEffort(context.metadata),
-          jitBudget: relayJitBudget(context.metadata),
           builtInToolPolicy: context.builtInToolPolicy,
         }
       );
@@ -1923,10 +1743,8 @@ export class PiMonoRuntimeAdapter implements RuntimeAdapter {
         outputTokens: result.outputTokens,
         cacheReadTokens: result.cacheReadTokens,
         cacheWriteTokens: result.cacheWriteTokens,
-        jitCostStatus: result.jitCostStatus,
-        jitEstimatedCostUsd: result.jitEstimatedCostUsd,
-        jitProviderAttempts: result.jitProviderAttempts,
-        jitReceiptAttemptIDs: result.jitReceiptAttemptIDs,
+        providerTargets: [...providerTargets],
+        modelsUsed: [...modelsUsed],
         adapterSessionId: result.sessionId,
         terminalStatus: signal.aborted || this.cancelledAttempts.has(context.attemptId) ? "cancelled" : "succeeded",
       };

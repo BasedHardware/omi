@@ -22,8 +22,32 @@ interface CacheEntry<T> {
   ttl: number;
 }
 
+/** Scope for data that is both user-owned and backend-environment-specific. */
+export interface MemoryCacheScope {
+  ownerId: string;
+  backendScope: string;
+}
+
+export function getMemoryBackendScope(): string {
+  const configured =
+    typeof process !== 'undefined' ? process.env.NEXT_PUBLIC_API_BASE_URL : undefined;
+  if (configured) return configured.replace(/\/$/, '');
+  if (typeof window !== 'undefined') return window.location.origin;
+  return 'unknown';
+}
+
+export function memoryCacheScopeKey(scope: MemoryCacheScope): string {
+  return `owner=${encodeURIComponent(scope.ownerId)}&backend=${encodeURIComponent(
+    scope.backendScope,
+  )}`;
+}
+
 // In-flight request tracking for deduplication
 const pendingRequests = new Map<string, Promise<unknown>>();
+
+export function pendingFetch<T>(key: string): Promise<T> | undefined {
+  return pendingRequests.get(key) as Promise<T> | undefined;
+}
 
 // Main cache storage
 const cache = new Map<string, CacheEntry<unknown>>();
@@ -31,50 +55,100 @@ const cache = new Map<string, CacheEntry<unknown>>();
 // Keys that should persist to sessionStorage for instant loads
 const PERSISTENT_KEYS = ['memories:', 'conversations:', 'actionItems', 'folders'];
 
-// Try to hydrate cache from sessionStorage on module load
-if (typeof window !== 'undefined') {
-  try {
-    // Check if this is a page reload - if so, clear cache for fresh data
-    // This ensures refreshing the page always fetches fresh data from server
-    const navEntry = performance.getEntriesByType('navigation')[0] as
-      PerformanceNavigationTiming | undefined;
-    const isReload = navEntry?.type === 'reload';
+interface StoredCache {
+  owner: string;
+  entries: Record<string, CacheEntry<unknown>>;
+}
 
-    if (isReload) {
+// The signed-in account the cache belongs to; undefined until auth first answers.
+let cacheOwner: string | null | undefined;
+let cacheEpoch = 0;
+const clearListeners = new Set<() => void>();
+
+/**
+ * Bind the cache to the signed-in account. The auth provider calls this on every
+ * auth change, before anything renders for the new account.
+ */
+export function setCacheOwner(ownerId: string | null): void {
+  if (ownerId === cacheOwner) return;
+  if (cacheOwner) clearAllCache();
+  cacheOwner = ownerId;
+  restoreCache();
+}
+
+export function getCacheOwner(): string | null {
+  return cacheOwner ?? null;
+}
+
+/**
+ * Capture the current sign-in before async work. The returned check is false once
+ * that sign-in has ended, and what the work produced must then not be stored.
+ */
+export function cacheSession(): () => boolean {
+  const epoch = cacheEpoch;
+  return () => epoch === cacheEpoch;
+}
+
+/** For module-level copies of account data kept outside this cache. */
+export function onCacheClear(listener: () => void): () => void {
+  clearListeners.add(listener);
+  return () => clearListeners.delete(listener);
+}
+
+function removeStoredCache(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    sessionStorage.removeItem('omi_cache');
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+// Restore this account's entries from sessionStorage, or drop another account's.
+function restoreCache(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    // A page reload starts from the server, not from the stored copy
+    const navEntry = performance.getEntriesByType('navigation')[0] as
+      | PerformanceNavigationTiming
+      | undefined;
+    const raw = sessionStorage.getItem('omi_cache');
+    if (!raw) return;
+    const stored = JSON.parse(raw) as Partial<StoredCache>;
+    if (navEntry?.type === 'reload' || !cacheOwner || stored.owner !== cacheOwner) {
       sessionStorage.removeItem('omi_cache');
-    } else {
-      const stored = sessionStorage.getItem('omi_cache');
-      if (stored) {
-        const parsed = JSON.parse(stored) as Record<string, CacheEntry<unknown>>;
-        for (const [key, entry] of Object.entries(parsed)) {
-          // Only restore if not expired (check against original TTL)
-          if (Date.now() - entry.timestamp < entry.ttl) {
-            cache.set(key, entry);
-          }
-        }
+      return;
+    }
+    for (const [key, entry] of Object.entries(stored.entries ?? {})) {
+      // Only restore if not expired (check against original TTL)
+      if (!cache.has(key) && Date.now() - entry.timestamp < entry.ttl) {
+        cache.set(key, entry);
       }
     }
   } catch {
-    // Ignore parse errors
+    // Unreadable or unavailable storage: start empty
+    removeStoredCache();
   }
 }
 
 // Persist cache to sessionStorage (debounced)
 let persistTimeout: ReturnType<typeof setTimeout> | null = null;
 function persistCache(): void {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || !cacheOwner) return;
   if (persistTimeout) clearTimeout(persistTimeout);
+  const owner = cacheOwner;
 
   persistTimeout = setTimeout(() => {
     try {
-      const toStore: Record<string, CacheEntry<unknown>> = {};
+      const entries: StoredCache['entries'] = {};
       for (const [key, entry] of cache.entries()) {
         // Only persist certain keys to avoid bloating storage
         if (PERSISTENT_KEYS.some((pattern) => key.includes(pattern))) {
-          toStore[key] = entry;
+          entries[key] = entry;
         }
       }
-      sessionStorage.setItem('omi_cache', JSON.stringify(toStore));
+      const stored: StoredCache = { owner, entries };
+      sessionStorage.setItem('omi_cache', JSON.stringify(stored));
     } catch {
       // Ignore storage errors (quota exceeded, etc.)
     }
@@ -122,6 +196,17 @@ export function updateCache<T>(key: string, updater: (data: T) => T): void {
  */
 export function deleteCache(key: string): void {
   cache.delete(key);
+  persistCache();
+}
+
+/** Delete entries for one data family without notifying active readers. */
+export function deleteCachePattern(pattern: string, scope?: MemoryCacheScope): void {
+  const scopeKey = scope ? memoryCacheScopeKey(scope) : null;
+  for (const key of cache.keys()) {
+    if (key.includes(pattern) && (!scopeKey || key.startsWith(`memories:${scopeKey}:`))) {
+      cache.delete(key);
+    }
+  }
   persistCache();
 }
 
@@ -199,7 +284,7 @@ export async function deduplicatedFetch<T>(
 
   // Start new request
   const promise = fetcher().finally(() => {
-    pendingRequests.delete(key);
+    if (pendingRequests.get(key) === promise) pendingRequests.delete(key);
   });
 
   pendingRequests.set(key, promise);
@@ -220,6 +305,7 @@ export async function fetchWithCache<T>(
   } = {},
 ): Promise<T> {
   const { ttl = CACHE_TTL.MEDIUM, forceRefresh = false, onStaleData } = options;
+  const isCurrent = cacheSession();
 
   // Check cache first
   if (!forceRefresh) {
@@ -234,7 +320,7 @@ export async function fetchWithCache<T>(
         // Background revalidation
         deduplicatedFetch(key, fetcher)
           .then((freshData) => {
-            setCache(key, freshData, ttl);
+            if (isCurrent()) setCache(key, freshData, ttl);
           })
           .catch(console.error);
         return cached.data;
@@ -244,36 +330,42 @@ export async function fetchWithCache<T>(
 
   // Fetch fresh data
   const data = await deduplicatedFetch(key, fetcher);
-  setCache(key, data, ttl);
+  if (isCurrent()) setCache(key, data, ttl);
   return data;
 }
 
 /**
- * Clear all cache entries (useful for logout)
+ * Clear everything cached for the account and end its session, so work still in
+ * flight cannot store its result.
  */
 export function clearAllCache(): void {
+  cacheEpoch += 1;
   cache.clear();
   pendingRequests.clear();
-  if (typeof window !== 'undefined') {
-    try {
-      sessionStorage.removeItem('omi_cache');
-    } catch {
-      // Ignore storage errors
-    }
-  }
+  if (persistTimeout) clearTimeout(persistTimeout);
+  persistTimeout = null;
+  clearListeners.forEach((listener) => listener());
+  removeStoredCache();
 }
 
 // Cache key generators for consistency
 export const cacheKeys = {
-  conversations: (folderId?: string, startDate?: string, endDate?: string) =>
-    `conversations:${folderId || 'all'}:${startDate || ''}:${endDate || ''}`,
+  conversations: (
+    folderId?: string,
+    startDate?: string,
+    endDate?: string,
+    starred?: boolean,
+  ) =>
+    `conversations:${folderId || 'all'}:${startDate || ''}:${endDate || ''}:${
+      starred ?? ''
+    }`,
 
   conversation: (id: string) => `conversation:${id}`,
 
-  screenFrames: (conversationId: string) => `screenFrames:${conversationId}`,
-
-  memories: (categories: string[]) =>
-    `memories:${categories.length === 0 ? 'all' : [...categories].sort().join(',')}`,
+  memories: (categories: string[], scope?: MemoryCacheScope) =>
+    `memories:${scope ? `${memoryCacheScopeKey(scope)}:` : ''}${
+      categories.length === 0 ? 'all' : [...categories].sort().join(',')
+    }`,
 
   memory: (id: string) => `memory:${id}`,
 

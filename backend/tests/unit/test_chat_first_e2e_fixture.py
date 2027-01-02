@@ -20,7 +20,7 @@ from models.chat_first import ChatFirstSubject, ProactiveDeferral
 from models.chat_first_e2e import ChatFirstE2EFixtureCase
 from models.task_intelligence import TaskWorkflowMode
 import utils.task_intelligence.chat_first_e2e_fixture as fixture
-import utils.task_intelligence.rollout as rollout
+import utils.task_intelligence.chat_first_eligibility as eligibility
 import routers.chat_first_e2e as fixture_router
 
 ENABLED_UID = 'auth-emulator-enabled-fixture'
@@ -221,6 +221,10 @@ def test_prepare_resets_fixed_canonical_fixture_rows_atomically(firestore):
     assert task['source'] == 'transcription:omi'
     assert task['conversation_id'] == 'chat-first-e2e-capture-v1'
     assert ('users', ENABLED_UID, 'conversations', 'chat-first-e2e-capture-v1') in firestore.rows
+    capture = firestore.rows[('users', ENABLED_UID, 'conversations', 'chat-first-e2e-capture-v1')]
+    assert capture['relevance_decision']['verdict'] == 'keep'
+    assert capture['relevance_decision']['trigger'] == 'fixture_seed'
+    assert capture['relevance_decision']['reason'] == 'fixture_seed_default'
     assert daily_opener['source'] == 'daily_opener'
     assert daily_opener['blocks'] == [
         {'type': 'goalLink', 'goal_id': 'chat-first-e2e-goal-v1', 'summary': 'E2E fixture goal'},
@@ -315,12 +319,12 @@ def test_fixture_identity_is_fail_closed_but_task_rollout_is_universal(firestore
             fixture_case=ChatFirstE2EFixtureCase.enabled,
         )
 
-    enabled = rollout.resolve_task_intelligence_for_user(
+    enabled = eligibility.resolve_task_intelligence_for_user(
         uid=ENABLED_UID,
         workflow_mode=TaskWorkflowMode.read,
         account_generation=1,
     )
-    disabled_fixture = rollout.resolve_task_intelligence_for_user(
+    disabled_fixture = eligibility.resolve_task_intelligence_for_user(
         uid=DISABLED_UID,
         workflow_mode=TaskWorkflowMode.read,
         account_generation=1,

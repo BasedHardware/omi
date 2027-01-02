@@ -1,4 +1,5 @@
 import Foundation
+import OmiSupport
 import OmiWAL
 
 // MARK: - Goal Models
@@ -8,6 +9,10 @@ enum GoalType: String, Codable, CaseIterable {
   case boolean = "boolean"
   case scale = "scale"
   case numeric = "numeric"
+
+  static func normalizedRawValue(_ rawValue: String) -> String {
+    rawValue.split(separator: ".").last.map(String.init) ?? rawValue
+  }
 
   var displayName: String {
     switch self {
@@ -60,22 +65,18 @@ struct Goal: Codable, Identifiable {
     id = try wire?.id ?? container.decodeIfPresent(String.self, forKey: .id) ?? ""
     title = try wire?.title ?? container.decodeIfPresent(String.self, forKey: .title) ?? ""
     description = try container.decodeIfPresent(String.self, forKey: .description)
-    goalType =
-      GoalType(rawValue: try wire?.goalType ?? container.decodeIfPresent(String.self, forKey: .goalType) ?? "")
-      ?? .boolean
+    let rawGoalType = try wire?.goalType ?? container.decodeIfPresent(String.self, forKey: .goalType) ?? ""
+    goalType = GoalType(rawValue: GoalType.normalizedRawValue(rawGoalType)) ?? .boolean
     targetValue = try wire?.targetValue ?? container.decodeIfPresent(Double.self, forKey: .targetValue) ?? 0
     currentValue = try wire?.currentValue ?? container.decodeIfPresent(Double.self, forKey: .currentValue) ?? 0
     minValue = try wire?.minValue ?? container.decodeIfPresent(Double.self, forKey: .minValue) ?? 0
     maxValue = try wire?.maxValue ?? container.decodeIfPresent(Double.self, forKey: .maxValue) ?? 0
     unit = try wire?.unit ?? container.decodeIfPresent(String.self, forKey: .unit)
     isActive = try wire?.isActive ?? container.decodeIfPresent(Bool.self, forKey: .isActive) ?? true
-    let f = ISO8601DateFormatter()
-    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    let std = ISO8601DateFormatter()
     let createdAtString = wire?.createdAt
-    createdAt = (createdAtString.flatMap { f.date(from: $0) ?? std.date(from: $0) }) ?? Date()
+    createdAt = createdAtString.flatMap(OmiISO8601.date(from:)) ?? Date()
     let updatedAtString = wire?.updatedAt
-    updatedAt = (updatedAtString.flatMap { f.date(from: $0) ?? std.date(from: $0) }) ?? createdAt
+    updatedAt = updatedAtString.flatMap(OmiISO8601.date(from:)) ?? createdAt
     completedAt = try container.decodeIfPresent(Date.self, forKey: .completedAt)
     source = try container.decodeIfPresent(String.self, forKey: .source)
   }
@@ -121,30 +122,6 @@ struct Goal: Codable, Identifiable {
       }
       return "\(Int(currentValue))/\(Int(targetValue))"
     }
-  }
-}
-
-/// Daily score calculation result
-struct DailyScore: Codable {
-  let score: Double
-  let completedTasks: Int
-  let totalTasks: Int
-  let date: String
-
-  enum CodingKeys: String, CodingKey {
-    case score, date
-    case completedTasks = "completed_tasks"
-    case totalTasks = "total_tasks"
-  }
-
-  /// Score formatted as percentage
-  var scorePercentage: String {
-    return "\(Int(score))%"
-  }
-
-  /// Whether this is a perfect score
-  var isPerfect: Bool {
-    return score >= 100
   }
 }
 

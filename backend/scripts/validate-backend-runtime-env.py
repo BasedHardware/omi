@@ -19,7 +19,10 @@ from scripts.runtime_env_durable_dispatch_contracts import (  # noqa: E402
     validate_listen_finalization_dispatch_contract as _validate_listen_finalization_dispatch_contract,
 )
 from scripts.runtime_env_parakeet_contract import validate_parakeet_admission_contract  # noqa: E402
-from scripts.runtime_env_capability_contracts import validate_conversation_finalization_capabilities  # noqa: E402
+from scripts.runtime_env_capability_contracts import (  # noqa: E402
+    validate_conversation_finalization_capabilities,
+    validate_speaker_embedding_hosts,
+)
 from scripts.runtime_env_memory_contract import validate_retired_memory_manifest  # noqa: E402
 from scripts.runtime_env_validation.cloud_run import (  # noqa: E402
     _fetch_live_cloud_run_state,
@@ -53,7 +56,7 @@ from scripts.runtime_env_validation.manifest import (  # noqa: E402
     _manifest_literal_env_value,
     _validate_gke,
     _validate_manifest_shape,
-    _validate_memory_maintenance_job_contract,
+    _validate_memory_job_retirement,
     _validate_prerecorded_stt_contract,
     _validate_stt_serving_model_policy,
     _validate_sync_ledger_fence_mode,
@@ -64,6 +67,7 @@ from scripts.runtime_env_validation.workflows import (  # noqa: E402
     _extract_workflow_cloud_run_targets,
     _validate_cloud_run_workflows,
     _validate_firestore_index_reconciliation_boundary,
+    _validate_firestore_readiness_composite,
     _validate_firestore_readiness_workflow_contract,
     _validate_sync_backfill_co_deploy,
     _workflow_variable_map,
@@ -76,6 +80,7 @@ __all__ = [
     'ValidationError',
     'validate_parakeet_admission_contract',
     'validate_conversation_finalization_capabilities',
+    'validate_speaker_embedding_hosts',
     'validate_retired_memory_manifest',
     'validate_runtime_env',
     '_as_config_dict',
@@ -104,12 +109,13 @@ __all__ = [
     '_validate_cloud_run_workflows',
     '_validate_env_entries',
     '_validate_firestore_index_reconciliation_boundary',
+    '_validate_firestore_readiness_composite',
     '_validate_firestore_readiness_workflow_contract',
     '_validate_forbidden_env_entries',
     '_validate_gke',
     '_validate_listen_finalization_dispatch_contract',
     '_validate_manifest_shape',
-    '_validate_memory_maintenance_job_contract',
+    '_validate_memory_job_retirement',
     '_validate_prerecorded_stt_contract',
     '_validate_stt_serving_model_policy',
     '_validate_sync_backfill_co_deploy',
@@ -126,6 +132,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description='Validate backend runtime env manifests against GKE and Cloud Run.')
     parser.add_argument('--env', choices=('dev', 'prod'), required=True)
     parser.add_argument('--manifest', type=Path, default=DEFAULT_MANIFEST)
+    parser.add_argument('--integration-canary-state', type=Path)
+    parser.add_argument('--integration-canary-source')
     parser.add_argument(
         '--cloud-run-state',
         type=Path,
@@ -147,9 +155,30 @@ def main() -> int:
         help='Immutable source root for workflow YAML and local composite actions; defaults to the runtime root.',
     )
     parser.add_argument(
+        '--chart-root',
+        type=Path,
+        default=ROOT,
+        help='Checkout root for Helm values paired with the manifest; defaults to the validator checkout.',
+    )
+    parser.add_argument(
         '--strict-provisional',
         action='store_true',
         help='Require provisional manifest values to match exactly. By default they only require presence.',
+    )
+    parser.add_argument(
+        '--cloud-run-service',
+        choices=(
+            'all',
+            'backend',
+            'backend-sync',
+            'backend-integration',
+        ),
+        default='all',
+    )
+    parser.add_argument(
+        '--sync-routing-env-file',
+        type=Path,
+        help='Exact control-produced three-key sync routing overlay for live validation only.',
     )
     args = parser.parse_args()
 
@@ -160,7 +189,12 @@ def main() -> int:
         check_live_cloud_run=args.check_live_cloud_run,
         check_workflows=args.check_workflows,
         workflow_root=args.workflow_root,
+        chart_root=args.chart_root,
         strict_provisional=args.strict_provisional,
+        integration_canary_state=args.integration_canary_state,
+        integration_canary_source=args.integration_canary_source,
+        cloud_run_service=args.cloud_run_service,
+        sync_routing_env_path=args.sync_routing_env_file,
     )
     for error in errors:
         print(f'ERROR [{error.scope}]: {error.message}', file=sys.stderr)

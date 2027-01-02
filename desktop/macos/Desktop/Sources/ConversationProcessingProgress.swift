@@ -25,14 +25,32 @@ enum ConversationProcessingProgress {
   /// (memories, action items, embeddings) are typically still landing.
   static let derivedSettleGrace: TimeInterval = 45
 
-  /// Processing starts when the recording ends, not when the row was created —
-  /// a 40-minute meeting created 40 minutes ago is not 40 minutes stalled.
-  static func processingStart(for conversation: ServerConversation) -> Date {
-    conversation.finishedAt ?? conversation.createdAt
+  /// First-run title-pass failure is recoverable, not a prior retry.
+  static let untitledRecoverableBadgeText = "Title didn't generate"
+  static let untitledRecoverableBadgeHelp =
+    "The transcript was saved, but Omi couldn't write a title. Try Reprocess."
+
+  /// Whether the row should show "Adding memories & tasks…" after status
+  /// flips to completed. Requires a real title — a completed untitled row
+  /// did not succeed through the title pass, so derived-data landing is not
+  /// the honest story. `.untitledRecoverable` and `.failed` must never show it.
+  static func showsSettlingDerived(displayState: ConversationDisplayState, isSettling: Bool) -> Bool {
+    guard isSettling else { return false }
+    if case .titled = displayState { return true }
+    return false
   }
 
-  static func elapsed(for conversation: ServerConversation, now: Date) -> TimeInterval {
-    max(0, now.timeIntervalSince(processingStart(for: conversation)))
+  /// Processing starts when the recording ends, not when the row was created —
+  /// a 40-minute meeting created 40 minutes ago is not 40 minutes stalled.
+  /// Nor before the audio reached the server: a phone can upload long after the
+  /// recording ended. `restartedAt` is when this Mac saw it processed again.
+  static func processingStart(for conversation: ServerConversation, restartedAt: Date? = nil) -> Date {
+    let captured = conversation.finishedAt ?? conversation.createdAt
+    return [captured, conversation.arrivalAt, restartedAt].compactMap { $0 }.max() ?? captured
+  }
+
+  static func elapsed(for conversation: ServerConversation, restartedAt: Date? = nil, now: Date) -> TimeInterval {
+    max(0, now.timeIntervalSince(processingStart(for: conversation, restartedAt: restartedAt)))
   }
 
   static func phase(elapsed: TimeInterval) -> ConversationProcessingPhase {
@@ -41,8 +59,11 @@ enum ConversationProcessingProgress {
     return .summarizing
   }
 
-  static func phase(for conversation: ServerConversation, now: Date = Date()) -> ConversationProcessingPhase {
-    phase(elapsed: elapsed(for: conversation, now: now))
+  static func phase(
+    for conversation: ServerConversation, restartedAt: Date? = nil, now: Date = Date()
+  ) -> ConversationProcessingPhase {
+    guard !conversation.isFromCache else { return .summarizing }
+    return phase(elapsed: elapsed(for: conversation, restartedAt: restartedAt, now: now))
   }
 
   /// Minimum words for a segment to be worth quoting as an identity.

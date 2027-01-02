@@ -33,10 +33,17 @@ Usage:
 
 import argparse
 from datetime import datetime, timezone
+from pathlib import Path
+import sys
 from typing import Any, cast
 
 import firebase_admin
 from firebase_admin import firestore
+
+_BACKEND_ROOT = str(Path(__file__).resolve().parents[1])
+if _BACKEND_ROOT not in sys.path:
+    sys.path.insert(0, _BACKEND_ROOT)
+from database.operator_firestore import migration_firestore_client
 
 # firebase_admin ships partial/py.typed stubs that surface as partially-unknown
 # member types; the SDK boundary is treated as Any (mirrors database/_client.py).
@@ -99,6 +106,13 @@ def consider(
 
 
 def main() -> None:
+    # This standalone Admin SDK producer does not import database._client.
+    # Metadata merges can recreate a missing user: install the same atomic
+    # existence/authorization fence before constructing its client.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from database.batch_privacy_write_fence import install_write_fence
+
+    install_write_fence()
     parser = argparse.ArgumentParser()
     parser.add_argument('--dry-run', action='store_true', help='Only print what would change')
     parser.add_argument('--limit', type=int, default=0, help='Max users to process (0 = all)')
@@ -116,9 +130,8 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    if not fa._apps:
-        fa.initialize_app()
-    db: Any = fs.client()
+    app = fa.get_app() if fa._apps else fa.initialize_app()
+    db: Any = migration_firestore_client(app)
 
     # The users collection has 100K+ docs; a single `stream()` blows through
     # the gRPC deadline. Paginate via `order_by(__name__).limit().start_after`

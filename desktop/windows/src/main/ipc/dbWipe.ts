@@ -7,7 +7,7 @@
 // sync outbox, live captions, the local knowledge graph, onboarding brain-map,
 // app-usage stats, rewind frames, proactive insights, indexed files). On a
 // user-initiated sign-out we DELETE all rows so a different account signing in
-// on the same machine starts clean (privacy). The two JIT keyframe cleanup
+// on the same machine starts clean (privacy). The legacy keyframe cleanup
 // tables are intentionally excluded: they are install-scoped retry authority
 // and are retired only after their physical image files unlink successfully (or
 // return ENOENT). Rows only, not schema (DELETE, not DROP), are changed here.
@@ -44,6 +44,10 @@ export const USER_DATA_TABLES = [
   // cleared on account switch (drift-guard caught it missing — see dbWipe.test.ts).
   'voice_turn_outbox',
   // --- Track 3 (proactive) ---
+  // Pre-cloud AI-profile history. No longer created (the backend owns the
+  // profile), but an upgraded install keeps it until the AI profile service has
+  // uploaded its newest text (see legacyProfileTable.ts). Clearing it on sign-out
+  // is what keeps that upload to the account that wrote it.
   'ai_user_profiles',
   'focus_sessions',
   // Screen-extracted memories — user data derived from the user's screen; must be
@@ -54,6 +58,7 @@ export const USER_DATA_TABLES = [
   // these DELETEs, so they are deliberately absent (like rewind_frames_fts). DDL
   // lives in taskStore.ts, which dbWipe.test.ts's drift guard also scans.
   'action_items',
+  'task_pending_edits',
   'staged_tasks',
   'jit_trigger_mirror',
   'jit_fact_mirror',
@@ -79,6 +84,13 @@ export interface WipeableDb {
   prepare(sql: string): { run: () => unknown; get: () => unknown }
 }
 
+// Tables that may legitimately be absent: the JIT mirrors (fail-open additive
+// bootstrap) and the legacy AI-profile table (absent on fresh installs, dropped
+// after its one-time upload).
+const OPTIONAL_TABLES = new Set<string>(
+  USER_DATA_TABLES.filter((t) => t.startsWith('jit_') || t === 'ai_user_profiles')
+)
+
 function tableExists(d: WipeableDb, table: (typeof USER_DATA_TABLES)[number]): boolean {
   // USER_DATA_TABLES is a compile-time allowlist, so interpolating its table
   // name is safe and keeps this compatible with both SQLite drivers.
@@ -87,16 +99,24 @@ function tableExists(d: WipeableDb, table: (typeof USER_DATA_TABLES)[number]): b
   )
 }
 
+let wipedAt = -Infinity
+
+/** Whether this recording started before the last wipe: it then belongs to the account that
+ *  left, and saving it now would show it to the next one. A chat has no recording to end. */
+export function startedBeforeWipe(c: { startedAt: number; kind?: string }): boolean {
+  return c.kind !== 'chat' && c.startedAt < wipedAt
+}
+
 /** Clear every user-data table in one transaction. Rolls back on any failure so a
  *  partial wipe can't leave one account's data behind while dropping another's. */
 export function wipeUserDataOn(d: WipeableDb): void {
   d.exec('BEGIN')
   try {
     for (const table of USER_DATA_TABLES) {
-      // JIT bootstrap is additive and deliberately fail-open for the legacy
+      // Legacy data bootstrap is additive and deliberately fail-open for the
       // app. If it failed before creating every optional mirror table, account
       // switching must still erase all legacy user data atomically.
-      if (table.startsWith('jit_') && !tableExists(d, table)) continue
+      if (OPTIONAL_TABLES.has(table) && !tableExists(d, table)) continue
       d.prepare(`DELETE FROM ${table}`).run()
     }
     d.exec('COMMIT')
@@ -104,4 +124,5 @@ export function wipeUserDataOn(d: WipeableDb): void {
     d.exec('ROLLBACK')
     throw e
   }
+  wipedAt = Date.now()
 }

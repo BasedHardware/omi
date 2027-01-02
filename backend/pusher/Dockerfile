@@ -1,4 +1,4 @@
-ARG PYTHON_BASE_IMAGE=gcr.io/based-hardware-dev/python:3.11-slim-forky
+ARG PYTHON_BASE_IMAGE=gcr.io/based-hardware-dev/python:3.11-slim-forky@sha256:c03d17c563e917ae01d419ee176cafcd15768b5b2c08f114707018401d8f97c7
 ARG UV_VERSION=0.11.13
 
 FROM ${PYTHON_BASE_IMAGE} AS builder
@@ -51,7 +51,8 @@ COPY backend/services/ ./services/
 COPY backend/testing/parity_pack_v0/ ./testing/parity_pack_v0/
 COPY backend/utils/ ./utils/
 COPY backend/pusher/ ./pusher/
+COPY backend/omi_logging.py ./omi_logging.py
 
 EXPOSE 8080
 USER 10001:10001
-CMD ["uvicorn", "pusher.main:app", "--host", "0.0.0.0", "--port", "8080", "--ws-ping-interval", "20", "--ws-ping-timeout", "20", "--loop", "uvloop"]
+CMD ["uvicorn", "pusher.main:app", "--host", "0.0.0.0", "--port", "8080", "--ws-ping-interval", "20", "--ws-ping-timeout", "20", "--loop", "uvloop", "--timeout-graceful-shutdown", "90"]

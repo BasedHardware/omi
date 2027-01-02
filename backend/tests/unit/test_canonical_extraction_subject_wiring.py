@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import importlib
 from datetime import datetime, timezone
-from unittest.mock import patch
 import pytest
 
 os.environ.setdefault(
@@ -16,14 +15,13 @@ os.environ.setdefault(
 from database.entities import USER_ENTITY_ID
 from models.memories import Memory, MemoryCategory, MemoryDB, SubjectAttribution
 from models.memory_apply import MemoryControlState
-from models.product_memory import MemoryItemStatus, MemoryTier
+from models.product_memory import MemoryTier
 from utils.memory.canonical_memory_adapter import (
     extraction_memory_id,
     read_canonical_memories,
     write_canonical_extraction_memory,
     write_canonical_external_memory,
 )
-from utils.memory.canonical_kg_promotion import extract_kg_for_promoted_memory
 from utils.memory.memory_service import MemoryService
 from utils.memory.required_promotion import required_processing_payload
 from utils.client_device import DeviceScopeRequest
@@ -32,13 +30,11 @@ from tests.unit.fixtures.canonical_memory_fakes import _FakeDb, _trusted_account
 
 def _refresh_canonical_runtime() -> None:
     canonical_adapter = importlib.import_module("utils.memory.canonical_memory_adapter")
-    kg_promotion = importlib.import_module("utils.memory.canonical_kg_promotion")
     globals().update(
         {
             "read_canonical_memories": canonical_adapter.read_canonical_memories,
             "write_canonical_extraction_memory": canonical_adapter.write_canonical_extraction_memory,
             "write_canonical_external_memory": canonical_adapter.write_canonical_external_memory,
-            "extract_kg_for_promoted_memory": kg_promotion.extract_kg_for_promoted_memory,
         }
     )
 
@@ -157,7 +153,14 @@ def test_extraction_memory_id_is_deterministic_and_partitions_non_user_subjects(
     assert extraction_memory_id(**identity, subject_entity_id=USER_ENTITY_ID) == extraction_memory_id(**identity)
 
 
-def test_canonical_manual_memory_matches_its_request_device(monkeypatch_trusted_account):
+def test_canonical_manual_memory_matches_its_request_device(monkeypatch_trusted_account, monkeypatch):
+    from utils.memory.promotion_flex import PromotionFlexDeferred
+
+    def defer_normalization(*args, **kwargs):
+        # Provenance is independent of the external normalization service.
+        raise PromotionFlexDeferred('synthetic model unavailable')
+
+    monkeypatch.setattr('utils.memory.required_intake.normalize', defer_normalization)
     uid = "uid-manual-device-wire"
     device_id = "macos_a1b2c3d4"
     memory_db = MemoryDB.from_memory(
@@ -218,59 +221,6 @@ def test_write_mode_rollout_doc_does_not_collide_with_apply_control_state(monkey
     assert f"users/{uid}/memory_items/mem_rollout_collision" in db.docs
 
 
-def test_kg_promotion_uses_stored_subject_entity_id(monkeypatch_trusted_account):
-    from models.memory_evidence import ArtifactPreservationState, MemoryEvidence, SourceState
-    from models.product_memory import MemoryItem, ProcessingState
-
-    item = MemoryItem(
-        memory_id="mem_lt",
-        uid="uid-kg",
-        version=1,
-        tier=MemoryTier.long_term,
-        status=MemoryItemStatus.active,
-        processing_state=ProcessingState.processed,
-        content="lives in San Francisco",
-        evidence=[
-            MemoryEvidence(
-                evidence_id="ev1",
-                source_id="conv-1",
-                source_type="conversation",
-                source_version="v1",
-                artifact_preservation=ArtifactPreservationState.preserved,
-            )
-        ],
-        source_state=SourceState.active,
-        sensitivity_labels=[],
-        visibility="private",
-        user_asserted=False,
-        captured_at=datetime(2026, 6, 1, tzinfo=timezone.utc),
-        updated_at=datetime(2026, 6, 1, tzinfo=timezone.utc),
-        expires_at=None,
-        ledger_commit_id="c1",
-        ledger_sequence=1,
-        item_revision=1,
-        source_commit_id="c1",
-        content_hash="hash",
-        account_generation=1,
-        subject_entity_id=USER_ENTITY_ID,
-        predicate="resides_in",
-        arguments={"location": "San Francisco"},
-        kg_extracted=False,
-    )
-    with (
-        patch("utils.memory.canonical_kg_promotion.ensure_canonical_apply_control_state"),
-        patch(
-            "utils.memory.canonical_kg_promotion.extract_knowledge_from_memory",
-            return_value={"nodes": [{}], "edges": []},
-        ) as mock_extract,
-        patch("utils.memory.canonical_kg_promotion.set_canonical_memory_kg_extracted"),
-    ):
-        assert extract_kg_for_promoted_memory("uid-kg", item).success is True
-        mock_extract.assert_called_once()
-        kg_content = mock_extract.call_args[0][1]
-        assert kg_content == f"[{USER_ENTITY_ID}] resides_in (location=San Francisco): lives in San Francisco"
-
-
 def test_write_canonical_extraction_memory_threads_explicit_triple_fields(monkeypatch_trusted_account):
     uid = "uid-explicit"
     conversation_id = "conv-explicit"
@@ -312,7 +262,6 @@ def test_write_canonical_extraction_memory_threads_explicit_triple_fields(monkey
 
 
 def test_extraction_write_does_not_default_third_party_to_primary_user(monkeypatch_trusted_account, monkeypatch):
-    monkeypatch.setenv("MEMORY_BELIEF_MODEL_ENABLED", "true")
     uid = "uid-scope"
     now = datetime(2026, 6, 1, tzinfo=timezone.utc)
     db = _FakeDb(_control_seed(uid))
@@ -322,7 +271,6 @@ def test_extraction_write_does_not_default_third_party_to_primary_user(monkeypat
         "content": "Sam is a teammate on the launch",
         "conversation_id": "conv-scope",
         "subject_attribution": "third_party",
-        "belief_class": "relationship",
         "memory_tier": MemoryTier.short_term.value,
         "created_at": now,
         "updated_at": now,
@@ -345,15 +293,12 @@ def test_extraction_write_does_not_default_third_party_to_primary_user(monkeypat
     write_canonical_extraction_memory(uid, payload, db_client=db)
     stored = db.docs[f"users/{uid}/memory_items/mem_third_party"]
     assert stored["subject_scope"] == "third_party"
-    assert stored["belief_class"] == "relationship"
-    assert stored.get("half_life_days") is None
 
 
 def test_extraction_write_stores_named_date_valid_to_from_invalid_at(monkeypatch_trusted_account, monkeypatch):
-    monkeypatch.setenv("MEMORY_BELIEF_MODEL_ENABLED", "true")
     uid = "uid-valid-to"
     now = datetime(2026, 6, 1, tzinfo=timezone.utc)
-    valid_to = datetime(2026, 12, 15, tzinfo=timezone.utc)
+    valid_to = datetime(2099, 12, 15, tzinfo=timezone.utc)  # far future: the writer stamps valid_from at the real now
     db = _FakeDb(_control_seed(uid))
     payload = {
         "id": "mem_named_date",
@@ -361,7 +306,6 @@ def test_extraction_write_stores_named_date_valid_to_from_invalid_at(monkeypatch
         "content": "Ship the launch on Friday",
         "conversation_id": "conv-valid-to",
         "subject_attribution": "user",
-        "belief_class": "plan",
         "invalid_at": valid_to,
         "memory_tier": MemoryTier.short_term.value,
         "created_at": now,
@@ -385,20 +329,18 @@ def test_extraction_write_stores_named_date_valid_to_from_invalid_at(monkeypatch
     write_canonical_extraction_memory(uid, payload, db_client=db)
     stored = db.docs[f"users/{uid}/memory_items/mem_named_date"]
     assert stored["subject_scope"] == "primary_user"
-    assert stored["belief_class"] == "plan"
     assert stored["valid_to"] == valid_to
 
 
-def test_extraction_write_keeps_primary_user_default_when_flag_off(monkeypatch_trusted_account, monkeypatch):
-    monkeypatch.delenv("MEMORY_BELIEF_MODEL_ENABLED", raising=False)
-    uid = "uid-scope-off"
+def test_extraction_write_preserves_explicit_third_party_attribution(monkeypatch_trusted_account):
+    uid = "uid-third-party"
     now = datetime(2026, 6, 1, tzinfo=timezone.utc)
     db = _FakeDb(_control_seed(uid))
     payload = {
-        "id": "mem_flag_off",
+        "id": "mem_third_party",
         "uid": uid,
         "content": "Sam is a teammate on the launch",
-        "conversation_id": "conv-scope-off",
+        "conversation_id": "conv-third-party",
         "subject_attribution": "third_party",
         "memory_tier": MemoryTier.short_term.value,
         "created_at": now,
@@ -406,23 +348,22 @@ def test_extraction_write_keeps_primary_user_default_when_flag_off(monkeypatch_t
         "evidence": [
             {
                 "evidence_id": "ev-off",
-                "source_id": "conv-scope-off",
+                "source_id": "conv-third-party",
                 "source_type": "conversation",
                 "source_signal": "transcription",
                 "extractor_id": "test",
                 "extractor_version": "v1",
                 "artifact_ref": {},
                 "capture_confidence": 0.5,
-                "independence_group": "conv-scope-off",
+                "independence_group": "conv-third-party",
                 "redaction_status": "active",
                 "created_at": now,
             }
         ],
     }
     write_canonical_extraction_memory(uid, payload, db_client=db)
-    stored = db.docs[f"users/{uid}/memory_items/mem_flag_off"]
-    assert stored["subject_scope"] == "primary_user"
-    assert stored.get("belief_class") is None
+    stored = db.docs[f"users/{uid}/memory_items/mem_third_party"]
+    assert stored["subject_scope"] == "third_party"
 
 
 def _evidence(source_id: str, now: datetime, *, source_type: str = "conversation") -> dict:
@@ -441,9 +382,7 @@ def _evidence(source_id: str, now: datetime, *, source_type: str = "conversation
     }
 
 
-def test_api_create_without_attribution_is_primary_user(monkeypatch_trusted_account, monkeypatch):
-    monkeypatch.setenv("MEMORY_BELIEF_MODEL_ENABLED", "true")
-    monkeypatch.setattr("utils.memory.belief_evidence.schedule_belief_admission", lambda *a, **k: None)
+def test_automated_api_create_without_attribution_does_not_claim_user_ownership(monkeypatch_trusted_account):
     uid = "uid-api-scope"
     now = datetime(2026, 6, 1, tzinfo=timezone.utc)
     db = _FakeDb(_control_seed(uid))
@@ -460,12 +399,10 @@ def test_api_create_without_attribution_is_primary_user(monkeypatch_trusted_acco
         db_client=db,
     )
     stored = db.docs[f"users/{uid}/memory_items/mem_api"]
-    assert stored["subject_scope"] == "primary_user"
+    assert stored["subject_scope"] == "third_party"
 
 
-def test_x_post_legacy_assumed_is_primary_user(monkeypatch_trusted_account, monkeypatch):
-    monkeypatch.setenv("MEMORY_BELIEF_MODEL_ENABLED", "true")
-    monkeypatch.setattr("utils.memory.belief_evidence.schedule_belief_admission", lambda *a, **k: None)
+def test_x_post_legacy_assumption_does_not_establish_user_ownership(monkeypatch_trusted_account):
     uid = "uid-x-scope"
     now = datetime(2026, 6, 1, tzinfo=timezone.utc)
     db = _FakeDb(_control_seed(uid))
@@ -483,11 +420,10 @@ def test_x_post_legacy_assumed_is_primary_user(monkeypatch_trusted_account, monk
         db_client=db,
     )
     stored = db.docs[f"users/{uid}/memory_items/mem_x"]
-    assert stored["subject_scope"] == "primary_user"
+    assert stored["subject_scope"] == "third_party"
 
 
 def test_conversation_about_user_name_is_primary_user(monkeypatch_trusted_account, monkeypatch):
-    monkeypatch.setenv("MEMORY_BELIEF_MODEL_ENABLED", "true")
     uid = "uid-about-user"
     now = datetime(2026, 6, 1, tzinfo=timezone.utc)
     db = _FakeDb(_control_seed(uid))
@@ -513,7 +449,6 @@ def test_conversation_about_user_name_is_primary_user(monkeypatch_trusted_accoun
 
 
 def test_conversation_about_other_person_is_third_party(monkeypatch_trusted_account, monkeypatch):
-    monkeypatch.setenv("MEMORY_BELIEF_MODEL_ENABLED", "true")
     uid = "uid-about-sam"
     now = datetime(2026, 6, 1, tzinfo=timezone.utc)
     db = _FakeDb(_control_seed(uid))
@@ -539,7 +474,6 @@ def test_conversation_about_other_person_is_third_party(monkeypatch_trusted_acco
 
 
 def test_extractor_media_screen_is_stored_as_third_party(monkeypatch_trusted_account, monkeypatch):
-    monkeypatch.setenv("MEMORY_BELIEF_MODEL_ENABLED", "true")
     uid = "uid-media"
     now = datetime(2026, 6, 1, tzinfo=timezone.utc)
     db = _FakeDb(_control_seed(uid))
@@ -562,18 +496,7 @@ def test_extractor_media_screen_is_stored_as_third_party(monkeypatch_trusted_acc
     assert stored["subject_scope"] == "third_party"
 
 
-def test_api_create_does_not_block_on_admission_judge(monkeypatch_trusted_account, monkeypatch):
-    monkeypatch.setenv("MEMORY_BELIEF_MODEL_ENABLED", "true")
-    scheduled = []
-
-    def _schedule(*args, **kwargs):
-        scheduled.append((args, kwargs))
-
-    def _admit(*_args, **_kwargs):
-        raise AssertionError("admission judge must not run on the API create path")
-
-    monkeypatch.setattr("utils.memory.belief_evidence.schedule_belief_admission", _schedule)
-    monkeypatch.setattr("utils.memory.belief_evidence.admit_claim_against_neighbors", _admit)
+def test_automated_api_create_persists_without_belief_admission(monkeypatch_trusted_account):
     uid = "uid-api-defer"
     now = datetime(2026, 6, 1, tzinfo=timezone.utc)
     db = _FakeDb(_control_seed(uid))
@@ -589,6 +512,6 @@ def test_api_create_does_not_block_on_admission_judge(monkeypatch_trusted_accoun
         },
         db_client=db,
     )
-    assert scheduled
-    assert scheduled[0][0][:3] == (uid, "mem_api_defer", "I prefer dark mode")
-    assert f"users/{uid}/memory_items/mem_api_defer" in db.docs
+    stored = db.docs[f"users/{uid}/memory_items/mem_api_defer"]
+    assert stored["content"] == "I prefer dark mode"
+    assert stored["subject_scope"] == "third_party"

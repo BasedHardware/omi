@@ -2,15 +2,18 @@
 Tools for performing web searches using Perplexity AI.
 """
 
+from utils.generated_compute import require_current_generated_compute, generated_compute_configured
+
 import logging
 import re
 from typing import Any, cast
 
 import httpx
 from langchain_core.tools import tool  # type: ignore[reportUnknownVariableType]  # langchain @tool decorator partially typed
+from utils.executors import db_executor, run_blocking
 from utils.http_client import get_webhook_client
 from utils.llm.gateway_client import feature_auto_lane_id, get_llm_gateway_base_url, llm_gateway_headers
-from utils.log_sanitizer import sanitize
+from utils.model_text import UNTRUSTED_LEGEND, count_header, generated, truncation_note, untrusted_block
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +65,28 @@ _THIN_MISS_PHRASES = (
 )
 _THIN_MISS_PATTERN = re.compile('|'.join(re.escape(phrase) for phrase in _THIN_MISS_PHRASES), re.IGNORECASE)
 
+# Local/real-time queries (weather, nearby places, current conditions, traffic, time)
+# never benefit from retrying with founder-interview / Product Hunt primary-source text.
+_REALTIME_LOCAL_QUERY_PATTERN = re.compile(
+    r'\b('
+    r'weather|forecast|temperature|rain|snow|humidity|uv index|air quality|aqi|sunrise|sunset|'
+    r'near me|nearby|closest|nearest|open now|directions|traffic|current time|local time'
+    r')\b',
+    re.IGNORECASE,
+)
+
+
+_HISTORICAL_QUERY_PATTERN = re.compile(
+    r'\b(founded|launch(?:ed)?|built|history|founder|founders|created|started|first version|acquired|ipo)\b',
+    re.IGNORECASE,
+)
+
+
+def _is_realtime_local_query(query: str) -> bool:
+    if not query or _HISTORICAL_QUERY_PATTERN.search(query) is not None:
+        return False
+    return _REALTIME_LOCAL_QUERY_PATTERN.search(query) is not None
+
 
 @tool
 async def perplexity_web_search_tool(
@@ -93,7 +118,7 @@ async def perplexity_web_search_tool(
         query="What are the latest developments in AI in 2025?"
         Returns web search results with citations about recent AI developments
     """
-    logger.info(f"🔍 perplexity_web_search_tool called - query: {query}")
+    logger.info("🔍 perplexity_web_search_tool called")
 
     return await _perplexity_gateway_search(query)
 
@@ -102,15 +127,12 @@ async def _perplexity_gateway_search(query: str) -> str:
     try:
         response = await _post_gateway_chat_completion(query)
         if response.status_code != 200:
-            logger.error(
-                f"❌ perplexity_web_search_tool - Gateway API error: {response.status_code} - "
-                f"{sanitize(response.text[:200])}"
-            )
+            logger.error(f"❌ perplexity_web_search_tool - Gateway API error: {response.status_code}")
             return f"Error: Perplexity API returned status {response.status_code}. Please try again later."
 
         result = response.json()
         formatted = _format_perplexity_response(result)
-        if not _looks_like_thin_miss(_model_text(result)):
+        if not _looks_like_thin_miss(_model_text(result)) or _is_realtime_local_query(query):
             return formatted
 
         # Hop-2: the first retrieval stopped at the vendor marketing site.
@@ -120,10 +142,7 @@ async def _perplexity_gateway_search(query: str) -> str:
         try:
             retry_response = await _post_gateway_chat_completion(query + WEB_SEARCH_RETRIEVAL_APPENDIX)
             if retry_response.status_code != 200:
-                logger.error(
-                    f"❌ perplexity_web_search_tool - Hop-2 Gateway API error: {retry_response.status_code} - "
-                    f"{sanitize(retry_response.text[:200])}"
-                )
+                logger.error(f"❌ perplexity_web_search_tool - Hop-2 Gateway API error: {retry_response.status_code}")
                 return formatted
             return _format_perplexity_response(retry_response.json())
         except Exception as e:
@@ -139,11 +158,13 @@ async def _perplexity_gateway_search(query: str) -> str:
         logger.error("⚠️ perplexity_web_search_tool - Unexpected response format")
         return "Error: Unexpected response format from Perplexity API"
     except Exception as e:
-        logger.error(f"❌ perplexity_web_search_tool - Unexpected error: {e}")
-        return f"Error: An unexpected error occurred while searching: {str(e)}"
+        logger.error(f"❌ perplexity_web_search_tool - Unexpected error: {type(e).__name__}")
+        return "Error: An unexpected error occurred while searching. Please try again later."
 
 
 async def _post_gateway_chat_completion(content: str) -> httpx.Response:
+    if generated_compute_configured():
+        await run_blocking(db_executor, require_current_generated_compute, 'web_search', allow_byok=False)
     return await get_webhook_client().post(
         f'{get_llm_gateway_base_url()}/v1/chat/completions',
         json={
@@ -169,28 +190,63 @@ def _model_text(result: dict[str, Any]) -> str:
     return content if isinstance(content, str) else ''
 
 
+_CITATION_LIST = r'\d++(?:\s*+[,;]\s*+\d++)*+'
+_WEB_CITATION_MARKER = re.compile(
+    rf'[ \t\u00a0]*+(?:\[\s*+{_CITATION_LIST}\s*+\](?!\()|【\s*+{_CITATION_LIST}\s*+】|\[\^\s*+{_CITATION_LIST}\s*+\])'
+)
+
+
+def _strip_web_citations(text: str) -> str:
+    return _WEB_CITATION_MARKER.sub('', text)
+
+
 def _format_perplexity_response(result: dict[str, Any]) -> str:
     if 'choices' in result and len(result['choices']) > 0:
         content: Any = result['choices'][0]['message']['content']
-        formatted_result = f"Web Search Results:\n\n{content}\n\n"
+        # Strip Perplexity's raw numeric [1]/[2] citation markers so the chat model never
+        # echoes them into the reply where resolve_conversation_citations would bind them
+        # to unrelated conversation cards. Web URLs remain listed below as citations.
+        clean_content = _strip_web_citations(str(content))
+        answer = untrusted_block('Perplexity answer', generated('Web search answer', clean_content))
+        formatted_result = f"Web Search Results:\n\n{answer}\n\n"
 
         citations = _extract_citations(result)
+        displayed_citations: list[str] = []
         if citations:
-            formatted_result += "\nSources:\n"
+            formatted_result += (
+                "\n"
+                + count_header(
+                    "Web citations",
+                    shown=min(len(citations), 10),
+                    total=len(citations),
+                    order="citation order",
+                )
+                + "\n"
+            )
             for i, citation in enumerate(citations[:10], 1):
                 if isinstance(citation, dict):
                     cit = cast(dict[str, Any], citation)
                     url = cit.get('url', cit.get('citation', ''))
                     title = cit.get('title', '')
+                    citation_text = f"{i}. {title}" if title else f"{i}. Web citation"
                     if url:
-                        formatted_result += f"{i}. {title}\n   {url}\n"
+                        citation_text += f"\n   {url}"
+                    displayed_citations.append(citation_text)
                 elif isinstance(citation, str):
-                    formatted_result += f"{i}. {citation}\n"
+                    displayed_citations.append(f"{i}. {citation}")
+            formatted_result += "\n".join(untrusted_block("web citation", citation) for citation in displayed_citations)
+            if len(citations) > 10:
+                formatted_result += "\n" + truncation_note(
+                    shown=10,
+                    total=len(citations),
+                    unit="web citations",
+                    how_to_get_more="Ask for a narrower search query to inspect additional citations.",
+                )
 
         logger.info("✅ perplexity_web_search_tool - Successfully retrieved search results")
-        return formatted_result.strip()
+        return f"{formatted_result.strip()}\n\n{UNTRUSTED_LEGEND}"
 
-    logger.error(f"⚠️ perplexity_web_search_tool - Unexpected response format: {sanitize(str(result)[:200])}")
+    logger.error("⚠️ perplexity_web_search_tool - Unexpected response format")
     return "Error: Unexpected response format from Perplexity API"
 
 

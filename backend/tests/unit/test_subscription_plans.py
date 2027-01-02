@@ -11,6 +11,7 @@ backend/docs/test_isolation.md and testing/import_isolation.py.
 
 import logging
 import os
+import time
 from pathlib import Path
 from types import ModuleType
 from types import SimpleNamespace
@@ -31,6 +32,9 @@ def subscription_module():
     announcements_stub.compare_versions = lambda a, b: 0
     client_stub = ModuleType("database._client")
     client_stub.get_customer_firestore_client = MagicMock()
+    client_stub.get_data_plane_firestore_client = MagicMock()
+    client_stub.get_firestore_client = MagicMock()
+    client_stub.run_transactional = MagicMock()
 
     fakes = {
         "database.announcements": announcements_stub,
@@ -141,6 +145,15 @@ def test_can_pay_basic_stale_defers_plan_change_until_cancellation_ends(monkeypa
     monkeypatch.setattr(sub, "users_db", SimpleNamespace())
     sub.users_db.get_user_valid_subscription = lambda uid: None
     sub.users_db.get_stripe_customer_id = lambda uid: "cus_x"
+    monkeypatch.setattr(
+        sub,
+        "play_subscriptions_db",
+        SimpleNamespace(
+            get_user_fields=lambda uid: {},
+            pending_play_purchase=lambda uid, fields=None: False,
+            has_play_history=lambda fields: False,
+        ),
+    )
     # No active (non-canceling) subscription, so the basic branch proceeds.
     monkeypatch.setattr(sub, "_has_active_stripe_subscription", lambda uid: False)
 
@@ -167,6 +180,127 @@ def test_can_pay_basic_stale_defers_plan_change_until_cancellation_ends(monkeypa
     can_pay, reason = sub.can_user_make_payment("u1", target_price_id="price_current")
     assert can_pay is True
     assert "reactivate" in reason
+
+
+def _mock_new_buyer(monkeypatch, subscription_module):
+    """A buyer with no current paid subscription and no Stripe-side surprises."""
+    sub = subscription_module
+    monkeypatch.setattr(sub, "users_db", SimpleNamespace())
+    sub.users_db.get_user_valid_subscription = lambda uid: None
+    sub.users_db.get_stripe_customer_id = lambda uid: "cus_x"
+    monkeypatch.setattr(
+        sub,
+        "play_subscriptions_db",
+        SimpleNamespace(
+            get_user_fields=lambda uid: {},
+            pending_play_purchase=lambda uid, fields=None: False,
+            has_play_history=lambda fields: False,
+        ),
+    )
+    monkeypatch.setattr(sub, "_has_active_stripe_subscription", lambda uid: False)
+    monkeypatch.setattr(sub, "find_active_paid_subscription_for_user", lambda uid: None)
+
+
+def _set_catalog_prices(monkeypatch):
+    monkeypatch.setenv("STRIPE_PLUS_MONTHLY_PRICE_ID", "price_plus_monthly")
+    monkeypatch.setenv("STRIPE_UNLIMITED_V2_MONTHLY_PRICE_ID", "price_unlimited_v2_monthly")
+    monkeypatch.setenv("STRIPE_UNLIMITED_V2_ANNUAL_PRICE_ID", "price_unlimited_v2_annual")
+    monkeypatch.setenv("STRIPE_OPERATOR_MONTHLY_PRICE_ID", "price_operator_monthly")
+
+
+def _subscriber(plan, subscription_id="sub_personal", price_id=None):
+    return lambda uid, **kwargs: SimpleNamespace(
+        plan=plan,
+        status="active",
+        cancel_at_period_end=False,
+        current_period_end=2_000_000_000,
+        stripe_subscription_id=subscription_id,
+        current_price_id=price_id,
+    )
+
+
+def test_new_buyer_single_plan_rejects_retired_prices(monkeypatch, subscription_module):
+    """Omi Pro (`unlimited_v2`) is the only plan sold. A buyer with no current
+    paid subscription cannot start on a retired plan's price."""
+    sub = subscription_module
+    _mock_new_buyer(monkeypatch, sub)
+    _set_catalog_prices(monkeypatch)
+
+    for price_id in ("price_plus_monthly", "price_operator_monthly"):
+        error = sub.new_buyer_single_plan_violation("u1", price_id)
+        assert error is not None and "Omi Pro" in error, price_id
+
+
+def test_granted_plan_without_personal_subscription_is_not_exempt(monkeypatch, subscription_module):
+    """Organization grants store a one-time PaymentIntent (`pi_…`) or no id at
+    all; only a current *recurring* personal subscription exempts a caller.
+    A grant recipient is a new buyer for checkout."""
+    sub = subscription_module
+    _set_catalog_prices(monkeypatch)
+    monkeypatch.setattr(sub, "users_db", SimpleNamespace())
+    for granted_id in ("pi_org_grant", None):
+        sub.users_db.get_user_valid_subscription = _subscriber(PlanType.operator, granted_id)
+        assert sub.new_buyer_single_plan_violation("u1", "price_operator_monthly") is not None, granted_id
+
+
+def test_current_subscriber_exempt_only_for_their_own_plan(monkeypatch, subscription_module):
+    """A subscriber on a retired plan keeps managing that plan, but cannot buy
+    a different retired plan."""
+    sub = subscription_module
+    _set_catalog_prices(monkeypatch)
+    monkeypatch.setattr(sub, "users_db", SimpleNamespace())
+    sub.users_db.get_user_valid_subscription = _subscriber(PlanType.operator, price_id="price_operator_monthly")
+    assert sub.new_buyer_single_plan_violation("u1", "price_operator_monthly") is None
+    assert sub.new_buyer_single_plan_violation("u1", "price_plus_monthly") is not None
+    assert sub.new_buyer_single_plan_violation("u1", "price_unlimited_v2_monthly") is None
+
+
+def test_new_buyer_single_plan_accepts_unlimited_v2(monkeypatch, subscription_module):
+    sub = subscription_module
+    _mock_new_buyer(monkeypatch, sub)
+    _set_catalog_prices(monkeypatch)
+
+    for price_id in ("price_unlimited_v2_monthly", "price_unlimited_v2_annual"):
+        assert sub.new_buyer_single_plan_violation("u1", price_id) is None, price_id
+
+
+def test_new_buyer_single_plan_kill_switch_restores_old_targets(monkeypatch, subscription_module):
+    for off_value in ("false", "0", "off", "no"):
+        monkeypatch.setenv("NEW_BUYER_SINGLE_PLAN_ENABLED", off_value)
+        sub = subscription_module
+        _mock_new_buyer(monkeypatch, sub)
+        _set_catalog_prices(monkeypatch)
+        assert sub.new_buyer_single_plan_violation("u1", "price_plus_monthly") is None, off_value
+    monkeypatch.delenv("NEW_BUYER_SINGLE_PLAN_ENABLED", raising=False)
+
+
+def test_new_buyer_single_plan_rejection_metric_counts_by_reason_and_plan(monkeypatch, subscription_module):
+    from prometheus_client import REGISTRY
+
+    sub = subscription_module
+    _mock_new_buyer(monkeypatch, sub)
+    _set_catalog_prices(monkeypatch)
+    labels = {"reason": "non_omi_pro_price", "plan": "plus"}
+    before = REGISTRY.get_sample_value("omi_new_buyer_checkout_rejected_total", labels) or 0.0
+
+    assert sub.new_buyer_single_plan_violation("u1", "price_plus_monthly") is not None
+    assert sub.new_buyer_single_plan_violation("u1", "price_plus_monthly") is not None
+    # A rejection-free call must not move the counter.
+    assert sub.new_buyer_single_plan_violation("u1", "price_unlimited_v2_monthly") is None
+
+    after = REGISTRY.get_sample_value("omi_new_buyer_checkout_rejected_total", labels)
+    assert after == before + 2.0
+
+
+def test_retired_plan_change_allows_only_omi_pro_or_same_plan(monkeypatch, subscription_module):
+    sub = subscription_module
+    monkeypatch.delenv("NEW_BUYER_SINGLE_PLAN_ENABLED", raising=False)
+    assert sub.retired_plan_change_error(PlanType.plus, PlanType.unlimited_v2) is None
+    assert sub.retired_plan_change_error(PlanType.operator, PlanType.operator) is None
+    assert sub.retired_plan_change_error(PlanType.plus, PlanType.operator) is not None
+    assert sub.retired_plan_change_error(PlanType.unlimited_v2, PlanType.architect) is not None
+    monkeypatch.setenv("NEW_BUYER_SINGLE_PLAN_ENABLED", "false")
+    assert sub.retired_plan_change_error(PlanType.plus, PlanType.operator) is None
 
 
 def test_retained_price_matches_current_price_with_same_plan_and_interval(monkeypatch, subscription_module):
@@ -200,21 +334,25 @@ def test_price_interval_lookup_handles_price_without_recurring(monkeypatch, subs
     assert not sub.price_ids_match_plan_and_interval(configured_alias_price_id, "price_unlimited_annual")
 
 
-def test_reconcile_basic_subscription_without_stored_stripe_id(monkeypatch, subscription_module):
+async def test_reconcile_basic_subscription_without_stored_stripe_id(monkeypatch, subscription_module):
     sub = subscription_module
-    stored = SimpleNamespace(plan=PlanType.basic, stripe_subscription_id=None, current_period_end=None)
+    stored = SimpleNamespace(plan=PlanType.basic, stripe_subscription_id=None, current_period_end=None, provider=None)
+    monkeypatch.setattr(sub.stripe_uid_heal, "stripe_binding_guard_state", lambda uid: "legacy")
     recovered = MagicMock()
     recovered.model_dump.return_value = {"stripe_subscription_id": "sub_recovered"}
-    users_db = SimpleNamespace(update_user_subscription=MagicMock())
+    users_db = SimpleNamespace(update_user_subscription=MagicMock(), get_stripe_customer_id=lambda uid: "cus_fixture")
     monkeypatch.setattr(sub, "users_db", users_db)
-    monkeypatch.setattr(sub, "find_active_paid_subscription_for_user", lambda uid: recovered)
+    monkeypatch.setattr(sub, "_find_active_paid_subscription_for_customer", lambda uid, customer_id: recovered)
 
-    assert sub.reconcile_basic_plan_with_stripe("u1", stored) is recovered
-    users_db.update_user_subscription.assert_called_once_with("u1", {"stripe_subscription_id": "sub_recovered"})
+    assert await sub.reconcile_basic_plan_with_stripe("u1", stored) is recovered
+    users_db.update_user_subscription.assert_called_once_with(
+        "u1",
+        {"stripe_subscription_id": "sub_recovered"},
+        stripe_write=sub.StripeSubscriptionWrite(stored, None, "cus_fixture"),
+    )
 
 
 def test_unlimited_transcription_plan_skips_monthly_usage_scan(monkeypatch, subscription_module):
-    monkeypatch.setattr(subscription_module, 'is_trial_paywalled', lambda uid, source=None, **kw: False)
     monkeypatch.setattr(subscription_module.users_db, 'is_byok_active', lambda uid: False, raising=False)
     monkeypatch.setattr(subscription_module, 'get_byok_key', lambda provider: None)
     monkeypatch.setattr(
@@ -230,8 +368,12 @@ def test_unlimited_transcription_plan_skips_monthly_usage_scan(monkeypatch, subs
     monthly_usage.assert_not_called()
 
 
-def test_bounded_transcription_plan_reads_monthly_usage_and_enforces_cap(monkeypatch, subscription_module):
-    monkeypatch.setattr(subscription_module, 'is_trial_paywalled', lambda uid, source=None, **kw: False)
+def test_free_never_reads_monthly_usage(monkeypatch, subscription_module):
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    from tests.unit.cloud_admission_enrollment import enroll_everyone_named
+
+    enroll_everyone_named(monkeypatch)
+    monkeypatch.setattr(subscription_module.cloud_admission_grace, 'read_funding', lambda *a, **k: (None, None, None))
     monkeypatch.setattr(subscription_module.users_db, 'is_byok_active', lambda uid: False, raising=False)
     monkeypatch.setattr(subscription_module, 'get_byok_key', lambda provider: None)
     monkeypatch.setattr(
@@ -247,7 +389,7 @@ def test_bounded_transcription_plan_reads_monthly_usage_and_enforces_cap(monkeyp
     monkeypatch.setattr(subscription_module, 'get_monthly_usage_for_subscription', monthly_usage)
 
     assert subscription_module.has_transcription_credits('uid') is False
-    monthly_usage.assert_called_once_with('uid')
+    monthly_usage.assert_not_called()
 
 
 def test_zero_transcription_allowance_is_exhausted_not_unlimited(monkeypatch, subscription_module):
@@ -273,7 +415,8 @@ def test_malformed_transcription_allowance_fails_loudly(monkeypatch, subscriptio
 
 
 def _stub_remaining_deps(monkeypatch, subscription_module, plan, used_seconds):
-    monkeypatch.setattr(subscription_module, 'is_trial_paywalled', lambda uid, source=None, **kw: False)
+    monkeypatch.setattr(subscription_module.cloud_admission_grace, 'read_funding', lambda *a, **k: (None, None, None))
+    monkeypatch.setattr(subscription_module.credits, 'read_credit', lambda *a, **k: None)
     monkeypatch.setattr(subscription_module.users_db, 'is_byok_active', lambda uid: False, raising=False)
     monkeypatch.setattr(subscription_module, 'get_byok_key', lambda provider: None)
     monkeypatch.setattr(
@@ -293,14 +436,13 @@ def test_remaining_transcription_seconds_enforces_plus_bounded_cap(monkeypatch, 
     # Plus is a paid plan but carries a bounded 1500-min/month transcription cap. The
     # remaining seconds must be reported (so the freemium on-device switch can fire), not
     # short-circuited to None as if the plan were unlimited.
-    cap = subscription_module.PLUS_TIER_MONTHLY_SECONDS_LIMIT
-    assert cap and cap > 0  # Plus is bounded by construction
+    cap = 90_000
     _stub_remaining_deps(monkeypatch, subscription_module, PlanType.plus, used_seconds=cap - 10000)
     assert subscription_module.get_remaining_transcription_seconds('uid') == 10000
 
 
 def test_remaining_transcription_seconds_zero_at_plus_cap(monkeypatch, subscription_module):
-    cap = subscription_module.PLUS_TIER_MONTHLY_SECONDS_LIMIT
+    cap = 90_000
     _stub_remaining_deps(monkeypatch, subscription_module, PlanType.plus, used_seconds=cap + 5000)
     assert subscription_module.get_remaining_transcription_seconds('uid') == 0
 
@@ -327,8 +469,7 @@ def test_plus_and_unlimited_v2_price_ids_resolve(monkeypatch, subscription_modul
 def test_plus_is_capped_unlimited_v2_is_unlimited(subscription_module):
     plus = subscription_module.get_plan_limits(PlanType.plus)
     max_ = subscription_module.get_plan_limits(PlanType.unlimited_v2)
-    assert plus.transcription_seconds == subscription_module.PLUS_TIER_MONTHLY_SECONDS_LIMIT
-    assert plus.transcription_seconds and plus.transcription_seconds > 0
+    assert plus.transcription_seconds == 90_000
     assert max_.transcription_seconds is None
     assert subscription_module.is_paid_plan(PlanType.plus) is True
     assert subscription_module.is_paid_plan(PlanType.unlimited_v2) is True
@@ -364,21 +505,171 @@ def test_plus_and_unlimited_v2_features_state_transcription_limits(subscription_
     unlim_mobile = m.get_plan_features(PlanType.unlimited_v2, simplified=True)
 
     assert any("minutes of transcription" in f for f in plus_mobile), plus_mobile
-    assert any(f"{m.PLUS_TIER_MINUTES_LIMIT_PER_MONTH:,}" in f for f in plus_mobile), plus_mobile
+    assert any("1,500" in f for f in plus_mobile), plus_mobile
     assert any("Unlimited transcription" in f for f in unlim_mobile), unlim_mobile
     # Must not leak the Free-tier "Unlimited listening time" fallback.
     assert not any("listening" in f for f in plus_mobile), plus_mobile
 
 
-def test_basic_feature_defaults_project_from_plan_limits(monkeypatch, subscription_module):
-    monkeypatch.setattr(
-        subscription_module,
-        'get_plan_limits',
-        lambda plan: SimpleNamespace(transcription_seconds=600, words_transcribed=7, insights_gained=9),
-    )
+def test_basic_features_show_one_listening_allowance(subscription_module):
+    assert subscription_module.get_plan_features(PlanType.basic) == [
+        '300 minutes of listening per month',
+        'Unlimited words transcribed',
+        'Unlimited insights',
+        'Unlimited memories',
+    ]
 
-    features = subscription_module.get_plan_features(PlanType.basic)
 
-    assert '10 minutes of listening per month' in features
-    assert '7 words transcribed per month' in features
-    assert '9 insights per month' in features
+def test_free_plan_features_without_monthly_cloud_minutes_name_phone_transcription(subscription_module):
+    features = subscription_module.get_plan_features(PlanType.basic, monthly_cloud_minutes=False)
+    assert features == [
+        'Unlimited transcription on your phone',
+        'Cloud transcription on paid plans',
+        'Unlimited insights',
+        'Unlimited memories',
+    ]
+    assert not any('per month' in feature for feature in features)
+    # Paid plans never change with the flag.
+    assert subscription_module.get_plan_features(
+        PlanType.unlimited, monthly_cloud_minutes=False
+    ) == subscription_module.get_plan_features(PlanType.unlimited)
+
+
+def _uploads_use_cloud(module, uid, plan, mode='managed', reason='plan_within_allowance', window_ends_at=None):
+    return module.free_plan_uploads_use_cloud(uid, plan, module.TranscriptionAllowance(mode, 0, reason), window_ends_at)
+
+
+def test_a_free_account_something_else_pays_for_still_uploads(subscription_module, monkeypatch):
+    """Panel F3: support credit, grace and BYOK are admitted under the gate, so uploads are not "refused"."""
+    monkeypatch.setattr(subscription_module, 'cloud_admission_upload_scope', lambda uid, phone_first: 'percent')
+    for reason in ('support_credit', 'trial_charge_declined', 'byok'):
+        assert _uploads_use_cloud(subscription_module, 'u', PlanType.basic, reason=reason) is True
+    assert _uploads_use_cloud(subscription_module, 'u', PlanType.basic) is False
+    for reason in ('plan_allowance_exhausted', 'allowance_unavailable'):
+        assert _uploads_use_cloud(subscription_module, 'u', PlanType.basic, 'on_device', reason) is False
+    # A percentage account keeps its monthly minutes, but its first week pays for uploads until it ends.
+    now = int(time.time())
+    assert _uploads_use_cloud(subscription_module, 'u', PlanType.basic, window_ends_at=now + 60) is True
+    assert _uploads_use_cloud(subscription_module, 'u', PlanType.basic, window_ends_at=now - 60) is False
+
+
+@pytest.mark.parametrize('uid,live,uploads', [('named', False, False), ('percent', True, False), ('other', True, True)])
+def test_the_per_account_gate_is_asked_with_the_uid(subscription_module, monkeypatch, uid, live, uploads):
+    """The gate is per account, and a percentage stage refuses uploads while live minutes stay."""
+
+    def enabled(uid: str) -> bool:
+        return uid == 'named'
+
+    def upload_scope(uid: str, phone_first: bool):
+        assert phone_first is True
+        return uid if uid in ('named', 'percent') else None
+
+    monkeypatch.setattr(subscription_module, 'cloud_admission_enabled', enabled)
+    monkeypatch.setattr(subscription_module, 'cloud_admission_upload_scope', upload_scope)
+    assert subscription_module.free_plan_has_monthly_minutes(uid, PlanType.basic) is live
+    assert _uploads_use_cloud(subscription_module, uid, PlanType.basic) is uploads
+    assert _uploads_use_cloud(subscription_module, uid, PlanType.unlimited) is True
+
+
+def test_the_pairing_window_end_is_sent_only_when_known():
+    from models.users import TranscriptionAllowanceSnapshot
+
+    assert 'pairing_cloud_window_ends_at' not in TranscriptionAllowanceSnapshot(mode='managed').model_dump()
+    known = TranscriptionAllowanceSnapshot(mode='managed', pairing_cloud_window_ends_at=1_800_000_000)
+    assert known.model_dump()['pairing_cloud_window_ends_at'] == 1_800_000_000
+
+
+@pytest.mark.parametrize(
+    'platform,version,capable',
+    [
+        ('macos', '0.12.196', False),
+        ('macos', '0.12.197', True),
+        ('macos', '0.12.198', True),
+        ('macos', None, False),
+        ('windows', '1.0.35', False),
+        ('windows', None, False),
+        ('ios', '1.0.552', False),
+        ('android', '1.0.552', False),
+        ('web', '0.1.0', True),
+        ('web', '0.0.9', False),
+        ('web', None, False),
+        ('web', 'invalid', False),
+        (None, '0.1.0', False),
+        ('desktop', '99.0.0', False),
+    ],
+)
+def test_true_plan_wire_capability_boundaries(subscription_module, monkeypatch, platform, version, capable):
+    def compare(a, b):
+        left, right = tuple(map(int, a.split('.'))), tuple(map(int, b.split('.')))
+        return (left > right) - (left < right)
+
+    monkeypatch.setattr(subscription_module, 'compare_versions', compare)
+    for plan in (PlanType.plus, PlanType.unlimited_v2):
+        expected = plan if capable else PlanType.unlimited
+        assert subscription_module.wire_plan_for_client(plan, platform, version) == expected
+
+
+def test_macos_capability_floor_remains_operator_configurable(subscription_module, monkeypatch):
+    from utils import plan_wire_capabilities
+
+    monkeypatch.setattr(plan_wire_capabilities, 'MIN_MACOS_VERSION', '99.0.0')
+    monkeypatch.setattr(subscription_module, 'compare_versions', lambda a, b: -1)
+    assert subscription_module.wire_plan_for_client(PlanType.plus, 'macos', '0.12.197') == PlanType.unlimited
+
+
+@pytest.mark.parametrize('platform', ['ios', 'android', 'macos', 'windows', 'web'])
+@pytest.mark.parametrize('plan', [PlanType.plus, PlanType.unlimited_v2])
+def test_declared_safe_decoder_receives_true_plan_before_version_resolves(subscription_module, platform, plan):
+    assert subscription_module.wire_plan_for_client(plan, platform, None, '1') == plan
+
+
+@pytest.mark.parametrize('capability', [None, '', '0', '2', 'true'])
+def test_absent_or_unrecognized_capability_keeps_old_clients_safe(subscription_module, monkeypatch, capability):
+    monkeypatch.setattr(subscription_module, 'compare_versions', lambda a, b: -1)
+    assert subscription_module.wire_plan_for_client(PlanType.plus, 'ios', '1.0.0', capability) == PlanType.unlimited
+    assert subscription_module.wire_plan_for_client(PlanType.plus, 'unknown', '1.0.0', '1') == PlanType.unlimited
+
+
+@pytest.mark.parametrize('plan', [PlanType.basic, PlanType.unlimited, PlanType.operator, PlanType.architect])
+def test_capability_never_changes_plan_membership(subscription_module, plan):
+    assert subscription_module.wire_plan_for_client(plan, 'ios', None, '1') == plan
+
+
+@pytest.mark.parametrize('desktop_floor,windows_floor', [(None, None), ('0.12.197', None), ('0.12.197', '2.0.0')])
+def test_windows_import_time_floor_does_not_inherit_macos(monkeypatch, desktop_floor, windows_floor):
+    import importlib.util
+
+    for name, value in [
+        ('PLUS_UNLIMITED_V2_MIN_DESKTOP_VERSION', desktop_floor),
+        ('PLUS_UNLIMITED_V2_MIN_WINDOWS_VERSION', windows_floor),
+    ]:
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    spec = importlib.util.spec_from_file_location('windows_floor_fixture', _BACKEND / 'utils/plan_wire_capabilities.py')
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    def compare(a, b):
+        left, right = tuple(map(int, a.split('.'))), tuple(map(int, b.split('.')))
+        return (left > right) - (left < right)
+
+    assert module.MIN_WINDOWS_VERSION == (windows_floor or '99.0.0')
+    assert not module.understands_plan_identity('windows', '1.0.35', None, compare)
+    assert module.understands_plan_identity('macos', '0.12.197', None, compare)
+    if windows_floor:
+        assert module.understands_plan_identity('windows', '2.0.0', None, compare)
+
+
+@pytest.mark.parametrize('interval', ['Monthly', 'Annual'])
+def test_operator_wire_title_preserves_released_macos_price_ownership(subscription_module, interval):
+    # Released normalizedPlanId routes titles containing "pro" to Architect.
+    # Payments appends these intervals to the definition title; the old merger
+    # then unions those prices into that inferred plan, even when IDs are sent.
+    definition = next(d for d in subscription_module.get_paid_plan_definitions() if d['plan_id'] == 'operator')
+    title = f"{definition['title']} {interval}".lower()
+    assert definition['title'] == 'Operator'
+    assert 'operator' in title and 'pro' not in title
+    assert subscription_module.PLAN_DISPLAY_NAMES[PlanType.operator] == 'Pro'

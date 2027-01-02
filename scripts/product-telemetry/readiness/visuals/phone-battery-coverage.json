@@ -1,0 +1,35 @@
+{
+  "display": "ActionsBar",
+  "chartSettings": {
+    "xAxis": {
+      "column": "capture"
+    },
+    "yAxis": [
+      {
+        "column": "iOS",
+        "settings": {
+          "formatting": {
+            "style": "number",
+            "suffix": " h",
+            "decimalPlaces": 2
+          }
+        }
+      },
+      {
+        "column": "Android",
+        "settings": {
+          "formatting": {
+            "style": "number",
+            "suffix": " h",
+            "decimalPlaces": 2
+          }
+        }
+      }
+    ],
+    "showLegend": true,
+    "showNullsAsZero": false,
+    "leftYAxisSettings": {
+      "label": "Observed hours"
+    }
+  }
+}

@@ -1,15 +1,17 @@
+import 'package:omi/services/wals/local_wal_sync.dart';
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:path_provider/path_provider.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/services/devices/connectors/device_connection.dart';
+import 'package:omi/services/devices/connectors/limitless_clock_drift.dart';
 import 'package:omi/services/devices/connectors/limitless_connection.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/device_capture_clock.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/logger.dart';
@@ -41,7 +43,20 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
 
   IWalSyncListener listener;
 
-  FlashPageWalSyncImpl(this.listener);
+  final DateTime Function() _clock;
+
+  FlashPageWalSyncImpl(this.listener, {DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
+
+  @visibleForTesting
+  set testWals(List<Wal> wals) => _wals = wals;
+
+  @visibleForTesting
+  set testDevice(BtDevice? device) => _device = device;
+
+  DeviceConnection? _testConnection;
+
+  @visibleForTesting
+  set testConnection(DeviceConnection? connection) => _testConnection = connection;
 
   @override
   void setLocalSync(LocalWalSync localSync) {
@@ -85,7 +100,7 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
   }
 
   Future<Map<String, int>?> _getStorageStatus(String deviceId) async {
-    var connection = await ServiceManager.instance().device.ensureConnection(deviceId);
+    var connection = _testConnection ?? await ServiceManager.instance().device.ensureConnection(deviceId);
     if (connection == null) return null;
 
     try {
@@ -98,14 +113,9 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
   }
 
   Future<void> _acknowledgeProcessedData(String deviceId, int upToIndex) async {
-    var connection = await ServiceManager.instance().device.ensureConnection(deviceId);
-    if (connection is LimitlessDeviceConnection) {
-      try {
-        await connection.acknowledgeProcessedData(upToIndex);
-      } catch (e) {
-        Logger.debug('FlashPageSync: Could not acknowledge processed data: $e');
-      }
-    }
+    final connection = _testConnection ?? await ServiceManager.instance().device.ensureConnection(deviceId);
+    if (connection is! LimitlessDeviceConnection) throw StateError('Device is unavailable');
+    await connection.acknowledgeProcessedData(upToIndex);
   }
 
   Future<void> _enableRealTimeMode(String deviceId) async {
@@ -123,11 +133,14 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
 
   @override
   Future deleteWal(Wal wal) async {
-    _wals.removeWhere((w) => w.id == wal.id);
-
-    if (_device != null && wal.status == WalStatus.synced) {
-      await _acknowledgeProcessedData(_device!.id, wal.storageTotalBytes);
+    if (wal.storage != WalStorage.flashPage || !_wals.any((w) => w.id == wal.id)) return;
+    // Flash-page ACK releases processed audio; it is not a targeted erase for
+    // pending recordings. Keep unsupported or active deletes visible (#24783).
+    if (_isSyncing || wal.isSyncing || wal.status != WalStatus.synced || _device?.id != wal.device) {
+      throw StateError('Device deletion is unavailable for this recording');
     }
+    await _acknowledgeProcessedData(wal.device, wal.storageTotalBytes);
+    _wals.removeWhere((w) => w.id == wal.id);
 
     listener.onWalUpdated();
   }
@@ -160,9 +173,14 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
     int estimatedSeconds = (pageCount * secondsPerFlashPage).round();
 
     if (pageCount > 30) {
-      int timerStart = DateTime.now().millisecondsSinceEpoch ~/ 1000 - estimatedSeconds;
+      // Wal.id is device_timerStart, and this list is rebuilt on connect, on every
+      // discovery and after every sync pass. Keep the start estimated when this
+      // backlog (same pendant, same first page) was listed, so the recording keeps
+      // its id; a fresh estimate from the clock gave it a new id on every rebuild.
+      final listed = _wals.where((w) => w.device == deviceId && w.storageOffset == _oldestPage).firstOrNull;
+      int timerStart = listed?.timerStart ?? DateTime.now().millisecondsSinceEpoch ~/ 1000 - estimatedSeconds;
 
-      var connection = await ServiceManager.instance().device.ensureConnection(deviceId);
+      var connection = _testConnection ?? await ServiceManager.instance().device.ensureConnection(deviceId);
       if (connection == null) return [];
       var pd = await device.getDeviceInfo(connection);
       String deviceModel = pd.modelNumber.isNotEmpty ? pd.modelNumber : "Limitless";
@@ -259,6 +277,7 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
         wal.syncStartedAt = null;
         wal.syncEtaSeconds = null;
         wal.syncSpeedKBps = null;
+        wal.deviceDownloadFraction = null;
         listener.onWalUpdated();
 
         if (!completed && _cancelRequested) {
@@ -296,9 +315,12 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
   Future<SyncLocalFilesResponse?> syncWal({required Wal wal, IWalSyncProgressListener? progress}) async {
     _cancelRequested = false;
     _lastStallReason = FlashSyncStallReason.none;
-    final matches = _wals.where((w) => w == wal).toList();
-    if (matches.isEmpty) return null;
-    final walToSync = matches.first;
+    // The list is rebuilt with new Wal objects when the pendant connects, on every
+    // discovery wake and after each sync pass, while a recording page keeps the Wal
+    // it was opened with. Match by id, as deleteWal does; the listing keeps the id.
+    final walToSync = _wals.where((w) => w.storage == wal.storage && w.id == wal.id).firstOrNull;
+    // Transfer to Phone reports any normal return as complete.
+    if (walToSync == null) throw Exception('Device recording list changed; go back and try again');
 
     walToSync.isSyncing = true;
     walToSync.syncStartedAt = DateTime.now();
@@ -315,8 +337,14 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
     walToSync.syncStartedAt = null;
     walToSync.syncEtaSeconds = null;
     walToSync.syncSpeedKBps = null;
+    walToSync.deviceDownloadFraction = null;
 
     listener.onWalUpdated();
+    // A stall or error leaves the rest of the audio on the pendant. Only a user
+    // cancel may return quietly; anything else would read as a finished transfer.
+    if (!completed && !_cancelRequested) {
+      throw Exception('Device transfer incomplete; recording kept on device');
+    }
     return null;
   }
 
@@ -325,10 +353,12 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
   Future<bool> _syncWal(Wal wal, IWalSyncProgressListener? progress, {int? globalStartPage, int? globalEndPage}) async {
     if (_device == null) return false;
 
+    final admittedGeneration = _localSync?.sessionGeneration ?? -1;
+
     String deviceId = _device!.id;
 
     try {
-      var connection = await ServiceManager.instance().device.ensureConnection(deviceId);
+      var connection = _testConnection ?? await ServiceManager.instance().device.ensureConnection(deviceId);
       if (connection == null) {
         Logger.debug("FlashPageSync: Could not get connection");
         DebugLogManager.logWarning('Flash page sync: could not get device connection');
@@ -354,6 +384,9 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
       int emptyExtractions = 0;
       const maxEmptyExtractions = 60;
       int? lastProcessedIndex;
+      int? lastDurablePageIndex;
+      int? lastAcknowledgedIndex;
+      int? batchMaxIndex;
 
       final DateTime syncStartTime = DateTime.now();
 
@@ -370,12 +403,37 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
 
         List<List<int>>? pendingFrames;
         int? pendingTimestamp;
+        int? pendingMaxIndex;
 
         if (pageData != null) {
+          // The connector validates each range internally. A retry can replay
+          // earlier pages if the pendant did not receive the preceding ACK.
+          final first = pageData['first_index'] as int?;
+          if (first == null || (lastProcessedIndex == null ? first > startPage : first != lastProcessedIndex + 1)) {
+            break;
+          }
+          if (pageData['page_gap'] == true) syncComplete = true;
           emptyExtractions = 0;
 
           final opusFrames = pageData['opus_frames'] as List<List<int>>? ?? [];
-          final timestampMs = pageData['timestamp_ms'] as int? ?? DateTime.now().millisecondsSinceEpoch;
+          // Pendant flash pages keep the RTC they were written under. Subtract the
+          // connect-time drift so filenames/session gaps match real-time conversations (#5734).
+          // Only correct when a real page timestamp was parsed — DateTime.now() fallback
+          // is already phone time and must not be double-corrected.
+          final rawTimestampMs = pageData['timestamp_ms'] as int?;
+          final phoneNowMs = _clock().millisecondsSinceEpoch;
+          var timestampMs = LimitlessClockDrift.correctedFlashPageTimestampMs(
+            pageTimestampMs: rawTimestampMs,
+            clockDriftOffsetMs: limitlessConnection.clockDriftOffsetMs,
+            phoneNowMs: phoneNowMs,
+          );
+          if (!deviceCaptureClockRepairOff &&
+              (!LimitlessClockDrift.isUsableDeviceTimestamp(rawTimestampMs) ||
+                  !useDeviceCaptureTime(timestampMs ~/ 1000, phoneNowMs ~/ 1000))) {
+            // Unknown time is not a recording gap. Estimate from this batch's
+            // decoded duration at persistence, with its own clock-run token.
+            timestampMs = 0;
+          }
           final maxIndex = pageData['max_index'] as int?;
 
           if (maxIndex != null && (lastProcessedIndex == null || maxIndex > lastProcessedIndex)) {
@@ -405,6 +463,7 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
             }
 
             final double reportCap = globalStartPage != null ? 0.99 : 0.95;
+            wal.deviceDownloadFraction = progressPercent.clamp(0.0, 1.0);
             progress?.onWalSyncedProgress(progressPercent.clamp(0.0, reportCap), speedKBps: wal.syncSpeedKBps);
             listener.onWalUpdated();
           }
@@ -417,6 +476,7 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
                 shouldSave = true;
                 pendingFrames = opusFrames;
                 pendingTimestamp = timestampMs;
+                pendingMaxIndex = maxIndex;
               }
             }
 
@@ -425,7 +485,13 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
                 batchMinTimestamp = timestampMs;
               }
               accumulatedFrames.addAll(opusFrames);
+              batchMaxIndex = maxIndex;
             }
+          } else if (accumulatedFrames.isEmpty) {
+            // Diagnostic pages have no audio. Never advance past buffered audio.
+            lastDurablePageIndex = maxIndex;
+          } else {
+            batchMaxIndex = maxIndex;
           }
         } else {
           emptyExtractions++;
@@ -438,11 +504,12 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
         }
 
         // Send periodic ACK for diagnostic-only pages (no audio accumulated)
-        if (pageData != null && !shouldSave && accumulatedFrames.isEmpty && lastProcessedIndex != null) {
+        if (pageData != null && !shouldSave && accumulatedFrames.isEmpty && lastDurablePageIndex != null) {
           if (DateTime.now().difference(lastSaveTime) >= _persistBatchDuration) {
             try {
-              await limitlessConnection.acknowledgeProcessedData(lastProcessedIndex);
-              Logger.debug("FlashPageSync: Diagnostic-only ACK sent for page $lastProcessedIndex");
+              await limitlessConnection.acknowledgeProcessedData(lastDurablePageIndex);
+              lastAcknowledgedIndex = lastDurablePageIndex;
+              Logger.debug("FlashPageSync: Diagnostic-only ACK sent for page $lastDurablePageIndex");
               lastSaveTime = DateTime.now();
             } catch (e) {
               Logger.debug("FlashPageSync: Diagnostic ACK failed: $e");
@@ -451,35 +518,38 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
         }
 
         if (shouldSave && accumulatedFrames.isNotEmpty) {
-          final filePath = await _saveBatchToFile(
+          await _saveBatchToFile(
             accumulatedFrames,
             batchMinTimestamp ?? DateTime.now().millisecondsSinceEpoch,
             wal,
+            admittedGeneration,
           );
 
-          if (filePath != null) {
-            filesSaved++;
-            Logger.debug(
-              "FlashPageSync: Saved batch #$filesSaved to disk (${accumulatedFrames.length} frames, ts=$batchMinTimestamp)",
-            );
+          filesSaved++;
+          Logger.debug(
+            "FlashPageSync: Saved batch #$filesSaved to disk (${accumulatedFrames.length} frames, ts=$batchMinTimestamp)",
+          );
 
-            if (lastProcessedIndex != null) {
-              try {
-                await limitlessConnection.acknowledgeProcessedData(lastProcessedIndex);
-                Logger.debug("FlashPageSync: Incremental ACK sent for page $lastProcessedIndex");
-              } catch (e) {
-                Logger.debug("FlashPageSync: Incremental ACK failed: $e");
-              }
+          if (batchMaxIndex != null) {
+            lastDurablePageIndex = batchMaxIndex;
+            try {
+              await limitlessConnection.acknowledgeProcessedData(lastDurablePageIndex);
+              lastAcknowledgedIndex = lastDurablePageIndex;
+              Logger.debug("FlashPageSync: Incremental ACK sent for page $lastDurablePageIndex");
+            } catch (e) {
+              Logger.debug("FlashPageSync: Incremental ACK failed: $e");
             }
           }
 
           accumulatedFrames.clear();
           batchMinTimestamp = null;
+          batchMaxIndex = null;
           lastSaveTime = DateTime.now();
 
           if (pendingFrames != null && pendingFrames.isNotEmpty) {
             accumulatedFrames.addAll(pendingFrames);
             batchMinTimestamp = pendingTimestamp;
+            batchMaxIndex = pendingMaxIndex;
           }
         }
 
@@ -503,27 +573,29 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
 
           // Save any accumulated frames before cancelling
           if (accumulatedFrames.isNotEmpty) {
-            final filePath = await _saveBatchToFile(
+            await _saveBatchToFile(
               accumulatedFrames,
               batchMinTimestamp ?? DateTime.now().millisecondsSinceEpoch,
               wal,
+              admittedGeneration,
             );
-            if (filePath != null) {
-              filesSaved++;
-              Logger.debug("FlashPageSync: Saved batch before cancel #$filesSaved to disk");
-            }
+            filesSaved++;
+            Logger.debug("FlashPageSync: Saved batch before cancel #$filesSaved to disk");
+            if (batchMaxIndex != null) lastDurablePageIndex = batchMaxIndex;
             accumulatedFrames.clear();
+            batchMaxIndex = null;
           }
 
           // Send ACK for processed data
-          if (lastProcessedIndex != null) {
+          if (lastDurablePageIndex != null) {
             try {
-              await limitlessConnection.acknowledgeProcessedData(lastProcessedIndex);
-              Logger.debug("FlashPageSync: Cancel ACK sent for page $lastProcessedIndex");
+              await limitlessConnection.acknowledgeProcessedData(lastDurablePageIndex);
+              lastAcknowledgedIndex = lastDurablePageIndex;
+              Logger.debug("FlashPageSync: Cancel ACK sent for page $lastDurablePageIndex");
 
               // Update WAL to reflect remaining pages (for next sync attempt)
-              wal.storageOffset = lastProcessedIndex + 1;
-              final remainingPages = endPage - lastProcessedIndex;
+              wal.storageOffset = lastDurablePageIndex + 1;
+              final remainingPages = endPage - lastDurablePageIndex;
               wal.seconds = (remainingPages * secondsPerFlashPage).round();
               Logger.debug(
                 "FlashPageSync: Updated WAL - new start page: ${wal.storageOffset}, remaining: $remainingPages pages",
@@ -537,6 +609,7 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
           _isSyncing = false;
           wal.syncEtaSeconds = null;
           wal.syncSpeedKBps = null;
+          wal.deviceDownloadFraction = null;
           listener.onWalUpdated();
 
           await limitlessConnection.enableRealTimeMode();
@@ -552,22 +625,23 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
       }
 
       if (accumulatedFrames.isNotEmpty) {
-        final filePath = await _saveBatchToFile(
+        await _saveBatchToFile(
           accumulatedFrames,
           batchMinTimestamp ?? DateTime.now().millisecondsSinceEpoch,
           wal,
+          admittedGeneration,
         );
-        if (filePath != null) {
-          filesSaved++;
-          Logger.debug("FlashPageSync: Saved final batch #$filesSaved to disk");
+        filesSaved++;
+        Logger.debug("FlashPageSync: Saved final batch #$filesSaved to disk");
+        if (batchMaxIndex != null) lastDurablePageIndex = batchMaxIndex;
 
-          if (lastProcessedIndex != null) {
-            try {
-              await limitlessConnection.acknowledgeProcessedData(lastProcessedIndex);
-              Logger.debug("FlashPageSync: Final ACK sent for page $lastProcessedIndex");
-            } catch (e) {
-              Logger.debug("FlashPageSync: Final ACK failed: $e");
-            }
+        if (lastDurablePageIndex != null) {
+          try {
+            await limitlessConnection.acknowledgeProcessedData(lastDurablePageIndex);
+            lastAcknowledgedIndex = lastDurablePageIndex;
+            Logger.debug("FlashPageSync: Final ACK sent for page $lastDurablePageIndex");
+          } catch (e) {
+            Logger.debug("FlashPageSync: Final ACK failed: $e");
           }
         }
       }
@@ -577,20 +651,22 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
       // Clear sync progress info
       wal.syncEtaSeconds = null;
       wal.syncSpeedKBps = null;
+      wal.deviceDownloadFraction = null;
 
       listener.onWalUpdated();
 
       // Final ACK before switching to real-time mode
-      if (lastProcessedIndex != null) {
+      if (lastDurablePageIndex != null) {
         try {
-          await limitlessConnection.acknowledgeProcessedData(lastProcessedIndex);
-          Logger.debug("FlashPageSync: Sent final ACK for index $lastProcessedIndex before switching to real-time");
+          await limitlessConnection.acknowledgeProcessedData(lastDurablePageIndex);
+          lastAcknowledgedIndex = lastDurablePageIndex;
+          Logger.debug("FlashPageSync: Sent final ACK for index $lastDurablePageIndex before switching to real-time");
         } catch (e) {
           Logger.debug("FlashPageSync: Final cleanup ACK failed: $e");
         }
       }
 
-      final bool reachedEnd = lastProcessedIndex != null && lastProcessedIndex >= endPage;
+      final bool reachedEnd = lastAcknowledgedIndex != null && lastAcknowledgedIndex >= endPage;
 
       // On a stall, classify it while still in batch mode (device-status
       // requests are answered in any mode — the RX handler parses them on
@@ -626,14 +702,10 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
         return true; // Fully drained — safe for the caller to mark this WAL synced
       }
 
-      // Stalled before the newest page. Advance the WAL to the first page we
-      // have NOT pulled and leave it 'miss' (mirrors the cancel path above), so
-      // the next sync resumes from here instead of marking the whole range
-      // synced after only a partial download. refreshWalsFromDevice() re-reads
-      // the device's advanced pointer on the next Sync.
-      if (lastProcessedIndex != null) {
-        wal.storageOffset = lastProcessedIndex + 1;
-        final remainingPages = endPage - lastProcessedIndex;
+      // Keep the WAL resumable at the last successfully sent ACK.
+      if (lastAcknowledgedIndex != null) {
+        wal.storageOffset = lastAcknowledgedIndex + 1;
+        final remainingPages = endPage - lastAcknowledgedIndex;
         wal.seconds = (remainingPages * secondsPerFlashPage).round();
         Logger.debug(
           "FlashPageSync: Partial download — resume start page ${wal.storageOffset}, $remainingPages pages remaining",
@@ -642,6 +714,7 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
       DebugLogManager.logEvent('flash_page_download_partial', {
         'filesSaved': filesSaved,
         'lastProcessedIndex': lastProcessedIndex ?? 0,
+        'lastDurablePageIndex': lastDurablePageIndex ?? -1,
         'endPage': endPage,
         'stallReason': _lastStallReason.name,
       });
@@ -654,6 +727,7 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
       // Clear sync progress info on error
       wal.syncEtaSeconds = null;
       wal.syncSpeedKBps = null;
+      wal.deviceDownloadFraction = null;
 
       listener.onWalUpdated();
       try {
@@ -663,65 +737,38 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
     }
   }
 
-  /// Saves a batch of frames to disk and registers with LocalWalSync for later upload.
-  Future<String?> _saveBatchToFile(List<List<int>> frames, int timestampMs, Wal sourceWal) async {
-    if (frames.isEmpty) return null;
-
-    try {
-      final random = DateTime.now().microsecondsSinceEpoch % 10000;
-      final tempDir = await getApplicationDocumentsDirectory();
-      final fileName = 'audio_limitless_opus_16000_1_fs320_r${random}_$timestampMs.bin';
-      final filePath = '${tempDir.path}/$fileName';
-
-      final file = File(filePath);
-      final sink = file.openWrite();
-      for (final frame in frames) {
-        sink.add([
-          frame.length & 0xFF,
-          (frame.length >> 8) & 0xFF,
-          (frame.length >> 16) & 0xFF,
-          (frame.length >> 24) & 0xFF,
-        ]);
-        sink.add(frame);
-      }
-      await sink.close();
-
-      await _registerChunkWithLocalSync(fileName, timestampMs, frames.length, sourceWal);
-
-      return filePath;
-    } catch (e) {
-      Logger.debug("FlashPageSync: Save batch error: $e");
-      return null;
-    }
-  }
-
-  Future<void> _registerChunkWithLocalSync(String fileName, int timestampMs, int frameCount, Wal sourceWal) async {
-    if (_localSync == null) {
-      Logger.debug("FlashPageSync: WARNING - Cannot register chunk, LocalWalSync not available");
-      return;
-    }
-
-    int seconds = (frameCount / 50).ceil();
-    if (seconds < 1) seconds = 1;
-
-    Wal localWal = Wal(
-      codec: BleAudioCodec.opus,
-      channel: 1,
-      sampleRate: 16000,
-      timerStart: timestampMs ~/ 1000,
-      filePath: fileName,
-      storage: WalStorage.disk,
-      status: WalStatus.miss,
-      device: sourceWal.device,
-      deviceModel: sourceWal.deviceModel ?? "Limitless",
-      seconds: seconds,
-      totalFrames: frameCount,
-      syncedFrameOffset: 0,
-      originalStorage: WalStorage.flashPage,
+  Future<String> _saveBatchToFile(
+      List<List<int>> frames, int timestampMs, Wal sourceWal, int admittedGeneration) async {
+    final localSync = _localSync;
+    if (localSync == null) throw StateError('LocalWalSync unavailable; batch cannot be proven durable');
+    // A Limitless drift correction is still device-derived time. Guard the
+    // final persisted batch, using decoded audio duration if it is impossible.
+    final captureClock = deviceFileCaptureClock(
+      deviceSeconds: timestampMs ~/ 1000,
+      durationSeconds: (frames.length / 50).ceil(),
+      nowSeconds: _clock().millisecondsSinceEpoch ~/ 1000,
     );
-
-    await _localSync!.addExternalWal(localWal);
-    Logger.debug("FlashPageSync: Registered chunk (ts: $timestampMs, ${seconds}s) with LocalWalSync");
+    final persistedTimestampMs = captureClock.run == null ? timestampMs : captureClock.start * 1000;
+    var seq = 0;
+    final saved = await localSync.persistDeviceChunk(
+        source: sourceWal,
+        frames: frames,
+        timerStart: captureClock.start,
+        clockRun: captureClock.run,
+        admittedGeneration: admittedGeneration,
+        nextCollisionSequence: () => seq++,
+        originalStorage: WalStorage.flashPage,
+        codec: BleAudioCodec.opus,
+        channel: 1,
+        sampleRate: 16000,
+        seconds: (frames.length / 50).ceil().clamp(1, 1 << 31),
+        deviceModel: sourceWal.deviceModel ?? 'Limitless',
+        fileName: () {
+          final random = DateTime.now().microsecondsSinceEpoch % 10000;
+          final run = captureClock.run == null ? '' : '_clke${captureClock.run}';
+          return 'audio_limitless_opus_16000_1_fs320_r${random}_${seq++}${run}_$persistedTimestampMs.bin';
+        });
+    return (await Wal.getFilePath(saved.filePath))!;
   }
 
   @override

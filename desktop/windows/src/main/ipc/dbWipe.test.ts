@@ -5,8 +5,8 @@
 // dbMigrations.test.ts uses node:sqlite).
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
-import { describe, expect, it } from 'vitest'
-import { USER_DATA_TABLES, wipeUserDataOn } from './dbWipe'
+import { describe, expect, it, vi } from 'vitest'
+import { startedBeforeWipe, USER_DATA_TABLES, wipeUserDataOn } from './dbWipe'
 
 // Minimal one-column stand-ins for each user table — enough to insert + count.
 function makeSeededDb(): DatabaseSync {
@@ -30,6 +30,30 @@ describe('wipeUserDataOn (sign-out teardown)', () => {
     wipeUserDataOn(db)
 
     for (const t of USER_DATA_TABLES) expect(count(db, t)).toBe(0)
+  })
+
+  it('refuses a recording that started before the wipe, however late it is saved', () => {
+    vi.useFakeTimers({ now: 5_000 })
+    try {
+      wipeUserDataOn(makeSeededDb())
+      expect(startedBeforeWipe({ startedAt: 4_999 })).toBe(true)
+      expect(startedBeforeWipe({ startedAt: 4_999, kind: 'recording' })).toBe(true)
+      expect(startedBeforeWipe({ startedAt: 4_999, kind: 'chat' })).toBe(false)
+      expect(startedBeforeWipe({ startedAt: 5_000 })).toBe(false)
+
+      // A wipe that failed took nothing away, so it refuses nothing more.
+      vi.setSystemTime(9_000)
+      const broken = makeSeededDb()
+      broken.exec('DROP TABLE insights')
+      expect(() => wipeUserDataOn(broken)).toThrow()
+      expect(startedBeforeWipe({ startedAt: 8_000 })).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+    // The save itself asks: db.ts cannot be loaded here (see the top of this file).
+    expect(readFileSync(new URL('./db.ts', import.meta.url), 'utf-8')).toMatch(
+      /function insertLocalConversation\(c: LocalConversation\): void \{\n {2}if \(startedBeforeWipe\(c\)\) return/
+    )
   })
 
   it('rolls back and leaves data intact if a delete fails mid-wipe', () => {
@@ -57,6 +81,19 @@ describe('wipeUserDataOn (sign-out teardown)', () => {
     for (const table of USER_DATA_TABLES) {
       if (optionalJitTables.includes(table)) continue
       expect(count(db, table)).toBe(0)
+    }
+  })
+
+  it('clears the legacy AI-profile rows when present and tolerates the table being gone', () => {
+    const db = makeSeededDb()
+    wipeUserDataOn(db)
+    expect(count(db, 'ai_user_profiles')).toBe(0)
+
+    const fresh = makeSeededDb()
+    fresh.exec('DROP TABLE ai_user_profiles')
+    wipeUserDataOn(fresh)
+    for (const t of USER_DATA_TABLES) {
+      if (t !== 'ai_user_profiles') expect(count(fresh, t)).toBe(0)
     }
   })
 
@@ -132,13 +169,7 @@ describe('USER_DATA_TABLES covers the whole schema (sign-out leak guard)', () =>
 
   it('finds the known core tables (extractor sanity — never passes vacuously)', () => {
     const tables = realSchemaTables()
-    for (const t of [
-      'local_conversation',
-      'ai_user_profiles',
-      'focus_sessions',
-      'action_items',
-      'staged_tasks'
-    ]) {
+    for (const t of ['local_conversation', 'focus_sessions', 'action_items', 'staged_tasks']) {
       expect(tables, `schema should contain ${t}`).toContain(t)
     }
   })

@@ -25,7 +25,7 @@ import {
   getDoc,
 } from 'firebase/firestore';
 import { toast } from 'sonner';
-import { Mixpanel } from '@/lib/mixpanel';
+import { PostHog } from '@/lib/posthog';
 import { useInView } from 'react-intersection-observer';
 import { ulid } from 'ulid';
 import { auth, googleProvider } from '@/lib/firebase';
@@ -412,8 +412,8 @@ export default function HomePage() {
       return;
     }
 
-    // Track the click event in Mixpanel
-    Mixpanel.track('Create Persona Clicked', {
+    // Track the click event in PostHog
+    PostHog.track('Create Persona Clicked', {
       input: handleToUse,
       timestamp: new Date().toISOString(),
     });
@@ -497,16 +497,18 @@ export default function HomePage() {
   const BOTS_PER_PAGE = 50;
 
   useEffect(() => {
-    // Identify the user first
-    Mixpanel.identify();
-
-    // Then track the page view
-    Mixpanel.track('Page View', {
+    // Track the page view
+    PostHog.track('Page View', {
       page: 'Home',
       url: window.location.pathname,
       timestamp: new Date().toISOString(),
     });
   }, []);
+
+  useEffect(() => {
+    // Identify once the Firebase uid is available.
+    if (currentUserUid) PostHog.identify(currentUserUid);
+  }, [currentUserUid]);
 
   const fetchChatbots = async (isInitial = true) => {
     try {
@@ -693,7 +695,10 @@ Recent activity on Twitter:\n"${enhancedDesc}" which you can use for your person
       try {
         const enableRes = await fetch('/api/enable-plugins', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
           body: JSON.stringify({ uid: uid }), // Use real UID
         });
         if (!enableRes.ok) {
@@ -707,7 +712,7 @@ Recent activity on Twitter:\n"${enhancedDesc}" which you can use for your person
 
       // Store facts into OMI then redirect
       const memories = [profileData.desc || '', ...recentTweets];
-      storeFactsAndRedirect(uid, memories.filter(Boolean)); // Use real UID
+      storeFactsAndRedirect(uid, idToken, memories.filter(Boolean)); // Use real UID
 
       toast.success('Profile saved successfully!');
 
@@ -839,7 +844,10 @@ Recent activity on Linkedin:\n"${enhancedDesc}" which you can use for your perso
         try {
           const enableRes = await fetch('/api/enable-plugins', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`,
+            },
             body: JSON.stringify({ uid: uid }), // Use real UID
           });
           if (!enableRes.ok) {
@@ -853,7 +861,7 @@ Recent activity on Linkedin:\n"${enhancedDesc}" which you can use for your perso
 
         // Store facts then redirect
         const memories = [summary, recentPosts].filter(Boolean);
-        storeFactsAndRedirect(uid, memories); // Use real UID
+        storeFactsAndRedirect(uid, idToken, memories); // Use real UID
 
         toast.success('Profile saved successfully!');
         return true;
@@ -871,7 +879,11 @@ Recent activity on Linkedin:\n"${enhancedDesc}" which you can use for your perso
   };
 
   // Helper to store scraped memories in OMI and redirect to ChatGPT
-  const storeFactsAndRedirect = async (uid: string, memories: string[]) => {
+  const storeFactsAndRedirect = async (
+    uid: string,
+    idToken: string,
+    memories: string[],
+  ) => {
     if (!uid || memories.length === 0) {
       console.warn(
         '[storeFactsAndRedirect] No UID or no memories provided, redirecting anyway.',
@@ -887,6 +899,7 @@ Recent activity on Linkedin:\n"${enhancedDesc}" which you can use for your perso
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
         },
         body: JSON.stringify({ uid, memories }),
       })
@@ -920,7 +933,7 @@ Recent activity on Linkedin:\n"${enhancedDesc}" which you can use for your perso
   };
 
   const handleShowAllIntegrationsClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
-    Mixpanel.track('Show All Integrations Clicked', {
+    PostHog.track('Show All Integrations Clicked', {
       timestamp: new Date().toISOString(),
     });
 
@@ -955,8 +968,8 @@ Recent activity on Linkedin:\n"${enhancedDesc}" which you can use for your perso
       return;
     }
 
-    // Track the click event in Mixpanel
-    Mixpanel.track('Integration Clicked', {
+    // Track the click event in PostHog
+    PostHog.track('Integration Clicked', {
       provider: provider,
       timestamp: new Date().toISOString(),
     });
@@ -996,9 +1009,13 @@ Recent activity on Linkedin:\n"${enhancedDesc}" which you can use for your perso
       console.log(
         `[handleIntegrationClick] Triggering background /api/enable-plugins for UID: ${uid}`,
       );
+      const idToken = await auth.currentUser?.getIdToken().catch(() => undefined);
       fetch('/api/enable-plugins', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+        },
         body: JSON.stringify({ uid: uid }),
       })
         .then(async (response) => {

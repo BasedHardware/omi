@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from typing import Dict, Any, List, Optional
+from google.cloud import firestore
 from pydantic import BaseModel, Field
 from models.shared import StatusResponse
 import os
@@ -155,10 +156,57 @@ class TaskIntegrationData(BaseModel):
     list_name: Optional[str] = None
 
 
+CLEARABLE_SELECTION_FIELDS = (
+    'workspace_gid',
+    'workspace_name',
+    'project_gid',
+    'project_name',
+    'default_list_id',
+    'default_list_title',
+    'team_id',
+    'team_name',
+    'space_id',
+    'space_name',
+    'list_id',
+    'list_name',
+)
+
+
+class TaskIntegrationStatus(BaseModel):
+    """Non-secret projection safe for clients, support tooling, and OpenAPI."""
+
+    model_config = {'extra': 'forbid'}
+
+    app_key: str
+    connected: bool
+
+    # Where tasks go. Null means nothing is chosen, so an app that needs one cannot receive tasks.
+    workspace_gid: Optional[str] = None
+    project_gid: Optional[str] = None
+    team_id: Optional[str] = None
+    space_id: Optional[str] = None
+    list_id: Optional[str] = None
+    default_list_id: Optional[str] = None
+
+
+DESTINATION_ID_FIELDS = tuple(
+    name for name in TaskIntegrationStatus.model_fields if name not in ('app_key', 'connected')
+)
+
+
+def _task_integration_status(app_key: str, stored: Dict[str, Any]) -> TaskIntegrationStatus:
+    ids = {name: stored.get(name) for name in DESTINATION_ID_FIELDS}
+    return TaskIntegrationStatus(
+        app_key=app_key,
+        connected=bool(stored.get('connected')),
+        **{name: value for name, value in ids.items() if value and isinstance(value, str)},
+    )
+
+
 class TaskIntegrationsResponse(BaseModel):
     """Response containing all task integrations"""
 
-    integrations: Dict[str, Any] = Field(description="Map of app_key to connection details")
+    integrations: Dict[str, TaskIntegrationStatus] = Field(description="Map of app_key to non-secret status")
     default_app: Optional[str] = Field(description="Default task integration app key")
 
 
@@ -207,7 +255,12 @@ class ClickUpListsResponse(BaseModel):
 @router.get("/v1/task-integrations", response_model=TaskIntegrationsResponse, tags=['task-integrations'])
 def get_task_integrations(uid: str = Depends(auth.get_current_user_uid)):
     """Get all task integration connections for the current user."""
-    integrations = users_db.get_task_integrations(uid)
+    stored_integrations = users_db.get_task_integrations(uid)
+    integrations = {
+        app_key: _task_integration_status(app_key, value)
+        for app_key, value in stored_integrations.items()
+        if isinstance(value, dict)
+    }
     default_app = users_db.get_default_task_integration(uid)
 
     return TaskIntegrationsResponse(integrations=integrations, default_app=default_app)
@@ -233,9 +286,17 @@ def set_default_task_integration(request: DefaultTaskIntegrationRequest, uid: st
 def save_task_integration(app_key: str, data: TaskIntegrationData, uid: str = Depends(auth.get_current_user_uid)):
     """Save or update a task integration connection."""
     # Convert Pydantic model to dict, excluding None values
-    integration_data = data.model_dump(exclude_none=True)
+    integration_data = data.model_dump(exclude_none=True, exclude_unset=True)
+    for field in CLEARABLE_SELECTION_FIELDS:
+        if field in data.model_fields_set and getattr(data, field) is None:
+            integration_data[field] = firestore.DELETE_FIELD
 
-    users_db.set_task_integration(uid, app_key, integration_data)
+    try:
+        saved = users_db.set_task_integration(uid, app_key, integration_data)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    if not saved:
+        raise HTTPException(status_code=404, detail="Task integration not found")
 
     return {"status": "ok", "app_key": app_key}
 
@@ -280,11 +341,6 @@ def get_oauth_url(app_key: str, uid: str = Depends(auth.get_current_user_uid)):
 
     # Generate cryptographically secure random state token
     state_token = secrets.token_urlsafe(32)
-
-    # Store state mapping in Redis with expiry
-    state_key = f"oauth_state:{state_token}"
-    state_data = {'uid': uid, 'app_key': app_key, 'created_at': datetime.now(timezone.utc).isoformat()}
-    redis_db.r.setex(state_key, OAUTH_STATE_EXPIRY, json.dumps(state_data))
 
     if app_key == 'todoist':
         client_id = os.getenv('TODOIST_CLIENT_ID')
@@ -335,6 +391,9 @@ def get_oauth_url(app_key: str, uid: str = Depends(auth.get_current_user_uid)):
     else:
         raise HTTPException(status_code=400, detail=f"Unsupported integration: {app_key}")
 
+    state_key = f"oauth_state:{state_token}"
+    state_data = {'uid': uid, 'app_key': app_key, 'created_at': datetime.now(timezone.utc).isoformat()}
+    redis_db.r.setex(state_key, OAUTH_STATE_EXPIRY, json.dumps(state_data))
     return OAuthUrlResponse(auth_url=auth_url)
 
 
@@ -445,7 +504,8 @@ async def get_asana_workspaces(uid: str = Depends(auth.get_current_user_uid)):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error fetching workspaces: {str(e)}")
+        logger.error(f"Error fetching workspaces: {sanitize(str(e))}")
+        raise HTTPException(status_code=500, detail="Failed to fetch Asana workspaces due to an internal error")
 
 
 @router.get(
@@ -468,26 +528,39 @@ async def get_asana_projects(workspace_gid: str, uid: str = Depends(auth.get_cur
         raise HTTPException(status_code=401, detail="Asana not authenticated")
 
     try:
+        projects = []
+        params = {'workspace': workspace_gid, 'archived': 'false', 'opt_fields': 'name,gid,owner', 'limit': 100}
+        seen_offsets = set()
 
         async def _request(client, token):
             return await client.get(
-                f'https://app.asana.com/api/1.0/projects?workspace={workspace_gid}&archived=false&opt_fields=name,gid,owner',
+                'https://app.asana.com/api/1.0/projects',
+                params=params,
                 headers={'Authorization': f'Bearer {token}'},
             )
 
-        response, data, err = await perform_request_with_token_retry(uid, 'asana', data, _request)
-        if err:
-            raise HTTPException(status_code=401, detail="Asana authentication expired. Please reconnect.")
+        while True:
+            response, data, err = await perform_request_with_token_retry(uid, 'asana', data, _request)
+            if err:
+                raise HTTPException(status_code=401, detail="Asana authentication expired. Please reconnect.")
+            if response.status_code != 200:
+                raise HTTPException(status_code=response.status_code, detail="Failed to fetch Asana projects")
 
-        if response.status_code == 200:
             result = response.json()
-            return {'projects': result.get('data', [])}
-        else:
-            raise HTTPException(status_code=response.status_code, detail="Failed to fetch Asana projects")
+            projects.extend(result.get('data', []))
+            next_page = result.get('next_page')
+            if not next_page:
+                return {'projects': projects}
+            offset = next_page.get('offset')
+            if not isinstance(offset, str) or not offset or offset in seen_offsets:
+                raise HTTPException(status_code=502, detail="Invalid Asana project pagination cursor")
+            seen_offsets.add(offset)
+            params['offset'] = offset
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error fetching projects: {str(e)}")
+        logger.error(f"Error fetching projects: {sanitize(str(e))}")
+        raise HTTPException(status_code=500, detail="Failed to fetch Asana projects due to an internal error")
 
 
 @router.get("/v1/task-integrations/clickup/teams", response_model=ClickUpTeamsResponse, tags=['task-integrations'])
@@ -525,7 +598,8 @@ async def get_clickup_teams(uid: str = Depends(auth.get_current_user_uid)):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error fetching teams: {str(e)}")
+        logger.error(f"Error fetching teams: {sanitize(str(e))}")
+        raise HTTPException(status_code=500, detail="Failed to fetch ClickUp teams due to an internal error")
 
 
 @router.get(
@@ -565,7 +639,8 @@ async def get_clickup_spaces(team_id: str, uid: str = Depends(auth.get_current_u
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error fetching spaces: {str(e)}")
+        logger.error(f"Error fetching spaces: {sanitize(str(e))}")
+        raise HTTPException(status_code=500, detail="Failed to fetch ClickUp spaces due to an internal error")
 
 
 @router.get(
@@ -585,27 +660,65 @@ async def get_clickup_lists(space_id: str, uid: str = Depends(auth.get_current_u
     if not data.get('access_token'):
         raise HTTPException(status_code=401, detail="ClickUp not authenticated")
 
-    try:
+    async def fetch(path, key, page=None):
+        nonlocal data
+
+        suffix = '' if page is None else f'&page={page}'
 
         async def _request(client, token):
             return await client.get(
-                f'https://api.clickup.com/api/v2/space/{space_id}/list?archived=false',
+                f'https://api.clickup.com/api/v2/{path}?archived=false{suffix}',
                 headers={'Authorization': token},
             )
 
         response, data, err = await perform_request_with_token_retry(uid, 'clickup', data, _request)
         if err:
             raise HTTPException(status_code=401, detail="ClickUp authentication expired. Please reconnect.")
-
-        if response.status_code == 200:
-            result = response.json()
-            return {'lists': result.get('lists', [])}
-        else:
+        if response.status_code != 200:
             raise HTTPException(status_code=response.status_code, detail="Failed to fetch ClickUp lists")
+        body = response.json()
+        if not isinstance(body, dict) or not isinstance(body.get(key), list):
+            raise HTTPException(status_code=502, detail="Invalid ClickUp response")
+        return body[key]
+
+    async def fetch_lists(path):
+        items = []
+        for page in range(20):
+            batch = await fetch(path, 'lists', page)
+            items.extend(batch)
+            if len(batch) < 100:
+                break
+        return items
+
+    try:
+        lists = await fetch_lists(f'space/{space_id}/list')
+        folders = await fetch(f'space/{space_id}/folder', 'folders')
+        # Empty embedded lists are authoritative. Budget only distinct missing folders.
+        missing = {}
+        for folder in folders:
+            if not isinstance(folder.get('lists'), list):
+                if not folder.get('id'):
+                    raise HTTPException(status_code=502, detail="Missing ClickUp folder ID")
+                missing[str(folder['id'])] = None
+        if len(missing) > 10:
+            raise HTTPException(status_code=502, detail="Too many ClickUp folders missing lists")
+        for folder_id in missing:
+            missing[folder_id] = await fetch_lists(f'folder/{folder_id}/list')
+        for folder in folders:
+            embedded = folder.get('lists')
+            lists.extend(embedded if isinstance(embedded, list) else missing[str(folder['id'])])
+
+        unique = {}
+        for item in lists:
+            if not item.get('id'):
+                raise HTTPException(status_code=502, detail="Missing ClickUp list ID")
+            unique.setdefault(str(item['id']), item)
+        return {'lists': list(unique.values())}
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error fetching lists: {str(e)}")
+        logger.error(f"Error fetching lists: {sanitize(str(e))}")
+        raise HTTPException(status_code=500, detail="Failed to fetch ClickUp lists due to an internal error")
 
 
 # *****************************
@@ -703,14 +816,14 @@ async def handle_oauth_callback(
                 additional_data = await provider_config.fetch_additional_data(client, access_token)
                 integration_data.update(additional_data)
             except Exception as e:
-                logger.error(f'{app_key}: Error fetching additional data: {e}')
+                logger.error('%s: Error fetching additional data error_type=%s', app_key, type(e).__name__)
 
             # Store in Firebase
             try:
                 await run_blocking(db_executor, users_db.set_task_integration, uid, app_key, integration_data)
                 logger.info(f'{app_key}: Successfully stored tokens for user {uid}')
             except Exception as e:
-                logger.error(f'{app_key}: Error storing tokens in Firebase: {e}')
+                logger.error('%s: Error storing tokens in Firebase error_type=%s', app_key, type(e).__name__)
                 deep_link = f'omi://{app_key}/callback?error=storage_failed'
                 return render_oauth_response(request, app_key, success=True, redirect_url=deep_link)
 
@@ -724,7 +837,7 @@ async def handle_oauth_callback(
             return render_oauth_response(request, app_key, success=True, redirect_url=deep_link)
 
     except Exception as e:
-        logger.error(f'{app_key}: Unexpected error during OAuth callback: {e}')
+        logger.error('%s: Unexpected error during OAuth callback error_type=%s', app_key, type(e).__name__)
         deep_link = f'omi://{app_key}/callback?error=server_error'
         return render_oauth_response(request, app_key, success=True, redirect_url=deep_link)
 
@@ -794,7 +907,7 @@ async def asana_oauth_callback(
                     user_gid = user_data.get('data', {}).get('gid')
                     return {'user_gid': user_gid} if user_gid else {}
             except Exception as e:
-                logger.error(f'asana: Failed to fetch user GID: {e}')
+                logger.error('asana: Failed to fetch user GID error_type=%s', type(e).__name__)
             return {}
 
     config = AsanaConfig(
@@ -851,7 +964,7 @@ async def google_tasks_oauth_callback(
                             'default_list_title': items[0].get('title'),
                         }
             except Exception as e:
-                logger.error(f'google_tasks: Failed to fetch task lists: {e}')
+                logger.error('google_tasks: Failed to fetch task lists error_type=%s', type(e).__name__)
             return {}
 
     config = GoogleTasksConfig(

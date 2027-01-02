@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-android-tinyasr-low-memory.png",
+      "platform": "mobile-android",
+      "description": "Speech model choices for German on a low-memory Android phone",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

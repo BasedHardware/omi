@@ -9,6 +9,8 @@ class PostHogManager {
   static let shared = PostHogManager()
 
   private var isInitialized = false
+  private var flagOwnerID: String?
+  private var emissions = PostHogEmissionPolicy()
 
   // PostHog configuration
   private let apiKey = "phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y"
@@ -30,24 +32,50 @@ class PostHogManager {
     // lifecycle event (App Launched / First Launch) manually via AnalyticsManager.shared.
     config.captureApplicationLifecycleEvents = false
     config.captureScreenViews = true
-    config.preloadFeatureFlags = true
+    config.preloadFeatureFlags = false
+    config.urlSessionConfiguration = PostHogFlagRequestBlocker.sessionConfiguration()
 
+    start(config)
+    log("PostHog: Initialized successfully")
+  }
+
+  /// Tests start it with a config that sends nothing.
+  func start(_ config: PostHogConfig) {
     PostHogSDK.shared.setup(config)
 
+    // Remove the retired identity experiment's persisted super-properties.
+    for key in ["experiment_id", "variant", "experiment_forced"] {
+      PostHogSDK.shared.unregister(key)
+    }
+    registerReleaseIdentity()
+    isInitialized = true
+    // A signed-out Mac can still carry its last account from an older version.
+    if !UserDefaults.standard.bool(forKey: .authIsSignedIn) { forgetPerson() }
+  }
+
+  func stopForTests() {
+    emissions = PostHogEmissionPolicy()
+    PostHogSDK.shared.close()
+    isInitialized = false
+    flagOwnerID = nil
+  }
+
+  private func registerReleaseIdentity() {
     // Release-identity super-properties (#10425): every captured event carries the
     // app version + build + release channel, so PostHog (including
     // `floating_bar_ptt_ended` and other per-event tracks that previously carried no
     // identity) can be sliced by release cohort without per-event plumbing. These
     // persist across sessions.
-    PostHogSDK.shared.register([
+    PostHogSDK.shared.register(Self.releaseIdentity)
+  }
+
+  private static var releaseIdentity: [String: Any] {
+    [
       "platform": "macos",
       "app_version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
       "app_build": Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown",
       "update_channel": AppBuild.currentUpdateChannel,
-    ])
-
-    isInitialized = true
-    log("PostHog: Initialized successfully")
+    ]
   }
 
   // MARK: - User Identification
@@ -60,8 +88,10 @@ class PostHogManager {
     var email: String?
     var name: String?
 
-    // Try Firebase Auth first, but only after Firebase has been configured.
-    if FirebaseApp.app() != nil, let user = Auth.auth().currentUser {
+    // Try Firebase Auth first, but only after Firebase has been configured, and never for an
+    // account other than the one this session saves to.
+    let sessionUserId = AuthState.shared.isSignedIn ? AuthState.shared.userId : nil
+    if FirebaseApp.app() != nil, let user = Auth.auth().currentUser, user.uid == sessionUserId ?? user.uid {
       userId = user.uid
       email = user.email
       name = user.displayName
@@ -78,12 +108,7 @@ class PostHogManager {
       return
     }
 
-    var properties: [String: Any] = [
-      "platform": "macos",
-      "app_version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
-      "app_build": Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown",
-      "update_channel": AppBuild.currentUpdateChannel,
-    ]
+    var properties = Self.releaseIdentity
 
     if let email = email {
       properties["email"] = email
@@ -93,14 +118,38 @@ class PostHogManager {
       properties["name"] = name
     }
 
-    PostHogSDK.shared.identify(uid, userProperties: properties)
-    log("PostHog: Identified user \(uid)")
+    forgetPerson(unless: uid)
+    if flagOwnerID != uid {
+      OmiFlagStore.shared.reset()
+      flagOwnerID = uid
+    }
+    identify(uid, properties: properties)
+    OmiFlagStore.shared.refresh()
+  }
+
+  /// Drop the person whose id the SDK puts on every event, unless it is `uid`. The SDK keeps that person
+  /// across launches and ignores `identify` for anyone else until it is reset. Flags stay as they are.
+  @discardableResult
+  func forgetPerson(unless uid: String? = nil) -> Bool {
+    guard isInitialized else { return false }
+    let current = PostHogSDK.shared.getDistinctId()
+    guard current != uid, current != PostHogSDK.shared.getAnonymousId() else { return false }
+    emissions = PostHogEmissionPolicy()
+    PostHogSDK.shared.reset()
+    // The SDK reset drops these too, and the session may continue.
+    registerReleaseIdentity()
+    return true
   }
 
   /// Set person properties in one identify call.
   func setUserProperties(_ properties: [String: Any]) {
     guard isInitialized else { return }
-    PostHogSDK.shared.identify(PostHogSDK.shared.getDistinctId(), userProperties: properties)
+    identify(PostHogSDK.shared.getDistinctId(), properties: properties)
+  }
+
+  private func identify(_ uid: String, properties: [String: Any]) {
+    guard !PostHogSDK.shared.isOptOut(), emissions.shouldIdentify(uid, properties: properties) else { return }
+    PostHogSDK.shared.identify(uid, userProperties: properties)
   }
 
   // MARK: - Event Tracking
@@ -108,6 +157,11 @@ class PostHogManager {
   /// Track an event with optional properties
   func track(_ eventName: String, properties: [String: Any]? = nil) {
     guard isInitialized else { return }
+    if eventName == "desktop_health_event", let properties {
+      guard !PostHogSDK.shared.isOptOut(),
+        emissions.shouldReportHealth(PostHogSDK.shared.getDistinctId(), properties: properties, now: Date())
+      else { return }
+    }
     PostHogSDK.shared.capture(eventName, properties: properties)
     log("PostHog: Tracked event '\(eventName)'")
   }
@@ -175,6 +229,7 @@ class PostHogManager {
   /// Opt out of tracking
   func optOut() {
     guard isInitialized else { return }
+    emissions = PostHogEmissionPolicy()
     PostHogSDK.shared.optOut()
   }
 
@@ -189,39 +244,65 @@ class PostHogManager {
   /// Reset the user (call on sign out)
   func reset() {
     guard isInitialized else { return }
+    emissions = PostHogEmissionPolicy()
     PostHogSDK.shared.reset()
+    registerReleaseIdentity()
+    OmiFlagStore.shared.reset()
+    flagOwnerID = nil
     log("PostHog: Reset user")
   }
 
   // MARK: - Feature Flags
+  // Omi is the only flag authority; missing keys use the caller's default.
 
   /// Check if a feature flag is enabled
   func isFeatureEnabled(_ flag: String) -> Bool {
     guard isInitialized else { return false }
-    return PostHogSDK.shared.isFeatureEnabled(flag)
+    return OmiFlagStore.shared.flag(flag)?.enabled ?? false
   }
 
   /// Get feature flag value
   func getFeatureFlag(_ flag: String) -> Any? {
     guard isInitialized else { return nil }
-    return PostHogSDK.shared.getFeatureFlag(flag)
+    return OmiFlagStore.shared.value(flag)
   }
 
   /// Get the JSON payload configured on a feature flag
   func getFeatureFlagPayload(_ flag: String) -> Any? {
     guard isInitialized else { return nil }
-    return PostHogSDK.shared.getFeatureFlagResult(flag)?.payload
+    return OmiFlagStore.shared.payload(flag)
   }
 
-  /// The SDK's own flag-delivery signal (posted on the main queue after the
-  /// initial preload and after every reload) — re-exported so observers get a
-  /// compile-checked symbol instead of a raw notification-name string.
-  static var featureFlagsDidLoad: Notification.Name { PostHogSDK.didReceiveFeatureFlags }
+  /// Posted by OmiFlagStore when its resolved snapshot changes.
+  static let featureFlagsDidLoad = Notification.Name("OmiFeatureFlagsDidLoad")
+
+  func screenTaskFrameTerminal(ownerID: String?, properties: [String: Any]) {
+    guard isInitialized else { return }
+    PostHogSDK.shared.capture(
+      "Screen Task Frame Terminal", distinctId: screenTaskPerson(ownerID), properties: properties)
+  }
+
+  func screenTaskDeliveryCompleted(ownerID: String, completion: ScreenTaskDeliveryCompletion, deferred: Bool) {
+    guard isInitialized else { return }
+    PostHogSDK.shared.capture(
+      "Screen Task Delivery Completed", distinctId: screenTaskPerson(ownerID),
+      properties: completion.properties(deferred: deferred))
+  }
+
+  /// An outcome belongs to its capture owner, never the account current at terminal time. Once that owner
+  /// signed out or was deleted, it belongs to nobody: PostHog would create the erased person again.
+  private func screenTaskPerson(_ ownerID: String?) -> String {
+    guard let ownerID, ownerID == PostHogSDK.shared.getDistinctId() else { return "screen-task-unowned" }
+    return ownerID
+  }
+
+  /// Analytics opt-out also withholds the screen-task flag lease, as the retired fresh flag read did.
+  var screenTaskFlagWithheld: Bool { PostHogSDK.shared.isOptOut() }
 
   /// Reload feature flags
   func reloadFeatureFlags() {
     guard isInitialized else { return }
-    PostHogSDK.shared.reloadFeatureFlags()
+    OmiFlagStore.shared.refresh()
   }
 }
 
@@ -284,21 +365,112 @@ extension PostHogManager {
 
   // MARK: - Recording Events
 
-  func transcriptionStarted() {
-    track(
-      "Desktop Recording Started",
-      properties: [
-        "platform": "macos"
-      ])
+  static func transcriptionStartedProperties(
+    attemptId: String? = nil,
+    mode: String? = nil,
+    intent: String? = nil
+  ) -> [String: Any] {
+    var properties: [String: Any] = [
+      "platform": "macos"
+    ]
+    if let attemptId {
+      properties["attempt_id"] = attemptId
+    }
+    if let mode {
+      properties["recording_mode"] = mode
+    }
+    if let intent {
+      properties["intent"] = intent
+    }
+    return properties
   }
 
-  func transcriptionStopped(wordCount: Int) {
+  func transcriptionStarted(attemptId: String? = nil, mode: String? = nil, intent: String? = nil) {
+    track(
+      "Desktop Recording Started",
+      properties: Self.transcriptionStartedProperties(attemptId: attemptId, mode: mode, intent: intent))
+  }
+
+  static func transcriptionStoppedProperties(
+    wordCount: Int, attemptId: String? = nil, reason: String? = nil, uploadQueue: [String: String] = [:]
+  ) -> [String: Any] {
+    var properties: [String: Any] = [
+      "platform": "macos",
+      "word_count": wordCount,
+    ]
+    properties.merge(uploadQueue) { current, _ in current }
+    if let attemptId {
+      properties["attempt_id"] = attemptId
+    }
+    if let reason {
+      properties["finalization_reason"] = reason
+    }
+    return properties
+  }
+
+  func transcriptionStopped(wordCount: Int, attemptId: String? = nil, reason: String? = nil) {
     track(
       "Desktop Recording Stopped",
-      properties: [
-        "platform": "macos",
-        "word_count": wordCount,
-      ])
+      properties: Self.transcriptionStoppedProperties(
+        wordCount: wordCount, attemptId: attemptId, reason: reason,
+        uploadQueue: TranscriptionRetryService.shared.uploadQueueProperties()))
+  }
+
+  // MARK: - Capture Attempt Outcome
+
+  /// Terminal record for one armed ambient-capture attempt. The authoritative
+  /// attempt/outcome funnel for the retention investigation; `Desktop Recording
+  /// Started` remains an arming signal, not a success KPI.
+  static let captureAttemptOutcomeEventName = "Desktop Capture Attempt Outcome"
+
+  /// Full outcome payload for an attempt that terminalized in-process. Every
+  /// field is a bounded boolean/enum/opaque id — no transcript, audio, device,
+  /// or path content (see `CaptureAttemptOutcomeState`).
+  static func captureAttemptOutcomeProperties(
+    _ attempt: CaptureAttemptOutcomeState,
+    finalizationReason: TranscriptionFinalizationReason
+  ) -> [String: Any] {
+    var properties: [String: Any] = [
+      "platform": "macos",
+      "attempt_id": attempt.attemptId,
+      "mode": attempt.mode,
+      "intent": attempt.intent.rawValue,
+      "launch_context": attempt.launchContext,
+      "seconds_since_launch": attempt.secondsSinceLaunch,
+      "update_attempt_id": attempt.updateAttemptID ?? "none",
+      "capture_eligible": attempt.captureEligible,
+      "first_audio_frame": attempt.firstAudioFrame,
+      "speech_observed": attempt.speechObserved,
+      "terminal_reason": attempt.terminalReason(for: finalizationReason).rawValue,
+      "finalization_reason": finalizationReason.rawValue,
+      "conversation_accepted": attempt.conversationAccepted,
+    ]
+    if let episodeID = attempt.armedEpisodeID {
+      properties["armed_retry"] = true
+      properties["armed_episode_id"] = episodeID
+    }
+    return properties
+  }
+
+  /// Minimal outcome payload for an attempt whose process died mid-flight:
+  /// the crash-recovery hook only knows the persisted join key, so every other
+  /// dimension is omitted rather than guessed.
+  static func captureAttemptPendingProperties(attemptId: String) -> [String: Any] {
+    [
+      "platform": "macos",
+      "attempt_id": attemptId,
+      "terminal_reason": CaptureAttemptOutcomeState.TerminalReason.pending.rawValue,
+    ]
+  }
+
+  func captureAttemptOutcome(properties: [String: Any]) {
+    track(Self.captureAttemptOutcomeEventName, properties: properties)
+  }
+
+  /// One local day's per-bundle call-audio counts. `track` already drops the
+  /// event when analytics is uninitialized or the user has opted out.
+  func callAppAudioSummary(_ summary: CallAppAudioSummary) {
+    track(CallAppAudioSummaryTelemetry.eventName, properties: CallAppAudioSummaryTelemetry.properties(summary))
   }
 
   func recordingError(
@@ -502,20 +674,35 @@ extension PostHogManager {
   // but it actually tracks when a conversation/recording is created, not a "memory".
   // This matches Flutter's naming for analytics consistency.
 
-  static func conversationCreatedProperties(source: String, durationSeconds: Int?) -> [String: Any] {
+  static func conversationCreatedProperties(
+    source: String,
+    durationSeconds: Int?,
+    attemptId: String? = nil
+  ) -> [String: Any] {
     var properties: [String: Any] = [
       "conversation_source": source
     ]
     if let duration = durationSeconds {
       properties["duration_seconds"] = duration
     }
+    if let attemptId {
+      properties["attempt_id"] = attemptId
+    }
     return properties
   }
 
-  func conversationCreated(conversationId _: String, source: String, durationSeconds: Int? = nil) {
+  func conversationCreated(
+    conversationId _: String,
+    source: String,
+    durationSeconds: Int? = nil,
+    attemptId: String? = nil
+  ) {
     track(
       "Memory Created",
-      properties: Self.conversationCreatedProperties(source: source, durationSeconds: durationSeconds)
+      properties: Self.conversationCreatedProperties(
+        source: source,
+        durationSeconds: durationSeconds,
+        attemptId: attemptId)
     )
   }
 
@@ -764,12 +951,18 @@ extension PostHogManager {
 
   // MARK: - Proactive Assistant Events (Desktop-specific)
 
-  func taskExtracted(taskCount: Int) {
-    track(
-      "Task Extracted",
-      properties: [
-        "task_count": taskCount
-      ])
+  func taskExtracted(
+    taskCount: Int, gateOutcome: String? = nil, auditSample: Bool = false, candidateCount: Int = 0,
+    extractor: String? = nil
+  ) {
+    var properties: [String: Any] = ["task_count": taskCount]
+    if let gateOutcome {
+      properties["gate_outcome"] = ["passed", "rejected", "fail_open"].contains(gateOutcome) ? gateOutcome : "none"
+      properties["audit_sample"] = auditSample
+      properties["extracted_candidate_count"] = max(0, min(candidateCount, 8))
+    }
+    if let extractor { properties["extractor"] = ["gemini_3_8", "legacy"].contains(extractor) ? extractor : "none" }
+    track("Task Extracted", properties: properties)
   }
 
   func taskIntelligenceAttribution(_ event: TaskIntelligenceAttributionEvent) {
@@ -863,6 +1056,7 @@ extension PostHogManager {
   }
 
   func suggestionAssistantGateOutcome(_ outcome: SuggestionAssistantTelemetry.GateOutcome) {
+    guard outcome.emitsAnalytics else { return }
     track(
       SuggestionAssistantTelemetry.gateOutcomeEventName,
       properties: SuggestionAssistantTelemetry.gateOutcomePayload(outcome)
@@ -920,31 +1114,6 @@ extension PostHogManager {
     track(
       SuggestionAssistantTelemetry.deliveryOutcomeEventName,
       properties: SuggestionAssistantTelemetry.deliveryOutcomePayload(outcome, identity: identity)
-    )
-  }
-
-  func insightGenerated(category: String?, deliveryID: UUID? = nil) {
-    var properties: [String: Any] = [:]
-    if let cat = InsightAssistantTelemetry.boundedCategory(category) { properties["category"] = cat }
-    if let deliveryID { properties["delivery_id"] = deliveryID.uuidString }
-    track("Advice Generated", properties: properties.isEmpty ? nil : properties)
-  }
-
-  func insightAssistantDeliveryOutcome(
-    _ outcome: InsightAssistantTelemetry.Outcome,
-    reason: InsightAssistantTelemetry.Reason,
-    deliveryID: UUID,
-    surface: InsightAssistantTelemetry.Surface? = nil
-  ) {
-    let identity = InsightAssistantTelemetry.DeliveryIdentity(deliveryID: deliveryID)
-    track(
-      InsightAssistantTelemetry.deliveryOutcomeEventName,
-      properties: InsightAssistantTelemetry.deliveryOutcomePayload(
-        outcome,
-        reason: reason,
-        identity: identity,
-        surface: surface
-      )
     )
   }
 
@@ -1077,8 +1246,7 @@ extension PostHogManager {
     assistantId: String,
     surface: String,
     dismissalKind: NotificationDismissalKind,
-    suggestionIdentity: SuggestionAssistantTelemetry.NotificationIdentity? = nil,
-    attention: InterjectAttention? = nil
+    suggestionIdentity: SuggestionAssistantTelemetry.NotificationIdentity? = nil
   ) {
     var properties = notificationProperties(
       notificationId: notificationId,
@@ -1087,45 +1255,10 @@ extension PostHogManager {
       surface: surface
     )
     properties["dismissal_kind"] = dismissalKind.rawValue
-    if let attention {
-      properties["attention"] = attention.rawValue
-    }
     appendSuggestionNotificationIdentity(suggestionIdentity, to: &properties)
     track(
       "Notification Dismissed",
       properties: properties)
-  }
-
-  func notificationHovered(
-    notificationId: String,
-    assistantId: String,
-    suggestionIdentity: SuggestionAssistantTelemetry.NotificationIdentity? = nil
-  ) {
-    var properties: [String: Any] = [
-      "notification_id": notificationId,
-      "assistant_id": assistantId,
-    ]
-    appendSuggestionNotificationIdentity(suggestionIdentity, to: &properties)
-    track("Notification Hovered", properties: properties)
-  }
-
-  func suggestionFeedbackRecorded(
-    verb: String,
-    suggestionIdentity: SuggestionAssistantTelemetry.NotificationIdentity? = nil,
-    provenance: InterjectFeedbackProvenance? = nil
-  ) {
-    var properties: [String: Any] = ["verb": verb]
-    appendSuggestionNotificationIdentity(suggestionIdentity, to: &properties)
-    if let provenance {
-      // Keep account identity out of event properties; PostHog already binds
-      // events to the authenticated installation. These opaque joins are
-      // sufficient for receipt correlation without copying owner IDs.
-      properties["feedback_lane"] = provenance.lane
-      properties["feedback_delivery_id"] = provenance.deliveryID
-      properties["feedback_candidate_id"] = provenance.candidateID
-      properties["feedback_account_generation"] = provenance.accountGeneration
-    }
-    track("Suggestion Feedback Recorded", properties: properties)
   }
 
   private func notificationProperties(

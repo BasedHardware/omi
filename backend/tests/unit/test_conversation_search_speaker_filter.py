@@ -30,6 +30,7 @@ from unittest.mock import MagicMock  # noqa: E402
 import pytest  # noqa: E402
 
 import utils.conversations.search as search_mod  # noqa: E402
+from models.conversation import SearchRequest  # noqa: E402
 
 
 def _fake_client(recorder):
@@ -56,6 +57,14 @@ def test_speaker_id_alone_still_browses_instead_of_early_returning(monkeypatch):
     monkeypatch.setattr(search_mod, "client", _fake_client(rec))
     search_mod.search_conversations(uid="u1", query="", speaker_id="user")
     assert rec["params"]["q"] == "*"
+
+
+def test_discarded_conversations_are_excluded_by_default(monkeypatch):
+    rec = {}
+    monkeypatch.setattr(search_mod, "client", _fake_client(rec))
+    assert SearchRequest().include_discarded is False
+    search_mod.search_conversations(uid="u1", query="hi")
+    assert "discarded:=false" in rec["params"]["filter_by"]
 
 
 # Fields the live Typesense `conversations` collection actually indexes, i.e. the only fields
@@ -120,3 +129,35 @@ def _conv(segments):
 )
 def test_conversation_matches_speaker(conversation, speaker_id, expected):
     assert search_mod.conversation_matches_speaker(conversation, speaker_id) is expected
+
+
+def _stream(rows):
+    # One newest-first iterator, as database.conversation_scan.iter_conversations yields.
+    return iter(rows)
+
+
+def test_browse_finds_speaker_beyond_the_latest_page():
+    # 200 newest conversations without the person, then 3 with them: the old Typesense-first-page
+    # post-filter returned nothing here.
+    rows = [{"id": f"n{i}", "transcript_segments": [{"person_id": "other"}]} for i in range(200)]
+    rows += [{"id": f"m{i}", "transcript_segments": [{"person_id": "p1"}]} for i in range(3)]
+    result = search_mod.browse_conversations_by_speaker(_stream(rows), "p1", page=1, per_page=20)
+    assert [c["id"] for c in result["items"]] == ["m0", "m1", "m2"]
+    assert result["total_pages"] == 1
+
+
+def test_browse_paginates_and_reports_more():
+    rows = [{"id": f"m{i}", "transcript_segments": [{"person_id": "p1"}]} for i in range(25)]
+    first = search_mod.browse_conversations_by_speaker(_stream(rows), "p1", page=1, per_page=10)
+    second = search_mod.browse_conversations_by_speaker(_stream(rows), "p1", page=2, per_page=10)
+    third = search_mod.browse_conversations_by_speaker(_stream(rows), "p1", page=3, per_page=10)
+    assert [len(first["items"]), len(second["items"]), len(third["items"])] == [10, 10, 5]
+    assert first["total_pages"] == 2 and second["total_pages"] == 3 and third["total_pages"] == 3
+
+
+def test_browse_skips_locked_and_stops_at_scan_cap():
+    rows = [{"id": "locked", "is_locked": True, "transcript_segments": [{"person_id": "p1"}]}]
+    rows += [{"id": f"n{i}", "transcript_segments": []} for i in range(120)]
+    result = search_mod.browse_conversations_by_speaker(_stream(rows), "p1", page=1, per_page=5, scan_cap=100, batch=50)
+    assert result["items"] == []
+    assert result["total_pages"] == 2  # cap hit before the end: the client may ask for more

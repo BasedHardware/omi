@@ -1,0 +1,1239 @@
+"""Quiet-window state transitions; persistence/contention is proved on the emulator."""
+
+from copy import deepcopy
+import time
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+from config import sync_reprocess as flags
+from utils.sync import reprocess
+
+_ENQUEUE = reprocess._enqueue
+_MUTATE = reprocess._mutate
+
+
+@pytest.fixture
+def state(monkeypatch):
+    from utils.enrichment import custody, scan as enrichment_scan
+
+    rows, tasks = {}, []
+    # Relative epoch clocks exercise coalescing independently of wall-clock
+    # history. The age-gate behavior suite explicitly enables its 72h policy.
+    monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '0')
+    monkeypatch.setenv('FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED', 'false')
+
+    def mutate(key, operation, **_kwargs):
+        new, result = operation(deepcopy(rows.get(key)))
+        if new is None:
+            rows.pop(key, None)
+        else:
+            rows[key] = deepcopy(new)
+        return result
+
+    def fenced_mutation(
+        key,
+        operation,
+        *,
+        wake_token,
+        stale,
+        blocked,
+        client,
+        committed_version=None,
+    ):
+        def apply(old):
+            if not old or old.get('task_token') != wake_token:
+                return old, stale
+            if custody.discard_blocked(key, wake_token=wake_token):
+                return None, blocked
+            return operation(old, None, None)
+
+        return mutate(key, apply)
+
+    monkeypatch.setattr(reprocess, 'owns_runtime', lambda: True)
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setattr(reprocess, '_mutate', mutate)
+    monkeypatch.setattr(custody, 'mutate_with_privacy_fence', fenced_mutation)
+    monkeypatch.setattr(reprocess, '_enqueue', lambda row: tasks.append(deepcopy(row)))
+    monkeypatch.setattr(reprocess, '_wake_exists', lambda *_: False)
+    monkeypatch.setattr(enrichment_scan, 'begin', lambda *_: (None, None))
+    monkeypatch.setattr(enrichment_scan, 'finish', lambda *_: None)
+
+    def empty_failure(_client, _collection, document_id, owner, token, *, expected_version=None):
+        from database.summary_processing import EmptyFailureOutcome
+
+        row = rows[document_id]
+        assert row['owner'] == owner and row['task_token'] == token
+        if expected_version is not None and row.get('version') != expected_version:
+            return EmptyFailureOutcome.SUPERSEDED
+        row['summary_empty_failures'] = min(3, row.get('summary_empty_failures', 0) + 1)
+        if row['summary_empty_failures'] == 3:
+            row.update(dormant=True, due_at=None, lease_until=0, summary_blocked_reason='empty_output_exhausted')
+            return EmptyFailureOutcome.BLOCKED
+        return EmptyFailureOutcome.RETRY
+
+    # Actual multi-document failure persistence is exercised by the emulator.
+    monkeypatch.setattr(reprocess, 'record_empty_failure', empty_failure)
+    monkeypatch.setattr(reprocess, 'get_firestore_client', lambda: None)
+    monkeypatch.setenv('SYNC_TASKS_QUEUE', 'sync-jobs')
+    monkeypatch.setenv('SYNC_TASKS_HANDLER_URL', 'https://fresh.invalid/v2/sync-jobs/run')
+    monkeypatch.delenv('SYNC_TASKS_OIDC_AUDIENCE', raising=False)
+    monkeypatch.setenv('SYNC_TASKS_INVOKER_SA', 'invoker@example.invalid')
+    monkeypatch.setenv('SYNC_REPROCESS_SETTLE_SECONDS', '600')
+    return rows, tasks
+
+
+def test_sweep_rotates_exhausted_task_name(state, monkeypatch):
+    rows, tasks = state
+    reprocess.mark('u', 'c', 'en', now=0)
+    key = reprocess.key('u', 'c')
+    old = tasks[-1]['task_token']
+    query = Mock()
+    query.where.return_value = query
+    query.order_by.return_value = query
+    query.limit.return_value = query
+    query.stream.return_value = [SimpleNamespace(id=key)]
+    monkeypatch.setattr(reprocess, 'get_firestore_client', lambda: SimpleNamespace(collection=lambda _: query))
+    reprocess.sweep(now=600 + reprocess.REPAIR_SECONDS)
+    assert tasks[-1]['task_token'] != old
+    assert reprocess.run(key, old, Mock(), now=2400) == 'stale'
+
+
+def test_flags_default_to_serving_truth(monkeypatch):
+    monkeypatch.delenv('SYNC_REPROCESS_COALESCE_ENABLED', raising=False)
+    monkeypatch.delenv('CONVERSATION_LLM_INPUT_DEDUPE_ENABLED', raising=False)
+    monkeypatch.delenv('REPEAT_WORK_REVISION_ENABLED', raising=False)
+    monkeypatch.delenv('OMI_ENV_STAGE', raising=False)
+    monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
+    # Exact-input reuse is the resolved default everywhere (2026-11-01); the
+    # outbox coalesce default follows the host runtime like outbox.owns_runtime.
+    assert flags.dedupe_enabled()
+    assert not flags.coalesce_enabled()
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    assert flags.coalesce_enabled()
+    monkeypatch.setenv('FIRESTORE_EMULATOR_HOST', '127.0.0.1:8080')
+    monkeypatch.delenv('OMI_ENV_STAGE', raising=False)
+    assert flags.coalesce_enabled()
+
+
+@pytest.mark.parametrize(
+    'raw,expected',
+    [(None, 120), ('', 120), ('0', 0), ('45', 45), ('99999', 3600), ('-5', 0), ('soon', 120)],
+)
+def test_empty_output_backoff_reads_the_kill_switch_at_the_call_boundary(monkeypatch, raw, expected):
+    if raw is None:
+        monkeypatch.delenv('ENRICHMENT_EMPTY_OUTPUT_BACKOFF_SECONDS', raising=False)
+    else:
+        monkeypatch.setenv('ENRICHMENT_EMPTY_OUTPUT_BACKOFF_SECONDS', raw)
+    assert flags.empty_output_backoff_seconds() == expected
+
+
+def test_explicit_env_is_the_kill_switch(monkeypatch):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setenv('REPEAT_WORK_REVISION_ENABLED', 'false')
+    monkeypatch.setenv('SYNC_REPROCESS_COALESCE_ENABLED', 'false')
+    monkeypatch.setenv('CONVERSATION_LLM_INPUT_DEDUPE_ENABLED', 'false')
+    assert not flags.coalesce_enabled() and not flags.dedupe_enabled()
+
+
+@pytest.fixture(scope='module')
+def pipeline():
+    from pathlib import Path
+    from testing.import_isolation import load_module_fresh, stub_modules
+    from tests.unit._sync_pipeline_fakes import _build_pipeline_fakes
+
+    with stub_modules(_build_pipeline_fakes()):
+        yield load_module_fresh(
+            'utils.sync.legacy_segment_core', Path(__file__).resolve().parents[2] / 'utils/sync/legacy_segment_core.py'
+        )
+
+
+def test_pipeline_flags_off_eager_and_process_now_bypasses_coalescing(monkeypatch, pipeline):
+    process, mark = Mock(), Mock()
+    monkeypatch.setattr(pipeline, '_reprocess_conversation_after_update', process)
+    monkeypatch.setattr(reprocess, 'mark', mark)
+    monkeypatch.setenv('SYNC_PROCESSING_HOLD_ENABLED', 'false')
+    monkeypatch.setenv('SYNC_REPROCESS_COALESCE_ENABLED', 'false')
+    pipeline._reprocess_merged_conversations('u', {'_merged': {'c': 'en'}})
+    process.assert_called_once_with('u', 'c', 'en')
+    mark.assert_not_called()
+    monkeypatch.setenv('SYNC_REPROCESS_COALESCE_ENABLED', 'true')
+    pipeline._reprocess_merged_conversations('u', {'_merged': {'c': 'en'}})
+    mark.assert_called_once_with('u', 'c', 'en', sync_hold=False)
+    process.assert_called_once()
+    pipeline._reprocess_merged_conversations('u', {'_merged': {'c': 'en'}}, user_selected=True)
+    assert process.call_count == 2 and mark.call_count == 1
+
+
+def test_dev_sweep_does_not_read_the_shared_production_store(monkeypatch):
+    monkeypatch.setattr(reprocess, 'owns_runtime', lambda: False)
+    read = Mock(side_effect=AssertionError('dev must not touch prod outbox'))
+    monkeypatch.setattr(reprocess, 'get_firestore_client', read)
+    assert reprocess.sweep() == {'repaired': 0, 'error': 0}
+    read.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'stage,namespace,emulator,expected',
+    [
+        ('prod', 'batch_pipeline_prod', None, True),
+        ('dev', 'batch_pipeline_dev', None, False),
+        ('dev', 'batch_pipeline_prod', None, False),
+        ('dev', 'arbitrary_namespace', None, False),
+        ('dev', None, None, False),
+        ('local', 'batch_pipeline_dev', None, False),
+        ('dev', 'batch_pipeline_dev', '127.0.0.1:8080', True),
+    ],
+)
+def test_owns_runtime_only_allows_production_or_emulator(monkeypatch, stage, namespace, emulator, expected):
+    monkeypatch.setenv('OMI_ENV_STAGE', stage)
+    if namespace is None:
+        monkeypatch.delenv('BATCH_PIPELINE_NAMESPACE', raising=False)
+    else:
+        monkeypatch.setenv('BATCH_PIPELINE_NAMESPACE', namespace)
+    if emulator is None:
+        monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
+    else:
+        monkeypatch.setenv('FIRESTORE_EMULATOR_HOST', emulator)
+
+    assert reprocess.owns_runtime() is expected
+
+
+def test_partial_result_replay_recovers_intent_without_transient_merged_map(pipeline, monkeypatch):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setenv('SYNC_REPROCESS_COALESCE_ENABLED', 'true')
+    mark = Mock()
+    monkeypatch.setattr(reprocess, 'mark', mark)
+    response = {'updated_memories': {'c', 'fenced'}, pipeline._RESPONSE_FENCED_CONVERSATION_IDS: {'fenced'}}
+    pipeline._reprocess_merged_conversations('u', response)
+    mark.assert_called_once_with('u', 'c', pipeline._LINEAGE_RETRY_LANGUAGE, sync_hold=True)
+
+
+@pytest.fixture(scope='module')
+def runtime_manifest():
+    from pathlib import Path
+    import yaml
+
+    path = Path(__file__).resolve().parents[2] / 'deploy/runtime_env.yaml'
+    return yaml.load(path.read_text(), Loader=getattr(yaml, 'CSafeLoader', yaml.SafeLoader))
+
+
+def test_exact_input_dedupe_and_coalesce_own_their_defaults(runtime_manifest):
+    # 2026-11-01 (repeatflags): serving truth moved into the code defaults, so no
+    # deploy surface restates the switches. Before: dedupe=true pinned on 4 Cloud Run
+    # services + both prod charts, coalesce=true on the sync pair, revision=false
+    # everywhere. After: absent everywhere; config.sync_reprocess resolves the same
+    # values (dedupe on; coalesce on prod/emulator hosts; revision off) and an
+    # explicit env var remains the kill switch.
+    switches = (
+        'SYNC_REPROCESS_COALESCE_ENABLED',
+        'CONVERSATION_LLM_INPUT_DEDUPE_ENABLED',
+        'REPEAT_WORK_REVISION_ENABLED',
+    )
+    for stage, environment in runtime_manifest['environments'].items():
+        for name, service in environment['cloud_run']['services'].items():
+            for switch in switches:
+                assert switch not in service.get('env', {}), (stage, name, switch)
+            if name in ('backend-sync', 'backend-sync-backfill'):
+                assert service['env']['SYNC_REPROCESS_SETTLE_SECONDS']['value'] == '600'
+        for name, service in environment['gke'].items():
+            for switch in switches:
+                assert switch not in service.get('env', {}), (stage, name, switch)
+    import yaml
+    from pathlib import Path
+
+    charts = Path(__file__).resolve().parents[2] / 'charts'
+    for relative in (
+        'backend-listen/prod_omi_backend_listen_values.yaml',
+        'backend-listen/dev_omi_backend_listen_values.yaml',
+        'pusher/prod_omi_pusher_values.yaml',
+        'pusher/dev_omi_pusher_values.yaml',
+    ):
+        values = yaml.load((charts / relative).read_text(), Loader=getattr(yaml, 'CSafeLoader', yaml.SafeLoader))
+        chart_env = {entry['name'] for entry in values['env']}
+        for switch in switches:
+            assert switch not in chart_env, (relative, switch)
+
+
+def test_resolved_prod_env_is_unchanged(runtime_manifest, monkeypatch):
+    """The rendered prod env resolves to the same values the serving hosts ran.
+
+    Live baseline (ro-prod, 2026-11-01 ~17:50Z): dedupe true on backend,
+    backend-sync, backend-sync-backfill, backend-integration, backend-listen and
+    pusher; coalesce true on the sync pair (and everywhere via the default-on
+    SYNC_PROCESSING_HOLD path); revision false everywhere. Those values now come
+    from the code defaults instead of env entries.
+    """
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
+    monkeypatch.delenv('REPEAT_WORK_REVISION_ENABLED', raising=False)
+    monkeypatch.delenv('SYNC_REPROCESS_COALESCE_ENABLED', raising=False)
+    monkeypatch.delenv('CONVERSATION_LLM_INPUT_DEDUPE_ENABLED', raising=False)
+    assert flags.dedupe_enabled() and flags.coalesce_enabled()
+
+
+def test_expired_backfill_retirement_is_disabled_for_prod_sync_hosts(runtime_manifest):
+    services = runtime_manifest['environments']['prod']['cloud_run']['services']
+    for name in ('backend-sync', 'backend-sync-backfill'):
+        assert 'SYNC_BACKFILL_RETIRE_EXPIRED_AT_CLAIM' not in services[name]['env']
+
+
+def test_lazy_mark_blind_write_preserves_live_lease(monkeypatch):
+    client, ref = Mock(), Mock()
+    client.collection.return_value.document.return_value = ref
+    monkeypatch.setattr(reprocess, 'owns_runtime', lambda: True)
+    monkeypatch.setattr(reprocess, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(
+        reprocess,
+        '_effects_binding',
+        lambda: {
+            'queue': 'existing',
+            'handler': 'https://worker.invalid/v2/sync-jobs/run',
+            'audience': 'https://worker.invalid/v2/sync-jobs/run',
+            'invoker_sa': 'worker@example.invalid',
+        },
+    )
+    monkeypatch.setattr(reprocess.time, 'time', lambda: 1000)
+    wake = Mock()
+    monkeypatch.setattr(reprocess, '_enqueue', wake)
+    reprocess.mark_effects('owner', 'conversation', 'en')
+    ref.get.assert_not_called()
+    ref.set.assert_called_once()
+    body = ref.set.call_args.args[0]
+    assert body['effects_only'] is True and 'lease_until' not in body and 'owner' not in body
+    assert body['due_at'] == 4540 and body['task_due_at'] == 4540
+    assert ref.set.call_args.kwargs == {'merge': True}
+    assert wake.call_args.args[0]['document_id'] == reprocess.key('owner', 'conversation\0effects')
+
+
+@pytest.fixture
+def sweep_query(state, monkeypatch):
+    rows, _ = state
+    query = Mock()
+    query.where.return_value = query
+    query.order_by.return_value = query
+    query.limit.return_value = query
+    query.stream.side_effect = lambda: [SimpleNamespace(id=key) for key in list(rows)]
+    monkeypatch.setattr(reprocess, 'get_firestore_client', lambda: SimpleNamespace(collection=lambda _: query))
+    return query
+
+
+@pytest.mark.parametrize('runner', ['active', 'legacy'])
+@pytest.mark.parametrize('effects_only', [False, True])
+def test_ownership_park_releases_only_after_python_decision(state, sweep_query, monkeypatch, runner, effects_only):
+    from database import conversations
+    from database.outbox_firestore import ENRICHMENT_OUTBOX
+    from utils.conversations import lazy_enrichment, process_conversation
+    from utils.enrichment import custody
+    from utils.enrichment.consumer import EnrichmentConsumer
+    from utils.sync import processing_hold
+    from utils.workers.consumer import run_push
+
+    rows, tasks = state
+    if effects_only:
+        # The effects producer normally blind-writes this separate obligation.
+        ENRICHMENT_OUTBOX.enqueue(
+            reprocess.key('u', 'c\0effects'),
+            'u',
+            {'conversation_id': 'c', 'language': 'en', 'effects_only': True},
+            600,
+            now=0,
+        )
+    else:
+        reprocess.mark('u', 'c', 'en', now=0)
+    key = reprocess.key('u', 'c\0effects' if effects_only else 'c')
+    monkeypatch.setattr(custody, 'discard_blocked', lambda _, **_kwargs: False)
+    wake = tasks[-1]['task_token']
+    worlds = {
+        'c': {'status': 'completed', 'sync_bridge_pending': {'target_id': 'target'}},
+        'target': {'finalization_engine': 'go', 'finalization_owner_epoch': 1},
+    }
+    apply_effects = Mock()
+    checkpoint = Mock()
+    if effects_only:
+        worlds['c'].update(finalization_engine='go', finalization_owner_epoch=1)
+        monkeypatch.setattr(lazy_enrichment, 'conversations_db', conversations)
+        monkeypatch.setattr(conversations, 'get_conversation', lambda uid, cid: worlds[cid])
+        monkeypatch.setattr(conversations, 'record_demand_enrichment_checkpoint', checkpoint)
+        monkeypatch.setattr(
+            lazy_enrichment, 'deserialize_conversation', lambda row: SimpleNamespace(id='c', model_dump=lambda **_: {})
+        )
+        monkeypatch.setattr(lazy_enrichment, 'fingerprint', lambda _: 'effects-input')
+        monkeypatch.setattr(process_conversation, 'apply_settled_enrichment', apply_effects)
+    probe = Mock(side_effect=lambda uid, cid, **_: worlds[cid])
+    monkeypatch.setattr(conversations, 'get_conversation_raw_snapshot', probe)
+    monkeypatch.setattr(sweep_query, 'stream', lambda: [SimpleNamespace(id=key, to_dict=lambda: deepcopy(rows[key]))])
+    calls = []
+
+    def process(*_):
+        calls.append('process')
+        if len(calls) == 1:
+            raise processing_hold.finalization_owner_deferral()
+        return SimpleNamespace(structured={'title': 'done', 'overview': 'finished'})
+
+    consumer = EnrichmentConsumer(ENRICHMENT_OUTBOX, process)
+
+    def deliver(token, now):
+        if runner == 'legacy':
+            return reprocess.run(key, token, process, now=now)
+        return run_push(consumer, ENRICHMENT_OUTBOX, key, token, now=now).outcome
+
+    assert deliver(wake, 600) == 'deferred'
+    assert reprocess.ownership_parked(rows[key])
+    assert rows[key]['task_due_at'] is None and rows[key]['task_token'] == wake
+    assert deliver(wake, 700) == 'stale'
+    now = rows[key]['due_at']
+    for _ in range(3):
+        assert reprocess.sweep(now=now)['repaired'] == 0
+        assert reprocess.ownership_parked(rows[key])
+        assert len(tasks) == 1
+        now = rows[key]['due_at']
+    assert calls == ([] if effects_only else ['process'])
+    apply_effects.assert_not_called()
+    checkpoint.assert_not_called()
+
+    original = deepcopy(rows[key])
+    new, (reported, coalesced) = reprocess.mark_update(
+        'u', 'c', 'es', current=now, settle_at=now, effects_only=effects_only, coalesce='max', batch=False
+    )(original)
+    assert coalesced and not reported['_wake']
+    assert new['version'] == original['version'] + 1 and new['language'] == 'es'
+    assert new['first_pending_at'] == original['first_pending_at']
+    rows[key] = new
+    if effects_only:
+        # mark_effects can blind-merge over the generic defer reason.
+        rows[key]['deferred_reason'] = None
+        assert reprocess.ownership_parked(rows[key])
+
+    handed_back = worlds['c' if effects_only else 'target']
+    handed_back.update(finalization_engine='python', finalization_owner_epoch=2)
+    assert reprocess.sweep(now=now)['repaired'] == 1
+    assert not rows[key]['dormant']
+    assert len(tasks) == 2 and tasks[-1]['task_token'] != wake
+    assert deliver(tasks[-1]['task_token'], now) in ('done', 'processed')
+    if effects_only:
+        assert worlds['target']['finalization_engine'] == 'go'
+        assert [call.args for call in probe.call_args_list] == [('u', 'c')] * 4
+        assert deliver(tasks[-1]['task_token'], now + 1) == 'stale'
+        apply_effects.assert_called_once()
+        assert apply_effects.call_args.args[1].id == 'c'
+        checkpoint.assert_called_once_with('u', 'c', 'effects-input')
+    else:
+        assert calls == ['process', 'process']
+
+
+def test_sweep_releases_and_repairs_ownership_in_one_write(state, sweep_query, monkeypatch):
+    rows, _ = state
+    reprocess.mark('u', 'c', 'en', now=0)
+    key = reprocess.key('u', 'c')
+    rows[key] = reprocess.park_for_ownership(rows[key], now=600)
+    old_token = rows[key]['task_token']
+    monkeypatch.setattr(sweep_query, 'stream', lambda: [SimpleNamespace(id=key, to_dict=lambda: deepcopy(rows[key]))])
+    monkeypatch.setattr(reprocess, '_ownership_released', lambda *_: True)
+    mutate = Mock(wraps=reprocess._mutate)
+    monkeypatch.setattr(reprocess, '_mutate', mutate)
+    wake = Mock()
+
+    assert reprocess.sweep(now=rows[key]['due_at'], wake=wake, cursor=False)['repaired'] == 1
+    mutate.assert_called_once()
+    wake.assert_called_once()
+    assert wake.call_args.args[0] == rows[key]
+    assert rows[key]['task_token'] != old_token
+    assert rows[key]['wake_check_after'] > rows[key]['due_at']
+    assert not reprocess.ownership_parked(rows[key])
+
+
+@pytest.mark.parametrize('field', ['queue', 'handler', 'audience', 'invoker_sa'])
+def test_sweep_repairs_each_missing_binding_field(state, sweep_query, field):
+    rows, _ = state
+    reprocess.mark('u', 'c', 'en', now=0)
+    rows[reprocess.key('u', 'c')]['dispatch'][field] = ''
+    assert reprocess.sweep(now=600) == {'repaired': 1, 'error': 0}
+    assert rows[reprocess.key('u', 'c')]['dispatch'] == reprocess.dispatch_binding()
+
+
+def test_sweep_rebinds_path_queue_once(state, sweep_query, monkeypatch):
+    rows, tasks = state
+    monkeypatch.setenv('SYNC_TASKS_QUEUE', 'enrichment')
+    reprocess.mark('u', 'c', 'en', now=0)
+    key = reprocess.key('u', 'c')
+    old_token = rows[key]['task_token']
+    tasks.clear()
+    rows[key]['dispatch']['queue'] = 'projects/p/locations/l/queues/enrichment'
+    assert not reprocess.valid_dispatch_binding(rows[key]['dispatch'])
+    assert reprocess.sweep(now=600) == {'repaired': 1, 'error': 0}
+    assert rows[key]['dispatch']['queue'] == 'enrichment'
+    assert rows[key]['task_token'] != old_token
+    assert reprocess.sweep(now=601) == {'repaired': 0, 'error': 0}
+    assert tasks == [rows[key]]
+
+
+def test_effects_only_finalization_rejects_path_queue():
+    row = {
+        'effects_only': True,
+        'dispatch': {
+            'queue': 'projects/p/locations/l/queues/enrichment',
+            'handler': 'https://worker.invalid/v1/conversation-finalization-jobs/run',
+            'audience': 'https://worker.invalid',
+            'invoker_sa': 'worker@example.invalid',
+        },
+    }
+    assert not reprocess.valid_effects_binding(row)
+    row['dispatch']['queue'] = 'enrichment'
+    assert reprocess.valid_effects_binding(row)
+
+
+def test_unbound_host_leaves_claimable_obligation_without_error_storm(state, sweep_query, monkeypatch, caplog):
+    rows, tasks = state
+    monkeypatch.delenv('SYNC_TASKS_QUEUE')
+    reprocess.mark('u', 'c', 'en', now=0)
+    key = reprocess.key('u', 'c')
+    assert rows[key]['dispatch'] is None and not tasks
+    # Includes a legacy poison row: neither row is rewritten or enqueued here.
+    reprocess.mark('u', 'poison', 'en', now=0)
+    rows[reprocess.key('u', 'poison')]['dispatch'] = {'queue': ''}
+    original = deepcopy(rows)
+    before = reprocess.UNBOUND.labels(action='repair')._value.get()
+    for _ in range(3):
+        assert reprocess.sweep(now=600) == {'repaired': 0, 'error': 0}
+    assert rows == original and not tasks
+    assert reprocess.UNBOUND.labels(action='repair')._value.get() == before + 6
+    assert not caplog.records
+    monkeypatch.setenv('SYNC_TASKS_QUEUE', 'sync-jobs')
+    assert reprocess.sweep(now=600) == {'repaired': 2, 'error': 0}
+    assert len(tasks) == 2
+
+
+def test_rebinding_waits_for_lease_and_cannot_finish_another_owner(state, sweep_query):
+    rows, tasks = state
+    reprocess.mark('u', 'c', 'en', now=0)
+    key = reprocess.key('u', 'c')
+    rows[key].update(dispatch=None, lease_until=700, owner='other')
+    original = deepcopy(rows[key])
+    assert reprocess.sweep(now=600) == {'repaired': 0, 'error': 0}
+    assert rows[key] == original and len(tasks) == 1
+    assert reprocess.sweep(now=700) == {'repaired': 1, 'error': 0}
+
+    def supersede(*_):
+        rows[key]['owner'] = 'new-owner'
+
+    assert reprocess.run(key, tasks[-1]['task_token'], supersede, now=700) == 'processed'
+    assert rows[key]['owner'] == 'new-owner'
+
+
+def test_sweep_keeps_valid_backfill_binding_on_fresh_host(state, sweep_query):
+    rows, tasks = state
+    reprocess.mark('u', 'c', 'en', now=0)
+    binding = {
+        'queue': 'sync-backfill',
+        'handler': 'https://backfill.invalid/v2/sync-jobs/run',
+        'audience': 'https://backfill.invalid/v2/sync-jobs/run',
+        'invoker_sa': 'backfill@example.invalid',
+    }
+    rows[reprocess.key('u', 'c')]['dispatch'] = binding
+    assert reprocess.sweep(now=600) == {'repaired': 1, 'error': 0}
+    assert tasks[-1]['dispatch'] == binding
+
+
+@pytest.mark.parametrize(
+    'handler,audience',
+    [
+        ('https://fresh.invalid/v2/audio-merge-jobs/run', 'https://fresh.invalid/v2/audio-merge-jobs/run'),
+        ('https://fresh.invalid/v2/sync-jobs/run', 'https://sibling.invalid/v2/sync-jobs/run'),
+        ('https://fresh.invalid/v2/sync-jobs/run?extra=1', 'https://fresh.invalid/v2/sync-jobs/run?extra=1'),
+    ],
+)
+def test_mark_never_persists_invalid_worker_or_sibling_audience(state, monkeypatch, handler, audience):
+    rows, tasks = state
+    monkeypatch.setenv('SYNC_TASKS_HANDLER_URL', handler)
+    monkeypatch.setenv('SYNC_TASKS_OIDC_AUDIENCE', audience)
+    reprocess.mark('u', 'c', 'en', now=0)
+    assert rows[reprocess.key('u', 'c')]['dispatch'] is None and not tasks
+
+
+def test_integration_manifest_has_fresh_worker_queue_and_receiving_audience(runtime_manifest):
+    env = runtime_manifest['environments']['prod']['cloud_run']['services']['backend-integration']['env']
+    assert env['SYNC_TASKS_QUEUE']['value'] == 'sync-jobs-fresh'
+    assert env['SYNC_TASKS_OIDC_AUDIENCE']['env_var'] == env['SYNC_TASKS_HANDLER_URL']['env_var']
+    assert env['SYNC_TASKS_INVOKER_SA']['env_var'] == 'SYNC_TASKS_INVOKER_SA'
+
+
+def test_rebind_cas_conflict_rereads_a_new_lease(state, sweep_query, monkeypatch):
+    from google.api_core.exceptions import FailedPrecondition
+
+    rows, tasks = state
+    reprocess.mark('u', 'c', 'en', now=0)
+    poisoned = deepcopy(rows[reprocess.key('u', 'c')])
+    poisoned['dispatch'] = None
+    leased = {**poisoned, 'lease_until': 900, 'owner': 'winning-worker'}
+    ref = Mock()
+    ref.get.side_effect = [
+        SimpleNamespace(exists=True, update_time=None, to_dict=lambda: deepcopy(poisoned)),
+        SimpleNamespace(exists=True, update_time=None, to_dict=lambda: deepcopy(leased)),
+    ]
+    ref.update.side_effect = FailedPrecondition('CAS conflict')
+    client = Mock()
+    client.collection.return_value = sweep_query
+    sweep_query.document.return_value = ref
+    monkeypatch.setattr(reprocess, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(reprocess, '_mutate', _MUTATE)
+    monkeypatch.setattr(reprocess.time, 'sleep', lambda _: None)
+    assert reprocess.sweep(now=600) == {'repaired': 0, 'error': 0}
+    assert ref.get.call_count == 2 and ref.update.call_count == 1
+    assert ref.update.call_args.kwargs['option'] is not None
+    assert len(tasks) == 1  # The failed CAS never dispatches its tentative token.
+
+
+def test_lazy_unbound_host_keeps_debt_without_failing_visible_completion(monkeypatch):
+    client, ref = Mock(), Mock()
+    client.collection.return_value.document.return_value = ref
+    monkeypatch.setattr(reprocess, 'owns_runtime', lambda: True)
+    monkeypatch.setattr(reprocess, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(reprocess, '_effects_binding', lambda: {})
+    wake = Mock()
+    monkeypatch.setattr(reprocess, '_enqueue', wake)
+    reprocess.mark_effects('owner', 'conversation', 'en')
+    ref.set.assert_called_once()
+    ref.get.assert_not_called()
+    wake.assert_not_called()
+
+
+def test_repaired_delivery_token_always_gets_a_new_cloud_task_name(state, monkeypatch):
+    from utils import cloud_tasks
+
+    monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'false')
+    rows, tasks = state
+    reprocess.mark('u', 'c', 'en', now=0)
+    row = dict(tasks[0], wake_token='obsolete-name')
+    enqueue = Mock()
+    monkeypatch.setattr(cloud_tasks, 'enqueue_named_task', enqueue)
+    _ENQUEUE(row)
+    first = enqueue.call_args.args[2]
+    row['task_token'] = 'new-fenced-delivery'
+    _ENQUEUE(row)
+    assert enqueue.call_args.args[2] != first
+    assert enqueue.call_args.args[3]['task_token'] == 'new-fenced-delivery'
+
+
+def test_first_summary_continuous_appends_cannot_extend_dispatch(state, monkeypatch):
+    rows, tasks = state
+    for now in range(0, 120, 5):
+        reprocess.mark('u', 'c', 'en', now=now)
+    row = rows[reprocess.key('u', 'c')]
+    assert row['first_pending_at'] == 0 and row['due_at'] == 120
+    output = SimpleNamespace(discarded=False, structured={'overview': 'A real summary'})
+    assert reprocess.run(reprocess.key('u', 'c'), tasks[0]['task_token'], lambda *_: output, now=120) == 'processed'
+    assert rows[reprocess.key('u', 'c')]['summary_seen']
+    reprocess.mark('u', 'c', 'en', now=121)
+    assert rows[reprocess.key('u', 'c')]['due_at'] == 721
+    assert rows[reprocess.key('u', 'c')]['first_pending_at'] == 121
+
+
+def test_first_pending_survives_death_lease_and_empty_output(state, monkeypatch):
+    rows, tasks = state
+    reprocess.mark('u', 'c', 'en', now=0)
+    key, token = reprocess.key('u', 'c'), tasks[-1]['task_token']
+    # An empty kept output records a strike and re-arms the row for its bounded
+    # retry instead of raising out of the request.
+    assert reprocess.run(key, token, lambda *_: SimpleNamespace(discarded=False, structured={}), now=120) == 'deferred'
+    assert rows[key]['summary_empty_failures'] == 1
+    assert rows[key]['first_pending_at'] == 0
+    assert rows[key]['due_at'] == pytest.approx(120 + reprocess.LIVE_DEFER_SECONDS, abs=1)
+    assert rows[key]['lease_until'] == 0 and rows[key]['owner'] is None
+    retry_token = rows[key]['task_token']
+    assert retry_token != token
+    output = SimpleNamespace(discarded=False, structured={'overview': 'Recovered'})
+    assert reprocess.run(key, retry_token, lambda *_: output, now=rows[key]['due_at']) == 'processed'
+    assert rows[key]['summary_seen']
+    assert reprocess.run(key, retry_token, Mock(), now=2000) == 'stale'
+
+
+def test_first_summary_bypasses_demand_tier_wait_without_extra_reads(state, monkeypatch):
+    from utils import cloud_tasks
+    from utils.conversations import demand_processing as demand
+
+    rows, tasks = state
+    reprocess.mark('u', 'c', 'en', now=0)
+    schedule = Mock(side_effect=AssertionError('first summary cannot wait behind demand tiers'))
+    monkeypatch.setattr(demand, 'schedule', schedule)
+    enqueue = Mock()
+    monkeypatch.setattr(cloud_tasks, 'enqueue_named_task', enqueue)
+    _ENQUEUE(tasks[0])
+    schedule.assert_not_called()
+    assert enqueue.call_args.kwargs['schedule_at'] == 120
+
+
+def test_short_first_summary_lease_and_later_revision_settle(state, monkeypatch):
+    rows, tasks = state
+    key = reprocess.key('u', 'c')
+    reprocess.mark('u', 'c', 'en', now=0)
+
+    def death(*_):
+        assert rows[key]['lease_until'] == 240
+        raise RuntimeError('worker terminated')
+
+    with pytest.raises(RuntimeError):
+        reprocess.run(key, tasks[0]['task_token'], death, now=120)
+    assert reprocess.run(key, tasks[0]['task_token'], Mock(), now=239) == 'busy'
+    result = SimpleNamespace(discarded=False, structured={'overview': 'Real summary'})
+    reprocess.run(key, tasks[0]['task_token'], lambda *_: result, now=240)
+    reprocess.mark('u', 'c', 'en', now=241)
+    assert tasks[-1]['due_at'] == 841
+    assert reprocess.run(key, tasks[-1]['task_token'], Mock(return_value=result), now=841) == 'processed'
+    assert not rows or all(row.get('dormant') for row in rows.values())
+
+
+def test_first_summary_retry_preserves_queued_token(state, monkeypatch):
+    monkeypatch.setattr(reprocess, '_wake_exists', lambda *_: True)
+    rows, tasks = state
+    key = reprocess.key('u', 'c')
+    reprocess.mark('u', 'c', 'en', now=0)
+    earliest = tasks[0]['task_token']
+    query = Mock()
+    query.where.return_value = query
+    query.order_by.return_value = query
+    query.limit.return_value = query
+    query.stream.return_value = [SimpleNamespace(id=key)]
+    monkeypatch.setattr(reprocess, 'get_firestore_client', lambda: SimpleNamespace(collection=lambda _: query))
+    for now in (240, 360, 480):
+        reprocess.sweep(now=now)
+        assert rows[key]['task_token'] == earliest
+    assert rows[key].get('wake_generation', 0) == 0
+    assert len(tasks) == 1
+    output = SimpleNamespace(discarded=False, structured={'overview': 'Real summary'})
+    assert reprocess.run(key, earliest, lambda *_: output, now=480) == 'processed'
+
+
+def test_live_request_heartbeats_same_owner_token_without_a_replacement_wake(state, monkeypatch):
+    import threading
+
+    monkeypatch.setattr(reprocess, 'FIRST_SUMMARY_HEARTBEAT_SECONDS', 0.01)
+    clock = [120]
+    monkeypatch.setattr(reprocess, 'time', SimpleNamespace(time=lambda: clock[0]))
+    rows, tasks = state
+    reprocess.mark('u', 'c', 'en', now=0)
+    key, token = reprocess.key('u', 'c'), tasks[0]['task_token']
+    renewed = threading.Event()
+    mutate = reprocess._mutate
+
+    def observe(document_id, operation, **_kwargs):
+        result = mutate(document_id, operation)
+        if rows.get(key, {}).get('lease_until', 0) > 300:
+            renewed.set()
+        return result
+
+    monkeypatch.setattr(reprocess, '_mutate', observe)
+    query = Mock()
+    query.where.return_value = query
+    query.order_by.return_value = query
+    query.limit.return_value = query
+    query.stream.return_value = [SimpleNamespace(id=key)]
+    monkeypatch.setattr(reprocess, 'get_firestore_client', lambda: SimpleNamespace(collection=lambda _: query))
+
+    def slow_process(*_):
+        owner = rows[key]['owner']
+        assert rows[key]['lease_until'] == 240
+        clock[0] = 300  # The original 120s lease expires during model work.
+        assert renewed.wait(1)
+        assert rows[key]['owner'] == owner and rows[key]['task_token'] == token
+        assert reprocess.sweep(now=300) == {'repaired': 0, 'error': 0}
+        assert len(tasks) == 1
+        duplicate = Mock()
+        assert reprocess.run(key, token, duplicate, now=300) == 'busy'
+        duplicate.assert_not_called()
+        return SimpleNamespace(discarded=False, structured={'overview': 'Real summary'})
+
+    assert reprocess.run(key, token, slow_process, now=120) == 'processed'
+    assert rows[key]['dormant'] and rows[key]['summary_seen']
+    assert not any(t.name == 'first-summary-heartbeat' and t.is_alive() for t in threading.enumerate())
+
+
+def test_unavailable_empty_output_strike_defers_instead_of_raising(state, monkeypatch):
+    """SCA-2865: a strike write that cannot land re-arms the row instead of answering 500."""
+    from database.summary_processing import EmptyFailureOutcome
+
+    rows, tasks = state
+    reprocess.mark('u', 'c', 'en', now=0)
+    key, token = reprocess.key('u', 'c'), tasks[-1]['task_token']
+    monkeypatch.setattr(reprocess, 'record_empty_failure', lambda *_, **__: EmptyFailureOutcome.UNAVAILABLE)
+
+    def empty(*_):
+        return SimpleNamespace(discarded=False, structured={})
+
+    assert reprocess.run(key, token, empty, now=120) == 'deferred'
+    assert rows[key]['deferred_reason'] == reprocess.EMPTY_OUTPUT_DEFER_REASON
+    assert rows[key]['due_at'] == pytest.approx(120 + reprocess.LIVE_DEFER_SECONDS, abs=1)
+    assert rows[key]['lease_until'] == 0 and rows[key]['owner'] is None
+    assert rows[key].get('summary_empty_failures', 0) == 0
+
+
+def test_legacy_empty_output_defer_starts_after_a_slow_callback(state, monkeypatch):
+    """P1: the legacy handler's 120s defer is measured from the empty result, not the claim."""
+    rows, tasks = state
+    reprocess.mark('u', 'c', 'en', now=0)
+    key, token = reprocess.key('u', 'c'), tasks[-1]['task_token']
+    clock = [10_000.0]
+    monkeypatch.setattr(reprocess, 'time', SimpleNamespace(time=lambda: clock[0], monotonic=time.monotonic))
+
+    def slow_empty(*_):
+        clock[0] += 200.0  # the callback outlives the 120s delay
+        return SimpleNamespace(discarded=False, structured={})
+
+    assert reprocess.run(key, token, slow_empty, now=10_000.0) == 'deferred'
+    assert rows[key]['due_at'] == clock[0] + reprocess.LIVE_DEFER_SECONDS
+    assert rows[key]['due_at'] - clock[0] == reprocess.LIVE_DEFER_SECONDS
+
+
+def test_empty_kept_output_has_a_terminal_budget_and_cannot_be_remarked(state, monkeypatch):
+    rows, tasks = state
+    reprocess.mark('u', 'c', 'en', now=0)
+    key = reprocess.key('u', 'c')
+    empty = lambda *_: SimpleNamespace(discarded=False, structured={})
+    now = 120
+    for expected in (1, 2):
+        token = rows[key]['task_token']
+        assert reprocess.run(key, token, empty, now=now) == 'deferred'
+        assert rows[key]['summary_empty_failures'] == expected
+        assert rows[key]['due_at'] == pytest.approx(now + reprocess.LIVE_DEFER_SECONDS, abs=1)
+        now = rows[key]['due_at']
+    token = rows[key]['task_token']
+    assert reprocess.run(key, token, empty, now=now) == 'blocked'
+    assert rows[key]['summary_empty_failures'] == 3 and rows[key]['due_at'] is None
+    enqueued = len(tasks)
+    reprocess.mark('u', 'c', 'en', now=1000)
+    assert len(tasks) == enqueued and rows[key]['due_at'] is None
+    process = Mock()
+    assert reprocess.run(key, token, process, now=1000) == 'stale'
+    process.assert_not_called()
+
+
+def test_legacy_empty_output_owner_race_defers_without_spending_attempts(state, monkeypatch):
+    from database.summary_processing import EmptyFailureOutcome
+
+    monkeypatch.setattr(reprocess, 'record_empty_failure', lambda *_, **__: EmptyFailureOutcome.OWNER_MISMATCH)
+    rows, tasks = state
+    reprocess.mark('u', 'c', 'en', now=0)
+    key, token = reprocess.key('u', 'c'), tasks[0]['task_token']
+    rows[key].update(summary_empty_failures=2)
+    assert reprocess.run(key, token, lambda *_: SimpleNamespace(structured={}), now=120) == 'deferred'
+    assert rows[key]['deferred_reason'] == 'summary_owner_changed'
+    assert rows[key]['summary_empty_failures'] == 2
+    assert rows[key]['lease_until'] == 0 and rows[key]['task_token'] != token
+
+
+def test_revision_changed_before_repair_claim_keeps_same_version_debt(state, monkeypatch):
+    from utils.conversations.summary_delivery import SummaryRepairSuperseded
+
+    rows, tasks = state
+    reprocess.mark('u', 'c', 'en', now=0)
+    key = reprocess.key('u', 'c')
+    version = rows[key]['version']
+
+    def append_before_claim(*_):
+        raise SummaryRepairSuperseded('new revision without outbox mark', retry_revision=4)
+
+    assert reprocess.run(key, tasks[0]['task_token'], append_before_claim, now=120) == 'superseded'
+    assert rows[key]['version'] == version
+    assert rows[key]['summary_repair'] and rows[key]['summary_expected_revision'] == 4
+    assert rows[key]['lease_until'] == 0 and rows[key]['due_at'] == 120
+    output = SimpleNamespace(discarded=False, structured={'overview': 'New revision summary'})
+    assert reprocess.run(key, tasks[-1]['task_token'], lambda *_: output, now=120) == 'processed'
+
+
+@pytest.mark.parametrize('manual', [False, True])
+def test_repair_preclaim_retries_only_an_eligible_new_revision(pipeline, monkeypatch, manual):
+    from utils.conversations import summary_delivery as delivery
+
+    row = {'status': 'completed', 'summary_title_provenance': 'server_minimum', 'sync_content_revision': 4}
+    if manual:
+        row['user_title'] = 'Synthetic manual title'
+    monkeypatch.setattr(pipeline.conversations_db, 'get_conversation', lambda *_, **_kwargs: row)
+    process = Mock()
+    monkeypatch.setattr(pipeline, 'process_conversation', process)
+    token = delivery.REPAIR_CONTEXT.set({'summary_expected_revision': 3})
+    try:
+        with pytest.raises(delivery.SummaryRepairSuperseded) as error:
+            pipeline._reprocess_conversation_after_update('u', 'c', 'en')
+        assert error.value.retry_revision == (None if manual else 4)
+        process.assert_not_called()
+    finally:
+        delivery.REPAIR_CONTEXT.reset(token)
+
+
+def test_superseded_repair_retires_only_its_own_generation(state, monkeypatch):
+    from utils.conversations.summary_delivery import SummaryRepairSuperseded
+
+    rows, tasks = state
+    key = reprocess.key('u', 'c')
+    reprocess.mark('u', 'c', 'en', now=0)
+
+    def supersede(*_):
+        raise SummaryRepairSuperseded('manual edit')
+
+    assert reprocess.run(key, tasks[-1]['task_token'], supersede, now=120) == 'superseded'
+    assert not rows or all(row.get('dormant') for row in rows.values())
+    reprocess.mark('u', 'c', 'en', now=200)
+
+    def append_then_supersede(*args):
+        reprocess.mark(*args, now=321)
+        raise SummaryRepairSuperseded('new revision')
+
+    assert reprocess.run(key, tasks[-1]['task_token'], append_then_supersede, now=320) == 'superseded'
+    assert rows[key]['lease_until'] == 0 and not rows[key]['summary_repair']
+
+
+def test_discard_is_terminal_but_does_not_count_as_a_first_summary(state, monkeypatch):
+    rows, tasks = state
+    key = reprocess.key('u', 'c')
+    reprocess.mark('u', 'c', 'en', now=0)
+    result = SimpleNamespace(discarded=True, structured={'overview': ''})
+    assert reprocess.run(key, tasks[-1]['task_token'], lambda *_: result, now=120) == 'processed'
+    assert not rows or all(row.get('dormant') for row in rows.values())
+    reprocess.mark('u', 'c', 'en', now=10000)
+    assert rows[key]['due_at'] == 10120 and not rows[key].get('summary_seen')
+
+
+def test_first_summary_fulfilled_during_append_starts_a_later_revision_window(state, monkeypatch):
+    monkeypatch.setenv('REPEAT_WORK_REVISION_ENABLED', 'true')
+    rows, tasks = state
+    key = reprocess.key('u', 'c')
+    reprocess.mark('u', 'c', 'en', now=0)
+
+    def persist_then_append(*args):
+        reprocess.mark(*args, now=10001)
+        return SimpleNamespace(discarded=False, structured={'overview': 'Real summary'})
+
+    reprocess.run(key, tasks[-1]['task_token'], persist_then_append, now=10000)
+    reprocess.mark('u', 'c', 'en', now=10002)
+    assert rows[key]['first_pending_at'] == 10000
+    assert rows[key]['due_at'] == 10602
+
+
+@pytest.mark.parametrize('preserve', [False, True])
+def test_percent_rollback_cannot_forget_admitted_first_summary_when_drain_is_enabled(state, monkeypatch, preserve):
+    from config import summary_guarantee
+
+    rows, tasks = state
+    monkeypatch.setenv('FIRST_SUMMARY_PRESERVE_ADMITTED_ENABLED', str(preserve).lower())
+    reprocess.mark('u', 'c', 'en', now=0)
+    key, token = reprocess.key('u', 'c'), tasks[-1]['task_token']
+    assert summary_guarantee.first_summary_pending({'uid': 'u'})
+    assert summary_guarantee.first_summary_pending({'uid': 'u'})
+
+    def no_output(*_):
+        assert summary_guarantee.first_summary_pending({'uid': 'u'})
+        assert summary_guarantee.first_summary_pending({'uid': 'unrelated-owner'})
+        reprocess.mark('u', 'nested-conversation', 'en', now=120)
+        nested = rows[reprocess.key('u', 'nested-conversation')]
+        assert nested['due_at'] == 240 and nested['summary_deadline_at'] == 240
+        return None
+
+    if preserve:
+        with pytest.raises(reprocess.FirstSummaryCallbackPending):
+            reprocess.run(key, token, no_output, now=120)
+        assert 'summary_empty_failures' not in rows[key]
+        assert rows[key]['first_pending_at'] == 0
+        assert rows[key]['due_at'] == rows[key]['task_due_at'] == 120
+        assert rows[key]['lease_until'] == 240  # Short admitted-deadline lease, not 1800s.
+        reprocess.mark('u', 'c', 'en', now=180)
+        assert rows[key]['due_at'] == 120
+        assert rows[key]['task_token'] == token
+        output = SimpleNamespace(discarded=False, structured={'overview': 'Synthetic recovered summary'})
+        assert reprocess.run(key, token, lambda *_: output, now=240) == 'processed'
+        assert rows[key]['summary_seen'] and rows[key]['dormant']
+    else:
+        assert reprocess.run(key, token, no_output, now=120) == 'processed'
+        assert key not in rows  # Reproduce the legacy loss of scheduling debt.
+    assert summary_guarantee.first_summary_pending({'uid': 'u'})
+    assert summary_guarantee.ADMITTED_OWNER.get() is None
+    reprocess.mark('u', 'new-conversation', 'en', now=300)
+    new = rows[reprocess.key('u', 'new-conversation')]
+    assert new['due_at'] == 420 and new['summary_deadline_at'] == 420
+
+
+@pytest.mark.parametrize('deadline', [None, True, '120', float('nan'), float('inf')])
+def test_invalid_deadline_never_grants_summary_drain_eligibility(monkeypatch, deadline):
+    from config import summary_guarantee
+
+    monkeypatch.setenv('FIRST_SUMMARY_PRESERVE_ADMITTED_ENABLED', 'true')
+    row = {'uid': 'u', 'summary_deadline_at': deadline}
+    assert summary_guarantee.first_summary_pending(row)
+
+
+def test_preserved_deadline_bypasses_demand_wait_and_repairs_without_rotating_queued_token(state, monkeypatch):
+    from utils import cloud_tasks
+    from utils.conversations import demand_processing as demand
+
+    rows, tasks = state
+    monkeypatch.setenv('FIRST_SUMMARY_PRESERVE_ADMITTED_ENABLED', 'true')
+    reprocess.mark('u', 'c', 'en', now=0)
+    key, token = reprocess.key('u', 'c'), tasks[-1]['task_token']
+    monkeypatch.setenv('FIRST_SUMMARY_DEADLINE_PERCENT', '100')
+    schedule, enqueue = Mock(), Mock()
+    monkeypatch.setattr(demand, 'schedule', schedule)
+    monkeypatch.setattr(cloud_tasks, 'enqueue_named_task', enqueue)
+    _ENQUEUE(rows[key])
+    schedule.assert_not_called()
+    assert enqueue.call_args.kwargs['schedule_at'] == 120
+    query = Mock()
+    query.where.return_value = query
+    query.order_by.return_value = query
+    query.limit.return_value = query
+    query.stream.return_value = [SimpleNamespace(id=key)]
+    monkeypatch.setattr(reprocess, 'get_firestore_client', lambda: SimpleNamespace(collection=lambda _: query))
+    assert reprocess.sweep(now=240) == {'repaired': 1, 'error': 0}
+    assert rows[key]['task_token'] != token and rows[key].get('wake_generation', 0) == 0
+    for exclusions in ({'effects_only': True}, {'summary_seen': True}):
+        rows[key].update(exclusions)
+        from config import summary_guarantee
+
+        assert not summary_guarantee.preserves_admitted(rows[key])
+        rows[key].update({field: False for field in exclusions})
+
+
+def test_preserved_callback_rule_discard_receipt_settles_without_empty_failure(state, monkeypatch):
+    rows, tasks = state
+    monkeypatch.setenv('FIRST_SUMMARY_PRESERVE_ADMITTED_ENABLED', 'true')
+    reprocess.mark('u', 'c', 'en', now=0)
+    key, token = reprocess.key('u', 'c'), tasks[-1]['task_token']
+    monkeypatch.setenv('FIRST_SUMMARY_DEADLINE_PERCENT', '100')
+
+    def rule_discard(*_):
+        context = reprocess.summary_delivery.PROCESS_CONTEXT.get()
+        assert context is not None
+        context['discarded'] = True
+        return None
+
+    assert reprocess.run(key, token, rule_discard, now=120) == 'processed'
+    assert key not in rows
+
+
+@pytest.mark.parametrize('persisted', [False, True])
+def test_pipeline_only_receipts_a_rule_discard_after_persistence(pipeline, monkeypatch, persisted):
+    # Legacy intake-discard receipt contract; occasion mode defers this decision.
+    monkeypatch.setenv('CONVERSATION_OCCASION_RELEVANCE_ENABLED', 'false')
+    monkeypatch.setattr(
+        pipeline.conversations_db,
+        'get_conversation',
+        lambda *_, **_kwargs: {'status': 'completed', 'sync_relevance': 'review', 'transcript_segments': []},
+    )
+    monkeypatch.setattr(pipeline, 'fragment_rule', lambda *_: ('discard', 'synthetic-rule'))
+    monkeypatch.setattr(pipeline, 'is_user_curated', lambda *_: False)
+    monkeypatch.setattr(pipeline, 'repair_fenced', lambda *_: False)
+    monkeypatch.setattr(
+        pipeline.lifecycle_service,
+        'rule_discard_outcome',
+        lambda *a, **k: 'discarded' if persisted else 'refused',
+    )
+    relevance = Mock()
+    monkeypatch.setattr(pipeline, 'record_conversation_relevance', relevance)
+    context = {}
+    token = pipeline.PROCESS_CONTEXT.set(context)
+    try:
+        assert pipeline._reprocess_conversation_after_update('u', 'c', 'en') is None
+    finally:
+        pipeline.PROCESS_CONTEXT.reset(token)
+    assert context.get('discarded', False) == persisted
+    assert relevance.call_count == int(persisted)
+
+
+@pytest.mark.parametrize('with_context', [False, True])
+def test_pipeline_receipts_an_intake_discarded_fragment_without_a_second_write(pipeline, monkeypatch, with_context):
+    monkeypatch.setenv('CONVERSATION_OCCASION_RELEVANCE_ENABLED', 'false')
+    # The read predicate shows every uncurated review row as discarded, so the
+    # callback cannot tell a stored discard apart from an unpersisted one; only
+    # the write's own outcome can.
+    monkeypatch.setattr(
+        pipeline.conversations_db,
+        'get_conversation',
+        lambda *_, **_kwargs: {
+            'status': 'completed',
+            'sync_relevance': 'review',
+            'discarded': True,
+            'sync_content_revision': 3,
+            'transcript_segments': [],
+        },
+    )
+    monkeypatch.setattr(pipeline, 'fragment_rule', lambda *_: ('discard', 'synthetic-rule'))
+    monkeypatch.setattr(pipeline, 'is_user_curated', lambda *_: False)
+    monkeypatch.setattr(pipeline, 'repair_fenced', lambda *_: False)
+    outcome, relevance = Mock(return_value='already_discarded'), Mock()
+    monkeypatch.setattr(pipeline.lifecycle_service, 'rule_discard_outcome', outcome)
+    monkeypatch.setattr(pipeline, 'record_conversation_relevance', relevance)
+    context = {} if with_context else None
+    token = pipeline.PROCESS_CONTEXT.set(context)
+    try:
+        assert pipeline._reprocess_conversation_after_update('u', 'c', 'en') is None
+    finally:
+        pipeline.PROCESS_CONTEXT.reset(token)
+    # The stored discard owes no summary and is not a new rule decision; the
+    # receipt is what stops reprocess.run from raising FirstSummaryCallbackPending.
+    assert (context or {}).get('discarded', False) == with_context
+    assert outcome.call_args.kwargs['expected_sync_content_revision'] == 3
+    relevance.assert_not_called()
+
+
+def test_intake_discarded_fragment_settles_admitted_obligation_instead_of_callback_pending(
+    state, pipeline, monkeypatch
+):
+    monkeypatch.setenv('CONVERSATION_OCCASION_RELEVANCE_ENABLED', 'false')
+    rows, tasks = state
+    monkeypatch.setenv('FIRST_SUMMARY_PRESERVE_ADMITTED_ENABLED', 'true')
+    reprocess.mark('u', 'c', 'en', now=0)
+    key, token = reprocess.key('u', 'c'), tasks[-1]['task_token']
+    monkeypatch.setattr(
+        pipeline.conversations_db,
+        'get_conversation',
+        lambda *_, **_kwargs: {
+            'status': 'completed',
+            'sync_relevance': 'review',
+            'discarded': True,
+            'transcript_segments': [],
+        },
+    )
+    monkeypatch.setattr(pipeline, 'fragment_rule', lambda *_: ('discard', 'synthetic-rule'))
+    monkeypatch.setattr(pipeline, 'is_user_curated', lambda *_: False)
+    monkeypatch.setattr(pipeline, 'repair_fenced', lambda *_: False)
+    monkeypatch.setattr(pipeline.lifecycle_service, 'rule_discard_outcome', Mock(return_value='already_discarded'))
+    monkeypatch.setattr(pipeline, 'record_conversation_relevance', Mock())
+
+    def callback(uid, conversation_id, language):
+        # The freshly loaded pipeline module carries its own PROCESS_CONTEXT
+        # object; bridge run()'s context into it the way the request path shares one.
+        token = pipeline.PROCESS_CONTEXT.set(reprocess.summary_delivery.PROCESS_CONTEXT.get())
+        try:
+            return pipeline._reprocess_conversation_after_update(uid, conversation_id, language)
+        finally:
+            pipeline.PROCESS_CONTEXT.reset(token)
+
+    assert reprocess.run(key, token, callback, now=120) == 'processed'
+    assert key not in rows
+
+
+@pytest.mark.parametrize('with_context', [False, True])
+def test_occasion_review_reaches_canonical_processing_before_fragment_discard(pipeline, monkeypatch, with_context):
+    monkeypatch.delenv('CONVERSATION_OCCASION_RELEVANCE_ENABLED', raising=False)
+    monkeypatch.setattr(
+        pipeline.conversations_db,
+        'get_conversation',
+        lambda *_, **_kwargs: {
+            'status': 'completed',
+            'sync_relevance': 'review',
+            'discarded': True,
+            'transcript_segments': [],
+        },
+    )
+    monkeypatch.setattr(pipeline, 'repair_fenced', lambda *_: False)
+    rule = Mock(side_effect=AssertionError('occasion mode must assess the canonical span'))
+    monkeypatch.setattr(pipeline, 'fragment_rule', rule)
+    client = object()
+    monkeypatch.setattr(pipeline, 'get_firestore_client', lambda: client)
+    claim = Mock(return_value=True)
+    monkeypatch.setattr(pipeline, 'claim_from_snapshot', claim)
+
+    # Stop at the canonical processing boundary; providers and persistence are
+    # covered by their own suites, and must not be reached through test ADC.
+    class CanonicalProcessingReached(Exception):
+        pass
+
+    monkeypatch.setattr(pipeline, 'deserialize_conversation', Mock(side_effect=CanonicalProcessingReached))
+    context = {} if with_context else None
+    token = pipeline.PROCESS_CONTEXT.set(context)
+    try:
+        with pytest.raises(CanonicalProcessingReached):
+            pipeline._reprocess_conversation_after_update('u', 'c', 'en')
+    finally:
+        pipeline.PROCESS_CONTEXT.reset(token)
+    rule.assert_not_called()
+    assert claim.call_count == int(with_context)
+    assert not (context or {}).get('discarded')
+
+
+@pytest.mark.parametrize('preserve', [False, True])
+@pytest.mark.parametrize('has_output', [False, True])
+def test_later_summary_keeps_legacy_callback_validation_and_completion(state, monkeypatch, preserve, has_output):
+    monkeypatch.setenv('FIRST_SUMMARY_PRESERVE_ADMITTED_ENABLED', str(preserve).lower())
+    rows, tasks = state
+    reprocess.mark('u', 'c', 'en', now=0)
+    key, token = reprocess.key('u', 'c'), tasks[-1]['task_token']
+    rows[key]['summary_seen'] = True
+
+    def callback(*_):
+        assert reprocess.summary_delivery.PROCESS_CONTEXT.get() is None
+        return SimpleNamespace(discarded=False, structured={'overview': 'Synthetic output'} if has_output else {})
+
+    if has_output:
+        assert reprocess.run(key, token, callback, now=120) == 'processed'
+        assert rows[key]['dormant'] and rows[key]['summary_seen']
+    else:
+        # The row already holds a delivered summary, so an empty reprocess output
+        # is not a delivery failure: settle it instead of raising out of the request.
+        assert reprocess.run(key, token, callback, now=120) == 'processed'
+        assert key not in rows
+
+
+@pytest.mark.parametrize('demand,ceiling', [(False, 4600), (True, 3540)])
+def test_later_revision_retains_settle_and_repeat_work_ceilings(state, monkeypatch, demand, ceiling):
+    rows, tasks = state
+    monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', str(demand).lower())
+    monkeypatch.setenv('DEMAND_PROCESSING_UID_ALLOWLIST', 'u')
+    reprocess.mark('u', 'c', 'en', now=0)
+    key = reprocess.key('u', 'c')
+    output = SimpleNamespace(discarded=False, structured={'overview': 'Completed first summary'})
+    assert reprocess.run(key, tasks[-1]['task_token'], lambda *_: output, now=120) == 'processed'
+    assert rows[key]['summary_seen']
+    for offset in range(0, 4001, 100):
+        reprocess.mark('u', 'c', 'en', now=121 + offset)
+    assert rows[key]['due_at'] == 121 + ceiling
+    assert rows[key]['effects_only'] is False
+
+
+@pytest.mark.parametrize('claimed', [False, True])
+@pytest.mark.parametrize('engine', ['pending', 'go'])
+def test_python_sync_refuses_foreign_finalization_before_processing(pipeline, monkeypatch, claimed, engine):
+    from utils.sync import go_finalization
+
+    read = Mock(return_value={'id': 'c', 'finalization_engine': engine, 'finalization_owner_epoch': 1})
+    monkeypatch.setattr(pipeline.conversations_db, 'get_conversation', read)
+    admit = Mock(return_value=False)
+    monkeypatch.setattr(go_finalization, 'admit_pending', admit)
+    processor = Mock()
+    monkeypatch.setattr(pipeline, 'process_conversation', processor)
+    context = {} if claimed else None
+    token = pipeline.PROCESS_CONTEXT.set(context)
+    try:
+        expected = (
+            reprocess.FirstSummaryCallbackPending
+            if engine == 'pending'
+            else pipeline.processing_hold.ProcessingDeferred
+        )
+        with pytest.raises(expected):
+            pipeline._reprocess_conversation_after_update('u', 'c', 'en')
+    finally:
+        pipeline.PROCESS_CONTEXT.reset(token)
+    read.assert_called_once_with('u', 'c', include_transcript_decode_status=True)
+    assert admit.call_count == (1 if engine == 'pending' else 0)
+    processor.assert_not_called()
+
+
+@pytest.mark.parametrize('with_snapshot', [False, True])
+def test_staged_wake_retries_admission_without_optional_field_on_old_worker(monkeypatch, with_snapshot):
+    from utils.sync import go_finalization
+
+    endpoint = ('https://worker.invalid', 'fixture')
+    post = Mock(side_effect=[400, 400, 200] if with_snapshot else [400, 200])
+    monkeypatch.setattr(go_finalization, '_post', post)
+    monkeypatch.setattr(go_finalization, '_control_endpoint', lambda: endpoint)
+    pending = {'finalization_owner_epoch': 1, 'sync_content_revision': 2, 'outbox_wake': 'original-token'}
+    body = {'owner': 'u', 'conversation': 'c', 'pending_epoch': 1, 'source_revision': 2}
+    wake = dict(body, outbox_wake='original-token')
+    expected = [wake, body]
+    if with_snapshot:
+        snapshot = {'update_time': '2026-12-05T00:00:00+00:00', 'due_at': 2000}
+        pending['outbox_snapshot'] = snapshot
+        expected.insert(0, dict(wake, outbox_snapshot=snapshot))
+
+    assert go_finalization.admit_pending('u', 'c', pending) is False
+    assert [entry.args[:2] for entry in post.call_args_list] == [endpoint] * len(expected)
+    assert [entry.args[-1] for entry in post.call_args_list] == expected

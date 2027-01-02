@@ -13,6 +13,8 @@
 /// text fallback instead of losing content.
 library;
 
+import 'package:omi/backend/schema/agent_delivery.dart';
+
 sealed class ChatContentBlock {
   const ChatContentBlock({required this.id});
 
@@ -106,6 +108,9 @@ sealed class ChatContentBlock {
         final summary = _string(raw, 'summary');
         if (memoryId == null || summary == null) return null;
         return MemoryLinkContentBlock(id: id, memoryId: memoryId, summary: summary);
+      case 'editReceipt':
+      case 'edit_receipt':
+        return _decodeEditReceipt(raw, id);
       case 'citation':
         final ordinal = _int(raw, 'ordinal');
         final kind = _string(raw, 'kind');
@@ -146,6 +151,41 @@ sealed class ChatContentBlock {
           output: _string(raw, 'output') ?? '',
           status: _string(raw, 'status') ?? 'completed',
         );
+      case 'agentHandoff':
+      case 'agent_handoff':
+        final messageId = _string(raw, 'messageId', 'message_id');
+        final delivery = AgentDelivery.from(
+          agentId: _string(raw, 'agentId', 'agent_id'),
+          agentName: _string(raw, 'agentName', 'agent_name'),
+          status: _string(raw, 'deliveryStatus', 'delivery_status'),
+          error: _string(raw, 'deliveryError', 'delivery_error'),
+        );
+        if (messageId == null || delivery == null) return null;
+        return AgentHandoffContentBlock(
+          id: id,
+          messageId: messageId,
+          task: _string(raw, 'task') ?? '',
+          delivery: delivery,
+        );
+      case 'askAgent':
+      case 'ask_agent':
+        final messageId = _string(raw, 'messageId', 'message_id');
+        final agentId = _string(raw, 'agentId', 'agent_id');
+        final agentName = _string(raw, 'agentName', 'agent_name');
+        if (messageId == null || agentId == null || agentName == null) return null;
+        return AskAgentContentBlock(
+          id: id,
+          messageId: messageId,
+          agentId: agentId,
+          agentName: agentName,
+          task: _string(raw, 'task') ?? '',
+          earlierMessages: (raw['earlierMessages'] ?? raw['earlier_messages']) == true,
+          takesButton: (raw['takesButton'] ?? raw['takes_button']) == true,
+        );
+      case 'connectAgent':
+      case 'connect_agent':
+        final messageId = _string(raw, 'messageId', 'message_id');
+        return messageId == null ? null : ConnectAgentContentBlock(id: id, messageId: messageId);
       default:
         return UnknownContentBlock(id: id, type: type, raw: Map.unmodifiable(raw));
     }
@@ -189,6 +229,24 @@ sealed class ChatContentBlock {
       subjectId: subjectId,
       options: List.unmodifiable(options),
       selectedOptionId: _string(raw, 'selectedOptionId', 'selected_option_id'),
+    );
+  }
+
+  static ChatContentBlock? _decodeEditReceipt(Map<String, dynamic> raw, String id) {
+    final receiptId = _string(raw, 'receiptId', 'receipt_id');
+    final summary = _string(raw, 'summary');
+    if (receiptId == null || summary == null) return null;
+    final rawTargetKind = _string(raw, 'targetKind', 'target_kind');
+    return EditReceiptContentBlock(
+      id: id,
+      receiptId: receiptId,
+      targetKind: EditReceiptTargetKind.fromWire(rawTargetKind),
+      rawTargetKind: rawTargetKind,
+      action: EditReceiptAction.fromWire(_string(raw, 'action')),
+      targetId: _string(raw, 'targetId', 'target_id'),
+      summary: summary,
+      undoable: raw['undoable'] == true,
+      undoneAt: _string(raw, 'undoneAt', 'undone_at'),
     );
   }
 
@@ -445,6 +503,142 @@ class AgentCompletionContentBlock extends ChatContentBlock {
 
   @override
   String get type => 'agentCompletion';
+}
+
+/// A request Omi passed on to the person's agent.
+class AgentHandoffContentBlock extends ChatContentBlock {
+  const AgentHandoffContentBlock({
+    required super.id,
+    required this.messageId,
+    required this.task,
+    required this.delivery,
+  });
+
+  /// The person's message with the request. That message has the current [AgentDelivery].
+  final String messageId;
+  final String task;
+
+  /// As it was when this block was written.
+  final AgentDelivery delivery;
+
+  @override
+  String get type => 'agentHandoff';
+}
+
+/// "Send this to ChatGPT?": a request that goes out only when the person says so.
+class AskAgentContentBlock extends ChatContentBlock {
+  const AskAgentContentBlock({
+    required super.id,
+    required this.messageId,
+    required this.agentId,
+    required this.agentName,
+    required this.task,
+    this.earlierMessages = false,
+    this.takesButton = false,
+  });
+
+  /// The person's message with the request.
+  final String messageId;
+  final String agentId;
+  final String agentName;
+  final String task;
+
+  /// Recent chat messages go to the agent too.
+  final bool earlierMessages;
+
+  /// The person chose Omi for the pendant button, and a yes gives the button to this agent.
+  final bool takesButton;
+
+  @override
+  String get type => 'askAgent';
+}
+
+/// A request no agent could take, because none is connected. Once one is, the chat asks whether to send it.
+class ConnectAgentContentBlock extends ChatContentBlock {
+  const ConnectAgentContentBlock({required super.id, required this.messageId});
+
+  final String messageId;
+
+  @override
+  String get type => 'connectAgent';
+}
+
+/// What an `editReceipt` changed. A kind this client does not know decodes to
+/// [unknown]: the receipt still shows its summary and can still be undone, but
+/// it has no destination to open.
+enum EditReceiptTargetKind {
+  conversation,
+  memory,
+  task,
+  person,
+  unknown;
+
+  static EditReceiptTargetKind fromWire(String? value) => switch (value) {
+        'conversation' => conversation,
+        'memory' => memory,
+        'task' => task,
+        'person' => person,
+        _ => unknown,
+      };
+}
+
+enum EditReceiptAction {
+  created,
+  updated,
+  deleted,
+  completed,
+  uncompleted,
+  renamed,
+  unknown;
+
+  static EditReceiptAction fromWire(String? value) => switch (value) {
+        'created' => created,
+        'updated' => updated,
+        'deleted' => deleted,
+        'completed' => completed,
+        'uncompleted' => uncompleted,
+        'renamed' => renamed,
+        _ => unknown,
+      };
+}
+
+/// A receipt for a change a chat agent made to the user's data (a renamed
+/// task, a deleted memory, …), with an optional server-side undo
+/// (`POST /v1/chat/receipts/{receiptId}/undo`).
+class EditReceiptContentBlock extends ChatContentBlock {
+  const EditReceiptContentBlock({
+    required super.id,
+    required this.receiptId,
+    required this.targetKind,
+    required this.action,
+    required this.summary,
+    this.rawTargetKind,
+    this.targetId,
+    this.undoable = false,
+    this.undoneAt,
+  });
+
+  final String receiptId;
+  final EditReceiptTargetKind targetKind;
+
+  /// The wire kind as sent, kept for diagnostics when [targetKind] is unknown.
+  final String? rawTargetKind;
+  final EditReceiptAction action;
+  final String? targetId;
+  final String summary;
+  final bool undoable;
+
+  /// ISO-8601 time the change was undone, or null while it stands.
+  final String? undoneAt;
+
+  bool get isUndone => undoneAt != null;
+
+  /// Undo is offered only while the server says it is possible and it has not
+  /// happened yet.
+  bool get canUndo => undoable && !isUndone;
+
+  @override
+  String get type => 'editReceipt';
 }
 
 /// A block type this client does not know. Kept so the message keeps rendering

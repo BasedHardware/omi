@@ -1,3 +1,4 @@
+import AppKit
 @preconcurrency import CoreAudio
 import CoreGraphics
 import Foundation
@@ -79,15 +80,28 @@ enum ConferencingApps {
   /// A joined Google Meet tab is titled with the bare meeting code ("Meet - amc-iajq-asx"),
   /// which contains none of `browserCallKeywords`. Kept here rather than in a caller so this
   /// stays the single conferencing catalog — the divergence #11832 consolidated.
-  static let browserCallTitlePattern = "(?i)^meet\\s*[-\u{2013}]\\s*[a-z]{3}-[a-z]{4}-[a-z]{3}\\b"
+  static let browserCallTitlePattern = "(?i)^meet\\s*[-\u{2013}\u{2014}]\\s*[a-z]{3}-[a-z]{4}-[a-z]{3}\\b"
 
-  /// Whether a window title names a browser-hosted call, by keyword or by bare meeting code.
+  /// A joined Google Meet that belongs to a calendar event is titled with the event name instead
+  /// ("Meet - Weekly sync"), and Chrome may append " - Camera and microphone recording". Calendar
+  /// confirmation uses this title shape only after matching it to an active event; arbitrary
+  /// "Meet - <text>" pages are not call evidence.
+  static let browserMeetTabTitlePattern = "(?i)^meet\\s*[-\u{2013}\u{2014}]\\s*\\S"
+
+  /// Whether a window title names a browser-hosted call, by keyword or a bare-code Meet title.
   static func isBrowserCallTitle(_ title: String) -> Bool {
     let lower = title.lowercased()
     for keyword in browserCallKeywords where lower.contains(keyword.lowercased()) {
       return true
     }
     return title.range(of: browserCallTitlePattern, options: .regularExpression) != nil
+  }
+
+  /// The meeting code a joined Google Meet tab is titled with ("Meet - amc-iajq-asx" gives
+  /// "amc-iajq-asx"), or nil for any other title. Two Meets back to back differ only here.
+  static func meetingCode(fromTitle title: String) -> String? {
+    guard let range = title.range(of: browserCallTitlePattern, options: .regularExpression) else { return nil }
+    return String(title[range].suffix(12)).lowercased()
   }
 
   /// Bundle IDs (lowercased) of native conferencing apps, used for mic-in-use ("in a call")
@@ -107,13 +121,27 @@ enum ConferencingApps {
     "com.logmein.gotomeeting",  // GoTo Meeting
     "com.logmein.goto",  // GoTo
     "com.hnc.discord",  // Discord (com.hnc.Discord)
+    "com.hnc.discordptb",  // Discord PTB
+    "com.hnc.discordcanary",  // Discord Canary
     "com.tinyspeck.slackmacgap",  // Slack
     "net.whatsapp.whatsapp",  // WhatsApp (net.whatsapp.WhatsApp)
   ]).union(telegramBundleIDs)
 
-  /// Whether a bundle ID belongs to a known native conferencing app (case-insensitive).
+  /// Whether a bundle ID belongs to a known native conferencing app or one of its helper
+  /// processes (case-insensitive).
   static func isNativeCallApp(bundleID: String) -> Bool {
-    nativeCallBundleIDs.contains(bundleID.lowercased())
+    nativeCallAppID(bundleID: bundleID) != nil
+  }
+
+  /// The catalog entry a process belongs to. Electron and Chromium-based apps capture the
+  /// microphone in a helper process with its own bundle ID: a Discord call holds the mic in
+  /// `com.hnc.Discord.helper.Renderer` (measured 2026-09-26), so an exact match missed the call
+  /// entirely. A helper is `<catalog id>.<suffix>`; the longest matching entry wins, so helpers
+  /// of one app always map to the same identity.
+  static func nativeCallAppID(bundleID: String) -> String? {
+    let lower = bundleID.lowercased()
+    if nativeCallBundleIDs.contains(lower) { return lower }
+    return nativeCallBundleIDs.filter { lower.hasPrefix($0 + ".") }.max { $0.count < $1.count }
   }
 
   /// Bundle-ID prefixes (lowercased) of web browsers. A browser process using the **microphone**
@@ -125,6 +153,9 @@ enum ConferencingApps {
     "company.thebrowser",  // Arc
     "net.imput.helium",  // Helium
     "org.mozilla.firefox",
+    "org.mozilla.nightly",  // Firefox Nightly
+    "org.chromium.chromium",
+    "com.openai.atlas",  // ChatGPT Atlas (Chromium-based)
     "com.microsoft.edgemac",
     "com.brave.browser",
     "com.operasoftware.opera",
@@ -167,35 +198,58 @@ enum ConferencingApps {
   /// window-title fallback (`browserCallWindowPresent()`, which needs Screen Recording permission).
   @available(macOS 14.4, *)
   static func callAppIsUsingMicrophone() -> Bool {
+    bundleIDsRunningInput().contains(where: isCallSurface(bundleID:))
+  }
+
+  /// Whether a bundle ID is a call surface: a native conferencing app or a web browser. Shared by
+  /// meeting detection and `DictationMicSuppressionPolicy`, where a call surface holding the mic
+  /// outranks a dictation app.
+  static func isCallSurface(bundleID: String) -> Bool {
+    isNativeCallApp(bundleID: bundleID) || isBrowserBundleID(bundleID)
+  }
+
+  /// Lowercased bundle IDs of every process currently running microphone input, as CoreAudio
+  /// reports them (macOS 14.4+; no permission needed). Processes without a readable bundle ID
+  /// are omitted; order is unspecified.
+  @available(macOS 14.4, *)
+  static func bundleIDsRunningInput() -> [String] {
+    var ids: [String] = []
     for process in audioProcessObjects() where processIsRunningInput(process) {
       guard let bundleID = processBundleID(process) else { continue }
-      if isNativeCallApp(bundleID: bundleID) || isBrowserBundleID(bundleID) {
-        return true
-      }
+      ids.append(bundleID.lowercased())
     }
-    return false
+    return ids
   }
 
   /// True if an on-screen browser window's title indicates a call. Window titles require Screen
   /// Recording permission; without it this returns false (native-app calls are still detected).
   /// This is the fallback that catches a *muted* browser call (where mic input has dropped).
   static func browserCallWindowPresent() -> Bool {
+    onScreenBrowserWindowTitles().contains(where: isBrowserCallTitle)
+  }
+
+  /// Titles of normal-layer on-screen browser windows (each shows its active tab's title).
+  /// Empty without Screen Recording permission.
+  private static func onScreenBrowserWindowTitles() -> [String] {
+    onScreenBrowserWindows().map(\.title)
+  }
+
+  private static func onScreenBrowserWindows() -> [CallAudioBrowserWindow] {
     guard
       let windows = CGWindowListCopyWindowInfo(
         [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
     else {
-      return false
+      return []
     }
-    for window in windows {
-      let layer = window[kCGWindowLayer as String] as? Int ?? -1
-      guard layer == 0 else { continue }
-      guard let owner = window[kCGWindowOwnerName as String] as? String,
-        browserApps.contains(owner),
-        let title = window[kCGWindowName as String] as? String
-      else { continue }
-      if isBrowserCallTitle(title) { return true }
+    return windows.compactMap { window in
+      guard window[kCGWindowLayer as String] as? Int ?? -1 == 0,
+        let pid = window[kCGWindowOwnerPID as String] as? Int32,
+        let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
+        isBrowserBundleID(bundle)
+      else { return nil }
+      guard let title = window[kCGWindowName as String] as? String else { return nil }
+      return CallAudioBrowserWindow(bundleID: bundle.lowercased(), title: title)
     }
-    return false
   }
 
   // MARK: - Active outgoing screen share detection
@@ -245,14 +299,41 @@ enum ConferencingApps {
     else {
       return false
     }
-    for window in windows {
-      let owner = window[kCGWindowOwnerName as String] as? String
-      let title = window[kCGWindowName as String] as? String
-      if isShareIndicatorWindow(ownerName: owner, title: title) {
-        return true
+    return hasShareIndicator(in: windows)
+  }
+
+  /// The same rule over a window list the caller already has.
+  static func hasShareIndicator(in windows: [[String: Any]]) -> Bool {
+    windows.contains { window in
+      isShareIndicatorWindow(
+        ownerName: window[kCGWindowOwnerName as String] as? String,
+        title: window[kCGWindowName as String] as? String)
+    }
+  }
+
+  /// One CoreAudio pass plus, only when `browserTitles` asks for them, one
+  /// window-title pass. The meeting detector uses this as its only probe per tick.
+  static func captureCallAudioSnapshot(browserTitles: CallAudioBrowserTitles) -> CallAudioSnapshot {
+    let processes: [CallAudioProcessSnapshot]
+    if #available(macOS 14.4, *) {
+      processes = callAudioProcesses()
+    } else {
+      processes = []
+    }
+    let includeTitles: Bool
+    switch browserTitles {
+    case .always:
+      includeTitles = true
+    case .whenCallSurfaceHoldsInput:
+      includeTitles = processes.contains {
+        $0.isRunningInput && isCallSurface(bundleID: $0.bundleID)
       }
     }
-    return false
+    return CallAudioSnapshot(
+      processes: processes,
+      defaultInputDeviceID: defaultInputDeviceID(),
+      browserWindows: includeTitles ? onScreenBrowserWindows() : [],
+      browserTitlesReadable: CGPreflightScreenCaptureAccess())
   }
 
   // MARK: - CoreAudio process API (macOS 14.4+) — microphone-in-use detection
@@ -274,6 +355,48 @@ enum ConferencingApps {
     guard AudioObjectGetPropertyData(system, &address, 0, nil, &dataSize, &objects) == noErr
     else { return [] }
     return objects
+  }
+
+  @available(macOS 14.4, *)
+  private static func callAudioProcesses() -> [CallAudioProcessSnapshot] {
+    var processes: [CallAudioProcessSnapshot] = []
+    for process in audioProcessObjects() {
+      guard let bundleID = processBundleID(process) else { continue }
+      processes.append(
+        CallAudioProcessSnapshot(
+          bundleID: bundleID.lowercased(),
+          pid: processPID(process),
+          isRunningInput: processBoolProperty(process, kAudioProcessPropertyIsRunningInput),
+          isRunningOutput: processBoolProperty(process, kAudioProcessPropertyIsRunningOutput)))
+    }
+    return processes
+  }
+
+  @available(macOS 14.4, *)
+  private static func processPID(_ process: AudioObjectID) -> Int32 {
+    var address = AudioObjectPropertyAddress(
+      mSelector: kAudioProcessPropertyPID,
+      mScope: kAudioObjectPropertyScopeGlobal,
+      mElement: kAudioObjectPropertyElementMain)
+    var value: pid_t = -1
+    var size = UInt32(MemoryLayout<pid_t>.size)
+    guard AudioObjectGetPropertyData(process, &address, 0, nil, &size, &value) == noErr else {
+      return -1
+    }
+    return value
+  }
+
+  private static func defaultInputDeviceID() -> UInt32 {
+    var deviceID: AudioDeviceID = 0
+    var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+    var address = AudioObjectPropertyAddress(
+      mSelector: kAudioHardwarePropertyDefaultInputDevice,
+      mScope: kAudioObjectPropertyScopeGlobal,
+      mElement: kAudioObjectPropertyElementMain)
+    let status = AudioObjectGetPropertyData(
+      AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &deviceID)
+    guard status == noErr else { return 0 }
+    return deviceID
   }
 
   @available(macOS 14.4, *)

@@ -24,6 +24,7 @@ class PullRequestMetadata:
     updated_at: str
     labels: tuple[str, ...]
     source: str
+    title: str = ""
 
 
 class TransientPRMetadataError(RuntimeError):
@@ -48,6 +49,7 @@ def _parse_metadata(data: dict, source: str) -> PullRequestMetadata:
         updated_at=str(data.get("updated_at") or data.get("updatedAt") or "unknown"),
         labels=label_names,
         source=source,
+        title=str(data.get("title") or ""),
     )
 
 
@@ -121,7 +123,7 @@ def load_from_api(
 def load_from_gh(root: Path) -> PullRequestMetadata:
     try:
         result = subprocess.run(
-            ["gh", "pr", "view", "--json", "number,body,updatedAt,labels"],
+            ["gh", "pr", "view", "--json", "number,title,body,updatedAt,labels"],
             cwd=root,
             check=True,
             stdout=subprocess.PIPE,
@@ -142,7 +144,7 @@ def load_from_gh(root: Path) -> PullRequestMetadata:
 
 # GitHub squash-merge subjects end with `(#1234)`. A merge commit starts with
 # `Merge pull request #1234`. Either form is enough to recover the PR that
-# already passed Hygiene with INV-* / Failure-Class citations in its body.
+# already passed Hygiene with INV-* citations in its body.
 _SUBJECT_PR_RE = re.compile(r"\(#(\d+)\)")
 _MERGE_PR_RE = re.compile(r"^Merge pull request #(\d+)\b")
 

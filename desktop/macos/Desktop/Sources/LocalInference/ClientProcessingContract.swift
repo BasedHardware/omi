@@ -9,7 +9,6 @@ enum ClientProcessingContract {
   static let localRuntime = "local"
   static let deterministicRuntime = "deterministic"
   static let deterministicModelID = "deterministic-minimum"
-  static let defaultEmoji = "🧠"
   static let defaultDeviceClass = "macos"
 
   static let titleMax = 120
@@ -41,6 +40,30 @@ enum ClientProcessingContract {
     return formatter.string(from: date)
   }
 
+  /// Does this projection carry anything a reader would call a summary?
+  ///
+  /// Asked of the **assembled** projection, not the draft, so it sees what
+  /// would actually be stored and rendered: `clip` has already replaced empty
+  /// strings, and `projectedSection` / `projectedAction` / `projectedEvent`
+  /// have already dropped malformed entries.
+  ///
+  /// The title is deliberately not content. `assemble` substitutes the
+  /// deterministic minimum's title for an empty one, so a draft that produced
+  /// nothing but a title is indistinguishable from the minimum in the only
+  /// field it filled — while still being stamped with a model id and, because
+  /// the canonical structure on a free-tier conversation *is* the minimum,
+  /// selected over it for display. A summary that says nothing must not
+  /// outrank the fallback by claiming to be a model's work.
+  static func carriesContent(_ projection: OmiAPI.ClientProcessing) -> Bool {
+    if !(projection.structure.overview ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      return true
+    }
+    if !(projection.structure.sections ?? []).isEmpty { return true }
+    if !(projection.structure.events ?? []).isEmpty { return true }
+    if !(projection.actionItems ?? []).isEmpty { return true }
+    return false
+  }
+
   static func assemble(
     draft: LocalSummaryDraft,
     transcriptSha256: String,
@@ -49,7 +72,10 @@ enum ClientProcessingContract {
   ) -> OmiAPI.ClientProcessing {
     let title = clip(draft.title, max: titleMax, empty: fallbackTitle)
     let overview = clip(draft.overview, max: overviewMax, empty: "")
-    let emoji = clip(draft.emoji ?? defaultEmoji, max: emojiMax, empty: defaultEmoji)
+    // No emoji from local inference: omit the key. The backend stamps the
+    // category's emoji through the shared fallback (💬 for other) — never a
+    // client-side "unset" sentinel.
+    let emoji = draft.emoji.map { clip($0, max: emojiMax, empty: "") }.flatMap { $0.isEmpty ? nil : $0 }
     let category = OmiAPI.CategoryEnum(rawValue: draft.category ?? "other") ?? .other
     let sections = Array(draft.sections.prefix(maxSections)).compactMap(projectedSection)
     let events = Array(draft.events.prefix(maxEvents)).compactMap(projectedEvent)
@@ -87,7 +113,7 @@ enum ClientProcessingContract {
       schemaVersion: schemaVersion,
       structure: OmiAPI.ProjectedStructure(
         category: .other,
-        emoji: defaultEmoji,
+        emoji: nil,
         events: [],
         overview: minimum.overview,
         sections: [],

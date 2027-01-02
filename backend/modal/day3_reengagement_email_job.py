@@ -1,6 +1,6 @@
 """Independent Cloud Run Job entrypoint for EXP-001's day-3 re-engagement email.
 
-Modeled on ``daily_memory_sweep_job.py``: a thin entrypoint that resolves its
+This thin entrypoint resolves its
 own authority before touching any user data, then delegates every decision to
 ``utils.email.day3_reengagement``. See
 ``backend/docs/experiments/EXP-001-day3-reengagement.md`` for the experiment
@@ -18,6 +18,9 @@ import firebase_admin
 
 from database._client import db as default_db_client
 from database.auth import get_user_from_uid
+from database.firestore_read_origin import read_origin
+from utils.env_loader import firebase_admin_options
+from utils.observability.firestore_probe_export import terminal_probe_totals
 from utils.email.day3_reengagement import (
     authority_from_environment,
     collect_day3_candidates,
@@ -25,15 +28,18 @@ from utils.email.day3_reengagement import (
 )
 
 logging.basicConfig(level=logging.INFO)
+logging.getLogger('httpx').setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
 
 def _init_firebase() -> None:
     service_account_json = os.getenv("SERVICE_ACCOUNT_JSON")
     if service_account_json:
-        firebase_admin.initialize_app(firebase_admin.credentials.Certificate(json.loads(service_account_json)))
+        firebase_admin.initialize_app(
+            firebase_admin.credentials.Certificate(json.loads(service_account_json)), options=firebase_admin_options()
+        )
     else:
-        firebase_admin.initialize_app()
+        firebase_admin.initialize_app(options=firebase_admin_options())
 
 
 def _display_name_for(uid: str) -> str | None:
@@ -71,6 +77,8 @@ def run_day3_reengagement_email_job() -> None:
         raise RuntimeError(f"day3-reengagement-email completed with {summary.failed} failure(s)")
 
 
+@read_origin('job:day3_reengagement_email')
+@terminal_probe_totals('day3-reengagement-email-job')
 def main() -> None:
     _init_firebase()
     logger.info("Starting day3-reengagement-email-job...")

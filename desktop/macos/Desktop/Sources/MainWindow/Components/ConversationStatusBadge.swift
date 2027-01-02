@@ -14,6 +14,9 @@ struct ConversationStatusBadge: View {
     switch state {
     case .processing:
       ProcessingPill(phase: phase)
+    case .awaitingTranscription(let wait):
+      // Grey also when the server gave up: there is nothing for the reader to do.
+      Pill(icon: "waveform", text: wait.label, color: Ink.secondary, help: wait.explanation)
     case .awaitingFirstOpen:
       Pill(
         icon: "sparkles",
@@ -23,10 +26,10 @@ struct ConversationStatusBadge: View {
       )
     case .locked:
       Pill(
-        icon: "lock.fill",
-        text: "Locked",
-        color: PageGlass.warning,
-        help: "This conversation is locked until your subscription is active."
+        icon: "hourglass",
+        text: "Waiting",
+        color: Ink.secondary,
+        help: "This conversation is saved. Check your plan and usage to see when processing is available."
       )
     case .failed:
       Pill(
@@ -38,11 +41,11 @@ struct ConversationStatusBadge: View {
     case .untitledRecoverable:
       Pill(
         icon: "wand.and.stars",
-        text: "Needs reprocess",
+        text: ConversationProcessingProgress.untitledRecoverableBadgeText,
         color: Ink.accent,
-        help: "The transcript was captured but no title was generated. Try Reprocess."
+        help: ConversationProcessingProgress.untitledRecoverableBadgeHelp
       )
-    case .titled, .untitledEmpty:
+    case .titled, .untitledEmpty, .unknown:
       // Titled state — no badge needed. Empty-state untitled also stays
       // quiet (probably ambient capture, no value in surfacing a pill).
       EmptyView()

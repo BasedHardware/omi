@@ -144,11 +144,11 @@ def _apply(
         base_revision=base_revision,
         operation=operation or {'type': 'set_title', 'title': 'My title'},
         firestore_client=database,
-    )
+    )[0]
 
 
 def test_title_mutation_commits_compact_receipt_and_exact_canonical_revision():
-    database = _Firestore(_conversation())
+    database = _Firestore({**_conversation(), 'summary_due_at': 220})
 
     response = _apply(database)
 
@@ -166,10 +166,12 @@ def test_title_mutation_commits_compact_receipt_and_exact_canonical_revision():
     }
     assert database.rows[database.conversation_path]['structured']['title'] == 'My title'
     assert database.rows[database.conversation_path]['user_title'] == 'My title'
+    assert database.rows[database.conversation_path]['summary_due_at'] is None
     receipt_paths = [path for path in database.rows if path[-2:-1] == ('mutation_receipts',)]
     assert len(receipt_paths) == 1
     assert 'transcript_segments' not in database.rows[receipt_paths[0]]
-    assert database.transactions[0].read_paths == [receipt_paths[0], database.conversation_path]
+    marker_path = ('users', 'user-1', 'deleted_conversations', 'conversation-1')
+    assert database.transactions[0].read_paths == [receipt_paths[0], database.conversation_path, marker_path]
     assert database.transactions[0].write_paths == [database.conversation_path, receipt_paths[0]]
 
 
@@ -203,6 +205,24 @@ def test_new_mutation_cannot_bypass_conversation_lock():
         _apply(database)
 
     assert len(database.rows) == 1
+
+
+@pytest.mark.parametrize(
+    'mark',
+    [{'pre_pairing_quarantined': True}, {'home_hidden_reason': 'pre_account_untrusted_capture'}, {'deleted': True}],
+)
+def test_hidden_or_deleted_recording_is_answered_as_missing(mark):
+    database = _Firestore(_conversation())
+    _apply(database)
+    database.rows[database.conversation_path].update(mark, is_locked=True)
+    before = deepcopy(database.rows)
+
+    # The stored answer, a guessed revision and the right one.
+    for mutation_id, revision in (('mutation-1', BASE_REVISION), ('two', BASE_REVISION), ('three', COMMIT_REVISION)):
+        with pytest.raises(mutations_db.ConversationMutationNotFoundError):
+            _apply(database, mutation_id=mutation_id, base_revision=revision)
+
+    assert database.rows == before
 
 
 def test_new_mutation_returns_not_found_without_creating_orphan_receipt():

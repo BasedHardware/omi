@@ -1,88 +1,112 @@
-import 'dart:math';
+import 'package:omi/pages/paywall/new_owner_offer_sheet.dart';
+import 'package:omi/pages/onboarding/widgets/onboarding_step_layout.dart';
+import 'package:omi/providers/auth_provider.dart';
+import 'package:omi/backend/http/api/account_deletion.dart';
+import 'package:omi/backend/http/api_result.dart';
+import 'dart:async';
 
+import 'package:clock/clock.dart';
+import 'package:omi/services/auth/put_off_deletion.dart';
+import 'package:omi/services/notifications.dart' show NotificationUtil;
+import 'package:omi/services/onboarding_sync_runtime.dart';
+import 'onboarding_step_telemetry.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 
-import 'package:omi/backend/http/api/knowledge_graph_api.dart';
-import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/preferences.dart';
-import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/pages/home/page.dart';
 import 'package:omi/pages/onboarding/ai_consent_widget.dart';
 import 'package:omi/pages/onboarding/auth.dart';
-import 'package:omi/pages/onboarding/found_omi/found_omi_widget.dart';
-import 'package:omi/pages/onboarding/knowledge_graph_step.dart';
-import 'package:omi/pages/onboarding/name/name_widget.dart';
-import 'package:omi/pages/onboarding/permissions/permissions_checker.dart';
-import 'package:omi/pages/onboarding/permissions/permissions_widget.dart';
-import 'package:omi/pages/onboarding/primary_language/primary_language_widget.dart';
-import 'package:omi/pages/onboarding/complete_screen.dart';
-import 'package:omi/pages/onboarding/speech_profile_widget.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate_flow.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate_state.dart';
+import 'package:omi/pages/onboarding/signup_offers.dart';
+import 'package:omi/pages/onboarding/variants/pocket/pocket_onboarding_flow.dart';
+import 'package:omi/pages/paywall/trial_upsell_sheet.dart';
+import 'package:omi/pages/settings/sign_out.dart';
+import 'package:omi/pages/paywall/paywall_checkout.dart';
+import 'package:omi/pages/paywall/paywall_router.dart';
+import 'package:omi/services/experiments/onboarding_paywall_hard_position.dart';
+import 'package:omi/services/experiments/onboarding_trial_paywall_placement.dart';
+import 'package:omi/services/experiments/paywall_decline_experiment.dart';
+import 'package:omi/services/experiments/paywall_experiment.dart';
+import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/providers/home_provider.dart';
-import 'package:omi/providers/onboarding_provider.dart';
-import 'package:omi/providers/speech_profile_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/utils/analytics/intercom.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/utils/analytics/registry/typed_events.dart';
+import 'package:omi/utils/analytics/product_telemetry.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
-import 'package:omi/widgets/device_widget.dart';
+import 'package:omi/app_globals.dart';
+import 'package:omi/core/app_shell.dart';
+import 'package:omi/ui/ui.dart';
 
 class OnboardingWrapper extends StatefulWidget {
   const OnboardingWrapper({super.key, this.forceAuthPage = false});
 
   final bool forceAuthPage;
 
+  @visibleForTesting
+  static bool? signupPaywallAnswerForTesting(
+          {required bool shown, required bool purchased, Map<String, dynamic>? plans}) =>
+      _OnboardingWrapperState.signupPaywallAnswer(shown: shown, purchased: purchased, plans: plans);
+
+  /// Replace [signOutToAuthScreen] and [reopenApp] for a held reader's "Sign Out".
+  @visibleForTesting
+  static Future<void> Function()? signOutForTesting;
+  @visibleForTesting
+  static VoidCallback? reopenForTesting;
+
+  /// Debug builds with `--dart-define=OMI_ONBOARDING_RERUN=1` walk onboarding again on a
+  /// signed-in account; startup routing honours it so the reader lands in the wrapper.
+  static bool get rerunForTesting => _OnboardingWrapperState._rerunForTesting;
+
   @override
   State<OnboardingWrapper> createState() => _OnboardingWrapperState();
 }
 
-class _OnboardingWrapperState extends State<OnboardingWrapper> with TickerProviderStateMixin {
-  // Onboarding page indices
+class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTickerProviderStateMixin {
   static const int kAuthPage = 0;
-  static const int kAiConsentPage = 1; // Data-and-AI disclosure with explicit consent
-  static const int kNamePage = 2;
-  static const int kPrimaryLanguagePage = 3;
-  static const int kFoundOmiPage = 4;
-  static const int kPermissionsPage = 5;
-  static const int kUserReviewPage = 6; // "Loving Omi?" screen
-  static const int kWelcomePage = 7;
-  static const int kFindDevicesPage = 8;
-  static const int kSpeechProfilePage = 9; // Speech profile with questions (requires device)
-  static const int kKnowledgeGraphPage = 10; // Memory graph preview
-  static const int kCompletePage = 11; // "You're all set" completion screen
+  static const int kAiConsentPage = 1;
 
-  // Special index values used in comparisons
-  static const List<int> kHiddenHeaderPages = [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+  static const _debugRerun = String.fromEnvironment('OMI_ONBOARDING_RERUN');
+  static bool get _rerunForTesting => kDebugMode && _debugRerun == '1';
 
-  TabController? _controller;
-  late AnimationController _backgroundAnimationController;
-  late Animation<double> _backgroundFadeAnimation;
-  String _currentBackgroundImage = Assets.images.onboardingBg2.path;
-  bool get hasSpeechProfile => SharedPreferencesUtil().hasSpeakerProfile;
-  Future<void>? _knowledgeGraphPrebuildFuture;
+  int? _entryPage;
+  late final AnimationController _backgroundAnimationController;
+  late final Animation<double> _backgroundFadeAnimation;
+  bool _enteringSteps = false;
+
+  ProductAttempt? _onboardingAttempt;
+  bool _finishing = false;
+  bool _signupPaywallShown = false;
+  late final _stepTelemetry = MobileOnboardingStepTelemetry(
+    emit: const TypedEvents().emit,
+    platform: () => switch (Theme.of(context).platform) {
+      TargetPlatform.iOS => OnboardingStepCompletedPlatform.ios,
+      TargetPlatform.android => OnboardingStepCompletedPlatform.android,
+      _ => OnboardingStepCompletedPlatform.other,
+    },
+  );
 
   @override
   void initState() {
-    _controller = TabController(
-      length: 12,
-      vsync: this,
-    ); // Auth, AiConsent, Name, Lang, FoundOmi, Permissions, Review, Welcome, FindDevices, SpeechProfile, KnowledgeGraph, Complete
-    _controller!.addListener(() {
-      if (!mounted) return;
-      setState(() {});
-      // Update background image when page changes
-      _updateBackgroundImage(_controller!.index);
-      // Precache next image for smoother transitions
-      _precacheNextImage(_controller!.index);
-      if (_controller!.index == kSpeechProfilePage && _knowledgeGraphPrebuildFuture == null) {
-        _knowledgeGraphPrebuildFuture = _prebuildKnowledgeGraph().catchError((_) {});
-      }
-    });
+    super.initState();
+    if (!widget.forceAuthPage && !SharedPreferencesUtil().onboardingCompleted) {
+      _onboardingAttempt = ProductTelemetry.instance.start(
+        ProductJourney.onboarding,
+        surface: ProductSurface.onboarding,
+      );
+    }
+    final signedIn = !widget.forceAuthPage && AuthService.instance.isSignedIn();
+    _entryPage = signedIn ? (SharedPreferencesUtil().aiConsentGiven ? null : kAiConsentPage) : kAuthPage;
+    if (_entryPage case final page?) _stepTelemetry.seed(page);
 
     // Initialize animation controllers
     _backgroundAnimationController = AnimationController(duration: const Duration(milliseconds: 500), vsync: this);
@@ -96,13 +120,8 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with TickerProvid
     // Start initial animations
     _backgroundAnimationController.forward();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      // Let's not update permissions here because of Apple's review process
-      // if (mounted) {
-      //   context.read<OnboardingProvider>().updatePermissions();
-      // }
-
+      if (mounted && _entryPage != null) unawaited(NotificationUtil.clearLaunchBadge());
       if (!widget.forceAuthPage && AuthService.instance.isSignedIn()) {
-        // && !SharedPreferencesUtil().onboardingCompleted
         if (mounted) {
           context.read<HomeProvider>().setupHasSpeakerProfile();
           // The consent gate is checked first and is independent of the
@@ -111,179 +130,513 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with TickerProvid
           // account on a fresh install — sees the consent screen at least
           // once before any AI processing begins.
           if (!SharedPreferencesUtil().aiConsentGiven) {
-            _controller!.animateTo(kAiConsentPage);
-          } else if (SharedPreferencesUtil().onboardingCompleted) {
-            await _routeWithPermissionsCheck(context);
+            _showConsent();
+          } else if (SharedPreferencesUtil().onboardingCompleted && !_rerunForTesting) {
+            await _routeHome(context);
           } else {
-            _controller!.animateTo(kNamePage);
+            _enterSteps();
           }
         }
       }
       // If not signed in, it stays at the Auth page (index 0)
     });
-    super.initState();
   }
 
   @override
   void dispose() {
-    _controller?.dispose();
+    _hold?.dispose();
+    _closeEnrollment();
+    _onboardingAttempt?.complete(ProductOutcome.unobserved, failure: ProductFailure.incomplete);
     _backgroundAnimationController.dispose();
     super.dispose();
   }
 
-  Future<void> _routeWithPermissionsCheck(BuildContext context) async {
-    if (!SharedPreferencesUtil().permissionsCompleted) {
-      final granted = await arePermissionsGranted();
-      if (!granted) {
-        if (context.mounted) {
-          routeToPage(context, const PermissionsInterstitialPage(), replace: true);
-        }
-        return;
-      }
-      SharedPreferencesUtil().permissionsCompleted = true;
-    }
+  void _showConsent() {
+    _lookUpPlacement();
+    if (_entryPage == kAiConsentPage) return;
+    _stepTelemetry.enter(kAiConsentPage);
+    setState(() => _entryPage = kAiConsentPage);
+  }
+
+  void _completeOnboardingTelemetry() {
+    _onboardingAttempt?.complete(ProductOutcome.success);
+    _onboardingAttempt = null;
+  }
+
+  /// A returning account (onboarding already done on the server) goes straight Home. Home asks for
+  /// notifications next to the first daily recap and for location at the first recording, instead
+  /// of a permissions screen before Omi has shown anything.
+  Future<void> _routeHome(BuildContext context) async {
+    if (_entryPage != null) _stepTelemetry.exit();
     if (context.mounted) {
       routeToPage(context, const HomePageWrapper(), replace: true);
     }
   }
 
-  _goNext() {
-    if (_controller!.index < _controller!.length - 1) {
-      _controller!.animateTo(_controller!.index + 1);
+  /// Persists Pocket completion and routes home. A failed save leaves the step open.
+  /// [plan]: a run in the hard/soft, start/end test whose paywall comes here, after the last step
+  /// and before onboarding is saved as complete, so a relaunch on it comes back to it.
+  Future<bool> _finishOnboarding({bool paywallShown = false, OnboardingPaywallPlan? plan}) async {
+    if (_finishing) return false;
+    _finishing = true;
+    if (plan != null && plan.position == OnboardingPaywallPosition.end) {
+      await _showPlannedPaywall(plan);
+      if (_left || !context.mounted) {
+        _finishing = false;
+        return false;
+      }
+      paywallShown = paywallShown || _signupPaywallShown;
+    }
+    final saved = await OnboardingSyncRuntime.enqueue(completed: true);
+    _finishing = false;
+    if (!mounted || !context.mounted) return false;
+    if (!saved) {
+      OmiFeedback.error(context, context.l10n.somethingWentWrong);
+      return false;
+    }
+    SharedPreferencesUtil().onboardingCompleted = true;
+    SharedPreferencesUtil().remove('onboarding/resumeStep/${SharedPreferencesUtil().uid}');
+    SignupOffers.clear(SharedPreferencesUtil().uid);
+    if (_entryPage != null) _stepTelemetry.exit();
+    _completeOnboardingTelemetry();
+    PlatformManager.instance.analytics.onboardingCompleted();
+    PaintingBinding.instance.imageCache.clear();
+    if (!paywallShown) await _maybeShowOnboardingPaywall();
+    if (!mounted) return true;
+    // Sign-in happened inside onboarding, after the app shell's launch-time fetch, so Home and
+    // Settings (Upgrade row, first-tap trial paywall) would otherwise have no subscription.
+    unawaited(context.read<UsageProvider>().fetchSubscription());
+    routeToPage(context, const HomePageWrapper(), replace: true);
+    return true;
+  }
+
+  /// The experiment's end-of-onboarding placement: only arms whose payload asks for it, never
+  /// control, and never when subscription UI is hidden (the router checks that). The `trial` arm
+  /// has its placement right after sign-up instead ([_maybeShowSignupPaywall]).
+  Future<void> _maybeShowOnboardingPaywall() async {
+    final config = PaywallExperiment.current;
+    if (!mounted || config.isControl || !config.onboardingPaywall) return;
+    if (config.variant == PaywallVariant.trial) return;
+    await PaywallRouter.openVariant(context, source: 'onboarding', config: config);
+  }
+
+  /// The `trial` arm's placement: once per onboarding run, right after sign-up and consent, before
+  /// the first step. Dismissing it (close button) just continues onboarding; a relaunch after that
+  /// resumes at the reader's step ([SignupOffers]).
+  /// [placement] is the arm of a run enrolled in the placement experiment ([_placement]), and null
+  /// for every other run, which gets the shipped sequence unchanged.
+  /// [plan] is the plan of a run in the hard/soft, start/end test ([_paywallPlan]); [hold] is true
+  /// while its paywall may not be closed.
+  bool _signupPaywallPurchased = false;
+
+  bool _signingOut = false;
+
+  /// The reader left this account from the paywall (signed out, or deleted it): its page is gone
+  /// before this one is disposed, and nothing here may answer, reopen or finish for them any more.
+  bool get _left => !mounted || _signingOut || ModalRoute.of(context)?.isActive == false;
+
+  /// "Sign Out" on a paywall that holds the reader.
+  Future<void> _signOutWhileHeld() async {
+    _signingOut = true;
+    // Its reads are authenticated: none may refresh the token of the account that is leaving.
+    _hold?.dispose();
+    _closeEnrollment();
+    try {
+      await (OnboardingWrapper.signOutForTesting ?? signOutToAuthScreen)();
+    } catch (error) {
+      // Part of the account may be cleared already, so this page can't go on. Open the app again
+      // with whoever is still signed in; nothing here was answered.
+      Logger.error('Sign-out from the held paywall failed: ${error.runtimeType}');
+      (OnboardingWrapper.reopenForTesting ?? reopenApp)();
+      final root = globalNavigatorKey.currentContext;
+      if (root == null || !root.mounted) return;
+      OmiFeedback.error(root, root.l10n.somethingWentWrong,
+          actionLabel: root.l10n.tryAgain, onAction: () => unawaited(_signOutWhileHeld()));
     }
   }
 
-  Future<void> _prebuildKnowledgeGraph() async {
-    try {
-      final current = await KnowledgeGraphApi.getKnowledgeGraph();
-      final nodes = current['nodes'] as List<dynamic>? ?? const [];
-      final hasGraph = nodes.any((node) => (node['id'] ?? '') != 'user-node');
-      if (hasGraph) return;
-    } catch (_) {
-      // Continue to rebuild below.
-    }
+  /// The reader left a paywall that still held them (a hard arm): not an answer, nothing was stored.
+  bool _leftWhileHeld = false;
 
-    await KnowledgeGraphApi.rebuildKnowledgeGraph();
-    await KnowledgeGraphApi.waitForGraphStability(
-      timeout: const Duration(seconds: 25),
-      interval: const Duration(seconds: 2),
-      stabilityChecks: 1,
+  Future<void> _maybeShowSignupPaywall({
+    String? placement,
+    OnboardingPaywallPlan? plan,
+    ValueListenable<bool>? hold,
+  }) async {
+    if (_signupPaywallShown) return;
+    final config = PaywallExperiment.current;
+    if (!mounted || config.variant != PaywallVariant.trial || !config.onboardingPaywall) return;
+    _signupPaywallShown = true;
+    _leftWhileHeld = false;
+    final uid = SharedPreferencesUtil().uid;
+    _signupPaywallPurchased = await SignupOffers.paywall(uid, () async {
+      // The router needs the subscription (trial eligibility) that sign-in only started fetching.
+      // After Connect it was just read again ([_showOffersAfterConnect]).
+      final usage = context.read<UsageProvider>();
+      if (placement != SignupOffers.afterConnect && usage.subscription == null) await usage.fetchSubscription();
+      if (!mounted) return null;
+      bool purchased = false;
+      if (placement == null && plan == null) {
+        final shown = await PaywallRouter.openVariant(
+          context,
+          source: 'onboarding',
+          config: config,
+          onResult: (result) => purchased = result == true,
+        );
+        return signupPaywallAnswer(shown: shown, purchased: purchased, plans: usage.availablePlans);
+      }
+      bool offered = false;
+      final shown = await PaywallRouter.openVariant(
+        context,
+        source: 'onboarding',
+        config: config,
+        firstPresentation: () => plan != null
+            ? SignupOffers.claimPlannedPaywallPresentation(uid, plan)
+            : SignupOffers.claimPaywallPresentation(uid, placement!),
+        onOfferPresented: () => offered = true,
+        onResult: (result) => purchased = result == true,
+        hold: hold,
+        onSignOut: _signOutWhileHeld,
+      );
+      // Nothing is stored for an account that is signing out, a purchase included: the server has it.
+      if (_signingOut || (!purchased && _left)) return null;
+      final answer = enrolledPaywallAnswer(shown: shown, purchased: purchased, offered: offered);
+      if (answer == false && hold?.value == true) {
+        _leftWhileHeld = true;
+        return null;
+      }
+      return answer;
+    });
+  }
+
+  /// The paywall of a run in the hard/soft, start/end test, where its plan puts it: the same page
+  /// and source as the shipped one, and for a paywall that can be closed the same 30-day downsell
+  /// after it. A hard plan holds the reader only while the server confirms it ([PaywallHold]); with
+  /// no confirmation, or once the rule is switched off, it is this same soft paywall. A held reader
+  /// who still gets out without buying is not through: the paywall is presented again.
+  Future<void> _showPlannedPaywall(OnboardingPaywallPlan plan) async {
+    final uid = SharedPreferencesUtil().uid;
+    if (SignupOffers.settled(uid)) return;
+    // Pairing or the last step may be long after sign-up and the plan may have changed (another device, a code): a
+    // hold needs a fresh read that still says free. The paywall itself opens on the last known plan.
+    final fresh = plan.position == OnboardingPaywallPosition.start || await _freshPlanRead();
+    if (!mounted) return;
+    final hold = plan.dismissible || !fresh
+        ? null
+        : await PaywallHold.open(() => OnboardingPaywallHardPosition.readHard(plan.arm));
+    if (!mounted) {
+      hold?.dispose();
+      return;
+    }
+    _hold = hold;
+    try {
+      var quickReturns = 0;
+      while (mounted) {
+        final open = clock.stopwatch()..start();
+        _signupPaywallShown = false;
+        await _maybeShowSignupPaywall(plan: plan, hold: hold?.held);
+        if (_left || !_leftWhileHeld) break;
+        // A held paywall that keeps closing at once is broken, not declined: stop holding.
+        quickReturns = open.elapsed < const Duration(seconds: 2) ? quickReturns + 1 : 0;
+        if (quickReturns >= 3) break;
+      }
+    } finally {
+      hold?.dispose();
+      _hold = null;
+    }
+    if (_left) return;
+    if (_signupPaywallShown && !_signupPaywallPurchased) await _showDownsell(enrolled: true);
+  }
+
+  /// The hold of the hard paywall on screen, ended with this page if it goes first.
+  PaywallHold? _hold;
+
+  /// What the sign-up paywall's return counts as: bought, closed, or null (not stored) when no page
+  /// was shown or the page could not load the plans and so offered nothing.
+  static bool? signupPaywallAnswer({required bool shown, required bool purchased, Map<String, dynamic>? plans}) {
+    if (!shown) return null;
+    if (purchased) return true;
+    return PaywallOffer.fromCatalog(plans) == null ? null : false;
+  }
+
+  /// The same for a run enrolled in the placement experiment, in either arm. [offered] comes from
+  /// the page itself: it rendered an offer the reader could buy from the provider that sells on
+  /// this build (Stripe's catalog or Google Play's offers), never the other one's.
+  static bool? enrolledPaywallAnswer({required bool shown, required bool purchased, required bool offered}) {
+    if (!shown) return null;
+    if (purchased) return true;
+    return offered ? false : null;
+  }
+
+  /// The 30-day downsell, once, after the paywall was closed without a purchase.
+  Future<void> _showDownsell({bool enrolled = false}) {
+    final uid = SharedPreferencesUtil().uid;
+    return SignupOffers.upsell(uid, () async {
+      // A decline-moment arm (30 days, or the first-year price) was this paywall's one offer: it was declined.
+      if (PaywallDeclineExperiment.takeArmOfferShown()) return false;
+      // The one-time new-owner price takes the downsell's slot when the server offers it; otherwise the
+      // 30-day trial runs as before. Never both: one offer after the paywall closes.
+      final newOwner = await NewOwnerCloseOffer.showAfterClose(context, source: 'onboarding');
+      if (newOwner != null || !mounted) return newOwner;
+      return TrialUpsellSheet.show(
+        context,
+        source: 'onboarding',
+        firstPresentation: enrolled ? () => SignupOffers.claimUpsellPresentation(uid) : null,
+      );
+    });
+  }
+
+  /// The after-Connect order: the same paywall, then the same 30-day downsell when it was closed
+  /// without a purchase. Runs when the reader leaves Connect and, after a relaunch past Connect,
+  /// before the step that follows it. The plan may have changed since sign-up (another device, a
+  /// code, Google Play), so only a fresh, successful read may offer a trial; a failed or slow read
+  /// offers nothing and stores nothing, and the next launch tries again.
+  static const _planReadWait = Duration(seconds: 4);
+
+  Future<void> _showOffersAfterConnect() async {
+    final uid = SharedPreferencesUtil().uid;
+    if (SignupOffers.settled(uid)) return;
+    if (!await _freshPlanRead() || !mounted) return;
+    // This reader has had no paywall yet. A rule switched off since sign-up (the test ended, or the
+    // hard/soft, start/end test took the account) still shows the deferred one here, once, so nobody
+    // finishes onboarding without it. Only an answer that could not be read shows nothing: the next
+    // launch asks again.
+    if (await OnboardingTrialPaywallPlacement.readStillIn(SignupOffers.afterConnect) == null || !mounted) return;
+    await _maybeShowSignupPaywall(placement: SignupOffers.afterConnect);
+    if (!mounted) return;
+    if (_signupPaywallShown && !_signupPaywallPurchased) await _showDownsell(enrolled: true);
+  }
+
+  /// A fresh, successful plan read within [_planReadWait]; false offers nothing this launch.
+  Future<bool> _freshPlanRead() async {
+    final usage = context.read<UsageProvider>();
+    try {
+      await usage.fetchSubscription(fresh: true).timeout(_planReadWait);
+    } on TimeoutException {
+      return false;
+    }
+    return mounted && !usage.subscriptionReadFailed && usage.subscription != null;
+  }
+
+  /// The `both` arm's second paywall: the same page, once, when the reader leaves Connect without having
+  /// started a trial (a fresh read says still free and trial-eligible). No downsell follows it. Runs
+  /// when the reader leaves Connect and, after a relaunch past Connect, before the step that follows.
+  Future<void> _showSecondPaywall() async {
+    final uid = SharedPreferencesUtil().uid;
+    if (SignupOffers.purchased(uid) || SignupOffers.secondPaywallAnswered(uid)) return;
+    if (!await _freshPlanRead() || !mounted) return;
+    final usage = context.read<UsageProvider>();
+    final subscription = usage.subscription!;
+    if (subscription.subscription.plan.isPaid || !subscription.trialEligible) return;
+    if (!await OnboardingTrialPaywallPlacement.stillIn(SignupOffers.both) || !mounted) return;
+    final config = PaywallExperiment.current;
+    if (config.variant != PaywallVariant.trial || !config.onboardingPaywall) return;
+    var purchased = false;
+    var offered = false;
+    final shown = await PaywallRouter.openVariant(
+      context,
+      source: 'onboarding',
+      config: config,
+      // Counted where the page opens, once: the same presentation after a kill is not a second one.
+      firstPresentation: () async {
+        final first = await SignupOffers.claimSecondPaywallPresentation(uid);
+        if (first == true) const TypedEvents().emit(const OnboardingSecondPaywallShown());
+        return first;
+      },
+      onOfferPresented: () => offered = true,
+      onResult: (result) => purchased = result == true,
+    );
+    final answer = enrolledPaywallAnswer(shown: shown, purchased: purchased, offered: offered);
+    await SignupOffers.answerSecondPaywall(uid, answer);
+    if (answer != null) {
+      const TypedEvents().emit(OnboardingSecondPaywallAnswered(
+        outcome:
+            answer ? OnboardingSecondPaywallAnsweredOutcome.purchased : OnboardingSecondPaywallAnsweredOutcome.closed,
+      ));
+    }
+  }
+
+  Object? _enrollmentWindow;
+
+  /// Starts the enrollment lookup for a run that has no arm yet. Off the path to the first step:
+  /// the reader is on the consent screen and nothing waits for the answer.
+  void _lookUpPlacement() {
+    if (_enrollmentWindow != null) return;
+    final config = PaywallExperiment.current;
+    if (config.variant != PaywallVariant.trial || !config.onboardingPaywall) return;
+    final uid = SharedPreferencesUtil().uid;
+    if (SharedPreferencesUtil().onboardingCompleted || !SignupOffers.undecided(uid)) return;
+    _enrollmentWindow = OnboardingTrialPaywallPlacement.lookUp(
+      uid,
+      assign: SignupOffers.assign,
+      assignPlan: SignupOffers.assignPlan,
     );
   }
 
-  void _updateBackgroundImage(int pageIndex) {
-    String newImage = _currentBackgroundImage;
-
-    switch (pageIndex) {
-      case kAuthPage:
-        newImage = Assets.images.onboardingBg2.path;
-        break;
-      case kAiConsentPage:
-        newImage = Assets.images.onboardingBg2.path;
-        break;
-      case kNamePage:
-        newImage = Assets.images.onboardingBg1.path;
-        break;
-      case kPrimaryLanguagePage:
-        newImage = Assets.images.onboardingBg4.path;
-        break;
-      case kFoundOmiPage:
-        newImage = Assets.images.onboardingBg1.path;
-        break;
-      case kPermissionsPage:
-        newImage = Assets.images.onboardingBg3.path;
-        break;
-      case kUserReviewPage:
-        newImage = Assets.images.onboardingBg6.path;
-        break;
-      case kSpeechProfilePage:
-        newImage = Assets.images.onboardingBg3.path;
-        break;
-      case kKnowledgeGraphPage:
-        newImage = Assets.images.onboardingBg6.path;
-        break;
-      case kCompletePage:
-        newImage = Assets.images.onboardingBg6.path;
-        break;
-      default:
-        newImage = Assets.images.onboardingBg1.path;
-        break;
-    }
-
-    if (_currentBackgroundImage != newImage) {
-      setState(() {
-        _currentBackgroundImage = newImage;
-      });
-      _backgroundAnimationController.reset();
-      _backgroundAnimationController.forward();
-    }
+  /// The reader agreed, or left the consent screen: an answer that arrives from here on assigns
+  /// nothing, and a lookup still waiting for the identity stops listening.
+  void _closeEnrollment() {
+    OnboardingTrialPaywallPlacement.close(_enrollmentWindow);
+    _enrollmentWindow = null;
   }
 
-  void _precacheNextImage(int currentIndex) {
-    // Get the next background image path
-    String? nextImagePath = _getBackgroundImageForIndex(currentIndex + 1);
-    if (nextImagePath != null && mounted) {
-      // Precache the next image
-      precacheImage(
-        ResizeImage(
-          AssetImage(nextImagePath),
-          width: (MediaQuery.of(context).size.width * MediaQuery.of(context).devicePixelRatio).round(),
-          height: (MediaQuery.of(context).size.height * MediaQuery.of(context).devicePixelRatio).round(),
-        ),
+  /// The arm of a run enrolled in the placement experiment, or null for every run no active rule
+  /// enrolled. Read from what is stored, with no wait. Only the `trial` arm has a sign-up paywall to move.
+  String? _placement() {
+    final config = PaywallExperiment.current;
+    if (config.variant != PaywallVariant.trial || !config.onboardingPaywall) return null;
+    final uid = SharedPreferencesUtil().uid;
+    final placement = SignupOffers.assignedPlacement(uid);
+    if (placement != null) OnboardingTrialPaywallPlacement.recordExposure(uid, placement);
+    return placement;
+  }
+
+  /// The plan of a run enrolled in the hard/soft, start/end test, or null for every other run. Read
+  /// from what is stored, with no wait; entering the steps is the exposure, the same moment in every
+  /// arm, because an end arm shows its paywall only to readers who get that far.
+  OnboardingPaywallPlan? _paywallPlan() {
+    final config = PaywallExperiment.current;
+    if (config.variant != PaywallVariant.trial || !config.onboardingPaywall) return null;
+    final uid = SharedPreferencesUtil().uid;
+    final plan = SignupOffers.assignedPlan(uid);
+    if (plan != null) OnboardingPaywallHardPosition.recordExposure(uid, plan.arm);
+    return plan;
+  }
+
+  /// Pocket owns first-run onboarding after sign-in and consent.
+  Future<void> _enterSteps() async {
+    if (_enteringSteps) return;
+    if (_entryPage != null) _stepTelemetry.exit();
+    setState(() => _enteringSteps = true);
+    try {
+      _closeEnrollment();
+      final uid = SharedPreferencesUtil().uid;
+      final plan = _paywallPlan();
+      final placement = plan == null ? _placement() : null;
+      final afterConnect = placement == SignupOffers.afterConnect;
+      final both = placement == SignupOffers.both;
+      final resumesPastConnect = DeviceGateFlow.resumesPastConnect(uid) || PocketOnboardingFlow.resumesPastPairing(uid);
+      final afterPairingPlan = plan?.position == OnboardingPaywallPosition.afterConnect ? plan : null;
+      if (plan != null) {
+        // A paired run saves training before it opens the offer. Resume even if killed during the read.
+        if (plan.position == OnboardingPaywallPosition.start ||
+            (afterPairingPlan != null &&
+                (DeviceGateFlow.savedStep(uid) == DeviceGateFlowStep.training ||
+                    SignupOffers.paywallUnanswered(uid)))) {
+          await _showPlannedPaywall(plan);
+          if (!mounted || _left) return;
+        } else if (plan.position == OnboardingPaywallPosition.end && SignupOffers.paywallUnanswered(uid)) {
+          // The app was closed on the end paywall: back to it and then Home, not the last step again.
+          if (await _finishOnboarding(plan: plan) || !mounted || _left) return;
+        }
+      } else if (!afterConnect) {
+        await _maybeShowSignupPaywall(placement: placement);
+        if (!mounted) return;
+        if (_signupPaywallShown && !_signupPaywallPurchased) {
+          await _showDownsell(enrolled: placement != null);
+          if (!mounted) return;
+        }
+      }
+      // A relaunch past Connect: the offer the reader has not answered yet comes before the step.
+      if (resumesPastConnect && (afterConnect || both)) {
+        await (afterConnect ? _showOffersAfterConnect() : _showSecondPaywall());
+        if (!mounted) return;
+      }
+      Future<bool> onComplete({required bool paywallShown}) =>
+          _finishOnboarding(paywallShown: paywallShown || _signupPaywallShown, plan: plan);
+      final afterPairing = afterConnect
+          ? _showOffersAfterConnect
+          : both
+              ? _showSecondPaywall
+              : null;
+      final connectFirst = afterPairingPlan != null || _connectFirst(uid);
+      // Who was shown which order, while both are given out; a relaunch in the middle is not a new run.
+      if (DeviceGateFlow.savedStep(uid) == null &&
+          !PocketOnboardingFlow.resumes(uid) &&
+          RetentionKnob.onboardingConnectFirst.value > 0) {
+        const TypedEvents().emit(OnboardingOrderShown(
+          order: connectFirst ? OnboardingOrderShownOrder.connectFirst : OnboardingOrderShownOrder.previous,
+        ));
+      }
+      await routeToPage(
         context,
+        connectFirst
+            ? DeviceGateFlow(
+                onComplete: onComplete,
+                onUseDifferentAccount: _useDifferentAccount,
+                onAlreadyFinished: () => unawaited(_routeHome(context)),
+                readStanding: _rerunForTesting ? () async => DeviceGateStanding.newcomer : readDeviceGateStanding,
+                pairingRequiredForOffer: afterPairingPlan != null,
+                afterPairing: afterPairingPlan == null ? afterPairing : () => _showPlannedPaywall(afterPairingPlan),
+              )
+            : PocketOnboardingFlow(onComplete: onComplete, afterPairing: afterPairing),
       );
+    } finally {
+      if (mounted) setState(() => _enteringSteps = false);
     }
   }
 
-  String? _getBackgroundImageForIndex(int pageIndex) {
-    switch (pageIndex) {
-      case kAuthPage:
-        return Assets.images.onboardingBg2.path;
-      case kAiConsentPage:
-        return Assets.images.onboardingBg2.path;
-      case kNamePage:
-        return Assets.images.onboardingBg1.path;
-      case kPrimaryLanguagePage:
-        return Assets.images.onboardingBg4.path;
-      case kFoundOmiPage:
-        return Assets.images.onboardingBg1.path;
-      case kPermissionsPage:
-        return Assets.images.onboardingBg3.path;
-      case kUserReviewPage:
-        return Assets.images.onboardingBg6.path;
-      case kSpeechProfilePage:
-        return Assets.images.onboardingBg3.path;
-      case kKnowledgeGraphPage:
-        return Assets.images.onboardingBg6.path;
-      case kCompletePage:
-        return Assets.images.onboardingBg6.path;
-      default:
-        return null;
+  /// Whether this run starts with an Omi ([DeviceGateFlow]). One past Connect ends in the order it
+  /// began in; a new one, or one up to Connect, follows the tuning payload as it is here, after
+  /// the paywall.
+  bool _connectFirst(String uid) =>
+      DeviceGateFlow.resumesPastConnect(uid) ||
+      !PocketOnboardingFlow.resumes(uid) && RetentionTuning.picks(RetentionKnob.onboardingConnectFirst);
+
+  /// "Use a Different Account" on the consent and connect steps: sign out and start again from the
+  /// beginning.
+  Future<void> _useDifferentAccount() async {
+    _closeEnrollment();
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final rootContext = globalNavigatorKey.currentContext;
+    if (rootContext != null && rootContext.mounted) {
+      await rootContext.read<AuthenticationProvider>().retireUserState(rootContext);
     }
+    await SharedPreferencesUtil().clear();
+    await AuthService.instance.signOut();
+    if (navigator.mounted) {
+      navigator.pushAndRemoveUntil(omiPageRoute(builder: (_) => const AppShell()), (_) => false);
+    }
+  }
+
+  Widget _background() {
+    return FadeTransition(
+      opacity: _backgroundFadeAnimation,
+      child: OnboardingBackground(assetPath: OnboardingBackdrop.welcome.assetPath),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    List<Widget> pages = [
+    final page = _entryPage;
+    final pages = <Widget>[
       AuthComponent(
         onSignIn: () async {
           if (!mounted) return;
+          final deletion = await context.read<AuthenticationProvider>().checkAccountDeletion();
+          if (!context.mounted) return;
+          if (deletion is! ApiSuccess<AccountDeletionStatus> || !opensAccount(deletion.data)) {
+            Navigator.of(context).pushAndRemoveUntil(omiPageRoute(builder: (_) => const AppShell()), (_) => false);
+            return;
+          }
           PlatformManager.instance.analytics.onboardingStepCompleted('Auth');
           context.read<HomeProvider>().setupHasSpeakerProfile();
           // Refresh subscription on sign-in: AppShell only fetches it on mount,
           // so an in-session re-login would otherwise leave it null until the
           // Plan & Usage page is opened (missing Pro badge).
           context.read<UsageProvider>().fetchSubscription();
-          IntercomManager.instance.loginIdentifiedUser(SharedPreferencesUtil().uid);
+          unawaited(IntercomManager.instance.loginIdentifiedUser(SharedPreferencesUtil().uid).catchError((Object _) {
+            debugPrint('Intercom identity sync failed after sign-in');
+          }));
           // Consent is checked first regardless of server-side onboarding
           // state so a returning user signing in on a fresh install still
           // sees the consent screen before any AI processing begins.
           if (!SharedPreferencesUtil().aiConsentGiven) {
-            _controller!.animateTo(kAiConsentPage);
+            _showConsent();
           } else if (SharedPreferencesUtil().onboardingCompleted) {
-            await _routeWithPermissionsCheck(context);
+            await _routeHome(context);
           } else {
-            _controller!.animateTo(kNamePage);
+            _enterSteps();
           }
         },
       ),
@@ -296,319 +649,25 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with TickerProvid
           // straight to home — their first-time onboarding ran in a previous
           // session and we don't want to re-run it.
           if (SharedPreferencesUtil().onboardingCompleted) {
-            await _routeWithPermissionsCheck(context);
+            await _routeHome(context);
           } else {
-            _controller!.animateTo(kNamePage);
+            _enterSteps();
           }
         },
-      ),
-      NameWidget(
-        goNext: () {
-          _goNext(); // Go to Primary Language page
-          IntercomManager.instance.updateUser(
-            FirebaseAuth.instance.currentUser!.email,
-            FirebaseAuth.instance.currentUser!.displayName,
-            FirebaseAuth.instance.currentUser!.uid,
-          );
-          PlatformManager.instance.analytics.onboardingStepCompleted('Name');
-        },
-      ),
-      PrimaryLanguageWidget(
-        goNext: () {
-          _goNext(); // Go to Found Omi page
-          PlatformManager.instance.analytics.onboardingStepCompleted('Primary Language');
-        },
-      ),
-      FoundOmiWidget(
-        goNext: () {
-          _goNext(); // Go to Permissions page
-          PlatformManager.instance.analytics.onboardingStepCompleted('Acquisition Source');
-        },
-      ),
-      PermissionsWidget(
-        goNext: () {
-          // Go directly to Speech Profile (skip device steps - we use phone mic now).
-          // The review step was removed from onboarding to comply with App Store
-          // Guideline 5.6.3 (no rating prompts during onboarding).
-          _controller!.animateTo(kSpeechProfilePage);
-          PlatformManager.instance.analytics.onboardingStepCompleted('Permissions');
-        },
-      ),
-      // Placeholder pages - not used in new flow but kept for index consistency
-      Container(), // UserReviewPage placeholder (removed for App Store Guideline 5.6.3)
-      Container(), // WelcomePage placeholder
-      Container(), // FindDevicesPage placeholder
-      widget.forceAuthPage
-          ? const SizedBox.shrink()
-          // Reuses the app-root SpeechProfileProvider (see main.dart) instead of a
-          // second, independently-constructed instance, so onboarding and the
-          // Settings speech profile page share one connection/recording state
-          // and setProviders(deviceProvider) actually gets called on it.
-          : SpeechProfileWidget(
-              goNext: () {
-                PlatformManager.instance.analytics.onboardingStepCompleted('Speech Profile');
-                _controller!.animateTo(kKnowledgeGraphPage);
-              },
-              onSkip: () {
-                PlatformManager.instance.analytics.onboardingStepCompleted('Speech Profile Skipped');
-                _controller!.animateTo(kKnowledgeGraphPage);
-              },
-            ),
-      OnboardingKnowledgeGraphStep(
-        onContinue: () {
-          PlatformManager.instance.analytics.onboardingStepCompleted('Knowledge Graph');
-          _controller!.animateTo(kCompletePage);
-        },
-      ),
-      OnboardingCompleteScreen(
-        onComplete: () {
-          SharedPreferencesUtil().onboardingCompleted = true;
-          SharedPreferencesUtil().permissionsCompleted = true;
-          updateUserOnboardingState(completed: true);
-          PlatformManager.instance.analytics.onboardingCompleted();
-          PaintingBinding.instance.imageCache.clear();
-          routeToPage(context, const HomePageWrapper(), replace: true);
-        },
+        onUseDifferentAccount: _useDifferentAccount,
       ),
     ];
-
     return GestureDetector(
       onTap: () => FocusScope.of(context).unfocus(),
       child: Scaffold(
-        backgroundColor: Theme.of(context).colorScheme.primary,
-        body: _controller!.index == kAuthPage
-            ? Stack(
-                children: [
-                  // Animated background image for auth page
-                  FadeTransition(
-                    opacity: _backgroundFadeAnimation,
-                    child: Container(
-                      height: MediaQuery.of(context).size.height,
-                      decoration: BoxDecoration(
-                        image: DecorationImage(
-                          image: ResizeImage(
-                            AssetImage(_currentBackgroundImage),
-                            width:
-                                (MediaQuery.of(context).size.width * MediaQuery.of(context).devicePixelRatio).round(),
-                            height:
-                                (MediaQuery.of(context).size.height * MediaQuery.of(context).devicePixelRatio).round(),
-                          ),
-                          fit: BoxFit.cover,
-                        ),
-                      ),
-                    ),
-                  ),
-                  // Auth component (no transition for content)
-                  pages[kAuthPage],
-                ],
-              )
-            : _controller!.index == kAiConsentPage ||
-                    _controller!.index == kNamePage ||
-                    _controller!.index == kPrimaryLanguagePage ||
-                    _controller!.index == kFoundOmiPage ||
-                    _controller!.index == kPermissionsPage ||
-                    _controller!.index == kUserReviewPage ||
-                    _controller!.index == kWelcomePage ||
-                    _controller!.index == kSpeechProfilePage ||
-                    _controller!.index == kKnowledgeGraphPage ||
-                    _controller!.index == kCompletePage
-                ? Stack(
-                    children: [
-                      // Animated background image (skip for welcome, complete, and speech
-                      // profile pages — the speech profile step shows the Omi device
-                      // graphic with a mic-level glow instead, matching the Settings redo page).
-                      if (_controller!.index != kWelcomePage &&
-                          _controller!.index != kCompletePage &&
-                          _controller!.index != kSpeechProfilePage)
-                        FadeTransition(
-                          opacity: _backgroundFadeAnimation,
-                          child: Container(
-                            height: MediaQuery.of(context).size.height,
-                            decoration: BoxDecoration(
-                              image: DecorationImage(
-                                image: ResizeImage(
-                                  AssetImage(_currentBackgroundImage),
-                                  width: (MediaQuery.of(context).size.width * MediaQuery.of(context).devicePixelRatio)
-                                      .round(),
-                                  height: (MediaQuery.of(context).size.height * MediaQuery.of(context).devicePixelRatio)
-                                      .round(),
-                                ),
-                                fit: BoxFit.cover,
-                              ),
-                            ),
-                          ),
-                        ),
-                      // Page component (no transition for content)
-                      pages[_controller!.index],
-                      // Progress dots (hidden on AI consent and complete pages)
-                      if (_controller!.index != kCompletePage && _controller!.index != kAiConsentPage)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 56, 16, 0),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: List.generate(9, (index) {
-                              int pageIndex = index + 2; // Name=2, Lang=3, ..., KnowledgeGraph=10
-                              return Container(
-                                margin: const EdgeInsets.symmetric(horizontal: 4.0),
-                                width: pageIndex == _controller!.index ? 12.0 : 8.0,
-                                height: pageIndex == _controller!.index ? 12.0 : 8.0,
-                                decoration: BoxDecoration(
-                                  color: pageIndex <= _controller!.index
-                                      ? Theme.of(context).colorScheme.secondary
-                                      : Colors.grey.shade400,
-                                  shape: BoxShape.circle,
-                                ),
-                              );
-                            }),
-                          ),
-                        ),
-                      // Back button (hidden on complete page)
-                      if (_controller!.index > kNamePage && _controller!.index != kCompletePage)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 40, 0, 0),
-                          child: Align(
-                            alignment: Alignment.topLeft,
-                            child: Container(
-                              width: 36,
-                              height: 36,
-                              margin: const EdgeInsets.all(8),
-                              decoration:
-                                  BoxDecoration(color: Colors.grey.withValues(alpha: 0.3), shape: BoxShape.circle),
-                              child: IconButton(
-                                padding: EdgeInsets.zero,
-                                onPressed: () {
-                                  if (_controller!.index == kSpeechProfilePage) {
-                                    context.read<SpeechProfileProvider>().close();
-                                    _controller!.animateTo(kPermissionsPage);
-                                  } else if (_controller!.index > kNamePage) {
-                                    _controller!.animateTo(_controller!.index - 1);
-                                  }
-                                },
-                                icon: const FaIcon(FontAwesomeIcons.arrowLeft, size: 16.0, color: Colors.white),
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  )
-                : SingleChildScrollView(
-                    child: Stack(
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: ListView(
-                            shrinkWrap: true,
-                            physics: const NeverScrollableScrollPhysics(),
-                            children: [
-                              Consumer<OnboardingProvider>(
-                                builder: (context, onboardingProvider, child) {
-                                  return DeviceAnimationWidget(
-                                    animatedBackground: _controller!.index != -1 && onboardingProvider.isConnected,
-                                    isConnected: onboardingProvider.isConnected,
-                                    deviceName: onboardingProvider.deviceName,
-                                  );
-                                },
-                              ),
-                              const SizedBox(height: 24),
-                              kHiddenHeaderPages.contains(_controller?.index)
-                                  ? const SizedBox.shrink()
-                                  : Padding(
-                                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                                      child: Text(
-                                        context.l10n.personalGrowthJourney,
-                                        style: TextStyle(color: Colors.grey.shade300, fontSize: 24),
-                                        textAlign: TextAlign.center,
-                                      ),
-                                    ),
-                              SizedBox(
-                                height:
-                                    (_controller!.index == kFindDevicesPage || _controller!.index == kSpeechProfilePage)
-                                        ? max(
-                                            MediaQuery.of(context).size.height - 500 - 10,
-                                            maxHeightWithTextScale(context, _controller!.index),
-                                          )
-                                        : max(
-                                            MediaQuery.of(context).size.height - 500 - 30,
-                                            maxHeightWithTextScale(context, _controller!.index),
-                                          ),
-                                child: Padding(
-                                  padding: EdgeInsets.only(bottom: MediaQuery.sizeOf(context).height <= 700 ? 10 : 64),
-                                  child: TabBarView(
-                                    controller: _controller,
-                                    physics: const NeverScrollableScrollPhysics(),
-                                    children: pages,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (_controller!.index > kNamePage)
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 40, 0, 0),
-                            child: Align(
-                              alignment: Alignment.topLeft,
-                              child: Container(
-                                width: 36,
-                                height: 36,
-                                margin: const EdgeInsets.all(8),
-                                decoration: BoxDecoration(
-                                  color: Colors.grey.withValues(alpha: 0.3),
-                                  shape: BoxShape.circle,
-                                ),
-                                child: IconButton(
-                                  padding: EdgeInsets.zero,
-                                  onPressed: () {
-                                    if (_controller!.index == kSpeechProfilePage) {
-                                      context.read<SpeechProfileProvider>().close();
-                                      _controller!.animateTo(kPermissionsPage);
-                                    } else if (_controller!.index > kNamePage) {
-                                      _controller!.animateTo(_controller!.index - 1);
-                                    }
-                                  },
-                                  icon: const FaIcon(FontAwesomeIcons.arrowLeft, size: 16.0, color: Colors.white),
-                                ),
-                              ),
-                            ),
-                          ),
-                        if (_controller!.index != kAuthPage && _controller!.index != kAiConsentPage)
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 56, 16, 0),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: List.generate(7, (index) {
-                                int pageIndex = index + 2; // Name=2, Lang=3, ..., Speech=8
-                                return Container(
-                                  margin: const EdgeInsets.symmetric(horizontal: 4.0),
-                                  width: pageIndex == _controller!.index ? 12.0 : 8.0,
-                                  height: pageIndex == _controller!.index ? 12.0 : 8.0,
-                                  decoration: BoxDecoration(
-                                    color: pageIndex <= _controller!.index
-                                        ? Theme.of(context).colorScheme.secondary
-                                        : Colors.grey.shade400,
-                                    shape: BoxShape.circle,
-                                  ),
-                                );
-                              }),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
+        backgroundColor: OmiColors.surface0,
+        body: Stack(
+          children: [
+            _background(),
+            if (!_enteringSteps && page != null) Positioned.fill(child: pages[page]),
+          ],
+        ),
       ),
     );
-  }
-}
-
-double maxHeightWithTextScale(BuildContext context, int index) {
-  double textScaleFactor = MediaQuery.of(context).textScaleFactor;
-  if (textScaleFactor > 1.0) {
-    if (index == _OnboardingWrapperState.kAuthPage) {
-      return 200;
-    } else {
-      return 405;
-    }
-  } else {
-    return 305;
   }
 }

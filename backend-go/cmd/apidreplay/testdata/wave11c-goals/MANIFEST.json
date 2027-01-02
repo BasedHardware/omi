@@ -1,0 +1,34 @@
+{
+  "cases": [
+    {
+      "id": "wave11c-goals-all",
+      "sha256": "60b21c0417460be95b858938664ef2225a2c1a0887a03c4369193daaa811eeed"
+    },
+    {
+      "id": "wave11c-goals-daily-score",
+      "sha256": "d9071ef9ff6625a4d898cebfbb977abadaf7ca6e5e90b4cb44b7d632d36fa15b"
+    },
+    {
+      "id": "wave11c-goals-goals",
+      "sha256": "9fd928516838998700f22e7e5c1d336f176fb759a5f276840e32e0bc71c76963"
+    },
+    {
+      "id": "wave11c-goals-progress-events",
+      "sha256": "407ee4ed4ecc52db319611e5e8926830eed6ea23d2084cf6d42b91d44a1e07c1"
+    },
+    {
+      "id": "wave11c-goals-scores",
+      "sha256": "9dc697897f56c4f8fbd8313a2b4a2003d164f035620deb6204916314ce1842c9"
+    }
+  ],
+  "python": {
+    "commit": "3486e8a2d6dff76b7191f07ba6acdf41bb9b5f39",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/routers/goals.py": "8782cd199d1e101490e40d3eae077c097006e1ef3e8665c8a318074a17fe33b0",
+    "backend/routers/scores.py": "68ec979286fe9d4ed8f4e7d422243c0163f0a71a8e06ce72ee1d93dbc5331782"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave11c-goals"
+}

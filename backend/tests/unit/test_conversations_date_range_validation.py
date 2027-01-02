@@ -25,6 +25,9 @@ from pathlib import Path
 from types import ModuleType
 from unittest.mock import MagicMock, patch
 
+# Warm the pydantic root model before stub_modules snapshots sys.modules: the router import chain
+# builds generic models, and evicting this module breaks the next such fixture in the process.
+import pydantic.root_model  # noqa: F401
 import pytest
 from fastapi import HTTPException
 
@@ -52,8 +55,10 @@ def conv():
         return dependency
 
     endpoints_stub.get_current_user_uid = _fake_get_current_user_uid
+    endpoints_stub.get_current_user_uid_readonly = _fake_get_current_user_uid
     endpoints_stub.with_rate_limit = _fake_with_rate_limit
     endpoints_stub.get_user = MagicMock()
+    endpoints_stub.timeit = lambda fn: fn
 
     # utils.memory.* — MemorySystem is a str-Enum used in type annotations across the memory graph.
     class _MemorySystem(str, Enum):
@@ -90,6 +95,10 @@ def conv():
     request_validation_stub.NonNegativeOffset = int
     request_validation_stub.PositiveLimit = int
 
+    # Deletion's typed lake error is a lazy collaborator of this isolated router.
+    object_lake_stub = ModuleType("utils.other.object_lake")
+    object_lake_stub.LakeFetchError = type("LakeFetchError", (Exception,), {})
+
     fakes: dict[str, ModuleType] = {
         # third-party / heavy top-level deps
         "ulid": AutoMockModule("ulid"),
@@ -111,9 +120,16 @@ def conv():
         "firebase_admin.firestore": AutoMockModule("firebase_admin.firestore"),
         "google.cloud.firestore": AutoMockModule("google.cloud.firestore"),
         "google.cloud.firestore_v1": AutoMockModule("google.cloud.firestore_v1"),
+        # database.processing_attention imports FieldFilter from this submodule; the leaf
+        # google.cloud.firestore_v1 stub cannot serve submodules.
+        "google.cloud.firestore_v1.base_query": AutoMockModule("google.cloud.firestore_v1.base_query"),
         # utils.other.*
         "utils.other.endpoints": endpoints_stub,
         "utils.other.storage": AutoMockModule("utils.other.storage"),
+        # Real utils.cloud_tasks registers google.cloud.tasks_v2 protos, which stub_modules
+        # would evict on teardown and break the next importer with duplicate descriptors.
+        "utils.cloud_tasks": AutoMockModule("utils.cloud_tasks"),
+        "utils.other.object_lake": object_lake_stub,
         # routers.conversations imports this at module load to close the screenshot deletion
         # loop (Firestore does not cascade-delete subcollections), so the stub map has to know
         # about it or collection dies with ModuleNotFoundError before a single test runs.
@@ -129,10 +145,12 @@ def conv():
         "utils.conversations.calendar_utils": AutoMockModule("utils.conversations.calendar_utils"),
         "utils.conversations.location": AutoMockModule("utils.conversations.location"),
         "utils.conversations.analytics": AutoMockModule("utils.conversations.analytics"),
+        "utils.conversations.v3.service": AutoMockModule("utils.conversations.v3.service"),
         # utils.llm / speaker / integrations / retrieval
         "utils.llm.conversation_processing": AutoMockModule("utils.llm.conversation_processing"),
         "utils.speaker_identification": AutoMockModule("utils.speaker_identification"),
         "utils.app_integrations": AutoMockModule("utils.app_integrations"),
+        "utils.review_projection": AutoMockModule("utils.review_projection"),
         "utils.retrieval.tools.calendar_tools": AutoMockModule("utils.retrieval.tools.calendar_tools"),
         "utils.retrieval.tools.google_utils": AutoMockModule("utils.retrieval.tools.google_utils"),
         # utils.memory.*
@@ -142,6 +160,7 @@ def conv():
         "utils.memory.canonical_activation": canonical_activation_stub,
         "utils.memory.retraction_scope": retraction_scope_stub,
         "utils.memory.canonical_memory_adapter": canonical_adapter_stub,
+        "utils.memory.short_term_lifecycle": AutoMockModule("utils.memory.short_term_lifecycle"),
         # utils.request_validation
         "utils.request_validation": request_validation_stub,
     }

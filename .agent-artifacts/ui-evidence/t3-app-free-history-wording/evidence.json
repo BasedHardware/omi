@@ -1,0 +1,75 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-notice.png",
+      "platform": "mobile-ios",
+      "description": "iPhone: Notice before hiding starts, one OK button",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-older-notes-row.png",
+      "platform": "mobile-ios",
+      "description": "iPhone: Home: older notes as one row per day",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-explanation.png",
+      "platform": "mobile-ios",
+      "description": "iPhone: What a tap on the older notes row shows",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-notice-dark.png",
+      "platform": "mobile-ios",
+      "description": "iPhone: Notice, dark theme",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-before.png",
+      "platform": "mobile-ios",
+      "description": "iPhone: Before: the same rows without the new wording",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-android-notice.png",
+      "platform": "mobile-android",
+      "description": "Android: Notice before hiding starts, one OK button",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-android-older-notes-row.png",
+      "platform": "mobile-android",
+      "description": "Android: Home: older notes as one row per day",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-mobile-android-explanation.png",
+      "platform": "mobile-android",
+      "description": "Android: What a tap on the older notes row shows",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "009-mobile-android-notice-dark.png",
+      "platform": "mobile-android",
+      "description": "Android: Notice, dark theme",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "010-mobile-android-before.png",
+      "platform": "mobile-android",
+      "description": "Android: Before: the same rows without the new wording",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

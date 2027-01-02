@@ -1,0 +1,491 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "client_telemetry_attempts/first": {
+        "fields": {
+          "owner": {
+            "stringValue": "uid-test-first"
+          }
+        }
+      },
+      "client_telemetry_attempts/second": {
+        "fields": {
+          "owner": {
+            "stringValue": "uid-test-second"
+          }
+        }
+      },
+      "client_telemetry_attempts/third": {
+        "fields": {
+          "owner": {
+            "stringValue": "uid-test-third"
+          }
+        }
+      },
+      "client_telemetry_day_shards/first": {
+        "fields": {
+          "owner": {
+            "stringValue": "uid-test-first"
+          }
+        }
+      },
+      "client_telemetry_day_shards/second": {
+        "fields": {
+          "owner": {
+            "stringValue": "uid-test-second"
+          }
+        }
+      },
+      "client_telemetry_day_shards/third": {
+        "fields": {
+          "owner": {
+            "stringValue": "uid-test-third"
+          }
+        }
+      },
+      "client_telemetry_days/first": {
+        "fields": {
+          "owner": {
+            "stringValue": "uid-test-first"
+          }
+        }
+      },
+      "client_telemetry_days/second": {
+        "fields": {
+          "owner": {
+            "stringValue": "uid-test-second"
+          }
+        }
+      },
+      "client_telemetry_days/third": {
+        "fields": {
+          "owner": {
+            "stringValue": "uid-test-third"
+          }
+        }
+      },
+      "client_telemetry_dedup/first": {
+        "fields": {
+          "owner": {
+            "stringValue": "uid-test-first"
+          }
+        }
+      },
+      "client_telemetry_dedup/second": {
+        "fields": {
+          "owner": {
+            "stringValue": "uid-test-second"
+          }
+        }
+      },
+      "client_telemetry_dedup/third": {
+        "fields": {
+          "owner": {
+            "stringValue": "uid-test-third"
+          }
+        }
+      },
+      "client_telemetry_observations/first": {
+        "fields": {
+          "owner": {
+            "stringValue": "uid-test-first"
+          }
+        }
+      },
+      "client_telemetry_observations/second": {
+        "fields": {
+          "owner": {
+            "stringValue": "uid-test-second"
+          }
+        }
+      },
+      "client_telemetry_observations/third": {
+        "fields": {
+          "owner": {
+            "stringValue": "uid-test-third"
+          }
+        }
+      },
+      "client_telemetry_rate/first": {
+        "fields": {
+          "owner": {
+            "stringValue": "uid-test-first"
+          }
+        }
+      },
+      "client_telemetry_rate/second": {
+        "fields": {
+          "owner": {
+            "stringValue": "uid-test-second"
+          }
+        }
+      },
+      "client_telemetry_rate/third": {
+        "fields": {
+          "owner": {
+            "stringValue": "uid-test-third"
+          }
+        }
+      },
+      "users/uid-test-left": {
+        "fields": {
+          "meeting_note_screenshots_enabled": {
+            "booleanValue": true
+          },
+          "name": {
+            "stringValue": "left"
+          }
+        }
+      },
+      "users/uid-test-right": {
+        "fields": {
+          "meeting_note_screenshots_enabled": {
+            "booleanValue": true
+          },
+          "name": {
+            "stringValue": "right"
+          }
+        }
+      },
+      "users/uid-test-w1": {
+        "fields": {
+          "name": {
+            "stringValue": "Owner"
+          },
+          "time_zone": {
+            "stringValue": "Europe/Berlin"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-tsp-ingest-batch",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "06d1bfd6774067591ade4a7a0cbef2fd478454bd",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-tsp-ingest.batch"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "accepted_count": 1,
+      "batch_id": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c01",
+      "duplicate_count": 0,
+      "schema_version": 1
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 5,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "client_telemetry_day_shards/2026-01-02#s2": {
+        "fields": {
+          "day": {
+            "stringValue": "2026-01-02"
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "series": {
+            "mapValue": {
+              "fields": {
+                "{\"channel\":\"production\",\"dimensions\":{\"outcome\":\"completed\"},\"family\":\"conversation_processing\",\"platform\":\"ios\"}": {
+                  "mapValue": {
+                    "fields": {
+                      "channel": {
+                        "stringValue": "production"
+                      },
+                      "counters": {
+                        "mapValue": {
+                          "fields": {
+                            "completed_total": {
+                              "integerValue": "1"
+                            },
+                            "observations_total": {
+                              "integerValue": "1"
+                            }
+                          }
+                        }
+                      },
+                      "dimensions": {
+                        "mapValue": {
+                          "fields": {
+                            "outcome": {
+                              "stringValue": "completed"
+                            }
+                          }
+                        }
+                      },
+                      "durations": {
+                        "mapValue": {
+                          "fields": {
+                            "latency_ms": {
+                              "mapValue": {
+                                "fields": {
+                                  "buckets": {
+                                    "arrayValue": {
+                                      "values": [
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "count": {
+                                    "integerValue": "1"
+                                  },
+                                  "session": {
+                                    "booleanValue": false
+                                  },
+                                  "sum_ms": {
+                                    "integerValue": "1200"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "family": {
+                        "stringValue": "conversation_processing"
+                      },
+                      "platform": {
+                        "stringValue": "ios"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "shard_id": {
+            "stringValue": "2026-01-02#s2"
+          },
+          "voice": {
+            "mapValue": {}
+          }
+        }
+      },
+      "client_telemetry_days/2026-01-02": {
+        "fields": {
+          "accepted_batches": {
+            "integerValue": "1"
+          },
+          "accepted_observations": {
+            "integerValue": "1"
+          },
+          "day": {
+            "stringValue": "2026-01-02"
+          },
+          "last_accepted_at": {
+            "stringValue": "2026-01-02T03:04:05Z"
+          },
+          "rollup_sealed": {
+            "booleanValue": false
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "sealed_at": {
+            "nullValue": null
+          },
+          "series": {
+            "mapValue": {}
+          },
+          "series_counts": {
+            "mapValue": {
+              "fields": {
+                "{\"channel\":\"production\",\"dimensions\":{\"outcome\":\"completed\"},\"family\":\"conversation_processing\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                }
+              }
+            }
+          },
+          "shards": {
+            "mapValue": {
+              "fields": {
+                "2026-01-02#s2": {
+                  "booleanValue": true
+                }
+              }
+            }
+          },
+          "voice": {
+            "mapValue": {}
+          }
+        }
+      },
+      "client_telemetry_dedup/c7f6e91433bbf1a6e02366a5d993056ae07b42ef32d88fdd4adf48cc5d1b45b7": {
+        "fields": {
+          "accepted_at": {
+            "stringValue": "2026-01-02T03:04:05Z"
+          },
+          "content_hash": {
+            "stringValue": "4b12bb9311755eb690c74018162dca156080ff987383dfadabceb9c09f8b8180"
+          },
+          "event_id": {
+            "stringValue": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c02"
+          },
+          "expires_at": {
+            "stringValue": "2026-01-04T03:04:05Z"
+          },
+          "owner": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      },
+      "client_telemetry_observations/c7f6e91433bbf1a6e02366a5d993056ae07b42ef32d88fdd4adf48cc5d1b45b7": {
+        "fields": {
+          "accepted_at": {
+            "stringValue": "2026-01-02T03:04:05Z"
+          },
+          "attributes": {
+            "mapValue": {
+              "fields": {
+                "latency_ms": {
+                  "integerValue": "1200"
+                },
+                "operation_id": {
+                  "stringValue": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c03"
+                },
+                "outcome": {
+                  "stringValue": "completed"
+                }
+              }
+            }
+          },
+          "channel": {
+            "stringValue": "production"
+          },
+          "content_hash": {
+            "stringValue": "4b12bb9311755eb690c74018162dca156080ff987383dfadabceb9c09f8b8180"
+          },
+          "event_id": {
+            "stringValue": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c02"
+          },
+          "expires_at": {
+            "stringValue": "2026-02-01T03:04:05Z"
+          },
+          "family": {
+            "stringValue": "conversation_processing"
+          },
+          "occurred_at": {
+            "stringValue": "2026-01-02T03:00:00Z"
+          },
+          "owner": {
+            "stringValue": "uid-test-w1"
+          },
+          "platform": {
+            "stringValue": "ios"
+          }
+        }
+      },
+      "client_telemetry_rate/b398d575d5afc684507484fd2a2f1ca32ad8e9f13e7aee71dd0e163e77ecaa98": {
+        "fields": {
+          "count": {
+            "integerValue": "1"
+          },
+          "owner": {
+            "stringValue": "uid-test-w1"
+          },
+          "window": {
+            "integerValue": "29455384"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-tsp-ingest",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "json": {
+      "batch_id": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c01",
+      "observations": [
+        {
+          "attributes": {
+            "latency_ms": 1200,
+            "operation_id": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c03",
+            "outcome": "completed"
+          },
+          "channel": "production",
+          "event_id": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c02",
+          "family": "conversation_processing",
+          "occurred_at": "2026-01-02T03:00:00Z",
+          "platform": "ios"
+        }
+      ],
+      "schema_version": 1
+    },
+    "method": "POST",
+    "path": "/v1/telemetry/client/batches",
+    "query": []
+  }
+}

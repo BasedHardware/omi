@@ -67,6 +67,7 @@ from utils.stt.soniox import (
     process_audio_soniox,
     soniox_death_reason,
 )
+from utils.stt.language_policy import LiveLanguageProfile
 
 API_KEY_ENV = {'SONIOX_API_KEY': 'test-key'}
 
@@ -74,16 +75,17 @@ API_KEY_ENV = {'SONIOX_API_KEY': 'test-key'}
 def _connect_transport():
     """Patch the streaming transport, returning the captured provider socket."""
     ws = AsyncMock()
+    ws.response_headers = {}
     connect = patch.object(stt_streaming.websockets, 'connect', new=AsyncMock(return_value=ws))
     socket_ctor = patch.object(stt_streaming, 'SafeSonioxSocket', MagicMock())
     return ws, connect, socket_ctor
 
 
-async def _sent_config(language: str) -> dict:
+async def _sent_config(language: str, profile: LiveLanguageProfile | None = None) -> dict:
     """Run the real config builder for a language; return the frame sent to the provider."""
     ws, connect, socket_ctor = _connect_transport()
     with connect, socket_ctor, patch.dict('os.environ', API_KEY_ENV):
-        await process_audio_soniox(lambda _s: None, 16000, language)
+        await process_audio_soniox(lambda _s: None, 16000, language, profile=profile)
     return json.loads(ws.send.await_args.args[0])
 
 
@@ -213,6 +215,41 @@ async def test_a_capitalized_sentinel_is_not_sent_as_a_hint():
     """The old raw-string guard compared the input; 'Multi' leaked a literal hint."""
     config = await _sent_config('Multi')
     assert 'language_hints' not in config
+
+
+@pytest.mark.asyncio
+async def test_multilingual_portuguese_connect_sends_two_hints_and_keeps_identification():
+    profile = LiveLanguageProfile.create('pt-BR', multi=True, uid='test-user')
+    config = await _sent_config('multi', profile)
+    assert config['language_hints'] == ['pt', 'en']
+    assert config['enable_language_identification'] is True
+
+
+@pytest.mark.asyncio
+async def test_learned_portuguese_hints_english_primary_connect(monkeypatch):
+    monkeypatch.setenv('STT_LEARNED_LANGUAGE_PROFILE', 'true')
+    profile = LiveLanguageProfile.create('en', multi=True, uid='test-user', learned_sessions=[{'pt': 7, 'en': 3}] * 3)
+    config = await _sent_config('multi', profile)
+    assert config['language_hints'] == ['pt', 'en']
+    assert config['enable_language_identification'] is True
+
+
+@pytest.mark.asyncio
+async def test_out_of_scope_multi_session_keeps_the_previous_frame():
+    profile = LiveLanguageProfile.create('pt', multi=True, uid='test-user', in_scope=False)
+    assert await _sent_config('multi', profile) == await _sent_config('multi')
+
+
+@pytest.mark.asyncio
+async def test_multilingual_default_uses_soft_primary_hint_but_unknown_stays_unhinted():
+    english = LiveLanguageProfile.create('en', multi=True, uid='test-user')
+    config = await _sent_config('multi', english)
+    assert config['language_hints'] == ['en']
+    assert config['enable_language_identification'] and not config.get('language_hints_strict')
+    for primary in ('multi', ''):
+        profile = LiveLanguageProfile.create(primary, multi=True, uid='test-user')
+        config = await _sent_config('multi', profile)
+        assert 'language_hints' not in config
 
 
 @pytest.mark.asyncio
@@ -352,7 +389,7 @@ def test_the_mt_session_has_no_configured_fallback_provider():
 @pytest.mark.asyncio
 async def test_the_config_frame_shape_is_unchanged_for_supported_languages():
     config = await _sent_config('en')
-    assert config['api_key'] == 'test-key'
+    assert 'api_key' not in config
     assert config['model']
     assert config['audio_format'] == 'pcm_s16le'
     assert config['sample_rate'] == 16000

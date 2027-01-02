@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
+from database import conversation_processing_recovery as processing_recovery
+
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest.mock import ANY, Mock
 
+import pytest
 from google.api_core.exceptions import Aborted
 
+from utils.conversations.relevance_rules import RULES_VERSION
 from database import conversation_finalization_jobs as jobs
+from database import finalization_queue_age
+from database.batch_pipeline_privacy import BatchPrivacyReason
+from database import conversation_terminal_title as terminal_title
 from database import firestore_transaction_retry
+from models.conversation import Conversation
 from utils.listen_pusher_session import FINALIZATION_IN_FLIGHT_ERROR
 
 
@@ -17,7 +26,7 @@ class _PhotoCollection:
         self.has_photo = has_photo
 
     def limit(self, count: int):
-        assert count == 1
+        assert count in (1, 64)
         return self
 
     def stream(self, transaction=None):
@@ -30,6 +39,8 @@ class _Ref:
         self.id = doc_id
         self.data = data
         self.has_legacy_photo = has_legacy_photo
+        self.attention_refs = {}
+        self.parent = SimpleNamespace(parent=SimpleNamespace(collection=lambda name: _Collection(self.attention_refs)))
 
     def get(self, transaction=None):
         del transaction
@@ -146,10 +157,12 @@ def test_rest_intent_persists_its_force_mode_and_calendar_context_atomically():
         False,
         _admit_finalization,
         _now(),
-        force_process=True,
+        trigger=jobs.ProcessingTrigger.CLIENT_FINALIZE,
         extra_updates={'external_data': {'calendar_meeting_context': {'event_id': 'event-1'}}},
     )
 
+    assert transaction.sets[0][1]['processing_trigger'] == 'client_finalize'
+    # Mirrored so a worker from before processing_trigger runs the same mode.
     assert transaction.sets[0][1]['force_process'] is True
     assert transaction.updates == [
         (
@@ -163,6 +176,46 @@ def test_rest_intent_persists_its_force_mode_and_calendar_context_atomically():
             },
         )
     ]
+
+
+def test_ordinary_admission_refuses_account_deletion_without_projection_writes():
+    transaction = _Transaction()
+    intent = jobs._create_or_get_finalization_intent_txn(
+        transaction,
+        _conversation(),
+        _Collection({}),
+        'uid-1',
+        'conversation-1',
+        False,
+        _admit_finalization,
+        _now(),
+        account_deletion_ref=_Ref('uid-1', {'wipe_status': 'wipe_failed'}),
+        extra_updates={'title': 'late'},
+    )
+
+    assert intent['status'] == 'refused_account_deleting'
+    assert transaction.sets == transaction.updates == []
+
+
+def test_meeting_receipt_cannot_create_job_after_account_deletion():
+    transaction = _Transaction()
+    receipt = jobs._record_meeting_receipt_txn(
+        transaction,
+        _conversation(),
+        _Collection({}),
+        'uid-1',
+        'conversation-1',
+        None,
+        True,
+        'eligible',
+        120,
+        110,
+        _now(),
+        account_deletion_ref=_Ref('uid-1', {'wipe_status': 'wiped'}),
+    )
+
+    assert receipt == {'status': 'fenced'}
+    assert transaction.sets == transaction.updates == []
 
 
 def test_create_or_get_intent_retries_read_contention_with_a_fresh_transaction(monkeypatch):
@@ -182,6 +235,10 @@ def test_create_or_get_intent_retries_read_contention_with_a_fresh_transaction(m
         def collection(self, name: str):
             if name == jobs.FINALIZATION_JOBS_COLLECTION:
                 return jobs_collection
+            if name == 'account_deletions':
+                return _Collection({})
+            if name == 'users':
+                return SimpleNamespace(document=lambda _uid: SimpleNamespace(collection=lambda _collection_name: None))
             assert name == jobs.FINALIZATION_PROJECTION_COLLECTION
             return projection_collection
 
@@ -376,7 +433,31 @@ def test_byok_job_is_explicitly_blocked_without_persisting_a_key():
     assert intent['status'] == 'blocked_byok'
     persisted = transaction.sets[0][1]
     assert persisted['requires_byok'] is True
+    assert persisted['blocked_byok_at'] == _now()
     assert set(persisted).isdisjoint({'byok_keys', 'openai', 'anthropic', 'gemini', 'deepgram'})
+
+
+def test_byok_reclaim_stamps_state_entry_once_without_reset_on_observation():
+    now = _now()
+    ref = _Ref(
+        'synthetic-job',
+        {
+            'status': 'queued',
+            'requires_byok': True,
+            'created_at': now - timedelta(days=13),
+            'updated_at': now - timedelta(hours=1),
+            'dispatch_generation': 1,
+        },
+    )
+    tx = _Transaction()
+    intent = jobs._claim_finalization_replay_txn(tx, ref, timedelta(minutes=5), now)
+    assert intent['status'] == 'blocked_byok'
+    assert tx.updates[0][1]['blocked_byok_at'] == now
+    ref.data.update(tx.updates[0][1])
+    next_tx = _Transaction()
+    jobs._claim_finalization_replay_txn(next_tx, ref, timedelta(minutes=5), now + timedelta(days=1))
+    assert all('blocked_byok_at' not in update for _, update in next_tx.updates)
+    assert ref.data['blocked_byok_at'] == now
 
 
 def test_atomic_admission_rejects_terminal_snapshot_before_any_outbox_write():
@@ -408,15 +489,18 @@ def test_duplicate_task_delivery_claims_only_once_until_lease_expires():
     ref = _Ref('job-1', {'status': 'queued', 'dispatch_generation': 2, 'attempt_count': 0})
     first = _Transaction()
 
-    claim = jobs._claim_finalization_job_txn(first, ref, 2, False, 1500, now)
-    assert claim == {'status': 'claimed', 'lease_epoch': 1, 'attempt_count': 1, 'created_at': None}
+    claim = jobs._claim_finalization_job_txn(first, ref, 2, False, 1500, now, count_worker_claim=True)
+    assert claim == {'status': 'claimed', 'lease_epoch': 1, 'attempt_count': 0, 'created_at': None}
     claim_update = first.updates[0][1]
     assert claim_update['status'] == 'leased'
-    assert claim_update['attempt_count'] == 1
+    assert 'attempt_count' not in claim_update
+    assert claim_update['worker_claim_count'] == 1
 
     ref.data = ref.data | claim_update
     duplicate = _Transaction()
-    assert jobs._claim_finalization_job_txn(duplicate, ref, 2, False, 1500, now + timedelta(seconds=1)) == {
+    assert jobs._claim_finalization_job_txn(
+        duplicate, ref, 2, False, 1500, now + timedelta(seconds=1), count_worker_claim=True
+    ) == {
         'status': 'leased',
         'lease_epoch': None,
         'attempt_count': 0,
@@ -461,10 +545,151 @@ def test_expired_worker_lease_can_be_safely_reclaimed():
     )
     transaction = _Transaction()
 
-    claim = jobs._claim_finalization_job_txn(transaction, ref, 2, False, 1500, now)
-    assert claim == {'status': 'claimed', 'lease_epoch': 1, 'attempt_count': 2, 'created_at': None}
-    assert transaction.updates[0][1]['attempt_count'] == 2
+    claim = jobs._claim_finalization_job_txn(transaction, ref, 2, False, 1500, now, count_worker_claim=True)
+    assert claim == {'status': 'claimed', 'lease_epoch': 1, 'attempt_count': 1, 'created_at': None}
+    assert 'attempt_count' not in transaction.updates[0][1]
     assert transaction.updates[0][1]['lease_epoch'] == 1
+
+
+def test_session_handoff_reclaim_does_not_burn_the_processing_attempt_budget():
+    """Reconnects reclaim an expired lease; that is not a failed processing try."""
+    now = _now()
+    ref = _Ref(
+        'job-1',
+        {
+            'status': 'leased',
+            'dispatch_generation': 2,
+            'attempt_count': 0,
+            'lease_epoch': 3,
+            'lease_expires_at': now - timedelta(seconds=1),
+        },
+    )
+
+    for _ in range(5):
+        transaction = _Transaction()
+        claim = jobs._claim_finalization_job_txn(transaction, ref, 2, False, 1500, now)
+        assert claim['status'] == 'claimed'
+        assert claim['attempt_count'] == 0
+        assert 'attempt_count' not in transaction.updates[0][1]
+        assert 'worker_claim_count' not in transaction.updates[0][1]
+        ref.data = ref.data | transaction.updates[0][1]
+        ref.data['lease_expires_at'] = now - timedelta(seconds=1)
+
+
+def test_retryable_processing_failure_increments_the_attempt_budget():
+    now = _now()
+    ref = _Ref(
+        'job-1',
+        {
+            'status': 'leased',
+            'dispatch_generation': 2,
+            'lease_epoch': 4,
+            'attempt_count': 0,
+            'requires_byok': False,
+        },
+    )
+    transaction = _Transaction()
+
+    assert jobs._mark_finalization_retryable_txn(transaction, ref, 2, 4, 'processing_failed', now) is True
+    assert transaction.updates[0][1]['attempt_count'] == 1
+    assert transaction.updates[0][1]['last_failure_code'] == 'processing_failed'
+
+
+@pytest.mark.parametrize('reason', ['record_owner_contention', 'live_episode_notes', 'finalization_owned_elsewhere'])
+def test_repeated_scheduling_wait_does_not_consume_processing_budget(reason):
+    now = _now()
+    ref = _Ref(
+        'job-1',
+        {'status': 'queued', 'dispatch_generation': 2, 'lease_epoch': 4, 'attempt_count': 4, 'worker_claim_count': 4},
+    )
+    for _ in range(7):
+        claim_tx = _Transaction()
+        claim = jobs._claim_finalization_job_txn(claim_tx, ref, 2, False, 60, now, count_worker_claim=True)
+        assert claim['attempt_count'] == 4
+        ref.data.update(claim_tx.updates[0][1])
+        transaction = _Transaction()
+        assert jobs._mark_finalization_retryable_txn(
+            transaction, ref, 2, claim['lease_epoch'], reason, now, count_attempt=False
+        )
+        update = transaction.updates[0][1]
+        assert update['status'] == 'queued' and update['attempt_count'] == 4
+        assert update['worker_claim_count'] == 4
+        assert update['last_failure_code'] == reason
+        ref.data.update(update)
+
+
+def test_survivor_refusal_parks_and_replays_only_after_handback():
+    now = _now()
+    job = _Ref(
+        'job-1',
+        {
+            'uid': 'owner',
+            'conversation_id': 'donor',
+            'status': 'leased',
+            'dispatch_generation': 2,
+            'lease_epoch': 4,
+            'lease_counts_worker_attempt': True,
+            'attempt_count': 4,
+            'worker_claim_count': 5,
+        },
+    )
+    survivor = _Ref('survivor', {'finalization_engine': 'go', 'finalization_owner_epoch': 1})
+    lookup = Mock(return_value=survivor)
+
+    def commit(tx):
+        for ref, patch in tx.updates:
+            for key, value in patch.items():
+                if value is jobs.firestore.DELETE_FIELD:
+                    ref.data.pop(key, None)
+                else:
+                    ref.data[key] = value
+
+    tx = _Transaction()
+    assert jobs._mark_finalization_retryable_txn(
+        tx, job, 2, 4, jobs.FINALIZATION_OWNER_REFUSAL, now, count_attempt=False, ownership_target_id='survivor'
+    )
+    commit(tx)
+    assert job.data['finalization_waiting_on_owner'] == 'survivor'
+    assert job.data['attempt_count'] == job.data['worker_claim_count'] == 4
+
+    def reconcile(at, expected_dispatch):
+        tx = _Transaction()
+        result = jobs._claim_finalization_replay_txn(tx, job, timedelta(minutes=5), at, conversation_ref_for_job=lookup)
+        assert result['created'] is expected_dispatch
+        commit(tx)
+
+    claim = _Transaction()
+    assert jobs._claim_finalization_job_txn(claim, job, 2, False, 60, now)['status'] == 'not_actionable'
+    assert claim.updates == []
+    reconcile(now + timedelta(minutes=5), False)
+    lookup.assert_not_called()
+    for _ in range(3):
+        reconcile(job.data['reconcile_after_at'], False)
+        assert job.data['dispatch_generation'] == 2
+        assert job.data['attempt_count'] == job.data['worker_claim_count'] == 4
+    assert lookup.call_args_list == [(('owner', 'survivor'), {})] * 3
+
+    survivor.data.update(finalization_engine='python', finalization_owner_epoch=2)
+    due = job.data['reconcile_after_at']
+    reconcile(due, True)
+    assert 'finalization_waiting_on_owner' not in job.data
+    assert job.data['dispatch_generation'] == 3
+    reconcile(due, False)
+    assert lookup.call_count == 4
+    claim = _Transaction()
+    assert jobs._claim_finalization_job_txn(claim, job, 3, False, 60, due)['status'] == 'claimed'
+
+
+def test_unmarked_replay_does_not_read_the_survivor():
+    job = _Ref('job-1', {'status': 'queued', 'dispatch_generation': 2})
+    lookup = Mock(side_effect=AssertionError('unmarked replay read a conversation'))
+    tx = _Transaction()
+    assert jobs._claim_finalization_replay_txn(tx, job, timedelta(minutes=5), _now(), conversation_ref_for_job=lookup)[
+        'created'
+    ]
+    lookup.assert_not_called()
+    assert len(tx.updates) == 1
+    assert 'finalization_waiting_on_owner' not in tx.updates[0][1]
 
 
 def test_finalization_completion_requires_durable_fanout_completion():
@@ -669,6 +894,40 @@ def test_fanout_claim_terminally_fences_a_discard_that_wins_before_its_transacti
     assert transaction.updates == [(ref, jobs._fenced_finalization_update(now))]
 
 
+def test_fanout_claim_retries_lease_conflict_when_discarded_processing_races_with_restore():
+    """A finalizer processed the row as discarded (expected_discarded=True), but a concurrent
+    restore flipped discarded=False before the fanout transaction. Fanout must not admit the row
+    without its audio obligation; it must return lease_conflict to retry."""
+    now = _now()
+    ref = _Ref(
+        'job-1',
+        {
+            'status': 'leased',
+            'dispatch_generation': 1,
+            'lease_epoch': 4,
+            'fanout_status': 'pending',
+            'uid': 'uid-1',
+            'conversation_id': 'conversation-1',
+            'finalization_revision': 1,
+        },
+    )
+    restored_conversation = _completed_finalization_conversation(data={'discarded': False})
+    transaction = _Transaction()
+
+    claim = jobs._claim_finalization_fanout_txn(
+        transaction,
+        ref,
+        1,
+        4,
+        now,
+        lambda *_: restored_conversation,
+        expected_discarded=True,
+    )
+
+    assert claim == {'status': 'lease_conflict', 'fanout_key': 'conversation:conversation-1:finalization:1'}
+    assert transaction.updates == []
+
+
 def test_fanout_claim_terminally_fences_a_superseded_finalization_binding():
     now = _now()
     ref = _Ref(
@@ -718,6 +977,38 @@ def test_fenced_finalization_is_a_terminal_no_fanout_outcome():
     assert update['finalization_outcome'] == 'fenced'
     assert update['terminal_outcome'] == 'stale'
     assert update['fanout_status'] == 'fenced'
+
+
+@pytest.mark.parametrize('fanout_status', ['pending', 'leased', 'completed'])
+def test_batch_privacy_refusal_closes_job_without_recording_a_failed_attempt(fanout_status):
+    now = _now()
+    ref = _Ref(
+        'job-1',
+        {
+            'status': 'leased',
+            'dispatch_generation': 1,
+            'lease_epoch': 4,
+            'fanout_status': fanout_status,
+            'attempt_count': 2,
+        },
+    )
+
+    transaction = _Transaction()
+    assert jobs._mark_finalization_fenced_txn(
+        transaction, ref, 1, 4, now, privacy_reason=BatchPrivacyReason.RECORDING_PRIVACY_CHANGED
+    )
+    update = transaction.updates[0][1]
+    assert update['status'] == 'completed'
+    assert 'attempt_count' not in update
+    if fanout_status == 'completed':
+        assert 'fanout_status' not in update
+        assert update['terminal_outcome'] == update['finalization_outcome'] == 'success'
+        assert update['last_failure_code'] is None
+        assert update['privacy_outcome'] == 'batch_privacy_blocked'
+    else:
+        assert update['terminal_outcome'] == 'stale'
+        assert update['last_failure_code'] == 'batch_privacy_blocked'
+        assert update['fanout_status'] == 'fenced'
 
 
 def test_completed_fenced_job_replays_as_a_fenced_result():
@@ -792,7 +1083,28 @@ def test_reconciler_replaces_stale_generation_after_worker_crash():
 
     assert intent['status'] == 'queued'
     assert intent['dispatch_generation'] == 5
+    assert intent['created'] is True
     assert transaction.updates[0][1]['dispatch_generation'] == 5
+
+
+def test_reconciler_does_not_dispatch_an_already_fresh_generation():
+    now = _now()
+    transaction = _Transaction()
+    ref = _Ref(
+        'job-1',
+        {
+            'status': 'queued',
+            'dispatch_generation': 5,
+            'requires_byok': False,
+            'dispatch_requested_at': now,
+        },
+    )
+
+    intent = jobs._claim_finalization_replay_txn(transaction, ref, timedelta(minutes=5), now)
+
+    assert intent['status'] == 'queued'
+    assert intent['created'] is False
+    assert transaction.updates == []
 
 
 def test_expired_lease_reclaim_fences_a_stale_worker_terminal_write():
@@ -809,8 +1121,14 @@ def test_expired_lease_reclaim_fences_a_stale_worker_terminal_write():
     )
 
     reclaim = _Transaction()
-    new_claim = jobs._claim_finalization_job_txn(reclaim, ref, 3, False, 1500, now)
-    assert new_claim == {'status': 'claimed', 'lease_epoch': 5, 'attempt_count': 1, 'created_at': None}
+    new_claim = jobs._claim_finalization_job_txn(reclaim, ref, 3, False, 1500, now, count_worker_claim=True)
+    assert new_claim == {
+        'status': 'claimed',
+        'lease_epoch': 5,
+        'attempt_count': 0,
+        'created_at': None,
+        'fanout_completed': True,
+    }
     ref.data = ref.data | reclaim.updates[0][1]
 
     stale_completion = _Transaction()
@@ -821,7 +1139,7 @@ def test_expired_lease_reclaim_fences_a_stale_worker_terminal_write():
     assert jobs._mark_finalization_completed_txn(current_completion, ref, 3, 5, now) is True
 
 
-def test_final_attempt_sets_visible_dead_letter_instead_of_completed():
+def test_final_attempt_sets_job_dead_letter_instead_of_completed():
     transaction = _Transaction()
     ref = _Ref('job-1', {'status': 'leased', 'dispatch_generation': 3, 'lease_epoch': 1})
 
@@ -830,6 +1148,7 @@ def test_final_attempt_sets_visible_dead_letter_instead_of_completed():
     assert update['status'] == 'dead_letter'
     assert update['terminal_outcome'] == 'failure'
     assert update['task_retry_count'] == 5
+    assert update['attempt_count'] == 5
     assert 'completed_at' not in update
 
 
@@ -852,6 +1171,7 @@ def test_final_attempt_atomically_closes_its_bound_processing_conversation():
             'discarded': False,
             'finalization_job_id': 'job-1',
             'finalization_revision': 3,
+            'structured': {'title': 'Existing summary'},
         }
     )
 
@@ -875,25 +1195,295 @@ def test_final_attempt_atomically_closes_its_bound_processing_conversation():
                 'status': 'dead_letter',
                 'updated_at': _now(),
                 'terminal_at': _now(),
+                'expires_at': _now() + timedelta(days=90),
                 'terminal_outcome': 'failure',
                 'lease_expires_at': _now(),
                 'reconcile_after_at': jobs.firestore.DELETE_FIELD,
                 'task_retry_count': 5,
+                'attempt_count': 5,
                 'last_failure_code': 'final_attempt_failed',
             },
         ),
         (
             conversation_ref,
             {
-                'status': 'failed',
-                'discarded': True,
+                'status': 'completed',
+                'terminal_family_at': ANY,
+                'discarded': False,
                 'finalization_status': 'dead_letter',
+                'relevance_decision': {
+                    'verdict': 'keep',
+                    'decided_by': 'policy',
+                    'reason': 'dead_letter_default',
+                    'trigger': 'dead_letter',
+                    'rules_version': RULES_VERSION,
+                },
             },
         ),
     ]
 
 
-def test_durable_summary_reads_a_fixed_projection_shard_set_without_job_aggregations():
+def test_worker_budget_survives_failed_write_and_crashed_lease_replay():
+    """Accepted claims consume slots across generations; duplicate delivery does not."""
+    now = _now()
+    job_ref = _Ref(
+        'job-1',
+        {
+            'status': 'queued',
+            'dispatch_generation': 1,
+            'lease_epoch': 0,
+            'attempt_count': 0,
+            'requires_byok': False,
+            'uid': 'uid-1',
+            'conversation_id': 'conversation-1',
+            'finalization_revision': 3,
+        },
+    )
+    conversation_ref = _conversation(
+        {
+            'status': 'processing',
+            'discarded': False,
+            'finalization_job_id': 'job-1',
+            'finalization_revision': 3,
+        }
+    )
+
+    def apply(transaction):
+        for ref, patch in transaction.updates:
+            ref.data = ref.data | patch
+
+    first = _Transaction()
+    first_claim = jobs._claim_finalization_job_txn(first, job_ref, 1, False, 1500, now, count_worker_claim=True)
+    assert first_claim['attempt_count'] == 0
+    apply(first)
+    duplicate = _Transaction()
+    assert (
+        jobs._claim_finalization_job_txn(duplicate, job_ref, 1, False, 1500, now, count_worker_claim=True)['status']
+        == 'leased'
+    )
+    assert duplicate.updates == []
+    assert job_ref.data['worker_claim_count'] == 1
+
+    failure = _Transaction()
+    assert jobs._mark_finalization_retryable_txn(
+        failure, job_ref, 1, first_claim['lease_epoch'], 'processing_failed', now
+    )
+    apply(failure)
+    assert job_ref.data['attempt_count'] == 1
+
+    replay = _Transaction()
+    assert (
+        jobs._claim_finalization_replay_txn(replay, job_ref, timedelta(minutes=5), now + timedelta(minutes=6))[
+            'dispatch_generation'
+        ]
+        == 2
+    )
+    apply(replay)
+    second = _Transaction()
+    second_claim = jobs._claim_finalization_job_txn(
+        second, job_ref, 2, False, 1500, now + timedelta(minutes=6), count_worker_claim=True
+    )
+    assert second_claim['attempt_count'] == 1
+    apply(second)
+
+    # The second worker dies before writing a failure; the expired lease is
+    # replayed into a third generation with no Cloud Tasks retry header.
+    crash_replay = _Transaction()
+    assert (
+        jobs._claim_finalization_replay_txn(crash_replay, job_ref, timedelta(minutes=5), now + timedelta(minutes=32))[
+            'dispatch_generation'
+        ]
+        == 3
+    )
+    apply(crash_replay)
+    third = _Transaction()
+    third_claim = jobs._claim_finalization_job_txn(
+        third, job_ref, 3, False, 1500, now + timedelta(minutes=32), count_worker_claim=True
+    )
+    assert third_claim['attempt_count'] == 2
+    apply(third)
+    assert job_ref.data['attempt_count'] == 1
+    assert job_ref.data['worker_claim_count'] == 3
+    assert not jobs._mark_finalization_retryable_txn(
+        _Transaction(), job_ref, 2, second_claim['lease_epoch'], 'stale_worker', now
+    )
+
+    # Repeated killed workers reach the durable budget despite each new task
+    # arriving with retry_count=0. Terminalization leaves transcript visible.
+    for generation, minute in ((4, 58), (5, 84), (6, 110)):
+        replay = _Transaction()
+        assert (
+            jobs._claim_finalization_replay_txn(replay, job_ref, timedelta(minutes=5), now + timedelta(minutes=minute))[
+                'dispatch_generation'
+            ]
+            == generation
+        )
+        apply(replay)
+        claim_txn = _Transaction()
+        claim = jobs._claim_finalization_job_txn(
+            claim_txn, job_ref, generation, False, 1500, now + timedelta(minutes=minute), count_worker_claim=True
+        )
+        apply(claim_txn)
+    assert claim['attempt_count'] == 5
+    terminal = _Transaction()
+    assert jobs._mark_finalization_dead_letter_txn(
+        terminal,
+        job_ref,
+        6,
+        claim['lease_epoch'],
+        claim['attempt_count'],
+        now,
+        lambda uid, conversation_id: conversation_ref,
+    )
+    apply(terminal)
+    assert job_ref.data['status'] == 'dead_letter'
+    assert job_ref.data['attempt_count'] == 5
+    assert conversation_ref.data['status'] == 'completed'
+    assert conversation_ref.data['discarded'] is False
+    assert conversation_ref.data['transcript_segments'] == [{'text': 'persisted'}]
+    assert conversation_ref.data['finalization_status'] == 'dead_letter'
+    # A kept row never lands untitled: the deterministic first-sentence title.
+    assert conversation_ref.data['structured'] == {'title': 'persisted', 'overview': ''}
+    assert conversation_ref.data['summary_retryable'] is True
+    api_row = Conversation.model_validate(
+        {
+            'id': 'conversation-1',
+            'created_at': now,
+            'started_at': now,
+            'finished_at': now,
+            **conversation_ref.data,
+            'transcript_segments': [{'text': 'persisted', 'is_user': False, 'start': 0, 'end': 1}],
+        }
+    )
+    assert api_row.structured.title == 'persisted'
+    assert api_row.summary_retryable is True
+    assert api_row.discarded is False
+
+
+def test_committed_fanout_completes_after_crashed_claims_exhaust_budget():
+    now = _now()
+    job_ref = _Ref(
+        'job-1',
+        {
+            'status': 'queued',
+            'dispatch_generation': 1,
+            'lease_epoch': 0,
+            'attempt_count': 0,
+            'worker_claim_count': 0,
+            'fanout_status': 'pending',
+            'uid': 'uid-1',
+            'conversation_id': 'conversation-1',
+            'finalization_revision': 3,
+        },
+    )
+    conversation_ref = _completed_finalization_conversation(revision=3)
+
+    def apply(transaction):
+        for ref, patch in transaction.updates:
+            ref.data = ref.data | patch
+
+    first = _Transaction()
+    first_claim = jobs._claim_finalization_job_txn(first, job_ref, 1, False, 1500, now, count_worker_claim=True)
+    apply(first)
+    fanout = _Transaction()
+    assert (
+        jobs._claim_finalization_fanout_txn(
+            fanout, job_ref, 1, first_claim['lease_epoch'], now, lambda uid, conversation_id: conversation_ref
+        )['status']
+        == 'claimed'
+    )
+    apply(fanout)
+    fanout_done = _Transaction()
+    assert jobs._mark_finalization_fanout_completed_txn(fanout_done, job_ref, 1, first_claim['lease_epoch'], now)
+    apply(fanout_done)
+
+    # Each worker dies after claiming; the reconciler mints new tasks whose
+    # Cloud Tasks retry header starts at zero, but the claim count persists.
+    for generation in range(2, 7):
+        replay_at = now + timedelta(minutes=26 * (generation - 1))
+        replay = _Transaction()
+        assert (
+            jobs._claim_finalization_replay_txn(replay, job_ref, timedelta(minutes=5), replay_at)['dispatch_generation']
+            == generation
+        )
+        apply(replay)
+        claim_txn = _Transaction()
+        claim = jobs._claim_finalization_job_txn(
+            claim_txn, job_ref, generation, False, 1500, replay_at, count_worker_claim=True
+        )
+        apply(claim_txn)
+
+    assert claim['attempt_count'] == 5
+    assert job_ref.data['worker_claim_count'] == 6
+    refused_terminal = _Transaction()
+    assert not jobs._mark_finalization_dead_letter_txn(refused_terminal, job_ref, 6, claim['lease_epoch'], 5, now)
+    assert refused_terminal.updates == []
+    completion = _Transaction()
+    assert jobs._mark_finalization_completed_txn(completion, job_ref, 6, claim['lease_epoch'], now)
+    apply(completion)
+    assert job_ref.data['status'] == 'completed'
+    assert job_ref.data['terminal_outcome'] == 'success'
+    assert job_ref.data['fanout_status'] == 'completed'
+    assert conversation_ref.data['status'] == 'completed'
+
+
+class _SummaryJobQuery:
+    """Immutable filters with real COUNT semantics; document streams must stay bounded."""
+
+    def __init__(self, rows, filters=(), calls=None):
+        self.rows = rows
+        self.filters = list(filters)
+        self.calls = [] if calls is None else calls
+        self.clock = None
+        self.cap = None
+
+    def where(self, *, filter):
+        return _SummaryJobQuery(
+            self.rows, self.filters + [(filter.field_path, filter.op_string, filter.value)], self.calls
+        )
+
+    def order_by(self, clock):
+        self.clock = clock
+        return self
+
+    def limit(self, cap):
+        assert cap in (1, finalization_queue_age.QUEUE_AGE_READ_CAP)
+        self.cap = cap
+        return self
+
+    def _matches(self, row):
+        for field, op, value in self.filters:
+            if field not in row:
+                return False
+            actual = row[field]
+            if op == '==' and actual != value:
+                return False
+            if op == '>=' and actual < value:
+                return False
+            if op == '<=' and actual > value:
+                return False
+        return True
+
+    def count(self):
+        assert self.cap is None and self.clock is None
+        self.calls.append(('count', self.filters, None))
+        value = sum(self._matches(row) for row in self.rows)
+        return SimpleNamespace(get=lambda: [[SimpleNamespace(value=value)]])
+
+    def stream(self):
+        if self.clock is None:  # The capped missing-audio wait stock is the only unordered read.
+            assert ('last_failure_code', '==', jobs.LIVE_ARCHIVE_UNCOMMITTED) in self.filters and self.cap
+            return iter(())
+        assert self.cap == 1 and self.clock in ('created_at', 'terminal_at')
+        self.calls.append(('stream', self.filters, self.clock))
+        rows = sorted(
+            (row for row in self.rows if self._matches(row) and self.clock in row),
+            key=lambda row: row[self.clock],
+        )[: self.cap]
+        return iter(SimpleNamespace(to_dict=lambda row=row: dict(row)) for row in rows)
+
+
+def test_summary_counts_legacy_stock_while_other_totals_read_fixed_projection_shards():
     class Snapshot:
         def __init__(self, data):
             self.exists = data is not None
@@ -933,28 +1523,8 @@ def test_durable_summary_reads_a_fixed_projection_shard_set_without_job_aggregat
 
             return Ref()
 
-    class JobQuery:
-        def __init__(self):
-            self.filtered_statuses: list[str] = []
-
-        def where(self, *, filter):
-            assert (filter.field_path, filter.op_string) == ('status', '==')
-            self.filtered_statuses.append(filter.value)
-            return self
-
-        def order_by(self, field):
-            assert field == 'created_at'
-            return self
-
-        def limit(self, value):
-            assert value == 1
-            return self
-
-        def stream(self):
-            return iter(())
-
     projection = Projection()
-    job_query = JobQuery()
+    job_query = _SummaryJobQuery([{'status': 'dead_letter'} for _ in range(2001)])
 
     class Client:
         def collection(self, name):
@@ -966,7 +1536,12 @@ def test_durable_summary_reads_a_fixed_projection_shard_set_without_job_aggregat
     summary = jobs.get_finalization_job_summary(firestore_client=Client())
 
     assert len(projection.read_ids) == jobs.FINALIZATION_PROJECTION_SHARD_COUNT
-    assert sorted(job_query.filtered_statuses) == sorted(jobs.NONTERMINAL_JOB_STATUSES)
+    counts = [filters for kind, filters, _clock in job_query.calls if kind == 'count']
+    assert len(counts) == 3
+    assert counts[0] == [('status', '==', 'dead_letter')]
+    reads = [(filters, clock) for kind, filters, clock in job_query.calls if kind == 'stream']
+    assert len(reads) == 4  # Every ordered document stream is capped at one row.
+    assert ([('status', '==', 'dead_letter')], 'terminal_at') in reads
     assert summary == {
         'accepted': 8,
         'success': 1,
@@ -977,20 +1552,19 @@ def test_durable_summary_reads_a_fixed_projection_shard_set_without_job_aggregat
         'leased': 1,
         'blocked_byok': 2,
         'completed': 2,
-        'dead_letter': 1,
+        'dead_letter': 2001,
+        'byok_abandoned_last_24h': 0,
         'terminal_unknown': 0,
         'oldest_nonterminal_age_seconds': 0.0,
+        'oldest_blocked_byok_age_seconds': 0.0,
+        'oldest_dead_letter_age_seconds': 0.0,
+        'archive_waits': 0,
+        'oldest_archive_wait_age_seconds': 0.0,
     }
 
 
 def test_oldest_nonterminal_age_sees_jobs_that_carry_no_reconcile_after_at():
-    """A BYOK job is invisible to ``reconcile_after_at`` and must still age.
-
-    ``_resume_blocked_byok_job_txn`` and the BYOK retry path delete
-    ``reconcile_after_at`` outright, so the old due-page implementation reported
-    0 while those jobs sat unfinished indefinitely.  Asking ``status`` directly
-    is what makes them visible.
-    """
+    """Legacy rows without due timestamps still age; blocked rows age separately."""
 
     created_at = datetime.now(timezone.utc) - timedelta(days=30)
 
@@ -1010,35 +1584,27 @@ def test_oldest_nonterminal_age_sees_jobs_that_carry_no_reconcile_after_at():
 
             return Ref()
 
-    class JobQuery:
-        def __init__(self):
-            self._status: str | None = None
-
-        def where(self, *, filter):
-            self._status = filter.value
-            return self
-
-        def order_by(self, field):
-            return self
-
-        def limit(self, value):
-            return self
-
-        def stream(self):
-            if self._status != 'queued':
-                return iter(())
-            # No ``reconcile_after_at`` key at all — exactly the resumed BYOK shape.
-            return iter([Snapshot({'status': 'queued', 'requires_byok': True, 'created_at': created_at})])
-
     class Client:
         def collection(self, name):
             if name == jobs.FINALIZATION_PROJECTION_COLLECTION:
                 return Projection()
-            return JobQuery()
+            return _SummaryJobQuery(
+                [
+                    {'status': 'queued', 'requires_byok': True, 'created_at': created_at},
+                    {'status': 'blocked_byok', 'created_at': created_at - timedelta(days=10)},
+                    {
+                        'status': 'dead_letter',
+                        'created_at': created_at - timedelta(days=20),
+                        'terminal_at': created_at + timedelta(days=25),
+                    },
+                ]
+            )
 
     summary = jobs.get_finalization_job_summary(firestore_client=Client())
 
-    assert summary['oldest_nonterminal_age_seconds'] > 29 * 24 * 3600
+    assert 29 * 24 * 3600 < summary['oldest_nonterminal_age_seconds'] < 31 * 24 * 3600
+    assert 39 * 24 * 3600 < summary['oldest_blocked_byok_age_seconds'] < 41 * 24 * 3600
+    assert 4 * 24 * 3600 < summary['oldest_dead_letter_age_seconds'] < 6 * 24 * 3600
 
 
 class _BoundedReplayCollection:
@@ -1062,14 +1628,28 @@ class _BoundedReplayCollection:
         return self.refs[: self.limit_value]
 
 
-def test_replay_candidates_use_a_server_side_bounded_due_query():
+def test_replay_candidates_use_a_server_side_bounded_due_query(monkeypatch):
     collection = _BoundedReplayCollection()
-    client = SimpleNamespace(collection=lambda _name: collection)
+    collection.refs = [_Ref('queued-job', {'status': 'queued'})]
+    orders = []
 
+    def order_by(field):
+        orders.append(field)
+        return collection
+
+    collection.order_by = order_by
+    state_ref = SimpleNamespace(get=lambda: SimpleNamespace(to_dict=lambda: {}))
+    state_collection = SimpleNamespace(document=lambda name: state_ref)
+    client = SimpleNamespace(
+        collection=lambda name: collection if name == jobs.FINALIZATION_JOBS_COLLECTION else state_collection,
+        transaction=lambda: object(),
+    )
+    monkeypatch.setattr(jobs, '_advance_finalization_replay_cursor_txn', lambda *args: True)
+    monkeypatch.setattr(jobs.firestore, 'transactional', lambda fn: fn)
     candidates = jobs.get_finalization_replay_candidates(limit=1000, firestore_client=client)
-
     assert collection.where_calls == [('reconcile_after_at', '<=')]
-    assert collection.limit_value == 100
+    assert collection.limit_value == 1000
+    assert orders == ['reconcile_after_at', '__name__']
     assert candidates == [{'status': 'queued', 'job_id': 'queued-job'}]
 
 
@@ -1190,7 +1770,8 @@ class _OrphanClient:
 
     def collection(self, name: str):
         self.collection_calls.append(name)
-        raise AssertionError('stale orphan sweep must not use a collection-scoped query')
+        assert name == jobs.FINALIZATION_JOBS_COLLECTION
+        return _Collection(getattr(self, 'jobs', {'job-x': _Ref('job-x', {'status': 'queued'})}))
 
     def document(self, path: str) -> _OrphanDocRef:
         # The persisted sweep cursor resumes a collection-group scan by fetching
@@ -1381,7 +1962,7 @@ def test_stamp_processing_admission_if_absent_only_stamps_a_legacy_processing_ro
     now = _now()
     legacy = _Ref('legacy', {'status': 'processing', 'created_at': now - timedelta(days=1)})
 
-    stamped = jobs._stamp_processing_admission_if_absent_txn(transaction, legacy, now)
+    stamped = processing_recovery._stamp_processing_admission_if_absent_txn(transaction, legacy, now)
 
     assert stamped is True
     assert transaction.updates == [(legacy, {'processing_admitted_at': now})]
@@ -1393,8 +1974,8 @@ def test_stamp_processing_admission_if_absent_is_idempotent_and_fences_non_proce
     already = _Ref('already', {'status': 'processing', 'processing_admitted_at': now - timedelta(hours=2)})
     terminal = _Ref('terminal', {'status': 'completed'})
 
-    assert jobs._stamp_processing_admission_if_absent_txn(transaction, already, now) is False
-    assert jobs._stamp_processing_admission_if_absent_txn(transaction, terminal, now) is False
+    assert processing_recovery._stamp_processing_admission_if_absent_txn(transaction, already, now) is False
+    assert processing_recovery._stamp_processing_admission_if_absent_txn(transaction, terminal, now) is False
     assert transaction.updates == []
 
 
@@ -1413,10 +1994,47 @@ def test_complete_orphan_completes_only_an_unchanged_orphan_generation():
     admitted = now - timedelta(seconds=1000)
     orphan = _Ref('orphan', {'status': 'processing', 'processing_admitted_at': admitted})
 
-    completed = jobs._complete_orphan_conversation_txn(transaction, orphan, admitted, now)
+    completed = processing_recovery._complete_orphan_conversation_txn(transaction, orphan, admitted, now)
 
     assert completed is True
-    assert transaction.updates == [(orphan, {'status': 'completed'})]
+    assert transaction.updates[0][0] is orphan
+    assert transaction.updates[0][1]['status'] == 'completed'
+    assert transaction.updates[0][1]['relevance_decision']['reason'] == 'orphan_terminal_default'
+
+
+def test_complete_orphan_gives_an_untitled_row_its_deterministic_title():
+    transaction = _Transaction()
+    now = _now()
+    admitted = now - timedelta(seconds=1000)
+    orphan = _Ref(
+        'orphan',
+        {
+            'status': 'processing',
+            'processing_admitted_at': admitted,
+            'structured': {'title': '', 'overview': '', 'category': 'other'},
+            'transcript_segments': [{'text': 'Call the plumber tomorrow. Also groceries.'}],
+        },
+    )
+
+    assert processing_recovery._complete_orphan_conversation_txn(transaction, orphan, admitted, now, 'uid-1') is True
+    assert transaction.updates == [
+        (
+            orphan,
+            {
+                'status': 'completed',
+                'terminal_family_at': ANY,
+                'structured': {'title': 'Call the plumber tomorrow.', 'overview': '', 'category': 'other'},
+                'discarded': False,
+                'relevance_decision': {
+                    'verdict': 'keep',
+                    'decided_by': 'policy',
+                    'reason': 'orphan_terminal_default',
+                    'trigger': 'orphan_terminal',
+                    'rules_version': RULES_VERSION,
+                },
+            },
+        )
+    ]
 
 
 def test_complete_orphan_fences_a_row_a_finalizer_claimed_after_discovery():
@@ -1428,7 +2046,7 @@ def test_complete_orphan_fences_a_row_a_finalizer_claimed_after_discovery():
         'claimed', {'status': 'processing', 'processing_admitted_at': admitted, 'finalization_job_id': 'job-1'}
     )
 
-    assert jobs._complete_orphan_conversation_txn(transaction, claimed, admitted, now) is False
+    assert processing_recovery._complete_orphan_conversation_txn(transaction, claimed, admitted, now) is False
     assert transaction.updates == []
 
 
@@ -1439,8 +2057,61 @@ def test_complete_orphan_fences_a_live_processor_that_renewed_its_lease():
     # A live processor renewed its lease after discovery, advancing the generation.
     renewed = _Ref('renewed', {'status': 'processing', 'processing_admitted_at': now - timedelta(seconds=5)})
 
-    assert jobs._complete_orphan_conversation_txn(transaction, renewed, scanned, now) is False
+    assert processing_recovery._complete_orphan_conversation_txn(transaction, renewed, scanned, now) is False
     assert transaction.updates == []
+
+
+@pytest.mark.parametrize(
+    'saved_output',
+    [{'summary_output_present': True}, {'summary_completed_at': 1234}, {'status': 'completed'}],
+)
+def test_idle_orphan_sweep_preserves_completed_enrichment(saved_output):
+    now = _now()
+    opened_at = now - timedelta(minutes=30)
+    row = _Ref(
+        'idle',
+        {
+            'status': 'processing',
+            'deferred': False,
+            'processing_admitted_at': opened_at,
+            'idle_backlog': dict(mode='title_emoji_full_on_open', opened_at=opened_at, conversation_id='idle'),
+            'structured': {'title': 'Saved title', 'overview': 'Saved notes'},
+            **saved_output,
+        },
+    )
+    tx = _Transaction()
+    result = processing_recovery._complete_orphan_conversation_txn(
+        tx, row, opened_at, now, expected_idle_open_at=opened_at
+    )
+    if row.data['status'] == 'completed':
+        assert result is False and tx.updates == []
+    else:
+        assert result is True
+        updated = {**row.data, **tx.updates[0][1]}
+        assert updated['status'] == 'completed'
+        assert updated['deferred'] is False
+        assert updated['idle_backlog']['opened_at'] == opened_at
+        assert updated['structured'] == row.data['structured']
+
+
+def test_idle_orphan_sweep_fences_a_different_first_open_receipt():
+    now = _now()
+    old_open = now - timedelta(minutes=30)
+    new_open = old_open + timedelta(minutes=1)
+    row = _Ref(
+        'idle',
+        {
+            'status': 'processing',
+            'deferred': False,
+            'processing_admitted_at': new_open,
+            'idle_backlog': dict(mode='title_emoji_full_on_open', opened_at=new_open, conversation_id='idle'),
+        },
+    )
+    tx = _Transaction()
+    assert not processing_recovery._complete_orphan_conversation_txn(
+        tx, row, new_open, now, expected_idle_open_at=old_open
+    )
+    assert tx.updates == []
 
 
 def test_complete_orphan_fences_deferred_and_terminal_and_discarded_rows():
@@ -1451,9 +2122,9 @@ def test_complete_orphan_fences_deferred_and_terminal_and_discarded_rows():
     terminal = _Ref('terminal', {'status': 'completed', 'processing_admitted_at': admitted})
     discarded = _Ref('discarded', {'status': 'processing', 'processing_admitted_at': admitted, 'discarded': True})
 
-    assert jobs._complete_orphan_conversation_txn(transaction, deferred, admitted, now) is False
-    assert jobs._complete_orphan_conversation_txn(transaction, terminal, admitted, now) is False
-    assert jobs._complete_orphan_conversation_txn(transaction, discarded, admitted, now) is False
+    assert processing_recovery._complete_orphan_conversation_txn(transaction, deferred, admitted, now) is False
+    assert processing_recovery._complete_orphan_conversation_txn(transaction, terminal, admitted, now) is False
+    assert processing_recovery._complete_orphan_conversation_txn(transaction, discarded, admitted, now) is False
     assert transaction.updates == []
 
 
@@ -1491,10 +2162,12 @@ def test_reacquire_deferred_processing_reopens_a_failed_retry_terminal():
     retryable = _Ref('retryable', {'status': 'completed', 'deferred': True})
     discarded = _Ref('discarded', {'status': 'completed', 'deferred': True, 'discarded': True})
     failed = _Ref('failed', {'status': 'failed', 'deferred': True})
+    deleted = _Ref('deleted', {'status': 'completed', 'deferred': True, 'deleted': True})
 
     assert jobs._reacquire_deferred_processing_txn(transaction, retryable, now) is True
     assert jobs._reacquire_deferred_processing_txn(transaction, discarded, now) is False
     assert jobs._reacquire_deferred_processing_txn(transaction, failed, now) is False
+    assert jobs._reacquire_deferred_processing_txn(transaction, deleted, now) is False
     assert transaction.updates == [
         (retryable, {'status': 'processing', 'deferred': False, 'processing_admitted_at': now})
     ]
@@ -1507,14 +2180,31 @@ def test_recover_deferred_processing_failure_atomically_rearms_retry():
     already_deferred = _Ref('already-deferred', {'status': 'processing', 'deferred': True})
     discarded = _Ref('discarded', {'status': 'processing', 'deferred': False, 'discarded': True})
 
-    assert jobs._recover_deferred_processing_failure_txn(transaction, processing) is True
-    assert jobs._recover_deferred_processing_failure_txn(transaction, completed) is True
-    assert jobs._recover_deferred_processing_failure_txn(transaction, already_deferred) is False
-    assert jobs._recover_deferred_processing_failure_txn(transaction, discarded) is False
-    assert transaction.updates == [
-        (processing, {'status': 'completed', 'deferred': True}),
-        (completed, {'status': 'completed', 'deferred': True}),
-    ]
+    assert terminal_title.recover_deferred_processing_failure_txn(transaction, processing) is True
+    assert terminal_title.recover_deferred_processing_failure_txn(transaction, completed) is True
+    assert terminal_title.recover_deferred_processing_failure_txn(transaction, already_deferred) is False
+    assert terminal_title.recover_deferred_processing_failure_txn(transaction, discarded) is False
+    for (ref, patch), expected in zip(transaction.updates, (processing, completed)):
+        assert ref is expected
+        assert patch['status'] == 'completed'
+        assert patch['deferred'] is True
+        assert patch['relevance_decision']['reason'] == 'deferred_retry_default'
+    assert len(transaction.updates) == 2
+
+
+def test_rejected_deferred_submissions_rearm_only_the_same_live_claim():
+    transaction = _Transaction()
+    admitted_at = _now()
+    claimed = {'status': 'processing', 'deferred': False, 'processing_admitted_at': admitted_at}
+    original = _Ref('original', claimed)
+    deleted = _Ref('deleted', {**claimed, 'deleted': True})
+    newer = _Ref('newer', {**claimed, 'processing_admitted_at': admitted_at + timedelta(seconds=1)})
+    completed = _Ref('completed', {**claimed, 'status': 'completed'})
+
+    assert terminal_title.recover_deferred_processing_failure_txn(transaction, original, admitted_at)
+    for fenced in (deleted, newer, completed):
+        assert not terminal_title.recover_deferred_processing_failure_txn(transaction, fenced, admitted_at)
+    assert [ref for ref, _ in transaction.updates] == [original]
 
 
 def test_advance_cursor_succeeds_when_generation_matches():
@@ -1554,3 +2244,594 @@ def test_advance_cursor_succeeds_on_first_write_when_doc_absent():
     assert result is True
     assert transaction.sets[0][1]['generation'] == 1
     assert transaction.sets[0][1]['resume_after_path'] == 'users/u/c/first'
+
+
+def test_selfheal_cursor_preserves_verification_deadline(monkeypatch):
+    entry = {'uid': 'u1', 'conversation_id': 'c1', 'job_id': 'j1', 'admitted_at': _now()}
+    ref = _Ref('in_progress_content_sweep', {'pending_verifications': [entry]})
+    client = SimpleNamespace(collection=lambda name: _Collection({'in_progress_content_sweep': ref}))
+
+    cursor = jobs.get_in_progress_content_sweep_cursor(firestore_client=client)
+
+    assert cursor['pending_verifications'] == [entry]
+
+
+def test_stale_processing_terminal_job_is_swept_only_after_admission_age(monkeypatch):
+    now = _now()
+    monkeypatch.setattr(jobs, '_now', lambda: now)
+    client = _OrphanClient(
+        [
+            _processing_snapshot('uid', 'fresh', admitted_at=now - timedelta(seconds=899), finalization_job_id='done'),
+            _processing_snapshot('uid', 'stuck', admitted_at=now - timedelta(seconds=901), finalization_job_id='done'),
+            _processing_snapshot('uid', 'legacy', admitted_at=None, finalization_job_id='done'),
+        ]
+    )
+    client.jobs = {'done': _Ref('done', {'status': 'completed', 'finalization_outcome': 'fenced'})}
+    found = jobs.get_stale_processing_orphan_candidates(stale_after=timedelta(seconds=900), firestore_client=client)
+    assert [(row['conversation_id'], row['legacy']) for row in found['candidates']] == [
+        ('stuck', False),
+        ('legacy', True),
+    ]
+
+
+def test_summary_abandonment_count_survives_restart_and_uses_terminal_time_window(monkeypatch):
+    now = datetime(2026, 11, 4, tzinfo=timezone.utc)
+    monkeypatch.setattr(jobs, '_now', lambda: now)
+    recent = {
+        'status': 'dead_letter',
+        'last_failure_code': 'byok_session_abandoned',
+        'terminal_at': now - timedelta(hours=1),
+        'created_at': now - timedelta(days=30),
+    }
+    rows = [
+        recent,
+        {**recent, 'terminal_at': now - timedelta(hours=24)},
+        {**recent, 'terminal_at': now - timedelta(hours=24, seconds=1)},
+        {**recent, 'terminal_at': now + timedelta(seconds=1)},
+        {**recent, 'last_failure_code': 'final_attempt_failed'},
+        {**recent, 'status': 'completed'},
+        {'status': 'dead_letter', 'last_failure_code': 'byok_session_abandoned'},
+    ]
+    query = _SummaryJobQuery(rows)
+
+    class Client:
+        def collection(self, name):
+            if name == jobs.FINALIZATION_JOBS_COLLECTION:
+                return query
+            return SimpleNamespace(document=lambda _id: SimpleNamespace(get=lambda: SimpleNamespace(exists=False)))
+
+    # No process counter or projection survived: committed job documents suffice.
+    first = jobs.get_finalization_job_summary(firestore_client=Client())
+    second = jobs.get_finalization_job_summary(firestore_client=Client())
+    assert first['byok_abandoned_last_24h'] == second['byok_abandoned_last_24h'] == 2
+    assert first['dead_letter'] == 6
+    assert first['accepted'] == first['failure'] == 0
+    window = [filters for kind, filters, _ in query.calls if kind == 'count'][1]
+    assert window == [
+        ('status', '==', 'dead_letter'),
+        ('last_failure_code', '==', jobs.BYOK_ABANDONED_FAILURE_CODE),
+        ('terminal_at', '>=', now - timedelta(hours=24)),
+        ('terminal_at', '<=', now),
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Budget-free delayed requeue (#20114): one parked second life, then terminal.
+# ---------------------------------------------------------------------------
+
+
+def _exhausted_leased_job(**overrides) -> _Ref:
+    data = {
+        'status': 'leased',
+        'dispatch_generation': 4,
+        'lease_epoch': 2,
+        'attempt_count': 5,
+        'worker_claim_count': 5,
+        'task_retry_count': 2,
+        'requires_byok': False,
+        'fanout_status': 'pending',
+        'uid': 'uid-1',
+        'conversation_id': 'conversation-1',
+        'finalization_revision': 3,
+        'projection_generation': jobs.FINALIZATION_PROJECTION_GENERATION,
+        'projection_shard': 3,
+        'dispatch_requested_at': _now() - timedelta(hours=2),
+    }
+    data.update(overrides)
+    return _Ref('job-1', data)
+
+
+def _apply(transaction: _Transaction) -> None:
+    for ref, patch in transaction.updates:
+        ref.data = ref.data | patch
+
+
+def test_budget_requeue_grant_resets_the_budget_and_parks_the_row(monkeypatch):
+    monkeypatch.setenv('LISTEN_FINALIZATION_BUDGET_REQUEUE_DELAY_SECONDS', '2700')
+    transaction = _Transaction()
+    projection = _Collection({})
+    job_ref = _exhausted_leased_job()
+
+    assert (
+        jobs._grant_finalization_budget_requeue_txn(transaction, job_ref, 4, 2, 'processing_failed', _now(), projection)
+        == 'requeued'
+    )
+
+    update = transaction.updates[0][1]
+    assert update['status'] == 'queued'
+    assert update['attempt_count'] == 0
+    assert update['worker_claim_count'] == 0
+    assert update['task_retry_count'] == 0
+    assert update['budget_requeue_count'] == 1
+    assert update['budget_requeued_at'] == _now()
+    assert update['last_failure_code'] == 'processing_failed'
+    assert update['reconcile_after_at'] == _now() + timedelta(seconds=2700)
+    assert update['lease_expires_at'] == _now()
+    # The parked row keeps its dispatch generation; the replay sweep mints the
+    # next one only once the park elapses.
+    assert 'dispatch_generation' not in update
+    assert 'dispatch_requested_at' not in update
+    # Leased -> queued moves the projection exactly like mark_finalization_retryable.
+    assert len(transaction.sets) == 1
+    shard = transaction.sets[0][1]
+    assert shard['leased'] == jobs.firestore.Increment(-1)
+    assert shard['queued'] == jobs.firestore.Increment(1)
+
+
+def test_second_budget_requeue_grant_is_refused_without_a_write():
+    transaction = _Transaction()
+    job_ref = _exhausted_leased_job(budget_requeue_count=1)
+
+    assert (
+        jobs._grant_finalization_budget_requeue_txn(transaction, job_ref, 4, 2, 'processing_failed', _now(), None)
+        == 'already_requeued'
+    )
+    assert transaction.updates == []
+
+
+@pytest.mark.parametrize(
+    'overrides',
+    [
+        {'dispatch_generation': 3},
+        {'lease_epoch': 1},
+        {'status': 'queued', 'lease_expires_at': _now()},
+    ],
+)
+def test_budget_requeue_grant_fence_losses_return_conflict_without_a_write(overrides):
+    transaction = _Transaction()
+
+    assert (
+        jobs._grant_finalization_budget_requeue_txn(
+            transaction, _exhausted_leased_job(**overrides), 4, 2, 'processing_failed', _now(), None
+        )
+        == 'conflict'
+    )
+    assert transaction.updates == []
+
+
+def test_budget_requeue_grant_refuses_committed_fanout():
+    transaction = _Transaction()
+
+    assert (
+        jobs._grant_finalization_budget_requeue_txn(
+            transaction, _exhausted_leased_job(fanout_status='completed'), 4, 2, 'processing_failed', _now(), None
+        )
+        == 'conflict'
+    )
+    assert transaction.updates == []
+
+
+def test_budget_requeue_grant_refuses_byok_rows():
+    transaction = _Transaction()
+
+    assert (
+        jobs._grant_finalization_budget_requeue_txn(
+            transaction, _exhausted_leased_job(requires_byok=True), 4, 2, 'processing_failed', _now(), None
+        )
+        == 'conflict'
+    )
+    assert transaction.updates == []
+
+
+@pytest.mark.parametrize('cause', sorted(jobs.NEVER_REQUEUE_CAUSES))
+def test_budget_requeue_grant_refuses_never_requeue_causes_without_a_write(cause):
+    transaction = _Transaction()
+
+    assert (
+        jobs._grant_finalization_budget_requeue_txn(transaction, _exhausted_leased_job(), 4, 2, cause, _now(), None)
+        == 'not_requeueable'
+    )
+    assert transaction.updates == []
+
+
+def test_terminalize_exhausted_requeued_job_closes_the_parked_row_and_its_conversation():
+    transaction = _Transaction()
+    projection = _Collection({})
+    job_ref = _Ref(
+        'job-1',
+        {
+            'status': 'queued',
+            'dispatch_generation': 4,
+            'lease_epoch': 2,
+            'attempt_count': 5,
+            'budget_requeue_count': 1,
+            'last_failure_code': 'processing_failed',
+            'uid': 'uid-1',
+            'conversation_id': 'conversation-1',
+            'finalization_revision': 3,
+            'projection_generation': jobs.FINALIZATION_PROJECTION_GENERATION,
+            'projection_shard': 3,
+        },
+    )
+    conversation_ref = _conversation(
+        {
+            'status': 'processing',
+            'discarded': False,
+            'finalization_job_id': 'job-1',
+            'finalization_revision': 3,
+            'structured': {'title': 'Existing summary'},
+        }
+    )
+
+    assert (
+        jobs._terminalize_exhausted_requeued_job_txn(
+            transaction,
+            job_ref,
+            'queued',
+            4,
+            2,
+            'processing_failed',
+            _now(),
+            lambda uid, conversation_id: conversation_ref,
+            projection,
+        )
+        is True
+    )
+
+    job_update = transaction.updates[0][1]
+    assert job_update['status'] == 'dead_letter'
+    assert job_update['terminal_outcome'] == 'failure'
+    assert job_update['terminal_at'] == _now()
+    assert job_update['reconcile_after_at'] == jobs.firestore.DELETE_FIELD
+    assert job_update['last_failure_code'] == 'processing_failed'
+    assert transaction.updates[1] == (
+        conversation_ref,
+        {
+            'status': 'completed',
+            'terminal_family_at': ANY,
+            'discarded': False,
+            'finalization_status': 'dead_letter',
+            # The discard-detection audit stamps an explicit policy keep on
+            # every dead-letter terminal; a processing_failed row keeps.
+            'relevance_decision': {
+                'verdict': 'keep',
+                'decided_by': 'policy',
+                'reason': 'dead_letter_default',
+                'trigger': 'dead_letter',
+                'rules_version': RULES_VERSION,
+            },
+        },
+    )
+    # A queued source row decrements queued — never the dead-letter txn's leased=-1.
+    shard = transaction.sets[-1][1]
+    assert shard['queued'] == jobs.firestore.Increment(-1)
+    assert shard['dead_letter'] == jobs.firestore.Increment(1)
+    assert shard['failure'] == jobs.firestore.Increment(1)
+
+
+@pytest.mark.parametrize(
+    ('expected_dispatch_generation', 'expected_lease_epoch', 'overrides'),
+    [
+        (5, 2, {}),
+        (4, 3, {}),
+        (4, 2, {'status': 'leased', 'lease_expires_at': _now() - timedelta(minutes=1)}),
+        (4, 2, {'fanout_status': 'completed'}),
+        (4, 2, {'finalization_waiting_on_owner': 'survivor'}),
+    ],
+)
+def test_terminalize_refuses_fence_losses_and_committed_fanout(
+    expected_dispatch_generation, expected_lease_epoch, overrides
+):
+    transaction = _Transaction()
+    job_ref = _Ref(
+        'job-1',
+        {
+            'status': 'queued',
+            'dispatch_generation': 4,
+            'lease_epoch': 2,
+            'budget_requeue_count': 1,
+            'uid': 'uid-1',
+            'conversation_id': 'conversation-1',
+        }
+        | overrides,
+    )
+
+    assert (
+        jobs._terminalize_exhausted_requeued_job_txn(
+            transaction,
+            job_ref,
+            'queued',
+            expected_dispatch_generation,
+            expected_lease_epoch,
+            'processing_failed',
+            _now(),
+            lambda uid, conversation_id: pytest.fail('the bound conversation must not be read on a fence loss'),
+            None,
+        )
+        is False
+    )
+    assert transaction.updates == []
+    assert transaction.sets == []
+
+
+class _CutoffReplayCollection:
+    """Fake due query: models the frozen-cutoff ``reconcile_after_at <= cutoff`` filter."""
+
+    def __init__(self, refs):
+        self.refs = refs
+        self.where_calls: list[tuple[str, str]] = []
+        self._cutoff: datetime | None = None
+        self._limit: int | None = None
+
+    def where(self, field, operator, value):
+        self.where_calls.append((field, operator))
+        self._cutoff = value
+        return self
+
+    def order_by(self, *_args, **_kwargs):
+        return self
+
+    def limit(self, value):
+        self._limit = value
+        return self
+
+    def stream(self):
+        rows = [
+            ref
+            for ref in self.refs
+            if isinstance(ref.data.get('reconcile_after_at'), datetime)
+            and ref.data['reconcile_after_at'] <= self._cutoff
+        ]
+        return rows[: self._limit]
+
+
+def test_parked_budget_requeue_row_is_invisible_to_replay_candidates_until_due(monkeypatch):
+    monkeypatch.setenv('LISTEN_FINALIZATION_BUDGET_REQUEUE_DELAY_SECONDS', '2700')
+    now = _now()
+    monkeypatch.setattr(jobs, '_now', lambda: now)
+    monkeypatch.setattr(jobs, '_advance_finalization_replay_cursor_txn', lambda *args: True)
+    monkeypatch.setattr(jobs.firestore, 'transactional', lambda fn: fn)
+    job_ref = _exhausted_leased_job()
+    grant = _Transaction()
+    assert (
+        jobs._grant_finalization_budget_requeue_txn(grant, job_ref, 4, 2, 'processing_failed', now, None) == 'requeued'
+    )
+    _apply(grant)
+
+    parked_collection = _CutoffReplayCollection([job_ref])
+    state = {'cutoff': now}
+
+    def client_for(cursor_state):
+        state_ref = SimpleNamespace(get=lambda: SimpleNamespace(to_dict=lambda: cursor_state))
+        state_collection = SimpleNamespace(document=lambda name: state_ref)
+        return SimpleNamespace(
+            collection=lambda name: (
+                parked_collection if name == jobs.FINALIZATION_JOBS_COLLECTION else state_collection
+            ),
+            transaction=lambda: object(),
+        )
+
+    # The sweep-start cutoff is frozen at `now`: the 45-minute park makes the
+    # row invisible to every pass until its reconcile_after_at falls due.
+    assert jobs.get_finalization_replay_candidates(limit=10, firestore_client=client_for({})) == []
+    assert parked_collection.where_calls == [('reconcile_after_at', '<=')]
+
+    due = now + timedelta(seconds=2700) + timedelta(seconds=1)
+    candidates = jobs.get_finalization_replay_candidates(
+        limit=10, firestore_client=client_for({'cursor': {'cutoff': due}})
+    )
+    assert [candidate['job_id'] for candidate in candidates] == ['job-1']
+
+
+@pytest.mark.parametrize('engine', ['pending', 'go', 'unknown', None])
+def test_python_intent_does_not_write_or_admit_foreign_conversation(engine):
+    transaction = _Transaction()
+    conversation_ref = _conversation({'finalization_engine': engine, 'finalization_owner_epoch': 1})
+
+    def unexpected_admission(_):
+        pytest.fail('foreign row reached the Python admission policy')
+
+    result = jobs._create_or_get_finalization_intent_txn(
+        transaction,
+        conversation_ref,
+        _Collection({}),
+        'uid-1',
+        conversation_ref.id,
+        False,
+        unexpected_admission,
+        _now(),
+        extra_updates={'external_data': {'calendar_meeting_context': {}}},
+    )
+    assert result['status'] == 'finalization_owned_elsewhere'
+    assert result['job_id'] is None
+    assert transaction.updates == transaction.sets == []
+
+
+@pytest.mark.parametrize('engine', ['go', 'pending'])
+def test_python_cannot_claim_replayed_foreign_job(engine):
+    transaction = _Transaction()
+    job = _Ref(
+        'old-go-job',
+        {
+            'status': 'queued',
+            'dispatch_generation': 1,
+            'finalization_engine': engine,
+            'finalization_owner_epoch': 1,
+        },
+    )
+    result = jobs._claim_finalization_job_txn(transaction, job, 1, False, 60, _now())
+    assert result['status'] == 'finalization_owned_elsewhere'
+    assert transaction.updates == transaction.sets == []
+
+
+def test_python_handed_back_row_is_admitted_but_old_job_is_ignored():
+    row = _conversation({'finalization_engine': 'python', 'finalization_owner_epoch': 4})
+    transaction = _Transaction()
+    result = jobs._create_or_get_finalization_intent_txn(
+        transaction, row, _Collection({}), 'uid-1', row.id, False, _admit_finalization, _now()
+    )
+    assert result['created']
+    assert len(transaction.updates) == len(transaction.sets) == 1
+    old_job = _Ref(
+        'old-go-job',
+        {
+            'status': 'leased',
+            'dispatch_generation': 1,
+            'lease_epoch': 2,
+            'finalization_engine': 'go',
+            'finalization_owner_epoch': 3,
+        },
+    )
+    assert not jobs._is_current_lease(old_job.data, 1, 2)
+
+
+def test_python_direct_admission_and_orphan_recovery_refuse_foreign_snapshot():
+    row = _conversation({'status': 'processing', 'finalization_engine': 'go', 'finalization_owner_epoch': 1})
+    transaction = _Transaction()
+    assert (
+        jobs.conversations_db.claim_conversation_status_in_txn(
+            row.data, expected_status='processing', claimed_status='completed'
+        )
+        is None
+    )
+    assert not processing_recovery._stamp_processing_admission_if_absent_txn(transaction, row, _now())
+    assert not jobs._renew_processing_lease_txn(transaction, row, _now())
+    assert transaction.updates == transaction.sets == []
+
+
+@pytest.mark.parametrize('bound', [False, True])
+def test_foreign_intent_job_refuses_snapshot_projection(bound, monkeypatch):
+    ref = _conversation({'finalization_job_id': 'job-1'} if bound else {})
+    job_id = 'job-1' if bound else jobs._job_id('uid-1', ref.id, 1)
+    foreign_job = _Ref(job_id, {'finalization_engine': 'go', 'finalization_owner_epoch': 1})
+    transaction = _Transaction()
+    projection = Mock(side_effect=AssertionError('ownership refusal must skip projection'))
+    monkeypatch.setattr(jobs, '_apply_snapshot_bound_projection', projection)
+
+    result = jobs._create_or_get_finalization_intent_txn(
+        transaction,
+        ref,
+        _Collection({job_id: foreign_job}),
+        'uid-1',
+        ref.id,
+        False,
+        _admit_finalization,
+        _now(),
+        extra_updates={'client_processing': {'title': 'Do not write'}},
+    )
+    assert result['status'] == 'finalization_owned_elsewhere'
+    assert transaction.updates == transaction.sets == []
+    projection.assert_not_called()
+
+
+@pytest.mark.parametrize('marked_row', ['conversation', 'job'])
+def test_meeting_receipt_refuses_foreign_owner(marked_row):
+    conversation = _completed_finalization_conversation()
+    job = _Ref('job-1', {'uid': 'uid-1', 'conversation_id': conversation.id, 'status': 'completed'})
+    marked = conversation if marked_row == 'conversation' else job
+    marked.data.update(finalization_engine='go', finalization_owner_epoch=1)
+    transaction = _Transaction()
+    assert jobs._record_meeting_receipt_txn(
+        transaction,
+        conversation,
+        _Collection({'job-1': job}),
+        'uid-1',
+        conversation.id,
+        'job-1',
+        True,
+        'eligible',
+        1720.0,
+        1719.8,
+        _now(),
+    ) == {'status': 'fenced'}
+    assert transaction.updates == transaction.sets == []
+
+
+def test_idle_first_open_receipt_is_bound_to_the_stored_row_and_once_only():
+    now = _now()
+    tx = _Transaction()
+    marker = dict(mode='title_emoji_full_on_open', opened_at=None, conversation_id='idle')
+    row = dict(status='completed', deferred=True, idle_backlog=marker)
+    # A background read can race with the idle marker being written.
+    assert not jobs._reacquire_deferred_processing_txn(tx, _Ref('idle', row), now, False)
+    assert not tx.updates
+    assert jobs._reacquire_deferred_processing_txn(tx, _Ref('idle', row), now, True)
+    assert tx.updates[-1][1]['idle_backlog.opened_at'] == now
+    for bad in [
+        {},
+        {**marker, 'opened_at': now},
+        {**marker, 'conversation_id': 'donor'},
+        {**marker, 'mode': 'title_emoji'},
+    ]:
+        assert not jobs._reacquire_deferred_processing_txn(tx, _Ref('idle', {**row, 'idle_backlog': bad}), now, True)
+
+
+def test_failed_idle_open_rearms_receipt_and_only_next_explicit_open_can_claim():
+    now = _now()
+    tx = _Transaction()
+    marker = dict(mode='title_emoji_full_on_open', opened_at=now, conversation_id='idle')
+    ref = _Ref(
+        'idle',
+        dict(
+            status='processing', processing_admitted_at=now + timedelta(seconds=15), deferred=False, idle_backlog=marker
+        ),
+    )
+    assert not terminal_title.recover_deferred_processing_failure_txn(
+        tx, ref, expected_idle_open_at=now - timedelta(seconds=1)
+    )
+    completed = _Ref('idle', {**ref.data, 'status': 'completed'})
+    assert not terminal_title.recover_deferred_processing_failure_txn(tx, completed, expected_idle_open_at=now)
+    assert not tx.updates
+    assert terminal_title.recover_deferred_processing_failure_txn(tx, ref, expected_idle_open_at=now)
+    updates = dict(tx.updates[-1][1])
+    assert updates.pop('idle_backlog.opened_at') is None
+    marker['opened_at'] = None
+    ref.data.update(updates)
+    later = now + timedelta(minutes=1)
+    assert not jobs._reacquire_deferred_processing_txn(tx, ref, later, False)
+    assert jobs._reacquire_deferred_processing_txn(tx, ref, later, True)
+    assert tx.updates[-1][1]['idle_backlog.opened_at'] == later
+
+
+@pytest.mark.parametrize(
+    'revision,epoch,fanout', [(2, 4, 'pending'), (3, 4, 'pending'), (2, 5, 'pending'), (2, 4, 'completed')]
+)
+@pytest.mark.parametrize('reason', [BatchPrivacyReason.RECORDING_PRIVACY_CHANGED, BatchPrivacyReason.ACCOUNT_DELETED])
+def test_privacy_terminal_only_closes_still_bound_processing_row(revision, epoch, fanout, reason):
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+
+    path = ('users', 'uid', jobs.CONVERSATIONS_COLLECTION, 'conv')
+    row = {'status': 'processing', 'finalization_job_id': 'job', 'finalization_revision': revision}
+    job = {
+        'uid': 'uid',
+        'conversation_id': 'conv',
+        'status': 'leased',
+        'dispatch_generation': 1,
+        'lease_epoch': 4,
+        'fanout_status': fanout,
+        'finalization_revision': 2,
+    }
+    client = StrictFirestore({path: row, (jobs.FINALIZATION_JOBS_COLLECTION, 'job'): job})
+    closed = jobs.mark_finalization_fenced('job', 1, epoch, privacy_reason=reason, firestore_client=client)
+    assert closed is (epoch == 4)
+    if closed and fanout == 'pending':
+        terminal = client.rows[(jobs.FINALIZATION_JOBS_COLLECTION, 'job')]
+        assert terminal['status'] == 'completed'
+        assert terminal['last_failure_code'] == 'batch_privacy_blocked'
+    if closed and revision == 2 and fanout == 'pending' and reason != BatchPrivacyReason.ACCOUNT_DELETED:
+        assert client.rows[path] == {**row, 'status': 'failed', 'finalization_failure_code': 'batch_privacy_blocked'}
+    else:
+        assert client.rows[path] == row
+    if fanout == 'completed':
+        replay = jobs.claim_finalization_job('job', 1, firestore_client=client)
+        assert replay['status'] == 'completed'

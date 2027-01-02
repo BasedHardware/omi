@@ -16,8 +16,8 @@ image:
 
 # GKE host / image project. Chart defaults keep GOOGLE_CLOUD_PROJECT aligned with
 # composed runtime_env gke.backend-listen (compute). Customer Firestore must not
-# rely on this env: database/_client.py pins SERVICE_ACCOUNT_JSON + its
-# project_id (based-hardware). Deploy may still --set runtimeGcpProjectId from
+# rely on this env: database/_client.py pins OMI_CUSTOMER_DATA_PROJECT
+# (based-hardware). Deploy may still --set runtimeGcpProjectId from
 # vars.RUNTIME_GCP_PROJECT_ID (manifest runtime_gcp_project = based-hardware).
 gcpProjectId: based-hardware-dev
 runtimeGcpProjectId: based-hardware-dev
@@ -35,11 +35,13 @@ serviceAccount:
   # Automatically mount a ServiceAccount's API credentials?
   automount: true
   # Annotations to add to the service account.
-  # Development-only parity-pack exporter GSA (WI). Customer-data Firestore and
-  # Firebase Admin must use nik-164 via SERVICE_ACCOUNT_JSON — never this pack
-  # WI identity. Both have objectAdmin on the pack bucket for cassette export.
+  # Keyless runtime identity (Workload Identity). It replaces the prod nik-164
+  # JSON key: production customer data via narrow grants in based-hardware
+  # (Firestore, Firebase Auth, FCM, one bucket), dev Cloud Tasks, the dev
+  # buckets and the parity-pack bucket. OMI_CUSTOMER_DATA_PROJECT pins the
+  # customer project, since GOOGLE_CLOUD_PROJECT here is the compute project.
   annotations:
-    iam.gke.io/gcp-service-account: dev-omi-listen-parity-pack@based-hardware-dev.iam.gserviceaccount.com
+    iam.gke.io/gcp-service-account: dev-backend-runtime@based-hardware-dev.iam.gserviceaccount.com
   # The name of the service account to use.
   # If not set and create is true, a name is generated using the fullname template
   name: ""
@@ -54,6 +56,7 @@ podAnnotations:
 # For more information checkout: https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/
 podLabels:
   env: dev
+  service_name: backend-listen
   # Reconnect and circuit-breaker aggregates are emitted by backend-listen.
   # Keep those scrape targets in the same development-only evidence plane as
   # the Pusher targets.
@@ -104,14 +107,290 @@ envFrom:
       name: dev-omi-backend-config
 
 env:
-  - name: REFERRAL_PUBLIC_BASE_URL
-    value: "https://api.omiapi.com"
-  - name: DESKTOP_UPDATE_POINTERS_MODE
-    value: "primary"
-  - name: DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE
-    value: "0.01"
+  - name: SYNC_PART_CUSTODY
+    value: "false"
+  - name: SYNC_PART_TRANSCRIBE
+    value: "false"
+  - name: SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT
+    value: "1"
+  - name: GO_RECORDING_STATE_READS
+    value: "false"
+  - name: GO_OWNER_RETRY
+    value: "false"
+  - name: GO_RECORD_SEAL
+    value: "false"
+  - name: GO_RECORD_SEAL_OWNER_ENABLED
+    value: "false"
+  - name: GO_RECORD_SEAL_OWNER_PERCENT
+    value: "0"
+  - name: GO_RECORDING_SHADOW
+    value: "false"
+  # SCA-6184 cutover (matches the runtime_env overlay). Rollback: set "(default)", never delete.
+  - name: OMI_FIRESTORE_DATA_PLANE_DATABASE_ID
+    value: "omi-uc1"
+  - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED
+    value: "false"
+  - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT
+    value: "100"
+  - name: PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S
+    value: ""
+  - name: PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED
+    value: "true"
+  - name: EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED
+    value: "true"
+  - name: HOME_SETTLED_EMPTY_WIRE_ENABLED
+    value: "true"
+  - name: CONVERSATION_NOTES_SCALED_DETAIL_ENABLED
+    value: "true"
+  - name: RECORD_FRESH_MERGE_ENABLED
+    value: 'false'
+  - name: RECORD_NOTES_EAGER_ENABLED
+    value: 'false'
+  - name: RECORD_FOLLOWUP_WAKE_ENABLED
+    value: 'true'
+  - name: RECORD_SEAL_WAKE_PRESERVED_ENABLED
+    value: 'true'
+  - name: PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED
+    value: "true"
+  - name: SYNC_RECORD_COVERAGE_WAIT_MEMO
+    value: "true"
+  - name: SYNC_RECORD_WAIT_MEMO_FIRST
+    value: "true"
+  - name: SYNC_RECORD_DECODE_FAILURE_MEMO
+    value: "true"
+  - name: CONVERSATIONS_V3_STAGE
+    valueFrom:
+      configMapKeyRef: {name: dev-omi-backend-config, key: CONVERSATIONS_V3_STAGE}
+  - name: CONVERSATIONS_V3_FIRST_APP_BUILD
+    valueFrom:
+      configMapKeyRef: {name: dev-omi-backend-config, key: CONVERSATIONS_V3_FIRST_APP_BUILD}
+  - name: RECORD_TOKEN_LEASE_MODE
+    valueFrom:
+      configMapKeyRef: {name: dev-omi-backend-config, key: RECORD_TOKEN_LEASE_MODE}
+  - name: RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT
+    valueFrom:
+      configMapKeyRef: {name: dev-omi-backend-config, key: RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT}
+  - name: RECORD_TOKEN_LEASE_SECONDS
+    valueFrom:
+      configMapKeyRef: {name: dev-omi-backend-config, key: RECORD_TOKEN_LEASE_SECONDS}
+  - name: RECORD_TOKEN_LEASE_DEPLOYED_AT
+    valueFrom:
+      configMapKeyRef: {name: dev-omi-backend-config, key: RECORD_TOKEN_LEASE_DEPLOYED_AT}
+  - name: BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED
+    value: "true"
+  - name: BPP_FENCE_PRECONDITION_EXEMPT
+    value: "true"
+  - name: LISTEN_LIFECYCLE_EPOCH
+    value: "on"
+  - name: PUSHER_CREATOR_FILTER_FIRST
+    value: "true"
+  - name: BATCH_READY_COUNT_CAP_ENABLED
+    value: "true"
+  - name: LIVE_PRIVACY_LEASE
+    value: "shadow"
+  - name: LIVE_PRIVACY_LEASE_SERVE_PERCENT
+    value: "0"
+  - name: LIVE_PRIVACY_LEASE_TOMBSTONES
+    value: "false"
+  - name: DELETION_MARKER_FOUND_CACHE
+    value: "false"
+  - name: CONVERSATION_TERMINAL_FAMILY_MODE
+    value: "on"
+  - name: HOME_TRANSCRIPTION_PRESENTATION_GATE
+    value: "true"
+  - name: HOME_TRANSCRIPTION_DEADLINE_SECONDS
+    value: "7200"
+  - name: HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED
+    value: "true"
+  - name: SYNC_FUTURE_CAPTURE_CLAMP_ENABLED
+    value: 'false'
+  - name: HOME_TRANSCRIPTION_MAX_AGE_SECONDS
+    value: "86400"
+  - name: HOME_PROCESSING_MAX_AGE_SECONDS
+    value: "21600"
+  - name: LISTEN_PREVIEW_BATCH_CUSTODY_ENABLED
+    value: "true"
+  - name: STT_CAP_DISPATCH_ENFORCEMENT
+    value: "false"
+  - name: STT_CAP_DISPATCH_COHORT
+    value: ""
+  - name: CLOUD_ADMISSION_GATE_ENABLED
+    value: "false"
+  - name: STT_CAP_DISPATCH_LANES
+    value: "live"
+  - name: UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED
+    value: "false"
+  - name: UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS
+    value: "24"
+  - name: SYNC_BACKFILL_MAX_AGE_SECONDS
+    value: "2592000"
+  - name: DEMAND_PROCESSING_ENABLED
+    value: "false"
+  - name: DEMAND_PROCESSING_TOOL_ENABLED
+    value: "false"
+  - name: DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED
+    value: "false"
+  - name: DEMAND_PROCESSING_UID_ALLOWLIST
+    value: ""
+  - name: BATCH_CONTROL_CANDIDATE_FANOUT
+    value: "16"
+  - name: BATCH_ADMISSION_PARALLEL_CALLS
+    value: "true"
+  - name: BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS
+    value: "10"
+  - name: SERVER_BATCH_UNSUPPORTED_LANGUAGES
+    value: ""
+  - name: BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_COHORT
+    value: "g1"
+  - name: BATCH_INPUT_EXPIRING_ENABLED
+    value: "true"
+  - name: BATCH_HELD_DEAD_LETTER_ENABLED
+    value: "true"
+  - name: BATCH_GO_USAGE_PUBLISH_ENABLED
+    value: "true"
+  - name: BATCH_PARKED_JOB_SWEEPER_ENABLED
+    value: "true"
+  - name: RECORD_INTAKE_AGE_PRIORITY_ENABLED
+    value: "true"
+  - name: RECORD_SEAL_REPAIR_FRESH_ENABLED
+    value: "true"
+  - name: BATCH_PIPELINE_ENABLED
+    value: "false"
+  - name: BATCH_PIPELINE_PACKING_SAMPLE_RATE
+    value: "0.001"
+  - name: BATCH_PIPELINE_UID_ALLOWLIST
+    value: ""
+  - name: FIRST_SUMMARY_PRESERVE_ADMITTED_ENABLED
+    value: "false"
+  - name: BATCH_LIVE_STT_RETIRE_PERCENT
+    value: "0"
+  - name: RECORD_SEAL_OVERLAP_TRIM_ENABLED
+    value: "true"
+  - name: BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED
+    value: "true"
+  - name: BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED
+    value: "off"
+  - name: BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED
+    value: "off"
+  - name: BATCH_PIPELINE_SERVING_ENABLED
+    value: "false"
+  - name: BATCH_PIPELINE_WORKER_ENABLED
+    value: "false"
+  - name: BATCH_PIPELINE_API_URL
+    value: ""
+  - name: BATCH_PIPELINE_WORKER_AUDIENCE
+    value: ""
+  - name: BATCH_PIPELINE_WORKER_SERVICE_ACCOUNT
+    value: ""
+  - name: BUCKET_BATCH_PIPELINE
+    value: ""
+  - name: BATCH_PIPELINE_UNIT_SECONDS
+    value: "3600"
+  - name: PLAYBACK_ON_DEMAND_ENABLED
+    value: "true"
+  - name: STALE_IN_PROGRESS_RECOVERY_ENABLED
+    value: "true"
+  - name: CONVERSATIONS_V3_RECORDING_ROTATION
+    value: "off"
+  - name: CONVERSATIONS_V3_ROTATION_MIN_SECONDS
+    value: "180"
+  - name: CONVERSATIONS_V3_ROTATION_MAX_SECONDS
+    value: "300"
+  - name: BATCH_PIPELINE_AUTHORITATIVE_LABELS_ENABLED
+    value: "false"
+  - name: BATCH_PIPELINE_LIVE_ADMISSION_ENABLED
+    value: 'false'
+  - name: BATCH_PIPELINE_REQUIRE_LIVE_TARGET_ENABLED
+    value: "false"
+  - name: BATCH_PIPELINE_EMPTY_ASR_DISPOSITION_ENABLED
+    value: "false"
+  - name: BATCH_PIPELINE_SPEECH_EMPTY_MULTILINGUAL_ENABLED
+    value: "false"
+  - name: BATCH_PIPELINE_TERMINAL_EMPTY_DISPOSITION_ENABLED
+    value: "false"
+  - name: BATCH_PIPELINE_RECOVERY_ALL_ADMITTED
+    value: "false"
+  - name: BATCH_PIPELINE_CORRECTNESS_METRICS_ENABLED
+    value: "false"
+  - name: BATCH_PIPELINE_PROJECTION_CONTENTION_ENABLED
+    value: "false"
+  - name: BATCH_PIPELINE_HEAD_PRIORITY_ENABLED
+    value: "false"
+  - name: BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED
+    value: 'true'
+  - name: BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED
+    value: "false"
+  - name: BATCH_PIPELINE_READ_ONLY_METRICS_ENABLED
+    value: "false"
+  - name: BATCH_PIPELINE_PROJECTION_TIMING_ENABLED
+    value: "false"
+  - name: BATCH_PIPELINE_RECOVERY_MODE
+    value: "off"
+  - name: BATCH_PIPELINE_RECOVERY_UID_ALLOWLIST
+    value: ""
+  - name: AUDIO_ARCHIVE_LIVE_ENABLED
+    value: "true"
+  - name: AUDIO_ARCHIVE_READ_ENABLED
+    value: "true"
+  - name: AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED
+    value: "false"
+  - name: AUDIO_ARCHIVE_PERCENT
+    value: "0"
+  - name: AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT
+    value: "0"
+  - name: BUCKET_AUDIO_DERIVED
+    value: ""
+  # Public client token for v2 cohort reads only; shared backend PostHog stays disabled.
+  - name: PROACTIVITY_V2_POSTHOG_TOKEN
+    value: "phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y"
+  - name: PROACTIVITY_V2_POSTHOG_HOST
+    value: "https://us.posthog.com"
+  - name: FIRESTORE_READ_LEDGER
+    value: "1"
+  - name: FIRESTORE_READ_LEVERS
+    value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}'
+  - name: FSR_QUEUE_AGE_PUBLISHER
+    value: "1"
+  - name: FSR_QUEUE_AGE_LEASE_SECONDS
+    value: "120"
+  - name: FSR_LEADER_LEASE_TTL_SECONDS
+    value: "0"
+  - name: DELETION_WIPE_RECONCILE_INTERVAL_SECONDS
+    value: "300"
+  - name: FSR_DELETION_NEGATIVE_TTL_SECONDS
+    value: "30"
+  - name: FSR_USAGE_MONTH_TOTAL_EPOCH
+    value: "v1"
+  - name: FSR_USAGE_MONTH_TTL_SECONDS
+    value: "60"
+  - name: FSR_SUBSCRIPTION_TTL_SECONDS
+    value: "55"
+  - name: FSR_SERVING_CONFIG_TTL_SECONDS
+    value: "60"
+  - name: ACTION_ITEMS_PAGE_CACHE_TTL_SECONDS
+    value: "30"
+  - name: CANDIDATES_COMPATIBILITY_CACHE_TTL_SECONDS
+    value: "30"
+  - name: ACTION_ITEM_REFRESH_PRESERVE_ENABLED
+    value: "true"
+  - name: CONVERSATION_SMART_MERGE_FLATTEN_ENABLED
+    value: "true"
+  - name: SYNC_FINALIZE_TARGET_RECOVERY_ENABLED
+    value: "true"
+  - name: SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED
+    value: "off"
+  # Keep these aligned with the development GitHub environment variables used
+  # by the Cloud Run backend; api.omiapi.com is served by backend-listen.
+  - name: PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_AUDIENCE
+    value: "https://backend-dt5lrfkkoa-uc.a.run.app"
+  - name: PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_INVOKER_SA
+    value: "1031333818730-compute@developer.gserviceaccount.com"
+  - name: CLIENT_SUMMARIES_AT_CAP_ENABLED
+    value: "true"
   - name: USE_VERTEX_AI
     value: "true"
+  - name: TTS_PROVIDER
+    value: "gemini"
   # Direct-provider surfaces (desktop_proxy, omni_relay) write their attempts
   # to the gateway ledger under this switch; the manifest declares it, this is
   # where it actually reaches the pod.
@@ -122,6 +401,11 @@ env:
       secretKeyRef:
         name: dev-omi-backend-secrets
         key: GEMINI_API_KEY
+  - name: ELEVENLABS_API_KEY
+    valueFrom:
+      secretKeyRef:
+        name: dev-omi-backend-secrets
+        key: ELEVENLABS_API_KEY
   - name: MODULATE_API_KEY
     valueFrom:
       secretKeyRef:
@@ -133,11 +417,15 @@ env:
         name: dev-omi-backend-secrets
         key: SONIOX_API_KEY
         optional: true
-  - name: FAL_KEY
+  # Trigger-stream shared secret (SCA-8182), mounted identically on backend-listen
+  # (sends X-Pusher-Secret) and pusher (verifies it). Optional until the Secret
+  # Manager key exists and is synced; PUSHER_SHARED_SECRET_REQUIRED gates refusal.
+  - name: PUSHER_SHARED_SECRET
     valueFrom:
       secretKeyRef:
         name: dev-omi-backend-secrets
-        key: FAL_KEY
+        key: PUSHER_SHARED_SECRET
+        optional: true
   - name: OPENAI_API_KEY
     valueFrom:
       secretKeyRef:
@@ -147,6 +435,10 @@ env:
     value: "http://dev-omi-llm-gateway.dev-omi-backend.svc.cluster.local:8080"
   - name: OMI_ENV_STAGE
     value: "dev"
+  # Zero-baseline omi_fallback_total STT matrix for the listen alerts; only listen
+  # builds it (utils/observability/fallback.py). Remove to drop it here too.
+  - name: OMI_FALLBACK_STT_ZERO_BASELINE
+    value: "1"
   # Development-only dogfood capture. The capture runtime compares this exact
   # Firebase UID; do not replace it with an email or a broad user allowlist.
   - name: OMI_PARITY_PACK_CAPTURE
@@ -162,42 +454,32 @@ env:
     value: "3600"
   - name: OMI_LLM_GATEWAY_FEATURE_MODE
     value: "gateway"
-  - name: OMI_LLM_GPT56_EXPLICIT_CACHE_ENABLED
-    value: "true"
-  - name: CONVERSATION_NOTES_V2_ENABLED
-    value: "true"
-  - name: MEETING_RECEIPT_RECONCILER_ENABLED
-    value: "false"
+  - name: OMI_SHAPED_AGENT_MODE
+    value: "on"
+  - name: DREAM_AGENT_ELIGIBILITY
+    value: 'allowlist'
+  - name: DREAM_AGENT_UID_ALLOWLIST
+    value: ""
+  - name: DREAM_ON_DEMAND_ENABLED
+    value: 'true'
+  - name: REVIEW_SURFACE_MODE
+    value: "on"
   - name: LISTEN_FINALIZATION_BYOK_ABANDONMENT_ENABLED
     value: "true"
-  - name: CONVERSATION_CALENDAR_CONTEXT_READ_ENABLED
-    value: "true"
-  - name: CONVERSATION_OCR_CONTEXT_ENABLED
-    value: "true"
+  - name: MEETING_NOTES_EVIDENCE_WAIT_SECONDS
+    value: "25"
+  - name: CONVERSATION_RELEVANCE_JEV_PERCENT
+    value: "0"
   - name: WAKE_WORD_ADJUDICATION_ENABLED
-    value: "true"
-  - name: GOOGLE_CALENDAR_AUTO_LINK_ENABLED
     value: "true"
   - name: OMI_LLM_CHAT_AGENT_ROUTE
     value: "gateway"
   - name: PUBLIC_SHARED_CONVERSATION_CHAT_MODE
-    value: "off"
+    value: "gateway"
   - name: ACCOUNT_CUTOVER_ENFORCEMENT
     value: "off"
   - name: OMI_LLM_GATEWAY_ALLOW_DIRECT_MODEL_EXCEPTION
     value: "false"
-  - name: OMI_LLM_GATEWAY_CONVERSATION_STRUCTURE_SHADOW_ENABLED
-    value: "false"
-  - name: OMI_LLM_GATEWAY_CONVERSATION_STRUCTURE_SHADOW_SAMPLE_RATE
-    value: "1.0"
-  - name: OMI_LLM_GATEWAY_CONVERSATION_ACTION_ITEMS_SHADOW_ENABLED
-    value: "false"
-  - name: OMI_LLM_GATEWAY_CONVERSATION_ACTION_ITEMS_SHADOW_SAMPLE_RATE
-    value: "1.0"
-  - name: OMI_LLM_GATEWAY_DEV_SHADOW_ALL_ENABLED
-    value: "false"
-  - name: OMI_LLM_GATEWAY_DEV_SHADOW_ALL_SAMPLE_RATE
-    value: "1.0"
   - name: OMI_LLM_GATEWAY_SERVICE_TOKEN
     valueFrom:
       secretKeyRef:
@@ -205,10 +487,8 @@ env:
         key: OMI_LLM_GATEWAY_SERVICE_TOKEN
   - name: MEMORY_ENABLED
     value: "on"
-  - name: MEMORY_BELIEF_MODEL_ENABLED
-    value: "true"
-  - name: MEMORY_CANONICAL_MAINTENANCE_ENABLED
-    value: "false"
+  - name: LISTEN_QUIET_FINALIZATION_ENABLED
+    value: 'true'
   - name: LISTEN_FINALIZATION_ORPHAN_STALE_SECONDS
     value: "900"
   - name: GOOGLE_MAPS_API_KEY
@@ -226,6 +506,21 @@ env:
       secretKeyRef:
         name: dev-omi-backend-secrets
         key: GITHUB_TOKEN
+  # Dev serves production Firestore, so its frame bytes go to the production bucket.
+  - name: BUCKET_OBJECT_LAKE
+    value: "omi-dev-object-lake-uc1"
+  - name: OBJECT_LAKE_KMS_KEY
+    value: "projects/based-hardware-dev/locations/us-central1/keyRings/object-lake/cryptoKeys/space-deks"
+  - name: OBJECT_LAKE_WRITE_ENABLED
+    value: "false"
+  - name: OBJECT_LAKE_WRITE_PERCENT
+    value: "0"
+  - name: OBJECT_LAKE_READ_ENABLED
+    value: "true"
+  - name: OBJECT_LAKE_INLINE_MAX_BYTES
+    value: "4096"
+  - name: BUCKET_SCREEN_FRAMES
+    value: "based-hardware-prod-screen-frames"
   - name: BUCKET_SPEECH_PROFILES
     value: "speech-profiles-dev"
   - name: BUCKET_TEMPORAL_SYNC_LOCAL
@@ -234,10 +529,31 @@ env:
     value: "http://vad.omiapi.com:80/v1/vad"
   - name: HOSTED_SPEAKER_EMBEDDING_API_URL
     value: "http://diarizer.omiapi.com:80"
-  - name: HOSTED_TRANSLATION_API_URL
-    value: "http://nllb.omiapi.com"
+  # Mirrors prod (Luna only).
   - name: TRANSLATION_SERVICE_MODELS
-    value: "nllb,gemini"
+    value: "luna"
+  - name: TRANSLATION_CACHE_TTL
+    value: "86400"
+  - name: TRANSLATION_NEGATIVE_CACHE_TTL
+    value: "21600"
+  - name: TRANSLATION_DEMAND_GATE_ENABLED
+    value: "true"
+  - name: TRANSLATION_ONOPEN_ENABLED
+    value: "true"
+  - name: TRANSLATION_ONDEMAND_MAX_SEGMENTS
+    value: "50"
+  - name: TRANSLATION_ONDEMAND_MAX_CHARS
+    value: "12000"
+  - name: TRANSLATION_ONDEMAND_DEADLINE_SECONDS
+    value: "3"
+  - name: TRANSLATION_ONDEMAND_MAX_OUTPUT_TOKENS
+    value: "4096"
+  - name: TRANSLATION_ONDEMAND_UID_DAILY_CHARS
+    value: "10000000"
+  - name: TRANSLATION_ONDEMAND_GLOBAL_DAILY_CHARS
+    value: "1000000000"
+  - name: TRANSLATION_ONDEMAND_MAX_CATCHUP_PAGES
+    value: "4"
   - name: PINECONE_API_KEY
     valueFrom:
       secretKeyRef:
@@ -245,6 +561,9 @@ env:
         key: PINECONE_API_KEY
   - name: PINECONE_INDEX_NAME
     value: "memories-backend-dev"
+  # SCA-8262: "off" registers every new owner legacy; opt in with "ns2,ns4".
+  - name: PINECONE_NEW_OWNER_PARTITION_FAMILIES
+    value: "off"
   - name: REDIS_DB_PORT
     value: "13151"
   - name: REDIS_DB_PASSWORD
@@ -257,49 +576,74 @@ env:
       secretKeyRef:
         name: dev-omi-backend-secrets
         key: ADMIN_KEY
+  - name: HOSTED_LID_API_URL
+    value: ""
   - name: HOSTED_PARAKEET_API_URL
     value: "http://parakeet.omiapi.com"
   - name: STT_PRERECORDED_MODEL
     value: "parakeet,modulate-velma-2"
-  - name: DEEPGRAM_API_KEY
-    valueFrom:
-      secretKeyRef:
-        name: dev-omi-backend-secrets
-        key: DEEPGRAM_API_KEY
-  - name: DEEPGRAM_SELF_HOSTED_ENABLED
-    value: "false"
-  - name: STT_SERVICE_MODELS
-    value: "modulate-velma-2,soniox,dg-nova-3,parakeet"
-  - name: NO_SOCKET_TIMEOUT
+  - name: PRERECORDED_SONIOX_FAILOVER_ENABLED
     value: "true"
+  - name: STT_LIVE_DEMAND_ENABLED
+    value: "false"
+  - name: LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT
+    value: "0"
+  - name: STT_LIVE_DEMAND_UID_ALLOWLIST
+    value: ""
+  - name: STT_LIVE_DEMAND_MIN_DWELL_SECONDS
+    value: "15"
+  - name: STT_FAILOVER_RECOVERY_ENABLED
+    value: "false"
+  - name: STT_ROUTING_MODE
+    value: "shadow"
+  - name: STT_ROUTING_REDIS_TIMEOUT_SECONDS
+    value: "0.075"
+  - name: STT_ROUTING_ON_PERCENT
+    value: "0"
+  - name: STT_ROUTING_TARGETS_JSON
+    value: ""
+  - name: STT_ROUTING_DISRUPTION_GATE
+    value: "0.08"
+  - name: STT_NO_TEXT_SECONDS
+    value: "30"
+  - name: STT_LEARNED_LANGUAGE_PROFILE
+    value: "true"
+  - name: PARAKEET_WINDOW_ALLOCATION_PERCENT
+    value: "1"
+  - name: PARAKEET_WINDOW_MAX_SESSIONS
+    value: "1"
+  - name: PARAKEET_BATCH_PRESSURE_POOL_HOST
+    value: "dev-omi-parakeet-headless.dev-omi-backend.svc.cluster.local"
+  - name: PARAKEET_BATCH_PRESSURE_MIN_REPLICAS
+    value: "1"
+  - name: PARAKEET_WINDOW_POST_TIMEOUT_SECONDS
+    value: "8"
+  - name: PARAKEET_WINDOW_PACE_SECONDS
+    value: "6"
+  - name: PARAKEET_WINDOW_MAX_CONTEXT_SECONDS
+    value: "24"
+  - name: STT_ACCOUNT_CIRCUIT_COOLDOWN_SECONDS
+    value: "1800"
+  - name: LISTEN_RECONNECT_BUDGET_PER_MIN
+    value: "6"
+  - name: STT_CIRCUIT_HALF_OPEN_PROBES
+    value: "1"
+  - name: STT_SHED_CONNECT_FAILURES
+    value: "3"
+  - name: SONIOX_CIRCUIT_FAILURE_THRESHOLD
+    value: "3"
+  - name: SONIOX_CIRCUIT_COOLDOWN_SECONDS
+    value: "30"
+  - name: STT_SERVICE_MODELS
+    value: "parakeet-window,modulate-velma-2,soniox"
   - name: HOSTED_PUSHER_API_URL
     value: "http://pusher.omiapi.com"
   - name: BUCKET_PLUGINS_LOGOS
     value: "plugin_resources"
-  - name: GOOGLE_APPLICATION_CREDENTIALS
-    valueFrom:
-      secretKeyRef:
-        name: dev-omi-backend-secrets
-        key: GOOGLE_APPLICATION_CREDENTIALS
   - name: DD_SERVICE
     value: "backend-listen"
-  - name: DD_ENV
-    value: "dev"
-  - name: DD_TRACE_SAMPLE_RATE
-    value: "1"
-  - name: DD_SITE
-    value: "us5.datadoghq.com"
-  - name: DD_TRACE_PROPAGATION_STYLE
-    value: "datadog"
-  - name: DD_TRACE_ENABLED
-    value: "false"
   - name: DD_VERSION
     value: "1"
-  - name: DD_API_KEY
-    valueFrom:
-      secretKeyRef:
-        name: dev-omi-backend-secrets
-        key: DD_API_KEY
   - name: LANGCHAIN_TRACING_V2
     value: "false"
   - name: LANGCHAIN_ENDPOINT
@@ -311,8 +655,6 @@ env:
         key: LANGCHAIN_API_KEY
   - name: LANGCHAIN_PROJECT
     value: "development"
-  - name: DD_LOGS_ENABLED
-    value: "false"
   - name: STRIPE_API_KEY
     valueFrom:
       secretKeyRef:
@@ -342,12 +684,6 @@ env:
       secretKeyRef:
         name: dev-omi-backend-secrets
         key: ENCRYPTION_SECRET
-  - name: BASIC_TIER_MINUTES_LIMIT_PER_MONTH
-    value: "1000000"
-  - name: BASIC_TIER_WORDS_TRANSCRIBED_LIMIT_PER_MONTH
-    value: "0"
-  - name: BASIC_TIER_INSIGHTS_GAINED_LIMIT_PER_MONTH
-    value: "0"
   - name: STRIPE_UNLIMITED_MONTHLY_PRICE_ID
     value: "price_1RrxXL1F8wnoWYvwIddzR902"
   - name: STRIPE_UNLIMITED_ANNUAL_PRICE_ID
@@ -364,11 +700,8 @@ env:
     value: "2025-08-21"
   - name: BUCKET_PRIVATE_CLOUD_SYNC
     value: "omi-dev-private-cloud-sync"
-  - name: SERVICE_ACCOUNT_JSON
-    valueFrom:
-      secretKeyRef:
-        name: dev-omi-backend-secrets
-        key: SERVICE_ACCOUNT_JSON
+  - name: OMI_CUSTOMER_DATA_PROJECT
+    value: "based-hardware"
   - name: GOOGLE_CLOUD_PROJECT
     # Template substitutes runtimeGcpProjectId (chart default = compute project).
     value: "based-hardware-dev"
@@ -393,6 +726,19 @@ env:
         key: TWILIO_API_KEY_SECRET
   - name: VAD_GATE_MODE
     value: "active"
+  # Audio-timeline v2: one capture coordinate for segments and stored audio.
+  # Admits new eligible recordings only (single-channel, server STT);
+  # existing v1 sessions and resumed v1 conversations are unaffected.
+  - name: AUDIO_TIMELINE_V2
+    value: "true"
+  - name: LIVE_CAPTURE_WINDOW_MERGE_UNION
+    value: 'false'
+  - name: LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS
+    value: "false"
+  - name: SONIOX_WIRE_LEDGER
+    value: "false"
+  - name: SONIOX_CAPTURE_AXIS_DIAGNOSTICS
+    value: "false"
   # Fair-use system (PR #5748)
   - name: FAIR_USE_ENABLED
     value: "true"
@@ -413,7 +759,7 @@ env:
   - name: FAIR_USE_CLASSIFIER_COOLDOWN_SECONDS
     value: "43200"
   - name: FAIR_USE_CLASSIFIER_MODEL
-    value: "gpt-5.6-luna"
+    value: "gpt-6-luna"
   - name: FAIR_USE_CLASSIFIER_LOOKBACK_DAYS
     value: "7"
   - name: FAIR_USE_CHECK_INTERVAL_SECONDS
@@ -472,10 +818,12 @@ livenessProbe:
   failureThreshold: 30
   periodSeconds: 10
 
+# /v1/ready answers 503 once the pod drains (liveness stays on the TCP check).
 readinessProbe:
-  tcpSocket:
+  httpGet:
+    path: /v1/ready
     port: 8080
-  failureThreshold: 30
+  failureThreshold: 3
   periodSeconds: 10
 
 startupProbe:
@@ -519,17 +867,23 @@ podDisruptionBudget:
   minAvailable: "80%"
   # maxUnavailable: "20%"
 
+# Zero-drop rolls: never take a serving pod away before its replacement is
+# Ready, and surge four at a time because each old pod now drains for ~4.5 min.
 strategy:
   type: RollingUpdate
   rollingUpdate:
-    maxUnavailable: 1
-    maxSurge: 2
+    maxUnavailable: 0
+    maxSurge: 4
 
-terminationGracePeriodSeconds: 120
+# Ready -> 503, then 20s removal + <=180s jitter + <=10s parallel closes.
+# curl has 10s slack. On failure let TERM run immediately (up to 35s for
+# removal, compressed jitter and close). 220 + 35 + 60s Uvicorn leaves
+# 45s for lifespan cleanup. Keep LB connectionDraining.drainingTimeoutSec >= 300.
+terminationGracePeriodSeconds: 360
 lifecycle:
   preStop:
     exec:
-      command: ["sh", "-c", "sleep 15"]
+      command: ["curl", "-sf", "-m", "220", "-X", "POST", "http://127.0.0.1:8080/__internal/drain?wait=true"]
 
 # Local scratch for parity-pack capture. Cassettes are also best-effort exported
 # to gs://based-hardware-dev-omi-parity-pack-v0/parity-pack/v0 on persist and on

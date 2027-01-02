@@ -1,0 +1,78 @@
+"""Real gates retain the legacy result with missing or identically seeded Firestore fields."""
+
+import hashlib
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import yaml
+
+from config import audio_archive, dream_agent, live_demand, messaging, sync_lineage
+from scripts.rollout_cohort_migration import KEYS
+from utils import rollout_cohorts as runtime
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def members(env, key):
+    return {v.strip() for v in env.get(key, '').split(',') if v.strip()}
+
+
+@pytest.mark.parametrize('stage', ['dev', 'prod'])
+@pytest.mark.parametrize('component', ['backend-listen', 'pusher'])
+@pytest.mark.parametrize('seeded', [False, True])
+def test_chart_deploy_never_flips_any_listed_gate(monkeypatch, stage, component, seeded):
+    env = {
+        row['name']: str(row.get('value', ''))
+        for row in yaml.safe_load(
+            (ROOT / f'backend/charts/{component}/{stage}_omi_{component.replace("-", "_")}_values.yaml').read_text()
+        )['env']
+    }
+    for key in set(env) | set(KEYS.values()):
+        monkeypatch.delenv(key, raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv('OMI_ENV_STAGE', stage)
+    runtime.configure_rollout_runtime()
+    uids = {'synthetic-nonmember', *(uid for key in KEYS.values() for uid in members(env, key))}
+    flags = {uid: {name: True for name, key in KEYS.items() if uid in members(env, key)} for uid in uids}
+    monkeypatch.setattr(runtime, '_cache', runtime._TTLReads(lambda uid: {stage: flags[uid]} if seeded else {}))
+    for uid in uids:
+        assert live_demand.resolve_live_demand().admits(uid) == (
+            env.get('STT_LIVE_DEMAND_ENABLED', 'false') == 'true'
+            and uid in members(env, 'STT_LIVE_DEMAND_UID_ALLOWLIST')
+        )
+        assert dream_agent.allowlisted(uid) == (uid in members(env, 'DREAM_AGENT_UID_ALLOWLIST'))
+        assert sync_lineage.sync_lineage_resolve_uid_allowed(uid) == (
+            not members(env, 'SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST')
+            or uid in members(env, 'SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST')
+        )
+        assert audio_archive.admitted(uid, 'COALESCE')
+
+
+@pytest.mark.parametrize('stage', ['dev', 'prod'])
+@pytest.mark.parametrize('seeded', [False, True])
+def test_cloud_run_merge_keeps_live_imessage_membership(monkeypatch, stage, seeded):
+    monkeypatch.setenv('OMI_ENV_STAGE', stage)
+    # A retained live policy, rather than a UID literal in the manifest.
+    monkeypatch.setenv(
+        'OMI_MESSAGING_CHANNEL_POLICY',
+        json.dumps(
+            {
+                'telegram': {'enabled': True, 'cohort': '*'},
+                'imessage': {'enabled': True, 'cohort': ['synthetic-member'], 'seat_cap': 'off'},
+            }
+        ),
+    )
+    runtime.configure_rollout_runtime()
+    monkeypatch.setattr(
+        runtime,
+        '_cache',
+        runtime._TTLReads(
+            lambda uid: {stage: {'messaging-imessage': True}} if seeded and uid == 'synthetic-member' else {}
+        ),
+    )
+    assert messaging.cohort_enabled('synthetic-member', 'imessage')
+    assert not messaging.cohort_enabled('synthetic-nonmember', 'imessage')
+    assert messaging.cohort_enabled('synthetic-nonmember', 'telegram')

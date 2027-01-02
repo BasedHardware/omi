@@ -1,8 +1,9 @@
 name: Desktop Release Doctor
 
 on:
-  schedule:
-    - cron: '23 * * * *'
+  # TEMPORARY_BETA_SCHEDULE_PAUSE: re-enable the schedule when stale-candidate alarm #26838 resolves.
+  # Hourly monitoring is paused while that Beta candidate is recovered.
+  # Manual dispatch remains available for a freshness check.
   workflow_dispatch:
 
 permissions:
@@ -15,13 +16,19 @@ concurrency:
   group: desktop-release-doctor
   cancel-in-progress: false
 
+env:
+  # Abort a git HTTP transfer that stays under 1 KB/s for 60 s, so actions/checkout
+  # retries instead of hanging 7-10 min until the TCP reset (#22890).
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
+
 jobs:
   proactive-health:
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout release controls
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Measure proactive delivery health
         id: health
@@ -121,7 +128,7 @@ jobs:
 
       - name: Upload proactive health evidence
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: desktop-proactive-delivery-health
           if-no-files-found: warn
@@ -135,7 +142,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout release controls
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 

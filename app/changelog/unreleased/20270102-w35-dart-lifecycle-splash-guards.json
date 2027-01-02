@@ -1,0 +1,1 @@
+{"change": "Startup no longer stalls while restoring onboarding. Account checks retry when you reconnect, and signing out clears phone call and voice sample playback state."}

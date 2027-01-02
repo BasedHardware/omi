@@ -20,6 +20,7 @@ dump/
 *.zip
 *.wav
 !backend/testing/release_fixtures/transcription-release-probe.wav
+!backend/tests/fixtures/messaging/adapters/audio/voice.wav
 !desktop/macos/Desktop/Sources/Resources/VoicePhrases/*.wav
 node_modules
 yarn.lock
@@ -28,6 +29,7 @@ yarn.lock
 .coordination/
 
 # General
+/.agent-brief/
 /.pr-body.md
 .idea/
 .next/
@@ -41,6 +43,8 @@ yarn.lock
 build/
 dist/
 .build/
+# scripts/worktree_env_doctor.py --fix moves a stale SwiftPM .build aside to this name.
+.build.stale-*/
 .swiftpm/
 
 # VS Code
@@ -126,6 +130,8 @@ hs_err_pid*
 
 # Servers
 src/recordings
+# Firmware devkit client.py runtime captures
+omi/firmware/scripts/devkit/recordings/
 
 # Apps
 /app/lib/firebase_options.dart
@@ -202,9 +208,16 @@ app/lib/env/prod_env.g.dart
 /omi/firmware/v2.9.0/
 /omi/firmware/build/
 
+# PlatformIO refetches omiGlass firmware lib deps from platformio.ini lib_deps
+/omiGlass/firmware/.pio/
+
 
 # Additional Expo/React Native specific ignores
-.expo/*
+# `**/` is required: a bare `.expo/*` is anchored to the repo root and silently
+# misses every nested Expo app (app/react-native, and any added later). That gap
+# is why this line has been re-patched per-path three times (this one, the
+# sdks/react-native/example line below, and omiGlass/.expo further down).
+**/.expo/*
 sdks/react-native/example/.expo/*
 sdks/react-native/lib/
 web-build/
@@ -253,6 +266,8 @@ builds-snapshot.md
 
 .hermes/
 backend/.venv
+# The batch-model runtime (prod-parity batch worker, OMI_LOCAL_STT=parakeet): ~2 GB, never committed.
+backend/.venv-eval
 backend/.harness/
 
 # Rust / Cargo
@@ -285,3 +300,22 @@ htmlcov/
 # cannot quietly commit a second lockfile.
 pnpm-lock.yaml
 pnpm-workspace.yaml
+# Flutter regenerates the iOS ephemeral tree on every pub get/build
+# (files self-describe as "Generated file. Do not edit."); tracking them made
+# every worktree dirty and failed diff-hygiene on the regenerated whitespace.
+**/ios/Flutter/ephemeral/
+
+# amp orb portal links (generated); .amp/services.yaml stays tracked
+.amp/portals/
+
+.github/firestore-workflow
+.github/firestore-source
+
+# Track this admission change's UI proof even with shared agent-artifact excludes.
+!.agent-artifacts/
+.agent-artifacts/*
+!.agent-artifacts/ui-evidence/
+.agent-artifacts/ui-evidence/*
+
+# Local worktree retention marker
+/.keep-worktree

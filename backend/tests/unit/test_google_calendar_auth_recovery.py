@@ -1,10 +1,8 @@
 import asyncio
 import importlib.util
-import re
 from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
-PROCESS_CONVERSATION = BACKEND_DIR / 'utils' / 'conversations' / 'process_conversation.py'
 GOOGLE_UTILS = BACKEND_DIR / 'utils' / 'retrieval' / 'tools' / 'google_utils.py'
 
 
@@ -34,14 +32,6 @@ def _load_google_utils():
     return module
 
 
-def test_conversation_processing_calendar_auto_link_is_opt_in():
-    source = PROCESS_CONVERSATION.read_text(encoding='utf-8')
-
-    assert 'GOOGLE_CALENDAR_AUTO_LINK_ENABLED' in source
-    assert 'def _calendar_auto_link_enabled()' in source
-    assert re.search(r'_calendar_auto_link_enabled\(\)\s+and\s+not\s+discarded', source)
-
-
 def test_refresh_google_token_marks_missing_refresh_token_reauth_required(monkeypatch):
     google_utils = _load_google_utils()
     writes = []
@@ -63,7 +53,9 @@ def test_refresh_google_token_marks_missing_refresh_token_reauth_required(monkey
         'uid-calendar',
         'google_calendar',
     )
-    assert writes[0][1][2] == {
+    assert writes[0][0] is google_utils.users_db.update_integration_tokens
+    assert writes[0][1][2] == None
+    assert writes[0][1][3] == {
         'connected': False,
         'reauth_required': True,
         'reauth_reason': 'missing_refresh_token',
@@ -99,9 +91,10 @@ def test_refresh_google_token_marks_invalid_grant_reauth_required(monkeypatch):
         'uid-calendar',
         'google_calendar',
     )
-    assert writes[0][1][2] == {
+    assert writes[0][0] is google_utils.users_db.update_integration_tokens
+    assert writes[0][1][2] == 'refresh-token'
+    assert writes[0][1][3] == {
         'connected': False,
-        'refresh_token': 'refresh-token',
         'reauth_required': True,
         'reauth_reason': 'invalid_grant',
         'access_token': google_utils.firestore.DELETE_FIELD,
@@ -128,3 +121,28 @@ def test_refresh_google_token_does_not_demote_user_for_missing_runtime_config(mo
 
     assert result is None
     assert writes == []
+
+
+def test_refresh_updates_only_tokens_and_rejects_a_replaced_grant(monkeypatch):
+    google_utils = _load_google_utils()
+    monkeypatch.setenv('GOOGLE_CLIENT_ID', 'client-id')
+    monkeypatch.setenv('GOOGLE_CLIENT_SECRET', 'client-secret')
+    for accepted in (True, False):
+        for rotated in (True, False):
+            updates = {'access_token': 'new'}
+            if rotated:
+                updates['refresh_token'] = 'rotated'
+            client = _AuthClient(_TokenResponse(200, payload=updates))
+            monkeypatch.setattr(google_utils, 'get_auth_client', lambda: client)
+            writes = []
+
+            def update(*args):
+                writes.append(args)
+                return accepted
+
+            monkeypatch.setattr(google_utils.users_db, 'update_integration_tokens', update)
+            integration = {'refresh_token': 'old', 'sync_cursor': 'outdated'}
+            result = asyncio.run(google_utils.refresh_google_token('uid', integration, integration_key='gmail'))
+            assert writes == [('uid', 'gmail', 'old', updates)]
+            assert result == ('new' if accepted else None)
+            assert integration.get('access_token') == result

@@ -1,4 +1,3 @@
-import json
 import os
 
 # noinspection PyUnresolvedReferences
@@ -10,6 +9,9 @@ import plotly.graph_objects as go
 from dotenv import load_dotenv
 from langchain_openai import OpenAIEmbeddings
 from pinecone import Pinecone
+from pydantic import SecretStr
+
+from database.pinecone_partition_index import owner_index
 
 load_dotenv('../../.env')
 os.environ['GOOGLE_APPLICATION_CREDENTIALS'] = '../../' + os.getenv('GOOGLE_APPLICATION_CREDENTIALS', '')
@@ -22,15 +24,19 @@ else:
     index = None
 
 import database.conversations as conversations_db
+from utils.conversations import search_disclosure
 
 uid = 'viUv7GtdoHXbK1UBCDlPuTDuPgJ2'
 
-openai_embeddings = OpenAIEmbeddings(model="text-embedding-3-large")
+openai_embeddings = OpenAIEmbeddings(
+    model="text-embedding-3-large",
+    api_key=SecretStr(os.environ["OMI_RAG_OPERATOR_OPENAI_API_KEY"]),
+)
 
 
 def query_vectors(query: str, uid: str, k: int = 1000) -> List[List[Any]]:
     xq = openai_embeddings.embed_query(query)
-    xc = index.query(vector=xq, top_k=k, filter={'uid': uid}, namespace="ns1", include_values=True)
+    xc = owner_index(index, uid).query(vector=xq, top_k=k, filter={'uid': uid}, namespace="ns1", include_values=True)
     data: List[List[Any]] = []
     for item in xc['matches']:
         data.append([item['id'].replace(f'{uid}-', ''), item['values']])
@@ -39,16 +45,7 @@ def query_vectors(query: str, uid: str, k: int = 1000) -> List[List[Any]]:
 
 
 def get_memories(ignore_cached: bool = False):
-    if not os.path.exists('memories.json') or ignore_cached:
-        memories = conversations_db.get_conversations(uid, limit=1000)
-        if ignore_cached:
-            return memories
-
-        with open('memories.json', 'w') as f:
-            f.write(json.dumps(memories, indent=4, default=str))
-
-    with open('memories.json', 'r') as f:
-        return json.loads(f.read())
+    return search_disclosure.cards(uid, conversations_db.get_conversations(uid, limit=1000))
 
 
 def get_all_markers(data: List[List[Any]], data_points: Any, target: int) -> Any:

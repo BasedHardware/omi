@@ -13,6 +13,7 @@ enum UserFacingErrorPresentation {
     case conversations
     case conversationSearch
     case conversationMerge
+    case conversationDeletion
     case tasks
     case memories
     case memoryVisibility
@@ -36,6 +37,7 @@ enum UserFacingErrorPresentation {
       case .conversations: return "load conversations"
       case .conversationSearch: return "search conversations"
       case .conversationMerge: return "merge conversations"
+      case .conversationDeletion: return "delete the conversation"
       case .tasks: return "update tasks"
       case .memories: return "load memories"
       case .memoryVisibility: return "update memory visibility"
@@ -82,6 +84,11 @@ enum UserFacingErrorPresentation {
         }
       case .invalidResponse, .decodingError:
         return "Omi received an unexpected response. Try again."
+      case .memoryDeleteGateBusy:
+        if case .memoryDeletion = context {
+          return "Deletion is delayed while Omi finishes another account task. It will retry automatically."
+        }
+        return "Omi is busy right now. Try again in a moment."
       case .syncRateLimited:
         return "Omi is busy right now. Try again in a moment."
       case .unsupportedTierScopedBulkMutation:

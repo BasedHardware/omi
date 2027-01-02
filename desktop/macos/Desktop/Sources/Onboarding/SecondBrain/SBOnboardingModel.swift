@@ -55,7 +55,7 @@ final class SBOnboardingModel: ObservableObject {
   enum Step: Int, CaseIterable {
     case promise, name, howHeard, language, role
     case mic, systemAudio, screen, files, accessibility, automation, notifications
-    case shortcutOpen, shortcutTalk, screenDemo, agents, context, capture, referral
+    case shortcutOpen, shortcutTalk, screenDemo, agents, context, capture
   }
 
   /// "How did you hear about Omi?" options (mirrors the legacy step).
@@ -88,6 +88,9 @@ final class SBOnboardingModel: ObservableObject {
   typealias FileScanRunner = @MainActor (AppState) async -> LocalFileProfileState
 
   @Published var step: Step = .promise
+  /// Every step shown before `step`, oldest first. Back pops it; the progress band counts it.
+  /// See `SBOnboardingModel+History.swift`.
+  var shownStepHistory: [Step] = []
   @Published var thread: [Msg] = []
   /// The current Omi message streaming in (nil once committed).
   @Published var streamingText: String?
@@ -130,7 +133,7 @@ final class SBOnboardingModel: ObservableObject {
   @Published var shortcutPicked = false
   @Published var shortcutPressed = false
   @Published var shortcutRecording = false
-  /// Set when the chosen Open Omi chord passed the local test press but Carbon could not claim it.
+  /// Set when Carbon could not claim the chosen Open Omi chord.
   /// Keep the stage active so the user can choose another chord instead of finishing with a shortcut
   /// that appears to work only inside onboarding.
   @Published var shortcutRegistrationError: String?
@@ -298,7 +301,7 @@ final class SBOnboardingModel: ObservableObject {
     switch step {
     case .promise:
       return
-        "Hey, I'm Omi, your second brain. I hear your conversations, remember everything, and handle the follow-ups. Three quick things:"
+        "Hey, I'm Omi, your second brain. I listen to your conversations, remember the important parts, and help with follow-ups. Three quick things:"
     case .name: return "What should I call you?"
     case .howHeard: return "Quick one. How did you hear about Omi?"
     case .language:
@@ -329,7 +332,7 @@ final class SBOnboardingModel: ObservableObject {
       return "Turn on Automation, so I can help with tasks in the apps you choose."
     case .notifications:
       return
-        "Turn on Notifications, so I can tell you the moment I notice something — a mistake before you hit send, a meeting about to start, a follow-up you're about to miss."
+        "On days you record a conversation, I can let you know when your evening recap is ready. Turn on Notifications to get that heads-up."
     // Both steps used to invite "press any key", and `acceptsRecordedChord` then refused a bare key
     // in silence — correct (a global bare `L` is unrecoverable) but unexplained. Name the rule.
     case .shortcutOpen:
@@ -345,8 +348,6 @@ final class SBOnboardingModel: ObservableObject {
     case .capture:
       return
         "You're all set, \(name). Should I listen all the time, or only during your meetings?"
-    case .referral:
-      return "Want to invite a friend? They'll get one free month."
     }
   }
 
@@ -418,13 +419,24 @@ final class SBOnboardingModel: ObservableObject {
   /// again. A future insertion adds a version 3 rule beside this one.
   private static let notificationsStepRawInV2 = 11
 
+  /// Raw value the retired `.referral` step held in version 2, frozen as a literal.
+  ///
+  /// `.referral` was the last case, after `.capture`, so retiring it renumbered
+  /// nothing and needs no schema bump. A resume state written there by an older
+  /// build would otherwise fall outside `Step`, and `begin()` would silently
+  /// restart onboarding from `.promise`; it re-enters at `.capture`, the step
+  /// that led into it, which now finishes onboarding itself.
+  private static let retiredReferralStepRawInV2 = 18
+
   /// Translate a persisted resume step into the current layout.
   ///
   /// Pure so the renumbering is testable without `UserDefaults`. Anything at or
   /// after the inserted case shifts up by one; earlier steps are unaffected.
+  /// The retired `.referral` slot then folds back onto `.capture`.
   static func migratedResumeStepRaw(savedRaw: Int, storedSchema: Int) -> Int {
-    guard storedSchema < 2 else { return savedRaw }
-    return savedRaw >= notificationsStepRawInV2 ? savedRaw + 1 : savedRaw
+    let v2Raw =
+      storedSchema < 2 && savedRaw >= notificationsStepRawInV2 ? savedRaw + 1 : savedRaw
+    return v2Raw == retiredReferralStepRawInV2 ? Step.capture.rawValue : v2Raw
   }
 
   func begin() {
@@ -448,8 +460,8 @@ final class SBOnboardingModel: ObservableObject {
       // if the process dies between them:
       //
       //   value first — the stamp is lost, the next launch shifts the *already*
-      //     shifted value again, and a resume at `.referral` (17 -> 18 -> 19)
-      //     lands outside `Step`, so `begin()` silently restarts onboarding
+      //     shifted value again, and a resume near the end of `Step` is pushed
+      //     past its last case, so `begin()` silently restarts onboarding
       //     from `.promise` and the user loses their answers.
       //   stamp first — the shift is lost, so the value keeps its version-1
       //     meaning under version-2 numbering: at worst one step off (old
@@ -478,6 +490,7 @@ final class SBOnboardingModel: ObservableObject {
       }
       // Skip a resumed permission step the user granted while away.
       let target = firstUnaskedStep(from: effective)
+      shownStepHistory = predictedShownSteps(before: target)
       step = target
       streamMessage(for: target)
       return
@@ -596,17 +609,18 @@ final class SBOnboardingModel: ObservableObject {
     // the first step that still needs an answer.
     let target = firstUnaskedStep(from: next)
     recordJumpedPermissionSteps(from: next, to: target)
+    recordShownStep(movingTo: target)
     step = target
     UserDefaults.standard.set(target.rawValue, forKey: Self.resumeStepKey)
     streamMessage(for: target)
   }
 
-  /// Return to the immediately preceding onboarding stage without discarding
-  /// any answer the user already supplied. The conversational transcript stays
+  /// Return to the stage shown before this one (never a skipped permission step)
+  /// without discarding any answer the user already supplied. The conversational transcript stays
   /// intact; the re-rendered widget is the editable source of truth for that
   /// stage, so a user can revise (for example) Student to Founder.
   func goBack() {
-    guard let previous = Step(rawValue: step.rawValue - 1) else { return }
+    guard let previous = popShownStep() else { return }
     teardownStep(step)
     cancelPermissionPollForCurrentStep()
     rehydrateDrafts()
@@ -616,7 +630,7 @@ final class SBOnboardingModel: ObservableObject {
   }
 
   var canGoBack: Bool {
-    step != .promise
+    previousShownStep != nil
   }
 
   /// The full-onboarding escape hatch stays unavailable until both required shortcut stages have
@@ -761,10 +775,6 @@ final class SBOnboardingModel: ObservableObject {
 
   func capture(_ selection: CaptureSelection) {
     AssistantSettings.shared.audioRecordingMode = selection.audioRecordingMode
-    advance(userAnswer: nil, to: .referral)
-  }
-
-  func finishReferral() {
     complete()
   }
 
@@ -824,10 +834,6 @@ final class SBOnboardingModel: ObservableObject {
   /// tab (with the personalized opener), without force-enabling capture or screen
   /// analysis the user chose to bypass. They can turn those on later.
   func skip() {
-    if step == .referral {
-      complete()
-      return
-    }
     recordStepExit(skipped: true)
     finishOnboardingHandoff(clearOnboardingChatFlag: false)
   }
@@ -845,7 +851,6 @@ final class SBOnboardingModel: ObservableObject {
     finishOnboardingHandoff(clearOnboardingChatFlag: true)
 
     Task {
-      await AgentVMService.shared.startPipeline()
       await GoalGenerationService.shared.generateNow()
     }
     applyLaunchAtLoginSelection()

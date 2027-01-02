@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "images": [],
+  "reason": "No new visual elements. The day view keeps its spinner while skipping hidden pages and uses the existing rows, empty state, error state or Show more after five pages."
+}

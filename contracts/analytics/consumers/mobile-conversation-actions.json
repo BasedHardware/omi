@@ -1,0 +1,16 @@
+{
+  "id": "mobile-conversation-actions",
+  "kind": "question",
+  "owner": "Mobile product",
+  "question": "Which conversation actions do people tap on each surface, and how many conversations do they confirm for deletion from the selection toolbar or an episode? Each confirmation counts once before Undo.",
+  "query": "contracts/analytics/consumers/mobile-conversation-actions.sql",
+  "events": [
+    "conversationAction"
+  ],
+  "namespace_property": "$app_namespace",
+  "dimensions": [
+    "git_sha",
+    "build_number"
+  ],
+  "zero_policy": "No observed event in this namespace and build cannot establish that no one confirmed a deletion. Confirmations can be undone or fail."
+}

@@ -187,9 +187,7 @@ def test_conversation_lifecycle_actions():
 
     assert (
         decide_lifecycle_action(
-            conversation_exists=False,
-            status=None,
-            in_progress_status='in_progress',
+            conversation=None,
             seconds_since_last_update=None,
             conversation_creation_timeout=120,
         )
@@ -197,9 +195,7 @@ def test_conversation_lifecycle_actions():
     )
     assert (
         decide_lifecycle_action(
-            conversation_exists=True,
-            status='processing',
-            in_progress_status='in_progress',
+            conversation={'status': 'processing'},
             seconds_since_last_update=None,
             conversation_creation_timeout=120,
         )
@@ -207,14 +203,33 @@ def test_conversation_lifecycle_actions():
     )
     assert (
         decide_lifecycle_action(
-            conversation_exists=True,
-            status='in_progress',
-            in_progress_status='in_progress',
+            conversation={'status': 'in_progress'},
             seconds_since_last_update=120,
             conversation_creation_timeout=120,
         )
         == ConversationLifecycleAction.process_and_create_new
     )
+
+
+def test_desktop_meeting_timeout_outlasts_code_resume_but_still_expires():
+    # The desktop meeting socket requests 22 minutes: 5m sustain + 8s off
+    # grace + 15m code resume, with margin. Ambient still requests 120s.
+    meeting_timeout = effective_conversation_timeout(1320, is_multi_channel=False)
+    assert meeting_timeout == 1320
+    for gap, timeout, expected in [
+        (568, meeting_timeout, ConversationLifecycleAction.continue_current),
+        (300 + 8 + 900, meeting_timeout, ConversationLifecycleAction.continue_current),
+        (1320, meeting_timeout, ConversationLifecycleAction.process_and_create_new),
+        (568, effective_conversation_timeout(120, False), ConversationLifecycleAction.process_and_create_new),
+    ]:
+        assert (
+            decide_lifecycle_action(
+                conversation={'status': 'in_progress'},
+                seconds_since_last_update=gap,
+                conversation_creation_timeout=timeout,
+            )
+            == expected
+        )
 
 
 def test_cross_source_in_progress_must_not_attach():
@@ -602,6 +617,17 @@ def test_speaker_detection_gates():
         )
         is False
     )
+    assert (
+        should_queue_speaker_embedding(
+            speaker_id=1,
+            person_id='',
+            is_user=False,
+            speaker_id_enabled=True,
+            has_person_embeddings=False,
+            speaker_already_mapped=False,
+        )
+        is False
+    )
     assert should_spawn_speaker_match(speaker_already_mapped=False, duration=2.0, min_audio_seconds=2.0) is True
     assert should_spawn_speaker_match(speaker_already_mapped=False, duration=1.99, min_audio_seconds=2.0) is False
     assert should_spawn_speaker_match(speaker_already_mapped=True, duration=4.0, min_audio_seconds=2.0) is False
@@ -640,3 +666,13 @@ def test_text_speaker_assignment_create_speakers_compatibility():
     assert no_create.should_create_person is False
     assert no_create.event_person_id == ''
     assert no_create.update_maps is False
+
+
+def test_default_boundary_agrees_with_capture_coverage():
+    from models.conversation_continuity import DEFAULT_GAP_SECONDS, intervals_connect
+
+    for gap in (0, 119.99, 120, 120.01):
+        action = decide_existing_conversation_action(
+            seconds_since_last_segment=gap, conversation_creation_timeout=DEFAULT_GAP_SECONDS
+        )
+        assert intervals_connect(0, 70, 70 + gap, 140 + gap) == (action == ConversationLifecycleAction.continue_current)

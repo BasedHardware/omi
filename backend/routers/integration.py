@@ -1,84 +1,82 @@
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Tuple, Union, cast
+from typing import Any, Dict, Iterator, List, Optional, Union, cast
 
 from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
-import database.apps as apps_db
 import database.conversations as conversations_db
 import utils.apps as apps_utils
+from utils.app_account_access import require_account_open_to_apps
 from utils.apps import verify_api_key
 import database.redis_db as redis_db
 from database._client import db as firestore_db
+from database.conversation_markers import ConversationMarkersUnavailable
 from utils.memory.memory_service import MemoryService, truncate_locked_memory_preview
-from database.redis_db import get_enabled_apps, r as redis_client
+from database.redis_db import get_enabled_apps
 import database.action_items as action_items_db
+from utils.action_item_visibility import TASK_SOURCE_FIELDS, visible_action_items
 import models.integrations as integration_models
 import models.conversation as conversation_models
 from models.shared import EmptyResponse
+from utils.product_metrics import record_product_event
 from models.conversation import SearchRequest
 from models.app import App
 from models.geolocation import Geolocation
 from utils.app_integrations import (
-    send_app_notification,
     trigger_external_integrations,
+)
+from utils.notification_dispatch import (
+    APP_NOTIFICATION_LIMIT,
+    NotificationDispatchStatus,
+    NotificationIntent,
+    NotificationPolicy,
+    dispatch_notification,
 )
 from utils.conversations.location import get_google_maps_location
 from utils.conversations.render import redact_conversation_for_integration
+from utils.conversations import history_gate, media_disclosure, transcribing_hold
 from utils.conversations.memories import process_external_integration_memory
 from utils.conversations.process_conversation import process_conversation
-from utils.conversations.search import search_conversations
+from utils.conversations.search import ConversationSearchUnavailableError, search_conversations
 from utils.other.endpoints import check_rate_limit_inline
 from utils.executors import run_blocking, db_executor, postprocess_executor, critical_executor
 import logging
 
 logger = logging.getLogger(__name__)
 
-# Rate limit settings - more conservative limits to prevent notification fatigue
-RATE_LIMIT_PERIOD = 3600  # 1 hour in seconds
-MAX_NOTIFICATIONS_PER_HOUR = 10  # Maximum notifications per hour per app per user
-
 # Firestore 'in' filters accept at most 30 values (see database/apps.py, database/chat.py); keep
 # well under that so a caller-supplied statuses list can never blow the query up into a 500.
 MAX_STATUSES_FILTER_VALUES = 20
 
+# Reads one page may spend to replace cards it had to hide, and the least rows each of the later ones asks for.
+MAX_PAGE_READS = 5
+REFILL_ROWS = 50
+
 router = APIRouter()
 
 
-def check_rate_limit(app_id: str, user_id: str) -> Tuple[bool, int, int, int]:
-    """
-    Check if the app has exceeded its rate limit for a specific user
-    Returns: (allowed, remaining, reset_time, retry_after)
-    """
-    now = datetime.now(timezone.utc)
-    hour_key = f"notification_rate_limit:{app_id}:{user_id}:{now.strftime('%Y-%m-%d-%H')}"
+def _charge_read_quota(app_id: str, uid: str, policy_name: str) -> None:
+    # Per-user first, so a caller already refused there does not spend the app-wide bucket.
+    check_rate_limit_inline(f"app:{app_id}:uid:{uid}", policy_name, fail_closed=True)
+    check_rate_limit_inline(f"app:{app_id}", f"{policy_name}_app", fail_closed=True)
 
-    # Check hourly limit
-    hour_count = redis_client.get(hour_key)
-    if hour_count is None:
-        # Seed to 0, not 1: the unconditional incr below is the single source of truth for the count.
-        # Seeding to 1 AND incrementing made the first request consume two tokens, so only 9 of
-        # MAX_NOTIFICATIONS_PER_HOUR were ever allowed and the remaining header was off by one.
-        redis_client.setex(hour_key, RATE_LIMIT_PERIOD, 0)
-        hour_count = 0
-    else:
-        hour_count = int(hour_count)
 
-    # Calculate reset time
-    hour_reset = RATE_LIMIT_PERIOD - (int(now.timestamp()) % RATE_LIMIT_PERIOD)
-    reset_time = hour_reset
+def _charge_write_quota(app_id: str, uid: str, policy_name: str) -> None:
+    check_rate_limit_inline(f"{app_id}:{uid}", policy_name, fail_closed=True)
+    check_rate_limit_inline(f"app:{app_id}", f"{policy_name}_app", fail_closed=True)
 
-    # Check if hourly limit is exceeded
-    if hour_count >= MAX_NOTIFICATIONS_PER_HOUR:
-        return False, MAX_NOTIFICATIONS_PER_HOUR - hour_count, hour_reset, hour_reset
 
-    # Increment counter
-    redis_client.incr(hour_key)
-
-    remaining = MAX_NOTIFICATIONS_PER_HOUR - hour_count - 1
-
-    return True, remaining, reset_time, 0
+@contextmanager
+def _retry_if_unreadable() -> Iterator[None]:
+    """An app must not take an unread deletion for the full text or for a shorter list."""
+    try:
+        yield
+    except (ConversationMarkersUnavailable, ConversationSearchUnavailableError, media_disclosure.CardUnreadable) as exc:
+        raise HTTPException(
+            status_code=503, detail='Conversations temporarily unavailable', headers={'Retry-After': '2'}
+        ) from exc
 
 
 async def _resolve_geolocation(geolocation: Optional[Geolocation]) -> Optional[Geolocation]:
@@ -105,7 +103,7 @@ async def _resolve_geolocation(geolocation: Optional[Geolocation]) -> Optional[G
 
 @router.post(
     '/v2/integrations/{app_id}/user/conversations',
-    response_model=EmptyResponse,
+    response_model=integration_models.ConversationCreateResponse,
     tags=['integration', 'conversations'],
 )
 async def create_conversation_via_integration(
@@ -114,7 +112,7 @@ async def create_conversation_via_integration(
     create_conversation: conversation_models.ExternalIntegrationCreateConversation,
     uid: str,
     authorization: Optional[str] = Header(None),
-) -> Dict[str, Any]:
+) -> integration_models.ConversationCreateResponse:
     # Verify API key from Authorization header
     if not authorization or not authorization.startswith('Bearer '):
         raise HTTPException(status_code=401, detail="Missing or invalid Authorization header. Must be 'Bearer API_KEY'")
@@ -123,11 +121,8 @@ async def create_conversation_via_integration(
     if not await run_blocking(critical_executor, verify_api_key, app_id, api_key):
         raise HTTPException(status_code=403, detail="Invalid integration API key")
 
-    # Rate limit per app+user
-    await run_blocking(critical_executor, check_rate_limit_inline, f"{app_id}:{uid}", "integration:conversations")
-
     # Verify if the app exists
-    app = await run_blocking(db_executor, apps_db.get_app_by_id_db, app_id)
+    app = await run_blocking(db_executor, apps_utils.get_app_for_execution, app_id, uid)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -135,10 +130,12 @@ async def create_conversation_via_integration(
     enabled_plugins = await run_blocking(db_executor, redis_db.get_enabled_apps, uid)
     if app_id not in enabled_plugins:
         raise HTTPException(status_code=403, detail="App is not enabled for this user")
+    await run_blocking(db_executor, require_account_open_to_apps, uid)
 
     # Check if the app has the capability external_integration > action > create_conversation
     if not apps_utils.app_can_create_conversation(app):
         raise HTTPException(status_code=403, detail="App does not have the capability to create conversations")
+    await run_blocking(critical_executor, _charge_write_quota, app_id, uid, "integration:conversations")
 
     # Time
     started_at = (
@@ -176,9 +173,7 @@ async def create_conversation_via_integration(
     # Always trigger integration
     await trigger_external_integrations(uid, conversation)
 
-    # TODO: Empty for now, replace with ConversationCreateResponse once we don't have to wait for process_conversation
-    # to finish for the conversation id
-    return {}
+    return integration_models.ConversationCreateResponse(status="success", conversation_id=conversation.id)
 
 
 @router.post(
@@ -201,11 +196,8 @@ def create_memories_via_integration(
     if not verify_api_key(app_id, api_key):
         raise HTTPException(status_code=403, detail="Invalid integrationAPI key")
 
-    # Rate limit per app+user
-    check_rate_limit_inline(f"{app_id}:{uid}", "integration:memories")
-
     # Verify if the app exists
-    app = apps_db.get_app_by_id_db(app_id)
+    app = apps_utils.get_app_for_execution(app_id, uid)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -213,10 +205,12 @@ def create_memories_via_integration(
     enabled_plugins = redis_db.get_enabled_apps(uid)
     if app_id not in enabled_plugins:
         raise HTTPException(status_code=403, detail="App is not enabled for this user")
+    require_account_open_to_apps(uid)
 
     # Check if the app has the capability external_integration > action > create_memories / create_facts
     if not apps_utils.app_can_create_memories(app):
         raise HTTPException(status_code=403, detail="App does not have the capability to create memories")
+    _charge_write_quota(app_id, uid, "integration:memories")
 
     # Validate that text is provided or explicit facts are provided
     if (not fact_data.text or len(fact_data.text.strip()) == 0) and (
@@ -229,6 +223,12 @@ def create_memories_via_integration(
     # Process and save the memory using the utility function
     process_external_integration_memory(uid, fact_data, app_id)
 
+    record_product_event(
+        'memory_created',
+        client_kind='unknown',
+        source='integration',
+        uid=uid,
+    )
     # Empty response
     return {}
 
@@ -244,7 +244,7 @@ def get_memories_via_integration(
     app_id: str,
     uid: str,
     limit: int = Query(100, ge=1, le=1000),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=10000),
     authorization: Optional[str] = Header(None),
 ) -> Dict[str, Any]:
     """
@@ -260,7 +260,7 @@ def get_memories_via_integration(
         raise HTTPException(status_code=403, detail="Invalid integrationAPI key")
 
     # Verify if the app exists
-    app = apps_db.get_app_by_id_db(app_id)
+    app = apps_utils.get_app_for_execution(app_id, uid)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -268,10 +268,12 @@ def get_memories_via_integration(
     enabled_plugins = redis_db.get_enabled_apps(uid)
     if app_id not in enabled_plugins:
         raise HTTPException(status_code=403, detail="App is not enabled for this user")
+    require_account_open_to_apps(uid)
 
     # Check if the app has the capability to read memories
     if not apps_utils.app_can_read_memories(app):
         raise HTTPException(status_code=403, detail="App does not have the capability to read memories")
+    _charge_read_quota(app_id, uid, "integration:memories_read")
 
     memories = MemoryService(db_client=firestore_db).read(uid, limit=limit, offset=offset)
     memory_items: List[integration_models.MemoryItem] = []
@@ -302,7 +304,7 @@ def get_conversations_via_integration(
     app_id: str,
     uid: str,
     limit: int = Query(100, ge=1, le=1000),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=10000),
     include_discarded: bool = Query(False),
     statuses: List[str] = Query([]),
     start_date: Optional[Union[datetime, str]] = Query(
@@ -313,9 +315,9 @@ def get_conversations_via_integration(
     ),
     max_transcript_segments: int = Query(
         100,
-        ge=-1,
+        ge=0,
         le=1000,
-        description="Maximum number of transcript segments to include per conversation. Use -1 for no limit.",
+        description="Maximum number of transcript segments to include per conversation.",
     ),
     authorization: Optional[str] = Header(None),
 ) -> Dict[str, Any]:
@@ -336,7 +338,7 @@ def get_conversations_via_integration(
         raise HTTPException(status_code=403, detail="Invalid API key")
 
     # Verify if the app exists
-    app = apps_db.get_app_by_id_db(app_id)
+    app = apps_utils.get_app_for_execution(app_id, uid)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -344,10 +346,12 @@ def get_conversations_via_integration(
     enabled_plugins = redis_db.get_enabled_apps(uid)
     if app_id not in enabled_plugins:
         raise HTTPException(status_code=403, detail="App is not enabled for this user")
+    require_account_open_to_apps(uid)
 
     # Check if the app has the capability to read conversations
     if not apps_utils.app_can_read_conversations(app):
         raise HTTPException(status_code=403, detail="App does not have the capability to read conversations")
+    _charge_read_quota(app_id, uid, "integration:conversations_read")
 
     if len(statuses) > MAX_STATUSES_FILTER_VALUES:
         raise HTTPException(status_code=400, detail=f"statuses accepts at most {MAX_STATUSES_FILTER_VALUES} values")
@@ -378,29 +382,40 @@ def get_conversations_via_integration(
                 status_code=400,
                 detail="Invalid end_date format. Use ISO format (YYYY-MM-DDTHH:MM:SS.sssZ) or YYYY-MM-DD",
             )
-    conversations_data = conversations_db.get_conversations(
-        uid,
-        limit=limit,
-        offset=offset,
-        include_discarded=include_discarded,
-        statuses=statuses,
-        start_date=cast(Optional[datetime], start_date),
-        end_date=cast(Optional[datetime], end_date),
-    )
+    found: Dict[str, Dict[str, Any]] = {}
+    with _retry_if_unreadable():
+        for attempt in range(MAX_PAGE_READS):
+            page: Dict[str, Any] = {}
+            rows = conversations_db.get_conversations(
+                uid,
+                limit=max(limit - len(found), REFILL_ROWS) if attempt else limit,
+                offset=offset,
+                include_discarded=include_discarded,
+                presentation=True,
+                statuses=statuses,
+                start_date=cast(Optional[datetime], start_date),
+                end_date=cast(Optional[datetime], end_date),
+                cursor_page=page,
+            )
+            # A conversation stored between two reads moves the rows, so the next read can repeat one.
+            for card in media_disclosure.visible_cards(uid, rows):
+                found.setdefault(card['id'], card)
+            # An app may stop at a short page, so fill the places of hidden cards.
+            if len(found) >= limit or not page.get('has_more'):
+                break
+            offset += page['storage_rows']
 
     # Convert database conversations
     conversation_items: List[integration_models.ConversationItem] = []
-    for conv in conversations_data:
+    history = history_gate.HistoryGate(uid)
+    for conv in [*found.values()][:limit]:
         try:
+            conv = history.row(transcribing_hold.project(conv))
             redact_conversation_for_integration(conv)
             item = integration_models.ConversationItem.model_validate(conv)
 
             # Limit transcript segments
-            if (
-                max_transcript_segments != -1
-                and item.transcript_segments
-                and len(item.transcript_segments) > max_transcript_segments
-            ):
+            if item.transcript_segments and len(item.transcript_segments) > max_transcript_segments:
                 item.transcript_segments = item.transcript_segments[:max_transcript_segments]
 
             # Convert to dict with exclude_none=True to remove null values
@@ -427,9 +442,9 @@ def search_conversations_via_integration(
     search_request: SearchRequest,
     max_transcript_segments: int = Query(
         100,
-        ge=-1,
+        ge=0,
         le=1000,
-        description="Maximum number of transcript segments to include per conversation. Use -1 for no limit.",
+        description="Maximum number of transcript segments to include per conversation.",
     ),
     authorization: Optional[str] = Header(None),
 ) -> Dict[str, Any]:
@@ -446,7 +461,7 @@ def search_conversations_via_integration(
         raise HTTPException(status_code=403, detail="Invalid API key")
 
     # Verify if the app exists
-    app = apps_db.get_app_by_id_db(app_id)
+    app = apps_utils.get_app_for_execution(app_id, uid)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -454,10 +469,12 @@ def search_conversations_via_integration(
     enabled_plugins = redis_db.get_enabled_apps(uid)
     if app_id not in enabled_plugins:
         raise HTTPException(status_code=403, detail="App is not enabled for this user")
+    require_account_open_to_apps(uid)
 
     # Check if the app has the capability to read conversations
     if not apps_utils.app_can_read_conversations(app):
         raise HTTPException(status_code=403, detail="App does not have the capability to read conversations")
+    _charge_read_quota(app_id, uid, "integration:search")
 
     # Convert ISO datetime strings to Unix timestamps if provided
     start_timestamp = None
@@ -493,16 +510,20 @@ def search_conversations_via_integration(
                 detail="Invalid end_date format. Use ISO format (YYYY-MM-DDTHH:MM:SS.sssZ) or YYYY-MM-DD",
             )
 
+    history = history_gate.HistoryGate(uid)
+    start_timestamp = history.floor_timestamp(start_timestamp)
+
     # Search conversations
-    search_results = search_conversations(
-        query=search_request.query,
-        page=cast(int, search_request.page),
-        per_page=cast(int, search_request.per_page),
-        uid=uid,
-        include_discarded=cast(bool, search_request.include_discarded),
-        start_date=cast(int, start_timestamp),
-        end_date=cast(int, end_timestamp),
-    )
+    with _retry_if_unreadable():
+        search_results = search_conversations(
+            query=search_request.query,
+            page=cast(int, search_request.page),
+            per_page=cast(int, search_request.per_page),
+            uid=uid,
+            include_discarded=cast(bool, search_request.include_discarded),
+            start_date=cast(int, start_timestamp),
+            end_date=cast(int, end_timestamp),
+        )
 
     # Extract conversation IDs from search results
     conversation_ids = [conv.get('id') for conv in search_results['items']]
@@ -512,25 +533,25 @@ def search_conversations_via_integration(
     if conversation_ids:
         # Hydration must honour the same include_discarded the search above ran with, or a
         # discarded match is dropped here after the search window already moved past it.
-        full_conversations = conversations_db.get_conversations_by_id(
-            uid,
-            conversation_ids,
-            include_discarded=cast(bool, search_request.include_discarded),
-        )
+        with _retry_if_unreadable():
+            full_conversations = conversations_db.get_conversations_by_id(
+                uid,
+                conversation_ids,
+                include_discarded=cast(bool, search_request.include_discarded),
+            )
+            full_conversations = media_disclosure.visible_cards(uid, full_conversations, for_search=True)
 
     # Convert database conversations to integration model
     conversation_items: List[integration_models.ConversationItem] = []
     for conv in full_conversations:
+        if history.hides(conv):
+            continue
         try:
             redact_conversation_for_integration(conv)
             item = integration_models.ConversationItem.model_validate(conv)
 
             # Limit transcript segments
-            if (
-                max_transcript_segments != -1
-                and item.transcript_segments
-                and len(item.transcript_segments) > max_transcript_segments
-            ):
+            if item.transcript_segments and len(item.transcript_segments) > max_transcript_segments:
                 item.transcript_segments = item.transcript_segments[:max_transcript_segments]
 
             conversation_items.append(item)
@@ -566,7 +587,7 @@ def send_notification_via_integration(
         raise HTTPException(status_code=403, detail="Invalid API key")
 
     # Verify if the app exists
-    app_data = cast(Optional[Dict[str, Any]], apps_utils.get_available_app_by_id(app_id, uid))  # type: ignore[reportUnknownMemberType]  # utils.apps.get_available_app_by_id returns bare dict
+    app_data = cast(Optional[Dict[str, Any]], apps_utils.get_available_app_by_id(app_id, uid, fresh=True))  # type: ignore[reportUnknownMemberType]  # utils.apps.get_available_app_by_id returns bare dict
     if not app_data:
         raise HTTPException(status_code=404, detail='App not found')
 
@@ -576,26 +597,29 @@ def send_notification_via_integration(
     user_enabled = set(get_enabled_apps(uid))
     if app_id not in user_enabled:
         raise HTTPException(status_code=403, detail='User does not have this app installed')
+    require_account_open_to_apps(uid, 'User does not have this app installed')
 
-    # Check rate limit
-    allowed, remaining, reset_time, retry_after = check_rate_limit(app.id, uid)
+    outcome = dispatch_notification(
+        NotificationIntent.app_integration(
+            user_id=uid,
+            app_name=app.name,
+            app_id=app.id,
+            message=message,
+            source='api.v2.integration',
+            policy=NotificationPolicy.EXTERNAL_APP_HOURLY,
+        )
+    )
+    if outcome.rate_limit is None:
+        raise RuntimeError('external app notification dispatch did not return rate-limit metadata')
+    headers = outcome.rate_limit.headers()
 
-    # Add rate limit headers to response
-    headers = {
-        'X-RateLimit-Limit': str(MAX_NOTIFICATIONS_PER_HOUR),
-        'X-RateLimit-Remaining': str(remaining),
-        'X-RateLimit-Reset': str(reset_time),
-    }
-
-    if not allowed:
-        headers['Retry-After'] = str(retry_after)
+    if outcome.status == NotificationDispatchStatus.SUPPRESSED:
         return JSONResponse(
             status_code=429,
             headers=headers,
-            content={'detail': f'Rate limit exceeded. Maximum {MAX_NOTIFICATIONS_PER_HOUR} notifications per hour.'},
+            content={'detail': f'Rate limit exceeded. Maximum {APP_NOTIFICATION_LIMIT} notifications per hour.'},
         )
 
-    send_app_notification(uid, app.name, app.id, message)
     return JSONResponse(status_code=200, headers=headers, content={'status': 'Ok'})
 
 
@@ -610,7 +634,7 @@ def get_tasks_via_integration(
     app_id: str,
     uid: str,
     limit: int = Query(100, ge=1, le=1000),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=10000),
     completed: Optional[bool] = Query(None, description="Filter by completion status"),
     conversation_id: Optional[str] = Query(None, description="Filter by conversation ID"),
     start_date: Optional[Union[datetime, str]] = Query(
@@ -646,16 +670,18 @@ def get_tasks_via_integration(
     if not verify_api_key(app_id, api_key):
         raise HTTPException(status_code=403, detail="Invalid API key")
 
-    app = apps_db.get_app_by_id_db(app_id)
+    app = apps_utils.get_app_for_execution(app_id, uid)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
     enabled_plugins = redis_db.get_enabled_apps(uid)
     if app_id not in enabled_plugins:
         raise HTTPException(status_code=403, detail="App is not enabled for this user")
+    require_account_open_to_apps(uid)
 
     if not apps_utils.app_can_read_tasks(app):
         raise HTTPException(status_code=403, detail="App does not have the capability to read tasks")
+    _charge_read_quota(app_id, uid, "integration:tasks_read")
 
     if isinstance(start_date, str) and start_date:
         try:
@@ -718,13 +744,14 @@ def get_tasks_via_integration(
         due_end_date=cast(Optional[datetime], due_end_date),
         limit=limit,
         offset=offset,
+        extra_fields=TASK_SOURCE_FIELDS,
     )
 
     task_items: List[integration_models.TaskItem] = []
-    for task in tasks:
+    for task in visible_action_items(uid, tasks):
         task_data = task.copy()
         if task_data.get('is_locked', False):
-            description = task_data.get('description', '')
+            description = task_data.get('description') or ''
             task_data['description'] = (description[:70] + '...') if len(description) > 70 else description
         try:
             task_items.append(integration_models.TaskItem(**task_data))

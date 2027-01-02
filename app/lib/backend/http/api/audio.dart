@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/schema/gen/audio_wire.g.dart' as wire;
 import 'package:omi/env/env.dart';
@@ -63,12 +64,14 @@ class ConversationAudioUrlInfo {
       duration: generated.duration,
       capturedDuration: generated.capturedDuration,
       spans: generated.spans
-          .map((s) => ConversationAudioSpan(
-                fileId: s.fileId,
-                wallOffset: s.wallOffset,
-                artifactOffset: s.artifactOffset,
-                len: s.len,
-              ))
+          .map(
+            (s) => ConversationAudioSpan(
+              fileId: s.fileId,
+              wallOffset: s.wallOffset,
+              artifactOffset: s.artifactOffset,
+              len: s.len,
+            ),
+          )
           .toList(),
     );
   }
@@ -76,8 +79,8 @@ class ConversationAudioUrlInfo {
   bool get isCached => status == 'cached' && signedUrl != null;
 }
 
-/// Response of the /urls endpoint. While any file is pending the backend is
-/// building its playback artifact; poll again after [pollAfterMs].
+/// Response of the /urls endpoint. When audio is being prepared, poll again
+/// after [pollAfterMs].
 class AudioUrlsResponse {
   final List<AudioFileUrlInfo> files;
   final ConversationAudioUrlInfo? conversationAudio;
@@ -99,8 +102,12 @@ class AudioUrlsResponse {
     );
   }
 
-  /// 'unavailable' is terminal (source chunks gone) — not worth polling for.
-  bool get hasPending => files.any((f) => !f.isCached && f.status != 'unavailable');
+  bool get hasPending {
+    if (files.isNotEmpty) return files.any((f) => !f.isCached && f.status != 'unavailable');
+    // An empty list can mean audio metadata is still being built.
+    final artifact = conversationAudio;
+    return artifact == null ? (pollAfterMs ?? 0) > 0 : artifact.status == 'pending';
+  }
 
   /// Playback can start as soon as EITHER the conversation artifact or the
   /// full per-part set is ready — poll loops exit on this, not [hasPending].
@@ -143,24 +150,25 @@ Future<void> precacheConversationAudio(String conversationId) async {
 /// Get signed URLs for audio files in a conversation.
 /// Returns direct GCS URLs when cached; pending files are being built
 /// server-side and should be re-polled after [AudioUrlsResponse.pollAfterMs].
-Future<AudioUrlsResponse> getConversationAudioSignedUrls(String conversationId) async {
-  try {
-    final headers = await buildHeaders(requireAuthCheck: true);
-    final response = await makeApiCall(
-      url: '${Env.apiBaseUrl}v1/sync/audio/$conversationId/urls',
-      headers: headers,
-      method: 'GET',
-      body: '',
-    );
-
-    if (response == null || response.statusCode != 200) {
-      return AudioUrlsResponse(files: []);
-    }
-
-    final decoded = wire.GeneratedAudioUrlsResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
-    return AudioUrlsResponse.fromGenerated(decoded);
-  } catch (e) {
-    Logger.debug('Error getting audio signed URLs: $e');
-    return AudioUrlsResponse(files: []);
-  }
+/// Transport and HTTP failures stay distinguishable in the [ApiProblem]; a
+/// genuinely empty conversation still decodes to empty [AudioUrlsResponse.files].
+Future<ApiResult<AudioUrlsResponse>> getConversationAudioSignedUrls(
+  String conversationId, {
+  ApiSend? send,
+  ApiExecutionSeams? execution,
+}) {
+  return executeApi<AudioUrlsResponse>(
+    request: ApiRequest(url: '${Env.apiBaseUrl}v1/sync/audio/$conversationId/urls', method: 'GET'),
+    send: send,
+    execution: execution,
+    decode: (body) {
+      try {
+        final decoded = jsonDecode(body);
+        if (decoded is! Map<String, dynamic>) throw const FormatException('Expected audio urls object');
+        return AudioUrlsResponse.fromGenerated(wire.GeneratedAudioUrlsResponse.fromJson(decoded));
+      } catch (_) {
+        throw const FormatException('Invalid audio urls response');
+      }
+    },
+  );
 }

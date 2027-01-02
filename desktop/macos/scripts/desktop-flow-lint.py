@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -46,10 +47,53 @@ MANUAL_TIER = "manual"
 FAULT_TIER = "fault"
 ALLOWED_TIERS = {0, 1, 2, 3, MANUAL_TIER, FAULT_TIER}
 
+# Chat-first shell snapshots pin selectedTabIndex to nil
+# (DesktopHomeView.reportAutomationState). Waiting on it hangs forever.
+# Use state.chatFirstRoute (stableName) instead. This is a static tripwire.
+RETIRED_STATE_FIELDS = {
+    "selectedTabIndex": "always nil on the chat-first shell; wait on state.chatFirstRoute",
+}
+
 
 def fail(message: str) -> None:
     print(f"FAIL: {message}", file=sys.stderr)
     raise SystemExit(1)
+
+
+def sparse_excluded(flows_dir: Path) -> bool:
+    """True when the flows directory is tracked but cone-excluded (skip-worktree).
+
+    A cone-mode sparse checkout legitimately excludes desktop/macos/e2e: the
+    lint has no signal there (none of its inputs can have changed in this
+    worktree) and the dense CI run enforces it. A user deletion keeps its
+    'H ' tag and keeps failing closed.
+    """
+    candidate = flows_dir
+    while not candidate.exists():
+        if candidate.parent == candidate:
+            return False
+        candidate = candidate.parent
+    top = subprocess.run(
+        ["git", "-C", str(candidate), "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        text=True,
+    )
+    if top.returncode != 0:
+        return False
+    root = Path(top.stdout.strip())
+    try:
+        relative = flows_dir.relative_to(root).as_posix()
+    except ValueError:
+        return False
+    result = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-t", "--", relative],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        return False
+    lines = result.stdout.splitlines()
+    return bool(lines) and all(line.startswith("S ") for line in lines)
 
 
 def registered_actions() -> set[str]:
@@ -123,6 +167,30 @@ def is_typed_flow(flow: dict, steps: list) -> bool:
     return any(any(key in step for key in TYPED_STEP_KEYS) for step in steps if isinstance(step, dict))
 
 
+def retired_state_field_errors(path: Path, step: dict) -> list[str]:
+    errors: list[str] = []
+    step_id = step.get("id", "?")
+    for field in ("wait", "state.expect"):
+        payload = step.get(field)
+        if not isinstance(payload, dict):
+            continue
+        mappings = [payload]
+        nested = payload.get("equals")
+        if field == "state.expect" and isinstance(nested, dict):
+            mappings.append(nested)
+        for mapping in mappings:
+            for key in mapping:
+                if key == "equals":
+                    continue
+                leaf = str(key).rsplit(".", 1)[-1]
+                reason = RETIRED_STATE_FIELDS.get(leaf)
+                if reason:
+                    errors.append(
+                        f"{path.name}: step {step_id} {field} uses retired {key}; {reason}"
+                    )
+    return errors
+
+
 def lint_flow(path: Path, actions: set[str]) -> list[str]:
     errors: list[str] = []
     flow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
@@ -152,6 +220,11 @@ def lint_flow(path: Path, actions: set[str]) -> list[str]:
         errors.append(f"{path.name}: steps must be a list")
         return errors
 
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        errors.extend(retired_state_field_errors(path, step))
+
     if not is_typed_flow(flow, steps):
         return errors
 
@@ -176,6 +249,12 @@ def main() -> int:
 
     flows_dir = Path(args.flows_dir)
     if not flows_dir.is_dir():
+        if sparse_excluded(flows_dir):
+            print(
+                "desktop-flow-lint: skipped (flows directory is outside this "
+                "checkout's sparse scope; the dense CI run enforces it)"
+            )
+            return 0
         fail(f"flows directory missing: {flows_dir}")
 
     actions = registered_actions()

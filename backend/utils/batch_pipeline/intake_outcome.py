@@ -1,0 +1,52 @@
+"""Per-upload batch intake routing outcome at the v2 sync admission seam.
+
+An upload request counts ``batch`` when it admitted fresh work into batch
+intake. Legacy sync transcription is deleted (plan C C11), so an upload that
+batch declines keeps its audio and lands on no legacy outcome. Uploads that
+follow a prior durable owner carry no fresh decision and are not counted.
+"""
+
+from dataclasses import dataclass
+
+from prometheus_client import Counter
+
+from utils.observability.reasons import (
+    BatchIntakeOutcome,
+    ReasonFamily,
+    reason_label,
+    reason_values,
+)
+
+OUTCOMES = reason_values(BatchIntakeOutcome)
+INTAKE_OUTCOMES = Counter(
+    'omi_batch_intake_outcome_total',
+    'Batch intake routing outcome per v2 sync upload request',
+    ('outcome',),
+)
+# Pre-initialise every child so rate() sees each series from the first scrape.
+INTAKE_OUTCOMES.labels(outcome='batch').inc(0)
+
+
+@dataclass
+class IntakeRouteEvidence:
+    """Fresh admission decisions observed while routing one upload request.
+
+    The router owns one instance per request and passes it down as ``evidence``;
+    each decision module marks only the decision it itself made. ``batch``
+    counts an upload only when this request admitted fresh work into batch
+    intake (``batch_accepted``): a re-ACK of prior batch custody, a fence or
+    unavailable response, and a rehomed final-pass owner
+    (``final_pass_owner_followed``) are follow-ons, not fresh admissions.
+    """
+
+    heavy_owner_excluded: bool = False
+    language_excluded: bool = False
+    batch_accepted: bool = False
+    final_pass_owner_followed: bool = False
+    detached_record: str | None = None
+
+
+def record_upload_outcome(outcome: BatchIntakeOutcome | str) -> None:
+    """Count one outcome; a non-member folds to ``unknown`` under the reason alert."""
+
+    INTAKE_OUTCOMES.labels(outcome=reason_label(ReasonFamily.SYNC_DISPATCH, outcome, BatchIntakeOutcome)).inc()

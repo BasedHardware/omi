@@ -9,6 +9,47 @@ import Foundation
 /// stored property is file-private to the main declaration.
 extension RewindDatabase {
 
+  /// Shared completed-bucket winner grain for cloud and local vector projections.
+  static let compactedScreenshotRankingSQL = """
+            SELECT id, ocrText, appName, windowTitle, embedding,
+                   ROW_NUMBER() OVER (
+                     PARTITION BY appName, COALESCE(windowTitle, ''),
+                                  CAST(strftime('%s', timestamp) AS INTEGER) / 300
+                     ORDER BY LENGTH(ocrText) DESC, id DESC
+                   ) AS bucketRank
+            FROM screenshots
+            WHERE ocrText IS NOT NULL
+              AND LENGTH(ocrText) >= 20
+              AND (CAST(strftime('%s', timestamp) AS INTEGER) / 300 + 1) * 300 <= ?
+    """
+
+  /// Completed-bucket winners that still have no vector, as a `FROM`/`WHERE` over alias `c`.
+  /// Binds the closed-bucket cutoff epoch.
+  ///
+  /// Ranking the whole history to find these read every retained OCR row, several seconds on a
+  /// long history. The delivery sweep already marks bucket losers `compacted` (3), so only rows it
+  /// kept can be winners, and each of those is compared with the rows of its own five minutes.
+  /// The unary `+` keeps SQLite on the timestamp index; without it, it walks every row of the app.
+  static let compactedScreenshotVectorGapSQL = """
+        FROM screenshots c
+        WHERE c.embedding IS NULL
+          AND c.ocrText IS NOT NULL
+          AND c.screenActivitySyncState <> 3
+          AND LENGTH(c.ocrText) >= 20
+          AND (CAST(strftime('%s', c.timestamp) AS INTEGER) / 300 + 1) * 300 <= ?
+          AND NOT EXISTS (
+            SELECT 1 FROM screenshots b
+            WHERE b.timestamp >= strftime(
+                '%Y-%m-%d %H:%M:%S', CAST(strftime('%s', c.timestamp) AS INTEGER) / 300 * 300, 'unixepoch')
+              AND b.timestamp < strftime(
+                '%Y-%m-%d %H:%M:%S', (CAST(strftime('%s', c.timestamp) AS INTEGER) / 300 + 1) * 300, 'unixepoch')
+              AND +b.appName = c.appName
+              AND COALESCE(b.windowTitle, '') = COALESCE(c.windowTitle, '')
+              AND b.ocrText IS NOT NULL
+              AND (LENGTH(b.ocrText), b.id) > (LENGTH(c.ocrText), c.id)
+          )
+    """
+
   /// Store embedding BLOB for a screenshot
   func updateScreenshotEmbedding(id: Int64, embedding: Data) throws {
     guard let dbQueue = getDatabaseQueue() else {
@@ -23,10 +64,26 @@ extension RewindDatabase {
     }
   }
 
+  /// Final bounded admission check while the caller holds its per-row reservation.
+  func screenshotIDsMissingEmbeddings(_ ids: Set<Int64>) throws -> Set<Int64> {
+    guard !ids.isEmpty else { return [] }
+    guard let dbQueue = getDatabaseQueue() else { throw RewindError.databaseNotInitialized }
+    return try dbQueue.read { db in
+      Set(
+        try Int64.fetchAll(
+          db,
+          sql:
+            "SELECT id FROM screenshots WHERE embedding IS NULL AND id IN (\(ids.map(String.init).joined(separator: ",")))"
+        ))
+    }
+  }
+
   /// Get screenshots missing embeddings (for backfill)
-  func getScreenshotsMissingEmbeddings(limit: Int = 100) throws -> [(
-    id: Int64, ocrText: String, appName: String, windowTitle: String?
-  )] {
+  func getScreenshotsMissingEmbeddings(limit: Int = 100, olderThan cutoff: Date? = nil, excludingIDs: Set<Int64> = [])
+    throws -> [(
+      id: Int64, ocrText: String, appName: String, windowTitle: String?
+    )]
+  {
     guard let dbQueue = getDatabaseQueue() else {
       throw RewindError.databaseNotInitialized
     }
@@ -37,8 +94,14 @@ extension RewindDatabase {
         sql: """
               SELECT id, ocrText, appName, windowTitle FROM screenshots
               WHERE embedding IS NULL AND ocrText IS NOT NULL AND LENGTH(ocrText) >= 20
+              AND (? IS NULL OR (CAST(strftime('%s', timestamp) AS INTEGER) / 300 + 1) * 300 <= ?)
+                AND id NOT IN (\(excludingIDs.map(String.init).joined(separator: ",")))
               ORDER BY id LIMIT ?
-          """, arguments: [limit]
+          """,
+        arguments: [
+          cutoff.map { Int64($0.timeIntervalSince1970.rounded(.down)) },
+          cutoff.map { Int64($0.timeIntervalSince1970.rounded(.down)) }, limit,
+        ]
       ).compactMap { row in
         guard let id: Int64 = row["id"],
           let ocrText: String = row["ocrText"],
@@ -55,19 +118,11 @@ extension RewindDatabase {
   /// `cutoff` admits a bucket only once the whole bucket has closed — ranking a partially
   /// visible bucket would embed one winner now and a different winner once the rest ages in.
   /// See `ScreenActivitySyncService.bucketEligibilityCutoffEpoch`.
-  ///
-  /// `embedding` is projected into `ranked` even though the caller never reads it: the outer
-  /// filter runs against the CTE, not `screenshots`, so omitting it made SQLite reject the
-  /// statement at prepare time with `no such column: embedding` — on every call, for every
-  /// user, not just when a bucket had a winner. That threw out of `runBackfill`, so no
-  /// lossless-compaction account ever backfilled a screen vector. It read as a CI flake
-  /// because the desktop Swift phase only runs when a PR touches `desktop/`, so the
-  /// intervening green `main` runs had skipped the suite rather than passed it.
-  /// Ranking still happens before the filter, which is what keeps the query idempotent:
-  /// a bucket's winner is chosen among all its rows and drops out once it has an embedding.
-  func getCompactedScreenshotsMissingEmbeddings(limit: Int = 100, olderThan cutoff: Date) throws -> [(
-    id: Int64, ocrText: String, appName: String, windowTitle: String?
-  )] {
+  func getCompactedScreenshotsMissingEmbeddings(limit: Int = 100, olderThan cutoff: Date, excludingIDs: Set<Int64> = [])
+    throws -> [(
+      id: Int64, ocrText: String, appName: String, windowTitle: String?
+    )]
+  {
     guard let dbQueue = getDatabaseQueue() else {
       throw RewindError.databaseNotInitialized
     }
@@ -76,22 +131,10 @@ extension RewindDatabase {
       try Row.fetchAll(
         db,
         sql: """
-          WITH ranked AS (
-            SELECT id, ocrText, appName, windowTitle, embedding,
-                   ROW_NUMBER() OVER (
-                     PARTITION BY appName, COALESCE(windowTitle, ''),
-                                  CAST(strftime('%s', timestamp) AS INTEGER) / 300
-                     ORDER BY LENGTH(ocrText) DESC, id DESC
-                   ) AS bucketRank
-            FROM screenshots
-            WHERE ocrText IS NOT NULL
-              AND LENGTH(ocrText) >= 20
-              AND (CAST(strftime('%s', timestamp) AS INTEGER) / 300 + 1) * 300 <= ?
-          )
-          SELECT id, ocrText, appName, windowTitle
-          FROM ranked
-          WHERE bucketRank = 1 AND embedding IS NULL
-          ORDER BY id
+          SELECT c.id, c.ocrText, c.appName, c.windowTitle
+          \(Self.compactedScreenshotVectorGapSQL)
+            AND c.id NOT IN (\(excludingIDs.map(String.init).joined(separator: ",")))
+          ORDER BY c.id
           LIMIT ?
           """,
         arguments: [Int64(cutoff.timeIntervalSince1970.rounded(.down)), limit]
@@ -187,35 +230,33 @@ extension RewindDatabase {
   /// Re-open a previously completed backfill when compacted, OCR-bearing rows still lack vectors.
   /// This repairs the historical completed=1/processedCount=0 state without scanning or enqueueing
   /// more than one bounded launch will consume.
-  func rearmScreenshotEmbeddingBackfillIfNeeded(olderThan cutoff: Date) throws -> Bool {
+  func rearmScreenshotEmbeddingBackfillIfNeeded(olderThan cutoff: Date, compacted: Bool = true) throws -> Bool {
     guard let dbQueue = getDatabaseQueue() else {
       throw RewindError.databaseNotInitialized
     }
 
-    return try dbQueue.write { db in
-      let missingWinner =
-        try Bool.fetchOne(
-          db,
-          sql: """
-            WITH ranked AS (
-              SELECT embedding,
-                     ROW_NUMBER() OVER (
-                       PARTITION BY appName, COALESCE(windowTitle, ''),
-                                    CAST(strftime('%s', timestamp) AS INTEGER) / 300
-                       ORDER BY LENGTH(ocrText) DESC, id DESC
-                     ) AS bucketRank
-              FROM screenshots
-              WHERE ocrText IS NOT NULL
-                AND LENGTH(ocrText) >= 20
-                AND (CAST(strftime('%s', timestamp) AS INTEGER) / 300 + 1) * 300 <= ?
-            )
-            SELECT EXISTS(
-              SELECT 1 FROM ranked WHERE bucketRank = 1 AND embedding IS NULL
-            )
-            """,
-          arguments: [Int64(cutoff.timeIntervalSince1970.rounded(.down))]) ?? false
-      guard missingWinner else { return false }
+    // Checked on a reader: this runs every few minutes and usually finds nothing, so it must not
+    // hold the writer that capture needs.
+    let cutoffEpoch = Int64(cutoff.timeIntervalSince1970.rounded(.down))
+    let missingWinner = try dbQueue.read { db in
+      if compacted {
+        return try Bool.fetchOne(
+          db, sql: "SELECT EXISTS(SELECT 1 \(Self.compactedScreenshotVectorGapSQL))", arguments: [cutoffEpoch])
+          ?? false
+      }
+      // Uses idx_screenshots_missing_embedding; do not rank/scan the whole history
+      // to reopen the Stable legacy path after a brief unknown grant.
+      return try Bool.fetchOne(
+        db,
+        sql: """
+          SELECT EXISTS(SELECT 1 FROM screenshots
+            WHERE embedding IS NULL AND ocrText IS NOT NULL AND LENGTH(ocrText) >= 20
+              AND (CAST(strftime('%s', timestamp) AS INTEGER) / 300 + 1) * 300 <= ? LIMIT 1)
+          """, arguments: [cutoffEpoch]) ?? false
+    }
+    guard missingWinner else { return false }
 
+    return try dbQueue.write { db in
       try db.execute(
         sql: """
           UPDATE migration_status

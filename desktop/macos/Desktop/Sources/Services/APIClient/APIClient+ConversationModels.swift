@@ -1,4 +1,5 @@
 import Foundation
+import OmiSupport
 import OmiWAL
 
 // MARK: - Conversation Models (matching Flutter app)
@@ -9,6 +10,8 @@ enum ConversationStatus: String, Codable {
   case merging = "merging"
   case completed = "completed"
   case failed = "failed"
+  /// A status this version does not know. It says nothing about the work, so nothing is claimed.
+  case unknown = "unknown"
 }
 
 /// What the conversation row/header should communicate about a conversation's
@@ -20,6 +23,8 @@ enum ConversationDisplayState: Equatable {
   case titled(String)
   /// Pipeline is still running. Title will arrive soon.
   case processing
+  /// The recording has no transcript yet, so there is nothing to summarize again.
+  case awaitingTranscription(ConversationTranscriptionWait)
   /// Stored with the raw transcript only; the backend enriches it the first
   /// time it is opened (free-tier desktop capture). Nothing is running.
   case awaitingFirstOpen
@@ -33,6 +38,43 @@ enum ConversationDisplayState: Equatable {
   case untitledEmpty
   /// Pipeline reported failure. Reprocess affordance offered.
   case failed
+  /// The server's status is newer than this version. No badge and no action.
+  case unknown
+}
+
+/// Why a recording has no transcript, in the server's words. The server refuses to reprocess any
+/// of these: there is nothing to summarize.
+enum ConversationTranscriptionWait: Equatable {
+  /// Being transcribed now.
+  case transcribing
+  /// Late.
+  case delayed
+  /// Kept until the plan has transcription time for it.
+  case held
+  /// The server gave up on it, and nothing is scheduled.
+  case failed
+
+  var label: String {
+    switch self {
+    case .transcribing: return "Transcribing…"
+    case .delayed: return "Not transcribed yet"
+    case .held: return "Waiting to process"
+    case .failed: return "Couldn't transcribe"
+    }
+  }
+
+  var explanation: String {
+    switch self {
+    case .transcribing:
+      return "Your recording is being transcribed. The transcript will appear here when it is ready."
+    case .delayed:
+      return "This is taking longer than usual. The summary will appear once the transcript is ready."
+    case .held:
+      return "This recording is saved. Check your plan and usage to see when it can be transcribed."
+    case .failed:
+      return "This recording couldn't be transcribed."
+    }
+  }
 }
 
 enum ConversationSource: String, Codable {
@@ -101,10 +143,20 @@ enum TranscriptPresenceState: Equatable {
 struct CaptureAudioFile: Codable, Equatable, Identifiable {
   let id: String
   let duration: TimeInterval
+  /// Unix time of the part's earliest chunk: where its media timeline starts
+  /// on the wall clock. Nil for a part the device never stamped.
+  let firstChunkTimestamp: TimeInterval?
 
   init(_ wire: OmiAPI.AudioFile) {
     id = wire.id
     duration = wire.duration
+    firstChunkTimestamp = wire.chunkTimestamps.min()
+  }
+
+  init(id: String, duration: TimeInterval, firstChunkTimestamp: TimeInterval?) {
+    self.id = id
+    self.duration = duration
+    self.firstChunkTimestamp = firstChunkTimestamp
   }
 }
 
@@ -134,17 +186,97 @@ struct CaptureConversationAudio: Codable, Equatable {
   }
 }
 
+/// Conversations from different capture surfaces (desktop, pendant, phone) that
+/// recorded one event. Server-authored only after the captures are shown to
+/// share speech; `id` is the event identity and survives a change of primary.
+struct ServerCaptureGroup: Codable, Equatable {
+  struct Member: Codable, Equatable {
+    let id: String
+    let source: ConversationSource
+    let startedAt: Date?
+    let finishedAt: Date?
+  }
+
+  let id: String
+  let primaryId: String
+  let revision: Int
+  let members: [Member]
+
+  init(id: String, primaryId: String, revision: Int, members: [Member]) {
+    self.id = id
+    self.primaryId = primaryId
+    self.revision = revision
+    self.members = members
+  }
+
+  init(_ wire: OmiAPI.CaptureGroup) {
+    let date = { (raw: String?) in raw.flatMap(OmiISO8601.date(from:)) }
+    id = wire.id
+    primaryId = wire.primaryId
+    revision = wire.revision ?? 1
+    members = (wire.members ?? []).map {
+      Member(
+        id: $0.id, source: $0.source.flatMap(ConversationSource.init(rawValue:)) ?? .unknown,
+        startedAt: date($0.startedAt), finishedAt: date($0.finishedAt))
+    }
+  }
+}
+
+/// One list row per capture group, built only from rows the client has loaded.
+///
+/// Every member stays in the loaded list (paging offsets count server rows), so
+/// a member whose group has no other loaded member is shown as itself: grouping
+/// can hide a duplicate, never a conversation.
+enum CaptureGroupPresentation {
+  static func collapse(_ conversations: [ServerConversation]) -> [ServerConversation] {
+    let representatives = representativeIds(conversations)
+    return conversations.filter { conversation in
+      guard let group = conversation.captureGroup, let representative = representatives[group.id] else {
+        return true
+      }
+      return representative == conversation.id
+    }
+  }
+
+  /// Group id → the member shown for it, for groups with at least two loaded members.
+  private static func representativeIds(_ conversations: [ServerConversation]) -> [String: String] {
+    var loaded: [String: [ServerConversation]] = [:]
+    for conversation in conversations {
+      if let groupId = conversation.captureGroup?.id {
+        loaded[groupId, default: []].append(conversation)
+      }
+    }
+    var result: [String: String] = [:]
+    for (groupId, members) in loaded where members.count > 1 {
+      let primary = members.first { $0.id == $0.captureGroup?.primaryId }
+      result[groupId] = (primary ?? members[0]).id
+    }
+    return result
+  }
+}
+
 struct ServerConversation: Codable, Identifiable, Equatable {
   static func == (lhs: ServerConversation, rhs: ServerConversation) -> Bool {
     lhs.id == rhs.id && lhs.createdAt == rhs.createdAt && lhs.updatedAt == rhs.updatedAt
       && lhs.startedAt == rhs.startedAt
-      && lhs.finishedAt == rhs.finishedAt && lhs.structured == rhs.structured
+      && lhs.finishedAt == rhs.finishedAt && lhs.arrivalAt == rhs.arrivalAt && lhs.structured == rhs.structured
+      && lhs.isFromCache == rhs.isFromCache
+      && lhs.homeStep == rhs.homeStep
+      && lhs.transcriptionWaitState == rhs.transcriptionWaitState
+      && lhs.transcriptionAdmission == rhs.transcriptionAdmission
+      && lhs.tileState == rhs.tileState
       && lhs.status == rhs.status && lhs.discarded == rhs.discarded && lhs.deleted == rhs.deleted
-      && lhs.isLocked == rhs.isLocked && lhs.starred == rhs.starred && lhs.folderId == rhs.folderId
+      && lhs.isLocked == rhs.isLocked && lhs.visibility == rhs.visibility
+      && lhs.starred == rhs.starred && lhs.folderId == rhs.folderId
       && lhs.source == rhs.source
       && lhs.audioFiles == rhs.audioFiles
       && lhs.conversationAudio == rhs.conversationAudio
       && lhs.transcriptSegmentsIncluded == rhs.transcriptSegmentsIncluded
+      && lhs.localSummary == rhs.localSummary
+      && lhs.captureGroup == rhs.captureGroup
+      && lhs.audioTimelineVersion == rhs.audioTimelineVersion
+      && lhs.createdFromSegments == rhs.createdFromSegments
+      && lhs.meetingIdentity == rhs.meetingIdentity
   }
 
   let id: String
@@ -153,8 +285,15 @@ struct ServerConversation: Codable, Identifiable, Equatable {
   let updatedAt: Date?
   let startedAt: Date?
   let finishedAt: Date?
+  /// When the recording first reached the server. Nil from an older server and from the local cache.
+  let arrivalAt: Date?
+  /// Read from the local cache, which knows neither `arrivalAt` nor `deferred`. Such a row cannot
+  /// tell whether a run is stuck, so only the server's row offers Reprocess.
+  let isFromCache: Bool
 
   var structured: Structured
+  /// Attribution for the selected display-only on-device summary.
+  var localSummary: ConversationLocalSummary?
   var transcriptSegments: [TranscriptSegment]
   var transcriptSegmentsIncluded: Bool
   let geolocation: Geolocation?
@@ -169,17 +308,33 @@ struct ServerConversation: Codable, Identifiable, Equatable {
   /// bounded adapter.
   let audioFiles: [CaptureAudioFile]
   let conversationAudio: CaptureConversationAudio?
+  /// Provenance needed to decide whether transcript offsets have a stable wall-clock origin.
+  let audioTimelineVersion: Int?
+  /// Desktop `/from-segments` conversations anchor offsets to the client session start.
+  let createdFromSegments: Bool
+  /// Only explicit calendar identity can qualify a conversation as prior-meeting evidence.
+  let meetingIdentity: ConversationMeetingIdentity?
 
-  let status: ConversationStatus
+  var status: ConversationStatus
+  /// Optional server Home projection; status remains the pipeline state.
+  var tileState: String?
+  var homeStep: String?
+  /// `overdue` or `failed` while the server still owes this recording a transcript.
+  let transcriptionWaitState: String?
+  /// `processing`, or `allowance_held` while the plan has no transcription time for it.
+  let transcriptionAdmission: String?
   let discarded: Bool
   let deleted: Bool
   let isLocked: Bool
+  let visibility: String
   var starred: Bool
   let folderId: String?
   let inputDeviceName: String?
   // Lazy processing: true while only the raw transcript is stored (no LLM summary yet);
   // cleared once enriched on first open (get_conversation_by_id).
   let deferred: Bool
+  /// Cross-surface event membership; nil for a conversation captured by one surface.
+  var captureGroup: ServerCaptureGroup?
 
   enum CodingKeys: String, CodingKey {
     case id
@@ -188,6 +343,7 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     case startedAt = "started_at"
     case finishedAt = "finished_at"
     case structured
+    case localSummary = "local_summary"
     case transcriptSegments = "transcript_segments"
     case geolocation
     case photos
@@ -195,9 +351,14 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     case source
     case language
     case status
+    case tileState = "tile_state"
+    case homeStep = "home_step"
+    case transcriptionWaitState = "transcription_wait"
+    case transcriptionAdmission = "transcription_admission"
     case discarded
     case deleted
     case isLocked = "is_locked"
+    case visibility
     case starred
     case folderId = "folder_id"
     case inputDeviceName = "input_device_name"
@@ -209,15 +370,27 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     // The domain model adapts wire string-dates into Date via the APIClient
     // decoder's ISO8601 strategy, preserves tolerant defaults, and tracks
     // whether transcript_segments was present in the response.
-    let wire = try OmiAPI.Conversation(from: decoder)
+    let wire = try ConversationProjectionRendering.decodeWire(from: decoder)
     let container = try decoder.container(keyedBy: CodingKeys.self)
 
     id = wire.id
     createdAt = try Self.parseDate(wire.createdAt, decoder: decoder)
     updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt)
-    startedAt = try Self.parseOptionalDate(wire.startedAt, decoder: decoder)
-    finishedAt = try Self.parseOptionalDate(wire.finishedAt, decoder: decoder)
-    structured = Structured(wire.structured)
+    // Microsecond precision: `started_at` is the origin of the screenshot selection fingerprint
+    // the server stamps, and a formatter that stops at milliseconds disagrees with it.
+    startedAt = try Self.parseOptionalDate(wire.startedAt, decoder: decoder).map {
+      Self.restoringMicroseconds(of: wire.startedAt, to: $0)
+    }
+    finishedAt = try Self.parseOptionalDate(wire.finishedAt, decoder: decoder).map {
+      Self.restoringMicroseconds(of: wire.finishedAt, to: $0)
+    }
+    isFromCache = false
+    arrivalAt = try? Self.parseOptionalDate(wire.arrivalAt, decoder: decoder)
+    let rendered = ConversationProjectionRendering.resolve(
+      wire, transcriptIncluded: container.contains(.transcriptSegments))
+    structured = rendered.structured
+    localSummary =
+      try rendered.localSummary ?? container.decodeIfPresent(ConversationLocalSummary.self, forKey: .localSummary)
     // container.contains distinguishes `"transcript_segments": null` (present,
     // empty) from the key being absent (omitted). wire.transcriptSegments is
     // nil for both, so we must check the container directly.
@@ -230,26 +403,32 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     language = wire.language
     audioFiles = (wire.audioFiles ?? []).map(CaptureAudioFile.init)
     conversationAudio = wire.conversationAudio.map(CaptureConversationAudio.init)
-    status = wire.status.map { ConversationStatus(rawValue: $0.rawValue) ?? .completed } ?? .completed
+    audioTimelineVersion = wire.audioTimeline?.version
+    createdFromSegments =
+      (wire.externalData?["from_segments_client_session_id"]?.value as? String)?.isEmpty == false
+    meetingIdentity =
+      ConversationMeetingIdentity(calendarContext: wire.externalData?["calendar_meeting_context"]?.value)
+      ?? wire.calendarEvent.map(ConversationMeetingIdentity.init)
+    status = wire.status.map { ConversationStatus(rawValue: $0.rawValue) ?? .unknown } ?? .completed
+    homeStep = try container.decodeIfPresent(String.self, forKey: .homeStep)
+    transcriptionWaitState = try? container.decodeIfPresent(String.self, forKey: .transcriptionWaitState)
+    transcriptionAdmission = try? container.decodeIfPresent(String.self, forKey: .transcriptionAdmission)
     discarded = wire.discarded ?? false
     deleted = false  // backend REST Conversation schema does not expose deleted
     isLocked = wire.isLocked ?? false
+    // Visibility is optional on older payloads. A malformed Siri-only field
+    // must not reject the entire app conversation page.
+    visibility = (try? container.decode(String.self, forKey: .visibility)) ?? "private"
     starred = wire.starred ?? false
     folderId = wire.folderId
     inputDeviceName = wire.clientDeviceId
+    tileState = wire.tileState
     deferred = wire.deferred ?? false
+    captureGroup = wire.captureGroup.map(ServerCaptureGroup.init)
   }
 
-  // Date helpers shared with Event/Structured adapters.
-  private nonisolated(unsafe) static let fractionalFormatter: ISO8601DateFormatter = {
-    let f = ISO8601DateFormatter()
-    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    return f
-  }()
-  private nonisolated(unsafe) static let standardFormatter = ISO8601DateFormatter()
-
   private static func parseDate(_ s: String, decoder: Decoder) throws -> Date {
-    if let d = fractionalFormatter.date(from: s) ?? standardFormatter.date(from: s) { return d }
+    if let d = OmiISO8601.date(from: s) { return d }
     throw DecodingError.dataCorrupted(
       .init(
         codingPath: decoder.codingPath,
@@ -262,6 +441,18 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     return try parseDate(s, decoder: decoder)
   }
 
+  /// `ISO8601DateFormatter` keeps three fractional digits. Re-apply the wire's sub-millisecond
+  /// digits (up to microseconds, which is all Firestore and Python carry) to the parsed instant.
+  static func restoringMicroseconds(of wire: String?, to parsed: Date) -> Date {
+    guard let wire,
+      let range = wire.range(of: #"(?<=T\d{2}:\d{2}:\d{2}\.)\d{4,}"#, options: .regularExpression)
+    else { return parsed }
+    let digits = String(wire[range].prefix(6)).padding(toLength: 6, withPad: "0", startingAt: 0)
+    guard let microseconds = Int64(digits) else { return parsed }
+    let wholeSeconds = parsed.timeIntervalSince1970.rounded(.down)
+    return Date(timeIntervalSince1970: wholeSeconds + Double(microseconds) / 1_000_000)
+  }
+
   /// Memberwise initializer for creating from local storage
   init(
     id: String,
@@ -269,6 +460,8 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     updatedAt: Date? = nil,
     startedAt: Date?,
     finishedAt: Date?,
+    arrivalAt: Date? = nil,
+    isFromCache: Bool = false,
     structured: Structured,
     transcriptSegments: [TranscriptSegment],
     transcriptSegmentsIncluded: Bool,
@@ -279,21 +472,34 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     language: String?,
     audioFiles: [CaptureAudioFile] = [],
     conversationAudio: CaptureConversationAudio? = nil,
+    audioTimelineVersion: Int? = nil,
+    createdFromSegments: Bool = false,
+    meetingIdentity: ConversationMeetingIdentity? = nil,
     status: ConversationStatus,
+    homeStep: String? = nil,
+    tileState: String? = nil,
+    transcriptionWaitState: String? = nil,
+    transcriptionAdmission: String? = nil,
     discarded: Bool,
     deleted: Bool,
     isLocked: Bool,
+    visibility: String = "private",
     starred: Bool,
     folderId: String?,
     inputDeviceName: String?,
-    deferred: Bool = false
+    deferred: Bool = false,
+    localSummary: ConversationLocalSummary? = nil,
+    captureGroup: ServerCaptureGroup? = nil
   ) {
     self.id = id
     self.createdAt = createdAt
     self.updatedAt = updatedAt
     self.startedAt = startedAt
     self.finishedAt = finishedAt
+    self.arrivalAt = arrivalAt
+    self.isFromCache = isFromCache
     self.structured = structured
+    self.localSummary = localSummary
     self.transcriptSegments = transcriptSegments
     self.transcriptSegmentsIncluded = transcriptSegmentsIncluded
     self.geolocation = geolocation
@@ -303,14 +509,23 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     self.language = language
     self.audioFiles = audioFiles
     self.conversationAudio = conversationAudio
+    self.audioTimelineVersion = audioTimelineVersion
+    self.createdFromSegments = createdFromSegments
+    self.meetingIdentity = meetingIdentity
     self.status = status
+    self.homeStep = homeStep
+    self.tileState = tileState
+    self.transcriptionWaitState = transcriptionWaitState
+    self.transcriptionAdmission = transcriptionAdmission
     self.discarded = discarded
     self.deleted = deleted
     self.isLocked = isLocked
+    self.visibility = visibility
     self.starred = starred
     self.folderId = folderId
     self.inputDeviceName = inputDeviceName
     self.deferred = deferred
+    self.captureGroup = captureGroup
   }
 
   /// Returns the title from structured data, or a fallback.
@@ -326,20 +541,26 @@ struct ServerConversation: Codable, Identifiable, Equatable {
 
   /// What a row/header should actually render for this conversation's state.
   ///
-  /// Four cases the UI used to collapse into the same "Untitled" string:
+  /// Five cases the UI used to collapse into the same "Untitled" string:
   /// 1. processing / in-progress / merging → "Processing…" (no real title yet)
   /// 2. locked (subscription gating) → "Locked"
-  /// 3. completed but empty title + non-trivial transcript → "Untitled" with
+  /// 3. no transcript → `transcriptionWait`, ahead of `failed`: the server projects a late
+  ///    transcript as a failed step, and there is nothing for the reader to retry.
+  /// 4. completed but empty title + non-trivial transcript → "Untitled" with
   ///    a reprocess affordance — the LLM didn't produce a title, usually a
   ///    transient processing failure that's recoverable.
-  /// 4. genuinely empty/short capture → "Untitled", no CTA (probably ambient
+  /// 5. genuinely empty/short capture → "Untitled", no CTA (probably ambient
   ///    noise; pushing reprocess would just burn tokens).
   var displayState: ConversationDisplayState {
     if isLocked {
       return .locked
     }
+    if let transcriptionWait { return .awaitingTranscription(transcriptionWait) }
+    if homeStep == "failed" { return .failed }
     switch status {
     case .inProgress, .processing, .merging:
+      // The server already shows this one as finished under its outline title.
+      if homeStep == "ready", let knownTitle { return .titled(knownTitle) }
       // A deferred row wears `processing` on the wire only so the client
       // re-fetches on open. Nothing is running for it, so it must not look
       // like — or be timed like — a live pipeline.
@@ -347,9 +568,7 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     case .failed:
       return .failed
     case .completed:
-      if !structured.title.isEmpty {
-        return .titled(structured.title)
-      }
+      if let knownTitle { return .titled(knownTitle) }
       // Heuristic: a "real" conversation has at least one transcript segment
       // long enough to plausibly have content (≥ 5 words). Below that, it's
       // probably ambient/accidental capture and we shouldn't push reprocess.
@@ -357,7 +576,39 @@ struct ServerConversation: Codable, Identifiable, Equatable {
         seg.text.split(whereSeparator: { $0.isWhitespace }).count >= 5
       }
       return hasRecoverableContent ? .untitledRecoverable : .untitledEmpty
+    case .unknown:
+      return .unknown
     }
+  }
+
+  /// The conversation's own name, or nil while it has none. The server writes its stand-ins for a
+  /// recording without a transcript into the title, where every such recording would share one name.
+  private var knownTitle: String? {
+    // Display-only citation repair (`[s01234]`, `Speaker_00` in legacy titles); rename
+    // edits `structured.title`. A title that is only debris reads as untitled.
+    let title = ConversationSummarySelection.presentableTitle(
+      structured.title, segments: transcriptSegments
+    ).trimmingCharacters(in: .whitespacesAndNewlines)
+    return title.isEmpty || title == Self.transcribingTitle || title == Self.notTranscribedTitle ? nil : title
+  }
+
+  private static let transcribingTitle = "Transcribing…"
+  private static let notTranscribedTitle = "Couldn't transcribe"
+
+  /// An open recording is visible only once it has a name of its own.
+  var openRecordingTitle: String? {
+    guard status == .inProgress, source == .omi || source == nil, !isLocked, !discarded, !deleted,
+      homeStep != "noise", displayState == .processing
+    else { return nil }
+    return knownTitle
+  }
+
+  /// A resumed recording carries the title but clears the gist while speech is coming in.
+  var openRecordingPreview: String? {
+    guard openRecordingTitle != nil else { return nil }
+    let gist = structured.overview.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !gist.isEmpty { return gist }
+    return ["Listening", knownDuration].compactMap { $0 }.joined(separator: " · ")
   }
 
   /// Identity for a row that has no LLM title yet: the first substantive
@@ -373,19 +624,82 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     ConversationProcessingProgress.provisionalTitle(from: transcriptSegments) != nil
   }
 
+  /// True when `displayTitle` is the conversation's own words rather than the clock.
+  var hasIdentifyingTitle: Bool { knownTitle != nil || hasTranscriptProvisionalTitle }
+
+  /// True when `displayTitle` ends with the start time ("Recording at 7:02 AM", or the server's
+  /// "Recording · 7:02 AM"), so the line under it need not repeat it.
+  var titleSaysStartTime: Bool {
+    displayTitle.hasSuffix(" " + Self.provisionalTimeFormatter.string(from: startedAt ?? createdAt))
+  }
+
   private static let provisionalTimeFormatter: DateFormatter = {
     let f = DateFormatter()
     f.dateFormat = "h:mm a"
     return f
   }()
 
+  /// Why there is no transcript, or nil when that is not the story. The one reading of the server's
+  /// transcription fields: rows, detail, badge and Activity all follow it. A value this version
+  /// does not know falls through to the conversation's own status.
+  var transcriptionWait: ConversationTranscriptionWait? {
+    if isLocked || deferred { return nil }
+    if transcriptionAdmission == "allowance_held" { return .held }
+    if transcriptionAdmission == "processing" { return .transcribing }
+    if transcriptionWaitState == "overdue" { return .delayed }
+    // A failure receipt has no retry behind it unless an admission above says so.
+    if transcriptionWaitState == "failed" { return .failed }
+    // Detail responses carry no Home step; their tile state and stand-in title say the same.
+    switch homeStep {
+    case "transcribing": return .transcribing
+    case "failed", "ready", "writing_notes", "noise": return nil
+    default:
+      if status == .completed && structured.title == Self.notTranscribedTitle && transcriptSegments.isEmpty {
+        return .failed
+      }
+      let isTranscribing =
+        tileState == "transcribing" || (structured.title == Self.transcribingTitle && transcriptSegments.isEmpty)
+      return status == .processing && isTranscribing ? .transcribing : nil
+    }
+  }
+
+  /// Whether this belongs under "Needs attention": the server gave up on it, or its transcript is
+  /// late. A detail carries no Home step, so there the wait says it.
+  var needsAttention: Bool {
+    transcriptionAdmission != "processing"
+      && (homeStep == "failed" || status == .failed
+        || (homeStep == nil && (transcriptionWait == .delayed || transcriptionWait == .failed)))
+  }
+
+  /// Whether an app has anything to summarize. A list row omits its transcript, which is not the
+  /// same as a detail that came back without one.
+  var canSummarizeWithApps: Bool {
+    guard transcriptionWait == nil, displayState != .unknown else { return false }
+    return knownTitle != nil || !transcriptSegmentsIncluded || !transcriptSegments.isEmpty || !photos.isEmpty
+  }
+
+  /// Detail polling also follows transcription/deferred rows, unlike the summary badge.
+  var needsProcessingDetailRefresh: Bool {
+    homeStep != "failed" && (deferred || status == .processing)
+  }
+
+  var showsSummaryProcessing: Bool {
+    homeStep != "failed" && transcriptionWait == nil && (deferred || status == .processing)
+  }
+
   /// The string a row/header should display in the title slot.
   var displayTitle: String {
     switch displayState {
     case .titled(let title): return title
-    case .processing, .awaitingFirstOpen: return provisionalTitle
-    case .locked: return "Locked"
-    case .failed: return "Failed to process"
+    // The badge names the state. A shared "Failed to process" or "Transcribing…" here would leave
+    // two recordings with one name.
+    case .processing, .awaitingFirstOpen, .awaitingTranscription, .failed, .unknown:
+      return knownTitle ?? provisionalTitle
+    // Matches the badge's waiting copy; rows/header that show the badge skip
+    // the title text so the pill is not duplicated beside itself. Plain-string
+    // callers (Spine tiles, link lists, accessibility) still get honest copy.
+    case .locked: return "Waiting"
+    case .untitledEmpty where transcriptSegments.isEmpty: return provisionalTitle
     case .untitledRecoverable, .untitledEmpty: return "Untitled"
     }
   }
@@ -394,6 +708,7 @@ struct ServerConversation: Codable, Identifiable, Equatable {
   /// recover it by re-running the LLM processing step. Drives the "Reprocess"
   /// affordance in the UI.
   var canReprocess: Bool {
+    guard !isFromCache else { return false }
     switch displayState {
     case .untitledRecoverable, .failed: return true
     default: return false
@@ -445,23 +760,18 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     return span
   }
 
-  /// Formatted duration string (e.g., "5m 30s")
+  /// Formatted duration string ("8s", "5m 30s", "1h 5m").
   var formattedDuration: String {
-    let duration = durationInSeconds
-    let minutes = duration / 60
-    let seconds = duration % 60
-    if minutes > 0 {
-      return "\(minutes)m \(seconds)s"
-    }
-    return "\(seconds)s"
+    OmiDateFormat.duration(Double(durationInSeconds))
   }
 
-  /// Full transcript as a single string
+  /// `formattedDuration` for a line of facts, or nil while the length is not known.
+  var knownDuration: String? { durationInSeconds > 0 ? formattedDuration : nil }
+
+  /// Full transcript as a single string, speakers unnamed ("You", "Speaker N"). Surfaces that know
+  /// the user's people use `SpeakerLabelFormatter(people:).transcript(_:)` instead.
   var transcript: String {
-    transcriptSegments.map { segment in
-      let speaker = segment.isUser ? "You" : "Speaker \(segment.speakerId)"
-      return "\(speaker): \(segment.text)"
-    }.joined(separator: "\n\n")
+    SpeakerLabelFormatter(names: [:]).transcript(transcriptSegments)
   }
 
   var transcriptPresenceState: TranscriptPresenceState {
@@ -482,13 +792,9 @@ struct ServerConversation: Codable, Identifiable, Equatable {
   }
 }
 
-/// One headed block of the conversation's written summary.
-///
-/// The backend moved the substance of a summary out of `overview` and into these when the notes
-/// pipeline landed: `overview` became a single short compatibility paragraph, and the headed
-/// detail — what was discussed, the friction, the follow-ups — lives here. The generated wire DTO
-/// has carried them since; this domain model did not, so every desktop surface was rendering the
-/// compatibility paragraph and calling it the summary.
+/// One headed block of the conversation's written summary. The overview may be a compatibility
+/// projection of these sections or an explicit legacy/user-edited body; the selection policy owns
+/// which representation is displayed.
 struct SummarySection: Codable, Equatable, Identifiable {
   var id: String { heading }
   let heading: String
@@ -515,8 +821,7 @@ struct Structured: Codable, Equatable {
   let category: String
   let actionItems: [ActionItem]
   let events: [Event]
-  /// The headed blocks the backend writes the real summary into. Empty for captures processed
-  /// before the notes pipeline, which is why every reader must fall back to `overview`.
+  /// Headed summary blocks. Older captures may omit them; the selection policy then uses overview.
   let sections: [SummarySection]
 
   init(from decoder: Decoder) throws {
@@ -557,8 +862,10 @@ struct Structured: Codable, Equatable {
       OmiAPI.ActionItem(
         candidateAction: nil, captureConfidence: nil, captureKind: nil, captureOwner: $0.captureOwner,
         completed: $0.completed,
-        completedAt: nil, concreteDeliverable: nil, conversationId: nil, createdAt: nil, description_: $0.description,
-        dueAt: nil, ownershipConfidence: nil, sourceSegmentIds: $0.sourceSegmentIDs,
+        completedAt: nil, concreteDeliverable: nil, context: $0.context, conversationId: nil, createdAt: nil,
+        description_: $0.description,
+        dueAt: $0.dueAt.map(Event.encodeDateForWire), dueCertainty: $0.dueCertainty, ownerName: $0.ownerName,
+        ownershipConfidence: nil, sourceSegmentIds: $0.sourceSegmentIDs,
         targetTaskId: $0.targetTaskID, updatedAt: nil)
     }
     let eventsWire = events.map {
@@ -609,7 +916,7 @@ struct Structured: Codable, Equatable {
 struct ActionItem: Codable, Identifiable, Equatable {
   var id: String { description }
   let description: String
-  let completed: Bool
+  var completed: Bool
   let deleted: Bool
   /// Extraction ownership from the backend (`capture_owner`), e.g. "user" when
   /// the item is the user's own commitment. Optional: legacy captures and
@@ -620,6 +927,12 @@ struct ActionItem: Codable, Identifiable, Equatable {
   /// rather than inferring a task from the description.
   let targetTaskID: String?
   let sourceSegmentIDs: [String]
+  /// The owner's display name when the extraction names one (`owner_name`).
+  let ownerName: String?
+  let dueAt: Date?
+  let dueCertainty: String?
+  /// One line on why the item exists (`context`).
+  let context: String?
 
   init(
     description: String,
@@ -627,7 +940,11 @@ struct ActionItem: Codable, Identifiable, Equatable {
     deleted: Bool,
     captureOwner: String? = nil,
     targetTaskID: String? = nil,
-    sourceSegmentIDs: [String] = []
+    sourceSegmentIDs: [String] = [],
+    ownerName: String? = nil,
+    dueAt: Date? = nil,
+    dueCertainty: String? = nil,
+    context: String? = nil
   ) {
     self.description = description
     self.completed = completed
@@ -635,6 +952,10 @@ struct ActionItem: Codable, Identifiable, Equatable {
     self.captureOwner = captureOwner
     self.targetTaskID = targetTaskID
     self.sourceSegmentIDs = sourceSegmentIDs
+    self.ownerName = ownerName
+    self.dueAt = dueAt
+    self.dueCertainty = dueCertainty
+    self.context = context
   }
 
   /// Adapter from the generated wire DTO (OmiAPI.ActionItem). `deleted` is a
@@ -647,16 +968,14 @@ struct ActionItem: Codable, Identifiable, Equatable {
     self.captureOwner = wire.captureOwner
     self.targetTaskID = wire.targetTaskId
     self.sourceSegmentIDs = wire.sourceSegmentIds ?? []
+    self.ownerName = wire.ownerName
+    self.dueAt = wire.dueAt.flatMap(Event.parseWireDate)
+    self.dueCertainty = wire.dueCertainty
+    self.context = wire.context
   }
 
   init(from decoder: Decoder) throws {
-    let wire = try OmiAPI.ActionItem(from: decoder)
-    self.description = wire.description_
-    self.completed = wire.completed ?? false
-    self.deleted = false
-    self.captureOwner = wire.captureOwner
-    self.targetTaskID = wire.targetTaskId
-    self.sourceSegmentIDs = wire.sourceSegmentIds ?? []
+    self.init(try OmiAPI.ActionItem(from: decoder))
   }
 
   func encode(to encoder: Encoder) throws {
@@ -668,10 +987,13 @@ struct ActionItem: Codable, Identifiable, Equatable {
       completed: completed,
       completedAt: nil,
       concreteDeliverable: nil,
+      context: context,
       conversationId: nil,
       createdAt: nil,
       description_: description,
-      dueAt: nil,
+      dueAt: dueAt.map(Event.encodeDateForWire),
+      dueCertainty: dueCertainty,
+      ownerName: ownerName,
       ownershipConfidence: nil,
       sourceSegmentIds: sourceSegmentIDs,
       targetTaskId: targetTaskID,
@@ -747,10 +1069,14 @@ struct Event: Codable, Identifiable, Equatable {
     f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     return f
   }()
-  private nonisolated(unsafe) static let standardFormatter = ISO8601DateFormatter()
 
   private static func parseDate(_ s: String) -> Date? {
-    fractionalFormatter.date(from: s) ?? standardFormatter.date(from: s)
+    OmiISO8601.date(from: s)
+  }
+
+  /// The wire's ISO-8601 instant, with or without fractional seconds; nil when unparseable.
+  fileprivate static func parseWireDate(_ s: String) -> Date? {
+    parseDate(s)
   }
 
   private static func decodeDate(_ s: String, using decoder: Decoder) throws -> Date {
@@ -779,6 +1105,7 @@ struct TranscriptSegment: Codable, Identifiable {
   let id: String
   let backendId: String?
   let text: String
+  let originalText: String?
   let speaker: String?
   let isUser: Bool
   let personId: String?
@@ -797,6 +1124,7 @@ struct TranscriptSegment: Codable, Identifiable {
 
   enum CodingKeys: String, CodingKey {
     case id, text, speaker
+    case originalText = "original_text"
     case isUser = "is_user"
     case personId = "person_id"
     case start, end, translations
@@ -808,6 +1136,7 @@ struct TranscriptSegment: Codable, Identifiable {
     id = decodedId ?? UUID().uuidString
     backendId = decodedId
     text = try container.decodeIfPresent(String.self, forKey: .text) ?? ""
+    originalText = try container.decodeIfPresent(String.self, forKey: .originalText)
     speaker = try container.decodeIfPresent(String.self, forKey: .speaker)
     isUser = try container.decodeIfPresent(Bool.self, forKey: .isUser) ?? false
     personId = try container.decodeIfPresent(String.self, forKey: .personId)
@@ -825,6 +1154,7 @@ struct TranscriptSegment: Codable, Identifiable {
     self.id = decodedId ?? UUID().uuidString
     self.backendId = decodedId
     self.text = wire.text
+    self.originalText = wire.originalText
     self.speaker = wire.speaker
     self.isUser = wire.isUser
     self.personId = wire.personId
@@ -838,6 +1168,7 @@ struct TranscriptSegment: Codable, Identifiable {
     id: String,
     backendId: String? = nil,
     text: String,
+    originalText: String? = nil,
     speaker: String?,
     isUser: Bool,
     personId: String?,
@@ -848,6 +1179,7 @@ struct TranscriptSegment: Codable, Identifiable {
     self.id = id
     self.backendId = backendId
     self.text = text
+    self.originalText = originalText
     self.speaker = speaker
     self.isUser = isUser
     self.personId = personId
@@ -864,7 +1196,7 @@ struct TranscriptSegment: Codable, Identifiable {
   }
 
   private func formatTime(_ seconds: Double) -> String {
-    let totalSeconds = Int(seconds)
+    let totalSeconds = OmiDateFormat.offsetSeconds(seconds)
     let hours = totalSeconds / 3600
     let minutes = (totalSeconds % 3600) / 60
     let secs = totalSeconds % 60
@@ -916,10 +1248,7 @@ struct ConversationPhoto: Codable, Identifiable {
     self.contentType = wire.contentType
     self.storageId = wire.storageId
     self.description = wire.description_
-    let f = ISO8601DateFormatter()
-    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    let std = ISO8601DateFormatter()
-    if let s = wire.createdAt, let d = f.date(from: s) ?? std.date(from: s) {
+    if let s = wire.createdAt, let d = OmiISO8601.date(from: s) {
       self.createdAt = d
     } else {
       self.createdAt = Date()

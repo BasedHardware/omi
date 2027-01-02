@@ -14,6 +14,7 @@ import XCTest
 
     override func tearDown() {
       DesktopDiagnosticsManager.shared.resetForTests()
+      ClientTelemetryFlags.resetForTests()
       super.tearDown()
     }
 
@@ -49,7 +50,7 @@ import XCTest
           direction: "cloud_grant_status_inferred",
           subject: "chatgpt"))
 
-      let signals = diagnostics.currentSnapshotsForSentry().filter {
+      let signals = diagnostics.currentSnapshots().filter {
         $0["seam"] as? String == DesktopStateAuthoritySeam.connectorStatus.rawValue
       }
       XCTAssertEqual(signals.count, 3)
@@ -555,8 +556,8 @@ import XCTest
     @MainActor
     func testPTTAttemptLifecycleSnapshotIsBoundedInDiagnosticsAttachment() throws {
       // End-to-end: the recorder's default emit routes through the diagnostics
-      // manager, so the lifecycle event must land in the Sentry attachment with
-      // its bounded causal keys and no raw device identity.
+      // manager, so the lifecycle event must land in the diagnostics attachment
+      // with its bounded causal keys and no raw device identity.
       let recorder = PTTAttemptLifecycleRecorder()
       recorder.beginAttempt(mode: "hold", hubActive: true, micPermissionGranted: true)
       recorder.captureStartRequested()
@@ -564,6 +565,7 @@ import XCTest
       recorder.noteInputRoute(class: .bluetooth, source: .override)
       recorder.terminate(
         disposition: .silentRejected,
+        turnKind: .unknown,
         source: "hub",
         peak: 0,
         rms: 0,
@@ -587,6 +589,8 @@ import XCTest
       XCTAssertEqual(snapshot["input_route_class"] as? String, "bluetooth")
       XCTAssertEqual(snapshot["input_route_source"] as? String, "override")
       XCTAssertEqual(snapshot["turn_disposition"] as? String, "silent_rejected")
+      // The funnel split key rides the same bounded snapshot.
+      XCTAssertEqual(snapshot["turn_kind"] as? String, "unknown")
       XCTAssertNotNil(snapshot["attempt_id"])
       // Privacy: no raw device identity, hardware id, or error string leaks.
       XCTAssertFalse(json.contains("engineStartFailed") || json.contains("OSStatus"))
@@ -702,13 +706,25 @@ import XCTest
     func testFallbackNamedAreasAreNotCollapsedToOther() throws {
       for area in [
         "screen_capture", "memory_scope", "desktop_update", "tts_fallback", "task_workflow",
-        "auth_storage", "ptt_input_routing",
+        "auth_storage", "ptt_input_routing", "screen_task_gate", "screen_task_extraction",
       ] {
         DesktopDiagnosticsManager.shared.resetForTests()
         DesktopDiagnosticsManager.shared.recordFallback(
           area: area, from: "a", to: "b", reason: "capability_mismatch", outcome: .degraded)
         try assertLatestHealthSnapshot(
           event: .fallbackTriggered, contains: ["area": area, "outcome": "degraded"])
+      }
+    }
+
+    func testScreenTaskFallbackReasonsRemainTyped() throws {
+      for reason in [
+        "ocr_unusable", "gate_invalid_response", "provider_5xx", "timeout", "offline", "dispatch_disabled",
+      ] {
+        DesktopDiagnosticsManager.shared.resetForTests()
+        DesktopDiagnosticsManager.shared.recordFallback(
+          area: "screen_task_extraction", from: "gemini_3_8", to: "legacy", reason: reason, outcome: .degraded)
+        try assertLatestHealthSnapshot(
+          event: .fallbackTriggered, contains: ["area": "screen_task_extraction", "reason": reason])
       }
     }
 

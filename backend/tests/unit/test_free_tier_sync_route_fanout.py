@@ -98,7 +98,7 @@ def _drive_create_route(conv: Any, monkeypatch: pytest.MonkeyPatch, *, dispositi
     integrations = AsyncMock(return_value=list(_FANOUT_MESSAGES))
     monkeypatch.setattr(conv, 'retrieve_in_progress_conversation', lambda uid: {'id': in_progress.id})
     monkeypatch.setattr(conv, 'deserialize_conversation', lambda data: in_progress)
-    monkeypatch.setattr(conv.lifecycle_service, 'admit_processing', lambda uid, cid: True)
+    monkeypatch.setattr(conv.lifecycle_service, 'admit_processing', lambda uid, cid, **kwargs: True)
     monkeypatch.setattr(conv.lifecycle_service, 'processing_admission_guard', _noop_guard)
     monkeypatch.setattr(conv.redis_db, 'get_cached_user_geolocation', lambda uid: None)
     monkeypatch.setattr(conv.redis_db, 'get_in_progress_conversation_id', lambda uid: in_progress.id)
@@ -112,7 +112,7 @@ def _drive_create_route(conv: Any, monkeypatch: pytest.MonkeyPatch, *, dispositi
 
 def _disposition_for(conv: Any, *, flag_on: bool, user: str) -> Any:
     # Flag-on identified-basic desktop is the terminal minimum. Flag-off (legacy
-    # force_process bypass) and paid both report RUN — today's fan-out.
+    # run-now bypass) and paid both report RUN — today's fan-out.
     if flag_on and user == 'basic':
         return conv.DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS
     return conv.DerivedEffectsDisposition.RUN
@@ -125,7 +125,7 @@ def test_flag_on_basic_desktop_returns_conversation_without_app_fanout(conv, mon
         disposition=_disposition_for(conv, flag_on=True, user='basic'),
     )
 
-    assert seen.get('force_process') is True
+    assert seen.get('trigger') is conv.ProcessingTrigger.CLIENT_FINALIZE
     assert seen.get('derived_effects_disposition_observer') is not None
     assert response.conversation is processed
     assert response.messages == []
@@ -139,7 +139,7 @@ def test_flag_on_paid_desktop_fans_out_exactly_as_today(conv, monkeypatch) -> No
         disposition=_disposition_for(conv, flag_on=True, user='paid'),
     )
 
-    assert seen.get('force_process') is True
+    assert seen.get('trigger') is conv.ProcessingTrigger.CLIENT_FINALIZE
     assert seen.get('derived_effects_disposition_observer') is not None
     assert response.conversation is processed
     assert response.messages == _FANOUT_MESSAGES
@@ -154,7 +154,7 @@ def test_flag_off_is_byte_identical_to_today_for_basic_and_paid(conv, monkeypatc
         disposition=_disposition_for(conv, flag_on=False, user=user),
     )
 
-    assert seen.get('force_process') is True
+    assert seen.get('trigger') is conv.ProcessingTrigger.CLIENT_FINALIZE
     assert seen.get('derived_effects_disposition_observer') is not None
     assert response.conversation is processed
     assert response.messages == _FANOUT_MESSAGES

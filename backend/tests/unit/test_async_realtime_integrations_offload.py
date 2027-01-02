@@ -13,14 +13,14 @@ test_async_app_integrations.py so the heavy router-tier imports resolve without
 real Firestore / Redis / langchain / httpx packages.
 """
 
-import contextvars
 import os
 import sys
-import threading
 import types
 from unittest.mock import MagicMock, AsyncMock, patch
 
 import pytest
+
+from testing.bounded_http import mock_post
 
 os.environ.setdefault(
     "ENCRYPTION_SECRET",
@@ -38,7 +38,6 @@ _database_stubs = [
     "database.conversations",
     "database.notifications",
     "database.users",
-    "database.tasks",
     "database.trends",
     "database.action_items",
     "database.folders",
@@ -55,7 +54,9 @@ _utils_stubs = [
     "utils.notifications",
     "utils.conversations",
     "utils.conversations.factory",
+    "utils.conversations.outgoing",
     "utils.conversations.render",
+    "utils.conversations.search",
     "utils.llm",
     "utils.llm.clients",
     "utils.llm.proactive_notification",
@@ -63,7 +64,6 @@ _utils_stubs = [
     "utils.llm.usage_tracker",
     "utils.llms",
     "utils.llms.memory",
-    "utils.mentor_notifications",
     "utils.log_sanitizer",
     "utils.http_client",
     "utils.subscription",
@@ -205,6 +205,8 @@ sys.modules["utils.apps"].get_available_apps = MagicMock(return_value=[])
 sys.modules["utils.notifications"].send_notification = MagicMock()
 sys.modules["utils.notifications"].send_notification_async = AsyncMock()
 sys.modules["utils.conversations.factory"].deserialize_conversations = MagicMock(return_value=[])
+sys.modules["utils.conversations.outgoing"].as_sent = lambda uid, conversation: conversation
+sys.modules["utils.conversations.search"].keyword_search_conversation_ids = MagicMock(return_value=[])
 sys.modules["utils.conversations.render"].conversations_to_string = MagicMock(return_value="")
 sys.modules["utils.conversations.render"].conversation_to_dict = MagicMock(return_value={})
 
@@ -223,17 +225,12 @@ sys.modules["utils.conversations.render"].populate_folder_names = MagicMock()
 sys.modules["utils.conversations.render"].serialize_datetimes = MagicMock(side_effect=lambda value: value)
 sys.modules["utils.llm.clients"].generate_embedding = MagicMock(return_value=[0] * 3072)
 sys.modules["utils.llm.clients"].get_llm = MagicMock()
-sys.modules["utils.mentor_notifications"].process_mentor_notification = MagicMock(return_value=None)
 sys.modules["utils.log_sanitizer"].sanitize = MagicMock(side_effect=lambda x: x)
 sys.modules["utils.log_sanitizer"].sanitize_pii = MagicMock(side_effect=lambda x: x)
-sys.modules["utils.subscription"].is_trial_paywalled = MagicMock(return_value=False)
+sys.modules["utils.log_sanitizer"].hash_log_identifier = MagicMock(return_value="test-hash")
 
 # Stub proactive_notification named imports
 _proactive_mod = sys.modules["utils.llm.proactive_notification"]
-_proactive_mod.evaluate_relevance = MagicMock(return_value=0.0)
-_proactive_mod.generate_notification = MagicMock(return_value="")
-_proactive_mod.validate_notification = MagicMock(return_value=False)
-_proactive_mod.FREQUENCY_TO_BASE_THRESHOLD = {1: 0.5, 2: 0.4, 3: 0.3}
 _proactive_mod.MAX_DAILY_NOTIFICATIONS = 10
 
 # Stub the current-date helper imported by utils.app_integrations. Keeping it
@@ -266,7 +263,11 @@ import asyncio as _asyncio
 
 _http_mod = sys.modules.get("utils.http_client")
 if _http_mod is not None and not hasattr(_http_mod, '__file__'):
-    _http_mod.get_webhook_client = MagicMock()
+    _http_mod.get_pinned_delivery_client = MagicMock()
+    _http_mod.WEBHOOK_BODY_CAP = 65536
+    _http_mod.TOOL_BODY_CAP = 512 * 1024
+    _http_mod.ResponseTooLarge = RuntimeError
+    _http_mod.send_bounded = mock_post
     _http_mod.get_maps_client = MagicMock()
     _http_mod.get_maps_semaphore = MagicMock(return_value=_asyncio.Semaphore(8))
     _mock_cb = MagicMock()
@@ -304,8 +305,6 @@ import importlib
 app_integrations = importlib.import_module("utils.app_integrations")
 _restore_stub_modules()
 
-from utils.executors import run_blocking as _production_run_blocking
-
 
 def _make_app(app_id: str, webhook_url: str, triggers_realtime=True, uid=None):
     app = MagicMock()
@@ -332,10 +331,6 @@ def _make_tracking_run_blocking():
 
     return _tracking, calls
 
-
-def _make_executor_tracking_run_blocking():
-    calls = []
-
     async def _tracking(executor, fn, *args, **kwargs):
         calls.append((executor, fn, args, kwargs))
         return fn(*args, **kwargs)
@@ -355,7 +350,7 @@ class TestRealtimeIntegrationsOffload:
 
         with patch.object(app_integrations, "run_blocking", tracking), patch.object(
             app_integrations, "get_available_apps", get_apps
-        ), patch.object(app_integrations, "process_mentor_notification", MagicMock(return_value=None)):
+        ):
             await app_integrations.trigger_realtime_integrations("uid-1", [{"text": "hi"}], "conv-1")
 
         offloaded_fns = [fn for (fn, _a, _kw) in calls]
@@ -363,6 +358,8 @@ class TestRealtimeIntegrationsOffload:
         # And it must have been offloaded with the uid, not called directly.
         offloaded_with_uid = [(a, kw) for (fn, a, kw) in calls if fn is get_apps]
         assert offloaded_with_uid and offloaded_with_uid[0][0] == ("uid-1",)
+        # SCA-3508 L2: the transcript path checks creator deletion only for enabled apps.
+        assert offloaded_with_uid[0][1] == {"enabled_only": True}
 
     @pytest.mark.asyncio
     async def test_record_app_usage_offloaded_via_run_blocking(self):
@@ -384,130 +381,10 @@ class TestRealtimeIntegrationsOffload:
 
         with patch.object(app_integrations, "run_blocking", tracking), patch.object(
             app_integrations, "get_available_apps", MagicMock(return_value=[app1])
-        ), patch.object(app_integrations, "process_mentor_notification", MagicMock(return_value=None)), patch.object(
-            app_integrations, "get_webhook_client", return_value=mock_client
-        ), patch.object(
+        ), patch.object(app_integrations, "get_pinned_delivery_client", return_value=mock_client), patch.object(
             app_integrations, "record_app_usage", record_usage
         ):
             await app_integrations.trigger_realtime_integrations("uid-1", [{"text": "hi"}], "conv-1")
 
         offloaded_fns = [fn for (fn, _a, _kw) in calls]
         assert record_usage in offloaded_fns, "record_app_usage was not offloaded via run_blocking"
-
-    @pytest.mark.asyncio
-    async def test_mentor_pipeline_uses_postprocess_executor(self):
-        tracking, calls = _make_executor_tracking_run_blocking()
-        mentor_processor = MagicMock(return_value=None)
-
-        with patch.object(app_integrations, "run_blocking", tracking), patch.object(
-            app_integrations, "process_mentor_notification", return_value=[{"text": "hi"}]
-        ), patch.object(app_integrations, "get_available_apps", return_value=[]), patch.object(
-            app_integrations, "_process_mentor_proactive_notification", mentor_processor
-        ):
-            await app_integrations.trigger_realtime_integrations("uid-1", [{"text": "hi"}], "conv-1")
-
-        call = next(call for call in calls if call[1] is mentor_processor)
-        assert call[0] is app_integrations.postprocess_executor
-        assert call[2] == ("uid-1", [{"text": "hi"}])
-
-    @pytest.mark.asyncio
-    async def test_third_party_pipeline_uses_postprocess_executor(self):
-        app = _make_app("a1", "https://app1.test/hook")
-        app.has_capability.return_value = True
-        response = MagicMock(status_code=200, text="")
-        response.json.return_value = {"notification": {"prompt": "Help"}}
-        client = AsyncMock()
-        client.post.return_value = response
-        tracking, calls = _make_executor_tracking_run_blocking()
-        proactive_processor = MagicMock(return_value=None)
-
-        with patch.object(app_integrations, "run_blocking", tracking), patch.object(
-            app_integrations, "process_mentor_notification", return_value=None
-        ), patch.object(app_integrations, "get_available_apps", return_value=[app]), patch.object(
-            app_integrations, "get_webhook_client", return_value=client
-        ), patch.object(
-            app_integrations, "_process_proactive_notification", proactive_processor
-        ):
-            await app_integrations.trigger_realtime_integrations("uid-1", [{"text": "hi"}], "conv-1")
-
-        call = next(call for call in calls if call[1] is proactive_processor)
-        assert call[0] is app_integrations.postprocess_executor
-        assert call[2] == ("uid-1", app, {"prompt": "Help"})
-
-    @pytest.mark.asyncio
-    async def test_mentor_pipeline_preserves_usage_context_without_blocking_loop(self):
-        from concurrent.futures import ThreadPoolExecutor
-
-        usage_context = contextvars.ContextVar("proactive_usage_context", default=None)
-        started = threading.Event()
-        release = threading.Event()
-        loop_progressed = threading.Event()
-        observations = {}
-        worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="test-postprocess")
-
-        @_cm
-        def tracked_usage(_uid, _feature):
-            token = usage_context.set("realtime-integrations")
-            try:
-                yield
-            finally:
-                usage_context.reset(token)
-
-        def blocking_mentor_processor(_uid, _messages):
-            observations["context"] = usage_context.get()
-            started.set()
-            assert release.wait(timeout=2)
-            observations["loop_progressed_before_release"] = loop_progressed.is_set()
-
-        async def routing_run_blocking(executor, fn, *args, **kwargs):
-            if executor is worker:
-                return await _production_run_blocking(executor, fn, *args, **kwargs)
-            return fn(*args, **kwargs)
-
-        safety_release = threading.Timer(1, release.set)
-        safety_release.start()
-        try:
-            with patch.object(app_integrations, "run_blocking", routing_run_blocking), patch.object(
-                app_integrations, "postprocess_executor", worker
-            ), patch.object(app_integrations, "track_usage", tracked_usage), patch.object(
-                app_integrations, "process_mentor_notification", return_value=[{"text": "hi"}]
-            ), patch.object(
-                app_integrations, "get_available_apps", return_value=[]
-            ), patch.object(
-                app_integrations,
-                "_process_mentor_proactive_notification",
-                blocking_mentor_processor,
-            ):
-                task = _asyncio.create_task(
-                    app_integrations.trigger_realtime_integrations("uid-1", [{"text": "hi"}], "conv-1")
-                )
-                deadline = _asyncio.get_running_loop().time() + 0.75
-                while not started.is_set() and _asyncio.get_running_loop().time() < deadline:
-                    await _asyncio.sleep(0.005)
-                assert started.is_set()
-                loop_progressed.set()
-                release.set()
-                await task
-        finally:
-            release.set()
-            safety_release.cancel()
-            worker.shutdown(wait=True)
-
-        assert observations == {
-            "context": "realtime-integrations",
-            "loop_progressed_before_release": True,
-        }
-
-    @pytest.mark.asyncio
-    async def test_mentor_pipeline_preserves_failure_semantics(self):
-        tracking, _calls = _make_executor_tracking_run_blocking()
-
-        with patch.object(app_integrations, "run_blocking", tracking), patch.object(
-            app_integrations, "process_mentor_notification", return_value=[{"text": "hi"}]
-        ), patch.object(
-            app_integrations,
-            "_process_mentor_proactive_notification",
-            side_effect=RuntimeError("mentor failed"),
-        ):
-            with pytest.raises(RuntimeError, match="mentor failed"):
-                await app_integrations.trigger_realtime_integrations("uid-1", [{"text": "hi"}], "conv-1")

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'package:omi/backend/http/api/mcp_api.dart';
 import 'package:omi/backend/schema/mcp_api_key.dart';
+import 'package:omi/utils/logger.dart';
 
 class McpProvider with ChangeNotifier {
   List<McpApiKey> _keys = [];
@@ -26,6 +27,7 @@ class McpProvider with ChangeNotifier {
       _keys = keys;
     } catch (e) {
       if (generation != _sessionGeneration) return;
+      Logger.warning('MCP API keys failed to load: $e');
       _error = e.toString();
     } finally {
       if (generation == _sessionGeneration) {
@@ -57,11 +59,12 @@ class McpProvider with ChangeNotifier {
     return newKey;
   }
 
-  Future<void> deleteKey(String keyId) async {
+  /// Returns false when the server did not revoke the key: it is back in the list and still works.
+  Future<bool> deleteKey(String keyId) async {
     final generation = _sessionGeneration;
     // Optimistically remove the key from the UI
     final keyIndex = _keys.indexWhere((key) => key.id == keyId);
-    if (keyIndex == -1) return;
+    if (keyIndex == -1) return true;
 
     final keyToRemove = _keys[keyIndex];
     _keys.removeAt(keyIndex);
@@ -69,21 +72,20 @@ class McpProvider with ChangeNotifier {
 
     try {
       await McpApi.deleteMcpApiKey(keyId);
-      if (generation != _sessionGeneration) return;
     } catch (e) {
-      if (generation != _sessionGeneration) return;
-      // If deletion fails, add the key back and show an error
+      if (generation != _sessionGeneration) return true;
+      // If deletion fails, add the key back; the caller says so
       _keys.insert(keyIndex, keyToRemove);
-      _error = e.toString();
+      Logger.warning('API key was not revoked: $e');
       notifyListeners();
+      return false;
     }
+    return true;
   }
 
-  void clearUserData() {
+  @override
+  void dispose() {
     _sessionGeneration++;
-    _keys = [];
-    _isLoading = false;
-    _error = null;
-    notifyListeners();
+    super.dispose();
   }
 }

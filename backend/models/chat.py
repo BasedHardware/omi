@@ -1,9 +1,12 @@
 import json
-from datetime import datetime
+import math
+from datetime import datetime, timezone
 from enum import Enum
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Literal, Optional, Union
+from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_serializer, model_validator
 
 from models.feedback import MAX_COMMENT_LENGTH, FeedbackReason
 
@@ -33,6 +36,350 @@ class MessageConversation(BaseModel):
     structured: MessageConversationStructured
     created_at: datetime
 
+    @classmethod
+    def safe_build_many(cls, items, on_error=None) -> list['MessageConversation']:
+        """Build members without raising on a malformed item.
+
+        Chat callers hand in memory docs as dicts, partially-filled documents,
+        or live pydantic objects, and run this AFTER the chat message is already
+        persisted — a throw there orphans the persisted id while a fresh
+        in-memory id desyncs the client. Bad members skip; ``on_error(member,
+        exc)`` is invoked per skip so drops stay visible in logs.
+        """
+        out: list['MessageConversation'] = []
+        for m in items:
+            try:
+                if isinstance(m, cls):
+                    out.append(m)
+                elif isinstance(m, dict):
+                    out.append(cls.model_validate(m))
+                else:
+                    out.append(cls.model_validate(m.model_dump() if hasattr(m, 'model_dump') else vars(m)))
+            except Exception as exc:
+                if on_error is not None:
+                    on_error(m, exc)
+        return out
+
+
+# Documents accepted at upload. Chat Completions takes only PDF as a `file` content part; the
+# text of the others is read at upload (utils.media.document_text). A type it cannot read, such
+# as the old binary .doc, is still accepted and explained in the chat reply. Images stay on the
+# separate vision / image_url path and are not listed here.
+# Source: https://platform.openai.com/docs/guides/pdf-files
+# (File inputs → "Accepted file types" and "Full list of accepted file types").
+# Read 2026-09-08 from a saved copy of that page. Non-PDF documents are
+# text-extracted only; spreadsheets use a 1,000-row augmentation flow.
+CHAT_FILE_DOCUMENT_EXTENSIONS: frozenset[str] = frozenset(
+    {
+        # PDF
+        'pdf',
+        # Spreadsheets
+        'xla',
+        'xlb',
+        'xlc',
+        'xlm',
+        'xls',
+        'xlsx',
+        'xlt',
+        'xlw',
+        'csv',
+        'tsv',
+        'iif',
+        # Rich documents
+        'doc',
+        'docx',
+        'dot',
+        'odt',
+        'rtf',
+        # Presentations
+        'pot',
+        'ppa',
+        'pps',
+        'ppt',
+        'pptx',
+        'pwz',
+        'wiz',
+        # Text and code
+        'asm',
+        'bat',
+        'c',
+        'cc',
+        'conf',
+        'cpp',
+        'css',
+        'cxx',
+        'def',
+        'dic',
+        'eml',
+        'h',
+        'hh',
+        'htm',
+        'html',
+        'ics',
+        'ifb',
+        'in',
+        'js',
+        'json',
+        'ksh',
+        'list',
+        'log',
+        'markdown',
+        'md',
+        'mht',
+        'mhtml',
+        'mime',
+        'mjs',
+        'nws',
+        'pl',
+        'py',
+        'rst',
+        's',
+        'sql',
+        'srt',
+        'text',
+        'txt',
+        'vcf',
+        'vtt',
+        'xml',
+        # The provider's Text-and-code MIME column also documents types whose
+        # canonical suffixes are missing from its Extensions column (e.g.
+        # 'text/x-rust' -> 'rs', 'text/x-yaml' -> 'yaml'). Keep them
+        # allowlisted so the extension-first branch cannot reject a file whose
+        # MIME the provider explicitly documents.
+        'astro',
+        'awk',
+        'c++',
+        'clj',
+        'cmake',
+        'cs',
+        'dart',
+        'diff',
+        'dockerfile',
+        'ejs',
+        'elixir',
+        'erb',
+        'erlang',
+        'go',
+        'gradle',
+        'graphql',
+        'groovy',
+        'hbs',
+        'hcl',
+        'hs',
+        'ini',
+        'j2',
+        'jade',
+        'java',
+        'jl',
+        'json5',
+        'jsx',
+        'kt',
+        'lisp',
+        'liquid',
+        'lua',
+        'm',
+        'mk',
+        'mustache',
+        'ndjson',
+        'patch',
+        'php',
+        'ps1',
+        'proto',
+        'pug',
+        'r',
+        'rb',
+        'rs',
+        'sass',
+        'scala',
+        'scss',
+        'sh',
+        'swift',
+        'terraform',
+        'tf',
+        'tex',
+        'tmpl',
+        'toml',
+        'ts',
+        'tsx',
+        'vbs',
+        'yaml',
+        'yml',
+        'zsh',
+    }
+)
+CHAT_FILE_DOCUMENT_MIME_TYPES: frozenset[str] = frozenset(
+    {
+        'application/csv',
+        'application/graphql',
+        'application/javascript',
+        'application/json',
+        'application/json5',
+        'application/msword',
+        'application/pdf',
+        'application/rtf',
+        'application/toml',
+        'application/typescript',
+        'application/vnd.apple.iwork',
+        'application/vnd.apple.keynote',
+        'application/vnd.apple.pages',
+        'application/vnd.google-apps.document',
+        'application/vnd.google-apps.presentation',
+        'application/vnd.google-apps.spreadsheet',
+        'application/vnd.ms-excel',
+        'application/vnd.ms-powerpoint',
+        'application/vnd.oasis.opendocument.text',
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'application/x-awk',
+        'application/x-bash',
+        'application/x-graphql',
+        'application/x-httpd-php',
+        'application/x-httpd-php-source',
+        'application/x-iif',
+        'application/x-json5',
+        'application/x-ndjson',
+        'application/x-patch',
+        'application/x-php',
+        'application/x-powershell',
+        'application/x-protobuf',
+        'application/x-rust',
+        'application/x-scala',
+        'application/x-sql',
+        'application/x-subrip',
+        'application/x-terraform',
+        'application/x-toml',
+        'application/x-yaml',
+        'application/yaml',
+        'message/rfc822',
+        'text/calendar',
+        'text/css',
+        'text/csv',
+        'text/html',
+        'text/javascript',
+        'text/jsx',
+        'text/markdown',
+        'text/plain',
+        'text/rtf',
+        'text/srt',
+        'text/tsv',
+        'text/tsx',
+        'text/vbscript',
+        'text/vtt',
+        'text/x-R',
+        'text/x-asm',
+        'text/x-astro',
+        'text/x-awk',
+        'text/x-bash',
+        'text/x-c',
+        'text/x-c++',
+        'text/x-clojure',
+        'text/x-cmake',
+        'text/x-csharp',
+        'text/x-dart',
+        'text/x-diff',
+        'text/x-dockerfile',
+        'text/x-ejs',
+        'text/x-elixir',
+        'text/x-erb',
+        'text/x-erlang',
+        'text/x-go',
+        'text/x-golang',
+        'text/x-gradle',
+        'text/x-graphql',
+        'text/x-groovy',
+        'text/x-handlebars',
+        'text/x-haskell',
+        'text/x-hcl',
+        'text/x-iif',
+        'text/x-ini',
+        'text/x-jade',
+        'text/x-java',
+        'text/x-jinja2',
+        'text/x-julia',
+        'text/x-kotlin',
+        'text/x-less',
+        'text/x-lisp',
+        'text/x-liquid',
+        'text/x-lua',
+        'text/x-makefile',
+        'text/x-mustache',
+        'text/x-objectivec',
+        'text/x-objectivec++',
+        'text/x-patch',
+        'text/x-perl',
+        'text/x-php',
+        'text/x-properties',
+        'text/x-protobuf',
+        'text/x-pug',
+        'text/x-python',
+        'text/x-r',
+        'text/x-rst',
+        'text/x-ruby',
+        'text/x-rust',
+        'text/x-sass',
+        'text/x-scala',
+        'text/x-script.python',
+        'text/x-scss',
+        'text/x-sh',
+        'text/x-shellscript',
+        'text/x-sql',
+        'text/x-subrip',
+        'text/x-swift',
+        'text/x-terraform',
+        'text/x-tex',
+        'text/x-tmpl',
+        'text/x-toml',
+        'text/x-twig',
+        'text/x-typescript',
+        'text/x-vcard',
+        'text/x-yaml',
+        'text/x-zsh',
+        'text/xml',
+    }
+)
+
+
+def _chat_file_normalized_mime(mime_type: Optional[str]) -> str:
+    """Lowercase MIME, treating missing values and str(None)=='None' as empty."""
+    if mime_type is None:
+        return ''
+    mime = str(mime_type).strip().lower()
+    if mime in ('', 'none', 'null'):
+        return ''
+    return mime
+
+
+def chat_file_is_document(name: str, mime_type: Optional[str]) -> bool:
+    """True for any OpenAI-allowlisted chat document type, including PDF.
+
+    Images are not in this allowlist. Extension is checked first and wins when
+    present; MIME is the fallback so a missing MIME neither admits nor rejects
+    on its own.
+    """
+    ext = Path(name or '').suffix.lower().lstrip('.')
+    if ext:
+        return ext in CHAT_FILE_DOCUMENT_EXTENSIONS
+    mime = _chat_file_normalized_mime(mime_type)
+    return bool(mime) and mime in CHAT_FILE_DOCUMENT_MIME_TYPES
+
+
+class ChatFileVideo(BaseModel):
+    """A video attachment stored as stills (utils.media.video_frames); the clip itself is not kept.
+
+    The FileChat's own file is the overview contact sheet. The filmstrip holds every sampled
+    frame for closer looks at a time window. ``transcript`` is encrypted at rest like chat text.
+    """
+
+    duration_seconds: float
+    frame_times: List[float] = Field(default_factory=list)
+    strip_file_id: str = ''
+    strip_times: List[float] = Field(default_factory=list)
+    strip_columns: int = 0
+    strip_cell_width: int = 0
+    strip_cell_height: int = 0
+    transcript: str = ''
+
 
 class FileChat(BaseModel):
     id: str
@@ -42,18 +389,24 @@ class FileChat(BaseModel):
     openai_file_id: str
     created_at: datetime
     thumb_name: Optional[str] = ""
+    video: Optional[ChatFileVideo] = None
 
     def is_image(self):
         return self.mime_type.startswith("image")
 
-    def is_pdf(self) -> bool:
-        if (self.mime_type or '').lower() == 'application/pdf':
-            return True
-        return (self.name or '').lower().endswith('.pdf')
+    def is_document(self) -> bool:
+        return chat_file_is_document(self.name, self.mime_type)
 
     def model_dump(self, **kwargs):
         exclude_fields = {'thumb_name'}
         return super().model_dump(exclude=exclude_fields, **kwargs)
+
+    def client_dump(self) -> Dict[str, Any]:
+        """Upload response: clients get the video length, never the transcript or filmstrip ids."""
+        row = self.model_dump()
+        if self.video:
+            row['video'] = {'duration_seconds': self.video.duration_seconds}
+        return row
 
 
 class ChartDataPoint(BaseModel):
@@ -188,6 +541,25 @@ class ChatEvidenceEnvelope(BaseModel):
         return self
 
 
+class EditReceiptBlock(BaseModel):
+    """Server-authored write receipt. IDs and URLs never encode item content."""
+
+    type: Literal['editReceipt'] = 'editReceipt'
+    id: str
+    receiptId: str
+    targetKind: Literal['conversation', 'memory', 'task', 'person']
+    action: Literal['created', 'updated', 'deleted', 'completed', 'uncompleted', 'renamed']
+    targetId: str
+    summary: str = Field(min_length=1, max_length=300)
+    undoable: bool = True
+    undoneAt: Optional[datetime] = None
+
+
+class UndoChatReceiptResponse(BaseModel):
+    status: Literal['undone', 'already_undone', 'unavailable']
+    block: EditReceiptBlock
+
+
 class Message(BaseModel):
     id: str
     text: str
@@ -227,6 +599,25 @@ class Message(BaseModel):
     message_source: Optional[str] = None
     journal_revision: Optional[int] = None
     chart_data: Optional[Union[ChartData, dict]] = None  # Inline chart visualization data
+    # Pendant prompt handed to the user's Lead Agent (utils/voice_inbox.py) instead of Omi's model.
+    routed_to_agent_key_id: Optional[str] = None
+    routed_to_agent_name: Optional[str] = None
+    delivery_status: Optional[str] = None  # 'pending' | 'delivered'
+    delivered_at: Optional[datetime] = None
+    # 'not_connected' | 'limit' | 'failed' | 'unconfirmed' | 'declined' | 'included'
+    delivery_error: Optional[str] = None
+
+    # No return annotation: one would replace the model's response schema with a plain object.
+    @model_serializer(mode='wrap')
+    def _omit_unset_routing(self, handler):
+        """Every message that was not routed keeps its exact released payload."""
+        data = handler(self)
+        if self.routed_to_agent_key_id is None:
+            for field in ('routed_to_agent_key_id', 'routed_to_agent_name', 'delivery_status', 'delivered_at'):
+                data.pop(field, None)
+        if self.delivery_error is None:
+            data.pop('delivery_error', None)
+        return data
 
     @model_validator(mode='before')
     @classmethod
@@ -409,10 +800,109 @@ class PageContext(BaseModel):
         return cls._require_aware_iso(value, field_name)
 
 
+ChatLocationStatus = Literal["available", "off", "permission_needed", "unavailable"]
+
+
+class ChatLocationContext(BaseModel):
+    """Per-request client-owned location context for interactive chat turns."""
+
+    status: ChatLocationStatus
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    label: Optional[str] = None
+    observed_at: Optional[datetime] = None
+
+    @model_validator(mode="after")
+    def _validate_location_fields(self) -> "ChatLocationContext":
+        if self.status != "available":
+            self.latitude = None
+            self.longitude = None
+            self.label = None
+            self.observed_at = None
+            return self
+        if self.latitude is None or self.longitude is None:
+            raise ValueError("available location requires latitude and longitude")
+        if not (math.isfinite(self.latitude) and -90.0 <= self.latitude <= 90.0):
+            raise ValueError("latitude must be a finite number between -90 and 90")
+        if not (math.isfinite(self.longitude) and -180.0 <= self.longitude <= 180.0):
+            raise ValueError("longitude must be a finite number between -180 and 180")
+        self.latitude = round(self.latitude, 4)
+        self.longitude = round(self.longitude, 4)
+        if self.label is not None:
+            cleaned = " ".join(self.label.split())
+            self.label = cleaned[:160] if cleaned else None
+        if self.observed_at is not None and self.observed_at.tzinfo is None:
+            self.observed_at = self.observed_at.replace(tzinfo=timezone.utc)
+        return self
+
+
+def parse_optional_time_zone(value: Any) -> Optional[str]:
+    """Return a validated IANA timezone string or None if absent/invalid."""
+    if not isinstance(value, str):
+        return None
+    stripped = value.strip()
+    if not stripped:
+        return None
+    try:
+        ZoneInfo(stripped)
+    except Exception:
+        return None
+    return stripped
+
+
+def parse_chat_location_form(raw: Any) -> Optional[ChatLocationContext]:
+    """Parse an optional JSON-encoded ChatLocationContext multipart form field fail-open."""
+    if not isinstance(raw, str):
+        return None
+    stripped = raw.strip()
+    if not stripped:
+        return None
+    try:
+        return ChatLocationContext.model_validate_json(stripped)
+    except Exception:
+        return None
+
+
 class SendMessageRequest(BaseModel):
     text: str
     file_ids: Optional[List[str]] = []
     context: Optional[PageContext] = None
+    time_zone: Optional[str] = None
+    location: Optional[ChatLocationContext] = None
+
+    # Tools this client can execute on the device itself. Declared per request
+    # because it depends on the device in hand: an iPad with no messaging
+    # service, or a denied Contacts grant, advertises fewer than an iPhone.
+    # A tool the client did not declare is never offered to the model.
+    device_tools: Optional[List[str]] = None
+
+    @field_validator("time_zone", mode="before")
+    @classmethod
+    def _validate_time_zone(cls, value: Any) -> Optional[str]:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("time_zone must be a string")
+        stripped = value.strip()
+        if not stripped:
+            return None
+        try:
+            ZoneInfo(stripped)
+        except Exception as exc:
+            raise ValueError("time_zone must be a valid IANA timezone") from exc
+        return stripped
+
+
+class DeviceToolResultRequest(BaseModel):
+    """A client's result for one in-flight device tool call."""
+
+    result: Dict[str, Any]
+
+
+class DeviceToolResultResponse(BaseModel):
+    """Acknowledgement that a device tool result was handed over."""
+
+    status: str
 
 
 class GenerateReplyTurn(BaseModel):

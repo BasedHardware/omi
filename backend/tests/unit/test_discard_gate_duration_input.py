@@ -65,7 +65,6 @@ _STUBBED = [
     'database.apps',
     'database.goals',
     'database.notifications',
-    'database.tasks',
     'database.trends',
     'database.calendar_meetings',
     'database.screen_activity',
@@ -76,6 +75,8 @@ _STUBBED = [
     'firebase_admin.auth',
     'google.cloud.firestore',
     'google.cloud.firestore_v1',
+    # Real code imports Or from this submodule; a plain stub parent cannot serve submodules.
+    'google.cloud.firestore_v1.base_query',
     'langchain_core',
     'langchain_core.output_parsers',
     'langchain_core.callbacks',
@@ -92,11 +93,9 @@ _STUBBED = [
     'modal',
     'utils.cloud_tasks',
     'utils.other.storage',
-    'utils.other.hume',
     'utils.webhooks',
     'utils.task_sync',
     'utils.analytics',
-    'utils.retrieval.rag',
     'utils.llm.memories',
     'utils.llm.conversation_processing',
     'utils.llm.external_integrations',
@@ -152,6 +151,8 @@ def _loaded_process_conversation():
     fakes['utils.metrics'] = AutoMockModule('utils.metrics')
     for name, module in package_submodule_stubs('utils.observability').items():
         fakes[name] = module
+    # summary_delivery constructs a real Prometheus histogram at import time.
+    fakes['utils.observability.batch_rollout'].CLOSED_BUCKETS = (30, 60)  # type: ignore[attr-defined]
 
     with stub_modules(fakes):
         module = load_module_fresh(
@@ -166,7 +167,7 @@ def _loaded_process_conversation():
             sys.modules.pop('utils.conversations.process_conversation', None)
 
 
-def _conversation(segments):
+def _conversation(segments, photos=()):
     from models.conversation import Conversation
     from models.conversation_enums import ConversationSource
     from models.structured import Structured
@@ -178,6 +179,7 @@ def _conversation(segments):
         finished_at=FINISHED_AT,
         structured=Structured(),
         transcript_segments=segments,
+        photos=list(photos),
         source=ConversationSource.desktop,
     )
 
@@ -220,7 +222,15 @@ def _duration_seen_by_the_discard_gate(conversation):
 
 class TestDiscardGateDuration:
     def test_the_gate_receives_the_transcript_span_not_the_session_wall_window(self):
-        conversation = _conversation([_segment('how much does astra cost', 0.0, TRANSCRIPT_SPAN_SECONDS)])
+        conversation = _conversation(
+            [
+                _segment(
+                    'how much does astra cost for the complete firmware development and testing plan',
+                    0.0,
+                    TRANSCRIPT_SPAN_SECONDS,
+                )
+            ]
+        )
 
         duration = _duration_seen_by_the_discard_gate(conversation)
 
@@ -236,6 +246,17 @@ class TestDiscardGateDuration:
 
     def test_a_transcript_free_record_still_reports_the_wall_window(self):
         """Photo-only captures have no transcript span to prefer."""
-        duration = _duration_seen_by_the_discard_gate(_conversation([]))
+        from models.conversation_photo import ConversationPhoto
+
+        # A described photo is what sends a transcript-free capture to the model;
+        # without one the deterministic tier discards it before any model call.
+        photo = ConversationPhoto(base64='', description='a whiteboard with a launch checklist')
+        duration = _duration_seen_by_the_discard_gate(_conversation([], photos=[photo]))
 
         assert duration == WALL_WINDOW_SECONDS
+
+
+@pytest.fixture(autouse=True)
+def _isolated_relevance_policy(monkeypatch):
+    # This legacy model/input fixture has no episode or neighbor database.
+    monkeypatch.setenv('CONVERSATION_OCCASION_RELEVANCE_ENABLED', 'false')

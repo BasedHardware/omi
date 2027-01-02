@@ -1,0 +1,10 @@
+name: deploy env fixture
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: google-github-actions/deploy-cloudrun@2028e2d7d30a78c6910e0632e48dd561b064884d
+        with:
+          service: backend
+          env_vars: |-
+            STT_PRERECORDED_MODEL=parakeet\,modulate-velma-2

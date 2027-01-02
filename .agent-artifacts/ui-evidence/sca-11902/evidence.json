@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-chat-tool-consent.png",
+      "platform": "mobile-ios",
+      "description": "Flutter widget render of renewal with two chat tools on the iOS theme",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

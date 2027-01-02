@@ -1,4 +1,4 @@
-"""Storage for the unified feedback ledger and the daily thumbs-down report.
+"""Storage for the feedback event ledger and historical daily reports.
 
 Firestore layout:
 
@@ -11,19 +11,21 @@ Firestore layout:
 
   Collection: feedback_reports — Document ID: YYYY-MM-DD (UTC)
 
-    One materialized daily report, shape `models.feedback.FeedbackReport`.
+    One historical daily report, shape `models.feedback.FeedbackReport`.
     Entries hold event envelopes and *pointers* to the surrounding turns —
     message ids, senders, timestamps. Still no text.
 
 Both collections live outside the per-user `users/{uid}` tree on purpose: they
-are operator data, read by admin.omi.me and by anyone with Firestore access in
-the GCP project, and never served to an end user.
+are operator data and require Firestore access or an authenticated admin API.
 """
 
+import hashlib
 import logging
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
+
+from google.api_core.exceptions import AlreadyExists, Conflict
 
 from database._client import get_firestore_client
 from database.firestore_index_registry import NEGATIVE_FEEDBACK_EVENTS_QUERY
@@ -32,10 +34,11 @@ from models.feedback import (
     FeedbackEvent,
     FeedbackReason,
     FeedbackReport,
-    FeedbackReportEntry,
     FeedbackSurface,
     FeedbackTargetKind,
     MAX_COMMENT_LENGTH,
+    MobileFeedbackKind,
+    MobileFeedbackReason,
 )
 
 logger = logging.getLogger(__name__)
@@ -47,30 +50,6 @@ FEEDBACK_REPORTS_COLLECTION = 'feedback_reports'
 # database/user_usage.py: tests that stub `google.cloud.firestore_v1` as a plain
 # module cannot import its `field_path` submodule.
 _DOCUMENT_ID_FIELD = '__name__'
-
-# A single day's report is one Firestore document, and Firestore caps a
-# document at 1 MiB. Each pointer entry is a few hundred bytes, so 500 entries
-# leaves generous headroom while still covering far more thumbs-down than a
-# normal day produces. When a day exceeds it the report says so (`truncated`)
-# rather than silently showing a partial picture.
-MAX_REPORT_ENTRIES = 500
-
-# How many raw ledger rows one report run reads before it declares itself
-# capped. Larger than MAX_REPORT_ENTRIES because the ledger is append-only and
-# one thumbs-down can write several rows — the tap, then the reason, then a
-# toggle — which collapse to a single report entry. 4x leaves room for that
-# without letting a runaway day read unboundedly.
-RAW_FETCH_LIMIT = MAX_REPORT_ENTRIES * 4
-
-# Firestore rejects any document over 1 MiB, so the entry cap alone is not a
-# safe bound: 500 entries each carrying a full 21-turn pointer window runs to
-# roughly 2 MiB, and the write fails outright — a heavy feedback day would
-# produce *no* report, which is exactly the day you want one. The generator
-# therefore stops adding entries at this serialized-byte budget and marks the
-# report truncated. The headroom below 1 MiB absorbs Firestore's own encoding
-# overhead, which is larger than the JSON we measure.
-MAX_REPORT_DOCUMENT_BYTES = 800 * 1024
-
 
 # The only rating values the ledger can interpret. `analytics` has always
 # accepted any int on the legacy query-param endpoint, but a row the report
@@ -94,8 +73,11 @@ def _normalized_reason(reason: Optional[str]) -> Optional[str]:
     try:
         return FeedbackReason(reason).value
     except ValueError:
-        logger.warning(f'Discarding unrecognized feedback reason {reason!r}; recording the rating without it.')
-        return None
+        try:
+            return MobileFeedbackReason(reason).value
+        except ValueError:
+            logger.warning(f'Discarding unrecognized feedback reason {reason!r}; recording the rating without it.')
+            return None
 
 
 def record_feedback_event(
@@ -115,6 +97,20 @@ def record_feedback_event(
     langsmith_run_id: Optional[str] = None,
     prompt_name: Optional[str] = None,
     prompt_commit: Optional[str] = None,
+    event_id: Optional[str] = None,
+    feedback_id: Optional[str] = None,
+    feedback_kind: Optional[MobileFeedbackKind] = None,
+    app_build: Optional[str] = None,
+    client_app_namespace: Optional[str] = None,
+    client_app_profile: Optional[str] = None,
+    backend_release: Optional[str] = None,
+    model_name: Optional[str] = None,
+    model_version: Optional[str] = None,
+    trace_id: Optional[str] = None,
+    correlation_id: Optional[str] = None,
+    related_conversation_id: Optional[str] = None,
+    create_only: bool = False,
+    raise_on_error: bool = False,
 ) -> Optional[str]:
     """Append one rating to the ledger. Returns the event id, or None on failure.
 
@@ -133,7 +129,7 @@ def record_feedback_event(
 
     reason = _normalized_reason(reason)
 
-    event_id = str(uuid.uuid4())
+    event_id = event_id or str(uuid.uuid4())
     record: Dict[str, Any] = {
         'id': event_id,
         'uid': uid,
@@ -145,8 +141,9 @@ def record_feedback_event(
     }
     if reason:
         record['reason'] = reason
-    if comment:
-        record['comment'] = comment.strip()[:MAX_COMMENT_LENGTH]
+    normalized_comment = (comment or '').strip()[:MAX_COMMENT_LENGTH] or None
+    if normalized_comment:
+        record['comment'] = normalized_comment
     if platform:
         record['platform'] = platform
     if app_version:
@@ -163,14 +160,165 @@ def record_feedback_event(
         record['prompt_name'] = prompt_name
     if prompt_commit:
         record['prompt_commit'] = prompt_commit
+    optional_fields = {
+        'feedback_id': feedback_id,
+        'feedback_kind': feedback_kind.value if isinstance(feedback_kind, MobileFeedbackKind) else feedback_kind,
+        'app_build': app_build,
+        'client_app_namespace': client_app_namespace,
+        'client_app_profile': client_app_profile,
+        'backend_release': backend_release,
+        'model_name': model_name,
+        'model_version': model_version,
+        'trace_id': trace_id,
+        'correlation_id': correlation_id,
+        'related_conversation_id': related_conversation_id,
+    }
+    record.update({key: value for key, value in optional_fields.items() if value})
 
     try:
-        get_firestore_client().collection(FEEDBACK_EVENTS_COLLECTION).document(event_id).set(record)
+        reference = get_firestore_client().collection(FEEDBACK_EVENTS_COLLECTION).document(event_id)
+        if create_only:
+            reference.create(record)
+        else:
+            reference.set(record)
         return event_id
     except Exception as e:
         # The comment may hold user text, so log the shape and never the row.
         logger.error(f'Failed to record feedback event (surface={record["surface"]}, value={value}): {e}')
+        if raise_on_error:
+            raise
         return None
+
+
+class FeedbackPersistenceError(RuntimeError):
+    """A durable explicit feedback write could not be confirmed."""
+
+
+class FeedbackIdempotencyConflict(ValueError):
+    """A client reused a feedback id for a different immutable event."""
+
+
+def _idempotent_event_id(uid: str, feedback_id: str) -> str:
+    digest = hashlib.sha256(f'{uid}:{feedback_id}'.encode('utf-8')).hexdigest()
+    return f'mobile-feedback-{digest}'
+
+
+def record_feedback_event_idempotent(
+    uid: str,
+    surface: FeedbackSurface,
+    target_kind: FeedbackTargetKind,
+    target_id: str,
+    value: int,
+    *,
+    feedback_id: str,
+    reason: Optional[str] = None,
+    comment: Optional[str] = None,
+    platform: Optional[str] = None,
+    app_version: Optional[str] = None,
+    app_id: Optional[str] = None,
+    chat_session_id: Optional[str] = None,
+    target_created_at: Optional[datetime] = None,
+    langsmith_run_id: Optional[str] = None,
+    prompt_name: Optional[str] = None,
+    prompt_commit: Optional[str] = None,
+    feedback_kind: Optional[MobileFeedbackKind] = None,
+    app_build: Optional[str] = None,
+    client_app_namespace: Optional[str] = None,
+    client_app_profile: Optional[str] = None,
+    backend_release: Optional[str] = None,
+    model_name: Optional[str] = None,
+    model_version: Optional[str] = None,
+    trace_id: Optional[str] = None,
+    correlation_id: Optional[str] = None,
+    related_conversation_id: Optional[str] = None,
+) -> tuple[str, bool]:
+    """Create one durable mobile feedback row, atomically and idempotently.
+
+    The feedback id is scoped to the authenticated user and hashed into a
+    Firestore-safe document id.  Retries read back the existing immutable row;
+    reuse with a different payload raises ``FeedbackIdempotencyConflict``.
+    Unlike the legacy best-effort writers, this path raises on an unconfirmed
+    write so the mobile client can retry instead of receiving a false success.
+    """
+    normalized_feedback_id = str(feedback_id or '').strip()
+    if not normalized_feedback_id:
+        raise ValueError('feedback_id is required')
+    event_id = _idempotent_event_id(uid, normalized_feedback_id)
+    try:
+        record_id = record_feedback_event(
+            uid,
+            surface,
+            target_kind,
+            target_id,
+            value,
+            reason=reason,
+            comment=comment,
+            platform=platform,
+            app_version=app_version,
+            app_id=app_id,
+            chat_session_id=chat_session_id,
+            target_created_at=target_created_at,
+            langsmith_run_id=langsmith_run_id,
+            prompt_name=prompt_name,
+            prompt_commit=prompt_commit,
+            event_id=event_id,
+            feedback_id=normalized_feedback_id,
+            feedback_kind=feedback_kind,
+            app_build=app_build,
+            client_app_namespace=client_app_namespace,
+            client_app_profile=client_app_profile,
+            backend_release=backend_release,
+            model_name=model_name,
+            model_version=model_version,
+            trace_id=trace_id,
+            correlation_id=correlation_id,
+            related_conversation_id=related_conversation_id,
+            create_only=True,
+            raise_on_error=True,
+        )
+        if record_id:
+            return record_id, True
+    except (AlreadyExists, Conflict):
+        pass
+    except Exception as exc:
+        # The emulator/fakes and some Firestore transports surface an atomic
+        # create collision as a generic exception.  Read back before deciding
+        # that durability failed; a missing document remains a hard failure.
+        try:
+            existing_after_error = (
+                get_firestore_client().collection(FEEDBACK_EVENTS_COLLECTION).document(event_id).get()
+            )
+        except Exception as read_exc:
+            raise FeedbackPersistenceError('feedback write was not confirmed') from read_exc
+        if not getattr(existing_after_error, 'exists', False):
+            raise FeedbackPersistenceError('feedback write was not confirmed') from exc
+
+    try:
+        document = get_firestore_client().collection(FEEDBACK_EVENTS_COLLECTION).document(event_id).get()
+    except Exception as exc:
+        raise FeedbackPersistenceError('feedback idempotency read failed') from exc
+    if not getattr(document, 'exists', False):
+        raise FeedbackPersistenceError('feedback write disappeared before read-back')
+    existing = document.to_dict() or {}
+    immutable = {
+        'uid': uid,
+        'surface': surface.value,
+        'target_kind': target_kind.value,
+        'target_id': target_id,
+        'value': int(value),
+        'feedback_id': normalized_feedback_id,
+        'reason': _normalized_reason(reason),
+        'comment': (comment or '').strip()[:MAX_COMMENT_LENGTH] or None,
+        'platform': platform or None,
+        'app_version': app_version or None,
+        'app_build': app_build or None,
+        'client_app_namespace': client_app_namespace or None,
+        'client_app_profile': client_app_profile or None,
+        'feedback_kind': feedback_kind.value if isinstance(feedback_kind, MobileFeedbackKind) else feedback_kind,
+    }
+    if any(existing.get(key) != expected for key, expected in immutable.items()):
+        raise FeedbackIdempotencyConflict('feedback_id is already bound to a different feedback event')
+    return event_id, False
 
 
 def get_feedback_event(event_id: str) -> Optional[FeedbackEvent]:
@@ -178,9 +326,7 @@ def get_feedback_event(event_id: str) -> Optional[FeedbackEvent]:
     return parse_snapshot_or_none(FeedbackEvent, doc)
 
 
-def list_negative_events(
-    start_at: datetime, end_at: datetime, limit: int = MAX_REPORT_ENTRIES + 1
-) -> List[FeedbackEvent]:
+def list_negative_events(start_at: datetime, end_at: datetime, limit: int = 501) -> List[FeedbackEvent]:
     """Every thumbs-down in [start_at, end_at), oldest first.
 
     Fetches one more than the caller's cap so the caller can tell "exactly the
@@ -199,36 +345,10 @@ def list_negative_events(
     )
     query = query.order_by('created_at').limit(limit)
 
-    # Fail-open: one malformed row must not cost the whole report.
+    # Keep well-formed ledger rows when individual events fail validation.
     return parse_snapshots(FeedbackEvent, query.stream())
-
-
-def save_report(report: FeedbackReport) -> None:
-    payload = report.model_dump(mode='json')
-    get_firestore_client().collection(FEEDBACK_REPORTS_COLLECTION).document(report.date).set(payload)
 
 
 def get_report(date: str) -> Optional[FeedbackReport]:
     doc = get_firestore_client().collection(FEEDBACK_REPORTS_COLLECTION).document(date).get()
     return parse_snapshot_or_none(FeedbackReport, doc)
-
-
-def list_report_dates(limit: int = 30) -> List[str]:
-    """Most recent report dates, newest first. Document ids are ISO dates, so
-    ordering by document id is the same as ordering by date."""
-    try:
-        docs = (
-            get_firestore_client()
-            .collection(FEEDBACK_REPORTS_COLLECTION)
-            .order_by(_DOCUMENT_ID_FIELD, direction='DESCENDING')
-            .limit(limit)
-            .stream()
-        )
-        return [doc.id for doc in docs]
-    except Exception as e:
-        logger.error(f'Failed to list feedback report dates: {e}')
-        return []
-
-
-def entry_from(event: FeedbackEvent, context: Any) -> FeedbackReportEntry:
-    return FeedbackReportEntry(event=event, context=context)

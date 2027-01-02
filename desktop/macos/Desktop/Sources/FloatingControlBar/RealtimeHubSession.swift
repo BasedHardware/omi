@@ -67,6 +67,7 @@ enum RealtimeBackgroundContextDeliveryResult: Equatable, Sendable {
     let activityOpen: Bool
     let pendingTextInputCount: Int
     let pendingAudioChunkCount: Int
+    let pendingAudioBytes: Int
     let pendingVideoFrameCount: Int
     let pendingCommit: Bool
     let responseIdentityCount: Int
@@ -89,6 +90,8 @@ final class RealtimeHubSession: NSObject, @unchecked Sendable {
   private let stableCacheIdentity: String
   private let dynamicContextIdentity: String
   private let contextCacheReplaced: Bool
+
+  let assistantVoiceID: String
   private weak var delegate: RealtimeHubSessionDelegate?
 
   /// Mic PCM input rate per provider (Gemini 16k native, OpenAI GA needs 24k).
@@ -144,12 +147,18 @@ final class RealtimeHubSession: NSObject, @unchecked Sendable {
   private var activeEventIdentity: RealtimeHubEventIdentity?
   private var completedGeminiEventIdentity: RealtimeHubEventIdentity?
   private var pendingAudio: [Data] = []
+  /// Bytes held in `pendingAudio`. Audio queued while the socket is not open (or
+  /// Gemini's activity window is closed) is capped FIFO drop-oldest at
+  /// `maxPendingAudioBytes` so a stalled connect during a locked hold cannot grow it
+  /// without bound.
+  private var pendingAudioBytes = 0
+  static let maxPendingAudioBytes = RealtimeReconnectAudioBuffer.maxBufferedAudioBytes
   /// Screen frames awaiting an open socket (base64, mime) — flushed into the turn in
   /// markReady. A cold first turn would otherwise drop the frame before connect.
   private var pendingVideo: [(b64: String, mime: String, turnID: VoiceTurnID?)] = []
   /// Headless-test text awaiting a provider-acceptable input window.
   private var pendingTextInputs: [(text: String, logLabel: String)] = []
-  /// Per-turn Interject / trusted instruction. OpenAI applies it on the next
+  /// Per-turn trusted instruction. OpenAI applies it on the next
   /// `response.create`; Gemini flushes it as text inside the activity window.
   /// Not a durable conversation item — abandon and stop drop it.
   private var pendingTrustedTurnInstruction: String?
@@ -214,6 +223,7 @@ final class RealtimeHubSession: NSObject, @unchecked Sendable {
     stableCacheIdentity: String = "",
     dynamicContextIdentity: String = "",
     contextCacheReplaced: Bool = false,
+    assistantVoiceID: String = "Charon",
     rawWebSocketFactory: @escaping (URL, DispatchQueue) -> RealtimeRawWebSocketTransport = {
       RawWebSocket(url: $0, queue: $1)
     },
@@ -227,6 +237,7 @@ final class RealtimeHubSession: NSObject, @unchecked Sendable {
     self.stableCacheIdentity = stableCacheIdentity
     self.dynamicContextIdentity = dynamicContextIdentity
     self.contextCacheReplaced = contextCacheReplaced
+    self.assistantVoiceID = assistantVoiceID
     self.rawWebSocketFactory = rawWebSocketFactory
     self.delegate = delegate
     super.init()
@@ -292,6 +303,7 @@ final class RealtimeHubSession: NSObject, @unchecked Sendable {
     beginTransportTerminationOnQueue()
     isOpen = false
     pendingAudio.removeAll()
+    pendingAudioBytes = 0
     pendingVideo.removeAll()
     pendingTextInputs.removeAll()
     pendingTrustedTurnInstruction = nil
@@ -383,7 +395,9 @@ final class RealtimeHubSession: NSObject, @unchecked Sendable {
     q.async { [weak self] in
       guard let self else { return }
       guard self.isOpen, self.provider == .openai || self.activityOpen else {
-        self.pendingAudio.append(pcm)
+        RealtimeOmniService.appendBoundedAudio(
+          pcm, to: &self.pendingAudio, bytes: &self.pendingAudioBytes,
+          maxBytes: Self.maxPendingAudioBytes)
         return
       }
       self.appendAudioFrame(pcm)
@@ -400,6 +414,7 @@ final class RealtimeHubSession: NSObject, @unchecked Sendable {
               activityOpen: self.activityOpen,
               pendingTextInputCount: self.pendingTextInputs.count,
               pendingAudioChunkCount: self.pendingAudio.count,
+              pendingAudioBytes: self.pendingAudioBytes,
               pendingVideoFrameCount: self.pendingVideo.count,
               pendingCommit: self.pendingCommit,
               responseIdentityCount: self.openAIResponseIdentities.count,
@@ -502,6 +517,21 @@ final class RealtimeHubSession: NSObject, @unchecked Sendable {
 
   func sendTestTextInput(_ text: String) async -> Bool {
     await sendTextInput(text, logLabel: "test text input")
+  }
+
+  /// A hands-free command whose words are already transcribed. The wake word rides the
+  /// ambient transcript, so by the time it fires the spoken audio has long passed; what it
+  /// needs from the session is the *exchange* — a spoken answer, native barge-in, and
+  /// follow-ups in the same turn — not another pass at recognising the words.
+  func sendSpokenCommand(_ text: String) async -> Bool {
+    await sendTextInput(text, logLabel: "wake word command")
+  }
+
+  /// True when the session can accept injected (non-PTT) context *right now*.
+  /// Evaluated on `q`. OpenAI accepts on any open socket; Gemini needs an open
+  /// speech-activity window (opened per turn by `beginInputTurn`).
+  private var canAcceptInjectedContext: Bool {
+    isOpen && (provider == .openai || activityOpen)
   }
 
   /// Silently appends completed background-agent context to the conversation.
@@ -790,7 +820,7 @@ final class RealtimeHubSession: NSObject, @unchecked Sendable {
         self.flushPendingVideoIntoTurn()
         self.flushPendingTextInputs()
         // Flush a parked trusted instruction inside this window, before a
-        // pending commit can close it. Interject's MainActor retry is too late
+        // pending commit can close it. A MainActor retry is too late
         // for that race.
         self.flushTrustedTurnInstructionIfPossible()
         log("\(self.tag): turn begin (activityStart\(interrupting ? ", interrupting in-flight reply" : ""))")
@@ -880,6 +910,7 @@ final class RealtimeHubSession: NSObject, @unchecked Sendable {
       guard let self else { return }
       self.geminiResponsePending = false
       self.pendingAudio.removeAll()
+      self.pendingAudioBytes = 0
       self.pendingVideo.removeAll()
       self.pendingTextInputs.removeAll()
       self.pendingTrustedTurnInstruction = nil
@@ -1138,7 +1169,7 @@ final class RealtimeHubSession: NSObject, @unchecked Sendable {
   }
 
   /// Whether the provider's input transcription accepts an explicit language hint.
-  /// OpenAI's whisper transcription does; Gemini Live's inputAudioTranscription has no
+  /// OpenAI's gpt-transcribe transcription does (via `languages`); Gemini Live's inputAudioTranscription has no
   /// language field at all (native-audio models pick per utterance — the misdetect bug).
   var supportsInputTranscriptionLanguage: Bool { provider == .openai }
 
@@ -1163,10 +1194,7 @@ final class RealtimeHubSession: NSObject, @unchecked Sendable {
   }
 
   private func openAISessionPayload() -> [String: Any] {
-    var transcription: [String: Any] = ["model": "whisper-1"]
-    if let inputTranscriptionLanguage {
-      transcription["language"] = inputTranscriptionLanguage
-    }
+    let transcription = Self.openAIInputTranscription(language: inputTranscriptionLanguage)
     return [
       "type": "session.update",
       "session": [
@@ -1205,7 +1233,7 @@ final class RealtimeHubSession: NSObject, @unchecked Sendable {
           "generationConfig": [
             "responseModalities": ["AUDIO"], "temperature": 0.3,
             "mediaResolution": "MEDIA_RESOLUTION_HIGH",
-            "speechConfig": Self.geminiSpeechConfig(),
+            "speechConfig": Self.geminiSpeechConfig(voiceID: assistantVoiceID),
           ],
           "systemInstruction": ["parts": [["text": instructions]]],
           "tools": [
@@ -1270,6 +1298,7 @@ final class RealtimeHubSession: NSObject, @unchecked Sendable {
     guard isOpen, provider == .openai || activityOpen else { return }
     for chunk in pendingAudio { appendAudioFrame(chunk) }
     pendingAudio.removeAll()
+    pendingAudioBytes = 0
   }
 
   // MARK: - Receive + parse

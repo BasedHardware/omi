@@ -1,0 +1,142 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/chat_sessions/a": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2025-12-01T00:00:00Z"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "starred": {
+            "booleanValue": true
+          },
+          "title": {
+            "stringValue": "Session a"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-01T00:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/chat_sessions/b": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2025-12-01T00:00:00Z"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "starred": {
+            "booleanValue": false
+          },
+          "title": {
+            "stringValue": "Session b"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-02T00:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/chat_sessions/c": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2025-12-01T00:00:00Z"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "starred": {
+            "booleanValue": false
+          },
+          "title": {
+            "stringValue": "Session c"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-03T00:00:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave-chat-star-middle",
+  "normalize": [],
+  "python": {
+    "commit": "158e03969376d584123a7277101e6f974614f76c",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave-chat.star-middle"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "app_id": null,
+      "channel": null,
+      "channel_link_id": null,
+      "created_at": "2025-12-01T00:00:00Z",
+      "id": "b",
+      "message_count": 0,
+      "plugin_id": null,
+      "preview": null,
+      "starred": true,
+      "surface": null,
+      "title": "Session b",
+      "updated_at": "2026-01-02T03:04:05Z"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-w1/chat_sessions/b": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2025-12-01T00:00:00Z"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "starred": {
+            "booleanValue": true
+          },
+          "title": {
+            "stringValue": "Session b"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave-chat",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "json": {
+      "starred": true
+    },
+    "method": "PATCH",
+    "path": "/v2/chat-sessions/b",
+    "query": []
+  }
+}

@@ -39,6 +39,7 @@ enum ActionItemTaskIdentity: Equatable {
 /// Provides local-first caching for fast startup and background sync with backend
 actor ActionItemStorage {
   static let shared = ActionItemStorage()
+  private let repository = RewindRepository(owner: "ActionItemStorage")
 
   /// Resolve a surfaced task id (backend id or "local_<rowid>") to its record.
   static func fetchRecord(_ database: Database, surfacedId: String) throws -> ActionItemRecord? {
@@ -53,41 +54,19 @@ actor ActionItemStorage {
     }
   }
 
-  private var _dbQueue: DatabasePool?
-  private var _dbGeneration = -1
-  private var isInitialized = false
-
   private init() {}
 
   /// Invalidate cached DB queue (called on user switch / sign-out)
-  func invalidateCache() {
-    _dbQueue = nil
-    isInitialized = false
+  func invalidateCache() async {
+    await repository.invalidate()
   }
 
   /// Ensure database is initialized before use
   func ensureInitialized() async throws -> DatabasePool {
-    if let db = _dbQueue, await RewindDatabase.shared.poolGeneration() == _dbGeneration {
-      return db
-    }
-
-    // Initialize RewindDatabase which creates our tables via migrations
-    do {
-      try await RewindDatabase.shared.initialize()
-    } catch {
-      log("ActionItemStorage: Database initialization failed: \(error.localizedDescription)")
-      throw error
-    }
-
-    let (queue, generation) = await RewindDatabase.shared.getDatabaseQueueWithGeneration()
-    guard let db = queue else {
+    guard let databasePool = try await repository.databasePool() else {
       throw ActionItemStorageError.databaseNotInitialized
     }
-
-    _dbQueue = db
-    _dbGeneration = generation
-    isInitialized = true
-    return db
+    return databasePool
   }
 
   // MARK: - Local-First Read Operations
@@ -596,6 +575,12 @@ actor ActionItemStorage {
     }
   }
 
+  /// Get an action item by the ID the task lists show, backend or local
+  func getActionItem(surfacedId: String) async throws -> ActionItemRecord? {
+    let db = try await ensureInitialized()
+    return try await db.read { try Self.fetchRecord($0, surfacedId: surfacedId) }
+  }
+
   /// Get an action item by backend ID
   func getActionItemByBackendId(_ backendId: String) async throws -> ActionItemRecord? {
     let db = try await ensureInitialized()
@@ -662,7 +647,8 @@ actor ActionItemStorage {
             .filter(Column("backendSynced") == false)
             .filter(Column("backendId") == nil || Column("backendId") == "")
             .filter(Column("description") == item.description)
-            .fetchOne(database)
+            .fetchAll(database)
+            .first(where: { $0.canBeServerCopy(item) })
           {
             // Adopt orphaned local record: link it to the backend ID.
             // This heals records where saveTaskToSQLite succeeded but
@@ -673,11 +659,11 @@ actor ActionItemStorage {
             // leaving the manual unsynced and producing a duplicate row on every
             // pull that returns the same task.
             let wasVisible = !orphan.completed && !orphan.deleted
-            orphan.backendId = item.id
-            orphan.backendSynced = true
+            let finished = orphan.bind(to: item)
             orphan.updateFrom(item)
             visibilityChanged = visibilityChanged || wasVisible != (!orphan.completed && !orphan.deleted)
             try orphan.update(database)
+            if finished { try Self.insertNextOccurrence(of: orphan, in: database) }
             adopted += 1
           } else {
             var newRecord = ActionItemRecord.from(item)
@@ -716,8 +702,8 @@ actor ActionItemStorage {
     } else {
       log(message)
     }
+    SiriIndexHooks.tasksChanged(items.map(\.id))
   }
-
   /// Reconcile dashboard visibility fields from authoritative server rows without
   /// overwriting user-editable task content. This deliberately bypasses the
   /// 60-second optimistic-update guard in `syncTaskActionItems` only for completion
@@ -743,6 +729,9 @@ actor ActionItemStorage {
               .filter(Column("backendId") == item.id)
               .fetchOne(database)
           else { continue }
+          // Same rule as `syncTaskActionItems`: a delete the server has not
+          // acknowledged outranks the server still listing the task.
+          if record.deleted && !record.backendSynced { continue }
 
           // The list/detail wire model carries no `deleted` field; the
           // backend projects soft retirement as status cancelled/superseded.
@@ -752,10 +741,9 @@ actor ActionItemStorage {
           let incomingDeleted = item.isRetired
           var changed = false
 
-          if record.completed != item.completed {
-            record.completed = item.completed
-            changed = true
-          }
+          let (completed, waiting) = (record.completed, record.pendingEditFields)
+          record.takeCompletion(from: item)
+          if record.completed != completed || record.pendingEditFields != waiting { changed = true }
           if record.deleted != incomingDeleted {
             record.deleted = incomingDeleted
             record.deletedBy = item.deletedBy
@@ -768,7 +756,7 @@ actor ActionItemStorage {
           let protectsRecentLocalDueDate =
             Date().timeIntervalSince(record.updatedAt) < 60
             && record.updatedAt > incomingTimestamp
-          if record.dueAt != item.dueAt && !protectsRecentLocalDueDate {
+          if record.dueAt != item.dueAt && !protectsRecentLocalDueDate && !record.pendingEdits.contains(.dueAt) {
             record.dueAt = item.dueAt
             changed = true
           }
@@ -786,6 +774,7 @@ actor ActionItemStorage {
     }
 
     if reconciled > 0 {
+      SiriIndexHooks.tasksChanged(items.map(\.id))
       HomeKnowledgeCountInvalidation.post(
         logMessage: "ActionItemStorage: Reconciled \(reconciled) dashboard visibility fields from backend"
       )
@@ -806,35 +795,36 @@ actor ActionItemStorage {
       log("ActionItemStorage: markAbsentTasksAsStaged skipped — empty API set")
       return
     }
-
     let db = try await ensureInitialized()
-
-    let deleted = try await authorization.withCommitLease {
-      try await db.write { database -> Int in
+    let deletedIds = try await authorization.withCommitLease {
+      try await db.write { database -> [String] in
         try authorization.require()
         let records =
           try ActionItemRecord
           .filter(Column("completed") == false)
           .filter(Column("deleted") == false)
           .filter(Column("backendId") != nil)
+          // Reopened or edited here and not sent yet: the server's list can't know it.
+          .filter(Column("pendingEditFields") == nil)
           .fetchAll(database)
 
-        var count = 0
+        var deletedIds: [String] = []
         for record in records {
           guard let backendId = record.backendId, !backendId.isEmpty else { continue }
           if !apiIds.contains(backendId) {
             try record.delete(database)
-            count += 1
+            deletedIds.append(backendId)
           }
         }
         try authorization.require()
-        return count
+        return deletedIds
       }
     }
 
-    if deleted > 0 {
+    if !deletedIds.isEmpty {
+      await SiriIndexHooks.tasksDeleted(deletedIds)
       HomeKnowledgeCountInvalidation.post(
-        logMessage: "ActionItemStorage: Hard-deleted \(deleted) absent tasks during full sync"
+        logMessage: "ActionItemStorage: Hard-deleted \(deletedIds.count) absent tasks during full sync"
       )
     }
   }
@@ -859,19 +849,20 @@ actor ActionItemStorage {
     }
 
     let db = try await ensureInitialized()
-
-    let deleted = try await authorization.withCommitLease {
-      try await db.write { database -> Int in
+    let deletedIds = try await authorization.withCommitLease {
+      try await db.write { database -> [String] in
         try authorization.require()
         let records =
           try ActionItemRecord
           .filter(Column("completed") == false)
           .filter(Column("deleted") == false)
           .filter(Column("backendId") != nil)
+          // Reopened or edited here and not sent yet: the server's list can't know it.
+          .filter(Column("pendingEditFields") == nil)
           .filter(Column("backendSynced") == true)
           .fetchAll(database)
 
-        var count = 0
+        var deletedIds: [String] = []
         for record in records {
           guard let backendId = record.backendId, !backendId.isEmpty else { continue }
           if !apiIds.contains(backendId) {
@@ -879,30 +870,21 @@ actor ActionItemStorage {
               sql: "DELETE FROM action_items WHERE id = ?",
               arguments: [record.id]
             )
-            count += 1
+            deletedIds.append(backendId)
           }
         }
         try authorization.require()
-        return count
+        return deletedIds
       }
     }
 
-    if deleted > 0 {
-      HomeKnowledgeCountInvalidation.post(logMessage: "ActionItemStorage: hard-deleted \(deleted) absent tasks")
+    if !deletedIds.isEmpty {
+      await SiriIndexHooks.tasksDeleted(deletedIds)
+      HomeKnowledgeCountInvalidation.post(
+        logMessage: "ActionItemStorage: hard-deleted \(deletedIds.count) absent tasks")
     }
 
-    return deleted
-  }
-
-  /// Returns all active scored tasks for batch-syncing scores to backend
-  func getAllScoredTasks() async throws -> [TaskActionItem] {
-    let db = try await ensureInitialized()
-    return try await db.read { database in
-      try ActionItemRecord
-        .filter(Column("deleted") == false && Column("completed") == false && Column("relevanceScore") != nil)
-        .fetchAll(database)
-        .map { $0.toTaskActionItem() }
-    }
+    return deletedIds.count
   }
 
   /// Permanently delete an action item from local cache by backend ID.
@@ -913,7 +895,6 @@ actor ActionItemStorage {
   ) async throws {
     try authorization.require()
     let db = try await ensureInitialized()
-
     try await authorization.withCommitLease {
       try await db.write { database in
         try authorization.require()
@@ -927,6 +908,7 @@ actor ActionItemStorage {
 
     HomeKnowledgeCountInvalidation.post(
       logMessage: "ActionItemStorage: Hard deleted action item with backendId \(backendId)")
+    await SiriIndexHooks.taskDeleted(backendId)
   }
 
   // MARK: - Local Extraction Operations
@@ -954,13 +936,14 @@ actor ActionItemStorage {
           return inserted
         }
       } catch {
-        guard await RewindDatabase.shared.isActionItemsFTSError(error) else {
+        guard RewindFTSDefinition.actionItems.matchesRepairableError(error) else {
           throw error
         }
 
         logError("ActionItemStorage: action_items_fts write failed; repairing FTS index and retrying once")
         try authorization.require()
-        try await RewindDatabase.shared.repairActionItemsFTS(
+        try await self.repository.repairFTS(
+          .actionItems,
           in: db,
           reason: "insertLocalActionItem"
         )
@@ -1002,36 +985,127 @@ actor ActionItemStorage {
     return inserted
   }
 
-  /// Mark a local action item as synced with backend ID
+  /// Bind a local row to the task the server created from it.
+  ///
+  /// The row may have changed while the create was in flight. An edit stays pending so it can be
+  /// sent; a deleted row leaves a tombstone, so the server's copy is deleted too.
+  /// - Returns: the bound row, or nil when the task was deleted in the meantime.
+  @discardableResult
   func markSynced(
     id: Int64,
-    backendId: String,
+    created: TaskActionItem,
     authorization: LocalMutationAuthorization
-  ) async throws {
+  ) async throws -> ActionItemRecord? {
     try authorization.require()
     let db = try await ensureInitialized()
 
-    try await authorization.withCommitLease {
-      try await db.write { database in
+    let bound = try await authorization.withCommitLease {
+      try await db.write { database -> ActionItemRecord? in
         try authorization.require()
+        // A list refresh can have cached the server's copy as a second row before this reply.
+        try database.execute(
+          sql: "DELETE FROM action_items WHERE backendId = ? AND id != ?", arguments: [created.id, id])
         guard var record = try ActionItemRecord.fetchOne(database, key: id) else {
-          throw ActionItemStorageError.recordNotFound
+          var tombstone = ActionItemRecord.from(created)
+          tombstone.deleted = true
+          tombstone.deletedBy = "user"
+          tombstone.backendSynced = false
+          _ = try tombstone.inserted(database)
+          return nil
         }
-
-        record.backendId = backendId
+        let finished = record.bind(to: created)
+        record.backendId = created.id
         record.backendSynced = true
         record.updatedAt = Date()
         try record.update(database)
+        if finished { try Self.insertNextOccurrence(of: record, in: database) }
         try authorization.require()
+        return record
       }
     }
+    log("ActionItemStorage: Bound action item \(id) to backend task \(created.id)")
+    SiriIndexHooks.tasksChanged([created.id])
+    return bound
+  }
 
-    log("ActionItemStorage: Marked action item \(id) as synced (backendId: \(backendId))")
+  /// Rows with user edits the server has not acknowledged.
+  func getPendingEdits() async throws -> [ActionItemRecord] {
+    let db = try await ensureInitialized()
+    return try await db.read { database in
+      try ActionItemRecord
+        .filter(Column("pendingEditFields") != nil)
+        .filter(Column("deleted") == false)
+        .filter(Column("backendId") != nil && Column("backendId") != "")
+        .fetchAll(database)
+    }
+  }
+
+  /// The server answered with `answer` after `row` was sent, or merely asked about.
+  ///
+  /// Only the `fields` it carried are settled, and only where the value is still the one that was
+  /// sent. A settled finish leaves the next occurrence of a repeating task in the same transaction,
+  /// so neither a quit nor a second path can lose or double it.
+  @discardableResult
+  func settle(
+    _ row: ActionItemRecord, fields: Set<TaskEditField>, answer: TaskActionItem,
+    authorization: LocalMutationAuthorization
+  ) async throws -> ActionItemRecord? {
+    try authorization.require()
+    let db = try await ensureInitialized()
+    let settled = try await authorization.withCommitLease {
+      try await db.write { database -> ActionItemRecord? in
+        try authorization.require()
+        guard var record = try ActionItemRecord.fetchOne(database, key: row.id) else { return nil }
+        let editedSince = record.updatedAt != row.updatedAt
+        let settled = record.pendingEdits.intersection(fields).filter { record.hasSame($0, as: row) }
+        record.pendingEdits.subtract(settled)
+        // Our own request moved the server's clock on; that is not somebody else's change.
+        if !fields.isEmpty { record.keepCompletion(past: answer) }
+        if !record.deleted, !editedSince { record.updateFrom(answer) }
+        try record.update(database)
+        if settled.contains(.completed) { try Self.insertNextOccurrence(of: record, in: database) }
+        try authorization.require()
+        return record
+      }
+    }
+    HomeKnowledgeCountInvalidation.post(logMessage: "ActionItemStorage: Server settled \(answer.id)")
+    SiriIndexHooks.tasksChanged([answer.id])
+    return settled
+  }
+
+  /// The server will never take `fields` as they were sent.
+  func dropPendingEdits(
+    _ row: ActionItemRecord, fields: Set<TaskEditField>, authorization: LocalMutationAuthorization
+  ) async throws {
+    try authorization.require()
+    let db = try await ensureInitialized()
+    try await authorization.withCommitLease {
+      try await db.write { database in
+        try authorization.require()
+        guard var record = try ActionItemRecord.fetchOne(database, key: row.id) else { return }
+        record.pendingEdits.subtract(fields.filter { record.hasSame($0, as: row) })
+        try record.update(database)
+      }
+    }
+  }
+
+  private static func insertNextOccurrence(of finished: ActionItemRecord, in database: Database) throws {
+    guard let next = finished.nextOccurrence(),
+      try ActionItemRecord.filter(Column("repeatKey") == next.repeatKey).isEmpty(database)
+    else { return }
+    _ = try next.inserted(database)
+  }
+
+  /// A finished task deleted before its finish was sent never sends it, so its repeat starts now.
+  static func settleFinishOfDeleted(_ record: inout ActionItemRecord, in database: Database) throws {
+    guard record.pendingEdits.contains(.completed) else { return }
+    try insertNextOccurrence(of: record, in: database)
+    record.pendingEdits.remove(.completed)
   }
 
   /// Get action items that haven't been synced to backend yet
   /// - Parameter includeRecent: When true, skips the 30-second age filter (used when syncing
-  ///   items created via raw SQL where no API call is in-flight).
+  ///   items created via raw SQL where no API call is in-flight). A next repeat is never in flight.
   func getUnsyncedActionItems(includeRecent: Bool = false) async throws -> [ActionItemRecord] {
     let db = try await ensureInitialized()
     let ageThreshold = Date().addingTimeInterval(-30)
@@ -1043,7 +1117,7 @@ actor ActionItemStorage {
         .filter(Column("backendId") == nil || Column("backendId") == "")
         .filter(Column("deleted") == false)
       if !includeRecent {
-        request = request.filter(Column("createdAt") < ageThreshold)
+        request = request.filter(Column("createdAt") < ageThreshold || Column("repeatKey") != nil)
       }
       return
         try request
@@ -1053,12 +1127,11 @@ actor ActionItemStorage {
   }
 
   // MARK: - Update Operations
-
   /// Optimistically update completion status locally (before API call)
-  /// Sets updatedAt to Date() so auto-refresh timestamp check skips this record
   func updateCompletionStatus(
     backendId: String,
     completed: Bool,
+    keepsPendingUntilSent: Bool = false,
     authorization: LocalMutationAuthorization
   ) async throws {
     try authorization.require()
@@ -1070,7 +1143,12 @@ actor ActionItemStorage {
         guard var record = try Self.fetchRecord(database, surfacedId: backendId) else {
           throw ActionItemStorageError.recordNotFound
         }
-        record.completed = completed
+        if keepsPendingUntilSent || (record.backendId ?? "").isEmpty {
+          record.setCompletedHere(completed)
+        } else {
+          record.completed = completed
+          record.pendingEdits.remove(.completed)
+        }
         record.updatedAt = Date()
         try record.update(database)
         try authorization.require()
@@ -1079,10 +1157,9 @@ actor ActionItemStorage {
 
     HomeKnowledgeCountInvalidation.post(
       logMessage: "ActionItemStorage: Locally set completed=\(completed) for \(backendId)")
+    SiriIndexHooks.tasksChanged([backendId])
   }
-
   /// Optimistically update task fields locally (before API call)
-  /// Sets updatedAt to Date() so auto-refresh timestamp check skips this record
   func updateActionItemFields(
     backendId: String,
     description: String? = nil,
@@ -1093,6 +1170,7 @@ actor ActionItemStorage {
     metadataBox: ActionItemMetadataBox? = nil,
     recurrenceRule: String? = nil,
     workstreamId: String? = nil,
+    keepsPendingUntilSent: Bool = false,
     authorization: LocalMutationAuthorization
   ) async throws {
     try authorization.require()
@@ -1125,6 +1203,14 @@ actor ActionItemStorage {
         if let workstreamId {
           record.workstreamId = workstreamId
         }
+        // The create sends an unsent task whole; the marks tell what was changed after it left.
+        if keepsPendingUntilSent || (record.backendId ?? "").isEmpty {
+          if description != nil { record.pendingEdits.insert(.description) }
+          if clearDueAt || dueAt != nil { record.pendingEdits.insert(.dueAt) }
+          if priority != nil { record.pendingEdits.insert(.priority) }
+          if metadataPayload != nil { record.pendingEdits.insert(.metadata) }
+          if recurrenceRule != nil { record.pendingEdits.insert(.recurrenceRule) }
+        }
         record.updatedAt = Date()
         try record.update(database)
         try authorization.require()
@@ -1132,6 +1218,7 @@ actor ActionItemStorage {
     }
 
     log("ActionItemStorage: Locally updated fields for \(backendId)")
+    SiriIndexHooks.tasksChanged([backendId])
   }
 
   /// Batch update sort orders and indent levels in SQLite
@@ -1217,6 +1304,7 @@ actor ActionItemStorage {
       try await db.write { database in
         try authorization.require()
         if var record = try Self.fetchRecord(database, surfacedId: backendId) {
+          try Self.settleFinishOfDeleted(&record, in: database)
           record.deleted = true
           record.deletedBy = deletedBy
           record.backendSynced = false
@@ -1229,8 +1317,8 @@ actor ActionItemStorage {
 
     HomeKnowledgeCountInvalidation.post(
       logMessage: "ActionItemStorage: Tombstoned action item \(backendId) pending backend delete")
+    await SiriIndexHooks.taskDeleted(backendId)
   }
-
   /// The server acknowledged the delete: clear the pending flag but keep the tombstone.
   ///
   /// Hard-deleting the row here (the previous shape) threw away the only record of *who*
@@ -1262,8 +1350,8 @@ actor ActionItemStorage {
 
     HomeKnowledgeCountInvalidation.post(
       logMessage: "ActionItemStorage: Backend acknowledged deletion of \(backendId)")
+    await SiriIndexHooks.taskDeleted(backendId)
   }
-
   /// Backend IDs whose deletion the server has not yet acknowledged.
   func getPendingBackendDeletionIds() async throws -> [String] {
     let db = try await ensureInitialized()
@@ -1275,6 +1363,37 @@ actor ActionItemStorage {
         .fetchAll(database)
         .compactMap { $0.backendId }
     }
+  }
+
+  /// Delete a task surfaced with a local id. Its create may have finished in the meantime; then the
+  /// server has it too and the row becomes a tombstone.
+  /// - Returns: the backend id still to be deleted, or nil when the server never had the task.
+  func deleteLocalOnlyActionItem(
+    _ surfacedId: String,
+    authorization: LocalMutationAuthorization
+  ) async throws -> String? {
+    try authorization.require()
+    let db = try await ensureInitialized()
+    let backendId = try await authorization.withCommitLease {
+      try await db.write { database -> String? in
+        try authorization.require()
+        guard var record = try Self.fetchRecord(database, surfacedId: surfacedId) else { return nil }
+        try Self.settleFinishOfDeleted(&record, in: database)
+        guard let backendId = record.backendId, !backendId.isEmpty else {
+          try record.delete(database)
+          return nil
+        }
+        record.deleted = true
+        record.deletedBy = "user"
+        record.backendSynced = false
+        record.updatedAt = Date()
+        try record.update(database)
+        return backendId
+      }
+    }
+    HomeKnowledgeCountInvalidation.post(logMessage: "ActionItemStorage: Deleted local action item \(surfacedId)")
+    await SiriIndexHooks.taskDeleted(backendId ?? surfacedId)
+    return backendId
   }
 
   /// Hard-delete a row. Only for rows that must leave no trace: a local-only task the
@@ -1300,8 +1419,8 @@ actor ActionItemStorage {
 
     HomeKnowledgeCountInvalidation.post(
       logMessage: "ActionItemStorage: Hard-deleted action item with backendId \(backendId)")
+    await SiriIndexHooks.taskDeleted(backendId)
   }
-
   // MARK: - FTS5 Search & Context Methods
 
   /// Full-text search on action item descriptions using FTS5 with BM25 ranking

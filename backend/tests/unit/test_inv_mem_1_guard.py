@@ -285,11 +285,63 @@ def _archive_default_read_offenders(path: Path, text: str) -> List[str]:
     offenders: List[str] = []
     lines = text.splitlines()
     archive_line_re = re.compile(r"Memory(?:Tier|Layer)\.archive\b")
+    archive_exclusion_lines: Set[int] = set()
+    tree = ast.parse(text)
+    # The authorized incident policy reclassifies only unresolved historical
+    # Review parking as Short-term. It is not general Archive admission. Match
+    # the complete fence and the sole Short-term result, never a whole function
+    # or an arbitrary comment marker.
+    review_projection_test = ast.parse(
+        "undecided_visible() and item.tier == MemoryLayer.archive "
+        "and (item.promotion or {}).get('route') == 'review'",
+        mode='eval',
+    ).body
+    if rel_path == 'models/product_memory.py':
+        for function in tree.body:
+            if not isinstance(function, ast.FunctionDef) or function.name != 'visible_memory_tier':
+                continue
+            for branch in function.body:
+                if not isinstance(branch, ast.If) or branch.orelse or len(branch.body) != 1:
+                    continue
+                result = branch.body[0]
+                if (
+                    ast.dump(branch.test) == ast.dump(review_projection_test)
+                    and isinstance(result, ast.Return)
+                    and isinstance(result.value, ast.Attribute)
+                    and isinstance(result.value.value, ast.Name)
+                    and result.value.value.id == 'MemoryLayer'
+                    and result.value.attr == 'short_term'
+                ):
+                    archive_exclusion_lines.update(range(branch.test.lineno, branch.test.end_lineno + 1))
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.If) or len(node.body) != 1:
+            continue
+        if not isinstance(node.body[0], ast.Continue):
+            continue
+        test = node.test
+        if not isinstance(test, ast.Compare) or len(test.ops) != 1 or not isinstance(test.ops[0], ast.Eq):
+            continue
+        if len(test.comparators) != 1:
+            continue
+        left = test.left
+        right = test.comparators[0]
+        if not (
+            isinstance(left, ast.Attribute)
+            and left.attr == "memory_tier"
+            and isinstance(right, ast.Attribute)
+            and isinstance(right.value, ast.Name)
+            and right.value.id in {"MemoryTier", "MemoryLayer"}
+            and right.attr == "archive"
+        ):
+            continue
+        archive_exclusion_lines.add(node.lineno)
 
     for index, line in enumerate(lines, start=1):
         if (rel_path, index) in _ARCHIVE_DEFAULT_READ_LINE_ALLOWLIST:
             continue
         if not archive_line_re.search(line):
+            continue
+        if index in archive_exclusion_lines:
             continue
 
         window_start = max(0, index - 8)
@@ -303,6 +355,29 @@ def _archive_default_read_offenders(path: Path, text: str) -> List[str]:
 
 class TestInvMem1DefaultAccessAndCanonicalCollection:
     """INV-MEM-1: three tiers, default access is short_term + long_term only."""
+
+    def test_only_unresolved_review_parking_projects_short_term_under_the_kill_switch(self, monkeypatch):
+        from models.product_memory import visible_memory_tier
+
+        policy = MemoryAccessPolicy.for_omi_chat()
+        for enabled in ('true', 'false'):
+            monkeypatch.setenv('MEMORY_UNDECIDED_VISIBLE', enabled)
+            for route in (None, 'promote', 'archive', 'reject', 'review', 'unknown'):
+                item = _item('parked', tier=MemoryTier.archive)
+                item.promotion = {'route': route}
+                visible = enabled == 'true' and route == 'review'
+                assert is_default_access_eligible(item, policy).allowed is visible
+                assert visible_memory_tier(item) == (MemoryTier.short_term if visible else MemoryTier.archive)
+
+    def test_review_reclassification_does_not_authorize_a_wider_archive_guard_exception(self):
+        import inspect
+        from models.product_memory import visible_memory_tier
+
+        source = inspect.getsource(visible_memory_tier)
+        path = BACKEND_DIR / 'models/product_memory.py'
+        assert _archive_default_read_offenders(path, source) == []
+        widened = source.replace("== 'review'", "!= 'review'")
+        assert _archive_default_read_offenders(path, widened)
 
     def test_default_access_policy_allows_short_and_long_term_only(self):
         now = datetime.now(timezone.utc)
@@ -455,3 +530,30 @@ class TestInvMemSourceRatchet:
             text = _file_text(path)
             offenders.extend(_archive_default_read_offenders(path, text))
         assert offenders == [], "INV-MEM-1 forbidden archive in default-read paths:\n" + "\n".join(offenders)
+
+    def test_archive_exclusion_guard_is_recognized_structurally(self):
+        text = """
+def read_default(memories):
+    for memory in memories:
+        if memory.memory_tier == MemoryTier.archive:
+            continue
+"""
+        assert _archive_default_read_offenders(BACKEND_DIR / "utils/memory/example.py", text) == []
+
+    def test_archive_inclusion_remains_a_ratchet_offender(self):
+        text = """
+def read_default(memory):
+    if memory.memory_tier == MemoryTier.archive:
+        return memory
+"""
+        offenders = _archive_default_read_offenders(BACKEND_DIR / "utils/memory/example.py", text)
+        assert offenders == ["utils/memory/example.py:3: archive tier without explicit archive context"]
+
+    def test_archive_added_to_default_result_list_remains_a_ratchet_offender(self):
+        text = """
+def read_default(memory, selected):
+    if memory.memory_tier == MemoryTier.archive:
+        selected.append(memory)
+"""
+        offenders = _archive_default_read_offenders(BACKEND_DIR / "utils/memory/example.py", text)
+        assert offenders == ["utils/memory/example.py:3: archive tier without explicit archive context"]

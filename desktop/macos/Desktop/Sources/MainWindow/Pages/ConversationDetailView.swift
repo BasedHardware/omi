@@ -1,3 +1,9 @@
+// The conversation detail page: summary/transcript panes over one conversation
+// with speaker labels, action items, and citations.
+//
+// Loads are generation-fenced (ConversationDetailRequestGate) so a response for
+// an older request can never overwrite the visible conversation after a fast
+// switch between items.
 import OmiSupport
 import OmiTheme
 import SwiftUI
@@ -17,39 +23,27 @@ enum ConversationDetailRequestGate {
   }
 }
 
-/// A parent can replace a conversation row without changing its identity
-/// (rename, folder move, processing completion). Keying detail work only by ID
-/// leaves the open panel pinned to the old value, so these visible revisions
-/// participate in the request identity as well.
-struct ConversationDetailRequestToken: Hashable {
-  let conversationID: String
-  let updatedAt: Date?
-  let title: String
-  let folderID: String?
-  let status: String
-
-  init(conversation: ServerConversation) {
-    self.init(
-      conversationID: conversation.id,
-      updatedAt: conversation.updatedAt,
-      title: conversation.title,
-      folderID: conversation.folderId,
-      status: String(describing: conversation.status)
-    )
-  }
-
-  init(
-    conversationID: String,
-    updatedAt: Date?,
-    title: String,
-    folderID: String?,
-    status: String
-  ) {
-    self.conversationID = conversationID
-    self.updatedAt = updatedAt
-    self.title = title
-    self.folderID = folderID
-    self.status = status
+@MainActor enum SpeakerAssignmentSnapshot {
+  static func rollback(
+    current: ServerConversation, original: ServerConversation, targets: [String],
+    assignedPersonId: String?, assignedIsUser: Bool,
+    generation: Int, currentGeneration: Int
+  ) -> ServerConversation? {
+    guard generation == currentGeneration,
+      current.id == original.id,
+      current.updatedAt == original.updatedAt,
+      current.transcriptSegments.count == original.transcriptSegments.count
+    else { return nil }
+    let expected = AppState.assigningSpeaker(
+      original, targets: targets, personId: assignedPersonId, isUser: assignedIsUser)
+    for index in expected.transcriptSegments.indices {
+      let actual = current.transcriptSegments[index]
+      let assigned = expected.transcriptSegments[index]
+      guard actual.id == assigned.id, actual.isUser == assigned.isUser,
+        actual.personId == assigned.personId
+      else { return nil }
+    }
+    return original
   }
 }
 
@@ -83,6 +77,8 @@ struct ConversationDetailProcessingLayout<Banner: View, Content: View>: View {
 struct ConversationDetailView: View {
   let conversation: ServerConversation
   let onBack: () -> Void
+  /// Where Back returns to, named on the chip ("‹ Conversations", "‹ Memories", "‹ Activity").
+  var backTitle: String = "Conversations"
   var folders: [Folder] = []
   var onMoveToFolder: ((String, String?) async -> Void)?
   var onDelete: (() -> Void)?
@@ -91,10 +87,15 @@ struct ConversationDetailView: View {
   /// Optional capture-archive context. The archive owns the list/filter; this
   /// canonical detail owns the source-specific playback affordances so an Omi
   /// capture never gets a second full detail presentation.
+  var userOpen = false
   var initialCaptureMomentTimestamp: TimeInterval? = nil
   var onCaptureFocusResolved: ((Bool) -> Void)? = nil
   var onDiscussInChat: (() -> Void)? = nil
   var onOpenLinkedTask: ((String) -> Void)? = nil
+  /// Opens another conversation in this detail — another device's recording of the same event.
+  var onOpenConversation: ((ServerConversation) -> Void)? = nil
+  /// Called after a recording is separated, for surfaces (search) the list refresh does not reach.
+  var onCaptureGroupChanged: (() -> Void)? = nil
 
   // People (speaker naming). Owned here, not injected: every surface that can
   // present a conversation detail — Conversations, Memories, Dashboard citations —
@@ -103,22 +104,35 @@ struct ConversationDetailView: View {
   // ("impossible to assign speakers" reports).
   private var people: [Person] { AppState.current?.people ?? [] }
   @ObservedObject private var automation = ConversationDetailAutomationState.shared
+  @AppStorage(DefaultsKey.meetingMemoryBriefsEnabled.rawValue) private var meetingMemoryBriefsEnabled = false
 
   @StateObject private var appProvider = AppProvider()
+  @StateObject private var summaryAppPicker = ConversationSummaryAppPicker()
   /// Playback belongs to the canonical detail, not to the capture browser.
   /// This keeps the signed URL and AVPlayer lifecycle scoped to whichever
   /// conversation detail is currently visible.
   @StateObject private var capturePlayback = CapturePlaybackController()
+  /// On-device transcript-to-audio alignment behind the transcript refresh
+  /// button. Its result replaces `loadedConversation` for this selection only.
+  @StateObject private var transcriptResync = CaptureTranscriptResyncer()
+  /// True once the displayed transcript's times are seconds into the media
+  /// (a stored or fresh sync), so playback must not apply server spans again.
+  @State private var transcriptOnMediaClock = false
+  /// The transcript as the server sent it, kept while a sync is on screen so
+  /// the page can fall back to the server's clock when the audio that sync was
+  /// made against is no longer what plays.
+  @State private var serverClockConversation: ServerConversation?
   /// This note's screenshots, owned here rather than inside the summary because both halves of the
   /// note read them: the strip is in the summary, and the banner is the *header's* background.
   /// Constructing it is free — the initialiser only captures closures — and it starts no work
   /// until `MeetingNoteScreenshotStrip`'s task calls `load()`, which the gate below still governs.
   @StateObject private var screenshotsStore = MeetingScreenshotsStore()
-  /// Descriptions the reader has explicitly added to their task list from this
-  /// summary, and those currently in flight. Action items on a summary are not
-  /// tasks (I1); this is the record of the reader's own "Add to Tasks" gesture.
-  @State private var addedActionItemIDs: Set<String> = []
-  @State private var addingActionItemIDs: Set<String> = []
+  /// This event's recordings panel, and separating one of them (`CaptureRecordingsPanelHost`).
+  @StateObject private var separation = CaptureGroupSeparationController { id in
+    await AppState.current?.separateConversationFromCaptureGroup(id) ?? false
+  }
+  @State private var showRecordings = false
+  @State private var pendingSeparation: CaptureGroupRecording?
   @State private var showAppSelector = false
   @State private var isReprocessing = false
   @State private var selectedAppForReprocess: OmiApp?
@@ -129,21 +143,29 @@ struct ConversationDetailView: View {
   // Transcript presentation state. Summary and transcript are exclusive panes so neither one is
   // compressed into an unreadable split view at the minimum window width.
   @State private var showTranscriptDrawer = false
+  @State private var transcriptSearch = TranscriptSearchModel()
+  @State private var isTranscriptSearchOpen = false
+  @FocusState private var isTranscriptSearchFocused: Bool
 
   // Entry animation
   @State private var hasAppeared = false
 
   // Full conversation loaded from API (with transcript segments)
   @State private var loadedConversation: ServerConversation?
-  @State private var isLoadingConversation = false
+  /// True from the start: until a load ends, an empty transcript means "not here yet".
+  @State private var isLoadingConversation = true
+  @State private var detailOpenAdmission = ConversationDetailOpenAdmission()
   // True while a lazily-deferred conversation is being enriched (polled) on first open.
   @State private var isEnrichingDeferred = false
 
   // Action states
   @State private var showDeleteConfirmation = false
   @State private var showEditDialog = false
+  @State private var showFollowUpDraft = false
+  @State private var followUpDraftText = ""
   @State private var editedTitle = ""
   @State private var isUpdatingTitle = false
+  @StateObject private var deleteFeedback = ConversationDeleteFeedback()
   @State private var isDeleting = false
 
   // Capture deep-link focus state. A successful acknowledgement is terminal;
@@ -151,10 +173,13 @@ struct ConversationDetailView: View {
   @State private var didResolveInitialCaptureFocus = false
   @State private var detailLoadGeneration = 0
   @State private var detailReadyConversationID: String?
+  @State private var isRefreshingTranscript = false
   @State private var captureFocusGeneration = 0
 
   // Speaker naming state
   @State private var selectedSegmentForNaming: TranscriptSegment? = nil
+  @State private var retrySpeakerAssignment: (() -> Void)?
+  @State private var speakerAssignmentTail: Task<Void, Never>?
 
   static func assignmentMetadata(
     for segmentIndices: [Int],
@@ -183,43 +208,9 @@ struct ConversationDetailView: View {
     displayConversation.startedAt ?? displayConversation.createdAt
   }
 
-  // Static date formatters — creating DateFormatter is expensive, avoid per-render allocation
-  private static let dayDateFormatter: DateFormatter = {
-    let f = DateFormatter()
-    f.dateFormat = "EEEE, MMM d, yyyy"
-    return f
-  }()
-  private static let timeOnlyFormatter: DateFormatter = {
-    let f = DateFormatter()
-    f.dateFormat = "h:mm a"
-    return f
-  }()
-  private static let shortDateFormatter: DateFormatter = {
-    let f = DateFormatter()
-    f.dateFormat = "MMM d, yyyy"
-    return f
-  }()
-
-  /// Format date for display
-  private var formattedDate: String {
-    Self.dayDateFormatter.string(from: displayDate)
-  }
-
-  /// Format time for display
-  private var formattedTime: String {
-    Self.timeOnlyFormatter.string(from: displayDate)
-  }
-
-  /// Format time range for header subtitle (e.g., "Jan 15, 2025 from 2:30 PM to 3:15 PM")
-  private var formattedTimeRange: String {
-    let dateStr = Self.shortDateFormatter.string(from: displayDate)
-    let startStr = Self.timeOnlyFormatter.string(from: displayDate)
-
-    if let finishedAt = displayConversation.finishedAt {
-      let endStr = Self.timeOnlyFormatter.string(from: finishedAt)
-      return "\(dateStr) from \(startStr) to \(endStr)"
-    }
-    return "\(dateStr) at \(startStr)"
+  /// "1 segment", "388 segments" — a badge says what it counts.
+  nonisolated static func segmentCountLabel(_ count: Int) -> String {
+    count == 1 ? "1 segment" : "\(count) segments"
   }
 
   static func visiblePane(transcriptOpen: Bool) -> ConversationDetailPane {
@@ -246,51 +237,111 @@ struct ConversationDetailView: View {
   }
 
   var body: some View {
-    Group {
+    VStack(alignment: .leading, spacing: 0) {
+      pageHeader
+      if displayConversation.discarded {
+        HStack(spacing: OmiSpacing.md) {
+          Text("Discarded · Hidden from your feed")
+            .scaledFont(size: OmiType.body)
+            .foregroundColor(Ink.secondary)
+          Spacer()
+          Button(isReprocessing ? "Restoring…" : "Restore Conversation") {
+            Task { await restoreConversation() }
+          }
+          .buttonStyle(OmiButtonStyle(.secondary, size: .compact))
+          .disabled(isReprocessing)
+          .accessibilityIdentifier("conversation-detail-restore")
+        }
+        .padding(.horizontal, OmiSpacing.xl)
+        .padding(.vertical, OmiSpacing.sm)
+      }
+      if let retrySpeakerAssignment {
+        HStack {
+          Text("Couldn't assign this speaker")
+            .foregroundColor(Ink.errorRed)
+          Spacer()
+          Button("Retry", action: retrySpeakerAssignment)
+            .buttonStyle(OmiButtonStyle(.secondary, size: .compact))
+        }
+        .padding(.horizontal, OmiSpacing.xl)
+        .padding(.vertical, OmiSpacing.sm)
+      }
+
       switch Self.visiblePane(transcriptOpen: showTranscriptDrawer) {
       case .summary:
-        VStack(alignment: .leading, spacing: 0) {
-          headerView
-
-          ScrollView {
-            // Card container wrapping summary content
-            VStack(alignment: .leading, spacing: 0) {
-              // Card header bar
-              HStack(spacing: OmiSpacing.sm) {
-                Image(systemName: "doc.text")
-                  .scaledFont(size: OmiType.caption)
-                  .foregroundColor(Ink.secondary)
-                Text("Conversation Details")
-                  .scaledFont(size: OmiType.body, weight: .medium)
-                  .foregroundColor(Ink.secondary)
-                Spacer()
-              }
-              .padding(.horizontal, OmiSpacing.lg)
-              .padding(.vertical, OmiSpacing.sm)
-              .background(Ink.rowFillHover.opacity(0.4))
-
-              ConversationDetailProcessingLayout(isProcessing: isEnrichingDeferred) {
-                deferredProcessingSection
-              } content: {
-                summaryContent
-              }
-              .padding(OmiSpacing.xxl)
-            }
-            .glassCard(cornerRadius: OmiChrome.controlRadius)
-            .clipShape(RoundedRectangle(cornerRadius: OmiChrome.controlRadius))
-            .padding(OmiSpacing.xxl)
+        if displayConversation.discarded {
+          VStack(spacing: OmiSpacing.md) {
+            Text("Your audio and transcript stay available here. Restore this conversation to your feed.")
+              .foregroundColor(Ink.secondary)
+            Button("View Transcript") { showTranscriptDrawer = true }
+              .buttonStyle(OmiButtonStyle(.secondary))
+              .accessibilityIdentifier("discarded-view-transcript")
           }
-          .glassScrollFade()
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .padding(OmiSpacing.xl)
+        } else {
+          summaryPane
+            .transition(.opacity)
         }
-        .transition(.move(edge: .leading))
       case .transcript:
         transcriptDrawerView
           .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .transition(.move(edge: .trailing))
+          .transition(.opacity)
       }
     }
+    .modifier(
+      CaptureRecordingsPanelHost(
+        isOpen: $showRecordings, recordings: captureRecordings, phase: separation.phase,
+        onOpen: openRecording, onSeparate: separateRecording, pendingSeparation: $pendingSeparation)
+    )
+    .siriConversationIdentifier(conversation.id)
     .opacity(hasAppeared ? 1 : 0)
     .offset(y: hasAppeared ? 0 : 20)
+    // Esc peels one layer: the transcript back to the summary, then the summary back to the list.
+    // (The recordings list and find each claim Esc first, at a higher priority.)
+    .onEscapeKey(priority: .content) {
+      if showTranscriptDrawer {
+        closeTranscript()
+      } else {
+        onBack()
+      }
+      return true
+    }
+    .shellConfirmation(
+      isPresented: $showDeleteConfirmation,
+      title: "Delete Conversation?",
+      message: "This permanently deletes the conversation, its transcript and its summary.",
+      confirmTitle: "Delete"
+    ) {
+      Task { await deleteConversation() }
+    }
+    .conversationDeleteFeedback(deleteFeedback) { Task { await deleteConversation() } }
+    .dismissableSheet(isPresented: $showEditDialog) {
+      TextPromptSheet(
+        title: "Rename Conversation",
+        placeholder: "Title",
+        text: $editedTitle,
+        isBusy: isUpdatingTitle,
+        onConfirm: {
+          showEditDialog = false
+          Task { await updateTitle() }
+        },
+        onCancel: { showEditDialog = false }
+      )
+    }
+    .dismissableSheet(isPresented: $showFollowUpDraft) {
+      MeetingFollowUpDraftSheet(
+        text: $followUpDraftText,
+        onReviewTranscript: {
+          showFollowUpDraft = false
+          showTranscriptDrawer = true
+        },
+        onCopy: {
+          OmiToastCenter.shared.copy(followUpDraftText, confirming: "Draft copied")
+          showFollowUpDraft = false
+        },
+        onClose: { showFollowUpDraft = false })
+    }
     .onAppear {
       showTranscriptDrawer = ConversationDetailAutomationState.shared.syncPresentedDetail(
         conversationId: conversation.id,
@@ -302,8 +353,10 @@ struct ConversationDetailView: View {
     }
     .onChange(of: detailRequestToken) { previous, current in
       detailLoadGeneration &+= 1
+      retrySpeakerAssignment = nil
+      speakerAssignmentTail = nil
       detailReadyConversationID = nil
-      isLoadingConversation = false
+      isLoadingConversation = true
       isEnrichingDeferred = false
       loadedConversation = nil
       if previous.conversationID != current.conversationID {
@@ -314,14 +367,26 @@ struct ConversationDetailView: View {
         )
         didResolveInitialCaptureFocus = false
         capturePlayback.clear()
+        transcriptResync.reset()
+        transcriptOnMediaClock = false
+        serverClockConversation = nil
+        separation.reset()
+        showRecordings = false
+        pendingSeparation = nil
       }
     }
     .onDisappear {
       detailLoadGeneration &+= 1
+      detailOpenAdmission = ConversationDetailOpenAdmission()
+      retrySpeakerAssignment = nil
+      speakerAssignmentTail = nil
       captureFocusGeneration &+= 1
       detailReadyConversationID = nil
       ConversationDetailAutomationState.shared.clear(conversationId: conversation.id)
       capturePlayback.clear()
+      transcriptResync.reset()
+      transcriptOnMediaClock = false
+      serverClockConversation = nil
     }
     .onChange(of: showTranscriptDrawer) { _, newValue in
       ConversationDetailAutomationState.shared.setTranscriptDrawerOpen(
@@ -345,44 +410,33 @@ struct ConversationDetailView: View {
       guard isCurrentDetailRequest(requestGeneration) else { return }
       AnalyticsManager.shared.conversationDetailOpened(conversationId: requestedConversation.id)
 
-      // All detail reads go through the repository. It can paint a complete
-      // cached detail immediately, but always revalidates server-owned fields.
-      if requestedConversation.deferred || requestedConversation.status == .processing {
-        isEnrichingDeferred = true
-        // Keep following the row for as long as it is open. A bounded loop
-        // that silently stops leaves the banner promising a summary that no
-        // fetch will ever deliver; the backoff caps the cost instead.
-        var attempts = 0
-        while true {
-          guard isCurrentDetailRequest(requestGeneration), let appState = AppState.current else { break }
-          let fetched = await appState.loadConversationDetail(requestedConversation) { cached in
+      // Cache rows may drop the deferred flag. Use the initial row for
+      // loading presentation, then follow the server's actual admission.
+      isEnrichingDeferred = requestedConversation.needsProcessingDetailRefresh
+      AppState.current?.processingWatcher.opened(requestedConversation)
+      isLoadingConversation = !isEnrichingDeferred
+      await ProcessingConversationWatcher.followDetail(
+        fetch: { polling in
+          guard isCurrentDetailRequest(requestGeneration), let appState = AppState.current else { return nil }
+          let readOnly = polling || detailOpenAdmission.isReadOnly(for: requestedConversation.id)
+          let fetched = await appState.loadConversationDetail(
+            requestedConversation, polling: readOnly, userOpen: userOpen && !readOnly
+          ) { cached in
             guard isCurrentDetailRequest(requestGeneration) else { return }
-            loadedConversation = cached
+            applyLoadedConversation(cached)
           }
-          guard isCurrentDetailRequest(requestGeneration) else { return }
-          loadedConversation = fetched
-          if fetched.status != .processing { break }
-          let delay = ProcessingConversationWatcher.pollDelay(attempt: attempts)
-          attempts += 1
-          try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+          return isCurrentDetailRequest(requestGeneration) ? fetched : nil
+        },
+        onResponse: { fetched, isProcessing in
+          applyLoadedConversation(fetched)
+          isLoadingConversation = false
+          isEnrichingDeferred = isProcessing
         }
-        guard isCurrentDetailRequest(requestGeneration) else { return }
-        isEnrichingDeferred = false
-      } else {
-        isLoadingConversation = true
-        if let appState = AppState.current {
-          let fetched = await appState.loadConversationDetail(requestedConversation) { cached in
-            guard isCurrentDetailRequest(requestGeneration) else { return }
-            loadedConversation = cached
-          }
-          guard isCurrentDetailRequest(requestGeneration) else { return }
-          loadedConversation = fetched
-        }
-        guard isCurrentDetailRequest(requestGeneration) else { return }
-        isLoadingConversation = false
-      }
-
+      )
       guard isCurrentDetailRequest(requestGeneration) else { return }
+      isEnrichingDeferred = false
+      isLoadingConversation = false
+
       detailReadyConversationID = requestedConversation.id
     }
     .task(id: capturePlaybackTaskID) {
@@ -402,10 +456,44 @@ struct ConversationDetailView: View {
         showTranscriptDrawer = true
       }
     }
+    .onReceive(
+      NotificationCenter.default.publisher(for: .desktopAutomationConversationRecordingRequested)
+    ) { notification in
+      guard notification.userInfo?["conversationId"] as? String == displayConversation.id,
+        let action = notification.userInfo?["action"] as? String
+      else { return }
+      if action == "show" || action == "hide" {
+        showRecordings = action == "show" && !captureRecordings.isEmpty
+        return
+      }
+      guard
+        let recording = captureRecordings.first(where: { $0.id == notification.userInfo?["recordingId"] as? String })
+      else { return }
+      switch action {
+      case "separate": separateRecording(recording)
+      // Raises the confirmation a row's Separate… raises, so the dialog itself can be checked.
+      case "request_separate": pendingSeparation = recording
+      default: openRecording(recording)
+      }
+    }
+    .onReceive(
+      NotificationCenter.default.publisher(for: .desktopAutomationConversationPromptRequested)
+    ) { notification in
+      guard notification.userInfo?["conversationId"] as? String == displayConversation.id else { return }
+      switch notification.userInfo?["prompt"] as? String {
+      case "rename":
+        editedTitle = displayConversation.title
+        showEditDialog = true
+      case "delete": showDeleteConfirmation = true
+      case "restore": Task { await restoreConversation() }
+      default: break
+      }
+    }
     .dismissableSheet(isPresented: $showAppSelector) {
       AppSelectorSheet(
-        apps: appProvider.apps.filter { $0.capabilities.contains("memories") },
+        picker: summaryAppPicker,
         isLoading: isReprocessing,
+        processingAppId: selectedAppForReprocess?.id,
         selectedAppId: ConversationSummarySelection.primarySummary(for: displayConversation).appId,
         preferredAppId: preferredSummaryAppId,
         onSelect: { app in
@@ -417,36 +505,31 @@ struct ConversationDetailView: View {
         onSetPreferred: { app in
           setPreferredSummaryApp(app)
         },
+        onBrowseApps: {
+          showAppSelector = false
+          NotificationCenter.default.post(
+            name: .navigateToSidebarItem, object: nil,
+            userInfo: ["rawValue": SidebarNavItem.apps.rawValue])
+        },
         onDismiss: { showAppSelector = false }
       )
       .frame(width: 400, height: 500)
+    }
+    .task(id: showAppSelector) {
+      if showAppSelector {
+        await summaryAppPicker.load()
+      } else {
+        summaryAppPicker.reset()
+      }
     }
     .dismissableSheet(item: $selectedSegmentForNaming) { segment in
       NameSpeakerSheet(
         segment: segment,
         allSegments: displayConversation.transcriptSegments,
         people: people,
-        onSave: { personId, isUser, segmentIndices in
-          guard let appState = AppState.current else { return false }
-
-          let assignment = Self.assignmentMetadata(
-            for: segmentIndices,
-            in: displayConversation.transcriptSegments
-          )
-          let success = await appState.assignSpeakerToSegments(
-            conversationId: conversation.id,
-            segmentIds: assignment.targets,
-            personId: personId,
-            isUser: isUser
-          )
-          guard success else { return false }
-
-          // assignSpeakerToSegments already persisted the assignment (backend
-          // and/or awaited local SQLite) — only the displayed copy needs updating.
-          updateDisplayedConversation(segmentIndices: segmentIndices, isUser: isUser, personId: personId)
-          return true
+        onSave: { personId, isUser, segmentIndices, newName in
+          beginSpeakerAssignment(personId: personId, isUser: isUser, segmentIndices: segmentIndices, newName: newName)
         },
-        onCreatePerson: { name in await AppState.current?.createPerson(name: name) },
         onDismiss: {
           selectedSegmentForNaming = nil
         }
@@ -456,96 +539,64 @@ struct ConversationDetailView: View {
 
   // MARK: - Header
 
-  private var headerView: some View {
-    HStack(spacing: OmiSpacing.md) {
-      // Back button
-      // A stadium chip, not blue text. `Ink.accent` is spent on the one link in this system that
-      // is actionable and is not already a button; Back is already a button, and a blue word
-      // floating beside a black headline is the loudest thing on the panel.
-      Button(action: onBack) {
-        HStack(spacing: OmiSpacing.xs) {
-          Image(systemName: "chevron.left")
-            .scaledFont(size: OmiType.caption, weight: .semibold)
-          Text("Back")
-            .scaledFont(size: OmiType.caption, weight: .semibold)
-        }
-        .foregroundColor(Ink.primary)
-        .padding(.horizontal, OmiSpacing.md)
-        .frame(height: 30)
-        .glassChip()
-      }
-      .buttonStyle(.plain)
-
-      // Emoji
-      Text(displayConversation.structured.emoji.isEmpty ? "\u{1F4AC}" : displayConversation.structured.emoji)
-        .scaledFont(size: OmiType.title)
-
-      // Title + timestamp subtitle
-      VStack(alignment: .leading, spacing: OmiSpacing.hairline) {
-        HStack(spacing: OmiSpacing.sm) {
-          Text(displayConversation.displayTitle)
-            .scaledFont(size: OmiType.heading, weight: .semibold)
-            .foregroundColor(detailTitleColor)
-            .lineLimit(1)
-
-          ConversationStatusBadge(state: displayConversation.displayState)
-
-          // Edit title button (inline with title)
-          Button(action: {
-            editedTitle = displayConversation.title
-            showEditDialog = true
-          }) {
-            Image(systemName: "pencil")
-              .scaledFont(size: OmiType.body)
-              .foregroundColor(Ink.secondary)
+  private var pageHeader: some View {
+    ConversationDetailHeader(
+      conversation: displayConversation,
+      folders: folders,
+      people: people,
+      pane: Self.visiblePane(transcriptOpen: showTranscriptDrawer),
+      canCopyTranscript: canCopyTranscript,
+      isGroupedEvent: !captureRecordings.isEmpty,
+      backTitle: backTitle,
+      onBack: onBack,
+      onSelectPane: { pane in
+        OmiMotion.withGated(.easeInOut(duration: 0.2)) { showTranscriptDrawer = pane == .transcript }
+      },
+      onToggleStar: toggleStar,
+      onRename: {
+        editedTitle = displayConversation.title
+        showEditDialog = true
+      },
+      onMoveToFolder: onMoveToFolder.map { move in { folderId in moveToFolder(folderId, using: move) } },
+      onCopyTranscript: copyTranscript,
+      // Compose once per render: the same draft decides the menu item and fills the sheet.
+      onDraftFollowUp: (meetingMemoryBriefsEnabled
+        ? MeetingFollowUpDraftComposer.compose(from: displayConversation) : nil)
+        .map { text in
+          {
+            followUpDraftText = text
+            showFollowUpDraft = true
           }
-          .buttonStyle(.plain)
-          .help("Edit title")
+        },
+      onDiscussInChat: onDiscussInChat,
+      onDelete: { showDeleteConfirmation = true },
+      bannerInset: { headerBannerInset },
+      recordings: {
+        if !captureRecordings.isEmpty {
+          CaptureRecordingsStackButton(recordings: captureRecordings, isOpen: showRecordings) {
+            OmiMotion.withGated(.easeOut(duration: 0.15)) { showRecordings.toggle() }
+          }
         }
-
-        Text(formattedTimeRange)
-          .scaledFont(size: OmiType.caption)
-          .foregroundColor(Ink.secondary)
+      },
+      trailing: {
+        if showTranscriptDrawer {
+          TranscriptFindField(
+            isOpen: isTranscriptSearchOpen,
+            query: Binding(get: { transcriptSearch.query }, set: { runTranscriptSearch($0) }),
+            countLabel: transcriptSearch.countLabel, hasMatches: transcriptSearch.currentMatch != nil,
+            isFocused: $isTranscriptSearchFocused, onOpen: openTranscriptSearch,
+            onStep: { forward in forward ? transcriptSearch.next() : transcriptSearch.previous() },
+            onClose: closeTranscriptSearch)
+          refreshTranscriptButton
+        }
       }
-
-      Spacer()
-
-      // The meeting's chosen frame, sharp and with nothing written over it. It sets this row's
-      // height, so a note with a banner gets a slightly taller header and a note without one is
-      // exactly as it was.
-      headerBannerInset
-
-      // View Transcript pill button
-      viewTranscriptButton
-
-      // Inline action buttons
-      inlineActionButtons
-    }
+    )
     .padding(.horizontal, OmiSpacing.xxl)
-    .padding(.vertical, OmiSpacing.lg)
-    // The banner, as this header's ground rather than as a slot below it. `MeetingNoteHeaderBanner`
-    // draws no text — every word in this header is still the header's own real chrome, in front of
-    // it — and it is absent entirely when the note has no approved frame, which leaves the ordinary
-    // header exactly as it was.
+    .padding(.top, OmiSpacing.md)
+    .padding(.bottom, OmiSpacing.md)
+    // The banner, as this header's ground rather than as a slot below it. It draws no text and is
+    // absent when the note has no approved frame, which leaves the ordinary header as it was.
     .background(headerBanner)
-    .alert("Edit Conversation Title", isPresented: $showEditDialog) {
-      TextField("Title", text: $editedTitle)
-      Button("Cancel", role: .cancel) {}
-      Button("Save") {
-        Task { await updateTitle() }
-      }
-      .disabled(editedTitle.isEmpty || isUpdatingTitle)
-    } message: {
-      Text("Enter a new title for this conversation")
-    }
-    .alert("Delete Conversation", isPresented: $showDeleteConfirmation) {
-      Button("Cancel", role: .cancel) {}
-      Button("Delete", role: .destructive) {
-        Task { await deleteConversation() }
-      }
-    } message: {
-      Text("Are you sure you want to delete this conversation? This action cannot be undone.")
-    }
   }
 
   @ViewBuilder
@@ -573,141 +624,34 @@ struct ConversationDetailView: View {
     }
   }
 
-  // MARK: - View Transcript Button
+  // MARK: - Recordings of this event
 
-  private var viewTranscriptButton: some View {
-    Button(action: {
-      OmiMotion.withGated(.easeInOut(duration: 0.25)) {
-        showTranscriptDrawer = true
-      }
-    }) {
-      HStack(spacing: OmiSpacing.xs) {
-        Image(systemName: "text.quote")
-          .scaledFont(size: OmiType.caption)
-        Text("View Transcript")
-          .scaledFont(size: OmiType.caption, weight: .medium)
-      }
-      .foregroundColor(Ink.secondary)
-      .padding(.horizontal, OmiSpacing.md)
-      .padding(.vertical, OmiSpacing.xs)
-      .background(
-        Capsule()
-          .fill(Ink.rowFillHover)
-      )
-    }
-    .buttonStyle(.plain)
+  private var captureRecordings: [CaptureGroupRecording] {
+    CaptureGroupPresentation.recordings(of: displayConversation)
   }
 
-  // MARK: - Inline Action Buttons
+  /// A member the loaded list does not hold is fetched by id rather than assumed present.
+  private func openRecording(_ recording: CaptureGroupRecording) {
+    guard let onOpenConversation, let appState = AppState.current else { return }
+    Task { @MainActor in
+      let member = await CaptureGroupPresentation.resolveMember(
+        id: recording.id, loaded: appState.conversations, fetch: { await appState.loadConversation(id: $0) })
+      if let member { onOpenConversation(member) }
+    }
+  }
 
-  private var inlineActionButtons: some View {
-    HStack(spacing: OmiSpacing.sm) {
-      if let onDiscussInChat {
-        Button(action: onDiscussInChat) {
-          HStack(spacing: OmiSpacing.xs) {
-            Image(systemName: "bubble.left.and.bubble.right")
-              .scaledFont(size: OmiType.caption)
-            Text("Discuss in Chat")
-              .scaledFont(size: OmiType.caption, weight: .medium)
-              .lineLimit(1)
-              .fixedSize(horizontal: true, vertical: false)
-          }
-          .foregroundColor(Ink.secondary)
-          .padding(.horizontal, OmiSpacing.md)
-          .padding(.vertical, OmiSpacing.xs)
-          .frame(minWidth: 126)
-          .background(Capsule().fill(Ink.rowFillHover))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Discuss this conversation in Chat")
-        // Preserve the capture archive's automation contract while the
-        // presentation itself moves into the canonical detail.
-        .accessibilityIdentifier("chat-first-capture-discuss-\(conversation.id)")
+  /// Sticky on the server; afterwards the detail re-reads its own membership and the list
+  /// (refreshed by AppState) splits the row.
+  private func separateRecording(_ recording: CaptureGroupRecording) {
+    let requestGeneration = detailLoadGeneration
+    Task { @MainActor in
+      await separation.separate(recordingID: recording.id) {
+        guard isCurrentDetailRequest(requestGeneration), let appState = AppState.current else { return }
+        let refreshed = await appState.loadConversationDetail(displayConversation)
+        guard isCurrentDetailRequest(requestGeneration) else { return }
+        applyLoadedConversation(refreshed)
+        onCaptureGroupChanged?()
       }
-
-      // Copy share link (minting flips visibility to shared; the control
-      // discloses and confirms that itself).
-      ConversationShareLinkButton(
-        conversationId: conversation.id,
-        canShare: canShareConversation,
-        onCopied: {
-          AnalyticsManager.shared.shareAction(
-            category: "conversation", properties: ["conversation_id": conversation.id])
-        }
-      )
-
-      // Copy transcript button
-      Button(action: copyTranscript) {
-        Image(systemName: "doc.on.doc")
-          .scaledFont(size: OmiType.body)
-          .foregroundColor(Ink.secondary)
-          .frame(width: 28, height: 28)
-          .background(
-            Circle()
-              .fill(Ink.rowFillHover)
-          )
-      }
-      .buttonStyle(.plain)
-      .disabled(!canCopyTranscript)
-      .help("Copy transcript")
-
-      // Move to folder button (menu)
-      if !folders.isEmpty {
-        Menu {
-          if displayConversation.folderId != nil {
-            Button(action: {
-              Task { await onMoveToFolder?(conversation.id, nil) }
-            }) {
-              Label("Remove from Folder", systemImage: "folder.badge.minus")
-            }
-            Divider()
-          }
-
-          ForEach(folders) { folder in
-            Button(action: {
-              Task { await onMoveToFolder?(conversation.id, folder.id) }
-            }) {
-              HStack {
-                Text(folder.name)
-                if displayConversation.folderId == folder.id {
-                  Image(systemName: "checkmark")
-                }
-              }
-            }
-            .disabled(displayConversation.folderId == folder.id)
-          }
-        } label: {
-          Image(systemName: displayConversation.folderId != nil ? "folder.fill" : "folder")
-            .scaledFont(size: OmiType.body)
-            .foregroundColor(displayConversation.folderId != nil ? Ink.primary : Ink.secondary)
-            .frame(width: 28, height: 28)
-            .background(
-              Circle()
-                .fill(Ink.rowFillHover)
-            )
-        }
-        // `.borderlessButton` tints its template label with the *system* accent, which the
-        // `foregroundColor` inside the label does not override — this glyph rendered blue in a
-        // toolbar of neutral glass circles. The tint is the only lever that reaches it.
-        .tint(Ink.primary)
-        .menuStyle(.borderlessButton)
-        .frame(width: 28)
-        .help("Move to folder")
-      }
-
-      // Delete button
-      Button(action: { showDeleteConfirmation = true }) {
-        Image(systemName: "trash")
-          .scaledFont(size: OmiType.body)
-          .foregroundColor(Ink.errorRed)
-          .frame(width: 28, height: 28)
-          .background(
-            Circle()
-              .fill(Ink.rowFillHover)
-          )
-      }
-      .buttonStyle(.plain)
-      .help("Delete conversation")
     }
   }
 
@@ -725,24 +669,106 @@ struct ConversationDetailView: View {
 
   // MARK: - Actions
 
-  private func copyTranscript() {
-    guard canCopyTranscript else { return }
+  /// Re-reads the detail through the repository and re-resolves capture
+  /// playback. Selection identity is unchanged, so the same generation guards
+  /// that protect the initial load also discard a refresh that outlives it.
+  /// A freshly loaded detail, with any sync this machine already made for
+  /// this audio part applied on top so reopening never regresses the timing.
+  private func applyLoadedConversation(_ fetched: ServerConversation) {
+    serverClockConversation = fetched
+    if let synced = CaptureTranscriptSyncStore().applied(to: fetched) {
+      loadedConversation = synced
+      transcriptOnMediaClock = true
+    } else {
+      loadedConversation = fetched
+      transcriptOnMediaClock = false
+    }
+  }
 
-    let peopleDict = Dictionary(lastWriteWins: people.map { ($0.id, $0) })
-    let transcript: String = displayConversation.transcriptSegments.map { segment -> String in
-      let speakerName: String
-      if segment.isUser {
-        speakerName = "You"
-      } else if let personId = segment.personId, let person = peopleDict[personId] {
-        speakerName = person.name
-      } else {
-        speakerName = "Speaker \(segment.speaker ?? "Unknown")"
+  /// A sync is made against the aggregate; while the transport is playing one
+  /// part instead, the aggregate's clock is the wrong one for a multi-part
+  /// transcript, so the page shows the server's timing until an exact
+  /// aggregate is back.
+  private func showServerClockTranscriptIfPlaybackIsAFallback(_ resolution: CapturePlaybackResolution) {
+    guard transcriptOnMediaClock, case .fileFallback = resolution, let serverClockConversation else { return }
+    loadedConversation = serverClockConversation
+    transcriptOnMediaClock = false
+  }
+
+  /// Refresh = re-fetch the transcript, then, for a capture with audio, listen
+  /// to that audio on-device and move every timestamp onto the audio's clock.
+  /// The raw transcript is always what gets aligned, never an already-synced
+  /// one, so repeated presses converge instead of compounding. Whatever timing
+  /// is on screen stays there until the new sync succeeds: a refresh that
+  /// cannot download, hear, or match the audio must not throw away a sync
+  /// that already lined the bubbles up.
+  private func refreshTranscript() {
+    guard !isRefreshingTranscript, !transcriptResync.phase.isBusy else { return }
+    isRefreshingTranscript = true
+    let requestGeneration = detailLoadGeneration
+    Task {
+      defer { isRefreshingTranscript = false }
+      var raw = displayConversation
+      if let appState = AppState.current {
+        raw = await appState.loadConversationDetail(raw) { _ in }
+        guard isCurrentDetailRequest(requestGeneration) else { return }
       }
-      return "[\(speakerName)]: \(segment.text)"
-    }.joined(separator: "\n\n")
+      applyLoadedConversation(raw)
+      guard Self.showsCapturePlayback(for: raw.source, in: .transcript) else { return }
+      transcriptResync.reset()
+      let resolution = await capturePlayback.prepare(
+        for: raw, forceRefresh: true, transcriptOnMediaClock: transcriptOnMediaClock)
+      guard isCurrentDetailRequest(requestGeneration) else { return }
+      guard case .readyAggregate = resolution, let artifact = capturePlayback.serverClockArtifact else {
+        // Nothing exact to align against yet; the transport says why.
+        showServerClockTranscriptIfPlaybackIsAFallback(resolution ?? .unavailable)
+        return
+      }
+      guard let synced = await transcriptResync.resync(conversation: raw, artifact: artifact),
+        isCurrentDetailRequest(requestGeneration)
+      else { return }
+      loadedConversation = synced
+      transcriptOnMediaClock = true
+      capturePlayback.setTranscriptOnMediaClock(true)
+    }
+  }
 
-    NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString(transcript, forType: .string)
+  private func toggleStar() {
+    let starred = !displayConversation.starred
+    var optimistic = displayConversation
+    optimistic.starred = starred
+    loadedConversation = optimistic
+    Task { @MainActor in
+      await AppState.current?.setConversationStarred(conversation.id, starred: starred)
+      // Settle on what the repository kept (it rolls back a rejected mutation).
+      if let row = AppState.current?.conversations.first(where: { $0.id == conversation.id }),
+        loadedConversation?.id == row.id
+      {
+        loadedConversation?.starred = row.starred
+      }
+    }
+  }
+
+  private func moveToFolder(_ folderId: String?, using move: @escaping (String, String?) async -> Void) {
+    let requestGeneration = detailLoadGeneration
+    Task { @MainActor in
+      await move(conversation.id, folderId)
+      guard isCurrentDetailRequest(requestGeneration), let appState = AppState.current else { return }
+      let refreshed = await appState.loadConversationDetail(displayConversation)
+      guard isCurrentDetailRequest(requestGeneration) else { return }
+      applyLoadedConversation(refreshed)
+    }
+  }
+
+  /// The transcript every copy action here produces, or nil when it is locked.
+  private var transcriptText: String? {
+    guard canCopyTranscript else { return nil }
+    return SpeakerLabelFormatter(people: people).transcript(displayConversation.transcriptSegments)
+  }
+
+  private func copyTranscript() {
+    guard let transcriptText else { return }
+    OmiToastCenter.shared.copy(transcriptText, confirming: "Transcript copied")
   }
 
   private func updateTitle() async {
@@ -751,9 +777,11 @@ struct ConversationDetailView: View {
     isUpdatingTitle = true
     defer { isUpdatingTitle = false }
 
-    await AppState.current?.updateConversationTitle(conversation.id, title: editedTitle)
-    guard isCurrentDetailRequest(requestGeneration) else { return }
-    onTitleUpdated?(editedTitle)
+    let title = editedTitle
+    let saved = await AppState.current?.updateConversationTitle(conversation.id, title: title) ?? false
+    guard saved, isCurrentDetailRequest(requestGeneration) else { return }
+    loadedConversation?.structured.title = title
+    onTitleUpdated?(title)
   }
 
   private func deleteConversation() async {
@@ -761,7 +789,10 @@ struct ConversationDetailView: View {
     defer { isDeleting = false }
 
     let conversationId = conversation.id
-    if await AppState.current?.deleteConversation(conversationId) == true {
+    let outcome =
+      await AppState.current?.deleteConversation(conversationId)
+      ?? .failed(message: "Couldn't delete the conversation. Please try again.")
+    if deleteFeedback.present(outcome) {
       await MainActor.run {
         onDelete?()
         onBack()
@@ -769,23 +800,33 @@ struct ConversationDetailView: View {
     }
   }
 
-  /// Title color in the header — dim placeholder titles (Processing /
-  /// Locked / Untitled) so they read as secondary text rather than as the
-  /// real title of the conversation.
-  private var detailTitleColor: Color {
-    switch displayConversation.displayState {
-    case .titled: return Ink.primary
-    default: return Ink.secondary
-    }
-  }
+  // MARK: - Summary Pane
 
-  // MARK: - Summary Content (always visible, no tabs)
+  private var summaryPane: some View {
+    ScrollView {
+      ConversationDetailProcessingLayout(
+        isProcessing: isEnrichingDeferred && displayConversation.showsSummaryProcessing
+      ) {
+        deferredProcessingSection
+      } content: {
+        // Spacing 0: each section carries its own top inset, so one that renders nothing (or only
+        // the screenshot loader's zero-height anchor) leaves no gap behind.
+        VStack(alignment: .leading, spacing: 0) {
+          summaryContent
+        }
+      }
+      .padding(.horizontal, OmiSpacing.xxl)
+      .padding(.top, OmiSpacing.sm)
+      .padding(.bottom, OmiSpacing.section)
+    }
+    .glassScrollFade()
+  }
 
   @ViewBuilder
   private var summaryContent: some View {
     if MeetingScreenshotsStore.isEnabled {
       MeetingNoteScreenshotsLayout(
-        store: screenshotsStore, conversation: displayConversation, date: displayDate
+        store: screenshotsStore, conversation: displayConversation
       ) {
         summaryBeforeScreenshots
       } afterScreenshots: {
@@ -799,49 +840,71 @@ struct ConversationDetailView: View {
 
   @ViewBuilder
   private var summaryBeforeScreenshots: some View {
-    let selection = ConversationSummarySelection.primarySummary(for: displayConversation)
+    // Overview section (selected app result, structured fallback, or the empty
+    // state) — mounted unconditionally so its "Summarize with an app" picker
+    // stays reachable even before a first summary exists. `ConversationSummaryBody`
+    // renders a dedicated empty state for `.empty`, so there is no blank gap.
+    overviewSection
 
-    // Overview section (selected app result, or the structured fallback)
-    if !selection.content.isEmpty {
-      overviewSection
-    }
-
-    // The backend's headed summary blocks. `overview` is only a compatibility paragraph now, so
-    // without these the pane shows a fraction of what was actually written.
-    //
-    // Shown only when Omi's own summary is the one on screen. `sections` belongs to the first-party
-    // structured summary, and a promoted app result already *replaces* that summary — rendering
-    // both stacks a second, unattributed Omi summary under the app's, which is also the one thing
-    // the Flutter client deliberately does not do.
-    if selection.appId == nil {
-      ConversationSummarySections(sections: displayConversation.structured.sections)
-        .padding(.horizontal, OmiSpacing.lg)
-    }
+    ConversationTypedNotes(conversationID: displayConversation.id)
 
     ConversationPhotoGallery(
       conversationID: displayConversation.id,
-      photos: displayConversation.photos)
+      photos: displayConversation.photos
+    )
+    .padding(.top, OmiSpacing.xxl)
 
     // Action items sit directly under the summary: they are the part of a
     // meeting a reader acts on. Nothing here is a task until the reader says
     // so (I1) — each row carries its own "Add to Tasks".
-    if !displayConversation.structured.actionItems.isEmpty {
-      actionItemsSection
-    }
+    ConversationActionItemsSection(
+      conversation: displayConversation, onOpenLinkedTask: onOpenLinkedTask,
+      onTaskAdded: { selected, taskID in
+        guard
+          let linked = ConversationSummaryTaskPromoter.linkedConversation(
+            displayConversation, selected: selected, taskID: taskID)
+        else { return }
+        loadedConversation = linked
+        let canonical = serverClockConversation ?? linked
+        if let cached = ConversationSummaryTaskPromoter.linkedConversation(
+          canonical, selected: selected, taskID: taskID)
+        {
+          serverClockConversation = cached
+          AppState.current?.replaceConversation(cached)
+        }
+      }
+    )
+    .id(displayConversation.id)
+    .padding(.top, OmiSpacing.xxl)
   }
 
   @ViewBuilder
   private var summaryAfterScreenshots: some View {
-    // Metadata chips
-    metadataSection
+    // Insights beyond the promoted primary summary.
+    ConversationAppInsightsSection(
+      rows: ConversationSummarySelection.secondaryResults(for: displayConversation),
+      apps: appProvider.apps,
+      isReprocessing: isReprocessing,
+      onReprocess: { showAppSelector = true }
+    )
+    .padding(.top, OmiSpacing.xxl)
 
-    // App Results section (insights beyond the promoted primary summary)
-    if !ConversationSummarySelection.secondaryResults(for: displayConversation).isEmpty {
-      appResultsSection
+    // The $0-shadow exclusion that kept this section empty lives (and is tested) in
+    // ConversationSummarySelection.suggestedApps.
+    if displayConversation.canSummarizeWithApps {
+      ConversationSuggestedAppsSection(
+        apps: Array(
+          ConversationSummarySelection.suggestedApps(appProvider.apps, results: displayConversation.appsResults)
+            .prefix(4)),
+        isLoadingApps: appProvider.isLoading,
+        reprocessingAppID: isReprocessing ? selectedAppForReprocess?.id : nil,
+        onSelect: { app in
+          selectedAppForReprocess = app
+          Task { await reprocessWithApp(app) }
+        }
+      )
+      .padding(.top, OmiSpacing.xxl)
     }
-
-    // Suggested apps section
-    suggestedAppsSection
   }
 
   // MARK: - Capture Playback
@@ -851,6 +914,7 @@ struct ConversationDetailView: View {
     ConversationCapturePlaybackSection(
       capture: displayConversation,
       playback: capturePlayback,
+      resync: transcriptResync,
       onPrepare: { startCapturePlaybackPreparation() },
       onRefresh: { startCapturePlaybackPreparation(forceRefresh: true) }
     )
@@ -877,10 +941,12 @@ struct ConversationDetailView: View {
     guard
       let resolution = await capturePlayback.prepare(
         for: displayConversation,
-        forceRefresh: forceRefresh
+        forceRefresh: forceRefresh,
+        transcriptOnMediaClock: transcriptOnMediaClock
       )
     else { return }
     guard isCurrentCaptureFocusRequest(requestGeneration) else { return }
+    showServerClockTranscriptIfPlaybackIsAFallback(resolution)
 
     guard let requestedMoment = initialCaptureMomentTimestamp else {
       reportInitialCaptureFocus(resolved: true)
@@ -936,107 +1002,56 @@ struct ConversationDetailView: View {
     onCaptureFocusResolved?(resolved)
   }
 
-  // MARK: - Transcript Drawer
+  // MARK: - Transcript Pane
+
+  /// Refresh: re-fetch the transcript and rebuild the audio player from fresh signed URLs, so a
+  /// stale detail or an expired link recovers without leaving and reopening the conversation.
+  private var refreshTranscriptButton: some View {
+    let isBusy = isRefreshingTranscript || transcriptResync.phase.isBusy
+    return Button(action: refreshTranscript) {
+      Image(systemName: "arrow.clockwise")
+        .scaledFont(size: OmiType.body, weight: .medium)
+        .rotationEffect(.degrees(isBusy ? 360 : 0))
+        .animation(
+          isBusy ? .linear(duration: 0.8).repeatForever(autoreverses: false) : .default,
+          value: isBusy
+        )
+    }
+    .buttonStyle(GlassIconButtonStyle(diameter: OmiIconButtonSize.regular.diameter, restsFilled: true))
+    .disabled(isBusy)
+    .help("Refresh transcript and re-sync it to the audio")
+    .accessibilityLabel("Refresh transcript and re-sync it to the audio")
+    .accessibilityIdentifier("conversation-detail-transcript-refresh")
+  }
 
   @ViewBuilder
   private var transcriptDrawerView: some View {
     VStack(alignment: .leading, spacing: 0) {
-      // Drawer header
-      HStack(spacing: OmiSpacing.sm) {
-        Image(systemName: "text.quote")
-          .scaledFont(size: OmiType.body)
-          .foregroundColor(Ink.secondary)
-
-        Text("Transcript")
-          .scaledFont(size: OmiType.subheading, weight: .semibold)
-          .foregroundColor(Ink.primary)
-
-        // Segment count badge
-        Text("\(displayConversation.transcriptSegments.count)")
-          .scaledFont(size: OmiType.caption, weight: .medium)
-          .foregroundColor(Ink.secondary)
-          .padding(.horizontal, OmiSpacing.sm)
-          .padding(.vertical, OmiSpacing.hairline)
-          .background(
-            Capsule()
-              .fill(Ink.rowFillHover)
-          )
-
-        Spacer()
-
-        // Copy button
-        Button(action: copyTranscript) {
-          Image(systemName: "doc.on.doc")
-            .scaledFont(size: OmiType.body)
-            .foregroundColor(Ink.secondary)
-            .frame(width: 28, height: 28)
-            .background(
-              Circle()
-                .fill(Ink.rowFillHover)
-            )
-        }
-        .buttonStyle(.plain)
-        .help("Copy transcript")
-
-        // Close button
-        Button(action: {
-          OmiMotion.withGated(.easeInOut(duration: 0.25)) {
-            showTranscriptDrawer = false
-          }
-        }) {
-          Image(systemName: "xmark")
-            .scaledFont(size: OmiType.body)
-            .foregroundColor(Ink.secondary)
-            .frame(width: 28, height: 28)
-            .background(
-              Circle()
-                .fill(Ink.rowFillHover)
-            )
-        }
-        .buttonStyle(.plain)
-        .help("Close transcript")
-      }
-      .padding(.horizontal, OmiSpacing.xl)
-      .padding(.vertical, OmiSpacing.md)
-      .background(Ink.rowFillHover.opacity(0.5))
-
       if Self.showsCapturePlayback(for: displayConversation.source, in: .transcript) {
         capturePlaybackSection
-          .padding(.horizontal, OmiSpacing.xl)
-          .padding(.vertical, OmiSpacing.md)
+          .padding(.horizontal, OmiSpacing.xxl)
+          .padding(.bottom, OmiSpacing.md)
       }
 
-      // Drawer content
       if displayConversation.transcriptPresenceState == .lockedOrRedacted && !isLoadingConversation {
-        VStack(spacing: OmiSpacing.md) {
-          Image(systemName: "lock")
-            .scaledFont(size: OmiType.hero)
-            .foregroundColor(Ink.secondary)
-
-          Text("Transcript locked")
-            .scaledFont(size: OmiType.body)
-            .foregroundColor(Ink.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-      } else if displayConversation.transcriptSegments.isEmpty && !isLoadingConversation {
-        // Empty state
-        VStack(spacing: OmiSpacing.md) {
-          Image(systemName: "text.quote")
-            .scaledFont(size: OmiType.hero)
-            .foregroundColor(Ink.secondary)
-
-          Text("No transcript available")
-            .scaledFont(size: OmiType.body)
-            .foregroundColor(Ink.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-      } else if isLoadingConversation {
-        // Loading state
+        GlassEmptyState(
+          systemImage: "lock", title: "Transcript locked",
+          message: "This transcript is available again once your subscription is active.")
+      } else if displayConversation.transcriptPresenceState == .omittedFromResponse && !isLoadingConversation
+        && !isEnrichingDeferred
+      {
+        GlassEmptyState(
+          systemImage: "wifi.exclamationmark", title: "Couldn't load the transcript",
+          message: "Check your connection, then open this conversation again.")
+      } else if displayConversation.transcriptSegments.isEmpty && !isLoadingConversation && !isEnrichingDeferred {
+        GlassEmptyState(
+          systemImage: "text.quote", title: "No transcript",
+          message: "Nothing was transcribed for this conversation.")
+      } else if displayConversation.transcriptSegments.isEmpty {
         VStack(spacing: OmiSpacing.md) {
           ProgressView()
-            .scaleEffect(0.8)
-
-          Text("Loading transcript...")
+            .controlSize(.small)
+          Text("Loading transcript…")
             .scaledFont(size: OmiType.body)
             .foregroundColor(Ink.secondary)
         }
@@ -1046,12 +1061,16 @@ struct ConversationDetailView: View {
           // LazyVStack is a DIRECT child of ScrollView so it gets bounded proposed height
           // and only materializes visible children.
           ScrollView {
-            LazyVStack(alignment: .leading, spacing: OmiSpacing.md) {
+            LazyVStack(alignment: .leading, spacing: OmiSpacing.sm) {
               transcriptBubblesContent
             }
-            .padding(OmiSpacing.lg)
+            // Bubbles carry their own 16 pt inset, so 8 here lines their text up with the header.
+            .padding(.horizontal, OmiSpacing.sm)
+            .padding(.bottom, OmiSpacing.section)
           }
-          .glassScrollFade()
+          // A soft top edge, so a speaker label scrolling under the header fades instead of being
+          // sliced mid-glyph.
+          .glassScrollFade(top: OmiSpacing.lg)
           .onAppear { focusTranscript(using: proxy) }
           .onChange(of: automation.focusedTranscriptSegmentIds) { _, _ in
             focusTranscript(using: proxy)
@@ -1062,9 +1081,46 @@ struct ConversationDetailView: View {
           .onChange(of: activeCaptureTranscriptSegmentID) { _, segmentID in
             followCapturePlayback(using: proxy, segmentID: segmentID)
           }
+          .onChange(of: transcriptSearch.revealRequest) { _, _ in
+            guard let segmentID = transcriptSearch.currentMatch?.segmentID else { return }
+            proxy.scrollTo(segmentID, anchor: .center)
+          }
         }
       }
     }
+    // Esc clears and closes find before the pane's own Esc leaves the transcript.
+    .onEscapeKey(priority: .editing) {
+      guard isTranscriptSearchOpen else { return false }
+      closeTranscriptSearch()
+      return true
+    }
+    .onChange(of: displayConversation.transcriptSegments.count) { _, _ in
+      if transcriptSearch.isActive { runTranscriptSearch(transcriptSearch.query) }
+    }
+    .onDisappear { closeTranscriptSearch() }
+  }
+
+  private func closeTranscript() {
+    OmiMotion.withGated(.easeInOut(duration: 0.25)) {
+      showTranscriptDrawer = false
+    }
+  }
+
+  private func openTranscriptSearch() {
+    isTranscriptSearchOpen = true
+    DispatchQueue.main.async { isTranscriptSearchFocused = true }
+  }
+
+  private func closeTranscriptSearch() {
+    runTranscriptSearch("")
+    isTranscriptSearchOpen = false
+    isTranscriptSearchFocused = false
+  }
+
+  private func runTranscriptSearch(_ query: String) {
+    transcriptSearch.update(
+      query: query,
+      segments: displayConversation.transcriptSegments.map { (id: $0.backendId ?? $0.id, text: $0.text) })
   }
 
   // MARK: - Transcript Bubbles (shared)
@@ -1086,12 +1142,14 @@ struct ConversationDetailView: View {
           : {
             selectedSegmentForNaming = segment
           },
-        onTimestampTapped: Self.showsCapturePlayback(for: displayConversation.source, in: .transcript)
+        onMomentTapped: Self.showsCapturePlayback(for: displayConversation.source, in: .transcript)
           ? {
-            Task { _ = await capturePlayback.seekToMoment(wallOffset: segment.start) }
+            Task { await capturePlayback.playFromMoment(wallOffset: segment.start) }
           }
           : nil,
-        isTimestampPlayable: canSeekCaptureMoment(segment)
+        isMomentPlayable: canSeekCaptureMoment(segment),
+        searchHighlights: transcriptSearch.ranges(inSegment: segmentID),
+        currentSearchHighlight: transcriptSearch.currentRange(inSegment: segmentID)
       )
       .padding(.horizontal, OmiSpacing.lg)
       .padding(.vertical, OmiSpacing.xs)
@@ -1114,13 +1172,17 @@ struct ConversationDetailView: View {
 
   private func canSeekCaptureMoment(_ segment: TranscriptSegment) -> Bool {
     guard Self.showsCapturePlayback(for: displayConversation.source, in: .transcript),
-      case .readyAggregate(let artifact) = capturePlayback.resolution
+      let resolution = capturePlayback.resolution
     else { return false }
-    return artifact.artifactOffset(forWallOffset: segment.start) != nil
+    return resolution.playbackOffset(forWallOffset: segment.start) != nil
   }
 
+  /// The highlighted bubble is the transport's current position, so it also
+  /// marks where a paused or scrubbed player will resume, not only live playback.
   private var activeCaptureTranscriptSegmentID: String? {
-    guard capturePlayback.isPlaybackRequested, let resolution = capturePlayback.resolution else { return nil }
+    guard capturePlayback.isPlaybackRequested || capturePlayback.currentTime > 0,
+      let resolution = capturePlayback.resolution
+    else { return nil }
     return CaptureTranscriptFollowPolicy.activeSegmentID(
       atPlaybackOffset: capturePlayback.currentTime,
       resolution: resolution,
@@ -1148,23 +1210,99 @@ struct ConversationDetailView: View {
   }
 
   @MainActor
-  private func updateDisplayedConversation(segmentIndices: [Int], isUser: Bool, personId: String?) {
-    var updatedConversation = displayConversation
-    for index in segmentIndices where updatedConversation.transcriptSegments.indices.contains(index) {
-      let oldSegment = updatedConversation.transcriptSegments[index]
-      updatedConversation.transcriptSegments[index] = TranscriptSegment(
-        id: oldSegment.id,
-        backendId: oldSegment.backendId,
-        text: oldSegment.text,
-        speaker: oldSegment.speaker,
-        isUser: isUser,
-        personId: isUser ? nil : personId,
-        start: oldSegment.start,
-        end: oldSegment.end,
-        translations: oldSegment.translations
-      )
+  private func beginSpeakerAssignment(
+    personId: String?, isUser: Bool, segmentIndices: [Int], newName: String?
+  ) -> Bool {
+    guard let appState = AppState.current else { return false }
+    let targetID = conversation.id
+    let targets = Self.assignmentMetadata(for: segmentIndices, in: displayConversation.transcriptSegments).targets
+    guard !targets.isEmpty else { return false }
+    let displayedBefore = displayConversation
+    let listIndex = appState.conversations.firstIndex { $0.id == targetID }
+    let listBefore = listIndex.map { appState.conversations[$0] }
+    let temporaryID = newName.map { _ in "optimistic-person:\(UUID().uuidString)" }
+    if let temporaryID, let newName {
+      appState.people.append(Person(id: temporaryID, name: newName))
     }
-    loadedConversation = updatedConversation
+    let optimisticID = temporaryID ?? personId
+    detailLoadGeneration &+= 1
+    let generation = detailLoadGeneration
+    retrySpeakerAssignment = nil
+    loadedConversation = AppState.assigningSpeaker(
+      displayedBefore, targets: targets, personId: optimisticID, isUser: isUser)
+    if let listIndex {
+      appState.conversations[listIndex] = AppState.assigningSpeaker(
+        appState.conversations[listIndex], targets: targets, personId: optimisticID, isUser: isUser)
+    }
+    let previousAssignment = speakerAssignmentTail
+    // Leaving the page or naming a second speaker moves the generation. That ends this
+    // task's say over the screen, never the save: only an account change stops that.
+    let owner = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
+    let ownerIsCurrent = { @MainActor in owner.map { RuntimeOwnerIdentity.isAuthorizationCurrent($0) } ?? false }
+    let assignmentTask = Task { @MainActor in
+      await previousAssignment?.value
+      guard ownerIsCurrent() else {
+        if let temporaryID { appState.people.removeAll { $0.id == temporaryID } }
+        return
+      }
+      var finalID = personId
+      if let newName {
+        finalID = await appState.createPerson(name: newName)?.id
+      }
+      if let temporaryID {
+        appState.people.removeAll { $0.id == temporaryID }
+      }
+      guard ownerIsCurrent() else { return }
+      if let finalID, let temporaryID {
+        if displayConversation.id == targetID {
+          loadedConversation = AppState.replacingSpeaker(temporaryID, with: finalID, in: displayConversation)
+        }
+        if let index = appState.conversations.firstIndex(where: { $0.id == targetID }) {
+          appState.conversations[index] = AppState.replacingSpeaker(
+            temporaryID, with: finalID, in: appState.conversations[index])
+        }
+      }
+      let success =
+        newName == nil || finalID != nil
+        ? await appState.assignSpeakerToSegments(
+          conversationId: targetID, segmentIds: targets, personId: finalID, isUser: isUser,
+          isCurrent: ownerIsCurrent)
+        : false
+      guard generation == detailLoadGeneration, conversation.id == targetID else {
+        if !success {
+          OmiToastCenter.shared.notice("Couldn't assign this speaker", systemImage: "exclamationmark.triangle")
+        }
+        return
+      }
+      if !success {
+        let assignedID = finalID ?? temporaryID ?? personId
+        if let restored = SpeakerAssignmentSnapshot.rollback(
+          current: displayConversation, original: displayedBefore, targets: targets,
+          assignedPersonId: assignedID, assignedIsUser: isUser,
+          generation: generation, currentGeneration: detailLoadGeneration)
+        {
+          loadedConversation = restored
+        }
+        if let listBefore, let index = appState.conversations.firstIndex(where: { $0.id == targetID }) {
+          if let restored = SpeakerAssignmentSnapshot.rollback(
+            current: appState.conversations[index], original: listBefore, targets: targets,
+            assignedPersonId: assignedID, assignedIsUser: isUser,
+            generation: generation, currentGeneration: detailLoadGeneration)
+          {
+            appState.conversations[index] = restored
+          }
+        }
+        let retryID = finalID
+        let retryName = finalID == nil ? newName : nil
+        retrySpeakerAssignment = {
+          _ = beginSpeakerAssignment(
+            personId: retryID, isUser: isUser, segmentIndices: segmentIndices, newName: retryName)
+        }
+        OmiToastCenter.shared.notice("Couldn't assign this speaker", systemImage: "exclamationmark.triangle")
+      }
+    }
+    speakerAssignmentTail = assignmentTask
+    return true
   }
 
   // MARK: - Deferred Processing Loader
@@ -1185,42 +1323,27 @@ struct ConversationDetailView: View {
     let primaryApp = selection.appId.flatMap { id in appProvider.apps.first { $0.id == id } }
 
     return VStack(alignment: .leading, spacing: OmiSpacing.sm) {
-      HStack(spacing: OmiSpacing.xs) {
-        Image(systemName: "star.fill")
-          .scaledFont(size: OmiType.body)
-          .foregroundColor(PageGlass.starred)
-
-        Text("Summary")
-          .scaledFont(size: OmiType.body, weight: .semibold)
-          .foregroundColor(Ink.secondary)
-
+      DetailSectionHeader(title: "Overview", systemImage: "text.alignleft") {
         // The selected summarization app owns this section; say which one.
-        if let primaryApp {
-          Text(primaryApp.name)
+        if let appName = selection.appDisplayName(resolvedName: primaryApp?.name) {
+          Text(appName)
             .scaledFont(size: OmiType.caption, weight: .medium)
             .foregroundColor(Ink.secondary)
             .padding(.horizontal, OmiSpacing.sm)
-            .padding(.vertical, OmiSpacing.xxs)
-            .background(
-              Capsule()
-                .fill(Ink.rowFillHover)
-            )
+            .padding(.vertical, OmiSpacing.hairline)
+            .glassChip()
         }
-
-        Spacer()
-
-        Button(action: { showAppSelector = true }) {
-          HStack(spacing: OmiSpacing.xxs) {
-            Image(systemName: "arrow.triangle.2.circlepath")
-              .scaledFont(size: OmiType.caption)
-            Text(primaryApp == nil ? "Summary App" : "Change")
-              .scaledFont(size: OmiType.caption, weight: .medium)
+        // Without a transcript the server refuses every summary request.
+        if displayConversation.canSummarizeWithApps {
+          Button(action: { showAppSelector = true }) {
+            DetailQuietButtonLabel(
+              title: selection.kind == .app ? "Change app" : "Summarize with an app",
+              systemImage: "arrow.triangle.2.circlepath")
           }
-          .foregroundColor(Ink.secondary)
+          .buttonStyle(.plain)
+          .disabled(isReprocessing)
+          .help("Choose the app that summarizes this conversation")
         }
-        .buttonStyle(.plain)
-        .disabled(isReprocessing)
-        .help("Choose the app that summarizes this conversation")
       }
 
       // No `colorScheme` override here. This section used to force `.dark` so the markdown would
@@ -1228,169 +1351,42 @@ struct ConversationDetailView: View {
       // whole summary — the longest prose in the app — in near-white on a near-white ground. The
       // page is `glassContent()`, which already pins the panel's light appearance, and the markdown
       // inherits it.
-      OmiMarkdown(text: selection.content, sender: .ai)
-        .textSelection(.enabled)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-  }
-
-  // MARK: - Metadata Section
-
-  private var metadataSection: some View {
-    let participantLabels = Array(Set(displayConversation.transcriptSegments.compactMap(\.speaker))).sorted()
-    return VStack(alignment: .leading, spacing: OmiSpacing.sm) {
-      HStack(spacing: OmiSpacing.md) {
-        // Source chip (device indicator)
-        sourceChip
-
-        // Duration chip
-        metadataChip(icon: "hourglass", text: displayConversation.formattedDuration)
-
-        // Category chip
-        if !displayConversation.structured.category.isEmpty && displayConversation.structured.category != "other" {
-          metadataChip(icon: "tag", text: displayConversation.structured.category.capitalized)
-        }
-
-        Spacer()
-      }
-
-      if let address = displayConversation.geolocation?.address, !address.isEmpty {
-        Label(address, systemImage: "mappin.and.ellipse")
-          .scaledFont(size: OmiType.caption)
-          .foregroundStyle(Ink.secondary)
-      }
-
-      if !participantLabels.isEmpty {
-        Label(participantLabels.joined(separator: ", "), systemImage: "person.2")
-          .scaledFont(size: OmiType.caption)
-          .foregroundStyle(Ink.secondary)
-      }
-    }
-  }
-
-  private var sourceChip: some View {
-    metadataChip(icon: "dot.radiowaves.left.and.right", text: sourceLabel)
-  }
-
-  private var sourceLabel: String {
-    switch displayConversation.source {
-    case .desktop: return "Desktop"
-    case .omi: return "omi"
-    case .phone: return "Phone"
-    case .appleWatch: return "Apple Watch"
-    case .workflow: return "Workflow"
-    case .screenpipe: return "Screenpipe"
-    case .friend, .friendCom: return "Friend"
-    case .openglass: return "OpenGlass"
-    case .frame: return "Frame"
-    case .bee: return "Bee"
-    case .limitless: return "Limitless"
-    case .plaud: return "Plaud"
-    default: return "Unknown"
-    }
-  }
-
-  private func metadataChip(icon: String, text: String) -> some View {
-    HStack(spacing: OmiSpacing.xs) {
-      Image(systemName: icon)
-        .scaledFont(size: OmiType.caption)
-        .foregroundColor(Ink.secondary)
-
-      Text(text)
-        .scaledFont(size: OmiType.caption)
-        .foregroundColor(Ink.secondary)
-    }
-    .padding(.horizontal, OmiSpacing.sm)
-    .padding(.vertical, OmiSpacing.xs)
-    .background(
-      Capsule()
-        .fill(Ink.rowFillHover)
-    )
-  }
-
-  // MARK: - App Results Section
-
-  private var appResultsSection: some View {
-    VStack(alignment: .leading, spacing: OmiSpacing.md) {
-      HStack {
-        Text("App Insights")
-          .scaledFont(size: OmiType.body, weight: .semibold)
-          .foregroundColor(Ink.secondary)
-
-        Spacer()
-
-        Button(action: { showAppSelector = true }) {
-          HStack(spacing: OmiSpacing.xxs) {
-            Image(systemName: "arrow.triangle.2.circlepath")
-              .scaledFont(size: OmiType.caption)
-            Text("Reprocess")
-              .scaledFont(size: OmiType.caption)
-          }
-          .foregroundColor(Ink.secondary)
-        }
-        .buttonStyle(.plain)
-        .disabled(isReprocessing)
-      }
-
-      ForEach(ConversationSummarySelection.secondaryResults(for: displayConversation)) { result in
-        AppResultCard(
-          result: result,
-          app: appProvider.apps.first { $0.id == result.appId }
-        )
-      }
-    }
-  }
-
-  // MARK: - Suggested Apps Section
-
-  private var suggestedAppsSection: some View {
-    VStack(alignment: .leading, spacing: OmiSpacing.md) {
-      HStack {
-        Text("Try with Apps")
-          .scaledFont(size: OmiType.body, weight: .semibold)
-          .foregroundColor(Ink.secondary)
-
-        Spacer()
-      }
-
-      // The $0-shadow exclusion that kept this section empty now lives (and is
-      // tested) in ConversationSummarySelection.suggestedApps.
-      let memoryApps = ConversationSummarySelection.suggestedApps(
-        appProvider.apps, results: displayConversation.appsResults
-      ).prefix(4)
-
-      if memoryApps.isEmpty && !appProvider.isLoading {
-        Text("Enable apps with memory capability to get additional insights")
-          .scaledFont(size: OmiType.body)
-          .foregroundColor(Ink.secondary)
-          .padding()
-          .frame(maxWidth: .infinity)
-          .background(
-            RoundedRectangle(cornerRadius: OmiChrome.elementRadius)
-              .fill(Ink.rowFill)
+      //
+      // Selection is AppKit prose, not a SwiftUI native-selection modifier on an ancestor:
+      // that wraps this tall block in SelectionOverlay and re-lays-out the visible portion
+      // while the reader scrolls (FC-selection-overlay-layout-loop; same contract as chat).
+      ConversationSummaryBody(
+        conversation: displayConversation,
+        onOpenSources: { sourceIDs in
+          ConversationDetailAutomationState.shared.requestOpen(
+            conversationId: displayConversation.id,
+            showTranscript: true,
+            transcriptSegmentIds: sourceIDs
           )
-      } else {
-        ScrollView(.horizontal, showsIndicators: false) {
-          HStack(spacing: OmiSpacing.md) {
-            ForEach(Array(memoryApps)) { app in
-              SuggestedAppCard(
-                app: app,
-                isLoading: selectedAppForReprocess?.id == app.id && isReprocessing,
-                onTap: {
-                  selectedAppForReprocess = app
-                  Task {
-                    await reprocessWithApp(app)
-                  }
-                }
-              )
-            }
-          }
         }
-      }
+      )
     }
   }
 
   // MARK: - Reprocess
+
+  private func restoreConversation() async {
+    guard displayConversation.discarded, !isReprocessing, let appState = AppState.current else { return }
+    let generation = detailLoadGeneration
+    isReprocessing = true
+    defer { isReprocessing = false }
+    do {
+      let restored = try await appState.restoreConversation(conversation.id)
+      guard isCurrentDetailRequest(generation) else { return }
+      loadedConversation = restored
+      OmiToastCenter.shared.confirm("Conversation restored")
+    } catch is CancellationError {
+      // The account changed before the response arrived.
+    } catch {
+      guard isCurrentDetailRequest(generation) else { return }
+      OmiToastCenter.shared.notice("Couldn't restore conversation. Try again.", systemImage: "exclamationmark.triangle")
+    }
+  }
 
   private func reprocessWithApp(_ app: OmiApp) async {
     let requestGeneration = detailLoadGeneration
@@ -1412,6 +1408,7 @@ struct ConversationDetailView: View {
       guard isCurrentDetailRequest(requestGeneration) else { return }
     }
 
+    AppState.current?.processingWatcher.reprocessStarted(conversation.id)
     do {
       // The route returns the updated conversation; adopting it repaints the
       // summary pane with the selected app as primary.
@@ -1423,7 +1420,11 @@ struct ConversationDetailView: View {
       loadedConversation = updated
       AppState.current?.replaceConversation(updated)
     } catch {
+      AppState.current?.processingWatcher.reprocessFailed(conversation.id, error: error)
       logError("Failed to reprocess conversation", error: error)
+      guard isCurrentDetailRequest(requestGeneration) else { return }
+      OmiToastCenter.shared.notice(
+        "Couldn't redo the summary. Try again.", systemImage: "exclamationmark.triangle")
     }
   }
 
@@ -1440,139 +1441,6 @@ struct ConversationDetailView: View {
       }
     }
   }
-
-  // MARK: - Action Items Section
-
-  private var actionItemsSection: some View {
-    let activeItems = displayConversation.structured.actionItems.filter { !$0.deleted }
-    return VStack(alignment: .leading, spacing: OmiSpacing.md) {
-      HStack(spacing: OmiSpacing.sm) {
-        Image(systemName: "checklist")
-          .scaledFont(size: OmiType.body)
-          .foregroundColor(Ink.secondary)
-
-        Text("Action Items")
-          .scaledFont(size: OmiType.subheading, weight: .semibold)
-          .foregroundColor(Ink.secondary)
-
-        // Count badge
-        Text("\(activeItems.count)")
-          .scaledFont(size: OmiType.caption, weight: .medium)
-          .foregroundColor(Ink.secondary)
-          .padding(.horizontal, OmiSpacing.sm)
-          .padding(.vertical, OmiSpacing.hairline)
-          .background(
-            Capsule()
-              .fill(Ink.rowFillHover)
-          )
-
-        Spacer()
-      }
-
-      VStack(alignment: .leading, spacing: OmiSpacing.sm) {
-        ForEach(activeItems) { item in
-          HStack(alignment: .top, spacing: OmiSpacing.sm) {
-            Image(systemName: item.completed ? "checkmark.circle.fill" : "circle")
-              .scaledFont(size: OmiType.subheading)
-              .foregroundColor(item.completed ? Ink.listeningGreen : Ink.secondary)
-
-            Text(item.description)
-              .scaledFont(size: OmiType.body)
-              .foregroundColor(item.completed ? Ink.secondary : Ink.primary)
-              .textSelection(.enabled)
-              .strikethrough(item.completed, color: Ink.secondary)
-
-            Spacer(minLength: OmiSpacing.sm)
-
-            if let taskID = item.targetTaskID, let onOpenLinkedTask {
-              Button {
-                onOpenLinkedTask(taskID)
-              } label: {
-                HStack(spacing: OmiSpacing.xxs) {
-                  Image(systemName: "checklist")
-                  Text("Open linked task")
-                }
-                .scaledFont(size: OmiType.caption)
-                .foregroundColor(Ink.secondary)
-              }
-              .buttonStyle(.plain)
-              .accessibilityIdentifier("chat-first-capture-task-\(taskID)")
-              .help("Open the task linked to this action item")
-            } else {
-              addToTasksButton(for: item)
-            }
-
-            Button {
-              ConversationDetailAutomationState.shared.requestOpen(
-                conversationId: displayConversation.id,
-                showTranscript: true,
-                transcriptSegmentIds: item.sourceSegmentIDs
-              )
-            } label: {
-              HStack(spacing: OmiSpacing.xxs) {
-                Image(systemName: "text.quote")
-                Text(item.sourceSegmentIDs.isEmpty ? "Transcript" : "Source")
-              }
-              .scaledFont(size: OmiType.caption)
-              .foregroundColor(Ink.secondary)
-            }
-            .buttonStyle(.plain)
-            .help("Open the full transcript")
-          }
-          .padding(OmiSpacing.md)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .background(
-            RoundedRectangle(cornerRadius: OmiChrome.smallControlRadius)
-              .fill(Ink.rowFillHover)
-          )
-          .overlay(
-            RoundedRectangle(cornerRadius: OmiChrome.smallControlRadius)
-              .stroke(Ink.rowFillHover.opacity(0.3), lineWidth: 1)
-          )
-        }
-      }
-    }
-  }
-
-  /// Explicit, per-item promotion of a summary action item into the task list.
-  /// This gesture is the only way an extracted item becomes a task.
-  @ViewBuilder
-  private func addToTasksButton(for item: ActionItem) -> some View {
-    let isAdded = addedActionItemIDs.contains(item.id)
-    let isAdding = addingActionItemIDs.contains(item.id)
-
-    Button {
-      addActionItemToTasks(item)
-    } label: {
-      HStack(spacing: OmiSpacing.xxs) {
-        Image(systemName: isAdded ? "checkmark" : "plus")
-        Text(isAdded ? "Added" : "Add to Tasks")
-      }
-      .scaledFont(size: OmiType.caption)
-      .foregroundColor(isAdded ? Ink.listeningGreen : Ink.secondary)
-    }
-    .buttonStyle(.plain)
-    .disabled(isAdded || isAdding)
-    .opacity(isAdding ? 0.5 : 1)
-    .accessibilityIdentifier("action-item-add-to-tasks")
-    .help(isAdded ? "Already in your tasks" : "Add this to your tasks")
-  }
-
-  private func addActionItemToTasks(_ item: ActionItem) {
-    guard !addedActionItemIDs.contains(item.id), !addingActionItemIDs.contains(item.id) else { return }
-    addingActionItemIDs.insert(item.id)
-    Task { @MainActor in
-      let created = await TasksStore.shared.createTask(
-        description: item.description,
-        dueAt: nil,
-        priority: nil
-      )
-      addingActionItemIDs.remove(item.id)
-      if created != nil {
-        addedActionItemIDs.insert(item.id)
-      }
-    }
-  }
 }
 
 #if canImport(PreviewsMacros)
@@ -1586,122 +1454,6 @@ struct ConversationDetailView: View {
   }
 #endif
 
-/// Source-specific transport embedded in the canonical transcript. Transcript
-/// bubbles own precise moment seeking, so playback no longer creates a second
-/// transcript-like list ahead of the conversation summary.
-private struct ConversationCapturePlaybackSection: View {
-  let capture: ServerConversation
-  @ObservedObject var playback: CapturePlaybackController
-  let onPrepare: () -> Void
-  let onRefresh: () -> Void
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: OmiSpacing.md) {
-      HStack(spacing: OmiSpacing.sm) {
-        Image(systemName: "waveform")
-          .scaledFont(size: OmiType.body)
-          .foregroundStyle(Ink.secondary)
-        Text("Audio")
-          .scaledFont(size: OmiType.subheading, weight: .semibold)
-          .foregroundStyle(Ink.secondary)
-        Spacer()
-      }
-
-      playbackControls
-    }
-    .padding(OmiSpacing.lg)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(
-      RoundedRectangle(cornerRadius: OmiChrome.smallControlRadius, style: .continuous)
-        .fill(Ink.rowFillHover.opacity(0.45))
-    )
-    .accessibilityIdentifier("conversation-detail-capture-playback")
-  }
-
-  @ViewBuilder
-  private var playbackControls: some View {
-    if playback.isResolving {
-      HStack(spacing: OmiSpacing.sm) {
-        ProgressView()
-        Text("Preparing audio")
-          .scaledFont(size: OmiType.body)
-          .foregroundStyle(Ink.secondary)
-      }
-      .accessibilityLabel("Preparing capture audio")
-    } else if let resolution = playback.resolution {
-      VStack(alignment: .leading, spacing: OmiSpacing.sm) {
-        HStack(spacing: OmiSpacing.md) {
-          switch resolution {
-          case .readyAggregate, .fileFallback:
-            Button {
-              playback.playOrPause()
-            } label: {
-              Label(
-                playback.isPlaybackRequested ? "Pause" : "Play audio",
-                systemImage: playback.isPlaybackRequested ? "pause.fill" : "play.fill"
-              )
-            }
-            .buttonStyle(.bordered)
-            .accessibilityLabel(playback.isPlaybackRequested ? "Pause capture audio" : "Play capture audio")
-            .accessibilityIdentifier("chat-first-capture-play")
-          case .pending, .locked, .unavailable, .noAudio:
-            Button("Check audio", action: onRefresh)
-              .buttonStyle(.bordered)
-              .disabled(capture.isLocked)
-              .accessibilityLabel("Check capture audio")
-              .accessibilityIdentifier("chat-first-capture-check-audio-\(capture.id)")
-          }
-
-          Text(resolution.userFacingMessage)
-            .scaledFont(size: OmiType.caption)
-            .foregroundStyle(Ink.secondary)
-        }
-
-        if playback.duration > 0 {
-          HStack(spacing: OmiSpacing.sm) {
-            ProgressView(value: min(playback.currentTime, playback.duration), total: playback.duration)
-              .accessibilityLabel("Capture playback progress")
-            Text("\(Self.playbackTimestamp(playback.currentTime)) / \(Self.playbackTimestamp(playback.duration))")
-              .scaledFont(size: OmiType.caption, weight: .medium)
-              .foregroundStyle(Ink.secondary)
-              .monospacedDigit()
-          }
-        }
-
-        if playback.isBuffering {
-          Label("Buffering audio…", systemImage: "circle.dotted")
-            .scaledFont(size: OmiType.caption)
-            .foregroundStyle(Ink.secondary)
-        } else if playback.isPlaying {
-          Label("Playing", systemImage: "speaker.wave.2.fill")
-            .scaledFont(size: OmiType.caption)
-            .foregroundStyle(Ink.secondary)
-        }
-
-        if let playbackError = playback.playbackError {
-          HStack(spacing: OmiSpacing.sm) {
-            Label(playbackError, systemImage: "exclamationmark.triangle")
-              .scaledFont(size: OmiType.caption)
-              .foregroundStyle(Ink.errorRed)
-            Button("Refresh", action: onRefresh)
-              .buttonStyle(.link)
-          }
-        }
-      }
-    } else {
-      Button("Prepare audio", action: onPrepare)
-        .buttonStyle(.bordered)
-        .accessibilityLabel("Prepare capture audio")
-        .accessibilityIdentifier("chat-first-capture-prepare-audio")
-    }
-  }
-
-  private static func playbackTimestamp(_ offset: TimeInterval) -> String {
-    let totalSeconds = max(0, Int(offset))
-    return String(format: "%02d:%02d", totalSeconds / 60, totalSeconds % 60)
-  }
-}
-
 // Preview helper
 extension ServerConversation {
   static var preview: ServerConversation {
@@ -1709,169 +1461,4 @@ extension ServerConversation {
     // For now, previews won't work without mock data
     fatalError("Preview not implemented")
   }
-}
-
-// MARK: - App Result Card
-
-struct AppResultCard: View {
-  let result: AppResponse
-  let app: OmiApp?
-
-  @State private var isExpanded = false
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: OmiSpacing.sm) {
-      // Header
-      HStack(spacing: OmiSpacing.sm) {
-        if let app = app {
-          AsyncImage(url: URL(string: app.image)) { phase in
-            switch phase {
-            case .success(let image):
-              image
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-            default:
-              RoundedRectangle(cornerRadius: OmiChrome.elementRadius)
-                .fill(Ink.rowFillHover)
-            }
-          }
-          .frame(width: 32, height: 32)
-          .clipShape(RoundedRectangle(cornerRadius: OmiChrome.elementRadius))
-
-          VStack(alignment: .leading, spacing: OmiSpacing.hairline) {
-            Text(app.name)
-              .scaledFont(size: OmiType.body, weight: .medium)
-              .foregroundColor(Ink.primary)
-
-            Text(app.author)
-              .scaledFont(size: OmiType.caption)
-              .foregroundColor(Ink.secondary)
-          }
-        } else {
-          Image(systemName: "app.fill")
-            .scaledFont(size: OmiType.subheading)
-            .foregroundColor(Ink.secondary)
-            .frame(width: 32, height: 32)
-            .background(Ink.rowFillHover)
-            .clipShape(RoundedRectangle(cornerRadius: OmiChrome.elementRadius))
-
-          Text("App")
-            .scaledFont(size: OmiType.body, weight: .medium)
-            .foregroundColor(Ink.primary)
-        }
-
-        Spacer()
-
-        Button(action: { OmiMotion.withGated { isExpanded.toggle() } }) {
-          Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-            .scaledFont(size: OmiType.caption)
-            .foregroundColor(Ink.secondary)
-        }
-        .buttonStyle(.plain)
-      }
-
-      // Content
-      if isExpanded || result.content.count < 200 {
-        OmiMarkdown(text: result.content, sender: .ai)
-          .textSelection(.enabled)
-          .frame(maxWidth: .infinity, alignment: .leading)
-      } else {
-        OmiMarkdown(text: String(result.content.prefix(200)) + "\u{2026}", sender: .ai)
-          .textSelection(.enabled)
-          .frame(maxWidth: .infinity, alignment: .leading)
-      }
-
-      // "Generated by" footer
-      if let app = app {
-        HStack(spacing: OmiSpacing.xs) {
-          AsyncImage(url: URL(string: app.image)) { phase in
-            switch phase {
-            case .success(let image):
-              image
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-            default:
-              RoundedRectangle(cornerRadius: OmiChrome.stripRadius)
-                .fill(Ink.rowFillHover)
-            }
-          }
-          .frame(width: 16, height: 16)
-          .clipShape(RoundedRectangle(cornerRadius: OmiChrome.stripRadius))
-
-          Text("Generated by \(app.name)")
-            .scaledFont(size: OmiType.caption)
-            .foregroundColor(Ink.secondary)
-        }
-        .padding(.horizontal, OmiSpacing.sm)
-        .padding(.vertical, OmiSpacing.xxs)
-        .background(
-          Capsule()
-            .fill(Ink.rowFillHover.opacity(0.6))
-        )
-      }
-    }
-    .padding(OmiSpacing.md)
-    .background(
-      RoundedRectangle(cornerRadius: OmiChrome.smallControlRadius)
-        .fill(Ink.rowFill)
-    )
-  }
-}
-
-// MARK: - Suggested App Card
-
-struct SuggestedAppCard: View {
-  let app: OmiApp
-  let isLoading: Bool
-  let onTap: () -> Void
-
-  @State private var isHovering = false
-
-  var body: some View {
-    Button(action: onTap) {
-      VStack(spacing: OmiSpacing.sm) {
-        ZStack {
-          AsyncImage(url: URL(string: app.image)) { phase in
-            switch phase {
-            case .success(let image):
-              image
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-            default:
-              RoundedRectangle(cornerRadius: OmiChrome.smallControlRadius)
-                .fill(Ink.rowFillHover)
-            }
-          }
-          .frame(width: 56, height: 56)
-          .clipShape(RoundedRectangle(cornerRadius: OmiChrome.smallControlRadius))
-
-          if isLoading {
-            RoundedRectangle(cornerRadius: OmiChrome.smallControlRadius)
-              .fill(Color.black.opacity(0.5))
-              .frame(width: 56, height: 56)
-
-            ProgressView()
-              .scaleEffect(0.7)
-              .tint(Ink.surface)
-          }
-        }
-
-        Text(app.name)
-          .scaledFont(size: OmiType.caption, weight: .medium)
-          .foregroundColor(Ink.primary)
-          .lineLimit(1)
-      }
-      .frame(width: 80)
-      .padding(.vertical, OmiSpacing.sm)
-      .padding(.horizontal, OmiSpacing.sm)
-      .background(
-        RoundedRectangle(cornerRadius: OmiChrome.smallControlRadius)
-          .fill(isHovering ? Ink.rowFillHover : Ink.rowFill)
-      )
-    }
-    .buttonStyle(.plain)
-    .disabled(isLoading)
-    .onHover { isHovering = $0 }
-  }
-
 }

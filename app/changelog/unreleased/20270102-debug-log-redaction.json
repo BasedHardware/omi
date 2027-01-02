@@ -1,0 +1,3 @@
+{
+  "change": "Debug logs no longer include transcript text or speech service keys when a transcription connection or message fails"
+}

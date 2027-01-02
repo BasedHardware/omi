@@ -26,26 +26,37 @@ struct ChatFirstGoalsPage: View {
     return detail.goal.goalId == goalsStore.primaryFocusedGoal?.goalId ? detail : nil
   }
 
+  private var wantedGoalID: String? { pendingGoalID ?? goalsStore.primaryFocusedGoal?.goalId }
+
+  /// Why the goal this page is meant to show is not on screen.
+  private var missingDetailError: CanonicalGoalsStore.DetailError? {
+    guard displayedDetail == nil, let wantedGoalID else { return nil }
+    return goalsStore.detailErrors[wantedGoalID]
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       header
 
       Group {
         switch goalsStore.availability {
-        case .unavailable(let message):
-          unavailableState(message)
+        case .unavailable:
+          loadFailedState("Couldn't Load Goals", identifier: "chat-first-goals-unavailable-refresh") {
+            await refreshProjectionAndDetail()
+          }
         case .inactive, .loading:
           if goalsStore.activeGoals.isEmpty {
-            ProgressView("Loading goals")
-              .frame(maxWidth: .infinity, maxHeight: .infinity)
+            GlassLoadingState(label: "Loading goals…")
           } else {
             goalContent
           }
         default:
-          if !ChatFirstGoalPresentationPolicy.shouldShowGoalContent(
-            activeGoalCount: goalsStore.activeGoals.count,
-            displayedGoalID: displayedDetail?.goal.goalId
-          ) {
+          if missingDetailError == nil,
+            !ChatFirstGoalPresentationPolicy.shouldShowGoalContent(
+              activeGoalCount: goalsStore.activeGoals.count,
+              displayedGoalID: displayedDetail?.goal.goalId
+            )
+          {
             emptyState
           } else {
             goalContent
@@ -64,30 +75,27 @@ struct ChatFirstGoalsPage: View {
     .accessibilityIdentifier("chat-first-goals-page")
   }
 
+  /// Goals has no top-bar pill, so it is a drill-in: Back to the page that opened it, then the
+  /// shared page title (docs/ux-contract.md §11). Esc takes the same path (`closeGoals`).
   private var header: some View {
-    HStack(alignment: .firstTextBaseline) {
-      VStack(alignment: .leading, spacing: OmiSpacing.xxs) {
-        Text("Goals")
-          .scaledFont(size: OmiType.title, weight: .bold)
-          .foregroundStyle(Ink.primary)
-        Text("Keep the work that matters in view.")
-          .scaledFont(size: OmiType.body)
-          .foregroundStyle(Ink.secondary)
+    HStack(alignment: .center, spacing: OmiSpacing.md) {
+      BackChip((navigation.goalsOrigin ?? .chat).title, accessibilityIdentifier: "chat-first-goals-back") {
+        navigation.closeGoals()
       }
-      Spacer()
-      Button {
-        Task { await refreshProjectionAndDetail() }
-      } label: {
-        Image(systemName: "arrow.clockwise")
-          .scaledFont(size: OmiType.body, weight: .medium)
+      GlassPageHeader(title: "Goals") {
+        refreshButton
       }
-      .buttonStyle(.plain)
-      .disabled(goalsStore.isLoading)
-      .accessibilityLabel("Refresh goals")
-      .accessibilityIdentifier("chat-first-goals-refresh")
     }
-    .padding(.horizontal, OmiSpacing.xxl)
-    .padding(.vertical, OmiSpacing.xl)
+    .padding(.horizontal, OmiSpacing.lg)
+    .padding(.vertical, OmiSpacing.sm + 2)
+  }
+
+  private var refreshButton: some View {
+    OmiIconButton("arrow.clockwise", help: "Refresh goals") {
+      Task { await refreshProjectionAndDetail() }
+    }
+    .disabled(goalsStore.isLoading)
+    .accessibilityIdentifier("chat-first-goals-refresh")
   }
 
   private var goalContent: some View {
@@ -105,9 +113,10 @@ struct ChatFirstGoalsPage: View {
             onVisible: acknowledgeVisibleGoal
           )
           .id(detail.goal.goalId)
-        } else if goalsStore.primaryFocusedGoal != nil || pendingGoalID != nil {
-          ProgressView("Loading goal")
-            .frame(maxWidth: .infinity)
+        } else if let missingDetailError {
+          missingDetailState(missingDetailError)
+        } else if wantedGoalID != nil {
+          GlassLoadingState(label: "Loading goal…", placement: .scrolling)
         }
 
         if !goalsStore.otherActiveGoals.isEmpty {
@@ -140,31 +149,43 @@ struct ChatFirstGoalsPage: View {
   }
 
   private var emptyState: some View {
-    ContentUnavailableView {
-      Label("No active goals", systemImage: "target")
-    } description: {
-      Text("Omi can help you turn what matters into a clear goal.")
-    } actions: {
-      Button("Talk to Omi about a goal") {
+    GlassEmptyState(
+      systemImage: "target",
+      title: "No Active Goals",
+      message: "Tell Omi what you're working toward and it'll help turn it into a goal."
+    ) {
+      Button("Talk to Omi About a Goal") {
         navigation.discuss(.goals, using: chatProvider)
       }
+      .buttonStyle(OmiButtonStyle(.primary, size: .compact))
       .accessibilityIdentifier("chat-first-goals-empty-discuss")
     }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 
-  private func unavailableState(_ message: String) -> some View {
-    ContentUnavailableView {
-      Label("Goals are unavailable", systemImage: "exclamationmark.triangle")
-    } description: {
-      Text(message)
-    } actions: {
-      Button("Refresh") {
-        Task { await refreshProjectionAndDetail() }
+  @ViewBuilder
+  private func missingDetailState(_ error: CanonicalGoalsStore.DetailError) -> some View {
+    switch error {
+    case .gone:
+      GlassEmptyState(systemImage: "target", title: "This Goal Was Deleted", placement: .scrolling)
+    case .failed:
+      loadFailedState(
+        "Couldn't Load This Goal", placement: .scrolling, identifier: "chat-first-goal-detail-retry"
+      ) {
+        await loadDetailForCurrentFocus()
       }
-      .accessibilityIdentifier("chat-first-goals-unavailable-refresh")
     }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  /// The page's own glyph, not a warning sign: a failed load is not an alarm.
+  private func loadFailedState(
+    _ title: String, placement: GlassPageStatePlacement = .page, identifier: String,
+    retry: @escaping () async -> Void
+  ) -> some View {
+    GlassEmptyState(systemImage: "target", title: title, placement: placement) {
+      Button(GlassPageState.retryTitle) { Task { await retry() } }
+        .buttonStyle(GlassPageState.retryStyle)
+        .accessibilityIdentifier(identifier)
+    }
   }
 
   private func refreshProjectionAndDetail() async {
@@ -173,9 +194,8 @@ struct ChatFirstGoalsPage: View {
   }
 
   private func loadDetailForCurrentFocus() async {
-    let goalID = pendingGoalID ?? goalsStore.primaryFocusedGoal?.goalId
-    guard let goalID else { return }
-    _ = await goalsStore.loadDetail(goalID: goalID)
+    guard let wantedGoalID else { return }
+    await goalsStore.loadDetail(goalID: wantedGoalID)
   }
 
   private func acknowledgeVisibleGoal(_ goalID: String) {
@@ -213,7 +233,8 @@ struct ChatFirstGoalsPage: View {
       setFocus: { [goalsStore] in
         guard let goalID = goalsStore.otherActiveGoals.first?.goalId else { return false }
         guard await goalsStore.setAsFocus(goalID: goalID) else { return false }
-        return await goalsStore.loadDetail(goalID: goalID) != nil
+        guard case .loaded = await goalsStore.loadDetail(goalID: goalID) else { return false }
+        return true
       },
       openRelatedTasks: { [navigation, goalsStore] in
         guard let goalID = goalsStore.selectedGoalDetail?.goal.goalId else { return false }

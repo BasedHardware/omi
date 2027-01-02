@@ -296,9 +296,19 @@ class PushToTalkManager: ObservableObject {
   /// opt-in lane exercises the same manager routing and controller admission as
   /// a physical hold, while injecting PCM rather than opening CoreAudio.
   private var automationExercisesRealtimePath = false
+  /// Capture-only `ptt_start` must not block on WindowServer. The realtime
+  /// automation path (`beginRealtimePushToTalkForAutomation`, `ptt_manager_turn`,
+  /// synthetic PCM) still needs the pre-overlay frame for the screen-evidence
+  /// protocol and native OCR, so it is excluded.
+  private var skipsCompositorCaptureForAutomation: Bool {
+    automationCaptureBypass && !automationExercisesRealtimePath
+  }
 
   // Double-tap detection
   private var lastOptionDownTime: TimeInterval = 0
+  private var isHoldKeyDown = false
+  /// Starts the newest press that waits for the usage limit to be read again. Nil when none waits.
+  private var startPressIfLimitLifted: (@MainActor () -> Void)?
   private var lastOptionUpTime: TimeInterval = 0
   /// Uptime of the last modifier-only quick tap that did not start a turn.
   private var lastModifierQuickTapTime: TimeInterval = 0
@@ -320,6 +330,11 @@ class PushToTalkManager: ObservableObject {
   // Mic chunks captured before the relay finishes connecting (raw 16k PCM),
   // flushed once the service exists so the user's first words aren't clipped.
   private var omniPreconnectBuffer: [Data] = []
+  /// Bytes held in `omniPreconnectBuffer`. A locked hold whose relay auth stalls
+  /// would otherwise grow it without bound, so it is capped FIFO drop-oldest at
+  /// `maxOmniPreconnectBufferBytes` (the `RealtimeOmniService` pending-audio cap).
+  private var omniPreconnectBufferBytes = 0
+  static let maxOmniPreconnectBufferBytes = 3_840_000  // 120 s @ 16 kHz s16le
   // True once the omni model returned any transcript this turn — gates the
   // Batch-STT fallback so a benign trailing socket error doesn't trigger it.
   private var audioCaptureService: AudioCaptureService?
@@ -412,10 +427,22 @@ class PushToTalkManager: ObservableObject {
     // so the persistent socket is ready before the first PTT (and stays warm after).
     RealtimeHubController.shared.setup()
     // Hermetic local harness has no Firebase SDK and no live realtime providers.
-    if !DesktopLocalProfile.isEnabled {
-      RealtimeHubController.shared.ensureWarm(userInitiated: true)
-    }
+    // Launch is not a key press: plan-gated accounts must not mint a managed
+    // session just because the app started. PTT still uses `userInitiated: true`.
+    Self.warmHubOnLaunchIfNeeded(
+      localProfileEnabled: DesktopLocalProfile.isEnabled)
     log("PushToTalkManager: setup complete, micPermission=\(hasMicPermission)")
+  }
+
+  /// Launch keep-warm. Not a key press: the plan gate still applies. Tests pin
+  /// this symbol at the `setup` callsite so a revert to `ensureWarm()` fails.
+  static func warmHubOnLaunchIfNeeded(
+    localProfileEnabled: Bool,
+    hub: RealtimeHubController = .shared
+  ) {
+    if !localProfileEnabled {
+      hub.prepareAutomaticWarm()
+    }
   }
 
   func configureVoiceTurnCoordinator(barState: FloatingControlBarState) {
@@ -690,6 +717,7 @@ class PushToTalkManager: ObservableObject {
         enterLockedListening()
       } else {
         lastOptionDownTime = now
+        isHoldKeyDown = true
         startListening()
       }
 
@@ -698,7 +726,7 @@ class PushToTalkManager: ObservableObject {
       break
 
     case .pendingLockDecision:
-      stopListening(endInterjectHold: false)
+      stopListening()
       enterLockedListening()
 
     case .lockedRecording:
@@ -711,6 +739,7 @@ class PushToTalkManager: ObservableObject {
   }
 
   private func handleShortcutUp() {
+    isHoldKeyDown = false
     let now = ProcessInfo.processInfo.systemUptime
 
     switch phase {
@@ -748,7 +777,12 @@ class PushToTalkManager: ObservableObject {
 
     case .idle, .finalizing, .awaitingResponse, .awaitingTools, .awaitingJournal, .playing,
       .terminal, .none:
-      break
+      // A tap that is waiting for the usage limit is still the first half of a double tap.
+      if startPressIfLimitLifted != nil, ShortcutSettings.shared.doubleTapForLock,
+        now - lastOptionDownTime < Self.tapToLockMaxHoldDuration
+      {
+        lastOptionUpTime = now
+      }
     }
   }
 
@@ -759,12 +793,40 @@ class PushToTalkManager: ObservableObject {
   /// must be gated by it too — same as typed chat (ChatProvider / floating bar). Without this,
   /// a free user over 30 questions could keep talking for free. Posts the same usage-limit
   /// popup and returns true so the caller early-returns.
-  private func isBlockedByUsageLimit() -> Bool {
+  ///
+  /// Only a press the cached quota refuses waits here, while that quota is read again: an upgrade
+  /// on another device lifts it. A press made during the wait takes the place of the one before,
+  /// and the wait ends with `startIfLifted` for the newest press, or with the popup.
+  private func isBlockedByUsageLimit(startIfLifted: @escaping @MainActor () -> Void) -> Bool {
     guard isPushToTalkUsageLimitBlocked else { return false }
-    log("PushToTalkManager: PTT blocked — monthly free-tier chat limit reached")
-    NotificationCenter.default.post(
-      name: .showUsageLimitPopup, object: nil, userInfo: ["reason": "ptt"])
+    let isWaiting = startPressIfLimitLifted != nil
+    startPressIfLimitLifted = startIfLifted
+    guard !isWaiting else { return true }
+    let ownerID = RuntimeOwnerIdentity.currentOwnerId()
+    Task { @MainActor in
+      await FloatingBarUsageLimiter.shared.syncQuota(waitingAtMost: .seconds(2))
+      let startNewestPress = startPressIfLimitLifted
+      startPressIfLimitLifted = nil
+      guard RuntimeOwnerIdentity.currentOwnerId() == ownerID else { return }
+      guard isPushToTalkUsageLimitBlocked else {
+        startNewestPress?()
+        return
+      }
+      log("PushToTalkManager: PTT blocked — monthly free-tier chat limit reached")
+      NotificationCenter.default.post(
+        name: .showUsageLimitPopup, object: nil, userInfo: ["reason": "ptt"])
+    }
     return true
+  }
+
+  /// A key released during the wait, or an automation press, must not begin a turn: that would
+  /// open the microphone late, or end an answer that is playing.
+  private func startHoldAfterLimitLifted() {
+    if isHoldKeyDown {
+      startListening()
+    } else if isIdle {
+      OmiToastCenter.shared.notice("Hold longer to record")
+    }
   }
 
   private func startListening() {
@@ -772,7 +834,7 @@ class PushToTalkManager: ObservableObject {
       log("PushToTalkManager: startListening ignored — phase=\(String(describing: phase))")
       return
     }
-    if isBlockedByUsageLimit() { return }
+    if isBlockedByUsageLimit(startIfLifted: { self.startHoldAfterLimitLifted() }) { return }
     _ = voiceTurnCoordinator.begin(intent: .hold)
     RealtimeHubController.shared.prefetchVoiceContextSnapshotIfNeeded()
     warmPTTInputRouting()
@@ -791,12 +853,15 @@ class PushToTalkManager: ObservableObject {
     seenFinalSegmentIDs.removeAll()
     lastInterimText = ""
     voiceTypeSession.begin()
+    latchSilentTypeForTurnStart(turnID: currentVoiceTurnID)
     resetVoiceTypingSources()
     voiceTypingLastOutcome = VoiceTypingOutcome()
     currentContextSnapshot = nil
 
-    // Play start-of-PTT sound
-    if ShortcutSettings.shared.pttSoundsEnabled {
+    // Play start-of-PTT sound. Capture-only `ptt_start` skips CoreAudio init so a
+    // cold first press is not blocked on output-device bring-up. The realtime
+    // automation path keeps the sound, matching a physical hold.
+    if ShortcutSettings.shared.pttSoundsEnabled, !skipsCompositorCaptureForAutomation {
       let sound = NSSound(named: "Funk")
       sound?.volume = 0.3
       sound?.play()
@@ -814,14 +879,18 @@ class PushToTalkManager: ObservableObject {
       micPermissionGranted: refreshedMicPermission())
     let preOverlayImage = captureTurnScreenEvidence()
     updateBarState()
-    FloatingControlBarManager.shared.interjectPushToTalkDidStart()
 
     captureContextAndStartAudio(preOverlayImage: preOverlayImage)
     log("PushToTalkManager: started listening (mode=\(mode))")
   }
 
   func enterLockedListening() {
-    if isBlockedByUsageLimit() { return }
+    if isBlockedByUsageLimit(startIfLifted: {
+      if !FloatingControlBarManager.shared.isVisible { FloatingControlBarManager.shared.show() }
+      self.enterLockedListening()
+    }) {
+      return
+    }
     RealtimeHubController.shared.prefetchVoiceContextSnapshotIfNeeded()
     warmPTTInputRouting()
     FloatingBarVoicePlaybackService.shared.interruptCurrentResponse()
@@ -863,6 +932,7 @@ class PushToTalkManager: ObservableObject {
       seenFinalSegmentIDs.removeAll()
       lastInterimText = ""
       voiceTypeSession.begin()
+      latchSilentTypeForTurnStart(turnID: currentVoiceTurnID)
       resetVoiceTypingSources()
       voiceTypingLastOutcome = VoiceTypingOutcome()
       currentContextSnapshot = nil
@@ -871,7 +941,6 @@ class PushToTalkManager: ObservableObject {
     }
 
     updateBarState()
-    FloatingControlBarManager.shared.interjectPushToTalkDidStart()
     log("PushToTalkManager: entered locked listening mode (mode=\(mode))")
   }
 
@@ -883,10 +952,7 @@ class PushToTalkManager: ObservableObject {
     updateBarState()
   }
 
-  private func stopListening(endInterjectHold: Bool = true) {
-    if endInterjectHold {
-      FloatingControlBarManager.shared.interjectPushToTalkDidCancel()
-    }
+  private func stopListening() {
     if let turnID = currentVoiceTurnID,
       voiceTurnCoordinator.activeTurnID == turnID
     {
@@ -992,6 +1058,15 @@ class PushToTalkManager: ObservableObject {
         captureGeneration: micCaptureGeneration)
     }
 
+    /// Physical-keypress listening without the automation capture bypass, so tests can
+    /// assert that pre-overlay compositor capture still runs before `captureStarted`.
+    func startListeningForPhysicalScreenEvidenceTest() {
+      startListening()
+    }
+
+    /// Injected instead of WindowServer compositor capture. Production never sets this.
+    var testingTurnScreenEvidenceCapture: ((VoiceTurnID) -> RealtimeScreenEvidence)?
+
   #endif
 
   /// Cancel PTT without sending — used when conversation is closed mid-PTT.
@@ -1022,10 +1097,19 @@ class PushToTalkManager: ObservableObject {
     ensureAutomationBarConfigured()
     automationCaptureBypass = true
     automationExercisesRealtimePath = false
+    let admission = RealtimeHubController.shared.pttAdmission
     startListening()
     let isRecording = voiceTurnCoordinator.activeTurn?.phase.isRecording == true
     if !isRecording { automationCaptureBypass = false }
-    return ["state": VoiceTurnCoordinator.phaseLabel(phase ?? .idle), "listening": isRecording ? "true" : "false"]
+    return [
+      "state": VoiceTurnCoordinator.phaseLabel(phase ?? .idle),
+      "listening": isRecording ? "true" : "false",
+      "ptt_admission": admission == .immediate ? "immediate" : "capture_and_buffer",
+      "hub_ready": RealtimeHubController.shared.isTransportReady ? "true" : "false",
+      "screen_evidence": isRecording
+        ? RealtimeHubController.shared.automationScreenEvidenceAdmissionLabel()
+        : "unavailable",
+    ]
   }
 
   /// Starts the manager's actual realtime admission path without opening a
@@ -1049,6 +1133,11 @@ class PushToTalkManager: ObservableObject {
       "state": VoiceTurnCoordinator.phaseLabel(phase ?? .idle),
       "listening": isRecording ? "true" : "false",
       "admission": admission == .immediate ? "immediate" : "capture_and_buffer",
+      "ptt_admission": admission == .immediate ? "immediate" : "capture_and_buffer",
+      "hub_ready": RealtimeHubController.shared.isTransportReady ? "true" : "false",
+      "screen_evidence": isRecording
+        ? RealtimeHubController.shared.automationScreenEvidenceAdmissionLabel()
+        : "unavailable",
     ]
   }
 
@@ -1312,7 +1401,6 @@ class PushToTalkManager: ObservableObject {
   }
 
   func finalize() {
-    FloatingControlBarManager.shared.interjectPushToTalkDidEnd()
     guard phase?.isRecording == true else { return }
     guard let turnID = currentVoiceTurnID else { return }
     voiceTurnCoordinator.publish(.finalize(turnID: turnID))
@@ -1422,6 +1510,7 @@ class PushToTalkManager: ObservableObject {
         }
         pttLifecycle.terminate(
           disposition: resolution.disposition,
+          turnKind: .unknown,
           source: "hub",
           peak: peak,
           rms: rms,
@@ -1439,8 +1528,11 @@ class PushToTalkManager: ObservableObject {
             reason: "repeated dead-mic PTT turns", restartPTT: false, batchMode: false, recoveryAlreadyTriggered: true)
         }
         _ = RealtimeHubController.shared.cancelTurn(turnID: turnID)
+        // Discarded before any intent existed: the hub turn never carried
+        // speech, so dictation-vs-question was never determined.
         AnalyticsManager.shared.floatingBarPTTEnded(
-          mode: finalizedMode, committed: false, transcriptLength: nil)
+          mode: finalizedMode, committed: false, transcriptLength: nil,
+          turnKind: .unknown, audioSeconds: totalSec)
         // Too short to have captured anything (fast tap / capture not ready) — hint
         // the user to hold longer instead of clearing silently. A longer hub turn
         // that simply had no speech keeps the quiet reset.
@@ -1499,6 +1591,7 @@ class PushToTalkManager: ObservableObject {
           recoveryResult: recoveryDecision.shouldRebuildCapture ? "attempted" : "not_attempted")
         pttLifecycle.terminate(
           disposition: resolution.disposition,
+          turnKind: .unknown,
           source: isOmniSTT ? "omni_stt" : "batch_stt",
           peak: peak,
           rms: rms,
@@ -1509,8 +1602,10 @@ class PushToTalkManager: ObservableObject {
         log(
           "PushToTalkManager: discarding silent turn (audio \(String(format: "%.2f", totalSec))s, voiced \(String(format: "%.2f", voicedSec))s) — not transcribing"
         )
+        // Silent discard — intent (type vs ask) never materialized.
         AnalyticsManager.shared.floatingBarPTTEnded(
-          mode: finalizedMode, committed: false, transcriptLength: nil)
+          mode: finalizedMode, committed: false, transcriptLength: nil,
+          turnKind: .unknown, audioSeconds: totalSec)
         if recoveryDecision.shouldRebuildCapture {
           requestCoreAudioCaptureRecovery(reason: "repeated dead-mic PTT turns", restartPTT: false, batchMode: isBatch)
         }
@@ -1633,12 +1728,21 @@ class PushToTalkManager: ObservableObject {
           let (batchPeak, batchRMS) = Self.audioEnergy(pcm16k: audioData)
           self.pttLifecycle.terminate(
             disposition: .committed,
+            // Voiced speech reached the batch question route; the STT error
+            // ended it there. An attempted question, not an unknown discard.
+            turnKind: .question,
             source: "batch_stt",
             peak: batchPeak,
             rms: batchRMS,
             turnAudioSeconds: Double(audioData.count / 2) / 16000.0,
             voicedAudioSeconds: nil,
             judgeable: true)
+          AnalyticsManager.shared.floatingBarPTTEnded(
+            mode: self.finalizedMode,
+            committed: false,
+            transcriptLength: nil,
+            turnKind: .question,
+            audioSeconds: Double(audioData.count / 2) / 16000.0)
           self.voiceTurnCoordinator.publish(
             .transcriptionFailed(turnID: turnID, message: error.localizedDescription))
           return
@@ -1805,11 +1909,14 @@ class PushToTalkManager: ObservableObject {
       AnalyticsManager.shared.floatingBarPTTEnded(
         mode: finalizedMode,
         committed: true,
-        transcriptLength: query.count
-      )
+        transcriptLength: query.count,
+        // Transcript exists and the dictation claim already said no: this is a
+        // dispatched agent question.
+        turnKind: .question)
       DesktopDiagnosticsManager.shared.recordPTTCommitted(mode: finalizedMode, hubActive: false)
       pttLifecycle.terminate(
         disposition: .committed,
+        turnKind: .question,
         source: isOmniSTT ? "omni_stt" : "batch_stt",
         // The turn's PCM was consumed before finalization reached this point, so
         // these are genuinely unknown here rather than zero.
@@ -1819,13 +1926,17 @@ class PushToTalkManager: ObservableObject {
         voicedAudioSeconds: nil,
         judgeable: true)
     } else {
-      AnalyticsManager.shared.floatingBarPTTEnded(mode: finalizedMode, committed: false, transcriptLength: 0)
+      // No transcript materialized, so dictation-vs-question was never
+      // determined (live turns that return empty are usually silence).
+      AnalyticsManager.shared.floatingBarPTTEnded(
+        mode: finalizedMode, committed: false, transcriptLength: 0, turnKind: .unknown)
       // Empty transcript after the turn reached finalization (e.g. a live-Deepgram
       // turn that returned nothing). The recorder's tracked capture state
       // (first-audio / first-usable-frame) classifies it; this resolves any pending
       // recovery exactly once instead of skipping the lifecycle emit.
       pttLifecycle.terminate(
         disposition: .committed,
+        turnKind: .unknown,
         source: isOmniSTT ? "omni_stt" : "batch_stt",
         // The turn's PCM was consumed before finalization reached this point, so
         // these are genuinely unknown here rather than zero.
@@ -1959,7 +2070,24 @@ class PushToTalkManager: ObservableObject {
   /// screenshot tool; it must never take a second, pointer-selected screen capture.
   private func captureTurnScreenEvidence() -> CGImage? {
     guard let turnID = currentVoiceTurnID else { return nil }
-    let evidence = RealtimeScreenEvidenceCapture.capture(for: turnID)
+    if skipsCompositorCaptureForAutomation {
+      // Deferring compositor capture would run after overlay expansion and include
+      // Omi's own chrome. Skip it and record explicit unavailable skip-state.
+      // Realtime automation is excluded: it still needs the pre-overlay frame.
+      RealtimeHubController.shared.installScreenEvidence(
+        RealtimeScreenEvidenceCapture.unavailable(for: turnID, failure: .automationBypass))
+      return nil
+    }
+    let evidence: RealtimeScreenEvidence
+    #if DEBUG
+      if let testingTurnScreenEvidenceCapture {
+        evidence = testingTurnScreenEvidenceCapture(turnID)
+      } else {
+        evidence = RealtimeScreenEvidenceCapture.capture(for: turnID)
+      }
+    #else
+      evidence = RealtimeScreenEvidenceCapture.capture(for: turnID)
+    #endif
     RealtimeHubController.shared.installScreenEvidence(evidence)
     return evidence.preOverlayImage
   }
@@ -2042,9 +2170,12 @@ class PushToTalkManager: ObservableObject {
       // report an empty transcript and drag the transcript-length distribution
       // down with attempts that never reached STT; `floatingBarPTTEnded` omits the
       // property entirely when this is nil.
-      transcriptLength: nil)
+      transcriptLength: nil,
+      // Denied before capture: intent never had a chance to exist.
+      turnKind: .unknown)
     pttLifecycle.terminate(
       disposition: .permissionDenied,
+      turnKind: .unknown,
       source: "permission_gate",
       peak: nil,
       rms: nil,
@@ -2252,6 +2383,7 @@ class PushToTalkManager: ObservableObject {
         recoveryResult: recoveryDecision.shouldRebuildCapture ? "attempted" : "not_attempted")
       pttLifecycle.terminate(
         disposition: resolution.disposition,
+        turnKind: .unknown,
         source: "buffered_hub",
         peak: peak,
         rms: rms,
@@ -2268,8 +2400,10 @@ class PushToTalkManager: ObservableObject {
       if recoveryDecision.shouldRebuildCapture {
         requestCoreAudioCaptureRecovery(reason: "repeated dead-mic PTT turns", restartPTT: false, batchMode: false)
       }
+      // Speech gate discarded the buffered turn before intent was knowable.
       AnalyticsManager.shared.floatingBarPTTEnded(
-        mode: finalizedMode, committed: false, transcriptLength: nil)
+        mode: finalizedMode, committed: false, transcriptLength: nil,
+        turnKind: .unknown, audioSeconds: totalSec)
       if resolution.captureStartedLate {
         finishCaptureNotReadyPTTTurn(reason: "buffered hub, \(String(format: "%.2f", totalSec))s")
       } else if let turnID = currentVoiceTurnID {
@@ -2310,6 +2444,7 @@ class PushToTalkManager: ObservableObject {
     let (committedPeak, committedRMS) = Self.audioEnergy(pcm16k: turnAudio)
     pttLifecycle.terminate(
       disposition: .committed,
+      turnKind: .question,
       source: "buffered_hub",
       peak: committedPeak,
       rms: committedRMS,
@@ -2317,7 +2452,8 @@ class PushToTalkManager: ObservableObject {
       voicedAudioSeconds: nil,
       judgeable: true)
     AnalyticsManager.shared.floatingBarPTTEnded(
-      mode: finalizedMode, committed: true, transcriptLength: nil)
+      mode: finalizedMode, committed: true, transcriptLength: nil,
+      turnKind: .question, audioSeconds: totalSec)
     log(
       "PushToTalkManager: buffered hub turn "
         + "\(commitResult == .accepted ? "committed" : "deferred until its realtime session is ready") after warm wait")
@@ -2350,6 +2486,7 @@ class PushToTalkManager: ObservableObject {
         recoveryResult: recoveryDecision.shouldRebuildCapture ? "attempted" : "not_attempted")
       pttLifecycle.terminate(
         disposition: resolution.disposition,
+        turnKind: .unknown,
         source: "warm_wait_fallback",
         peak: peak,
         rms: rms,
@@ -2361,7 +2498,8 @@ class PushToTalkManager: ObservableObject {
         "PushToTalkManager: discarding warm-wait fallback turn (audio \(String(format: "%.2f", totalSec))s, voiced \(String(format: "%.2f", voicedSec))s)"
       )
       AnalyticsManager.shared.floatingBarPTTEnded(
-        mode: finalizedMode, committed: false, transcriptLength: nil)
+        mode: finalizedMode, committed: false, transcriptLength: nil,
+        turnKind: .unknown, audioSeconds: totalSec)
       if recoveryDecision.shouldRebuildCapture {
         requestCoreAudioCaptureRecovery(reason: "repeated dead-mic PTT turns", restartPTT: false, batchMode: true)
       }
@@ -2555,7 +2693,7 @@ class PushToTalkManager: ObservableObject {
       if let svc = realtimeOmniService {
         svc.sendAudio(resampleForOmni(audioData))
       } else {
-        omniPreconnectBuffer.append(audioData)
+        bufferOmniPreconnectAudio(audioData)
       }
       appendBatchAudioBounded(audioData, turn: generation)
     } else if batchMode {
@@ -2564,6 +2702,27 @@ class PushToTalkManager: ObservableObject {
       transcriptionService?.sendAudio(audioData)
     }
   }
+
+  private func bufferOmniPreconnectAudio(_ audioData: Data) {
+    RealtimeOmniService.appendBoundedAudio(
+      audioData, to: &omniPreconnectBuffer, bytes: &omniPreconnectBufferBytes,
+      maxBytes: Self.maxOmniPreconnectBufferBytes)
+  }
+
+  #if DEBUG
+    func testingBufferOmniPreconnectAudio(_ audioData: Data) {
+      bufferOmniPreconnectAudio(audioData)
+    }
+
+    var testingOmniPreconnectBufferState: (chunks: [Data], bytes: Int) {
+      (omniPreconnectBuffer, omniPreconnectBufferBytes)
+    }
+
+    func testingClearOmniPreconnectBuffer() {
+      omniPreconnectBuffer.removeAll()
+      omniPreconnectBufferBytes = 0
+    }
+  #endif
 
   private func micAudioLevelHandler(lease: MicCaptureLease) -> AudioCaptureService.AudioLevelHandler {
     { [weak self] level in
@@ -2988,6 +3147,7 @@ class PushToTalkManager: ObservableObject {
         // PR exists to diagnose never produces a lifecycle event.
         self.pttLifecycle.terminate(
           disposition: .silentRejected,
+          turnKind: .unknown,
           source: "capture_start",
           // Capture never started, so zero samples is a measured fact here, not a
           // placeholder: it is what distinguishes a failed start from an unknown.
@@ -3130,6 +3290,7 @@ class PushToTalkManager: ObservableObject {
     realtimeOmniService = nil
     omniDelegateProxy = nil
     omniPreconnectBuffer.removeAll()
+    omniPreconnectBufferBytes = 0
   }
 
   // MARK: - Voice typing
@@ -3171,6 +3332,29 @@ class PushToTalkManager: ObservableObject {
     var hubReleased = false
   }
   private var voiceTypingLastOutcome = VoiceTypingOutcome()
+
+  /// Silent Type for the current turn, read once at turn start. A mid-turn flip
+  /// must not split a turn: the delivery close path decides with the value the
+  /// turn started under, not whatever the toggle reads seconds later.
+  private var voiceTypingSilentTypeEnabled = false
+
+  /// Latches Silent Type at turn start, before anything can fail mid-turn.
+  ///
+  /// The delivery close path used to be the only place that named the turn as
+  /// suppressed — but a realtime provider failure while the dictation is still
+  /// finalizing reaches interrupted-turn recovery earlier, and recovery with no
+  /// receipt to stand down on journals the very text the toggle keeps out of
+  /// the chat. Arming at turn start means every recovery path mid-turn sees the
+  /// receipt. The toggle is read once per turn, so a mid-turn flip cannot
+  /// produce half-suppressed behavior. A turn that reaches the hub's commit is
+  /// a question, and `RealtimeHubController.commitTurn` ends the suppression
+  /// there; until then a question that dies mid-hold also stands recovery down
+  /// — the fail-closed direction for a privacy toggle.
+  func latchSilentTypeForTurnStart(turnID: VoiceTurnID?) {
+    voiceTypingSilentTypeEnabled = ShortcutSettings.shared.silentTypeEnabled
+    guard voiceTypingSilentTypeEnabled, let turnID else { return }
+    RealtimeHubController.shared.suppressJournalRecoveryAtTurnStart(turnID: turnID)
+  }
 
   private func resetVoiceTypingSources() {
     voiceTypingProbeSchedule.reset()
@@ -3325,14 +3509,18 @@ class PushToTalkManager: ObservableObject {
     let (committedPeak, committedRMS) = Self.audioEnergy(pcm16k: turnAudio)
     pttLifecycle.terminate(
       disposition: .committed,
+      turnKind: .question,
       source: "hub",
       peak: committedPeak,
       rms: committedRMS,
       turnAudioSeconds: totalSec,
       voicedAudioSeconds: nil,
       judgeable: true)
+    // The closing dictation check already said no: this hub turn is an agent
+    // question committed for an answer.
     AnalyticsManager.shared.floatingBarPTTEnded(
-      mode: finalizedMode, committed: true, transcriptLength: nil)
+      mode: finalizedMode, committed: true, transcriptLength: nil,
+      turnKind: .question, audioSeconds: totalSec)
     log(
       "PushToTalkManager: hub turn "
         + "\(commitResult == .accepted ? "committed" : "deferred until its realtime session is ready")")
@@ -3377,6 +3565,7 @@ class PushToTalkManager: ObservableObject {
   struct DictationRun {
     var transcript: String?
     var transcriber = "none"
+    var transcriptionUnavailableReason: DictationTranscriber.UnavailableReason?
     /// True when the closing transcript did not read as a dictation (only
     /// the offline route can reach the pipeline unclaimed).
     var notADictation = false
@@ -3385,6 +3574,20 @@ class PushToTalkManager: ObservableObject {
     var completion: VoiceTypeSession.Completion = .none
     /// Set when the turn was superseded between steps; nothing was delivered.
     var abandoned = false
+
+    var automationTranscriptionFields: [String: String] {
+      guard let reason = transcriptionUnavailableReason else {
+        return ["transcription_status": "transcribed"]
+      }
+      var fields = [
+        "transcription_status": "unavailable",
+        "error_code": reason.rawValue,
+      ]
+      if reason == .onDeviceTimedOut {
+        fields["error"] = "on-device transcription did not complete within the 12-second deadline"
+      }
+      return fields
+    }
   }
 
   /// The dictation pipeline proper: transcribe once, correct, format, polish,
@@ -3406,11 +3609,19 @@ class PushToTalkManager: ObservableObject {
     if let knownTranscript {
       run.transcript = knownTranscript
       run.transcriber = "route"
-    } else if let result = await makeDictationTranscriber(
-      keywords: keywords, language: language, allowNetwork: allowNetwork
-    ).transcribe(audio) {
-      run.transcript = result.text
-      run.transcriber = result.source.rawValue
+    } else {
+      let outcome = await makeDictationTranscriber(
+        keywords: keywords, language: language, allowNetwork: allowNetwork
+      ).outcome(for: audio)
+      switch outcome {
+      case .transcribed(let result):
+        run.transcript = result.text
+        run.transcriber = result.source.rawValue
+      case .unavailable(let reason):
+        run.transcriptionUnavailableReason = reason
+      case .cancelled:
+        run.abandoned = true
+      }
     }
     guard isCurrent() else {
       run.abandoned = true
@@ -3435,7 +3646,7 @@ class PushToTalkManager: ObservableObject {
         area: "voice_typing", from: "llm_polish", to: "local_format", reason: "policy", outcome: .recovered)
     }
     if !text.isEmpty, polishPolicy == .required, allowNetwork, NetworkReachability.shared.isOnline,
-      let client = try? GeminiClient(model: ModelQoS.Gemini.dictation, workload: .interactive)
+      let client = try? GeminiClient(model: ModelQoS.Gemini.dictation, lane: .dictation, workload: .interactive)
     {
       do {
         if let polished = try await DictationPolisher.polish(text, context: context, using: client) {
@@ -3471,7 +3682,7 @@ class PushToTalkManager: ObservableObject {
       return run
     }
     run.text = text
-    run.completion = voiceTypeSession.deliver(text)
+    run.completion = await voiceTypeSession.deliver(text)
     return run
   }
 
@@ -3543,9 +3754,14 @@ class PushToTalkManager: ObservableObject {
       // a dictation that could not be delivered is still a classified attempt
       // rather than a hole in the telemetry.
       guard run.transcript != nil else {
-        log("PushToTalkManager: dictation produced no transcript from any recognizer")
+        let unavailable = run.transcriptionUnavailableReason?.rawValue ?? "no_transcript"
+        log("PushToTalkManager: dictation produced no transcript from any recognizer (\(unavailable))")
         self.voiceTypeSession.abandon()
-        AnalyticsManager.shared.floatingBarPTTEnded(mode: self.finalizedMode, committed: false, transcriptLength: nil)
+        // The voice-typing pipeline ran, so the terminal is a dictation even
+        // though no recognizer produced text.
+        AnalyticsManager.shared.floatingBarPTTEnded(
+          mode: self.finalizedMode, committed: false, transcriptLength: nil,
+          turnKind: .dictation, audioSeconds: totalSec)
         self.terminateVoiceTypingLifecycle(disposition: .silentRejected, totalSec: totalSec)
         let reason: VoiceTurnTerminalReason =
           wasClaimed ? .transcriptionFailed : (offlineRoute ? .noNetwork : .silentRejected)
@@ -3560,8 +3776,13 @@ class PushToTalkManager: ObservableObject {
         if let recoveryAuthorization, let transcript = run.transcript {
           OfflinePTTQuestionRecovery.shared.capture(transcript, authorization: recoveryAuthorization)
         }
-        AnalyticsManager.shared.floatingBarPTTEnded(mode: self.finalizedMode, committed: false, transcriptLength: nil)
-        self.terminateVoiceTypingLifecycle(disposition: .cancelled, totalSec: totalSec)
+        // Closing decode said this was not dictation. Offline cannot answer,
+        // but the intent is a question (kept for review/copy).
+        AnalyticsManager.shared.floatingBarPTTEnded(
+          mode: self.finalizedMode, committed: false, transcriptLength: nil,
+          turnKind: .question, audioSeconds: totalSec)
+        self.terminateVoiceTypingLifecycle(
+          disposition: .cancelled, totalSec: totalSec, turnKind: .question)
         self.voiceTurnCoordinator.publish(.finish(turnID: turnID, reason: .noNetwork))
         return
       }
@@ -3570,14 +3791,17 @@ class PushToTalkManager: ObservableObject {
       switch run.completion {
       case .none:
         log("PushToTalkManager: dictation had nothing to paste (\(elapsed)ms)")
-        AnalyticsManager.shared.floatingBarPTTEnded(mode: self.finalizedMode, committed: false, transcriptLength: nil)
+        // Dictation recognized, delivered nothing: still a dictation terminal.
+        AnalyticsManager.shared.floatingBarPTTEnded(
+          mode: self.finalizedMode, committed: false, transcriptLength: nil,
+          turnKind: .dictation, audioSeconds: totalSec, dictationTranscriber: run.transcriber)
         self.terminateVoiceTypingLifecycle(disposition: .cancelled, totalSec: totalSec)
         self.voiceTurnCoordinator.publish(.cancel(turnID: turnID, reason: .cancelled))
         return
       case .pasted(let delivered):
         self.voiceTypingLastOutcome.delivery = "pasted"
         self.voiceTypingLastOutcome.characters = delivered.count
-      case .copied(let delivered):
+      case .copied(let delivered, _):
         self.voiceTypingLastOutcome.delivery = "copied"
         self.voiceTypingLastOutcome.characters = delivered.count
       case .pasteRequested(let delivered):
@@ -3593,28 +3817,43 @@ class PushToTalkManager: ObservableObject {
           + "\(run.polished ? ", polished" : "") in \(elapsed)ms")
       AnalyticsManager.shared.floatingBarPTTEnded(
         mode: self.finalizedMode, committed: run.completion.isConfirmedDelivery,
-        transcriptLength: self.voiceTypingLastOutcome.characters)
+        transcriptLength: self.voiceTypingLastOutcome.characters,
+        turnKind: .dictation, audioSeconds: totalSec, dictationTranscriber: run.transcriber)
       self.terminateVoiceTypingLifecycle(
         disposition: run.completion.isConfirmedDelivery ? .committed : .cancelled, totalSec: totalSec)
-      // The journal write is awaited before the turn ends, so a lifecycle
-      // change at turn end cannot drop it; the wait is bounded so a slow
-      // bridge cannot hold the bar, and the write itself is not cancelled
-      // at the bound — it finishes in the background.
-      let utterance = run.transcript ?? ""
-      let completion = run.completion
-      // Register the write under the native `voice:<uuid>` identity before the
-      // bounded wait so a timeout+cancel still sees persistPending.
-      let journal = RealtimeHubController.shared.enqueueTurnPersistence(
-        idempotencyKey: RealtimeHubController.voiceContinuityKey(for: turnID)
-      ) {
-        await self.recordVoiceTypingExchange(
-          utterance: utterance, completion: completion, turnID: turnID)
-      }
-      let journaled =
-        (try? await DeadlinedOperation.run(seconds: Self.voiceTypingJournalWaitSeconds) { await journal.value })
-        ?? false
-      if !journaled {
-        log("PushToTalkManager: voice typing exchange not confirmed journaled before the turn ended")
+      // The turn-start latch, not a fresh read: a mid-turn flip must not split
+      // a turn between suppressed and journaled behavior.
+      let record = VoiceTypingChatRecordPolicy.decide(
+        silentTypeEnabled: voiceTypingSilentTypeEnabled)
+      if !record.journalsExchange {
+        // Both consequences of not writing: the reserved native source has no
+        // producing row to attach to, and recovery must not resurrect the
+        // transcript on a later provider failure.
+        if record.suppressesJournalRecovery, record.retiresReservedEvidence {
+          RealtimeHubController.shared.suppressJournalRecoveryForUnwrittenTurn(turnID: turnID)
+        }
+        log("PushToTalkManager: silent type — dictation kept out of the chat transcript")
+      } else {
+        // The journal write is awaited before the turn ends, so a lifecycle
+        // change at turn end cannot drop it; the wait is bounded so a slow
+        // bridge cannot hold the bar, and the write itself is not cancelled
+        // at the bound — it finishes in the background.
+        let utterance = run.transcript ?? ""
+        let completion = run.completion
+        // Register the write under the native `voice:<uuid>` identity before the
+        // bounded wait so a timeout+cancel still sees persistPending.
+        let journal = RealtimeHubController.shared.enqueueTurnPersistence(
+          idempotencyKey: RealtimeHubController.voiceContinuityKey(for: turnID)
+        ) {
+          await self.recordVoiceTypingExchange(
+            utterance: utterance, completion: completion, turnID: turnID)
+        }
+        let journaled =
+          (try? await DeadlinedOperation.run(seconds: Self.voiceTypingJournalWaitSeconds) { await journal.value })
+          ?? false
+        if !journaled {
+          log("PushToTalkManager: voice typing exchange not confirmed journaled before the turn ended")
+        }
       }
       guard self.voiceTurnCoordinator.activeTurnID == turnID else { return }
       if let hint = run.completion.statusHint {
@@ -3627,10 +3866,13 @@ class PushToTalkManager: ObservableObject {
   }
 
   private func terminateVoiceTypingLifecycle(
-    disposition: PTTAttemptLifecycleRecorder.TurnDisposition, totalSec: Double
+    disposition: PTTAttemptLifecycleRecorder.TurnDisposition,
+    totalSec: Double,
+    turnKind: PTTAttemptLifecycleRecorder.TurnKind = .dictation
   ) {
     pttLifecycle.terminate(
       disposition: disposition,
+      turnKind: turnKind,
       source: "voice_typing",
       peak: nil,
       rms: nil,
@@ -3674,7 +3916,7 @@ class PushToTalkManager: ObservableObject {
     case .pasteRequested: delivery = "paste_requested"
     case .insertionUncertain: delivery = "insertion_uncertain"
     }
-    return [
+    var result = [
       "accessibility_trusted": AXIsProcessTrusted() ? "true" : "false",
       "online": (allowNetwork && NetworkReachability.shared.isOnline) ? "true" : "false",
       "transcript": run.transcript ?? "",
@@ -3685,6 +3927,10 @@ class PushToTalkManager: ObservableObject {
       "delivery": delivery,
       "elapsed_ms": "\(Int(Date().timeIntervalSince(started) * 1000))",
     ]
+    for (key, value) in run.automationTranscriptionFields {
+      result[key] = value
+    }
+    return result
   }
 
   /// Puts a dictated turn in the chat transcript as `Typed: <text>`.
@@ -3793,11 +4039,13 @@ extension PushToTalkManager {
       let bufferedAudio = batchAudioBuffer
       batchAudioLock.unlock()
       omniPreconnectBuffer = bufferedAudio.isEmpty ? [] : [bufferedAudio]
+      omniPreconnectBufferBytes = bufferedAudio.count
       log(
         "PushToTalkManager: omni STT reusing "
           + "\(String(format: "%.2f", Double(bufferedAudio.count / 2) / 16000.0))s buffered audio")
     } else {
       omniPreconnectBuffer.removeAll()
+      omniPreconnectBufferBytes = 0
       // Keep a copy of the whole turn so we can fall back to Deepgram if the relay
       // is unreachable (e.g. backend not yet on prod) — PTT must never break.
       batchAudioLock.lock()
@@ -3826,6 +4074,7 @@ extension PushToTalkManager {
         // Flush anything captured while we were fetching auth.
         for raw in self.omniPreconnectBuffer { service.sendAudio(self.resampleForOmni(raw)) }
         self.omniPreconnectBuffer.removeAll()
+        self.omniPreconnectBufferBytes = 0
         service.start()
         log("PushToTalkManager: started omni STT (\(provider.displayName)) via backend relay")
       } catch {

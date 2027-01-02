@@ -3,6 +3,7 @@ import base64
 import io
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -43,7 +44,7 @@ def test_mint_probe_token_uses_fixed_uid_short_lived_custom_claims_and_discards_
         if stage == 'secret_access':
             return 'firebase-api-key-that-must-not-leak'
         if stage == 'service_account':
-            return 'deployer@omi-prod.iam.gserviceaccount.com'
+            return 'deployer@based-hardware.iam.gserviceaccount.com'
         return 'gcp-access-token-that-must-not-leak'
 
     def fake_request(url, *, body, access_token, stage):
@@ -167,7 +168,7 @@ def test_write_token_uses_owner_only_permissions(tmp_path):
 def test_mint_probe_token_rejects_a_token_for_a_different_firebase_auth_project(monkeypatch):
     module = _load_module()
     monkeypatch.setattr(module, '_access_secret', lambda _project: 'api-key-that-must-not-leak')
-    monkeypatch.setattr(module, '_active_service_account', lambda: 'deployer@omi-prod.iam.gserviceaccount.com')
+    monkeypatch.setattr(module, '_active_service_account', lambda: 'deployer@based-hardware.iam.gserviceaccount.com')
     monkeypatch.setattr(module, '_access_token', lambda: 'access-token-that-must-not-leak')
     monkeypatch.setattr(module, '_signed_custom_token', lambda _account, _token: 'custom-token-that-must-not-leak')
     monkeypatch.setattr(module, '_exchange_custom_token', lambda _custom, _key: _id_token(aud='wrong-project'))
@@ -178,6 +179,26 @@ def test_mint_probe_token_rejects_a_token_for_a_different_firebase_auth_project(
         assert error.stage == 'firebase_token_claims'
     else:
         raise AssertionError('expected Firebase auth-project mismatch')
+
+
+def test_remote_signer_rejects_a_cross_project_service_account_before_iam_signing(monkeypatch):
+    module = _load_module()
+    monkeypatch.setattr(module, '_access_secret', lambda _project: 'api-key-that-must-not-leak')
+    monkeypatch.setattr(
+        module,
+        '_request_json',
+        lambda *_args, **_kwargs: pytest.fail('cross-project signer must be rejected before IAM signing'),
+    )
+
+    with pytest.raises(module.ProbeTokenError) as caught:
+        module.mint_probe_token(
+            'based-hardware-dev',
+            'based-hardware',
+            signer_service_account='firebase-adminsdk@based-hardware-dev.iam.gserviceaccount.com',
+        )
+
+    assert caught.value.stage == 'signer_service_account'
+    assert caught.value.error_class == 'project_mismatch'
 
 
 @pytest.mark.skipif(
@@ -305,6 +326,67 @@ def test_remote_signing_permission_denial_has_bounded_classification(monkeypatch
         raise AssertionError('expected permission denial')
 
 
+def test_remote_signing_permission_denial_names_the_exact_iam_grant_on_stderr(monkeypatch, tmp_path, capsys):
+    """Every development Pusher run from the named-signer cutover (2026-09-13)
+    to the secret re-rotation (2026-09-20) failed at
+    custom_token_signing/permission_denied -- the TokenCreator grant existed
+    all along, but the GCP_CREDENTIALS key had been rotated to another service
+    account. The remediation goes to stderr so the stdout JSON report stays
+    machine-parsable; it must name the resolved caller identity, present a
+    rotated credential as a cause equal to a missing grant, and never echo the
+    upstream body or the access token."""
+    module = _load_module()
+    upstream_body = io.BytesIO(b'credential and request details that must not be read or printed')
+    monkeypatch.setattr(
+        module.urllib.request,
+        'urlopen',
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            urllib.error.HTTPError('https://iamcredentials.googleapis.com', 403, 'forbidden', {}, upstream_body)
+        ),
+    )
+    monkeypatch.setattr(module, '_access_secret', lambda _project: 'firebase-api-key')
+    monkeypatch.setattr(module, '_access_token', lambda: 'deploy-identity-access-token')
+    monkeypatch.setattr(
+        module,
+        '_active_service_account',
+        lambda: 'deploy-identity@based-hardware-dev.iam.gserviceaccount.com',
+    )
+    output = tmp_path / 'probe-token'
+    signer = 'firebase-adminsdk-4z2mm@based-hardware.iam.gserviceaccount.com'
+
+    exit_code = module.main(
+        [
+            '--secret-project',
+            'based-hardware-dev',
+            '--firebase-project',
+            'based-hardware',
+            '--signer-service-account',
+            signer,
+            '--token-output',
+            str(output),
+        ]
+    )
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert json.loads(captured.out) == {
+        'suite': 'omi_firebase_release_probe_token',
+        'stage': 'custom_token_signing',
+        'error_class': 'permission_denied',
+        'status': 'FAIL',
+    }
+    assert not output.exists()
+    assert '(active identity: deploy-identity@based-hardware-dev.iam.gserviceaccount.com)' in captured.err
+    assert 'rotated' in captured.err
+    assert 'roles/iam.serviceAccountTokenCreator' in captured.err
+    assert (
+        "gcloud iam service-accounts add-iam-policy-binding "
+        f"{signer} --member='serviceAccount:deploy-identity@based-hardware-dev.iam.gserviceaccount.com' "
+        "--role='roles/iam.serviceAccountTokenCreator' --project=based-hardware"
+    ) in captured.err
+    assert 'must not be read' not in captured.err
+
+
 def test_mint_probe_token_prefers_explicit_local_signer(monkeypatch, tmp_path):
     module = _load_module()
     signer = tmp_path / 'signer.json'
@@ -354,7 +436,7 @@ def test_explicit_signer_service_account_signs_as_the_firebase_projects_account(
         return 'gcp-access-token-that-must-not-leak'
 
     def fake_request(url, *, body, access_token, stage):
-        requests.append((url, stage))
+        requests.append((url, body, stage))
         if stage == 'custom_token_signing':
             return {'signedJwt': 'custom-token-that-must-not-leak'}
         return {'idToken': _id_token(), 'refreshToken': 'refresh-token-that-must-not-leak'}
@@ -365,8 +447,14 @@ def test_explicit_signer_service_account_signs_as_the_firebase_projects_account(
 
     signer = 'firebase-adminsdk-4z2mm@based-hardware.iam.gserviceaccount.com'
     assert module.mint_probe_token('based-hardware-dev', 'based-hardware', signer_service_account=signer) == _id_token()
-    signing_url = requests[0][0]
+    signing_url, signing_body, signing_stage = requests[0]
+    assert signing_stage == 'custom_token_signing'
     assert 'firebase-adminsdk-4z2mm%40based-hardware.iam.gserviceaccount.com' in signing_url
+    claims = json.loads(signing_body['payload'])
+    assert claims['iss'] == signer
+    assert claims['sub'] == signer
+    assert claims['aud'] == module.CUSTOM_TOKEN_AUDIENCE
+    assert claims['uid'] == module.PROBE_UID
 
 
 def test_signer_service_account_must_look_like_a_service_account(monkeypatch):
@@ -381,31 +469,478 @@ def test_signer_service_account_must_look_like_a_service_account(monkeypatch):
         assert caught.value.stage == 'signer_service_account'
 
 
+def test_explicit_signer_from_a_foreign_project_fails_closed_before_signing(monkeypatch):
+    """The named-signer path must keep the credentials-file path's fail-closed
+    pairing: a signer from a project other than --firebase-project can never
+    mint a token Identity Toolkit accepts, so reject before any IAM call."""
+    module = _load_module()
+
+    monkeypatch.setattr(module, '_run_gcloud', lambda args, *, stage: 'firebase-api-key')
+    monkeypatch.setattr(module, '_request_json', lambda *a, **k: pytest.fail('must reject before any signing call'))
+
+    with pytest.raises(module.ProbeTokenError) as caught:
+        module.mint_probe_token(
+            'based-hardware-dev',
+            'based-hardware',
+            signer_service_account='firebase-adminsdk@based-hardware-dev.iam.gserviceaccount.com',
+        )
+
+    assert caught.value.stage == 'signer_service_account'
+    assert caught.value.error_class == 'project_mismatch'
+
+
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 PROBE_ACTION = REPOSITORY_ROOT / '.github/actions/transcription-release-candidate-probe/action.yml'
 DEPLOY_BACKEND_STACK_ACTION = REPOSITORY_ROOT / '.github/actions/deploy-backend-stack/action.yml'
 GCP_BACKEND_WORKFLOW = REPOSITORY_ROOT / '.github/workflows/gcp_backend.yml'
+SYNC_LEDGER_WORKFLOW = REPOSITORY_ROOT / '.github/workflows/sync_ledger_fence_cutover.yml'
 
 
-def test_development_backend_deploy_supplies_a_firebase_project_signer():
-    """The known-audio gate authenticates against production Firebase.
+def test_password_mode_signs_in_fixed_synthetic_probe_user_without_iam_signing(monkeypatch):
+    module = _load_module()
+    commands = []
+    requests = []
 
-    A development deploy identity cannot sign for that project, so the lane
-    failed at custom_token_signing until it named its own signer. Losing this
-    wiring silently re-blocks every development backend deploy.
-    """
+    def fake_run(args, *, stage):
+        commands.append((args, stage))
+        if stage == 'secret_access':
+            return 'firebase-api-key-that-must-not-leak'
+        if stage == 'probe_credentials':
+            return json.dumps(
+                {
+                    'email': 'omi-release-probe@internal.basedhardware.invalid',
+                    'password': 'probe-password-that-must-not-leak',
+                }
+            )
+        pytest.fail(f'password mode must not call IAM/gcloud stage {stage}')
+
+    def fake_request(url, *, body, access_token, stage):
+        requests.append((url, body, access_token, stage))
+        return {
+            'idToken': _id_token(aud='based-hardware', sub=module.PROBE_UID),
+            'refreshToken': 'refresh-token-that-must-not-leak',
+        }
+
+    monkeypatch.setattr(module, '_run_gcloud', fake_run)
+    monkeypatch.setattr(module, '_request_json', fake_request)
+
+    token = module.mint_probe_token(
+        'based-hardware-dev',
+        'based-hardware',
+        probe_password_secret='FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS',
+    )
+    assert token == _id_token(aud='based-hardware', sub=module.PROBE_UID)
+    assert len(commands) == 2
+    assert '--secret=FIREBASE_API_KEY' in commands[0][0]
+    assert '--secret=FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS' in commands[1][0]
+    assert len(requests) == 1
+    url, body, access_token, stage = requests[0]
+    assert url.startswith(f'{module.PASSWORD_SIGN_IN_URL}?key=')
+    assert 'firebase-api-key-that-must-not-leak' in url
+    assert body == {
+        'email': 'omi-release-probe@internal.basedhardware.invalid',
+        'password': 'probe-password-that-must-not-leak',
+        'returnSecureToken': True,
+    }
+    assert access_token is None
+    assert stage == 'firebase_password_sign_in'
+
+
+def test_password_mode_fails_closed_when_signed_in_uid_is_not_the_probe_user(monkeypatch):
+    module = _load_module()
+    monkeypatch.setattr(module, '_access_secret', lambda _project: 'api-key')
+    monkeypatch.setattr(
+        module,
+        '_access_named_secret',
+        lambda _project, _name, *, stage: json.dumps({'email': 'real-user@example.com', 'password': 'pw'}),
+    )
+    monkeypatch.setattr(
+        module,
+        '_sign_in_with_password',
+        lambda _email, _pw, _key: _id_token(aud='based-hardware', sub='some-real-customer-uid'),
+    )
+
+    with pytest.raises(module.ProbeTokenError) as caught:
+        module.mint_probe_token(
+            'based-hardware-dev',
+            'based-hardware',
+            probe_password_secret='FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS',
+        )
+    assert caught.value.stage == 'firebase_token_claims'
+
+
+def test_password_mode_rejects_malformed_secret_invalid_name_and_conflicting_modes(monkeypatch, tmp_path):
+    module = _load_module()
+    monkeypatch.setattr(module, '_access_secret', lambda _project: 'api-key')
+    monkeypatch.setattr(module, '_request_json', lambda *a, **k: pytest.fail('must fail before network call'))
+
+    with pytest.raises(module.ProbeTokenError) as bad_name:
+        module.mint_probe_token('based-hardware-dev', 'based-hardware', probe_password_secret='../bad name')
+    assert bad_name.value.stage == 'probe_credentials'
+    assert bad_name.value.error_class == 'invalid_secret_name'
+
+    for bad_payload in (
+        '',
+        'not-json',
+        '{}',
+        json.dumps({'email': 'no-at-sign', 'password': 'pw'}),
+        json.dumps({'email': 'probe@example.invalid', 'password': ''}),
+        json.dumps({'email': 'probe@example.invalid', 'password': 'pw', 'extra': 'field'}),
+        json.dumps({'email': 'probe@example.invalid', 'password': 'line1\nline2'}),
+    ):
+        monkeypatch.setattr(module, '_access_named_secret', lambda _p, _n, *, stage, v=bad_payload: v)
+        with pytest.raises(module.ProbeTokenError) as caught:
+            module.mint_probe_token(
+                'based-hardware-dev',
+                'based-hardware',
+                probe_password_secret='FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS',
+            )
+        assert caught.value.stage == 'probe_credentials'
+        assert caught.value.error_class == 'invalid_credentials'
+
+    with pytest.raises(module.ProbeTokenError) as conflict1:
+        module.mint_probe_token(
+            'based-hardware-dev',
+            'based-hardware',
+            signer_service_account='signer@based-hardware.iam.gserviceaccount.com',
+            probe_password_secret='FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS',
+        )
+    assert conflict1.value.stage == 'auth_mode'
+    assert conflict1.value.error_class == 'conflicting_arguments'
+
+    with pytest.raises(module.ProbeTokenError) as conflict2:
+        module.mint_probe_token(
+            'based-hardware-dev',
+            'based-hardware',
+            signer_credentials_file=tmp_path / 'key.json',
+            probe_password_secret='FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS',
+        )
+    assert conflict2.value.stage == 'auth_mode'
+    assert conflict2.value.error_class == 'conflicting_arguments'
+
+
+def test_password_mode_failure_is_redacted_and_names_active_identity_on_stderr(monkeypatch, tmp_path, capsys):
+    module = _load_module()
+    monkeypatch.setattr(module, '_access_secret', lambda _project: 'firebase-api-key-secret')
+    monkeypatch.setattr(
+        module,
+        '_access_named_secret',
+        lambda _p, _n, *, stage: (_ for _ in ()).throw(module.ProbeTokenError('probe_credentials', 'command_failed')),
+    )
+    monkeypatch.setattr(
+        module,
+        '_active_service_account',
+        lambda: 'omi-ci-deployer-dev@based-hardware-dev.iam.gserviceaccount.com',
+    )
+    output = tmp_path / 'probe-token'
+
+    exit_code = module.main(
+        [
+            '--secret-project',
+            'based-hardware-dev',
+            '--firebase-project',
+            'based-hardware',
+            '--probe-password-secret',
+            'FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS',
+            '--token-output',
+            str(output),
+        ]
+    )
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert json.loads(captured.out) == {
+        'suite': 'omi_firebase_release_probe_token',
+        'stage': 'probe_credentials',
+        'error_class': 'command_failed',
+        'status': 'FAIL',
+    }
+    assert not output.exists()
+    assert 'omi-ci-deployer-dev@based-hardware-dev.iam.gserviceaccount.com' in captured.err
+    assert 'firebase-api-key-secret' not in captured.err
+    assert 'firebase-api-key-secret' not in captured.out
+
+
+def test_development_backend_deploy_uses_fixed_synthetic_probe_password_secret():
+    """Development deploy probes sign in directly as the one fixed synthetic
+    omi-release-probe user via dev Secret Manager password credentials, so the
+    dev deploy identity needs no IAM signJwt right on production Firebase and
+    production deploys do not depend on the password secret."""
     workflow = GCP_BACKEND_WORKFLOW.read_text(encoding='utf-8')
-    assert 'firebase_probe_signer_credentials:' in workflow
-    assert 'secrets.GCP_SERVICE_ACCOUNT' in workflow
+    assert (
+        "firebase_probe_password_secret: ${{ github.event.inputs.environment != 'prod' "
+        "&& 'FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS' || '' }}"
+    ) in workflow
+    assert 'firebase_probe_signer_service_account:' not in workflow
+    assert 'firebase_probe_signer_credentials:' not in workflow
+    assert 'secrets.GCP_SERVICE_ACCOUNT' not in workflow
 
     stack = DEPLOY_BACKEND_STACK_ACTION.read_text(encoding='utf-8')
-    assert 'firebase_signer_credentials: ${{ inputs.firebase_probe_signer_credentials }}' in stack
+    assert 'firebase_probe_password_secret: ${{ inputs.firebase_probe_password_secret }}' in stack
+    prod_smoke = stack[stack.index('Smoke promoted production serving API') :]
+    assert '--probe-password-secret' not in prod_smoke
+    assert 'FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS' not in prod_smoke
 
 
-def test_probe_action_stages_the_signer_key_as_transient_owner_only_material():
+def test_sync_ledger_cutover_uses_fixed_synthetic_probe_password_for_dev_only():
+    workflow = SYNC_LEDGER_WORKFLOW.read_text(encoding='utf-8')
+    assert (
+        "firebase_probe_password_secret: ${{ github.event.inputs.environment != 'prod' "
+        "&& 'FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS' || '' }}"
+    ) in workflow
+    assert 'firebase_signer_service_account:' not in workflow
+    assert 'firebase_signer_credentials:' not in workflow
+    assert 'secrets.GCP_SERVICE_ACCOUNT' not in workflow
+
+
+def test_workflows_never_use_falsy_empty_string_in_ternary_expressions():
+    """In GitHub Actions expressions '' is falsy, so `cond && '' || 'X'` always evaluates to 'X'."""
+    bad_ternary = re.compile(r"\$\{\{[^}]*&&\s*''\s*\|\|")
+    offenders: list[str] = []
+    for path in sorted((REPOSITORY_ROOT / '.github').rglob('*.yml')):
+        text = path.read_text(encoding='utf-8')
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            if bad_ternary.search(line):
+                offenders.append(f'{path.relative_to(REPOSITORY_ROOT)}:{lineno}: {line.strip()}')
+    assert offenders == [], 'Broken GitHub Actions ternary (empty string is falsy after &&): ' + '; '.join(offenders)
+
+
+def test_empty_probe_password_secret_flag_fails_closed_without_fallback(monkeypatch, tmp_path, capsys):
+    module = _load_module()
+    monkeypatch.setattr(module, '_access_secret', lambda project: 'firebase-api-key-secret')
+    monkeypatch.setattr(
+        module,
+        '_active_service_account',
+        lambda: (_ for _ in ()).throw(AssertionError('must not fall back to active identity signing')),
+    )
+    output = tmp_path / 'probe-token'
+
+    exit_code = module.main(
+        [
+            '--secret-project',
+            'based-hardware-dev',
+            '--firebase-project',
+            'based-hardware',
+            '--probe-password-secret',
+            '',
+            '--token-output',
+            str(output),
+        ]
+    )
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert json.loads(captured.out) == {
+        'suite': 'omi_firebase_release_probe_token',
+        'stage': 'probe_credentials',
+        'error_class': 'invalid_secret_name',
+        'status': 'FAIL',
+    }
+    assert not output.exists()
+    assert 'Unable to read probe credentials secret' not in captured.err
+
+
+def test_duplicate_json_keys_in_probe_password_secret_fail_closed(monkeypatch, tmp_path, capsys):
+    module = _load_module()
+    monkeypatch.setattr(module, '_access_secret', lambda project: 'firebase-api-key-secret')
+    monkeypatch.setattr(
+        module,
+        '_access_named_secret',
+        lambda project, name, *, stage: '{"email":"a@b.test","password":"p1","password":"p2"}',
+    )
+    output = tmp_path / 'probe-token'
+
+    exit_code = module.main(
+        [
+            '--secret-project',
+            'based-hardware-dev',
+            '--firebase-project',
+            'based-hardware',
+            '--probe-password-secret',
+            'FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS',
+            '--token-output',
+            str(output),
+        ]
+    )
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert json.loads(captured.out) == {
+        'suite': 'omi_firebase_release_probe_token',
+        'stage': 'probe_credentials',
+        'error_class': 'invalid_credentials',
+        'status': 'FAIL',
+    }
+    assert not output.exists()
+    assert 'Unable to read probe credentials secret' not in captured.err
+    assert 'p1' not in captured.out and 'p1' not in captured.err
+    assert 'p2' not in captured.out and 'p2' not in captured.err
+
+
+def test_password_sign_in_rejection_and_http_exception_redact_secrets(monkeypatch, tmp_path, capsys):
+    import http.client
+    import io
+
+    module = _load_module()
+    sentinel_email = 'sentinel-probe-email@example.invalid'
+    sentinel_password = 'sentinel-probe-password-98765'
+    sentinel_key = 'sentinel-firebase-api-key-12345'
+    monkeypatch.setattr(module, '_access_secret', lambda project: sentinel_key)
+    monkeypatch.setattr(
+        module,
+        '_access_named_secret',
+        lambda project, name, *, stage: json.dumps({'email': sentinel_email, 'password': sentinel_password}),
+    )
+
+    def raise_http_400(request, timeout=30):
+        raise urllib.error.HTTPError(
+            request.full_url,
+            400,
+            'Bad Request',
+            hdrs=None,
+            fp=io.BytesIO(f'INVALID_LOGIN_CREDENTIALS {sentinel_email} {sentinel_password} {sentinel_key}'.encode()),
+        )
+
+    monkeypatch.setattr(module.urllib.request, 'urlopen', raise_http_400)
+    output = tmp_path / 'probe-token'
+    exit_code = module.main(
+        [
+            '--secret-project',
+            'based-hardware-dev',
+            '--firebase-project',
+            'based-hardware',
+            '--probe-password-secret',
+            'FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS',
+            '--token-output',
+            str(output),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert json.loads(captured.out) == {
+        'suite': 'omi_firebase_release_probe_token',
+        'stage': 'firebase_password_sign_in',
+        'error_class': 'upstream_rejected',
+        'status': 'FAIL',
+    }
+    assert not output.exists()
+    for secret in (sentinel_email, sentinel_password, sentinel_key):
+        assert secret not in captured.out
+        assert secret not in captured.err
+
+    def raise_incomplete_read(request, timeout=30):
+        raise http.client.IncompleteRead(b'partial')
+
+    monkeypatch.setattr(module.urllib.request, 'urlopen', raise_incomplete_read)
+    exit_code2 = module.main(
+        [
+            '--secret-project',
+            'based-hardware-dev',
+            '--firebase-project',
+            'based-hardware',
+            '--probe-password-secret',
+            'FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS',
+            '--token-output',
+            str(output),
+        ]
+    )
+    captured2 = capsys.readouterr()
+    assert exit_code2 == 1
+    assert json.loads(captured2.out) == {
+        'suite': 'omi_firebase_release_probe_token',
+        'stage': 'firebase_password_sign_in',
+        'error_class': 'transport_error',
+        'status': 'FAIL',
+    }
+    assert not output.exists()
+    for secret in (sentinel_email, sentinel_password, sentinel_key):
+        assert secret not in captured2.out
+        assert secret not in captured2.err
+
+
+def test_production_deploy_workflows_do_not_depend_on_probe_password_secret():
+    for rel in (
+        '.github/workflows/desktop_backend_prod.yml',
+        '.github/workflows/gcp_backend_pusher.yml',
+    ):
+        text = (REPOSITORY_ROOT / rel).read_text(encoding='utf-8')
+        assert '--probe-password-secret' not in text, rel
+        assert 'FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS' not in text, rel
+
+
+def test_probe_action_supports_password_secret_and_keeps_transient_signer_cleanup():
     action = PROBE_ACTION.read_text(encoding='utf-8')
+    assert '--probe-password-secret "$FIREBASE_PROBE_PASSWORD_SECRET"' in action
     assert '--signer-credentials-file' in action
     assert 'chmod 600 "$signer_file"' in action
     # The key must not outlive the probe.
     assert 'rm -f "$token_file" ${signer_file:+"$signer_file"}' in action
     assert 'rm -f "$signer_file"' in action
+
+
+WORKFLOWS_DIR = REPOSITORY_ROOT / '.github' / 'workflows'
+SIGNER_ARGUMENT_PATTERN = re.compile(r'--signer-service-account[ =]"\$([A-Za-z_][A-Za-z0-9_]*)"')
+STEP_BOUNDARY = re.compile(r'(?m)^(?=\s*- name: )')
+
+
+def _signer_argument_violations(text: str, source: str) -> list[str]:
+    """A named probe signer must be the documented variable's value if ever used."""
+    violations: list[str] = []
+    for step in STEP_BOUNDARY.split(text):
+        for match in SIGNER_ARGUMENT_PATTERN.finditer(step):
+            env_name = match.group(1)
+            mapping = f'{env_name}: ${{{{ vars.FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT }}}}'
+            if mapping not in step:
+                violations.append(
+                    f'{source}: --signer-service-account "${env_name}" must be fed from '
+                    'vars.FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT in the same step; a signer '
+                    'named from any other source is not tied to the --firebase-project it '
+                    'must sign for.'
+                )
+    return violations
+
+
+def test_every_workflow_probe_signer_argument_is_the_documented_variable() -> None:
+    violations: list[str] = []
+    for pattern in ('*.yml', '*.yaml'):
+        for workflow in sorted(WORKFLOWS_DIR.glob(pattern)):
+            violations.extend(_signer_argument_violations(workflow.read_text(encoding='utf-8'), workflow.name))
+    assert violations == []
+
+
+def test_no_workflow_uses_cross_project_signjwt_for_release_probes() -> None:
+    """No workflow may pass --signer-service-account to firebase_release_probe_token.py:
+    dev lanes authenticate as the single synthetic omi-release-probe user via
+    --probe-password-secret, and prod lanes sign with their own prod identity."""
+    for pattern in ('*.yml', '*.yaml'):
+        for workflow in sorted(WORKFLOWS_DIR.glob(pattern)):
+            text = workflow.read_text(encoding='utf-8')
+            assert '--signer-service-account' not in text, workflow.name
+            assert 'FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT' not in text, workflow.name
+
+
+def test_signer_guard_rejects_the_deploy_identity_and_coincidental_secret_names() -> None:
+    def synthetic_probe_step(source: str) -> str:
+        return f'''  deploy:
+    steps:
+      - name: Probe
+        env:
+          FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT: ${{{{ {source} }}}}
+        run: |
+          python3 backend/scripts/firebase_release_probe_token.py \\
+            --firebase-project based-hardware \\
+            --signer-service-account "$FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT"
+'''
+
+    for source in (
+        'secrets.GCP_CREDENTIALS',
+        'secrets.GCP_SERVICE_ACCOUNT',
+        'vars.SOME_OTHER_SIGNER',
+    ):
+        violations = _signer_argument_violations(synthetic_probe_step(source), 'probe.yml')
+        assert violations, source
+
+    assert (
+        _signer_argument_violations(synthetic_probe_step('vars.FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT'), 'probe.yml')
+        == []
+    )

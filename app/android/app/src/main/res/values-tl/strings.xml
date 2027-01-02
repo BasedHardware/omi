@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_updated_title">Na-update ang Omi</string>
+    <string name="app_updated_reconnect">Buksan ang app para kumonekta ulit.</string>
+</resources>

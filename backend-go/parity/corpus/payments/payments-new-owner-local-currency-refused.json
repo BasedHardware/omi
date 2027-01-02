@@ -1,0 +1,152 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-15T12:00:00Z",
+    "firestore": {
+      "users/uid-test-payments": {
+        "fields": {
+          "subscription": {
+            "mapValue": {
+              "fields": {
+                "plan": {
+                  "stringValue": "basic"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "providers": [
+      {
+        "lane": "stripe",
+        "match": {
+          "method": "GET",
+          "path": "/v1/prices/price_fixture_year",
+          "query_contains": {
+            "expand[0]": "currency_options"
+          }
+        },
+        "respond": {
+          "json": {
+            "active": true,
+            "currency": "usd",
+            "currency_options": {
+              "jpy": {
+                "unit_amount": 27000
+              }
+            },
+            "id": "price_fixture_year",
+            "recurring": {
+              "interval": "year",
+              "interval_count": 1
+            },
+            "unit_amount": 26991
+          },
+          "status": 200
+        }
+      }
+    ],
+    "redis": {}
+  },
+  "id": "payments-new-owner-local-currency-refused",
+  "normalize": [],
+  "python": {
+    "commit": "b2f48124e86f7a1e248a677bdd601574bd2c1682",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "payments.new-owner"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "state": "unavailable"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 10,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [
+      {
+        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lane": "stripe",
+        "method": "GET",
+        "path": "/v1/prices/price_fixture_year"
+      }
+    ],
+    "firestore_after": {
+      "users/uid-test-payments": {
+        "fields": {
+          "last_active_at": {
+            "timestampValue": "2026-01-15T12:00:00Z"
+          },
+          "last_active_at_mobile": {
+            "timestampValue": "2026-01-15T12:00:00Z"
+          },
+          "last_active_os": {
+            "stringValue": "android"
+          },
+          "last_active_platform": {
+            "stringValue": "mobile"
+          },
+          "platforms_used": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "mobile"
+                }
+              ]
+            }
+          },
+          "signup_os": {
+            "stringValue": "android"
+          },
+          "signup_platform": {
+            "stringValue": "mobile"
+          },
+          "signup_platform_at": {
+            "timestampValue": "2026-01-15T12:00:00Z"
+          },
+          "subscription": {
+            "mapValue": {
+              "fields": {
+                "plan": {
+                  "stringValue": "basic"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "payments",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-payments"
+      ],
+      [
+        "X-App-Platform",
+        "android"
+      ],
+      [
+        "X-Omi-Storefront-Region",
+        "JP"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/payments/new-owner-offer",
+    "query": []
+  }
+}

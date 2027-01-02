@@ -1,5 +1,17 @@
 self-hosted-runner:
   labels:
     - macos
+    # GitHub-hosted public preview label; actionlint's built-in list lags the image rollout.
+    - xcode-27
 
 config-variables: null
+
+paths:
+  .github/workflows/mobile_daily_train.yml:
+    ignore:
+      # actionlint 1.7.12 predates queue. check-deployment-concurrency.py enforces its value.
+      - 'unexpected key "queue" for "concurrency" section'
+  .github/workflows/mobile_rollout_watch.yml:
+    ignore:
+      # actionlint 1.7.12 predates queue. check-deployment-concurrency.py enforces its value.
+      - 'unexpected key "queue" for "concurrency" section'

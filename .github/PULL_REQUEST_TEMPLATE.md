@@ -22,36 +22,22 @@
      Feature: point to the tests for the core path and main error path.
      No test change: explain why none was needed. -->
 
-## Failure class (fixes)
+## UI evidence
 
-<!-- Every `fix:` commit needs this exact, machine-validated declaration. Write one
-     of these three lines, exactly — the value is a single token, never a list:
-         Failure-Class: FC-<lower-kebab-slug>
-         Failure-Class: new
-         Failure-Class: none
-     `scripts/failure-class prepare` lists the classes whose scope_hints overlap your
-     change (add --all-candidates for the whole registry); `explain <id>` prints one.
-     `harden:` commits may cite a class but do not need a declaration. -->
-
-Failure-Class: none
-
-## Failure-class transition narrative (only when needed)
-
-<!-- Required only when declaring `new`, changing a class's canonical prevention
-     primitive/owner, or making a registry-only lifecycle transition.
-
-     Declaring `new` means adding exactly one
-     .github/failure-classes/FC-<lower-kebab-slug>.json in THIS PR, alongside the fix.
-     Its `evidence_prs` may be `[]` — this PR is the evidence, and its number does not
-     exist yet.
-
-     Every OTHER registry transition — dormant, reopen, or changing an existing class's
-     canonical prevention — goes in a separate registry-only PR, never in the
-     instance-fix PR. A dormant transition sets `status: dormant` and an ISO-8601
-     `dormant_since`; a reopen sets `status: open` and removes `dormant_since`.
-
-     State the violated contract, the canonical guard, and the supporting evidence.
-     Delete this section for an ordinary instance fix. -->
+<!-- UI changes need a tracked image reference under
+     .agent-artifacts/ui-evidence/<pr-number-or-branch-slug>/.
+     Filename: <NNN>-<platform>-<slug>.png; ordinals start at 001,
+     platforms: mobile-android|mobile-ios|desktop-macos|desktop-windows|web,
+     slug: lowercase kebab-case, at most 40 chars, describing the screen/state.
+     Sibling evidence.json (JSON, 2-space indent, trailing newline):
+     {"version": 1, "images": [{"file": "001-desktop-macos-chat-home.png", "platform": "desktop-macos", "description": "Chat home", "captured_by": "agent", "source": "visual-audit"}]}
+     captured_by: agent|human; source: visual-audit|playwright-e2e|screencapture|manual.
+     Pin the image to a commit that contains it so it renders on GitHub
+     (a bare repo-relative path passes the gate but shows as a broken image):
+     ![Chat home](https://raw.githubusercontent.com/BasedHardware/omi/<commit-sha>/.agent-artifacts/ui-evidence/my-branch/001-desktop-macos-chat-home.png)
+     If evidence does not apply, write: UI-Evidence: none -- <reason>
+     The reason is optional. Added images still require valid filenames/manifests.
+     Before creating a PR: OMI_PR_BODY_FILE=/tmp/pr-body.md git push -->
 
 ## New guards (only when adding a check or ratchet)
 
@@ -61,5 +47,4 @@ Failure-Class: none
 
 ## Scoped cleanups (optional)
 
-<!-- Related fixes you made along the way (see AGENTS.md → "Leave It Better
-     Than You Found It"). Each should be its own commit and verifiable. -->
+<!-- Mention any related cleanup included in this PR and how it was verified. -->

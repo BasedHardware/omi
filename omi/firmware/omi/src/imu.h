@@ -3,6 +3,9 @@
 
 #include <stdint.h>
 
+/* On success writes tenths of a degree Celsius. On error writes INT16_MIN and returns negative errno. */
+int lsm6dsl_read_temperature(int16_t *temp);
+
 /**
  * @brief Prepare IMU timestamping so time can be estimated across system_off.
  *
@@ -11,6 +14,7 @@
  * Safe to call even if the IMU or UTC time is not available.
  */
 void lsm6dsl_time_prepare_for_system_off(void);
+void lsm6dsl_power_off(void);
 
 /**
  * @brief On boot, adjust UTC epoch using IMU timestamp delta.

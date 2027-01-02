@@ -1,7 +1,6 @@
 name: Deploy Day 3 Re-engagement Email Job to Cloud RUN
 
-# Mirrors gcp_daily_memory_sweep_job.yml, minus the LLM-gateway serving gate and
-# VPC lane probe: this job composes a fixed template and calls Resend, so it
+# This job composes a fixed template and calls Resend, so it
 # makes no model call and has no gateway lane to prove.
 
 on:
@@ -25,6 +24,10 @@ on:
         default: ''
 
 env:
+  # Abort a git HTTP transfer that stays under 1 KB/s for 60 s, so actions/checkout
+  # retries instead of hanging 7-10 min until the TCP reset (#22890).
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
   SERVICE: day3-reengagement-email-job
   SCHEDULER_JOB: day3-reengagement-email-daily
   SCHEDULER_SERVICE_ACCOUNT: memory-maintenance-scheduler@${{ vars.GCP_PROJECT_ID }}.iam.gserviceaccount.com
@@ -39,6 +42,7 @@ jobs:
   deploy:
     environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
     permissions:
+      id-token: write
       actions: 'read'
       contents: 'read'
 
@@ -77,7 +81,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Checkout current main for source admission
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: main
           fetch-depth: 0
@@ -96,8 +100,8 @@ jobs:
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
           main_sha="$(git rev-parse --verify 'origin/main^{commit}')"
           git cat-file -e "${DEPLOY_SHA}^{commit}"
-          if [[ "$DEPLOY_SHA" != "$main_sha" ]]; then
-            echo "ERROR: release_sha must equal the current origin/main SHA; stale or future code may not deploy." >&2
+          if ! git merge-base --is-ancestor "$DEPLOY_SHA" "$main_sha"; then
+            echo "ERROR: release_sha is not an ancestor of origin/main; only merged code may deploy." >&2
             exit 1
           fi
           proof_path="${RUNNER_TEMP}/release-eligibility-${DEPLOY_SHA}.json"
@@ -112,22 +116,58 @@ jobs:
           printf 'admitted_sha=%s\n' "$DEPLOY_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Checkout admitted source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ steps.admitted_source.outputs.admitted_sha }}
           fetch-depth: 0
 
+      - name: Checkout immutable Firestore gate controls
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .github/firestore-workflow
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout: |
+            .github/actions/firestore-readiness
+            backend/scripts
+            backend/database
+            backend/deploy
+
+      - name: Verify serving Firestore indexes
+        uses: ./.github/firestore-workflow/.github/actions/firestore-readiness
+        with:
+          source_sha: ${{ steps.admitted_source.outputs.admitted_sha }}
+          project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
+          database: ${{ github.event.inputs.environment == 'prod' && 'omi-uc1' || vars.FIRESTORE_DATABASE_ID || '(default)' }}
+          workload_identity_provider: ${{ github.event.inputs.environment == 'prod' && 'projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github' || 'projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github' }}
+          service_account: omi-ci-index-check@based-hardware.iam.gserviceaccount.com
+
+      # Prod: GitHub WIF as omi-ci-deployer-prod@ (credential-hygiene WS-C).
+      # Development keeps its JSON lane.
+      - name: Google Auth (prod WIF)
+        if: github.event.inputs.environment == 'prod'
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+
       - name: Google Auth
         id: auth
-        uses: 'google-github-actions/auth@v3'
+        if: github.event.inputs.environment != 'prod'
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
-          credentials_json: ${{ secrets.GCP_CREDENTIALS }}
+          # Development: GitHub WIF as the dev deployer, no JSON key (credential hygiene WS-D).
+          workload_identity_provider: projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github
+          service_account: omi-ci-deployer-dev@based-hardware-dev.iam.gserviceaccount.com
 
       - name: Login to GCR
         run: gcloud auth configure-docker
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       - name: Compute short SHA
         id: image-tag
@@ -140,10 +180,11 @@ jobs:
         run: python3 -m pip install -q pyyaml
 
       - name: Build runtime image
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           file: ./backend/modal/Dockerfile.day3_reengagement_email_job
+          build-args: PYTHON_BASE_IMAGE=gcr.io/based-hardware-dev/python:3.11-slim-forky@sha256:c03d17c563e917ae01d419ee176cafcd15768b5b2c08f114707018401d8f97c7
           push: false
           load: true
           tags: |
@@ -159,36 +200,98 @@ jobs:
             --dockerfile backend/modal/Dockerfile.day3_reengagement_email_job \
             --image "$image"
 
+      # The commit the job serves now, for the lineage gate in both rechecks. This is a
+      # read only, and a failed read fails the run: an unknown serving image must not
+      # admit a roll.
+      - name: Read serving job image
+        id: serving_image
+        run: |
+          set -euo pipefail
+          image="$(gcloud run jobs describe "$SERVICE" --region "$REGION" --project "${{ vars.GCP_PROJECT_ID }}" \
+            --format='value(spec.template.spec.template.spec.containers[0].image)')"
+          if [[ -z "$image" ]]; then
+            echo "::error title=Serving image unreadable::$SERVICE names no container image, so its serving commit is unknown" >&2
+            exit 1
+          fi
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+
       - name: Recheck admitted main before image publication
+        id: superseded_before_image_publication
         env:
           ADMITTED_SHA: ${{ steps.admitted_source.outputs.admitted_sha }}
+          SERVING_IMAGE: ${{ steps.serving_image.outputs.image }}
         run: |
           set -euo pipefail
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
           current_main_sha="$(git rev-parse --verify 'origin/main^{commit}')"
-          [[ "$current_main_sha" == "$ADMITTED_SHA" ]] || {
-            echo "ERROR: main advanced after source admission; refusing stale image publication." >&2
-            exit 1
+          git merge-base --is-ancestor "$ADMITTED_SHA" "$current_main_sha" || {
+            status=$?
+            if (( status != 1 )); then exit "$status"; fi
+            echo "superseded=true" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Superseded::${ADMITTED_SHA} is no longer an ancestor of main (${current_main_sha})"
+            echo "Superseded: ${ADMITTED_SHA} is no longer an ancestor of main (${current_main_sha})" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           }
+          # Main may advance, but the admitted source must descend from what the job
+          # serves. An unreadable serving image, or one that names no commit, refuses.
+          serving_image="${SERVING_IMAGE:-}"
+          serving_tag="${serving_image##*:}"
+          serving_sha=""
+          if [[ "$serving_image" != *"@"* && "$serving_tag" =~ ^[0-9a-f]{7,40}$ ]]; then
+            serving_sha="$(git rev-parse --verify "${serving_tag}^{commit}" 2>/dev/null || true)"
+          fi
+          if [[ -z "$serving_sha" ]]; then
+            echo "::error title=Serving commit unknown::the serving image '${serving_image}' names no commit, so lineage cannot be proven" >&2
+            exit 1
+          fi
+          if [[ "$serving_sha" != "$ADMITTED_SHA" ]] && ! git merge-base --is-ancestor "$serving_sha" "$ADMITTED_SHA"; then
+            echo "::error title=Rollback refused::${ADMITTED_SHA} does not descend from the serving commit ${serving_sha}; the job does not roll backward" >&2
+            exit 1
+          fi
 
       - name: Push verified runtime image
+        if: ${{ steps.superseded_before_image_publication.outputs.superseded != 'true' }}
         run: |
           docker push gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:latest
           docker push gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${{ steps.image-tag.outputs.short_sha }}
 
       - name: Recheck admitted main before Cloud Run deployment
+        if: ${{ steps.superseded_before_image_publication.outputs.superseded != 'true' }}
+        id: superseded_before_deployment
         env:
           ADMITTED_SHA: ${{ steps.admitted_source.outputs.admitted_sha }}
+          SERVING_IMAGE: ${{ steps.serving_image.outputs.image }}
         run: |
           set -euo pipefail
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
           current_main_sha="$(git rev-parse --verify 'origin/main^{commit}')"
-          [[ "$current_main_sha" == "$ADMITTED_SHA" ]] || {
-            echo "ERROR: main advanced after image publication; refusing stale Cloud Run deployment." >&2
-            exit 1
+          git merge-base --is-ancestor "$ADMITTED_SHA" "$current_main_sha" || {
+            status=$?
+            if (( status != 1 )); then exit "$status"; fi
+            echo "superseded=true" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Superseded::${ADMITTED_SHA} is no longer an ancestor of main (${current_main_sha})"
+            echo "Superseded: ${ADMITTED_SHA} is no longer an ancestor of main (${current_main_sha})" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           }
+          # Main may advance, but the admitted source must descend from what the job
+          # serves. An unreadable serving image, or one that names no commit, refuses.
+          serving_image="${SERVING_IMAGE:-}"
+          serving_tag="${serving_image##*:}"
+          serving_sha=""
+          if [[ "$serving_image" != *"@"* && "$serving_tag" =~ ^[0-9a-f]{7,40}$ ]]; then
+            serving_sha="$(git rev-parse --verify "${serving_tag}^{commit}" 2>/dev/null || true)"
+          fi
+          if [[ -z "$serving_sha" ]]; then
+            echo "::error title=Serving commit unknown::the serving image '${serving_image}' names no commit, so lineage cannot be proven" >&2
+            exit 1
+          fi
+          if [[ "$serving_sha" != "$ADMITTED_SHA" ]] && ! git merge-base --is-ancestor "$serving_sha" "$ADMITTED_SHA"; then
+            echo "::error title=Rollback refused::${ADMITTED_SHA} does not descend from the serving commit ${serving_sha}; the job does not roll backward" >&2
+            exit 1
+          fi
 
       - name: Render runtime env
+        if: ${{ steps.superseded_before_image_publication.outputs.superseded != 'true' && steps.superseded_before_deployment.outputs.superseded != 'true' }}
         id: runtime-env
         env:
           CLOUD_RUN_VPC_NETWORK: ${{ vars.CLOUD_RUN_VPC_NETWORK }}
@@ -197,12 +300,14 @@ jobs:
           python3 backend/scripts/render_backend_runtime_env.py --env ${{ vars.ENV }} --job day3-reengagement-email-job >> "$GITHUB_OUTPUT"
 
       - name: Validate backend runtime env before deploy
+        if: ${{ steps.superseded_before_image_publication.outputs.superseded != 'true' && steps.superseded_before_deployment.outputs.superseded != 'true' }}
         run: |
           python3 backend/scripts/validate-backend-runtime-env.py --env ${{ vars.ENV }} --check-workflows
 
       - name: Deploy to Cloud Run
+        if: ${{ steps.superseded_before_image_publication.outputs.superseded != 'true' && steps.superseded_before_deployment.outputs.superseded != 'true' }}
         id: deploy
-        uses: google-github-actions/deploy-cloudrun@v3
+        uses: google-github-actions/deploy-cloudrun@2028e2d7d30a78c6910e0632e48dd561b064884d # v3
         with:
           job: ${{ env.SERVICE }}
           region: ${{ env.REGION }}
@@ -212,21 +317,24 @@ jobs:
           env_vars: ${{ steps.runtime-env.outputs.day3_reengagement_email_job_env_vars }}
           secrets: ${{ steps.runtime-env.outputs.day3_reengagement_email_job_secrets }}
 
-      - name: Provision daily Scheduler trigger from admitted source
+      - name: Reconcile declared Scheduler trigger
+        if: ${{ steps.superseded_before_image_publication.outputs.superseded != 'true' && steps.superseded_before_deployment.outputs.superseded != 'true' }}
         run: |
-          python3 backend/scripts/provision_day3_reengagement_scheduler.py \
-            --project "${{ vars.GCP_PROJECT_ID }}" \
-            --region "$REGION" \
-            --scheduler-job "$SCHEDULER_JOB" \
-            --cloud-run-job "$SERVICE" \
-            --service-account "$SCHEDULER_SERVICE_ACCOUNT"
+          python3 -m pip install -q PyYAML==6.0.1 google-auth==2.32.0 requests==2.33.1
+          python3 backend/scripts/scheduler_reconcile.py \
+            --environment "${{ vars.ENV == 'prod' && 'prod' || 'dev' }}" \
+            --project "${{ vars.GCP_PROJECT_ID }}" --apply --jobs "$SCHEDULER_JOB"
+          python3 backend/scripts/scheduler_reconcile.py \
+            --environment "${{ vars.ENV == 'prod' && 'prod' || 'dev' }}" \
+            --project "${{ vars.GCP_PROJECT_ID }}" --check --jobs "$SCHEDULER_JOB"
 
       # If required, use the Cloud Run url output in later steps
       - name: Show Output
+        if: ${{ steps.superseded_before_image_publication.outputs.superseded != 'true' && steps.superseded_before_deployment.outputs.superseded != 'true' }}
         run: echo ${{ steps.deploy.outputs.url }}
 
       - name: Generate deployment summary
-        if: always() && github.event.inputs.environment == 'prod'
+        if: ${{ (always() && github.event.inputs.environment == 'prod') && steps.superseded_before_image_publication.outputs.superseded != 'true' && steps.superseded_before_deployment.outputs.superseded != 'true' }}
         uses: ./.github/actions/deployment-summary
         with:
           environment: ${{ github.event.inputs.environment }}
@@ -235,7 +343,7 @@ jobs:
           service: ${{ env.SERVICE }}
 
       - name: Notify deployment status on Telegram
-        if: always() && github.event.inputs.environment == 'prod'
+        if: ${{ (always() && github.event.inputs.environment == 'prod') && steps.superseded_before_image_publication.outputs.superseded != 'true' && steps.superseded_before_deployment.outputs.superseded != 'true' }}
         uses: ./.github/actions/deployment-notifier
         with:
           environment: ${{ github.event.inputs.environment }}

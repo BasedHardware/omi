@@ -1,14 +1,38 @@
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/error_message.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
+/// An upgraded install that has not chosen keeps its legacy behaviour: Auto-Remove after N days,
+/// or, with Auto-Remove off, synced audio kept until the user deletes it.
+String? _legacyKeepLabel(AppLocalizations l10n) {
+  final prefs = SharedPreferencesUtil();
+  if (prefs.unlimitedLocalStorageEnabled || prefs.localAudioRetention == SharedPreferencesUtil.localAudioRecent) {
+    return null;
+  }
+  return prefs.autoRemoveSyncedCopies
+      ? l10n.localAudioKeepDays(prefs.autoRemoveSyncedCopiesDays)
+      : l10n.localAudioKeepUntilDeleted;
+}
+
+/// The "Keep audio on phone" row's value: what this install actually keeps. Never "Off": every
+/// install keeps audio that has not uploaded, and most keep more.
+String keepAudioOnPhoneValue(AppLocalizations l10n) {
+  final prefs = SharedPreferencesUtil();
+  if (prefs.unlimitedLocalStorageEnabled) return l10n.localAudioKeepAlways;
+  return _legacyKeepLabel(l10n) ?? l10n.localAudioKeepRecent;
+}
+
+/// Settings page: how long recordings stay on this phone (ruling David 2026-11-29). Last 7 days
+/// keeps recent conversations playable from the phone, up to 2 GB; Always keeps everything. Audio
+/// that has not uploaded yet is always kept, whichever is chosen.
 class LocalStoragePage extends StatefulWidget {
   const LocalStoragePage({super.key});
 
@@ -19,167 +43,96 @@ class LocalStoragePage extends StatefulWidget {
 class _LocalStoragePageState extends State<LocalStoragePage> {
   bool _isSaving = false;
 
-  Future<void> _toggleLocalStorage(bool value) async {
-    if (value) {
-      final confirmed = await _showEnableDialog();
-      if (confirmed != true) return;
+  Future<void> _choose({required bool always}) async {
+    final l10n = context.l10n;
+    final prefs = SharedPreferencesUtil();
+    if (always == prefs.unlimitedLocalStorageEnabled &&
+        (always || prefs.localAudioRetention == SharedPreferencesUtil.localAudioRecent)) {
+      return;
     }
+    final confirmed = always
+        ? await showOmiConfirm(
+            context,
+            title: l10n.privacyNotice,
+            message: l10n.recordingsMayCaptureOthers,
+            confirmLabel: l10n.enable,
+          )
+        // Last 7 days removes older audio from this phone at once: say so first.
+        : await showOmiConfirm(
+            context,
+            title: l10n.localAudioKeepRecentConfirmTitle,
+            message: l10n.localAudioKeepRecentConfirmMessage,
+            confirmLabel: l10n.localAudioKeepRecentConfirmAction,
+            destructive: true,
+          );
+    if (!confirmed || !mounted) return;
 
     setState(() => _isSaving = true);
     try {
-      SharedPreferencesUtil().unlimitedLocalStorageEnabled = value;
-      if (mounted) {
-        context.read<SyncProvider>().refreshWals();
-      }
+      prefs.unlimitedLocalStorageEnabled = always;
+      // Choosing Last 7 days opts an upgraded install into the new policy.
+      if (!always) prefs.localAudioRetention = SharedPreferencesUtil.localAudioRecent;
+      final sync = context.read<SyncProvider>();
+      sync.refreshWals();
+      if (!always) await sync.applySyncedCopyRetention();
+      if (!mounted) return;
       setState(() => _isSaving = false);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(value ? context.l10n.localStorageEnabled : context.l10n.localStorageDisabled),
-            backgroundColor: Colors.green,
-          ),
-        );
-      }
+      OmiFeedback.confirm(context, always ? l10n.localStorageEnabled : l10n.localStorageDisabled);
     } catch (e) {
+      if (!mounted) return;
       setState(() => _isSaving = false);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.l10n.failedToUpdateSettings(readableError(e))), backgroundColor: Colors.red),
-        );
-      }
+      OmiFeedback.error(context, l10n.failedToUpdateSettings(readableError(e)));
     }
-  }
-
-  Future<bool?> _showEnableDialog() {
-    return showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: const Color(0xFF1C1C1E),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text(
-          context.l10n.privacyNotice,
-          style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              context.l10n.recordingsMayCaptureOthers,
-              style: TextStyle(color: Colors.grey.shade400, fontSize: 14, height: 1.4),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: Text(context.l10n.cancel, style: TextStyle(color: Colors.grey.shade500)),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text(
-              context.l10n.enable,
-              style: const TextStyle(color: Colors.deepPurpleAccent, fontWeight: FontWeight.w600),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildFaIcon(FaIconData icon, {double size = 18, Color color = const Color(0xFF8E8E93)}) {
-    return Padding(
-      padding: const EdgeInsets.only(left: 2, top: 1),
-      child: FaIcon(icon, size: size, color: color),
-    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final isEnabled = SharedPreferencesUtil().unlimitedLocalStorageEnabled;
+    final l10n = context.l10n;
+    final prefs = SharedPreferencesUtil();
+    final always = prefs.unlimitedLocalStorageEnabled;
+    final recent = !always && prefs.localAudioRetention == SharedPreferencesUtil.localAudioRecent;
+    final legacy = _legacyKeepLabel(l10n);
+    Widget? check(bool selected) => selected ? Icon(Icons.check, color: OmiColors.accent) : null;
 
     return Scaffold(
-      backgroundColor: const Color(0xFF0D0D0D),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF0D0D0D),
-        elevation: 0,
-        leading: IconButton(
-          icon: _buildFaIcon(FontAwesomeIcons.chevronLeft, size: 18, color: Colors.white),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-        title: Text(
-          context.l10n.storeAudioOnPhone,
-          style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600),
-        ),
-        centerTitle: true,
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(color: const Color(0xFF1C1C1E), borderRadius: BorderRadius.circular(20)),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      _buildFaIcon(FontAwesomeIcons.mobile, size: 20, color: Colors.deepPurpleAccent),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          context.l10n.storeAudioOnPhone,
-                          style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: isEnabled ? Colors.green.withValues(alpha: 0.2) : const Color(0xFF2A2A2E),
-                          borderRadius: BorderRadius.circular(100),
-                        ),
-                        child: Text(
-                          isEnabled ? context.l10n.on : context.l10n.off,
-                          style: TextStyle(
-                            color: isEnabled ? Colors.green : Colors.white,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 20),
-                  Text(
-                    context.l10n.storeAudioDescription,
-                    style: TextStyle(color: Colors.grey.shade400, fontSize: 14, height: 1.5),
-                  ),
-                  const SizedBox(height: 24),
-                  const Divider(height: 1, color: Color(0xFF3C3C43)),
-                  const SizedBox(height: 20),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        context.l10n.enableLocalStorage,
-                        style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w500),
-                      ),
-                      Transform.scale(
-                        scale: 0.85,
-                        child: CupertinoSwitch(
-                          value: isEnabled,
-                          onChanged: _isSaving ? null : _toggleLocalStorage,
-                          activeTrackColor: Colors.deepPurpleAccent,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(l10n.storeAudioOnPhone)),
+      body: ListView(
+        padding: const EdgeInsets.all(OmiSpacing.md),
+        children: [
+          OmiSettingsGroup(
+            footer: l10n.storeAudioDescription,
+            children: [
+              // An upgraded install's current behaviour, read-only, until it picks one of the two.
+              if (legacy != null)
+                OmiSettingsRow(
+                  key: const Key('keep_audio_current'),
+                  leading: const FaIcon(FontAwesomeIcons.boxArchive),
+                  title: legacy,
+                  subtitle: l10n.localAudioKeepCurrentSubtitle,
+                  trailing: check(true),
+                  showChevron: false,
+                ),
+              OmiSettingsRow(
+                key: const Key('keep_audio_recent'),
+                leading: const FaIcon(FontAwesomeIcons.clockRotateLeft),
+                title: l10n.localAudioKeepRecent,
+                subtitle: l10n.localAudioKeepRecentSubtitle,
+                trailing: check(recent),
+                showChevron: false,
+                onTap: _isSaving ? null : () => _choose(always: false),
               ),
-            ),
-          ],
-        ),
+              OmiSettingsRow(
+                key: const Key('keep_audio_always'),
+                leading: const FaIcon(FontAwesomeIcons.mobile),
+                title: l10n.localAudioKeepAlways,
+                subtitle: l10n.localAudioKeepAlwaysSubtitle,
+                trailing: check(always),
+                showChevron: false,
+                onTap: _isSaving ? null : () => _choose(always: true),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

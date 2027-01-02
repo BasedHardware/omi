@@ -1,0 +1,38 @@
+{
+  "display": "ActionsLineGraph",
+  "chartSettings": {
+    "xAxis": {
+      "column": "period"
+    },
+    "yAxis": [
+      {
+        "column": "opens",
+        "settings": {
+          "display": {
+            "label": "Screen opens"
+          },
+          "formatting": {
+            "style": "number",
+            "decimalPlaces": 0
+          }
+        }
+      },
+      {
+        "column": "openers",
+        "settings": {
+          "display": {
+            "label": "People who opened"
+          },
+          "formatting": {
+            "style": "number",
+            "decimalPlaces": 0
+          }
+        }
+      }
+    ],
+    "showLegend": true,
+    "leftYAxisSettings": {
+      "startAtZero": true
+    }
+  }
+}

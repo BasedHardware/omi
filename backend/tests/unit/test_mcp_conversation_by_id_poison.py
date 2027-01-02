@@ -13,7 +13,7 @@ rename/consolidation (e.g. a legacy 'romance' value before it became
 
 ``routers.mcp`` imports cleanly in this environment (no import-time side
 effects), so this test imports it directly at module scope and uses
-``monkeypatch.setattr`` on its module-level ``conversations_db`` /
+``monkeypatch.setattr`` on the shared handler's ``conversations_db`` /
 ``populate_speaker_names`` references plus FastAPI ``app.dependency_overrides``
 — the sanctioned seams from ``backend/docs/test_isolation.md`` — instead of
 stubbing ``sys.modules``.
@@ -21,11 +21,15 @@ stubbing ``sys.modules``.
 
 from datetime import datetime, timezone
 
+import asyncio
+
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from routers import mcp as rest
+
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
 
 NOW = datetime(2026, 6, 11, tzinfo=timezone.utc)
 UID = "user-1"
@@ -49,11 +53,11 @@ def _conversation(conv_id='conv-good', category='technology'):
 def mcp_test_client(monkeypatch):
     # populate_speaker_names normally reads the user profile / person records;
     # neutralize it so the test only exercises the response-shape guard.
-    monkeypatch.setattr(rest, 'populate_speaker_names', lambda uid, conversations: None)
+    monkeypatch.setattr(rest, 'populate_speaker_names', lambda uid, conversations, **kwargs: None)
 
     app = FastAPI()
     app.include_router(rest.router)
-    app.dependency_overrides[rest.get_uid_from_mcp_api_key] = lambda: UID
+    app.dependency_overrides[rest.get_uid_with_mcp_conversations_detail_read] = lambda: UID
     return TestClient(app, raise_server_exceptions=False)
 
 
@@ -64,9 +68,9 @@ class TestGetConversationByIdPoisonRecord:
         # structured.category holds a legacy value that predates a CategoryEnum
         # rename/consolidation and is therefore not a valid CategoryEnum member today.
         monkeypatch.setattr(
-            rest.conversations_db,
-            'get_conversation',
-            lambda uid, conversation_id: _conversation('conv-poison', category='not_a_real_category'),
+            rest.mcp_conversation_handlers.conversations_db,
+            'get_mcp_conversations_by_id',
+            lambda uid, ids, **kwargs: [_conversation('conv-poison', category='not_a_real_category')],
         )
 
         resp = mcp_test_client.get('/v1/mcp/conversations/conv-poison')
@@ -76,9 +80,9 @@ class TestGetConversationByIdPoisonRecord:
 
     def test_valid_conversation_returns_200(self, monkeypatch, mcp_test_client):
         monkeypatch.setattr(
-            rest.conversations_db,
-            'get_conversation',
-            lambda uid, conversation_id: _conversation('conv-good', category='technology'),
+            rest.mcp_conversation_handlers.conversations_db,
+            'get_mcp_conversations_by_id',
+            lambda uid, ids, **kwargs: [_conversation('conv-good', category='technology')],
         )
 
         resp = mcp_test_client.get('/v1/mcp/conversations/conv-good')
@@ -90,14 +94,34 @@ class TestGetConversationByIdPoisonRecord:
 
     def test_direct_call_poisoned_category_raises_http_404(self, monkeypatch):
         """Direct-call form (mirrors the sibling list-endpoint test style)."""
-        monkeypatch.setattr(rest, 'populate_speaker_names', lambda uid, conversations: None)
+        monkeypatch.setattr(rest, 'populate_speaker_names', lambda uid, conversations, **kwargs: None)
         monkeypatch.setattr(
-            rest.conversations_db,
-            'get_conversation',
-            lambda uid, conversation_id: _conversation('conv-poison', category='not_a_real_category'),
+            rest.mcp_conversation_handlers.conversations_db,
+            'get_mcp_conversations_by_id',
+            lambda uid, ids, **kwargs: [_conversation('conv-poison', category='not_a_real_category')],
         )
 
         with pytest.raises(HTTPException) as exc_info:
-            rest.get_conversation_by_id(conversation_id='conv-poison', uid=UID)
+            asyncio.run(rest.get_conversation_by_id(conversation_id='conv-poison', uid=UID))
 
         assert exc_info.value.status_code == 404
+
+
+def test_high_speaker_ids_are_safe_and_response_compatible(monkeypatch, mcp_test_client):
+    conversation = _conversation()
+    conversation['transcript_segments'] = [
+        {'id': 's1', 'text': 'hello', 'speaker_id': 378, 'start': 0, 'end': 1},
+        {'id': 's2', 'text': 'there', 'speaker_id': 379, 'start': 1, 'end': 2},
+    ]
+    monkeypatch.setattr(
+        rest.mcp_conversation_handlers.conversations_db,
+        'get_mcp_conversations_by_id',
+        lambda *_a, **_kw: [conversation],
+    )
+    response = mcp_test_client.get('/v1/mcp/conversations/conv-good')
+    assert response.status_code == 200, response.text
+    rows = response.json()['transcript_segments']
+    assert [row['speaker_id'] for row in rows] == [None, None]
+    assert [row['speaker_key'] for row in rows] == ['c0', 'c1']
+    assert [row['speaker_name'] for row in rows] == ['Speaker A', 'Speaker B']
+    assert '378' not in response.text and '379' not in response.text

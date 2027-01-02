@@ -16,7 +16,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from testing.import_isolation import load_module_fresh, stub_modules
+from database.batch_account_authority_schema import account_recording_policy_denies
+from testing.import_isolation import load_module_fresh, stub_import_gaps, stub_modules
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -50,6 +51,9 @@ def users():
             get_data_plane_firestore_client=MagicMock(),
             get_customer_firestore_client=MagicMock(),
             data_plane_db=MagicMock(),
+            run_transactional=MagicMock(),
+            is_expired_transaction_error=lambda error: False,
+            transactional=firestore_v1.transactional,
         ),
         "database.firestore_cache": _module(
             "database.firestore_cache", CachePolicy=MagicMock(), get_or_fetch=MagicMock(), invalidate=MagicMock()
@@ -58,7 +62,6 @@ def users():
             "database.redis_db",
             try_acquire_client_device_write_lock=MagicMock(return_value=True),
             try_acquire_user_platform_write_lock=MagicMock(return_value=True),
-            delete_cached_user_geolocation=MagicMock(),
         ),
         "models.users": _module(
             "models.users",
@@ -66,16 +69,15 @@ def users():
             PlanLimits=MagicMock(),
             PlanType=MagicMock(),
             SubscriptionStatus=MagicMock(),
-            LOCATION_CONTEXT_DISCLOSED_PROVIDERS=("Google Maps", "the configured AI chat provider"),
-            LOCATION_CONTEXT_PURPOSE="chat_city_context",
-            LocationContextConsent=MagicMock(),
-            LocationContextConsentStatus=MagicMock(),
         ),
         "utils.subscription": _module("utils.subscription", get_default_basic_subscription=MagicMock()),
         "models.other": _module("models.other", Person=MagicMock()),
     }
+    users_path = str(BACKEND_DIR / "database" / "users.py")
+    # Name every import the hand-built stubs above stop serving, instead of an ImportError at setup.
+    assert stub_import_gaps("database.users", users_path, fakes) == []
     with stub_modules(fakes):
-        yield load_module_fresh("database.users", str(BACKEND_DIR / "database" / "users.py"))
+        yield load_module_fresh("database.users", users_path)
 
 
 def _db_for(to_dict_result):
@@ -123,6 +125,30 @@ def test_doc_present_but_field_absent_returns_default(users, fn, field, default,
         assert func("uid") == default
 
 
+def test_is_exists_user_uses_a_projected_read_and_shared_read_boundary(users):
+    snapshot = MagicMock()
+    snapshot.exists = True
+    snapshot.to_dict.return_value = {"uid": "uid"}
+    client = MagicMock()
+    user_ref = client.collection.return_value.document.return_value
+    user_ref.get.return_value = snapshot
+
+    with patch.object(users, "db", client):
+        assert users.is_exists_user("uid") is True
+
+    user_ref.get.assert_called_once_with(field_paths=["uid"])
+
+
+def test_is_exists_user_returns_false_for_a_missing_snapshot(users):
+    snapshot = MagicMock()
+    snapshot.exists = False
+    client = MagicMock()
+    client.collection.return_value.document.return_value.get.return_value = snapshot
+
+    with patch.object(users, "db", client):
+        assert users.is_exists_user("uid") is False
+
+
 class _AdmissionSnapshot:
     def __init__(self, payload):
         self._payload = payload
@@ -145,3 +171,18 @@ def test_completed_onboarding_admission_returns_none_not_false(users):
     result = users.get_backend_onboarding_admission("uid1", firestore_client=client)
 
     assert result is None
+
+
+@pytest.mark.parametrize(
+    'setting,enabled',
+    [
+        ({}, True),
+        ({'private_cloud_sync_enabled': True}, True),
+        ({'private_cloud_sync_enabled': False}, False),
+        ({'private_cloud_sync_enabled': None}, False),
+    ],
+)
+def test_sync_account_default_matches_recording_policy(users, setting, enabled):
+    with patch.object(users, "db", _db_for(setting)):
+        assert users.get_user_private_cloud_sync_enabled("uid") is enabled
+    assert account_recording_policy_denies(setting) is not enabled

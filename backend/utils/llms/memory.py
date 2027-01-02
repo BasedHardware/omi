@@ -1,20 +1,18 @@
 import threading
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 from cachetools import TTLCache
 
 from database._client import db as firestore_db
 from database.auth import get_user_name
 from models.knowledge_ledger_policy import (
-    PLAYBOOK_HANDLE_CHARACTER_LIMIT,
-    PLAYBOOK_INDEX_CHARACTER_BUDGET,
+    LEDGER_SCHEMA_VERSION,
     PROFILE_CHARACTER_BUDGET,
-    normalize_playbook_handle,
+    is_prompt_memory_eligible,
+    is_prompt_memory_visible as _is_prompt_visible,
     render_bounded_profile,
 )
 from models.memories import Memory, MemoryDB
-from models.product_memory import MemoryKind, MemorySubjectScope
-from utils.memory.knowledge_ledger import LEDGER_SCHEMA_VERSION
 from utils.memory.knowledge_ledger_migration import read_ledger_migration_completion
 from utils.memory.memory_service import MemoryService
 import logging
@@ -23,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 # Prompt context is a bounded default-visible intake — never a full account export.
 PROMPT_MEMORY_LIMIT = 1000
+LEGACY_RENDER_LIMIT = 40
 
 _PROMPT_DATA_CACHE_MAX_SIZE = 1024
 _PROMPT_DATA_CACHE_TTL_SECONDS = 30
@@ -44,6 +43,16 @@ def clear_prompt_data_cache(uid: Optional[str] = None) -> None:
 def get_prompt_memories(uid: str) -> Tuple[Any, str]:
     user_name, baseline_memories, user_made_memories, generated_memories = get_prompt_data(uid)
     all_memories = baseline_memories + user_made_memories + generated_memories
+    # Cached memories can outlive their source. Recheck the whole page before rendering either format.
+    from utils.conversations import generation_disclosure
+
+    visible = generation_disclosure.sourced(uid, all_memories, released=True)
+    if len(visible) != len(all_memories):
+        allowed = {id(row) for row in visible}
+        baseline_memories = [row for row in baseline_memories if id(row) in allowed]
+        user_made_memories = [row for row in user_made_memories if id(row) in allowed]
+        generated_memories = [row for row in generated_memories if id(row) in allowed]
+        all_memories = visible
     ledger_memories = [memory for memory in all_memories if memory.ledger_schema_version == LEDGER_SCHEMA_VERSION]
     if ledger_memories:
         ledger_context = _render_ledger_prompt_context(user_name, ledger_memories)
@@ -79,6 +88,12 @@ def _render_legacy_prompt_context(
     user_made_memories: List[MemoryDB],
     generated_memories: List[MemoryDB],
 ) -> str:
+    # Only cap the rendered bridge, after migration and disclosure checks.
+    # Preserve read order within each bucket, prioritizing baseline and explicit facts.
+    baseline_memories = baseline_memories[:LEGACY_RENDER_LIMIT]
+    remaining = LEGACY_RENDER_LIMIT - len(baseline_memories)
+    user_made_memories = user_made_memories[:remaining]
+    generated_memories = generated_memories[: remaining - len(user_made_memories)]
     memories_str = ''
     if baseline_memories:
         memories_str += (
@@ -95,96 +110,11 @@ def _render_legacy_prompt_context(
     return memories_str + '\n'
 
 
-def _bounded_lines(lines: List[str], budget: int) -> str:
-    rendered: List[str] = []
-    used = 0
-    for line in lines:
-        separator = 1 if rendered else 0
-        if used + separator + len(line) > budget:
-            continue
-        rendered.append(line)
-        used += separator + len(line)
-    return '\n'.join(rendered)
-
-
 def _render_ledger_prompt_context(user_name: Optional[str], rows: List[MemoryDB]) -> str:
-    """Render only current slotted self-facts and playbook handles."""
-    facts = [
-        row
-        for row in rows
-        if row.kind == MemoryKind.fact
-        and row.subject_scope == MemorySubjectScope.primary_user
-        and row.intent_backed
-        and row.user_review is not False
-        and row.invalid_at is None
-        and row.slot
-        and row.content.strip()
-    ]
+    """Render current slotted self-facts."""
+    facts = [row for row in rows if is_prompt_memory_eligible(row)]
     profile = render_bounded_profile(facts, character_budget=PROFILE_CHARACTER_BUDGET)
-    playbooks = [
-        row
-        for row in rows
-        if row.kind == MemoryKind.document
-        and row.subject_scope == MemorySubjectScope.primary_user
-        and row.user_review is not False
-        and row.invalid_at is None
-        and row.content.strip()
-    ]
-    playbooks.sort(key=lambda row: (-row.curation_weight, row.content, row.id))
-    playbook_index = _bounded_lines(
-        [
-            f"{row.id}: {normalize_playbook_handle(row.content)[:PLAYBOOK_HANDLE_CHARACTER_LIMIT]}"
-            for row in playbooks
-            if normalize_playbook_handle(row.content)
-        ],
-        PLAYBOOK_INDEX_CHARACTER_BUDGET,
-    )
-    sections = [f"Current profile for {user_name or 'the user'}:\n{profile or '(no current slotted facts)'}"]
-    if playbook_index:
-        sections.append(
-            "Available playbooks (call read_playbook for the body; do not infer it from the title):\n" + playbook_index
-        )
-    return '\n\n'.join(sections) + '\n'
-
-
-def safe_create_memory(memory_data: Dict[str, Any]) -> MemoryDB:
-    """Safely create a MemoryDB instance handling legacy categories"""
-    try:
-        return MemoryDB(**memory_data)
-    except Exception as e:
-        # Handle legacy category conversion if needed
-        if 'category' in memory_data and isinstance(memory_data['category'], str):
-            # Make a copy to avoid modifying the original data
-            fixed_data: Dict[str, Any] = dict(memory_data)
-            # Set a default/fallback category if the category is causing issues
-            if 'category' in str(e):
-                # Use a safe default category
-                if memory_data['category'] in [
-                    'core',
-                    'hobbies',
-                    'lifestyle',
-                    'interests',
-                    'work',
-                    'skills',
-                    'learnings',
-                ]:
-                    fixed_data['category'] = 'interesting'
-                else:
-                    fixed_data['category'] = 'system'
-                return MemoryDB(**fixed_data)
-        # If we couldn't fix it, re-raise the exception
-        raise
-
-
-def _is_prompt_visible(memory: MemoryDB) -> bool:
-    """Rejected, pending-review, locked, and invalidated rows stay out of prompts."""
-    if memory.is_locked:
-        return False
-    if memory.user_review is False:
-        return False
-    if memory.invalid_at is not None:
-        return False
-    return True
+    return f"Current profile for {user_name or 'the user'}:\n{profile or '(no current slotted facts)'}\n"
 
 
 def get_prompt_data(

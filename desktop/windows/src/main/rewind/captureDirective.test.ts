@@ -13,9 +13,16 @@ import {
 const base: CaptureDirectiveState = {
   suspended: false,
   locked: false,
+  signedIn: true,
   onBattery: false,
   baseIntervalMs: 1000
 }
+
+describe('computeCaptureDirective — sign-in', () => {
+  it('is paused while nobody is signed in', () => {
+    expect(computeCaptureDirective({ ...base, signedIn: false }).paused).toBe(true)
+  })
+})
 
 describe('computeCaptureDirective — battery cadence', () => {
   it('keeps the base interval on AC power', () => {

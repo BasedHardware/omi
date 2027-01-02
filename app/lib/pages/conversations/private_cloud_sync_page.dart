@@ -1,13 +1,24 @@
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/providers/user_provider.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/error_message.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/logger.dart';
 
+/// Only a confirmed setting should be presented as On or Off in Offline Sync.
+String? cloudStorageStatus(BuildContext context) {
+  final (saving, enabled) = context.select((UserProvider user) =>
+      (user.privateCloudSyncSaving, user.privateCloudSyncKnown ? user.privateCloudSyncEnabled : null));
+  if (saving) return context.l10n.saving;
+  if (enabled == null) return null;
+  return enabled ? context.l10n.on : context.l10n.off;
+}
+
+/// Settings page: keep a private copy of recordings in the cloud.
 class PrivateCloudSyncPage extends StatefulWidget {
   const PrivateCloudSyncPage({super.key});
 
@@ -16,178 +27,76 @@ class PrivateCloudSyncPage extends StatefulWidget {
 }
 
 class _PrivateCloudSyncPageState extends State<PrivateCloudSyncPage> {
-  bool _isSaving = false;
+  bool _isRefreshing = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _refreshPrivateCloudSync();
+    });
+  }
+
+  Future<void> _refreshPrivateCloudSync() async {
+    setState(() => _isRefreshing = true);
+    await context.read<UserProvider>().loadPrivateCloudSyncStatus();
+    if (mounted) setState(() => _isRefreshing = false);
+  }
 
   Future<void> _togglePrivateCloudSync(bool value) async {
     final userProvider = context.read<UserProvider>();
+    final ownerIsCurrent = userProvider.capturePrivateCloudSyncOwner();
+    if (userProvider.privateCloudSyncSaving || !ownerIsCurrent()) return;
+    final l10n = context.l10n;
     if (value) {
-      final confirmed = await _showEnableDialog();
-      if (confirmed != true) return;
+      final confirmed = await showOmiConfirm(
+        context,
+        title: l10n.enableCloudStorage,
+        message: l10n.cloudStorageDialogMessage,
+        confirmLabel: l10n.enable,
+      );
+      if (!confirmed || !mounted) return;
     }
 
-    setState(() => _isSaving = true);
     try {
-      await userProvider.setPrivateCloudSync(value);
-      if (!mounted) return;
-      setState(() => _isSaving = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(value ? context.l10n.cloudStorageEnabled : context.l10n.cloudStorageDisabled),
-          backgroundColor: Colors.green,
-        ),
-      );
+      final saved = await userProvider.setPrivateCloudSync(value, ownerIsCurrent: ownerIsCurrent);
+      if (!saved || !mounted || !ownerIsCurrent()) return;
+      OmiFeedback.confirm(context, value ? l10n.cloudStorageEnabled : l10n.cloudStorageDisabled);
     } catch (e) {
-      print('Error toggling cloud storage: $e');
-      if (!mounted) return;
-      setState(() => _isSaving = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.failedToUpdateSettings(readableError(e))), backgroundColor: Colors.red),
-      );
+      Logger.debug('Error toggling cloud storage: $e');
+      if (!mounted || !ownerIsCurrent()) return;
+      OmiFeedback.error(context, l10n.failedToUpdateSettings(readableError(e)));
     }
-  }
-
-  Future<bool?> _showEnableDialog() {
-    return showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: const Color(0xFF1C1C1E),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text(
-          context.l10n.enableCloudStorage,
-          style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600),
-        ),
-        content: Text(
-          context.l10n.cloudStorageDialogMessage,
-          style: TextStyle(color: Colors.grey.shade400, fontSize: 14, height: 1.4),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: Text(context.l10n.cancel, style: TextStyle(color: Colors.grey.shade500)),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text(
-              context.l10n.enable,
-              style: const TextStyle(color: Colors.deepPurpleAccent, fontWeight: FontWeight.w600),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildFaIcon(FaIconData icon, {double size = 18, Color color = const Color(0xFF8E8E93)}) {
-    return Padding(
-      padding: const EdgeInsets.only(left: 2, top: 1),
-      child: FaIcon(icon, size: size, color: color),
-    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return Consumer<UserProvider>(
       builder: (context, userProvider, child) {
-        final isEnabled = userProvider.privateCloudSyncEnabled;
-        final isLoading = userProvider.isLoading;
-
         return Scaffold(
-          backgroundColor: const Color(0xFF0D0D0D),
-          appBar: AppBar(
-            backgroundColor: const Color(0xFF0D0D0D),
-            elevation: 0,
-            leading: IconButton(
-              icon: _buildFaIcon(FontAwesomeIcons.chevronLeft, size: 18, color: Colors.white),
-              onPressed: () => Navigator.of(context).pop(),
-            ),
-            title: Text(
-              context.l10n.storeAudioOnCloud,
-              style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600),
-            ),
-            centerTitle: true,
-          ),
-          body: isLoading
-              ? const Center(child: CircularProgressIndicator(color: Colors.white))
-              : SingleChildScrollView(
-                  padding: const EdgeInsets.all(20),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(20),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF1C1C1E),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+          appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(l10n.storeAudioOnCloud)),
+          body: _isRefreshing
+              ? const OmiLoadingState()
+              : !userProvider.privateCloudSyncKnown
+                  ? OmiErrorState(message: l10n.couldNotLoadPage, onRetry: _refreshPrivateCloudSync)
+                  : ListView(
+                      padding: const EdgeInsets.all(OmiSpacing.md),
+                      children: [
+                        OmiSettingsGroup(
+                          footer: l10n.storeAudioCloudDescription,
                           children: [
-                            Row(
-                              children: [
-                                _buildFaIcon(FontAwesomeIcons.cloud, size: 20, color: Colors.deepPurpleAccent),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Text(
-                                    context.l10n.storeAudioOnCloud,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 18,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                  decoration: BoxDecoration(
-                                    color: isEnabled ? Colors.green.withValues(alpha: 0.2) : const Color(0xFF2A2A2E),
-                                    borderRadius: BorderRadius.circular(100),
-                                  ),
-                                  child: Text(
-                                    isEnabled ? context.l10n.on : context.l10n.off,
-                                    style: TextStyle(
-                                      color: isEnabled ? Colors.green : Colors.white,
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 20),
-                            Text(
-                              context.l10n.storeAudioCloudDescription,
-                              style: TextStyle(color: Colors.grey.shade400, fontSize: 14, height: 1.5),
-                            ),
-                            const SizedBox(height: 24),
-                            const Divider(height: 1, color: Color(0xFF3C3C43)),
-                            const SizedBox(height: 20),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  context.l10n.enableCloudStorage,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                                Transform.scale(
-                                  scale: 0.85,
-                                  child: CupertinoSwitch(
-                                    value: isEnabled,
-                                    onChanged: _isSaving ? null : _togglePrivateCloudSync,
-                                    activeTrackColor: Colors.deepPurpleAccent,
-                                  ),
-                                ),
-                              ],
+                            OmiSettingsRow.toggle(
+                              leading: const FaIcon(FontAwesomeIcons.cloud),
+                              title: l10n.enableCloudStorage,
+                              subtitle: userProvider.privateCloudSyncSaving ? l10n.saving : null,
+                              value: userProvider.privateCloudSyncEnabled,
+                              onChanged: userProvider.privateCloudSyncSaving ? null : _togglePrivateCloudSync,
                             ),
                           ],
                         ),
-                      ),
-                    ],
-                  ),
-                ),
+                      ],
+                    ),
         );
       },
     );

@@ -16,7 +16,8 @@ from models.memory_promotion import (
     build_memory_graph_assertion,
     canonical_graph_entity_id,
 )
-from utils.memory import kg_graph_traversal
+from models.product_memory import MemoryItem
+from utils.memory import kg_chat_access, kg_graph_traversal
 
 UID = "uid-memory-graph-read"
 NOW = datetime(2026, 7, 27, 12, 0, tzinfo=timezone.utc)
@@ -486,17 +487,21 @@ def test_bounded_graph_read_returns_only_edges_closed_over_the_node_page(monkeyp
 def test_existing_graph_traversal_sees_atomic_assertion_without_an_llm_call(monkeypatch):
     assertion = _assertion()
     graph = kg_db.merge_knowledge_graph_records({"nodes": [], "edges": []}, [assertion])
-    monkeypatch.setattr(kg_graph_traversal, "user_allows_kg_traversal", lambda *_args, **_kwargs: True)
-    monkeypatch.setattr(
-        kg_graph_traversal,
-        "_long_term_memory_ids",
-        lambda *_args, **_kwargs: {assertion.memory_id},
+    item = MemoryItem.model_validate(
+        _active_item(
+            assertion,
+            version=1,
+            content="Live fact",
+            evidence=[],
+            visibility="private",
+            user_asserted=True,
+            sensitivity_labels=[],
+            captured_at=NOW,
+            updated_at=NOW,
+        )
     )
-    monkeypatch.setattr(
-        kg_graph_traversal,
-        "fetch_authoritative_product_memory_items",
-        lambda **_kwargs: [],
-    )
+    monkeypatch.setattr(kg_chat_access, "_read_access", lambda *_: (4, set()))
+    monkeypatch.setattr(kg_graph_traversal, "fetch_authoritative_product_memory_items_by_ids", lambda *a, **kw: [item])
 
     result = kg_graph_traversal.traverse_knowledge_graph(
         UID,
@@ -604,3 +609,68 @@ def test_load_fenced_assertions_ignores_miskeyed_memory_item_documents():
         )
         == []
     )
+
+
+def test_hard_deleted_canonical_item_fences_legacy_graph_before_projection_prune():
+    memory_id = "mem-hard-deleted-before-kg-prune"
+    db = _FakeDb(
+        {
+            f"users/{UID}/memory_state/apply_control": {
+                "uid": UID,
+                "head_commit_id": "commit-delete",
+                "account_generation": 1,
+                "source_generation": 1,
+                "commit_sequence": 9,
+            },
+            f"users/{UID}/knowledge_nodes/private-deleted-node": {
+                "id": "private-deleted-node",
+                "label": "Deleted private fact",
+                "node_type": "concept",
+                "memory_ids": [memory_id],
+            },
+            f"users/{UID}/knowledge_edges/private-deleted-edge": {
+                "id": "private-deleted-edge",
+                "source_id": "private-deleted-node",
+                "target_id": "private-deleted-node",
+                "label": "about",
+                "memory_ids": [memory_id],
+            },
+        }
+    )
+
+    graph = kg_db.get_knowledge_graph(UID, db_client=db)
+
+    assert graph["nodes"] == [] and graph["edges"] == []
+
+
+def test_mixed_account_preserves_live_unmigrated_legacy_memory_citations():
+    live_legacy_id = "mem-live-legacy"
+    deleted_id = "mem-hard-deleted"
+    db = _FakeDb(
+        {
+            f"users/{UID}/memory_state/apply_control": {
+                "uid": UID,
+                "head_commit_id": "commit-mixed",
+                "account_generation": 1,
+                "source_generation": 1,
+                "commit_sequence": 3,
+            },
+            f"users/{UID}/memories/{live_legacy_id}": {
+                "id": live_legacy_id,
+                "content": "Lives in Seattle",
+                "deleted": False,
+            },
+            f"users/{UID}/knowledge_nodes/seattle": {
+                "id": "seattle",
+                "label": "Seattle",
+                "node_type": "place",
+                "memory_ids": [live_legacy_id, deleted_id],
+            },
+        }
+    )
+
+    graph = kg_db.get_knowledge_graph(UID, db_client=db)
+
+    assert len(graph["nodes"]) == 1
+    assert graph["nodes"][0]["id"] == "seattle"
+    assert graph["nodes"][0]["memory_ids"] == [live_legacy_id]

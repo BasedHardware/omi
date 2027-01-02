@@ -656,7 +656,11 @@ export function Memories(): React.JSX.Element {
         {!manage && (
           <ul className="mx-auto grid max-w-4xl grid-cols-1 gap-3 lg:grid-cols-2">
             {rendered.map((m) => (
-              <MemoryCard key={m.id} memory={m} onOpen={setDetailMemory} />
+              <MemoryCard
+                key={m.id}
+                memory={m}
+                onOpen={setDetailMemory}
+              />
             ))}
           </ul>
         )}
@@ -723,7 +727,7 @@ export function Memories(): React.JSX.Element {
           onDelete={requestDelete}
           onOpenConversation={(id) => {
             setDetailMemory(null)
-            navigate(`/conversations/${id}`)
+            navigate(`/conversations/${id}`, { state: { userOpen: id } })
           }}
           togglingVisibility={togglingVis}
         />

@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from types import ModuleType
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault(
@@ -41,7 +41,8 @@ def _real_package_path(dotted_name):
     not every open pull request.
     """
     candidate = _BACKEND_ROOT.joinpath(*dotted_name.split('.'))
-    if (candidate / '__init__.py').is_file():
+    # Include namespace packages such as utils.other, which have no __init__.py.
+    if candidate.is_dir():
         return [str(candidate)]
     return []
 
@@ -68,6 +69,7 @@ _stubs = [
     'pinecone',
     'typesense',
     'database._client',
+    'database.conversation_scan',
     'database.conversations',
     'database.action_items',
     'database.memories',
@@ -108,6 +110,7 @@ _stubs = [
     # package itself is omitted here. See package_submodule_stubs.
     *sorted(package_submodule_stubs('utils.conversations', include_package=False)),
     'utils.observability.fallback',
+    'utils.cloud_tasks',
     'utils.executors',
     'utils.product_telemetry',
     'utils.llm.conversation_processing',
@@ -176,7 +179,11 @@ def _restore_stubbed_modules():
 
 
 for _mod_name in _stubs:
-    _register_module(_mod_name, _AutoMockModule(_mod_name))
+    _stub = _register_module(_mod_name, _AutoMockModule(_mod_name))
+    if _mod_name == 'utils.conversations.v3.manual_cuts':
+        _stub.ENDED_AT_HEADER = 'X-Omi-Ended-At'
+    elif _mod_name == 'utils.conversations.v3.end_requests':
+        _stub.TAPPED_AT_HEADER = 'X-Omi-End-Tapped-At'
 
 sys.modules['firebase_admin.auth'].InvalidIdTokenError = type('InvalidIdTokenError', (Exception,), {})
 
@@ -198,8 +205,12 @@ def _fake_with_rate_limit(dependency, _policy):  # pragma: no cover - returns wr
 
 
 _endpoints.get_current_user_uid = _fake_get_current_user_uid
+
+
+_endpoints.get_current_user_uid_readonly = _endpoints.get_current_user_uid
 _endpoints.with_rate_limit = _fake_with_rate_limit
 _endpoints.get_user = MagicMock()
+_endpoints.timeit = lambda fn: fn
 _register_module('utils.other.endpoints', _endpoints)
 
 _request_validation = ModuleType('utils.request_validation')
@@ -273,8 +284,38 @@ finally:
 conv.parse_exact_conversation_reference = MagicMock(return_value=None)
 conv.clamp_conversation_search_pagination = MagicMock(return_value=(1, 10))
 conv.conversation_matches_date_range = MagicMock(return_value=True)
+conv.is_listen_finalization_dispatch_enabled = MagicMock(return_value=False)
+conv.conversation_scan_db.CONVERSATION_SCAN_MAX_DOCUMENTS = 2000
+
+from utils.conversations.search import parse_search_date_range as _real_parse_search_date_range  # noqa: E402
+from utils.other.list_budget import (  # noqa: E402
+    CONVERSATION_SEARCH_READ_BUDGET_SECONDS as _real_conversation_search_read_budget_seconds,
+    LIST_READ_SERIALIZATION_HEADROOM_SECONDS as _real_list_read_serialization_headroom_seconds,
+    REQUEST_STARTED_MONOTONIC_STATE_KEY as _real_request_started_state_key,
+    ListReadBudgetExhausted as _real_list_read_budget_exhausted,
+    list_read_budget_for_request as _real_list_read_budget_for_request,
+    resolve_list_read_max_documents as _real_resolve_list_read_max_documents,
+)
+
+conv.parse_search_date_range = _real_parse_search_date_range
+# The route's timeout wrapper uses these typed budget symbols even though the
+# rest of this suite stubs the module to keep router imports lightweight.
+conv.list_read_budget_for_request = _real_list_read_budget_for_request
+conv.CONVERSATION_SEARCH_READ_BUDGET_SECONDS = _real_conversation_search_read_budget_seconds
+conv.LIST_READ_SERIALIZATION_HEADROOM_SECONDS = _real_list_read_serialization_headroom_seconds
+conv.resolve_list_read_max_documents = _real_resolve_list_read_max_documents
+conv.REQUEST_STARTED_MONOTONIC_STATE_KEY = _real_request_started_state_key
+conv.ListReadBudgetExhausted = _real_list_read_budget_exhausted
+
+
+async def _inline_run_blocking(_executor, fn, *args, **kwargs):
+    return fn(*args, **kwargs)
+
+
+conv.run_blocking = _inline_run_blocking
+conv.search_disclosure = MagicMock(cards=lambda uid, rows, **kwargs: rows)
 # Transcript helpers are stubbed at import time; keep search behavior deterministic for this suite.
-conv.search_transcript_conversation_ids = MagicMock(return_value=[])
+conv.search_transcript_conversation_ids = AsyncMock(return_value=[])
 conv.merge_typesense_page_with_transcript_hits = lambda typesense_ids, transcript_ids, page=1, per_page=10: [
     str(x) for x in typesense_ids if str(x).strip()
 ][:per_page]
@@ -282,6 +323,17 @@ conv.attach_match_snippets_to_conversations = lambda conversations, _query: [
     dict(c) if isinstance(c, dict) else c for c in conversations
 ]
 conv.redact_conversations_for_list = MagicMock()
+# Presentation is covered by test_home_transcribing_hold; the module auto-stub
+# must preserve rows so this suite still exercises search/date/speaker behavior.
+conv.transcribing_hold.project = lambda row: row
+conv.v3_sync_repeats.as_served = lambda row: row
+# `_get_valid_conversation_by_id` now 404s tombstones via is_soft_deleted. The
+# AutoMock stub is truthy, which would 404 every live fixture. Bind the real
+# predicate so live rows pass and deleted rows still 404.
+from database.conversations import is_soft_deleted as _real_is_soft_deleted  # noqa: E402
+
+conv.conversations_db.is_soft_deleted = _real_is_soft_deleted
+conv.deleted_ids = lambda uid, ids: set()
 
 
 def _client():
@@ -340,10 +392,10 @@ def test_named_speaker_is_validated_and_forwarded():
         ) as mock_search,
     ):
         client = _client()
-        resp = client.post('/v1/conversations/search', json={'query': '', 'speaker_id': 'person-1'})
+        resp = client.post('/v1/conversations/search', json={'query': 'hello', 'speaker_id': 'person-1'})
 
     assert resp.status_code == 200
-    mock_get_person.assert_called_once_with('test-uid', 'person-1')
+    mock_get_person.assert_called_once_with('test-uid', 'person-1', budget=mock_search.call_args.kwargs['read_budget'])
     assert mock_search.call_args.kwargs['speaker_id'] == 'person-1'
 
 
@@ -366,7 +418,7 @@ def test_user_speaker_does_not_require_person_record():
         ) as mock_search,
     ):
         client = _client()
-        resp = client.post('/v1/conversations/search', json={'query': '', 'speaker_id': 'user'})
+        resp = client.post('/v1/conversations/search', json={'query': 'hello', 'speaker_id': 'user'})
 
     assert resp.status_code == 200
     mock_get_person.assert_not_called()
@@ -390,7 +442,7 @@ def test_exact_reference_uses_owner_scoped_hydration_without_semantic_search():
 
     assert resp.status_code == 200
     assert [item['id'] for item in resp.json()['items']] == [conversation_id]
-    get_by_id.assert_called_once_with('test-uid', [conversation_id], include_discarded=True)
+    get_by_id.assert_called_once_with('test-uid', [conversation_id], include_discarded=False, read_budget=ANY)
     mock_search.assert_not_called()
 
 
@@ -478,6 +530,59 @@ def test_speaker_filter_is_applied_after_hydration(speaker_id, matching_segments
     assert [item['id'] for item in resp.json()['items']] == ['conv-match']
 
 
+@pytest.mark.parametrize('query', ['hi'])
+def test_speaker_filter_keeps_paging_while_typesense_has_more(query):
+    from utils.conversations.search import conversation_matches_speaker as real_matcher
+
+    ids = [f'conv-{index}' for index in range(10)]
+    hydrated = [
+        _conversation_dict(conversation_id, [_segment(person_id='person-1' if index < 2 else 'someone-else')])
+        for index, conversation_id in enumerate(ids)
+    ]
+    with (
+        patch.object(conv, 'conversation_matches_speaker', real_matcher),
+        patch.object(conv.users_db, 'get_person', return_value={'id': 'person-1'}),
+        patch.object(
+            conv,
+            'search_conversations',
+            return_value={
+                'items': [{'id': conversation_id} for conversation_id in ids],
+                'total_pages': 2,
+                'current_page': 1,
+                'per_page': 10,
+            },
+        ),
+        patch.object(conv.conversations_db, 'get_conversations_by_id_without_photos', return_value=hydrated),
+    ):
+        client = _client()
+        resp = client.post('/v1/conversations/search', json={'query': query, 'speaker_id': 'person-1'})
+
+    assert resp.status_code == 200
+    assert [item['id'] for item in resp.json()['items']] == ['conv-0', 'conv-1']
+    assert resp.json()['total_pages'] == 2
+
+
+def test_speaker_filter_stops_paging_on_the_last_typesense_page():
+    from utils.conversations.search import conversation_matches_speaker as real_matcher
+
+    hydrated = [_conversation_dict('conv-0', [_segment(person_id='person-1')])]
+    with (
+        patch.object(conv, 'conversation_matches_speaker', real_matcher),
+        patch.object(conv.users_db, 'get_person', return_value={'id': 'person-1'}),
+        patch.object(
+            conv,
+            'search_conversations',
+            return_value={'items': [{'id': 'conv-0'}], 'total_pages': 1, 'current_page': 1, 'per_page': 10},
+        ),
+        patch.object(conv.conversations_db, 'get_conversations_by_id_without_photos', return_value=hydrated),
+    ):
+        client = _client()
+        resp = client.post('/v1/conversations/search', json={'query': 'hi', 'speaker_id': 'person-1'})
+
+    assert resp.status_code == 200
+    assert resp.json()['total_pages'] == 1
+
+
 def test_search_without_speaker_keeps_every_hydrated_conversation():
     from utils.conversations.search import conversation_matches_speaker as real_matcher
 
@@ -547,7 +652,7 @@ def test_search_drops_locked_conversations_before_snippets_can_leak():
             },
         ),
         patch.object(conv.conversations_db, 'get_conversations_by_id_without_photos', return_value=hydrated),
-        patch.object(conv, 'search_transcript_conversation_ids', return_value=[]),
+        patch.object(conv, 'search_transcript_conversation_ids', new=AsyncMock(return_value=[])),
     ):
         client = _client()
         resp = client.post('/v1/conversations/search', json={'query': 'ACME contract'})
@@ -595,7 +700,7 @@ def test_search_merges_transcript_only_hit_and_attaches_seek_snippet():
             'search_conversations',
             return_value={'items': [], 'total_pages': 1, 'current_page': 1, 'per_page': 10},
         ),
-        patch.object(conv, 'search_transcript_conversation_ids', return_value=['spoken-only']),
+        patch.object(conv, 'search_transcript_conversation_ids', new=AsyncMock(return_value=['spoken-only'])),
         patch.object(conv.conversations_db, 'get_conversations_by_id_without_photos', return_value=hydrated),
     ):
         client = _client()
@@ -645,10 +750,11 @@ def test_finalize_conversation_persists_durable_work_and_returns_without_process
         'test-uid',
         'conv-1',
         has_byok_keys=False,
-        force_process=True,
+        trigger=conv.ProcessingTrigger.CLIENT_FINALIZE,
         extra_updates=None,
         require_cloud_tasks=True,
         client_kind='mobile_ios',
+        app_build='unknown',
     )
     remove_pointer.assert_called_once_with('test-uid')
     process.assert_not_called()
@@ -694,6 +800,7 @@ def test_finalize_conversation_passes_calendar_context_into_atomic_durable_admis
                 'duration_minutes': 30,
                 'notes': None,
                 'calendar_source': 'system_calendar',
+                'participant_sources': None,
             }
         }
     }
@@ -792,7 +899,7 @@ def test_legacy_finalize_claim_loser_returns_latest_without_processing_or_integr
     ):
         response = conv.process_in_progress_conversation(uid='test-uid')
 
-    claim_status.assert_called_once_with('test-uid', 'conv-1')
+    claim_status.assert_called_once_with('test-uid', 'conv-1', extra_updates=ANY)
     get_pointer.assert_not_called()
     remove_pointer.assert_not_called()
     process.assert_not_called()
@@ -928,6 +1035,70 @@ def test_legacy_finalize_persistence_loser_returns_latest_without_integrations()
     assert response.conversation.status == ConversationStatus.failed
 
 
+@pytest.mark.parametrize('before_admission,losses', [(True, 0), (False, 1), (False, 2)])
+def test_inline_finish_uses_claimed_speech_and_retries_one_revision(before_admission, losses):
+    target = _conversation()
+    seen = []
+
+    def admit(uid, cid, *, extra_updates):
+        extra_updates[conv._CLIENT_PROCESSING_BIND_REPORT_KEY]['source_changed'] = before_admission
+        return True
+
+    def latest(uid, cid, **kwargs):
+        assert cid == target.id
+        return dict(
+            _conversation(status=ConversationStatus.processing).model_dump(),
+            transcript_segments=[_segment()],
+            sync_content_revision=len(seen) or None,
+        )
+
+    def process(uid, lang, row, *, persistence_observer, **kwargs):
+        seen.append((len(row.transcript_segments), row.sync_content_revision))
+        persistence_observer(len(seen) > losses)
+        row.status = ConversationStatus.completed
+        return row
+
+    with (
+        patch.object(conv, 'deserialize_conversation', side_effect=Conversation.model_validate),
+        patch.object(conv, 'retrieve_in_progress_conversation', return_value=target.model_dump()),
+        patch.object(conv.lifecycle_service, 'admit_processing', side_effect=admit),
+        patch.object(conv.redis_db, 'get_cached_user_geolocation', return_value=None),
+        patch.object(conv.redis_db, 'get_in_progress_conversation_id', return_value=target.id),
+        patch.object(conv.redis_db, 'remove_in_progress_conversation_id'),
+        patch.object(conv, 'process_conversation', side_effect=process),
+        patch.object(conv, 'trigger_external_integrations', AsyncMock(return_value=[])) as integrations,
+        patch.object(conv, '_get_valid_conversation_by_id', side_effect=latest),
+    ):
+        if losses == 2:
+            with pytest.raises(HTTPException) as exc:
+                conv.process_in_progress_conversation(uid='test-uid')
+            assert exc.value.status_code == 503
+            integrations.assert_not_called()
+        else:
+            response = conv.process_in_progress_conversation(uid='test-uid')
+            assert len(response.conversation.transcript_segments) == 1
+            integrations.assert_awaited_once()
+    assert seen == ([(1, None)] if before_admission else [(0, None), (1, 1)])
+
+
+def test_finalize_conversation_404s_a_soft_deleted_tombstone():
+    with (
+        patch.object(
+            conv.conversations_db,
+            'get_conversation',
+            return_value={'id': 'conv-1', 'deleted': True, 'sync_merged_into': 'survivor'},
+        ),
+        patch.object(conv.lifecycle_service, 'request_finalization') as request_finalization,
+        patch.object(conv, 'process_conversation') as process,
+    ):
+        with pytest.raises(HTTPException) as exc_info:
+            conv.finalize_conversation('conv-1', uid='test-uid')
+
+    assert exc_info.value.status_code == 404
+    request_finalization.assert_not_called()
+    process.assert_not_called()
+
+
 def test_finalize_conversation_is_noop_for_completed_conversation():
     completed = _conversation(status=ConversationStatus.completed)
 
@@ -944,3 +1115,27 @@ def test_finalize_conversation_is_noop_for_completed_conversation():
     remove_pointer.assert_not_called()
     process.assert_not_called()
     assert response.conversation.status == ConversationStatus.completed
+
+
+def test_speaker_browse_without_a_query_walks_firestore_past_the_latest_page():
+    # The person only appears in conversations far older than the newest 20: the Typesense first page
+    # post-filter used to return nothing for this.
+    newest = [_conversation_dict(f'new-{i}', [_segment(person_id='someone-else')]) for i in range(60)]
+    older = [_conversation_dict('old-1', [_segment(person_id='person-1')])]
+    stream = newest + older
+    from utils.conversations.search import browse_conversations_by_speaker as real_browse
+    from utils.conversations.search import conversation_matches_speaker as real_matcher
+
+    with (
+        patch.object(conv, 'browse_conversations_by_speaker', real_browse),
+        patch('utils.conversations.search.conversation_matches_speaker', real_matcher),
+        patch.object(conv.users_db, 'get_person', return_value={'id': 'person-1'}),
+        patch.object(conv, 'search_conversations') as mock_search,
+        patch.object(conv.conversation_scan_db, 'speaker_browse_scan', side_effect=lambda uid, **kwargs: iter(stream)),
+    ):
+        client = _client()
+        resp = client.post('/v1/conversations/search', json={'query': '', 'speaker_id': 'person-1', 'per_page': 20})
+
+    assert resp.status_code == 200
+    assert [item['id'] for item in resp.json()['items']] == ['old-1']
+    mock_search.assert_not_called()

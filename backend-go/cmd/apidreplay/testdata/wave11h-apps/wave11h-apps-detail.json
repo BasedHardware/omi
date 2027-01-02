@@ -1,0 +1,156 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "env": {},
+    "firestore": {
+      "plugins_data/app-uid-test-w1": {
+        "fields": {
+          "approved": {
+            "booleanValue": true
+          },
+          "author": {
+            "stringValue": "Test Author"
+          },
+          "capabilities": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "chat"
+                }
+              ]
+            }
+          },
+          "category": {
+            "stringValue": "productivity"
+          },
+          "deleted": {
+            "booleanValue": false
+          },
+          "description": {
+            "stringValue": "Organize notes"
+          },
+          "id": {
+            "stringValue": "app-uid-test-w1"
+          },
+          "image": {
+            "stringValue": "https://example.test/notes.png"
+          },
+          "is_popular": {
+            "booleanValue": true
+          },
+          "name": {
+            "stringValue": "Field Notes"
+          },
+          "private": {
+            "booleanValue": false
+          },
+          "uid": {
+            "stringValue": "uid-test-creator"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave11h-apps-detail",
+  "normalize": [],
+  "python": {
+    "commit": "3ac4cda9d6b76aabd5da225dbcc73a449b4d25a3",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave11h-apps.detail"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "approved": true,
+      "author": "Test Author",
+      "capabilities": [
+        "chat"
+      ],
+      "category": "productivity",
+      "chat_prompt": null,
+      "chat_tools": [],
+      "connected_accounts": [],
+      "created_at": null,
+      "description": "Organize notes",
+      "disabled": false,
+      "disabled_at": null,
+      "disabled_error": null,
+      "disabled_reason": null,
+      "email": null,
+      "enabled": false,
+      "external_integration": null,
+      "id": "app-uid-test-w1",
+      "image": "https://example.test/notes.png",
+      "installs": 0,
+      "is_influencer": false,
+      "is_paid": false,
+      "is_popular": true,
+      "is_user_paid": false,
+      "memory_prompt": null,
+      "money_made": null,
+      "name": "Field Notes",
+      "official": false,
+      "payment_link": null,
+      "payment_link_id": null,
+      "payment_plan": null,
+      "payment_price_id": null,
+      "payment_product_id": null,
+      "persona_prompt": null,
+      "price": 0.0,
+      "private": false,
+      "proactive_notification": null,
+      "rating_avg": null,
+      "rating_count": 0,
+      "reviews": [],
+      "score": null,
+      "source_code_url": null,
+      "status": "approved",
+      "thumbnail_urls": [],
+      "thumbnails": [],
+      "trigger_workflow_memories": true,
+      "twitter": null,
+      "uid": "uid-test-creator",
+      "usage_count": null,
+      "user_review": null,
+      "username": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "plugins:app-uid-test-w1:reviews": {
+        "ttl": 21600,
+        "type": "string",
+        "value": "{}"
+      }
+    },
+    "status": 200
+  },
+  "unit": "wave11h-apps",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/apps/app-uid-test-w1",
+    "query": []
+  }
+}

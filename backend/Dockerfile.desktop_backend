@@ -1,4 +1,4 @@
-ARG PYTHON_BASE_IMAGE=gcr.io/based-hardware-dev/python:3.11-slim-forky
+ARG PYTHON_BASE_IMAGE=gcr.io/based-hardware-dev/python:3.11-slim-forky@sha256:c03d17c563e917ae01d419ee176cafcd15768b5b2c08f114707018401d8f97c7
 ARG UV_VERSION=0.11.13
 
 FROM ${PYTHON_BASE_IMAGE} AS builder
@@ -17,8 +17,11 @@ FROM ${PYTHON_BASE_IMAGE}
 WORKDIR /app
 ENV PATH="/opt/venv/bin:$PATH"
 
-# Patch OS packages in this layer (#7136). No extra apt packages in the final image.
-RUN apt-get update && apt-get -y dist-upgrade && rm -rf /var/lib/apt/lists/*
+# Patch OS packages in this layer (#7136). Read-aloud TTS streams Gemini PCM
+# through FFmpeg so released desktop clients continue receiving audio/mpeg.
+RUN apt-get update && apt-get -y dist-upgrade \
+    && apt-get -y install --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /opt/venv /opt/venv
 COPY backend/ .

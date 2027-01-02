@@ -18,19 +18,21 @@ Endpoints:
 
 import logging
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 
 import database.vector_db as vector_db
+from config.llm_spend import pinecone_enabled
 from utils.other.endpoints import get_current_user_uid, with_rate_limit
 from utils.conversations.transcript_chunks import hydrate_chunk_texts
+from utils.user_clock import clock_for_uid
 from utils.retrieval.safety import safe_isoformat
 from utils.retrieval.tool_services.conversations import get_conversations_text, search_conversations_text
 from utils.retrieval.tool_services.memories import get_memories_text, search_memories_text
-from utils.retrieval.tool_result_boundaries import preserve_chat_memory_tool_result_boundary
+from utils.retrieval.tool_result_boundaries import bound_tool_result, preserve_chat_memory_tool_result_boundary
 from utils.retrieval.tool_services.action_items import (
     get_action_items_text,
     create_action_item_text,
@@ -78,7 +80,7 @@ def _ok(tool_name: str, text: str, sources: Optional[list[dict]] = None) -> dict
     is_error = text.startswith("Error")
     return {
         "tool_name": tool_name,
-        "result_text": text,
+        "result_text": bound_tool_result(f"{tool_name}_tool", text, max_chars=None),
         "is_error": is_error,
         "sources": [] if is_error else (sources or []),
     }
@@ -88,16 +90,40 @@ def _ok(tool_name: str, text: str, sources: Optional[list[dict]] = None) -> dict
 
 
 class SearchConversationsRequest(BaseModel):
-    query: str = Field(description="Natural-language topic, canonical conversation UUID, or h.omi.me share URL")
+    query: str = Field(
+        max_length=2000, description="Natural-language topic, canonical conversation UUID, or h.omi.me share URL"
+    )
     start_date: Optional[str] = Field(default=None, description="ISO date with timezone")
     end_date: Optional[str] = Field(default=None, description="ISO date with timezone")
     limit: int = Field(default=5, ge=1, le=20)
     include_transcript: bool = Field(default=True)
+    transcript_query: Optional[str] = Field(
+        default=None,
+        min_length=1,
+        max_length=200,
+        description='Literal words/phrase to search directly in saved transcripts, including unindexed history',
+    )
+    transcript_cursor: Optional[str] = Field(
+        default=None,
+        max_length=4096,
+        description='Continuation returned by direct transcript search',
+    )
 
 
 class SearchMemoriesRequest(BaseModel):
-    query: str = Field(description="Semantic search query")
+    query: str = Field(max_length=2000, description="Semantic search query")
     limit: int = Field(default=5, ge=1, le=20)
+    view: Literal['useful_now', 'history', 'all'] = Field(
+        default='useful_now', description='Temporal memory view; history is an explicit dated recall request'
+    )
+    as_of: Optional[datetime] = Field(default=None, description='Optional timezone-aware traversal anchor')
+
+    @field_validator('as_of')
+    @classmethod
+    def require_as_of_timezone(cls, value: Optional[datetime]) -> Optional[datetime]:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError('as_of must include a timezone')
+        return value
 
 
 class CreateActionItemRequest(BaseModel):
@@ -135,11 +161,15 @@ class CreateCalendarEventRequest(BaseModel):
 def get_conversations(
     start_date: Optional[str] = Query(default=None, description="ISO date with timezone"),
     end_date: Optional[str] = Query(default=None, description="ISO date with timezone"),
-    limit: int = Query(default=20, ge=1, le=5000),
+    limit: int = Query(default=20, ge=1),
     offset: int = Query(default=0, ge=0),
     include_transcript: bool = Query(default=True),
-    uid: str = Depends(get_current_user_uid),
+    uid: str = Depends(with_rate_limit(get_current_user_uid, "tools:search", fail_closed=True)),
 ):
+    # Clamp server-side rather than rejecting with 422 so released desktop builds
+    # that forward model-chosen limits/offsets remain compatible.
+    limit = min(limit, 100)
+    offset = min(offset, 500)
     sources: list[dict] = []
     result = get_conversations_text(
         uid=uid,
@@ -167,12 +197,14 @@ def search_conversations(
         limit=body.limit,
         include_transcript=body.include_transcript,
         source_sink=sources,
+        transcript_query=body.transcript_query,
+        transcript_cursor=body.transcript_cursor,
     )
     return _ok("search_conversations", result, sources)
 
 
 class SearchChunksRequest(BaseModel):
-    query: str = Field(description="Semantic search query")
+    query: str = Field(max_length=2000, description="Semantic search query")
     limit: int = Field(default=20, ge=1, le=30)
 
 
@@ -211,8 +243,17 @@ def search_conversation_chunks(
     plus typed sources (one per parent conversation, best chunk first) so clients can
     cite verbatim evidence the same way they cite summary results.
     """
+    if not pinecone_enabled():
+        # Pinecone Exit: no transcript-chunk index; summary search stays on the keyword index.
+        return _ok(
+            "search_conversation_chunks",
+            "Transcript excerpt search is unavailable. Use conversation search for title and summary matches.",
+        )
     rows = vector_db.search_transcript_chunks(uid, body.query, limit=body.limit)
-    rows = hydrate_chunk_texts(uid, rows)
+    try:
+        rows = hydrate_chunk_texts(uid, rows, clock=clock_for_uid(uid))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail='Transcript excerpts temporarily unavailable') from exc
     if not rows:
         return _ok("search_conversation_chunks", f"No transcript excerpts found matching '{body.query}'.")
     parts = []
@@ -233,12 +274,20 @@ def search_conversation_chunks(
 
 @router.get("/v1/tools/memories", response_model=ToolResponse)
 def get_memories(
-    limit: int = Query(default=50, ge=1, le=5000),
+    limit: int = Query(default=50, ge=1),
     offset: int = Query(default=0, ge=0),
     start_date: Optional[str] = Query(default=None, description="ISO date with timezone"),
     end_date: Optional[str] = Query(default=None, description="ISO date with timezone"),
-    uid: str = Depends(get_current_user_uid),
+    view: Literal['useful_now', 'history', 'all'] = Query(
+        default='useful_now', description='Temporal memory view; history is an explicit dated recall request'
+    ),
+    as_of: Optional[datetime] = Query(default=None, description='Optional timezone-aware traversal anchor'),
+    uid: str = Depends(with_rate_limit(get_current_user_uid, "tools:search", fail_closed=True)),
 ):
+    # Clamp server-side rather than rejecting with 422 so released desktop builds
+    # that forward model-chosen limits/offsets remain compatible.
+    limit = min(limit, 100)
+    offset = min(offset, 500)
     sources: list[dict] = []
     result = get_memories_text(
         uid=uid,
@@ -246,6 +295,8 @@ def get_memories(
         offset=offset,
         start_date=start_date,
         end_date=end_date,
+        view=view,
+        as_of=as_of,
         source_sink=sources,
     )
     bounded_result = preserve_chat_memory_tool_result_boundary('get_memories_tool', result)
@@ -265,6 +316,8 @@ def search_memories(
         uid=uid,
         query=body.query,
         limit=body.limit,
+        view=body.view,
+        as_of=body.as_of,
         source_sink=sources,
     )
     bounded_result = preserve_chat_memory_tool_result_boundary('search_memories_tool', result)
@@ -354,8 +407,9 @@ async def create_calendar_event(
         },
         config={"configurable": {"user_id": uid}},
     )
+    is_error = not result.startswith("✅ Successfully created calendar event:")
     return {
         "tool_name": "create_calendar_event",
-        "result_text": result,
-        "is_error": not result.startswith("✅ Successfully created calendar event:"),
+        "result_text": bound_tool_result("create_calendar_event_tool", result, max_chars=None),
+        "is_error": is_error,
     }

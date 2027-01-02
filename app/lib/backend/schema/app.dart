@@ -161,6 +161,9 @@ class ExternalIntegration {
   String? chatToolsManifestUrl;
   String? mcpServerUrl;
 
+  /// The server's mark that the stored sign-in was refused.
+  bool mcpSignInRequired;
+
   ExternalIntegration({
     this.triggersOn,
     this.webhookUrl,
@@ -172,6 +175,7 @@ class ExternalIntegration {
     this.actions,
     this.chatToolsManifestUrl,
     this.mcpServerUrl,
+    this.mcpSignInRequired = false,
   });
 
   factory ExternalIntegration.fromJson(Map<String, dynamic> json) {
@@ -196,6 +200,7 @@ class ExternalIntegration {
       actions: generated.actions?.map(Action.fromGenerated).toList(),
       chatToolsManifestUrl: generated.chatToolsManifestUrl,
       mcpServerUrl: generated.mcpServerUrl,
+      mcpSignInRequired: generated.mcpSignInRequired,
     );
   }
 
@@ -224,6 +229,7 @@ class ExternalIntegration {
       'actions': actions?.map((e) => e.toJson()).toList(),
       'chat_tools_manifest_url': chatToolsManifestUrl,
       if (mcpServerUrl != null) 'mcp_server_url': mcpServerUrl,
+      if (mcpSignInRequired) 'mcp_sign_in_required': true,
     };
   }
 }
@@ -266,6 +272,8 @@ class App {
   int ratingCount;
   int installs;
   bool enabled;
+  // Only a fresh detail response may initiate consent. Never persist this in the catalog cache.
+  String? accessReview;
   bool deleted;
   int? usageCount;
   double? moneyMade;
@@ -346,7 +354,7 @@ class App {
 
   bool worksWithMemories() => hasCapability('memories');
 
-  bool worksWithChat() => hasCapability('chat');
+  bool worksWithChat() => hasCapability('chat') || hasCapability('persona');
 
   bool worksExternally() => hasCapability('external_integration');
 
@@ -403,7 +411,7 @@ class App {
       wire.GeneratedApp.fromJson(json),
       approvedFallback: json.containsKey('approved') ? null : true,
       privateFallback: json['private'] as bool? ?? json['id'].toString().contains('private'),
-    );
+    )..accessReview = json['access_review'] as String?;
   }
 
   factory App.fromGeneratedDetail(wire.GeneratedApp generated, {bool? approvedFallback, bool? privateFallback}) {
@@ -590,6 +598,8 @@ class App {
     return this.uid == uid;
   }
 
+  bool get needsMcpSignIn => externalIntegration?.mcpSignInRequired ?? false;
+
   bool isUnderReview() {
     return status == 'under-review';
   }
@@ -658,8 +668,6 @@ class App {
       'disabled_error': disabledError,
     };
   }
-
-  static List<App> fromJsonList(List<dynamic> jsonList) => jsonList.map((e) => App.fromJson(e)).toList();
 
   List<NotificationScope> getNotificationScopesFromIds(List<NotificationScope> allScopes) {
     if (proactiveNotification == null) {

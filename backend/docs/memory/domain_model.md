@@ -63,6 +63,24 @@ flowchart TD
 **Unrelated "session" domains (do not conflate with Conversation):** `ChatSession` (AI chat),
 `StoredFocusSession` (desktop focus/screen), auth/checkout/MCP protocol sessions.
 
+### Screen-history summary evidence
+
+`database/screen_activity.py:get_screen_activity_summary` derives per-app counts
+from the earliest 5000 matching synced observations, using one additional row to
+detect truncation. Its shared `ScreenActivityCoverage` contract survives both REST
+response models and hosted MCP dispatch; the chat tool renders the same limits.
+See [the MCP contract](../../../docs/doc/developer/mcp/tools.mdx).
+
+Counts and first/last observation timestamps do not measure duration, continuous
+activity, intent, or capture freshness. Rewind gates OCR and deduplicates frames;
+`ScreenActivitySyncService.compactClosedBuckets` can suppress delivery of rows
+within five-minute buckets. Query completeness is therefore separate from capture
+and sync completeness, which this read path reports as unknown. This follows the
+Codex Computer History distinction between timestamped event evidence and derived
+summaries (installed skill version `1.0.1001067`); no personal history is required
+to validate the contract. Privacy settings and canonical memory admission remain
+owned by their existing boundaries.
+
 ### "Archive" is overloaded — disambiguate
 
 | Use of "archive" | Means | Canonical handling |
@@ -116,6 +134,9 @@ flowchart TD
 - **Workflow** (`action_items`, `goals`) is extracted from the same seam as Memories but stored
   separately. Long-term may absorb a *fact about* a commitment; the task/goal row stays in workflow.
 - Conversation delete cascades to evidence tombstoning on linked Short-term items (`tombstone_source`).
+- A memory the person wrote or edited is not erased with the conversation. It is detached first
+  (`database/person_memories.py`): the conversation's evidence and the wording the person replaced go,
+  the person's own edit becomes the source. Accepting a suggestion is not an edit.
 
 ---
 
@@ -164,7 +185,6 @@ The legacy pipeline introduced **L1/L2 as processing stages** — **not** the sa
 
 | System | Location | Relationship |
 |--------|----------|--------------|
-| **`memory_ingestion` pipeline** | `backend/utils/memory_ingestion/` | Benchmark-oriented extraction (`WorkingMemoryCandidate`, `working_memory_candidate.v1`). Align `source_type`; not a separate product store |
 | **Benchmark v10–v15** | `omi-ingestion-benchmark` repo | Memory cards, L1 spike, L2 evidence packaging. Feeds `durable_memory_patches` via drift guard. **Benchmark-only** — never leak `v13`/`v14` into production domain |
 
 ### Adjacent domains (not memory layers)
@@ -371,11 +391,6 @@ independent active evidence, restores its graph assertion, and emits upsert
 projection events. Independent provenance therefore cannot remain stranded
 behind a tombstoned survivor.
 
-**Conversation delete cascade** keys on this provenance: `memories_db.delete_memories_for_conversation`
-→ `ripple_source_deletion(uid, conversation_id)` tombstones evidence where
-`evidence[].source_id == conversation_id` and retracts facts with no surviving evidence; shadow
-short-term rows are tombstoned via `short_term_db.tombstone_source(uid, source_id)`.
-
 Action items link via **`conversation_id`** on each `action_items` row (`_save_action_items`).
 
 ### What this forbids
@@ -449,7 +464,7 @@ Status legend: ✅ handled in code today · ⚠️ gated / needs sign-off · �
 | **Conversation delete, `cascade=true`** | ✅ historical suppression + bounded cleanup | ✅ atomic complete-source replacement (universal) | ✅ scrubbed tombstone in replacement | ✅ replacement ledger operation | ✅ `delete_memory_vector` for retracted legacy ids | ✅ user-scoped purge outbox | — no new writes | ✅ bounded indexed purge + authoritative read fence | ✅ citation prune, retried by projection delivery | ✅ delete outbox |
 | **Account delete** | ✅ Firestore recursive wipe + `delete_memory_vectors_batch` | ✅ Firestore recursive wipe | ✅ Firestore recursive wipe | ✅ Firestore recursive wipe | ✅ `_purge_derived_user_data` | ✅ UID-authoritative provider purge even with no Firestore items | — no new writes | ✅ subcollection wipe | ✅ `knowledge_nodes` / `knowledge_edges` wiped | ✅ UID purge |
 | **Reprocess / sync-merge (Q7 full retract)** | ✅ legacy path in `_extract_memories_inner` | ✅ atomic complete-source replacement | ✅ scrubbed tombstone in replacement | ✅ replacement ledger operation | ✅ legacy delete in reprocess inner | ✅ user-scoped purge outbox | — no new writes | ✅ bounded indexed purge | ✅ citation prune | ✅ delete outbox |
-| **Supersede / tombstone (single memory)** | ✅ `invalidate_memory` / ripple | ✅ complete non-tombstoned canonical lineage | ✅ scrub embedded evidence; preserve shared standalone evidence only for survivors | ✅ atomic deletion ledger operation | ✅ router delete | ✅ user-scoped purge outbox | — no new writes | ✅ atomic current-review redaction + bounded cleanup | ✅ citation prune | ✅ delete outbox |
+| **Supersede / tombstone (single memory)** | — | ✅ complete non-tombstoned canonical lineage | ✅ scrub embedded evidence; preserve shared standalone evidence only for survivors | ✅ atomic deletion ledger operation | ✅ router delete | ✅ user-scoped purge outbox | — no new writes | ✅ atomic current-review redaction + bounded cleanup | ✅ citation prune | ✅ delete outbox |
 | **Archive transition** | 🔜 legacy archive path | ✅ consolidation `archive` / `review` route | — | ✅ canonical apply operation | 🔜 legacy archive purge not wired | ✅ delete outbox | — no new writes | ✅ created only for the `review` route | — | ✅ delete outbox |
 
 Canonical review IDs include the source item revision. Resolution validates that

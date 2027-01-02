@@ -8,7 +8,7 @@ final class AppServicesCoordinator {
   var systemAudioCaptureService: Any?
   var audioMixer: AudioMixer?
   var meetingDetector: MeetingDetector?
-  var vadGateService: VADGateService?
+  var dictationMicSuppressionMonitor: DictationMicSuppressionMonitor?
   var localMicService: LocalTranscriptionService?
   var localSystemService: LocalTranscriptionService?
 

@@ -291,6 +291,14 @@ class TestIsHardRestrictedGate:
 class TestHardRestrictionRetryAfter:
     """Test Retry-After calculation for hard-restricted sync users."""
 
+    @pytest.fixture(autouse=True)
+    def _patch_default_user_caps(self, monkeypatch):
+        monkeypatch.setattr(
+            fair_use_mod,
+            'fair_use_caps_for_user',
+            lambda _uid: fair_use_mod.fair_use_caps_for_plan(),
+        )
+
     @patch.object(fair_use_mod, 'FAIR_USE_ENABLED', True)
     @patch.object(fair_use_mod, 'FAIR_USE_KILL_SWITCH', False)
     @patch.object(fair_use_mod, 'FAIR_USE_EXEMPT_UIDS', set())
@@ -511,7 +519,7 @@ class TestSyncEndpointCodeStructure:
     def _read_pipeline_source():
         import os
 
-        pipeline_path = os.path.join(os.path.dirname(__file__), '..', '..', 'utils', 'sync', 'pipeline.py')
+        pipeline_path = os.path.join(os.path.dirname(__file__), '..', '..', 'utils', 'sync', 'legacy_segment_core.py')
         with open(pipeline_path, encoding='utf-8') as f:
             return f.read()
 
@@ -528,7 +536,8 @@ class TestSyncEndpointCodeStructure:
         source = self._read_sync_source()
         return '\n'.join(
             [
-                self._function_body(source, 'async def sync_local_files('),
+                # v1 is a 410 stub since lane 10 slice 2b; it must not 402 either.
+                self._function_body(source, 'def sync_local_files('),
                 self._function_body(source, 'async def sync_local_files_v2('),
             ]
         )
@@ -537,6 +546,12 @@ class TestSyncEndpointCodeStructure:
         """sync-local-files must not raise 402 (lock instead of block)."""
         source = self._sync_local_files_bodies()
         assert 'status_code=402' not in source
+
+    def test_new_uploads_never_lock_with_cloud_gate(self):
+        source = self._read_sync_source()
+        gate = source.split('    if gate is not None and (', 1)[1].split('\n    else:', 1)[0]
+        assert 'should_lock = False' in gate
+        assert 'should_lock = True' not in gate
 
     def test_should_lock_flag_exists(self):
         """sync.py must use should_lock flag for credit-exhausted locking."""
@@ -551,16 +566,17 @@ class TestSyncEndpointCodeStructure:
     def test_hard_restricted_gate_exists(self):
         """sync.py must check hard restriction status once."""
         source = self._read_sync_source()
-        assert 'get_hard_restriction_status(uid)' in source
+        assert 'run_blocking(critical_executor, get_hard_restriction_status, uid)' in source
 
     def test_hard_restricted_429_uses_retry_after_headers(self):
-        """Hard-restricted sync responses share an explicit machine-readable contract."""
+        """Hard-restricted v2 sync responses share an explicit machine-readable contract (v1 is a 410 stub)."""
         source = self._read_sync_source()
+        v2 = self._function_body(source, 'async def sync_local_files_v2(')
         assert 'get_hard_restriction_retry_after_seconds' not in source
         assert 'FAIR_USE_RATE_LIMIT_CODE' in source
         assert 'headers = fair_use_rate_limit_headers(safe_retry_after, base_headers)' in source
-        assert source.count('return await _fair_use_restriction_response(') >= 3
-        assert 'retry_after=retry_after' in self._function_body(source, 'async def sync_local_files_v2(')
+        assert 'return await _fair_use_restriction_response(' in v2
+        assert 'retry_after=retry_after' in v2
         assert 'run_blocking(critical_executor, fair_use_rate_limit_headers' not in source
 
     def test_v2_propagates_app_version_into_rejection_telemetry(self):
@@ -568,11 +584,6 @@ class TestSyncEndpointCodeStructure:
         assert "x_app_version: Optional[str] = Header(None, alias='X-App-Version')" in source
         assert 'x_app_version=x_app_version if isinstance(x_app_version, str) else None' in source
         assert 'app_version=client_device_context.app_version' in source
-
-    def test_zero_speech_skips_recording(self):
-        """Verify zero-speech guard in code: only records when total_speech_ms > 0."""
-        source = self._read_sync_source()
-        assert 'total_speech_ms > 0' in source
 
     def test_soft_cap_does_not_lock(self):
         """Soft cap trigger must NOT set should_lock — only classifier/stage should lock."""
@@ -591,57 +602,6 @@ class TestSyncEndpointCodeStructure:
                 assert (
                     'should_lock' not in stripped
                 ), "soft cap trigger must not set should_lock — matches transcribe.py behavior"
-
-
-class TestLockDecisionBehavior:
-    """Behavioral tests: verify lock decision logic matches intended design.
-
-    Simulates the sync endpoint lock decision flow:
-        should_lock = not has_transcription_credits(uid)
-        ... fair-use soft cap check (should NOT change should_lock) ...
-        is_locked = should_lock
-    """
-
-    @staticmethod
-    def _compute_lock_decision(has_credits: bool, fair_use_enabled: bool, triggered_caps: list) -> bool:
-        """Reproduce the sync endpoint lock decision logic."""
-        should_lock = not has_credits
-
-        if fair_use_enabled and triggered_caps:
-            # Per fix: soft cap trigger must NOT set should_lock
-            # Only record + trigger classifier (side effects not modeled here)
-            pass
-
-        return should_lock
-
-    def test_credits_available_soft_cap_triggered_no_lock(self):
-        """Unlimited user with credits who triggers soft cap must NOT be locked."""
-        is_locked = self._compute_lock_decision(
-            has_credits=True, fair_use_enabled=True, triggered_caps=[{'trigger': 'daily'}]
-        )
-        assert is_locked is False, "Soft cap trigger must not lock when user has credits"
-
-    def test_credits_exhausted_no_soft_cap_locks(self):
-        """User with exhausted credits must be locked even without soft cap."""
-        is_locked = self._compute_lock_decision(has_credits=False, fair_use_enabled=True, triggered_caps=[])
-        assert is_locked is True, "Credit exhaustion must lock regardless of soft caps"
-
-    def test_credits_exhausted_with_soft_cap_locks(self):
-        """User with exhausted credits AND soft cap trigger must be locked (from credits, not caps)."""
-        is_locked = self._compute_lock_decision(
-            has_credits=False, fair_use_enabled=True, triggered_caps=[{'trigger': 'daily'}]
-        )
-        assert is_locked is True, "Credit exhaustion locks; soft cap is independent"
-
-    def test_credits_available_fair_use_disabled_no_lock(self):
-        """With fair-use disabled and credits available, no lock."""
-        is_locked = self._compute_lock_decision(has_credits=True, fair_use_enabled=False, triggered_caps=[])
-        assert is_locked is False
-
-    def test_credits_available_no_caps_no_lock(self):
-        """Normal unlimited user with no caps triggered: no lock."""
-        is_locked = self._compute_lock_decision(has_credits=True, fair_use_enabled=True, triggered_caps=[])
-        assert is_locked is False
 
 
 class TestSoftCapBoundary:

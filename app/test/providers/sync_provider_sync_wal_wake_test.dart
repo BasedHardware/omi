@@ -1,12 +1,16 @@
 import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:omi/utils/wal_sync_upload.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/l10n/app_localizations_en.dart';
 import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
+import 'package:omi/services/wals/sync_transfer_keep_alive.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -70,6 +74,51 @@ class _FakeWalService implements IWalService {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('old imports trigger upload health only after an observed wait', () async {
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    SyncRateLimiter.instance.clear();
+    var now = DateTime.utc(2026, 9, 26, 12);
+    final events = <String>[];
+    var recoveryWakes = 0;
+    final monitor = CaptureWedgeMonitor(
+      now: () => now,
+      featureGate: () async => false,
+      track: (event, properties) => events.add(event),
+      bleRetry: (_) async {},
+      transferRetry: () async => recoveryWakes++,
+      appBuild: () => 'test',
+      platform: () => 'ios',
+    );
+    final wal = Wal(
+      timerStart: now.subtract(const Duration(hours: 3)).millisecondsSinceEpoch ~/ 1000,
+      codec: BleAudioCodec.opus,
+      seconds: 60,
+      status: WalStatus.miss,
+      storage: WalStorage.disk,
+    );
+
+    final provider = SyncProvider(
+      walService: _FakeWalService(_FakeSyncs([wal])),
+      startBackgroundSync: false,
+      captureWedgeMonitor: monitor,
+    );
+    await provider.initialized;
+    await pumpEventQueue();
+
+    expect(recoveryWakes, 0);
+    expect(monitor.uploadStall, isNull);
+    now = now.add(const Duration(hours: 3));
+    await provider.refreshWals();
+    await pumpEventQueue();
+    expect(recoveryWakes, 1);
+    expect(events, contains('Capture Wedge Detected'));
+    // Upload silence is telemetry-only; the pending-transcriptions chip is its user-facing surface.
+    expect(monitor.visiblePrompt, isNull);
+    provider.dispose();
+    monitor.dispose();
+  });
 
   test('syncWal 202 wakes the transfer coordinator for reconciliation', () async {
     SharedPreferences.setMockInitialValues({});
@@ -144,6 +193,41 @@ void main() {
     provider.dispose();
   });
 
+  test('a network switch mid-upload re-arms recovery instead of a red sync error', () async {
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    SyncRateLimiter.instance.clear();
+
+    final wal = Wal(timerStart: 1000, codec: BleAudioCodec.pcm16, seconds: 30, status: WalStatus.miss);
+    // iOS EADDRNOTAVAIL exactly as package:http surfaces it from the upload.
+    final syncs = _FakeSyncs([wal])
+      ..nextError = http.ClientException(
+        "Can't assign requested address",
+        Uri.parse('https://api.omi.me/v2/sync-local-files?audio_start_seconds=1792927415.0'),
+      );
+    final wakes = <WakeTrigger>[];
+
+    final provider = SyncProvider(
+      walService: _FakeWalService(syncs),
+      startBackgroundSync: true,
+      waitForWalReady: (_) async {},
+      startRecovery: () async {},
+      wakeTransfer: (trigger) async {
+        wakes.add(trigger);
+      },
+    );
+    await provider.initialized;
+
+    await provider.syncWal(wal);
+
+    expect(provider.syncState.hasError, isFalse);
+    expect(provider.syncError, isNull, reason: 'the raw socket error must not reach the sync card');
+    expect(provider.syncState.isIdle, isTrue);
+    expect(wal.status, WalStatus.miss);
+    expect(wakes, [WakeTrigger.cooldownElapsed]);
+    provider.dispose();
+  });
+
   test('permanent localUploadFailures still surface SyncStatus.error', () async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
@@ -197,6 +281,23 @@ void main() {
     provider.dispose();
   });
 
+  test('invalid files and unknown errors never expose a local path', () async {
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    SyncRateLimiter.instance.clear();
+    final wal = Wal(timerStart: 1000, codec: BleAudioCodec.pcm16, seconds: 30, status: WalStatus.miss);
+    final syncs = _FakeSyncs([wal]);
+    final provider = SyncProvider(walService: _FakeWalService(syncs), startBackgroundSync: false);
+    addTearDown(provider.dispose);
+    await provider.initialized;
+    syncs.nextError = InvalidWalContainer();
+    await provider.syncWal(wal);
+    expect(provider.syncError, SyncProvider.invalidSyncFileCode);
+    syncs.nextError = Exception('unexpected /private/file');
+    await provider.syncWal(wal);
+    expect(provider.syncError, SyncProvider.pendingUploadErrorCode);
+  });
+
   test('generic upload failure uses a locale-neutral code with terminal localized failure copy', () async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
@@ -215,7 +316,7 @@ void main() {
     // terminal error card has an explicit Retry action; it must not claim that
     // an automatic retry is already in progress.
     final localizedFailure = AppLocalizationsEn().syncStatusFailed;
-    expect(localizedFailure, contains('Failed'));
+    expect(localizedFailure, 'Upload failed');
     expect(localizedFailure, isNot(contains('retrying')));
     expect(provider.syncError, isNot(contains('connection')));
     provider.dispose();
@@ -227,7 +328,9 @@ void main() {
     SyncRateLimiter.instance.clear();
 
     final wal = Wal(timerStart: 1000, codec: BleAudioCodec.pcm16, seconds: 30, status: WalStatus.miss);
-    final other = Wal(timerStart: 2000, codec: BleAudioCodec.pcm16, seconds: 30, status: WalStatus.miss);
+    final other = Wal(timerStart: 2000, codec: BleAudioCodec.pcm16, seconds: 30, status: WalStatus.miss)
+      ..retryCount = walMaxAutoRetries
+      ..lastRetryAt = 1900;
     final hang = Completer<SyncLocalFilesResponse?>();
     final syncs = _FakeSyncs([wal, other])..hangSyncWal = hang;
     final wakes = <WakeTrigger>[];
@@ -252,6 +355,10 @@ void main() {
 
     expect(syncs.syncWalCalls, 1, reason: 'contended syncWal must not start a parallel upload');
     expect(wakes, [WakeTrigger.userRetry]);
+    expect(other.status, WalStatus.miss,
+        reason: 'coalescing an exhausted transient retry must actually admit that row');
+    expect(other.retryCount, 0);
+    expect(other.lastRetryAt, 0);
 
     hang.complete(SyncLocalFilesResponse(newConversationIds: [], updatedConversationIds: []));
     await first;
@@ -284,6 +391,86 @@ void main() {
 
     expect(SyncRateLimiter.instance.isLimited, isTrue);
     expect(syncs.syncWalCalls, 1, reason: 'device recovery must stay available during an upload cooldown');
+    provider.dispose();
+  });
+
+  test('syncWal holds transfer keep-alive until the upload finishes (#5221)', () async {
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    SyncRateLimiter.instance.clear();
+
+    var starts = 0;
+    var stops = 0;
+    final hang = Completer<SyncLocalFilesResponse?>();
+    final wal = Wal(timerStart: 1000, codec: BleAudioCodec.pcm16, seconds: 30, status: WalStatus.miss);
+    final syncs = _FakeSyncs([wal])..hangSyncWal = hang;
+    final keepAlive = SyncTransferKeepAlive(
+      isAndroid: () => true,
+      start: () async {
+        starts++;
+      },
+      stop: () async {
+        stops++;
+      },
+    );
+
+    final provider = SyncProvider(walService: _FakeWalService(syncs), startBackgroundSync: false, keepAlive: keepAlive);
+    await provider.initialized;
+
+    final upload = provider.syncWal(wal);
+    await Future<void>.delayed(Duration.zero);
+    expect(starts, 1);
+    expect(stops, 0);
+    expect(keepAlive.isHeld, isTrue);
+
+    hang.complete(SyncLocalFilesResponse(newConversationIds: [], updatedConversationIds: []));
+    await upload;
+
+    expect(stops, 1);
+    expect(keepAlive.isHeld, isFalse);
+    provider.dispose();
+  });
+
+  test('Cancel drops the upload lease and delayed provider cleanup leaves a new reader lease held', () async {
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    SyncRateLimiter.instance.clear();
+
+    var stops = 0;
+    final hang = Completer<SyncLocalFilesResponse?>();
+    final wal = Wal(timerStart: 1000, codec: BleAudioCodec.pcm16, seconds: 30, status: WalStatus.miss);
+    final syncs = _FakeSyncs([wal])..hangSyncWal = hang;
+    final keepAlive = SyncTransferKeepAlive(
+      isAndroid: () => true,
+      start: () async {},
+      stop: () async {
+        stops++;
+      },
+    );
+
+    final provider = SyncProvider(
+      walService: _FakeWalService(syncs),
+      startBackgroundSync: false,
+      keepAlive: keepAlive,
+      wakeTransfer: (_) async {},
+    );
+    await provider.initialized;
+
+    final upload = provider.syncWal(wal);
+    await Future<void>.delayed(Duration.zero);
+    expect(keepAlive.isHeld, isTrue);
+
+    provider.cancelSync();
+    expect(keepAlive.isHeld, isFalse);
+    expect(stops, 1);
+
+    final releaseReader = await keepAlive.acquireScoped();
+    hang.complete(SyncLocalFilesResponse(newConversationIds: [], updatedConversationIds: []));
+    await upload;
+    expect(keepAlive.refCount, 1);
+    expect(stops, 1, reason: 'the cancelled upload cannot stop the new reader lease');
+    await releaseReader();
+    expect(stops, 2);
     provider.dispose();
   });
 }

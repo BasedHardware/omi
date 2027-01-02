@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import hashlib
 import importlib.util
 import json
@@ -326,6 +327,126 @@ def test_codemagic_workflow_contract_accepts_current_production_configuration():
     assert GUARDS.check_codemagic_release_publishers() == []
 
 
+@pytest.mark.parametrize("replacement", ("", "--latest=true"))
+def test_desktop_release_must_opt_out_of_repository_latest(tmp_path, monkeypatch, replacement):
+    errors = _errors_after(tmp_path, monkeypatch, "--latest=false", replacement)
+    assert any("gh release create must pass --latest=false" in error for error in errors), errors
+
+
+def test_release_notes_require_verified_runtime_receipt():
+    document = yaml.safe_load((REPO_ROOT / "codemagic.yaml").read_text())
+    publication = next(step["script"] for step in document["workflows"]["omi-desktop-swift-release"]["scripts"] if step.get("name") == "Create GitHub release")
+    notes_command = next(line for line in publication.splitlines() if line.startswith("CHANGELOG_MD="))
+    assert '--runtime-smoke-result "$BUILD_DIR/desktop-smoke-result.json"' in notes_command
+    assert "||" not in notes_command
+
+
+def _module_bool_constant(path: Path, name: str) -> bool:
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
+            assert isinstance(node.value, ast.Constant) and isinstance(node.value.value, bool), name
+            return node.value.value
+    raise AssertionError(f"{name} not found in {path}")
+
+
+def _module_str_constant(path: Path, name: str) -> str:
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
+            assert isinstance(node.value, ast.Constant) and isinstance(node.value.value, str), name
+            return node.value.value
+    raise AssertionError(f"{name} not found in {path}")
+
+
+def test_play_held_changes_flags_agree():
+    # The Play commit flag and the tag lane's upload move together (its alpha
+    # promotion commits through the flag). android-internal-auto has no static
+    # flag: Play flipped five times by 2026-11-21, so its script step follows
+    # Play's answer and records the mode the dispatcher reports on.
+    promote = _module_bool_constant(REPO_ROOT / "app/scripts/mobile_store_promote.py", "CHANGES_NOT_SENT_FOR_REVIEW")
+    workflows = yaml.safe_load((REPO_ROOT / "codemagic.yaml").read_text(encoding="utf-8"))["workflows"]
+    prod_internal = workflows["android-prod-internal"]["scripts"][-1]["script"]
+    assert ("--changes-not-sent-for-review" in prod_internal) == promote
+
+    auto = workflows["android-internal-auto"]
+    assert "google_play" not in auto["publishing"]
+    step_name = _module_str_constant(REPO_ROOT / ".github/scripts/mobile_distribution.py", "PLAY_INTERNAL_PUBLISH_STEP")
+    steps = [step for step in auto["scripts"] if isinstance(step, dict) and step.get("name") == step_name]
+    assert len(steps) == 1, step_name
+    assert auto["scripts"][-1] is steps[0], "Play publish must run after the AAB build"
+    assert "python3 scripts/play_internal_publish.py" in steps[0]["script"]
+    assert "--changes-not-sent-for-review" not in steps[0]["script"]
+    assert "--out-dir build/play-internal-publish" in steps[0]["script"]
+    assert "build/play-internal-publish/*.json" in auto["artifacts"]
+
+
+def test_android_prod_internal_publisher_holds_changes_for_console_review():
+    document = yaml.safe_load((REPO_ROOT / "codemagic.yaml").read_text(encoding="utf-8"))
+    workflow = document["workflows"]["android-prod-internal"]
+    publisher = workflow["publishing"]
+
+    assert "google_play" not in publisher
+    build_script = workflow["scripts"][-1]["script"]
+    assert build_script.index("flutter build appbundle") < build_script.index(
+        ".omi-android-prod-internal-build-identity"
+    )
+    assert 'echo "BUILD_NAME=$BUILD_NAME" >> "$CM_ENV"' in build_script
+    assert 'echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$CM_ENV"' in build_script
+    assert (
+        "printf '%s\\n%s\\n%s\\n%s\\n' \"$BUILD_NAME\" \"$BUILD_NUMBER\" \"${CM_TAG:?CM_TAG is required}\""
+        in build_script
+    )
+    assert '"${CM_BUILD_ID:?CM_BUILD_ID is required}"' in build_script
+    assert ".omi-android-prod-internal-build-identity\"\n" in workflow["scripts"][0]["script"]
+
+    post_publish = publisher["scripts"]
+    assert len(post_publish) == 1
+    promotion_script = post_publish[0]["script"]
+    assert "if [[ ! -f \"$IDENTITY\" ]]" in promotion_script
+    assert "--confirm promote-internal-to-alpha" in promotion_script
+    assert "--platform android" in promotion_script
+    assert "--version \"${PROMOTE_BUILD_NAME:?missing Android build name}\"" in promotion_script
+    assert "--android-build \"${PROMOTE_BUILD_NUMBER:?missing Android build number}\"" in promotion_script
+    assert "--build-tag \"${PROMOTE_BUILD_TAG:?missing Android release tag}\"" in promotion_script
+    assert "--build-id \"${PROMOTE_BUILD_ID:?missing Codemagic build ID}\"" in promotion_script
+
+
+@pytest.mark.parametrize("bundles,upload_status", [(0, 0), (2, 0), (1, 1), (1, 0)])
+def test_tagged_play_upload_binds_receipt_to_one_successful_bundle(tmp_path, bundles, upload_status):
+    workflow = yaml.safe_load((REPO_ROOT / "codemagic.yaml").read_text())["workflows"]["android-prod-internal"]
+    script = workflow["scripts"][-1]["script"]
+    start = script.index("bundles=(")
+    assert script.index("flutter build appbundle") < start
+    assert script.index("bash scripts/shorebird_release.sh android") < start
+    folder = Path("build/app/outputs/bundle/prodRelease")
+    (tmp_path / folder).mkdir(parents=True)
+    for i in range(bundles):
+        (tmp_path / folder / f"app-{i}.aab").touch()
+    stub = tmp_path / "google-play"
+    stub.write_text(f"#!/bin/bash\nprintf '%s\\n' \"$@\" >> args\nexit {upload_status}\n")
+    stub.chmod(0o700)
+    tag, run = "v1.0.612+1789-r1-android-cm", "a" * 24
+    result = subprocess.run(
+        ["/bin/bash", "-c", script[:script.index("\n")] + "\n" + script[start:]],
+        cwd=tmp_path,
+        env=dict(HOME=str(tmp_path), PATH=str(tmp_path), CM_TAG=tag, CM_BUILD_ID=run,
+                 BUILD_NAME="1.0.612", BUILD_NUMBER="1791"),
+    )
+    receipt = tmp_path / ".omi-android-prod-internal-build-identity"
+    success = bundles == 1 and upload_status == 0
+    assert (result.returncode == 0) == success
+    assert receipt.exists() == success
+    if success:
+        assert receipt.read_text().splitlines() == ["1.0.612", "1791", tag, run]
+    if bundles != 1:
+        assert not (tmp_path / "args").exists()
+    else:
+        assert (tmp_path / "args").read_text().splitlines() == [
+            "bundles", "publish", "--credentials", "@env:GCLOUD_SERVICE_ACCOUNT_CREDENTIALS",
+            "--bundle", str(folder / "app-0.aab"), "--track", "internal", "--changes-not-sent-for-review",
+            "--release-name", f"{tag} [{run}]",
+        ]
+
+
 def _mobile_trigger_errors_after(tmp_path: Path, monkeypatch, old: str, new: str) -> list[str]:
     codemagic = tmp_path / "codemagic.yaml"
     shutil.copy2(REPO_ROOT / "codemagic.yaml", codemagic)
@@ -352,6 +473,25 @@ def test_mobile_codemagic_dispatcher_is_production_safe(tmp_path, monkeypatch):
     monkeypatch.setattr(GUARDS, "ROOT", tmp_path)
 
     assert GUARDS.check_mobile_codemagic_release_triggers() == []
+
+
+@pytest.mark.parametrize("workflow_id", ["ios-internal-auto", "android-internal-auto"])
+@pytest.mark.parametrize("regression", ["when", "triggering", "first script"])
+def test_mobile_dispatcher_owns_selection_before_source_checkout(tmp_path, monkeypatch, workflow_id, regression):
+    # A backend-only tip can follow an app change before Codemagic clones main.
+    # A workflow-level changeset skips the build before the dispatcher pin runs.
+    document = yaml.safe_load((REPO_ROOT / "codemagic.yaml").read_text())
+    workflow = document["workflows"][workflow_id]
+    if regression == "when":
+        workflow["when"] = {"changeset": {"includes": ["app/**"]}}
+    elif regression == "triggering":
+        workflow["triggering"] = {"events": ["push"]}
+    else:
+        workflow["scripts"].insert(0, {"script": "echo building branch tip"})
+    (tmp_path / "codemagic.yaml").write_text(yaml.safe_dump(document))
+    monkeypatch.setattr(GUARDS, "ROOT", tmp_path)
+    errors = GUARDS.check_mobile_codemagic_release_triggers()
+    assert any(workflow_id in error and regression in error for error in errors), errors
 
 
 def test_mobile_codemagic_trigger_guard_rejects_legacy_github_dispatcher(tmp_path, monkeypatch):
@@ -460,6 +600,23 @@ def test_mobile_codemagic_dispatcher_guard_rejects_missing_dispatch_command(tmp_
     errors = GUARDS.check_mobile_codemagic_release_triggers()
 
     assert errors == ["mobile internal build dispatcher must invoke dispatch_mobile_internal_builds.py"], errors
+
+
+def test_mobile_codemagic_dispatcher_guard_rejects_missing_pipefail(tmp_path, monkeypatch):
+    codemagic = tmp_path / "codemagic.yaml"
+    shutil.copy2(REPO_ROOT / "codemagic.yaml", codemagic)
+    dispatcher = tmp_path / ".github/workflows/mobile_internal_build.yml"
+    dispatcher.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(REPO_ROOT / ".github/workflows/mobile_internal_build.yml", dispatcher)
+    dispatcher_script = tmp_path / ".github/scripts/dispatch_mobile_internal_builds.py"
+    dispatcher_script.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(REPO_ROOT / ".github/scripts/dispatch_mobile_internal_builds.py", dispatcher_script)
+    _mutate(dispatcher, "          set -euo pipefail\n", "")
+    monkeypatch.setattr(GUARDS, "ROOT", tmp_path)
+
+    errors = GUARDS.check_mobile_codemagic_release_triggers()
+
+    assert errors == ["mobile internal build dispatcher must enable pipefail"], errors
 
 
 def test_mobile_codemagic_dispatcher_guard_rejects_missing_workflow_target(tmp_path, monkeypatch):
@@ -968,6 +1125,62 @@ def test_firmware_release_metadata_reports_status_when_shell_has_no_output(tmp_p
     )
 
     assert GUARDS.check_firmware_release_metadata() == ["firmware release body smoke failed: exit 9"]
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    (
+        "none",
+        "no-stage",
+        "no-promote",
+        "no-publish",
+        "comment-only",
+        "unguarded-publish",
+        "no-helper",
+        "rename-zip",
+        "omit-zip",
+        "corrupt-zip",
+    ),
+)
+def test_firmware_ota_guard_follows_workflow_and_exercises_assets(tmp_path, monkeypatch, mutation):
+    workflow = tmp_path / ".github/workflows/firmware_release.yml"
+    helper = tmp_path / "omi/firmware/scripts/ci/cv1_release.py"
+    boot_helper = helper.with_name("cv1_bootloader.py")
+    policy = tmp_path / "omi/firmware/bootloader/cv1-bootloader-policy.json"
+    for target in (workflow, helper, boot_helper, policy):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(REPO_ROOT / target.relative_to(tmp_path), target)
+    if mutation.startswith("no-") and mutation != "no-helper":
+        command = mutation.removeprefix("no-")
+        workflow.write_text(workflow.read_text().replace(f"cv1_release.py {command}", "cv1_release.py prepare"))
+    elif mutation == "comment-only":
+        workflow.write_text(
+            workflow.read_text().replace(
+                "run: python3 omi/firmware/scripts/ci/cv1_release.py publish",
+                "run: echo skipped # python3 omi/firmware/scripts/ci/cv1_release.py publish",
+            )
+        )
+    elif mutation == "unguarded-publish":
+        workflow.write_text(workflow.read_text().replace("${{ inputs.publish == 'publish' }}", "${{ always() }}"))
+    elif mutation == "no-helper":
+        helper.unlink()
+    elif mutation == "rename-zip":
+        helper.write_text(helper.read_text().replace("Omi_CV1_OTA_v{ver}.zip", "wrong_v{ver}.bin"))
+    elif mutation == "omit-zip":
+        helper.write_text(
+            helper.read_text().replace("for name in asset_names(ver)),", "for name in asset_names(ver)[1:]),")
+        )
+    elif mutation == "corrupt-zip":
+        helper.write_text(
+            helper.read_text().replace(
+                "out.writestr(item['file'], archive.read(item['file']))", "out.writestr(item['file'], b'corrupt')"
+            )
+        )
+    monkeypatch.setattr(GUARDS, "ROOT", tmp_path)
+
+    errors = GUARDS.check_firmware_ota_assets(workflow)
+
+    assert bool(errors) == (mutation != "none"), errors
 
 
 def test_desktop_promotion_guard_rejects_reintroduced_qualification_trigger(tmp_path, monkeypatch):

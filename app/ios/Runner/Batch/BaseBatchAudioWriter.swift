@@ -1,5 +1,287 @@
 import Foundation
 
+/// Free space on a volume. Counting purgeable space asks the CacheDelete service, so that
+/// happens only when the plain figure is close to the floors that stop capture or start cleanup.
+enum OmiFreeDiskSpace {
+    static let nearFloorBytes: Int64 = 4 * 1024 * 1024 * 1024
+
+    /// Call off the main thread.
+    static func bytes(at url: URL) -> Int64? {
+        // omi-perf-allow: swift-sync-disk-space-on-main -- both callers run on a utility queue
+        let plain = (try? url.resourceValues(forKeys: [.volumeAvailableCapacityKey]))?.volumeAvailableCapacity
+        if let plain, Int64(plain) >= nearFloorBytes { return Int64(plain) }
+        // omi-perf-allow: swift-sync-disk-space-on-main -- both callers run on a utility queue
+        let withPurgeable = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        return withPurgeable?.volumeAvailableCapacityForImportantUsage ?? plain.map(Int64.init)
+    }
+}
+
+/// Preferences read on every BLE packet, re-read only after a defaults write.
+/// `didChangeNotification` is posted synchronously on the writing thread, so a
+/// reader that runs after a write in this process always sees that write.
+final class DefaultsSnapshot<Value> {
+    private let defaults: UserDefaults
+    private let read: (UserDefaults) -> Value
+    private let lock = NSLock()
+    private var revision = 0
+    private var cached: (revision: Int, value: Value)?
+    private var observer: NSObjectProtocol?
+
+    init(defaults: UserDefaults, read: @escaping (UserDefaults) -> Value) {
+        self.defaults = defaults
+        self.read = read
+        observer = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: nil
+        ) { [weak self] _ in self?.invalidate() }
+    }
+
+    deinit { observer.map(NotificationCenter.default.removeObserver) }
+
+    var value: Value {
+        lock.lock()
+        let current = revision
+        if let cached, cached.revision == current {
+            lock.unlock()
+            return cached.value
+        }
+        lock.unlock()
+        // Read outside the lock. A write that lands meanwhile moves the revision,
+        // so this value is used once and never served as current afterwards.
+        let fresh = read(defaults)
+        lock.lock()
+        cached = (current, fresh)
+        lock.unlock()
+        return fresh
+    }
+
+    private func invalidate() {
+        lock.lock()
+        revision &+= 1
+        lock.unlock()
+    }
+}
+
+/// The persistent capture authorization shared by every live native batch sink.
+///
+/// Flutter writes this as JSON so native capture can continue making the
+/// admission decision while the Flutter engine is suspended or gone. A
+/// revision is stamped onto work admitted by a callback and checked again at
+/// the write boundary; this retires audio that was queued before a mute or
+/// policy transition became visible.
+struct CaptureAdmissionPolicy: Equatable {
+    static let defaultsKey = "flutter.capturePolicy"
+
+    enum ProcessUpdateResult: Equatable {
+        case applied
+        case stale(currentRevision: Int64)
+        case persistenceNotReady
+    }
+
+    let muted: Bool
+    let revision: Int64
+
+    // Native callbacks may arrive while Flutter is suspended, so this latch
+    // is process-scoped and protected independently of UserDefaults. It is
+    // reset only when the process exits; durable preferences initialize a new
+    // process.
+    private static let processLock = NSLock()
+    private static var processLatch: CaptureAdmissionPolicy?
+    // Decode memo for callers without their own decoder (writer, connect
+    // gate). It caches parsing only, never authorization: every load still
+    // reads the current defaults value, and only an exact string match skips
+    // the JSON decode. Guarded by processLock, never held across a decode.
+    private static var sharedRaw: String?
+    private static var sharedPolicy: CaptureAdmissionPolicy?
+    private static var sharedDecodes = 0
+
+    /// Resolve the canonical policy, with a conservative compatibility path
+    /// for clients that have not started writing it yet. Once the canonical
+    /// key exists, every malformed or unsupported value denies new capture.
+    static func load(from defaults: UserDefaults, decoder: CaptureAdmissionPolicyDecoder? = nil) -> CaptureAdmissionPolicy {
+        durablePolicy(from: defaults, decoder: decoder).latched()
+    }
+
+    /// This durable policy under the current process mute latch. Callers that cache the
+    /// durable value still call this for every packet.
+    func latched() -> CaptureAdmissionPolicy {
+        Self.processLock.lock()
+        defer { Self.processLock.unlock() }
+        // A native mute remains authoritative until an explicit unmute command
+        // is accepted. This covers a failed SharedPreferences write: the old
+        // durable value may still be unmuted while this process remains muted.
+        if let latch = Self.processLatch, latch.muted {
+            return CaptureAdmissionPolicy(muted: true, revision: max(latch.revision, revision))
+        }
+        // The latch is deny-only. When it is clear, the durable preference
+        // remains authoritative, including malformed/muted fail-closed state.
+        return self
+    }
+
+    /// Apply a process-lifetime native transition. Mute is applied before the
+    /// caller persists to UserDefaults. Unmute is released only when the
+    /// durable canonical value already matches the requested revision.
+    static func applyProcessUpdate(
+        muted: Bool,
+        revision: Int64,
+        defaults: UserDefaults
+    ) -> ProcessUpdateResult {
+        let durable = durablePolicy(from: defaults)
+        processLock.lock()
+        defer { processLock.unlock() }
+
+        let currentRevision = max(processLatch?.revision ?? 0, durable.revision)
+        guard revision >= currentRevision else {
+            return .stale(currentRevision: currentRevision)
+        }
+        if !muted, durable != CaptureAdmissionPolicy(muted: false, revision: revision) {
+            return .persistenceNotReady
+        }
+        processLatch = CaptureAdmissionPolicy(muted: muted, revision: revision)
+        return .applied
+    }
+
+    /// Returns the native high-water revision for a Flutter engine recreated
+    /// without restarting the process.
+    static func currentProcessRevision() -> Int64 {
+        processLock.lock()
+        defer { processLock.unlock() }
+        return processLatch?.revision ?? 0
+    }
+
+    /// Strictly decode the integer revision supplied over a Flutter channel.
+    /// NSNumber's boolean representation is intentionally rejected.
+    static func channelRevision(_ value: Any?) -> Int64? {
+        guard let number = value as? NSNumber else { return nil }
+        switch String(cString: number.objCType) {
+        case "s", "i", "l", "q":
+            return number.int64Value
+        case "S", "I", "L", "Q":
+            let unsigned = number.uint64Value
+            return unsigned <= UInt64(Int64.max) ? Int64(unsigned) : nil
+        default:
+            return nil
+        }
+    }
+
+    /// Test-only reset for the process-scoped state.
+    static func resetProcessLatchForTesting() {
+        processLock.lock()
+        processLatch = nil
+        sharedRaw = nil
+        sharedPolicy = nil
+        sharedDecodes = 0
+        processLock.unlock()
+    }
+
+    /// Test-only count of canonical decodes done by the shared memo.
+    static func sharedDecodeCountForTesting() -> Int {
+        processLock.lock()
+        defer { processLock.unlock() }
+        return sharedDecodes
+    }
+
+    static func durablePolicy(from defaults: UserDefaults, decoder: CaptureAdmissionPolicyDecoder? = nil) -> CaptureAdmissionPolicy {
+        let value = defaults.object(forKey: defaultsKey)
+        guard value != nil else {
+            return CaptureAdmissionPolicy(
+                muted: defaults.bool(forKey: "flutter.deviceMuted") || defaults.bool(forKey: "flutter.batchMuted"),
+                revision: 0
+            )
+        }
+
+        guard let raw = value as? String else { return CaptureAdmissionPolicy(muted: true, revision: 0) }
+        if let decoder { return decoder.decode(raw) }
+        return sharedDecode(raw)
+    }
+
+    /// Exact-string memo of `decodeCanonical`; a changed, malformed or
+    /// oversized value always decodes again (and fails closed).
+    private static func sharedDecode(_ raw: String) -> CaptureAdmissionPolicy {
+        processLock.lock()
+        if sharedRaw == raw, let cached = sharedPolicy {
+            processLock.unlock()
+            return cached
+        }
+        processLock.unlock()
+        let decoded = decodeCanonical(raw)
+        processLock.lock()
+        defer { processLock.unlock() }
+        sharedDecodes += 1
+        // Do not retain an arbitrarily large malformed preference on the hot path.
+        if raw.utf8.count <= 4_096 {
+            sharedRaw = raw
+            sharedPolicy = decoded
+        } else {
+            sharedRaw = nil
+            sharedPolicy = nil
+        }
+        return decoded
+    }
+
+    static func decodeCanonical(_ raw: String) -> CaptureAdmissionPolicy {
+        guard let data = raw.data(using: .utf8),
+              !data.isEmpty,
+              data.count <= 4_096,
+              let json = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]),
+              let object = json as? [String: Any],
+              Set(object.keys) == Set(["version", "revision", "muted"]),
+              let version = strictInteger(object["version"]),
+              version == 1,
+              let revision = strictInteger(object["revision"]),
+              revision >= 0,
+              let muted = strictBoolean(object["muted"]) else {
+            // A present-but-invalid canonical policy must never reopen the
+            // microphone or BLE sink through a legacy boolean.
+            return CaptureAdmissionPolicy(muted: true, revision: 0)
+        }
+        return CaptureAdmissionPolicy(muted: muted, revision: revision)
+    }
+
+    /// Whether work admitted under `admittedRevision` may cross the native
+    /// write boundary under the current policy.
+    func permits(admittedRevision: Int64) -> Bool {
+        !muted && revision == admittedRevision
+    }
+
+    private static func strictInteger(_ value: Any?) -> Int64? {
+        guard let number = value as? NSNumber, String(cString: number.objCType) == "q" else { return nil }
+        return number.int64Value
+    }
+
+    private static func strictBoolean(_ value: Any?) -> Bool? {
+        guard let number = value as? NSNumber, String(cString: number.objCType) == "c" else { return nil }
+        return number.boolValue
+    }
+}
+
+/// Memoizes decoding, never authorization. Queue-confined to its reader (the
+/// BLE manager's main queue). Each load still reads the current defaults value
+/// and checks the process mute latch. Exact string equality also invalidates
+/// malformed values and changes that accidentally reuse a revision.
+final class CaptureAdmissionPolicyDecoder {
+    private var raw: String?
+    private var policy: CaptureAdmissionPolicy?
+    private let parse: (String) -> CaptureAdmissionPolicy
+
+    init(parse: @escaping (String) -> CaptureAdmissionPolicy = CaptureAdmissionPolicy.decodeCanonical) {
+        self.parse = parse
+    }
+
+    func decode(_ value: String) -> CaptureAdmissionPolicy {
+        if raw == value, let policy { return policy }
+        let decoded = parse(value)
+        // Do not retain an arbitrarily large malformed preference on the hot path.
+        if value.utf8.count <= 4_096 {
+            raw = value
+            policy = decoded
+        } else {
+            raw = nil
+            policy = nil
+        }
+        return decoded
+    }
+}
+
 /// Shared file mechanics for native batch (offline) capture sinks. Subclasses decide
 /// *policy* — which frames to write, file naming, and when to rotate/finalize — while
 /// this base owns the *mechanics* every sink must get right identically:
@@ -32,7 +314,9 @@ class BaseBatchAudioWriter {
     private var recovered = false
     private var closeSyncFailed = false
 
-    private let fsyncIntervalMs: Int64 = 2_000
+    /// Longest stretch of written audio a crash may lose. Subclasses may relax it
+    /// while another device still holds the same audio.
+    var fsyncIntervalMs: Int64 { 2_000 }
     private let minFreeBytes: Int64 = 200 * 1024 * 1024 // stop below 200 MB free
     let partSuffix = "part"
 
@@ -45,7 +329,10 @@ class BaseBatchAudioWriter {
         writeData: @escaping (FileHandle, Data) throws -> Void = { try $0.write(contentsOf: $1) }
     ) {
         self.tag = tag
-        self.queue = queue ?? DispatchQueue(label: queueLabel)
+        // BLE batch and flash-drain writes are background file IO. Utility QoS
+        // keeps them off performance cores. Callers that pass a queue (phone-mic
+        // capture) keep that queue's class. Frames are enqueued, not dropped.
+        self.queue = queue ?? DispatchQueue(label: queueLabel, qos: .utility)
         self.recoveryPrefix = recoveryPrefix
         self.writeData = writeData
     }
@@ -90,18 +377,16 @@ class BaseBatchAudioWriter {
         }
 
         let url = dir.appendingPathComponent(fileName)
-        if !FileManager.default.fileExists(atPath: url.path) {
-            FileManager.default.createFile(atPath: url.path, contents: nil)
-        }
-        guard let fh = try? FileHandle(forWritingTo: url) else {
+        // Reserve a new cut exclusively. A stale part belongs to recovery.
+        let fd = Darwin.open(url.path, O_WRONLY | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR)
+        guard fd >= 0 else {
             NSLog("[\(tag)] open failed for \(fileName)")
             return false
         }
-        let end = (try? fh.seekToEnd()) ?? 0 // append-safe (same-second restart reuses the file)
-        fileHandle = fh
+        fileHandle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         currentURL = url
         currentStartSec = startSec
-        currentBytes = Int64(end)
+        currentBytes = 0
         currentFrames = 0
         lastFsyncMs = nowMs
         onOpenedLocked(url)
@@ -172,11 +457,10 @@ class BaseBatchAudioWriter {
                 if currentBytes > 0, synced {
                     // Atomically promote .bin.part -> .bin so it becomes ingestable.
                     let finalURL = part.deletingPathExtension() // strip ".part" -> "....bin"
-                    try? FileManager.default.removeItem(at: finalURL)
                     do {
                         try FileManager.default.moveItem(at: part, to: finalURL)
                         NSLog("[\(tag)] finalized \(finalURL.lastPathComponent) (\(currentFrames) frames, \(currentBytes) bytes, reason=\(reason))")
-                        notifyFinalized(finalURL.lastPathComponent)
+                        onFinalizedLocked(finalURL, reason: reason)
                     } catch {
                         NSLog("[\(tag)] finalize failed: \(error)")
                     }
@@ -215,8 +499,7 @@ class BaseBatchAudioWriter {
               data.count <= 4_096,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let geolocation = json["geolocation"],
-              JSONSerialization.isValidJSONObject(geolocation),
-              let geolocationData = try? JSONSerialization.data(withJSONObject: geolocation) else { return nil }
+              let geolocationData = try? SafeJSON.data(withJSONObject: geolocation) else { return nil }
         return String(data: geolocationData, encoding: .utf8)
     }
 
@@ -251,7 +534,8 @@ class BaseBatchAudioWriter {
 
     /// Notify Dart that a file finalized, so the recordings list rescans without
     /// waiting for a BLE disconnect.
-    private func notifyFinalized(_ fileName: String) {
+    func onFinalizedLocked(_ file: URL, reason: String) {
+        let fileName = file.lastPathComponent
         DispatchQueue.main.async {
             OmiBleManager.shared.flutterApi?.onBatchRecordingFinalized(fileName: fileName) { _ in }
         }
@@ -267,11 +551,11 @@ class BaseBatchAudioWriter {
         ) else { return }
         for url in items {
             let name = url.lastPathComponent
-            guard name.hasPrefix(recoveryPrefix), name.hasSuffix(".bin.\(partSuffix)") else { continue }
-            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            guard (name.hasPrefix(recoveryPrefix) || (recoveryPrefix == "audio_omibatch_" && name.hasPrefix("audio_omibatchoverflow_"))), name.hasSuffix(".bin.\(partSuffix)") else { continue }
+            guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else { continue }
             if size > 0 {
                 let finalURL = url.deletingPathExtension()
-                try? FileManager.default.moveItem(at: url, to: finalURL)
+                guard (try? FileManager.default.moveItem(at: url, to: finalURL)) != nil else { continue }
                 NSLog("[\(tag)] recovered stale batch file -> \(finalURL.lastPathComponent)")
             } else {
                 try? FileManager.default.removeItem(at: url)
@@ -291,14 +575,10 @@ class BaseBatchAudioWriter {
     // MARK: - Helpers
 
     private func freeBytes(at dir: URL) -> Int64 {
-        if let vals = try? dir.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
-            let cap = vals.volumeAvailableCapacityForImportantUsage {
-            return cap
-        }
-        return Int64.max
+        OmiFreeDiskSpace.bytes(at: dir) ?? Int64.max
     }
 
     private func setStorageFullFlag(_ full: Bool) {
-        UserDefaults.standard.set(full, forKey: "flutter.batchStorageFull")
+        try? SafeDefaults.store(.bool(full), forKey: "flutter.batchStorageFull")
     }
 }

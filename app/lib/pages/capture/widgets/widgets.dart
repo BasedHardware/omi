@@ -1,158 +1,96 @@
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
 
-import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
-import 'package:omi/backend/schema/message_event.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
+import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/home/firmware_update.dart';
 import 'package:omi/pages/home/omiglass_ota_update.dart';
-import 'package:omi/pages/speech_profile/page.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/device_provider.dart';
-import 'package:omi/providers/home_provider.dart';
-import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/widgets/conversation_photo_image.dart';
 import 'package:omi/widgets/photos_grid.dart';
 import 'package:omi/widgets/transcript.dart';
 
-class SpeechProfileCardWidget extends StatelessWidget {
-  const SpeechProfileCardWidget({super.key});
+/// A Home prompt row (Teach Omi your voice, Update firmware): the Home row shape with the prompt's
+/// icon in the tile, its label, and a chevron; a dot marks a setup step still to do.
+class HomePromptCardRow extends StatelessWidget {
+  const HomePromptCardRow({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.subtitle,
+    this.badge = false,
+    this.onDismiss,
+  });
+
+  final IconData icon;
+  final String label;
+
+  /// One quiet line under the label, for a prompt that needs to say what it is.
+  final String? subtitle;
+  final VoidCallback onTap;
+  final bool badge;
+  final VoidCallback? onDismiss;
 
   @override
   Widget build(BuildContext context) {
-    return Consumer<HomeProvider>(
-      builder: (context, provider, child) {
-        if (provider.isLoading) return const SizedBox();
-        return provider.hasSpeakerProfile
-            ? const SizedBox()
-            : Consumer<DeviceProvider>(
-                builder: (context, device, child) {
-                  if (device.pairedDevice == null ||
-                      !device.isConnected ||
-                      device.pairedDevice?.firmwareRevision == '1.0.2') {
-                    return const SizedBox();
-                  }
-                  return Stack(
-                    children: [
-                      GestureDetector(
-                        onTap: () async {
-                          PlatformManager.instance.analytics.pageOpened('Speech Profile Memories');
-                          bool hasSpeakerProfile = SharedPreferencesUtil().hasSpeakerProfile;
-                          await routeToPage(context, const SpeechProfilePage());
-                          final newHasSpeakerProfile = SharedPreferencesUtil().hasSpeakerProfile;
-                          if (hasSpeakerProfile != newHasSpeakerProfile) {
-                            if (!context.mounted) return;
-                            await context.read<CaptureProvider>().onRecordProfileSettingChanged();
-                            if (!context.mounted) return;
-                            context.read<HomeProvider>().setSpeakerProfile(newHasSpeakerProfile);
-                          }
-                        },
-                        child: Container(
-                          decoration: const BoxDecoration(
-                            color: Color(0xFF1F1F25),
-                            borderRadius: BorderRadius.all(Radius.circular(24)),
-                          ),
-                          margin: const EdgeInsets.fromLTRB(16, 15, 16, 0),
-                          padding: const EdgeInsets.all(16),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Expanded(
-                                child: Row(
-                                  children: [
-                                    const Icon(Icons.multitrack_audio),
-                                    const SizedBox(width: 16),
-                                    Text(
-                                      context.l10n.teachOmiYourVoice,
-                                      style: const TextStyle(color: Colors.white, fontSize: 16),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const Icon(Icons.arrow_forward_ios, color: Colors.white, size: 16),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const Positioned(
-                        top: 6,
-                        right: 24,
-                        child: Icon(Icons.fiber_manual_record, color: Colors.red, size: 16.0),
-                      ),
-                    ],
-                  );
-                },
-              );
-      },
+    return HomeRowShell(
+      tile: HomeRowTile(child: Icon(icon, size: 20, color: OmiColors.textPrimary)),
+      title: label,
+      subtitle: subtitle,
+      semanticsLabel: subtitle == null ? label : '$label, $subtitle',
+      actionTrailing: onDismiss != null,
+      onDismiss: onDismiss,
+      // A prompt with a second line says an amount: at the largest text sizes both lines wrap, not cut.
+      titleMaxLines: onDismiss == null ? 1 : (subtitle == null ? 2 : 3),
+      subtitleMaxLines: 3,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (badge) ...[
+            Icon(Icons.fiber_manual_record, color: OmiColors.accent, size: 10),
+            const SizedBox(width: OmiSpacing.xs),
+          ],
+          if (onDismiss == null)
+            HomeRowShell.chevron()
+          else
+            OmiIconButton(
+              key: const ValueKey('home-setup-dismiss'),
+              label: MaterialLocalizations.of(context).closeButtonTooltip,
+              icon: const Icon(Icons.close_rounded, size: 18),
+              color: OmiColors.textTertiary,
+              onPressed: onDismiss,
+            ),
+        ],
+      ),
+      onTap: onTap,
     );
   }
 }
 
-class UpdateFirmwareCardWidget extends StatelessWidget {
-  const UpdateFirmwareCardWidget({super.key});
+/// Whether [device] is an OmiGlass, whose firmware updates over its own OTA page.
+bool isOmiGlassDevice(BtDevice? device) =>
+    device?.type == DeviceType.openglass || (device?.name.toLowerCase().contains('glass') ?? false);
 
-  @override
-  Widget build(BuildContext context) {
-    return Consumer<DeviceProvider>(
-      builder: (context, provider, child) {
-        if (!provider.havingNewFirmware) return const SizedBox();
-
-        final isOmiGlass = provider.pairedDevice?.type == DeviceType.openglass ||
-            (provider.pairedDevice?.name.toLowerCase().contains('glass') ?? false);
-
-        return Stack(
-          children: [
-            GestureDetector(
-              onTap: () {
-                PlatformManager.instance.analytics.pageOpened('Update Firmware Memories');
-                if (isOmiGlass) {
-                  routeToPage(
-                    context,
-                    OmiGlassOtaUpdate(
-                      device: provider.pairedDevice,
-                      latestFirmwareDetails: provider.latestOmiGlassFirmwareDetails,
-                    ),
-                  );
-                } else {
-                  routeToPage(context, FirmwareUpdate(device: provider.pairedDevice));
-                }
-              },
-              child: Container(
-                decoration: const BoxDecoration(
-                  color: Color(0xFF1F1F25),
-                  borderRadius: BorderRadius.all(Radius.circular(20)),
-                ),
-                margin: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                padding: const EdgeInsets.all(16),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Expanded(
-                      child: Row(
-                        children: [
-                          const Icon(Icons.upload),
-                          const SizedBox(width: 16),
-                          Text(
-                            isOmiGlass ? 'Update OmiGlass Firmware' : context.l10n.updateOmiFirmware,
-                            style: const TextStyle(color: Colors.white, fontSize: 16),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const Icon(Icons.arrow_forward_ios, color: Colors.white, size: 16),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        );
-      },
+/// Opens the firmware update for the paired device: OmiGlass's OTA page, or the Omi update page.
+void openFirmwareUpdate(BuildContext context, DeviceProvider provider) {
+  PlatformManager.instance.analytics.pageOpened('Update Firmware Memories');
+  if (isOmiGlassDevice(provider.pairedDevice)) {
+    routeToPage(
+      context,
+      OmiGlassOtaUpdate(device: provider.pairedDevice, latestFirmwareDetails: provider.latestOmiGlassFirmwareDetails),
+      fullWindow: true,
     );
+  } else {
+    routeToPage(context, FirmwareUpdate(device: provider.pairedDevice), fullWindow: true);
   }
 }
 
@@ -177,7 +115,7 @@ class PhotosPreviewWidget extends StatelessWidget {
               child: AspectRatio(
                 aspectRatio: 800 / 600,
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(8.0),
+                  borderRadius: OmiRadius.smAll,
                   child: ConversationPhotoImage(
                     photo: photo,
                     conversationId: resolvedConversationId,
@@ -202,11 +140,10 @@ getTranscriptWidget(
   bool topMargin = true,
   bool canDisplaySeconds = true,
   bool isConversationDetail = false,
+  bool unresolvedSpeakers = false,
   double bottomMargin = 100.0,
   Function(String, int)? editSegment,
-  Map<String, SpeakerLabelSuggestionEvent> suggestions = const {},
   List<String> taggingSegmentIds = const [],
-  Function(SpeakerLabelSuggestionEvent)? onAcceptSuggestion,
   String searchQuery = '',
   int currentResultIndex = -1,
   VoidCallback? onTapWhenSearchEmpty,
@@ -221,17 +158,31 @@ getTranscriptWidget(
   String layoutIdentity = 'transcript',
   List<Widget> leadingItems = const [],
   List<String> leadingItemIds = const [],
+  Widget? trailingItem,
   TranscriptSegmentBuilder? segmentBuilder,
+  void Function(TranscriptSegment segment)? onConfirmSpeakerLabel,
+  void Function(TranscriptSegment segment)? onRejectSpeakerLabel,
+  DateTime? startedAt,
+  String? currentSegmentId,
+  ValueListenable<String?>? highlightedSegment,
+  String? followTargetSegmentId,
+  bool followCurrentSegment = false,
+  int playbackFollowRequest = 0,
+  VoidCallback? onUserScroll,
+  ValueChanged<TranscriptSegment>? onTopVisibleSegmentChanged,
+  Set<String>? selectedSegmentIds,
+  ValueChanged<TranscriptSegment>? onToggleSegmentSelection,
+  void Function(TranscriptSegment segment, Offset globalPosition, Rect lineRect)? onSegmentLongPress,
 }) {
   if (conversationCreating) {
     return const Padding(
       padding: EdgeInsets.only(top: 80),
-      child: Center(child: CircularProgressIndicator(color: Colors.white)),
+      child: Center(child: OmiSpinner()),
     );
   }
 
   final bool showPhotos = photos.isNotEmpty;
-  final bool showTranscript = segments.isNotEmpty;
+  final bool showTranscript = segments.isNotEmpty || trailingItem != null;
 
   Widget buildPhotos() {
     return PhotosGridComponent(photos: photos, conversationId: conversationId);
@@ -241,15 +192,14 @@ getTranscriptWidget(
     return TranscriptWidget(
       key: transcriptKey,
       segments: segments,
+      unresolvedSpeakers: unresolvedSpeakers,
       horizontalMargin: horizontalMargin,
       topMargin: topMargin,
       canDisplaySeconds: canDisplaySeconds,
       isConversationDetail: isConversationDetail,
       bottomMargin: bottomMargin,
       editSegment: editSegment,
-      suggestions: suggestions,
       taggingSegmentIds: taggingSegmentIds,
-      onAcceptSuggestion: onAcceptSuggestion,
       searchQuery: searchQuery,
       currentResultIndex: currentResultIndex,
       onTapWhenSearchEmpty: onTapWhenSearchEmpty,
@@ -262,7 +212,21 @@ getTranscriptWidget(
       layoutIdentity: layoutIdentity,
       leadingItems: leadingItems,
       leadingItemIds: leadingItemIds,
+      trailingItem: trailingItem,
       segmentBuilder: segmentBuilder,
+      onConfirmSpeakerLabel: onConfirmSpeakerLabel,
+      onRejectSpeakerLabel: onRejectSpeakerLabel,
+      startedAt: startedAt,
+      currentSegmentId: currentSegmentId,
+      highlightedSegment: highlightedSegment,
+      followTargetSegmentId: followTargetSegmentId,
+      followCurrentSegment: followCurrentSegment,
+      playbackFollowRequest: playbackFollowRequest,
+      onUserScroll: onUserScroll,
+      onTopVisibleSegmentChanged: onTopVisibleSegmentChanged,
+      selectedSegmentIds: selectedSegmentIds,
+      onToggleSegmentSelection: onToggleSegmentSelection,
+      onSegmentLongPress: onSegmentLongPress,
     );
   }
 

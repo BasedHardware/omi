@@ -23,16 +23,25 @@ on:
         description: Type cutover-sync-ledger-fence
         required: true
         type: string
+      break_glass_lock:
+        description: 'Break-glass: skip the shared prod-train lock (still serialized on the backend stack lock)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
-# Share the Cloud Run/queue mutation domain with normal backend deployments.
+# Serialize Cloud Run traffic and queue changes with backend and config deploys.
 concurrency:
-  group: deploy-backend-stack-${{ github.event.inputs.environment }}
+  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-backend-cloud-run-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
   cancel-in-progress: false
 
 env:
+  # Abort a git HTTP transfer that stays under 1 KB/s for 60 s, so actions/checkout
+  # retries instead of hanging 7-10 min until the TCP reset (#22890).
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
   REGION: us-central1
   STATE_FILENAME: sync-ledger-fence-state.json
 
@@ -46,7 +55,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout cutover controls
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Validate deliberate immutable-digest request
         env:
@@ -78,7 +87,7 @@ jobs:
 
       - name: Download prior standby state artifact
         if: steps.prior-stage-state.outputs.found == 'true'
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: sync-ledger-fence-stage-${{ github.run_id }}
           path: ${{ runner.temp }}/prior-stage-state
@@ -94,13 +103,25 @@ jobs:
           fi
           echo "path=$state_path" >> "$GITHUB_OUTPUT"
 
-      - name: Google Auth
-        uses: google-github-actions/auth@v3
+      # Prod: GitHub WIF as omi-ci-deployer-prod@ (credential-hygiene WS-C).
+      # Development keeps its JSON lane.
+      - name: Google Auth (prod WIF)
+        if: github.event.inputs.environment == 'prod'
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
-          credentials_json: ${{ secrets.GCP_CREDENTIALS }}
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+
+      - name: Google Auth
+        if: github.event.inputs.environment != 'prod'
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
+        with:
+          # Development: GitHub WIF as the dev deployer, no JSON key (credential hygiene WS-D).
+          workload_identity_provider: projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github
+          service_account: omi-ci-deployer-dev@based-hardware-dev.iam.gserviceaccount.com
 
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v3
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
 
       - name: Stage standby barrier and pause queues
         env:
@@ -119,7 +140,7 @@ jobs:
       # leaves queues paused; do not add an always() resume command here.
       - name: Upload standby cutover state
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: sync-ledger-fence-stage-${{ github.run_id }}
           path: ${{ runner.temp }}/sync-ledger-fence-state.json
@@ -138,7 +159,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout cutover controls
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Validate deliberate immutable-digest request
         env:
@@ -168,13 +189,13 @@ jobs:
 
       - name: Download prior activation state artifact
         if: steps.prior-activation-state.outputs.found == 'true'
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: sync-ledger-fence-activation-${{ github.run_id }}
           path: ${{ runner.temp }}/prior-activation-state
 
       - name: Download standby cutover state
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: sync-ledger-fence-stage-${{ github.run_id }}
           path: ${{ runner.temp }}/standby-state
@@ -239,13 +260,25 @@ jobs:
           print(f"promote={promote}")
           PY
 
-      - name: Google Auth
-        uses: google-github-actions/auth@v3
+      # Prod: GitHub WIF as omi-ci-deployer-prod@ (credential-hygiene WS-C).
+      # Development keeps its JSON lane.
+      - name: Google Auth (prod WIF)
+        if: github.event.inputs.environment == 'prod'
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
-          credentials_json: ${{ secrets.GCP_CREDENTIALS }}
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+
+      - name: Google Auth
+        if: github.event.inputs.environment != 'prod'
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
+        with:
+          # Development: GitHub WIF as the dev deployer, no JSON key (credential hygiene WS-D).
+          workload_identity_provider: projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github
+          service_account: omi-ci-deployer-dev@based-hardware-dev.iam.gserviceaccount.com
 
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v3
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
 
       - name: Deploy active candidate with a no-traffic probe tag
         id: prepare
@@ -272,10 +305,12 @@ jobs:
           project_id: ${{ vars.GCP_PROJECT_ID }}
           firebase_auth_project_id: based-hardware
           # Development deploys into a different project than the Firebase auth
-          # project, so the deploy identity cannot sign the probe's custom token.
-          # Production already deploys into based-hardware and keeps signing with
-          # its active identity, so this stays empty there.
-          firebase_signer_credentials: ${{ github.event.inputs.environment == 'prod' && '' || secrets.GCP_SERVICE_ACCOUNT }}
+          # project, so sign in directly as the one fixed synthetic
+          # omi-release-probe user using password credentials in dev Secret
+          # Manager (no IAM signJwt on production Firebase, no signer key).
+          # Production deploys into based-hardware and keeps signing with its
+          # own active identity, so this stays empty there.
+          firebase_probe_password_secret: ${{ github.event.inputs.environment != 'prod' && 'FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS' || '' }}
           evidence_path: ${{ runner.temp }}/transcription-capability-probe.json
 
       - name: Record protected full-route probe proof
@@ -308,7 +343,7 @@ jobs:
 
       - name: Upload redacted candidate probe evidence
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: sync-ledger-fence-probe-${{ github.run_id }}
           path: ${{ runner.temp }}/transcription-capability-probe.json
@@ -320,7 +355,7 @@ jobs:
       # origins, while queues remain paused until activate-promote succeeds.
       - name: Upload activation cutover state
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: sync-ledger-fence-activation-${{ github.run_id }}
           path: ${{ runner.temp }}/sync-ledger-fence-state.json

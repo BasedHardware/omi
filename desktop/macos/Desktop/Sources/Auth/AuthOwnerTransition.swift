@@ -19,6 +19,64 @@ func performAuthOwnerTransition<T: Sendable>(
 }
 
 extension AuthService {
+  /// Local storage opens for an account only through an owner transition. A
+  /// launch that could not reach the network keeps the saved account without
+  /// one, so the validation that later succeeds must commit the restore first.
+  func savedOwnerStorageIsOpen(allowAutomationOverride: Bool = AppBuild.isNonProduction) -> Bool {
+    guard let owner = RuntimeOwnerIdentity.currentOwnerId(allowAutomationOverride: allowAutomationOverride)
+    else { return false }
+    return owner == RewindDatabase.currentUserId
+  }
+
+  /// Publish the saved session once its credentials have been validated.
+  func commitRestoredSession(attempt: AuthSessionAttempt) async -> Bool {
+    let userId = storedTokenUserId ?? configuredFirebaseAuth()?.currentUser?.uid
+    guard await commitRestoredSession(userId: userId, email: AuthState.shared.userEmail, attempt: attempt)
+    else { return false }
+    // Analytics follows the validated account.
+    if let userId, AnalyticsManager.shared.forgetPerson(unless: userId) { AnalyticsManager.shared.identify() }
+    return true
+  }
+
+  /// End the session whose refresh token was rejected, and report it as lost. One
+  /// that is already ending was not cleared by the rejection.
+  func endRejectedSession(httpStatusCode: Int) async {
+    let isEnding = endingSessionAttempt != nil
+    await invalidateSession(reason: .definitiveRefreshFailure)
+    guard !isEnding else { return }
+    // The account may be deleted, so its id is dropped before this is sent.
+    DesktopDiagnosticsManager.shared.recordAuthSessionCleared(
+      reason: "refresh_token_rejected", httpStatusCode: httpStatusCode)
+  }
+
+  /// Owner uid preserved after light invalidation: signed-out boolean cleared but
+  /// `auth_userId` remains until the user completes re-authentication.
+  func preservedReauthOwnerId(from defaults: UserDefaults = .standard) -> String? {
+    guard !defaults.bool(forKey: .authIsSignedIn) else { return nil }
+    let trimmed =
+      defaults.string(forKey: .authUserId)?
+      .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return trimmed.isEmpty ? nil : trimmed
+  }
+
+  func restorePreservedReauthOwner(email: String?) {
+    NSLog("OMI AUTH: Restoring preserved re-auth owner")
+    AuthState.shared.userEmail = email
+    AuthState.shared.transition(to: .needsReauth)
+  }
+
+  @MainActor
+  func handleFirebaseNilUserWithoutSavedSignedIn() {
+    if preservedReauthOwnerId() != nil {
+      log("AUTH_LISTENER: Firebase user nil — preserving needsReauth")
+      if AuthState.shared.sessionPhase != .needsReauth { AuthState.shared.transition(to: .needsReauth) }
+      return
+    }
+    log("AUTH_LISTENER: No saved session - setting isSignedIn=false")
+    AuthState.shared.transition(to: .signedOut)
+    AuthState.shared.userEmail = nil
+  }
+
   // MARK: - Auth Persistence (UserDefaults for dev builds)
 
   /// Revoke the remote session and publish the signed-out credential generation
@@ -34,10 +92,15 @@ extension AuthService {
       @escaping @Sendable (_ previousOwner: String?, _ plannedNextOwner: String?) async throws -> Void = { _, _ in
         RewindIndexer.shared.suspendForOwnerTransition()
         try await RewindStorage.shared.resetForOwnerTransition()
-      }
+      },
+    sessionStays: @MainActor () -> Void = { SiriIndexLifecycle.shared.ownerTransitionFailed() }
   ) async throws -> Bool {
     let attemptFence = sessionAttemptFence
-    let committed = try await RuntimeOwnerIdentity.performEffectiveOwnerTransition(
+    var committed = false
+    defer { if !committed { sessionStays() } }
+    endingSessionAttempt = attempt
+    defer { if endingSessionAttempt == attempt { endingSessionAttempt = nil } }
+    committed = try await RuntimeOwnerIdentity.performEffectiveOwnerTransition(
       plannedNextOwner: { _, previousOwner in
         attemptFence.isCurrent(attempt) ? nil : previousOwner
       },
@@ -53,6 +116,40 @@ extension AuthService {
             defaults.set(false, forKey: .authIsSignedIn)
             defaults.removeObject(forKey: .authUserEmail)
             defaults.removeObject(forKey: .authUserId)
+            defaults.synchronize()
+            return true
+          } ?? false
+        }
+      })
+    return committed && sessionAttemptFence.isCurrent(attempt)
+  }
+
+  /// Light invalidation: revoke credentials and signed-in UI without changing
+  /// the effective runtime owner or tearing down owner-bound storage. Preserves
+  /// `auth_userId` so Claude Code / chat sessions can rehydrate after re-auth.
+  @discardableResult
+  func commitLightInvalidatedSession(
+    attempt: AuthSessionAttempt,
+    beforeClearingCredentials: @escaping @MainActor @Sendable () throws -> Void = {}
+  ) async throws -> Bool {
+    let attemptFence = sessionAttemptFence
+    endingSessionAttempt = attempt
+    defer { if endingSessionAttempt == attempt { endingSessionAttempt = nil } }
+    let committed = try await RuntimeOwnerIdentity.performEffectiveOwnerTransition(
+      plannedNextOwner: { _, previousOwner in
+        attemptFence.isCurrent(attempt) ? previousOwner : previousOwner
+      },
+      prepareLocalStorageTransition: { _, _ in },
+      { _ in
+        try await MainActor.run {
+          try attemptFence.commitIfCurrent(attempt) {
+            let defaults = UserDefaults.standard
+            let preservedEmail = defaults.string(forKey: .authUserEmail)
+            try beforeClearingCredentials()
+            self.clearTokens()
+            AuthState.shared.userEmail = preservedEmail
+            AuthState.shared.transition(to: .needsReauth)
+            defaults.set(false, forKey: .authIsSignedIn)
             defaults.synchronize()
             return true
           } ?? false

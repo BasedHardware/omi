@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/devices/connectors/limitless_connection.dart';
+import 'package:omi/services/devices/connectors/limitless_realtime_health.dart';
 import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
 
@@ -12,6 +13,7 @@ class FakeDeviceTransport extends DeviceTransport {
   final Map<String, StreamController<List<int>>> _rxControllers = {};
   final StreamController<DeviceTransportState> _stateController = StreamController<DeviceTransportState>.broadcast();
   final List<List<int>> writes = [];
+  void Function(List<int>)? onWrite;
 
   StreamController<List<int>> _controllerFor(String characteristicUuid) {
     return _rxControllers.putIfAbsent(characteristicUuid, () => StreamController<List<int>>.broadcast());
@@ -21,11 +23,15 @@ class FakeDeviceTransport extends DeviceTransport {
     _controllerFor(characteristicUuid).add(data);
   }
 
+  void emitState(DeviceTransportState state) {
+    _stateController.add(state);
+  }
+
   @override
   String get deviceId => 'fake-limitless';
 
   @override
-  Future<void> connect() async {}
+  Future<void> connect() async => emitState(DeviceTransportState.connected);
 
   @override
   Future<void> disconnect() async {}
@@ -47,6 +53,7 @@ class FakeDeviceTransport extends DeviceTransport {
   @override
   Future<void> writeCharacteristic(String serviceUuid, String characteristicUuid, List<int> data) async {
     writes.add(List<int>.from(data));
+    onWrite?.call(data);
   }
 
   @override
@@ -357,7 +364,13 @@ void main() {
     final fixtures = fixtureDirectory();
     final transport = FakeDeviceTransport();
     final device = BtDevice(name: 'Limitless Pendant', id: 'fake-limitless', type: DeviceType.limitless, rssi: -50);
-    final connection = LimitlessDeviceConnection(device, transport);
+    final connection = LimitlessDeviceConnection(
+      device,
+      transport,
+      streamHealthWindow: const Duration(minutes: 1),
+      setupSettleDelay: const Duration(milliseconds: 10),
+      reconnectSettleDelay: const Duration(milliseconds: 10),
+    );
     final emittedPages = <Map<String, dynamic>>[];
     final pageSubscription = connection.getFlashPageStream().listen(emittedPages.add);
 
@@ -639,6 +652,16 @@ void main() {
     expect(pagesC[0]['opus_frames'], isEmpty);
     expect(pagesC[0]['timestamp_ms'], timestampMs + 3200);
 
+    final complete = connection.extractFramesWithSessionInfo()!;
+    expect(complete['max_index'], 102);
+    expect(complete['opus_frames'], [...framesA, ...framesB]);
+
+    await drive([...packetsA, packetsB.first, ...packetsC]);
+    final prefix = connection.extractFramesWithSessionInfo()!;
+    expect(prefix['max_index'], 100);
+    expect(prefix['opus_frames'], framesA);
+    connection.clearBuffer();
+
     final pagesD = await drive(packetsD);
     expect(pagesD.length, 1);
     expect(pagesD[0]['opus_frames'], equals([directFrameD, ...nestedFramesD]));
@@ -849,7 +872,212 @@ void main() {
     };
     checkGolden(fixtures, 'encoders.json', encoderVectors);
 
+    transport.onWrite = (_) => throw StateError('write failed');
+    await expectLater(connection.acknowledgeProcessedData(12346), throwsStateError);
+    transport.onWrite = null;
+
     await pageSubscription.cancel();
     await connection.disconnect();
   }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test('Limitless reconnect repeats time sync before realtime activation', () async {
+    final transport = FakeDeviceTransport();
+    final device = BtDevice(name: 'Limitless Pendant', id: 'fake-limitless', type: DeviceType.limitless, rssi: -50);
+    final connection = LimitlessDeviceConnection(
+      device,
+      transport,
+      streamHealthWindow: const Duration(minutes: 1),
+      setupSettleDelay: const Duration(milliseconds: 10),
+      reconnectSettleDelay: const Duration(milliseconds: 10),
+    );
+
+    await connection.connect();
+    expect(transport.writes.length, 2);
+
+    transport.emitState(DeviceTransportState.disconnected);
+    transport.emitState(DeviceTransportState.connected);
+    // 5x the injected 10 ms reconnect settle window; the default-window
+    // equivalent of this wait was 450 ms.
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    expect(transport.writes.length, 4, reason: 'a reconnect must repeat time sync before realtime activation');
+    expect(decodeWrapperCommand(transport.writes[2])['messageNumber'], 6);
+    expect(transport.writes[3], equals(mirrorDownloadFlashPages(3, 4, false, true)));
+
+    await connection.disconnect();
+  }, timeout: const Timeout(Duration(seconds: 10)));
+
+  test('silent Limitless realtime start probes status and retries activation only once', () async {
+    final transport = FakeDeviceTransport();
+    final device = BtDevice(name: 'Limitless Pendant', id: 'fake-limitless', type: DeviceType.limitless, rssi: -50);
+    final connection = LimitlessDeviceConnection(
+      device,
+      transport,
+      streamHealthWindow: const Duration(milliseconds: 10),
+      setupSettleDelay: const Duration(milliseconds: 10),
+      reconnectSettleDelay: const Duration(milliseconds: 10),
+      storageStatusTimeout: const Duration(milliseconds: 10),
+    );
+
+    await connection.connect();
+    await Future<void>.delayed(const Duration(milliseconds: 70));
+
+    final messageNumbers = transport.writes.map((write) => decodeWrapperCommand(write)['messageNumber']).toList();
+    expect(messageNumbers, [6, 8, 21, 8, 21]);
+    expect(
+      messageNumbers.where((messageNumber) => messageNumber == 8).length,
+      2,
+      reason: 'the health watchdog may reactivate realtime once but must not loop',
+    );
+
+    await connection.disconnect();
+  }, timeout: const Timeout(Duration(seconds: 10)));
+
+  test('Custom Live retries after decoded audio stalls on each link of a retained capture', () async {
+    final transport = FakeDeviceTransport();
+    final device = BtDevice(name: 'Limitless Pendant', id: 'fake-limitless', type: DeviceType.limitless, rssi: -50);
+    final connection = LimitlessDeviceConnection(
+      device,
+      transport,
+      streamHealthWindow: const Duration(milliseconds: 150),
+      setupSettleDelay: Duration.zero,
+      reconnectSettleDelay: Duration.zero,
+    );
+    addTearDown(connection.disconnect);
+    var decoded = Completer<void>();
+    final subscription = await connection.performGetBleAudioBytesListener(
+      onAudioBytesReceived: (_) {
+        if (!decoded.isCompleted) decoded.complete();
+      },
+    );
+    addTearDown(() => subscription?.cancel());
+    var activated = Completer<void>();
+    final outcome = Completer<LimitlessRealtimeHealthOutcome>();
+
+    final connected = Completer<void>();
+    final statusSub =
+        transport.connectionStateStream.where((state) => state == DeviceTransportState.connected).listen((_) {
+      if (!connected.isCompleted) connected.complete();
+    });
+    addTearDown(statusSub.cancel);
+    final initialSetup = connection.connect();
+    await connected.future;
+    connection.watchCustomLiveAudio(
+      captureIsCurrent: () => true,
+      onEnabled: () => activated.complete(),
+      report: (value) {
+        if (!outcome.isCompleted) outcome.complete(value);
+      },
+    );
+    await initialSetup;
+    await activated.future.timeout(const Duration(seconds: 2));
+
+    var reactivation = Completer<void>();
+    transport.onWrite = (data) {
+      if (decodeWrapperCommand(data)['messageNumber'] == 8 && !reactivation.isCompleted) reactivation.complete();
+    };
+    final frames = [for (var i = 0; i < 8; i++) opusFrame(0xb8, i, 40)];
+    void emitAudio() => transport.emit(
+          limitlessRxCharUuid,
+          bleWrapper(
+            10,
+            0,
+            1,
+            pendantMessage(storageBufferBytes(
+              session: 7,
+              seq: 1,
+              index: 100,
+              page: flashPageBytes(1750000000000, [audioWrapper(audioBlobOfFrames(frames))]),
+            )),
+          ),
+        );
+    emitAudio();
+    await decoded.future.timeout(const Duration(seconds: 2));
+    expect(transport.writes, hasLength(2));
+    await reactivation.future.timeout(const Duration(seconds: 2));
+    expect(transport.writes.map((data) => decodeWrapperCommand(data)['messageNumber']), [6, 8, 8]);
+
+    transport.emitState(DeviceTransportState.disconnected);
+    expect(await outcome.future.timeout(const Duration(seconds: 2)), LimitlessRealtimeHealthOutcome.censored);
+
+    // A native recovery drop can preserve the admitted recording and its audio
+    // listener. The controller does not perform a duplicate capture start.
+    activated = Completer<void>();
+    transport.onWrite = null;
+    transport.emitState(DeviceTransportState.connected);
+    await activated.future.timeout(const Duration(seconds: 2));
+    expect(transport.writes.map((data) => decodeWrapperCommand(data)['messageNumber']), [6, 8, 8, 6, 8]);
+
+    decoded = Completer<void>();
+    reactivation = Completer<void>();
+    transport.onWrite = (data) {
+      if (decodeWrapperCommand(data)['messageNumber'] == 8 && !reactivation.isCompleted) reactivation.complete();
+    };
+    emitAudio();
+    await decoded.future.timeout(const Duration(seconds: 2));
+    await reactivation.future.timeout(const Duration(seconds: 2));
+    expect(transport.writes.map((data) => decodeWrapperCommand(data)['messageNumber']), [6, 8, 8, 6, 8, 8]);
+  });
+
+  test('refreshing a current Custom Live watch preserves a pending retry and its outcome', () async {
+    final transport = FakeDeviceTransport();
+    final device = BtDevice(name: 'Limitless Pendant', id: 'fake-limitless', type: DeviceType.limitless, rssi: -50);
+    final connection = LimitlessDeviceConnection(
+      device,
+      transport,
+      streamHealthWindow: const Duration(milliseconds: 100),
+      setupSettleDelay: Duration.zero,
+    );
+    addTearDown(connection.disconnect);
+    await connection.connect();
+
+    final retry = Completer<void>();
+    transport.onWrite = (data) {
+      if (decodeWrapperCommand(data)['messageNumber'] == 8 && !retry.isCompleted) retry.complete();
+    };
+    final outcomes = <LimitlessRealtimeHealthOutcome>[];
+    final finished = Completer<void>();
+    var activations = 0;
+    void refresh() => connection.watchCustomLiveAudio(
+          captureIsCurrent: () => true,
+          onEnabled: () => activations++,
+          report: (outcome) {
+            outcomes.add(outcome);
+            if (!finished.isCompleted) finished.complete();
+          },
+        );
+
+    refresh();
+    await retry.future.timeout(const Duration(seconds: 2));
+    refresh();
+    expect(outcomes, isEmpty, reason: 'refresh must keep the pending episode open');
+    await finished.future.timeout(const Duration(seconds: 2));
+    expect(outcomes, [LimitlessRealtimeHealthOutcome.exhausted]);
+
+    refresh();
+    expect(activations, 1, reason: 'refresh must retain the exhausted watch');
+    expect(transport.writes.map((data) => decodeWrapperCommand(data)['messageNumber']), [6, 8, 8]);
+  });
+
+  test('concurrent Limitless status probes share one control write', () async {
+    final transport = FakeDeviceTransport();
+    final device = BtDevice(name: 'Limitless Pendant', id: 'fake-limitless', type: DeviceType.limitless, rssi: -50);
+    final connection = LimitlessDeviceConnection(
+      device,
+      transport,
+      streamHealthWindow: const Duration(minutes: 1),
+      setupSettleDelay: const Duration(milliseconds: 10),
+      reconnectSettleDelay: const Duration(milliseconds: 10),
+      storageStatusTimeout: const Duration(milliseconds: 10),
+    );
+
+    await connection.connect();
+    final results = await Future.wait([connection.getStorageStatus(), connection.getStorageStatus()]);
+
+    expect(results, [null, null]);
+    expect(transport.writes.length, 3);
+    expect(decodeWrapperCommand(transport.writes.last)['messageNumber'], 21);
+
+    await connection.disconnect();
+  }, timeout: const Timeout(Duration(seconds: 10)));
 }

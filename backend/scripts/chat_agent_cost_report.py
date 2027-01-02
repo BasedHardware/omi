@@ -192,12 +192,32 @@ def write_read_ratio(totals: Totals) -> float | None:
     return writes / reads
 
 
+def _card_effective_from(card: Mapping[str, Any]) -> date | None:
+    value = card.get('effective_from')
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str) and value.strip():
+        return date.fromisoformat(value.strip())
+    return None
+
+
+def _effective_on(card: Mapping[str, Any], as_of: date) -> bool:
+    start = _card_effective_from(card)
+    return start is None or start <= as_of
+
+
+def _effective_rank(card: Mapping[str, Any]) -> date:
+    return _card_effective_from(card) or date.min
+
+
 def load_rates(model: str, rate_card_path: Path, *, rate_card_id: str = '') -> Rates:
     """Read rates from the gateway rate card.
 
     ``rate_card_id`` selects the exact card an attempt was priced on and is preferred when the
-    ledger recorded one; ``model`` is the fallback for rows predating that field, and picks
-    whichever card currently carries the name.
+    ledger recorded one;     ``model`` is the fallback for rows predating that field, and picks the
+    card in effect today when several cards share the name.
 
     Raises ``LookupError`` when nothing matches, because reporting an unpriced
     total silently understates spend.
@@ -208,6 +228,8 @@ def load_rates(model: str, rate_card_path: Path, *, rate_card_id: str = '') -> R
     cards = raw.get('rate_cards')
     if not isinstance(cards, list):
         raise LookupError(f'{rate_card_path} has no rate_cards list')
+    as_of = datetime.now(timezone.utc).date()
+    chosen = None
     for card in cards:
         if not isinstance(card, Mapping):
             continue
@@ -216,6 +238,15 @@ def load_rates(model: str, rate_card_path: Path, *, rate_card_id: str = '') -> R
                 continue
         elif card.get('model') != model:
             continue
+        elif _effective_on(card, as_of) is False:
+            continue
+        elif chosen is not None and _effective_rank(card) <= _effective_rank(chosen):
+            continue
+        chosen = card
+        if rate_card_id:
+            break
+    if chosen is not None:
+        card = chosen
         input_rate = int(card.get('input_micro_usd_per_million', 0))
         return Rates(
             rate_card_id=str(card.get('rate_card_id', model)),
@@ -232,11 +263,21 @@ def load_rates(model: str, rate_card_path: Path, *, rate_card_id: str = '') -> R
     raise LookupError(f'no rate card for {wanted} in {rate_card_path}')
 
 
+# Rows expire 30 days after they are written; a day stays whole until day + 29.
+READABLE_DAYS = 29
+
+
 def date_range(end: date, days: int) -> list[str]:
     """Return ``days`` ISO dates ending at (and including) ``end``."""
     if days < 1:
         raise ValueError('days must be at least 1')
     return [(end - timedelta(days=offset)).isoformat() for offset in reversed(range(days))]
+
+
+def expired_dates(days: Sequence[str], today: date) -> list[str]:
+    """Return stamped dates whose ledger rows may already have been deleted by the 30-day TTL."""
+    oldest = today - timedelta(days=READABLE_DAYS)
+    return [day for day in days if date.fromisoformat(day) < oldest]
 
 
 def fetch_rows(
@@ -421,8 +462,14 @@ def main(argv: Sequence[str] | None = None, *, get_client: Callable[[], Any] | N
     try:
         # The ledger's ``date`` field is UTC, so the default window has to be too — a local
         # ``today()`` east or west of UTC asks for a day the range was never meant to cover.
-        end = date.fromisoformat(args.end) if args.end else datetime.now(timezone.utc).date()
+        today = datetime.now(timezone.utc).date()
+        end = date.fromisoformat(args.end) if args.end else today
         days = date_range(end, args.days)
+        expired = expired_dates(days, today)
+        if expired:
+            raise ValueError(
+                f'ledger rows for {", ".join(expired)} may have expired (30-day TTL); read llm_gateway_user_days'
+            )
         # ``--model`` prices the whole range from one card; without it each pricing basis found
         # in the range is priced on its own.
         forced_rates = load_rates(resolve_model(args.model, args.feature), card_path) if args.model else None

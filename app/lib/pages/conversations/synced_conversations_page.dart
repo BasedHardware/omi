@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/ui/ui.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/providers/sync_provider.dart';
@@ -13,11 +14,12 @@ class SyncedConversationsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: OmiPageBar(
+        leading: const OmiBackButton(),
         title: Text(context.l10n.processedConversations),
-        backgroundColor: Theme.of(context).colorScheme.primary,
+        backgroundColor: OmiColors.surface0,
       ),
-      backgroundColor: Theme.of(context).colorScheme.primary,
+      backgroundColor: OmiColors.surface0,
       body: Consumer<SyncProvider>(
         builder: (context, syncProvider, child) {
           return SingleChildScrollView(
@@ -67,7 +69,7 @@ class ConversationsListWidget extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         const SizedBox(height: 18),
-        Text(title, style: const TextStyle(color: Colors.white, fontSize: 20)),
+        Text(title, style: TextStyle(color: OmiColors.textPrimary, fontSize: 20)),
         const SizedBox(height: 10),
         ListView.separated(
           shrinkWrap: true,

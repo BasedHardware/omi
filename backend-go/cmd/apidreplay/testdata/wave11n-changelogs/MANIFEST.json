@@ -1,0 +1,19 @@
+{
+  "cases": [
+    {
+      "id": "wave11n-changelogs-changelogs",
+      "sha256": "962bc390c72715a9cbaaf39f129e6091064188f2ec759fca0cb9c0bffca2a140"
+    }
+  ],
+  "python": {
+    "commit": "8f46b4fee2d5823a4690a01ac1ef47dee54d8f20",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/announcements.py": "bdd279f09f32a1140043ca9fa4214c2b23b0c291560a2dd25c2b93696622a3e0",
+    "backend/models/announcement.py": "7354433ec3473ef611f487bfd9002a1cdf0f71b400b881b3da105964031cb064",
+    "backend/routers/announcements.py": "13b1aa1b5de998fd3476d73b053928013de70321fd4cf259d8a446e1b38d4c59"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave11n-changelogs"
+}

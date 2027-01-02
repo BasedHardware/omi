@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/http/api/memories.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/schema.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/memories_provider.dart';
@@ -20,11 +21,7 @@ Memory _mem(String id, {String content = 'text'}) {
 }
 
 ActionItemWithMetadata _item(String id, {String description = 'task'}) {
-  return ActionItemWithMetadata(
-    id: id,
-    description: description,
-    completed: false,
-  );
+  return ActionItemWithMetadata(id: id, description: description, completed: false);
 }
 
 void main() {
@@ -33,10 +30,10 @@ void main() {
   final List<MemoriesProvider> memoryProviders = [];
   final List<ActionItemsProvider> actionItemProviders = [];
 
-  setUp(() {
-    // SharedPreferences-backed getters (pendingMemories, uid, device-scope
-    // prefs) are used in loadMemories(), so mock the backing store.
-    SharedPreferences.setMockInitialValues({});
+  setUp(() async {
+    // Exercise authenticated deletion with the same owner as the memory rows.
+    SharedPreferences.setMockInitialValues({'uid': 'user-1'});
+    await SharedPreferencesUtil.init();
   });
 
   tearDown(() {
@@ -61,10 +58,7 @@ void main() {
     }
 
     test('deleteMemory removes item optimistically and sets pending state', () {
-      final provider = MemoriesProvider(
-        fetchMemoriesRequest: emptyFetcher(),
-        deleteMemoryRequest: (_) async => true,
-      );
+      final provider = MemoriesProvider(fetchMemoriesRequest: emptyFetcher(), deleteMemoryRequest: (_) async => true);
       memoryProviders.add(provider);
 
       provider.deleteMemory(_mem('mem-1'));
@@ -75,10 +69,7 @@ void main() {
     });
 
     test('restoreLastDeletedMemory brings the memory back and clears pending state', () async {
-      final provider = MemoriesProvider(
-        fetchMemoriesRequest: emptyFetcher(),
-        deleteMemoryRequest: (_) async => true,
-      );
+      final provider = MemoriesProvider(fetchMemoriesRequest: emptyFetcher(), deleteMemoryRequest: (_) async => true);
       memoryProviders.add(provider);
 
       provider.deleteMemory(_mem('mem-2'));
@@ -91,11 +82,21 @@ void main() {
       expect(provider.lastDeletedMemory, isNull);
     });
 
+    test('a stale toast cannot restore a newer delete', () async {
+      final provider = MemoriesProvider(fetchMemoriesRequest: emptyFetcher(), deleteMemoryRequest: (_) async => true);
+      memoryProviders.add(provider);
+
+      provider.deleteMemory(_mem('mem-a'));
+      provider.deleteMemory(_mem('mem-b'));
+
+      expect(await provider.restoreLastDeletedMemory(id: 'mem-a'), isFalse);
+      expect(provider.memories, isEmpty);
+      expect(await provider.restoreLastDeletedMemory(id: 'mem-b'), isTrue);
+      expect(provider.memories.single.id, 'mem-b');
+    });
+
     test('consecutive deletions replace pending state correctly', () {
-      final provider = MemoriesProvider(
-        fetchMemoriesRequest: emptyFetcher(),
-        deleteMemoryRequest: (_) async => true,
-      );
+      final provider = MemoriesProvider(fetchMemoriesRequest: emptyFetcher(), deleteMemoryRequest: (_) async => true);
       memoryProviders.add(provider);
 
       provider.deleteMemory(_mem('mem-3'));
@@ -106,11 +107,8 @@ void main() {
     });
 
     test('consecutive deletions finalize the second memory before a refresh', () async {
-      // When two memories are deleted within the undo window, the second
-      // deleteMemory() cancels the first timer and replaces _pendingDeletionId.
-      // The second memory is finalized; the first is a known limitation of
-      // the single-pending-ID design (tracked separately). This test verifies
-      // the current pending memory is finalized and suppressed through refresh.
+      // Replacing Undo commits the first delete independently; confirming the
+      // new toast commits the second without dropping either operation.
       final deletedIds = <String>[];
       final mem4 = _mem('mem-4a', content: 'second');
 
@@ -138,13 +136,19 @@ void main() {
       await provider.confirmPendingDeletion();
       deletionFinalized = true;
 
-      expect(deletedIds, contains('mem-4a'),
-          reason: 'confirmPendingDeletion must finalize the current pending deletion');
+      expect(
+        deletedIds,
+        unorderedEquals(['mem-3a', 'mem-4a']),
+        reason: 'both selected deletions must finalize without replacing one another',
+      );
 
       // The finalized second memory must not reappear after refresh.
       await provider.loadMemories();
-      expect(provider.memories.where((m) => m.id == 'mem-4a'), isEmpty,
-          reason: 'The finalized deletion must remain suppressed after refresh');
+      expect(
+        provider.memories.where((m) => m.id == 'mem-4a'),
+        isEmpty,
+        reason: 'The finalized deletion must remain suppressed after refresh',
+      );
     });
 
     test('loadMemories filters out a pending-deletion memory returned by the server', () async {
@@ -166,9 +170,12 @@ void main() {
 
       await provider.loadMemories();
 
-      expect(provider.memories, isEmpty,
-          reason: 'loadMemories must filter out the pending-deletion memory even '
-              'when the server response still contains it');
+      expect(
+        provider.memories,
+        isEmpty,
+        reason: 'loadMemories must filter out the pending-deletion memory even '
+            'when the server response still contains it',
+      );
     });
 
     test('undo window keeps pending state until explicit confirmation or restore', () async {
@@ -206,8 +213,7 @@ void main() {
       // Start the load — it hangs on the uncompleted fetcher.
       final loadFuture = provider.loadMemories();
 
-      // Delete the memory while the load is in flight. This sets
-      // _pendingDeletionId after loadMemories() already snapshotted null.
+      // Delete while the load is in flight, after its initial snapshot.
       provider.deleteMemory(victim);
       expect(provider.memories, isEmpty, reason: 'Optimistic removal should hide the memory immediately');
 
@@ -215,9 +221,12 @@ void main() {
       fetchCompleter.complete(GetMemoriesResult([victim], true));
       await loadFuture;
 
-      expect(provider.memories.where((m) => m.id == 'mem-7'), isEmpty,
-          reason: 'loadMemories must re-check _pendingDeletionId at apply time '
-              'and suppress items deleted after the snapshot was taken');
+      expect(
+        provider.memories.where((m) => m.id == 'mem-7'),
+        isEmpty,
+        reason: 'loadMemories must re-check pending deletions at apply time '
+            'and suppress items deleted after the snapshot was taken',
+      );
     });
 
     test('loadMemories stops paging when the server signals truncation', () async {
@@ -229,13 +238,14 @@ void main() {
           return GetMemoriesResult(
             [
               Memory(
-                  id: 'm-$calls',
-                  uid: 'u1',
-                  content: 'c',
-                  category: MemoryCategory.manual,
-                  createdAt: DateTime.now(),
-                  updatedAt: DateTime.now(),
-                  visibility: MemoryVisibility.public)
+                id: 'm-$calls',
+                uid: 'u1',
+                content: 'c',
+                category: MemoryCategory.manual,
+                createdAt: DateTime.now(),
+                updatedAt: DateTime.now(),
+                visibility: MemoryVisibility.public,
+              ),
             ],
             true,
             truncated: true,
@@ -253,26 +263,23 @@ void main() {
   });
 
   group('ActionItemsProvider deletion eventual consistency', () {
-    ActionItemsProvider newProvider({
-      required ActionItemsFetcher fetcher,
-      DeleteActionItemRequest? deleter,
-    }) {
-      final p = ActionItemsProvider(
-        getActionItems: fetcher,
-        deleteActionItemRequest: deleter ?? (_) async => true,
-      );
+    ActionItemsProvider newProvider({required ActionItemsFetcher fetcher, DeleteActionItemRequest? deleter}) {
+      final p = ActionItemsProvider(getActionItems: fetcher, deleteActionItemRequest: deleter ?? (_) async => true);
       actionItemProviders.add(p);
       return p;
     }
 
     ActionItemsFetcher emptyFetcher() {
-      return (
-              {int limit = 100,
-              int offset = 0,
-              bool? completed,
-              String? conversationId,
-              DateTime? startDate,
-              DateTime? endDate}) async =>
+      return ({
+        int limit = 100,
+        int offset = 0,
+        bool? completed,
+        String? conversationId,
+        DateTime? startDate,
+        DateTime? endDate,
+        DateTime? dueStartDate,
+        DateTime? dueEndDate,
+      }) async =>
           const ActionItemsResponse(actionItems: []);
     }
 
@@ -293,13 +300,16 @@ void main() {
       final deleted = _item('task-2', description: 'should not reappear');
 
       final provider = newProvider(
-        fetcher: (
-                {int limit = 100,
-                int offset = 0,
-                bool? completed,
-                String? conversationId,
-                DateTime? startDate,
-                DateTime? endDate}) async =>
+        fetcher: ({
+          int limit = 100,
+          int offset = 0,
+          bool? completed,
+          String? conversationId,
+          DateTime? startDate,
+          DateTime? endDate,
+          DateTime? dueStartDate,
+          DateTime? dueEndDate,
+        }) async =>
             ActionItemsResponse(actionItems: [deleted]),
       );
 
@@ -310,9 +320,12 @@ void main() {
       await provider.deleteActionItem(deleted);
       await provider.fetchActionItems();
 
-      expect(provider.actionItems.where((i) => i.id == 'task-2'), isEmpty,
-          reason: 'fetchActionItems must filter out the pending-deletion item even '
-              'when the server response still contains it');
+      expect(
+        provider.actionItems.where((i) => i.id == 'task-2'),
+        isEmpty,
+        reason: 'fetchActionItems must filter out the pending-deletion item even '
+            'when the server response still contains it',
+      );
     });
 
     test('tombstone is lazily cleared once the server confirms deletion', () async {
@@ -320,13 +333,16 @@ void main() {
 
       var staleMode = false;
       final provider = newProvider(
-        fetcher: (
-            {int limit = 100,
-            int offset = 0,
-            bool? completed,
-            String? conversationId,
-            DateTime? startDate,
-            DateTime? endDate}) async {
+        fetcher: ({
+          int limit = 100,
+          int offset = 0,
+          bool? completed,
+          String? conversationId,
+          DateTime? startDate,
+          DateTime? endDate,
+          DateTime? dueStartDate,
+          DateTime? dueEndDate,
+        }) async {
           // In stale mode the server still returns the deleted item; once
           // cleared, the server response omits it.
           if (staleMode) {
@@ -358,13 +374,16 @@ void main() {
       final deleted = _item('task-4');
 
       final provider = newProvider(
-        fetcher: (
-            {int limit = 100,
-            int offset = 0,
-            bool? completed,
-            String? conversationId,
-            DateTime? startDate,
-            DateTime? endDate}) async {
+        fetcher: ({
+          int limit = 100,
+          int offset = 0,
+          bool? completed,
+          String? conversationId,
+          DateTime? startDate,
+          DateTime? endDate,
+          DateTime? dueStartDate,
+          DateTime? dueEndDate,
+        }) async {
           if (offset == 0) {
             return ActionItemsResponse(actionItems: [deleted], hasMore: true);
           }
@@ -382,8 +401,44 @@ void main() {
       // loadMore — the stale page must not reinsert the deleted item.
       await provider.loadMoreActionItems();
 
-      expect(provider.actionItems.where((i) => i.id == 'task-4'), isEmpty,
-          reason: 'loadMoreActionItems must filter out pending-deletion items');
+      expect(
+        provider.actionItems.where((i) => i.id == 'task-4'),
+        isEmpty,
+        reason: 'loadMoreActionItems must filter out pending-deletion items',
+      );
+    });
+
+    test('deleting a task during pagination does not duplicate an already displayed task', () async {
+      final deleted = _item('deleted');
+      final retained = _item('retained');
+      final overlap = _item('overlap');
+      final next = _item('next');
+      final provider = newProvider(
+        fetcher: ({
+          int limit = 100,
+          int offset = 0,
+          bool? completed,
+          String? conversationId,
+          DateTime? startDate,
+          DateTime? endDate,
+          DateTime? dueStartDate,
+          DateTime? dueEndDate,
+        }) async {
+          if (offset == 0) {
+            return ActionItemsResponse(actionItems: [deleted, retained, overlap], hasMore: true);
+          }
+          // The server still includes the staged deletion while its Undo toast is open.
+          // The shorter visible list requests an overlapping page.
+          expect(offset, 2);
+          return ActionItemsResponse(actionItems: [overlap, next]);
+        },
+      );
+
+      await provider.fetchActionItems();
+      provider.stageDeleteActionItem(deleted);
+      await provider.loadMoreActionItems();
+
+      expect(provider.actionItems.map((item) => item.id).toList(), ['retained', 'overlap', 'next']);
     });
   });
 }

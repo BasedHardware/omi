@@ -42,9 +42,22 @@ import dependencies
 from fastapi import HTTPException
 
 import database.mcp_api_key as mcp_api_key_db
+import database.api_key_cache as api_key_cache
+from tests.unit.fixtures.api_key_revocation_fakes import AtomicKeyBatch, RedisStore
+
+
+@pytest.fixture(autouse=True)
+def _local_revocation_store(monkeypatch):
+    store = RedisStore()
+    monkeypatch.setattr(api_key_cache, "_redis", lambda: store)
+    return store
+
+
 from dependencies import get_mcp_api_key_auth, get_mcp_memory_default_memory_read_context
 from utils.mcp_memories import McpVerifiedAuth, build_mcp_default_memory_read_context
 from utils.memory.product_authorization import authorize_memory_external_default_memory_read
+from utils.mcp_server import auth as mcp_auth
+from utils.mcp_server.transport import ToolExecutionError, _tools_for_scopes, require_tool_scope
 
 
 class _FakeDoc:
@@ -53,6 +66,7 @@ class _FakeDoc:
         self.id = doc_id
         self.reference = SimpleNamespace(updated=[])
         self.reference.update = lambda payload: self.reference.updated.append(payload)
+        self.reference.get = lambda: SimpleNamespace(exists=True)
 
     def to_dict(self):
         return dict(self._data)
@@ -68,11 +82,16 @@ class _FakeQuery:
     def limit(self, _limit):
         return self
 
-    def stream(self):
+    # ``**_read_options`` mirrors the real Firestore signature: reads on the MCP
+    # auth path pass retry/timeout to bound their deadline (database/mcp_auth_read.py).
+    def stream(self, **_read_options):
         return list(self._docs)
 
 
 class _FakeDB:
+    def batch(self):
+        return AtomicKeyBatch()
+
     def __init__(self, docs):
         self._docs = docs
         self.grant_sets = []
@@ -121,7 +140,7 @@ class _FakeGrantDoc:
     def set(self, payload, merge=False):
         self.parent.grant_sets.append((self.user_id, self.collection_name, self.doc_id, payload, merge))
 
-    def get(self):
+    def get(self, **_read_options):
         return SimpleNamespace(exists=False, to_dict=lambda: {})
 
 
@@ -135,6 +154,14 @@ class _FakeRedis:
             return ApiKeyCacheReadResult(mode=ApiKeyCacheReadMode.MISS)
         return ApiKeyCacheReadResult(mode=ApiKeyCacheReadMode.HIT, data=self.cached)
 
+    def claim_mcp_key_first_use(self, key_id, ttl=None):
+        claimed = getattr(self, "_first_use_claims", set())
+        self._first_use_claims = claimed
+        if key_id in claimed:
+            return False
+        claimed.add(key_id)
+        return True
+
     def cache_mcp_api_key_auth_context(
         self,
         hashed_key,
@@ -144,6 +171,7 @@ class _FakeRedis:
         app_id=None,
         memory_grant_seeded=True,
         auth_context_version=mcp_api_key_db.MCP_API_KEY_AUTH_CONTEXT_VERSION,
+        agent=None,
     ):
         payload = {
             'hashed_key': hashed_key,
@@ -170,6 +198,11 @@ class _GrantStateRead:
         self.state = state
         self.reason = 'ok'
         self.source_path = 'users/u1/memory_control/app_key_memory_grants'
+
+
+def _stub_hosted_auth(monkeypatch):
+    for name in ('_enforce_mcp_deletion_access', '_enforce_mcp_cutover_access', 'schedule_mcp_key_first_used'):
+        monkeypatch.setattr(mcp_auth, name, lambda *_args: None)
 
 
 def _grant_reader(*, uid, db_client):
@@ -209,8 +242,8 @@ def test_old_mcp_key_doc_still_authenticates_uid_only_and_has_no_verified_scopes
     monkeypatch.setattr(mcp_api_key_db, '_db', lambda: fake_db)
     monkeypatch.setattr(mcp_api_key_db, 'redis_db', fake_redis)
 
-    assert mcp_api_key_db.get_user_id_by_api_key('omi_mcp_secret') == 'u1'
-    auth = mcp_api_key_db.get_user_and_scopes_by_api_key('omi_mcp_secret')
+    assert mcp_api_key_db.get_user_id_by_api_key('omi_mcp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa') == 'u1'
+    auth = mcp_api_key_db.get_user_and_scopes_by_api_key('omi_mcp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')
 
     assert auth['user_id'] == 'u1'
     assert auth['key_id'] == 'legacy-key'
@@ -249,7 +282,7 @@ def test_persisted_mcp_app_key_scopes_build_verified_memory_context_without_arch
     monkeypatch.setattr(mcp_api_key_db, '_db', lambda: fake_db)
     monkeypatch.setattr(mcp_api_key_db, 'redis_db', _FakeRedis())
 
-    auth = mcp_api_key_db.get_user_and_scopes_by_api_key('omi_mcp_secret')
+    auth = mcp_api_key_db.get_user_and_scopes_by_api_key('omi_mcp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')
     assert auth['user_id'] == 'u1'
     assert auth['key_id'] == 'key-1'
     assert auth['app_id'] == 'mcp-api'
@@ -279,10 +312,14 @@ def test_mcp_auth_dependency_preserves_uid_scope_identity_shape(monkeypatch):
     )
     monkeypatch.setattr(dependencies, 'check_api_key_rate_limit', lambda **_kwargs: None)
     monkeypatch.setattr(dependencies, 'enforce_account_deletion_http_access', lambda _uid: None)
+    marks = []
+    monkeypatch.setattr(dependencies.feature_activity, 'note', lambda uid, feature: marks.append((uid, feature)))
 
-    auth = asyncio.run(get_mcp_api_key_auth('Bearer omi_mcp_secret'))
+    auth = asyncio.run(get_mcp_api_key_auth('Bearer omi_mcp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'))
     context = asyncio.run(get_mcp_memory_default_memory_read_context(auth))
 
+    # Every REST /v1/mcp/* route authenticates here, so it is the memory gate's MCP activity marker.
+    assert marks == [('u1', 'mcp')]
     assert auth.uid == 'u1'
     assert auth.scopes == ['memories.read']
     assert auth.key_id == 'key-1'
@@ -304,7 +341,7 @@ def test_mcp_memory_dependency_fails_closed_without_persisted_memories_read_scop
     )
     monkeypatch.setattr(dependencies, 'enforce_account_deletion_http_access', lambda _uid: None)
 
-    auth = asyncio.run(get_mcp_api_key_auth('Bearer omi_mcp_secret'))
+    auth = asyncio.run(get_mcp_api_key_auth('Bearer omi_mcp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'))
     with pytest.raises(HTTPException) as exc:
         asyncio.run(get_mcp_memory_default_memory_read_context(auth))
 
@@ -391,3 +428,82 @@ def test_create_mcp_key_explicit_none_scopes_mints_legacy_key(monkeypatch):
     assert 'memories.read' in api_key_data.scopes
     assert fake_db.set_calls[0]['scopes'] == api_key_data.scopes
     assert fake_db.grant_sets
+
+
+def test_default_mcp_key_can_rename_but_cannot_cleanup_people(monkeypatch):
+    monkeypatch.setattr(mcp_api_key_db, 'generate_api_key', lambda: ('raw', 'hashed', 'omi_mcp_xxxx'))
+    fake_db = _CreateDB()
+    monkeypatch.setattr(mcp_api_key_db, '_db', lambda: fake_db)
+
+    _raw_key, api_key_data = mcp_api_key_db.create_mcp_key('u1', 'default-key')
+
+    assert 'people.rename' in api_key_data.scopes
+    assert 'people.cleanup' not in api_key_data.scopes
+
+
+def test_mcp_key_people_cleanup_requires_explicit_scope(monkeypatch):
+    monkeypatch.setattr(mcp_api_key_db, 'generate_api_key', lambda: ('raw', 'hashed', 'omi_mcp_xxxx'))
+    fake_db = _CreateDB()
+    monkeypatch.setattr(mcp_api_key_db, '_db', lambda: fake_db)
+
+    _raw_key, api_key_data = mcp_api_key_db.create_mcp_key('u1', 'cleanup-key', scopes=['people.cleanup'])
+
+    assert 'people.cleanup' in api_key_data.scopes
+    assert fake_db.set_calls[0]['scopes'] == api_key_data.scopes
+
+
+@pytest.mark.parametrize(
+    'stored,expected',
+    [
+        ([], []),
+        (None, list(mcp_auth.MCP_LEGACY_API_KEY_SCOPES)),
+        (['conversations.read'], ['conversations.read']),
+    ],
+    ids=['empty', 'omitted', 'explicit'],
+)
+def test_hosted_mcp_key_scopes(monkeypatch, stored, expected):
+    context = {'user_id': 'u1', 'key_id': 'key-1', 'app_id': 'mcp-api'}
+    if stored is not None:
+        context['scopes'] = stored
+    monkeypatch.setattr(
+        mcp_api_key_db,
+        'get_api_key_auth_result',
+        lambda token: mcp_api_key_db.ApiKeyAuthLookupResult(context=context),
+    )
+    _stub_hosted_auth(monkeypatch)
+
+    auth = mcp_auth._authenticate_mcp_token('omi_mcp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')
+
+    assert auth.scopes == expected
+    if stored == []:
+        assert _tools_for_scopes(auth.scopes) == []
+        with pytest.raises(ToolExecutionError):
+            require_tool_scope(auth, 'get_conversations')
+
+
+def test_hosted_mcp_oauth_empty_scopes_stay_empty(monkeypatch):
+    monkeypatch.setattr(mcp_auth.mcp_oauth_db, 'validate_access_token', lambda *_: {'uid': 'u1', 'scopes': []})
+    _stub_hosted_auth(monkeypatch)
+
+    assert mcp_auth._authenticate_mcp_token('oauth-token').scopes == []
+
+
+def test_hosted_mcp_key_with_only_unknown_explicit_scopes_gets_none(monkeypatch):
+    fake_doc = _FakeDoc(
+        {
+            'id': 'key-1',
+            'user_id': 'u1',
+            'hashed_key': 'hashed',
+            'app_id': 'mcp-api',
+            'scopes': ['not-a-scope'],
+            'explicit_scopes': True,
+        },
+        doc_id='key-1',
+    )
+    fake_db = _FakeDB([fake_doc])
+    monkeypatch.setattr(mcp_api_key_db, 'hash_api_key', lambda secret: 'hashed')
+    monkeypatch.setattr(mcp_api_key_db, '_db', lambda: fake_db)
+    monkeypatch.setattr(mcp_api_key_db, 'redis_db', _FakeRedis())
+    _stub_hosted_auth(monkeypatch)
+
+    assert mcp_auth._authenticate_mcp_token('omi_mcp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa').scopes == []
