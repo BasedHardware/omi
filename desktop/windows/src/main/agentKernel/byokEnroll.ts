@@ -123,11 +123,11 @@ export async function enrollByok(opts: {
 }
 
 /**
- * Best-effort server-side BYOK deactivation (DELETE). Used on sign-out: after
- * the local keys are cleared we drop the backend enrollment too, so this account
- * isn't left "enrolled" with fingerprints while its keys are gone — otherwise its
- * next requests from this install would send no X-BYOK and be 403'd as an
- * enrolled/partial mismatch. Never throws.
+ * Best-effort server-side BYOK deactivation (DELETE) for the whole account. Used on
+ * sign-out, and only when this PC enrolled the account. Requests without X-BYOK
+ * headers are not refused while an enrollment is live, but some backend jobs skip
+ * accounts marked active and ignore the 7-day limit, so an enrollment nobody uses
+ * should not be left behind. Never throws.
  */
 export async function deactivateByok(opts: {
   apiBase: string
