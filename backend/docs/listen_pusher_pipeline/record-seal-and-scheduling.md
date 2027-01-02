@@ -201,36 +201,37 @@ entry.
 
 ## Recording seal owner
 
-`record_seal_engine` names the only sealer of a recording. `go` means workerd; anything else means the pusher and the
-Python repairs. It is written once, when the row is created, and no later write changes it.
+`record_seal_engine` names a recording's only sealer: `go` means workerd, anything else the pusher and Python repairs.
+It is set once, at creation.
 
-A new `batch_live_v1` row gets `go` when `GO_RECORD_SEAL_OWNER_ENABLED` is on (default off), `GO_RECORD_SEAL` and
-`GO_RECORDING_SHADOW` are on, and the owner's `go_record_seal_owner_v1` bucket is below `GO_RECORD_SEAL_OWNER_PERCENT`
-(default 0, whole numbers to 100). `config/record_seal_owner.py` and listend share those rules and their test cases. A row
-or account that workerd would refuse, such as custom STT, cloud sync off or a legal hold, is not marked.
+A new `batch_live_v1` row gets `go` when `GO_RECORD_SEAL_OWNER_ENABLED` (default off), `GO_RECORD_SEAL` and
+`GO_RECORDING_SHADOW` are on and the owner's `go_record_seal_owner_v1` bucket is below `GO_RECORD_SEAL_OWNER_PERCENT`
+(default 0, whole numbers to 100). `config/record_seal_owner.py` and listend share those rules. A row or account workerd
+would refuse, such as custom STT or a legal hold, is not marked.
 
-On a marked row Go's turn starts when the first upload is registered. That transaction, and any later one that reopens the
-row, writes a Go fact, because workerd claims only those. The fact is `open`, or `words_saved` when the row was sealed
-before or has words, because published words outrank `open`. Words that land while the row is open again wait for the seal. Python still seals a marked row that never registered
-audio, and its proof-backed repair still handles a failed upload.
+Go's turn on marked rows starts at the first registered upload. That transaction, and any that reopens the row, writes
+the Go fact workerd claims: `open`, or `words_saved` when the row was sealed before or has words, because published
+words outrank `open`. Words landing on a reopened row await the seal. Python still seals a marked row that never
+registered audio and repairs failed uploads.
+
+Every 5s workerd claims up to 8 batches of 16 due rows, active ones (empty `recordings.reason`) first. `held` and
+`missing` [back off](changes/2027-01-02-go-sealer-queue-no-audio-and-held-backoff.md) 15m, 1h, 6h; `partial` 6h; non-Go
+owners 24h. A newer fact ends the wait. A stopped `batch_live_v1` row without audio or words ends `no_audio`: Firestore
+`completed`, `has_content: false`, `record_transcription_empty: true`; Postgres `deadline_at` NULL. A legal hold, cloud
+sync off, migration or paused, guarded or blocked builder mid-recording holds the row unsealed; Python never takes it
+back. It resumes after the block; deletion ends it as `erased`.
 
 ## Record drain pacing
 
-`RECORD_DRAIN_IDLE_WITHOUT_PROGRESS` defaults to `on`. Only `off` after
-trimming whitespace and lowercasing disables it; unset and other values keep
-it enabled. The capacity control lives in `config/record_drain.py`.
-
-A full page continues immediately only if a row left `record_pending` for
-a non-dead state and privacy blocked no rows. Otherwise wait 20 seconds,
-as for partial pages. Admitting a child while its parent stays pending
-does not count as progress. `RECORD_DRAIN_IDLE_WITHOUT_PROGRESS=off` restores
-the old full-page behavior. Privacy blocking, partial-page waits and
-`RECORD_DRAIN_PRIVACY_DEFER_SECONDS` (default 900) remain independent.
-See [drain pacing](changes/2026-11-14-record-drain-pacing.md).
+A full page continues immediately only if a row left `record_pending` for a non-dead state and privacy blocked no rows.
+Other pages wait 20 seconds. Admitting a child of a pending parent is not progress.
+`RECORD_DRAIN_IDLE_WITHOUT_PROGRESS` (`config/record_drain.py`) defaults to `on`. Only `off`, trimmed and in any case,
+restores the old full-page behavior. Privacy blocking, partial-page waits and `RECORD_DRAIN_PRIVACY_DEFER_SECONDS`
+(default 900) [remain independent](changes/2026-11-14-record-drain-pacing.md).
 
 Within a pass, rows a seal woke (`available_at` 0) are claimed before the
-backlog, for at most half the page. `RECORD_DRAIN_WOKEN_FIRST=off` restores one
-shuffled page. See [woken first](changes/2026-12-24-record-drain-woken-first.md).
+backlog, for at most half the page. `RECORD_DRAIN_WOKEN_FIRST=off` shuffles [one
+page](changes/2026-12-24-record-drain-woken-first.md).
 
 [Inventory overflow](changes/2026-12-18-inventory-overflow.md) retries after
 60s, 5m at 10m, daily past 1h. `RECORD_DRAIN_INVENTORY_BACKOFF=off` restores
@@ -241,7 +242,7 @@ with [retained reads](changes/2026-12-16-retained-gcs-fragments.md).
 
 `BATCH_INPUT_EXPIRING_ENABLED` defaults on via `config/refactor_modes.py`; `false` is the kill for new day-59 transitions in the held sweep.
 The transition applies only to inputs under `session-staging/`, the one prefix the bucket still deletes by age. Every other held or parked
-input is kept and stays releasable at any age (#27930, `input_retention.age_deleted`). Eligible GPU-quarantined and assignment-held staging
+input stays releasable at any age (#27930, `input_retention.age_deleted`). Eligible GPU-quarantined and assignment-held staging
 inputs use `audio_staged_at` for replacement objects with a finite positive numeric clock, else `enqueued_at`. Two unusable clocks never
 authorize `input_expiring`. Exact-bundle repair stamps the new object time without changing original enqueue. At 59 days the job retains its
 audio, results and paid history as `state=dead`, `dead_letter_reason=input_expiring`, with `input_expiring_at` and `input_expiring_leg`

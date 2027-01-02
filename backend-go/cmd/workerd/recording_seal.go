@@ -5,6 +5,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdrecord"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
@@ -18,5 +19,5 @@ func newRecordingSealer(cfg config, docs *docstore.Store) *recordingSealer {
 	if err != nil {
 		return nil
 	}
-	return &recordingSealer{pushdrecord.Store{Docs: docs, Clock: clock.System{}, Config: pushdrecord.Config{Held: held, Stage: cfg.identityStage}}}
+	return &recordingSealer{pushdrecord.Store{Docs: docs, Clock: clock.System{}, Config: pushdrecord.Config{Held: held, Stage: cfg.identityStage, Codec: crypt.New(cfg.encryptionSecret)}}}
 }
