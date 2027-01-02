@@ -1,14 +1,15 @@
 """Compare workerd's read-only Record prepare with Python's own units (SCA-11601 PR-5). Default off.
 
 ``GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED=shadow:N`` samples N% of recordings. Only the exact value
-``true`` is the live route, so one setting can never do both.
+``true`` is the live route, so one setting can never do both. All processes together start at most ``MAX_RECORDS``.
 
 Admission hands over what it already proved and never waits. One comparison runs per process; a sampled recording
 that finds it taken is not compared. Prepare writes nothing and calls no vendor, and nothing here can commit: the
 reply is hashed against Python's audio and dropped. Only closed label values leave this module.
 
-It outlives admission, so the owner can delete the recording meanwhile. The live privacy authority is read before
-prepare and before every object read here; workerd does the same for its own read. A refusal ends the comparison.
+It outlives admission, so the owner can delete the recording meanwhile. The live privacy authority, legal holds
+included, is read before prepare and before every object read here; workerd does the same for its own read. A refusal
+ends the comparison.
 
 workerd checks Python's ``inventory_digest`` itself and refuses a different listing. Each ``chunk_key`` binds the
 SHA-256 of one 30-minute WAV, so equal keys prove equal PCM, length and unit cuts; ``record_ranges`` carry the clock.
@@ -28,6 +29,7 @@ from config.audio_archive import derived_audio_bucket
 from config.capture_retention import RETAINED_AT
 from config.go_batch import record_parity_sample_percent, session_log_configured
 from config.record_wal_storage import canonical_regional_bucket
+from database import legal_holds, redis_db
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
 from utils.batch_pipeline import go_native_record, go_session
 from utils.batch_pipeline.go_transport import AdmissionFailure, GoAdmissionUnavailable
@@ -43,6 +45,9 @@ LONG_SECONDS = 1800
 HALF_SAMPLE = 0.5 / RATE
 NAME_ROUNDING_SECONDS = 0.001  # Object names carry milliseconds; v2_start is exact.
 DEADLINE_SECONDS = 600
+MAX_RECORDS = 2000
+# Shared by every process, and never expires: an expiry would start the sample again. A new run needs a new name.
+CAP_KEY = 'record_parity_shadow:started:v1'
 
 OUTCOMES = (
     'match',
@@ -53,6 +58,7 @@ OUTCOMES = (
     'go_timeout',
     'go_refused',
     'fenced',
+    'cap_reached',  # At most once per process, which then stops offering.
     'error',
 )
 _LABELS = ['protection', 'bucket']
@@ -84,11 +90,21 @@ _NO_ANSWER = {
     AdmissionFailure.RECEIPT_BODY,
 }
 _slot = threading.BoundedSemaphore(1)
+_capped = threading.Event()
 
 
 def sampled(content) -> bool:
     percent = record_parity_sample_percent()
     return int(hashlib.sha256(f'record-parity:{content}'.encode()).hexdigest()[:8], 16) % 100 < percent
+
+
+def claim_record() -> bool:
+    """Take one of the ``MAX_RECORDS`` places. Redis not answering raises, and so reads nothing."""
+    with redis_db.bounded_redis():
+        if int(redis_db.request_deadline_redis_client().incr(CAP_KEY)) <= MAX_RECORDS:
+            return True
+    _capped.set()
+    return False
 
 
 def privacy_fence(store, pending):
@@ -97,7 +113,7 @@ def privacy_fence(store, pending):
     uid, conversation_id = pending['owner_id'], pending['conversation_id']
 
     def check():
-        rows = {}
+        rows, users = {}, []
         assert_batch_write_allowed(
             client,
             None,
@@ -105,9 +121,15 @@ def privacy_fence(store, pending):
             conversation_ids=(conversation_id,),
             expected_generation=pending['privacy_generation'],
             live_conversations_out=rows,
+            live_user_out=users,
             live=True,
         )
-        row = rows[conversation_id].to_dict() or {}
+        row, user = rows[conversation_id].to_dict() or {}, users[0].to_dict() or {}
+        hold = legal_holds.read_legal_hold(uid, firestore_client=client)  # Malformed raises, and permits nothing.
+        if (hold and hold['active']) or any(
+            (user.get('legal_hold'), user.get('legal_hold_active'), row.get('legal_hold'))
+        ):
+            raise BatchPrivacyBlocked('legal_hold')
         # A merged row passes the authority through its redirect, but its own audio is no longer this recording's.
         if (
             not row.get('private_cloud_sync_enabled')
@@ -135,7 +157,7 @@ class _FencedChunks(list):
 def offer(store, pending, current, chunks, units, finishes, artifacts, protection, untrusted_pin, walk_units):
     """Offer one recording whose audio admission has proven. Never raises and never waits."""
     try:
-        if not sampled(pending['record_content_id']):
+        if _capped.is_set() or not sampled(pending['record_content_id']):
             return
         uid, conversation_id = pending['owner_id'], pending['conversation_id']
         allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
@@ -219,6 +241,8 @@ async def _run(uid, source, chunks, units, read, walk, fence, labels):
 
 
 async def _compare(uid, source, chunks, units, read, walk, fence, labels):
+    if not await run_blocking(db_executor, claim_record):
+        return 'cap_reached'
     await run_blocking(db_executor, fence)
     began = time.monotonic()
     prepared, refused = None, 'error'
@@ -258,6 +282,8 @@ def _refusal(error):
         return 'go_timeout'
     if error.rejection == 'record_inventory':
         return 'inventory_mismatch'
+    if error.rejection == 'privacy_unavailable':
+        return 'error'  # workerd could not read the privacy authority.
     return 'error' if error.reason in _NO_ANSWER else 'go_refused'
 
 

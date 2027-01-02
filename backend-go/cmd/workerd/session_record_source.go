@@ -175,6 +175,9 @@ func (s sessionHTTP) admitSource(w http.ResponseWriter, r *http.Request, p sessi
 // Only refusals proven to precede publication can release Python's claim.
 var errRecordTimeout = errors.New("record read timed out before admission")
 
+// errPrivacyUnavailable is a privacy authority that did not answer. It says nothing about the recording.
+var errPrivacyUnavailable = errors.New("record privacy authority unavailable")
+
 // recordRecheck bounds how long a prepare keeps reading after its owner deletes the recording.
 const recordRecheck = time.Second
 
@@ -183,10 +186,14 @@ const recordRecheck = time.Second
 // at the first refusal or missing answer.
 func (s sessionHTTP) readPermitted(ctx context.Context, p sessionOwnerProof, src recordSource) (recordManifest, error) {
 	if s.recordReadable == nil {
-		return recordManifest{}, errors.New("missing record privacy authority")
+		return recordManifest{}, errPrivacyUnavailable
 	}
 	check := func(ctx context.Context) error {
-		return s.recordReadable(ctx, p.uid, src.Meta.ConversationID, src.Meta.PrivacyGeneration)
+		err := s.recordReadable(ctx, p.uid, src.Meta.ConversationID, src.Meta.PrivacyGeneration)
+		if err != nil && !errors.Is(err, queue.ErrErased) {
+			return errors.Join(errPrivacyUnavailable, err)
+		}
+		return err
 	}
 	if err := check(ctx); err != nil {
 		return recordManifest{}, err
@@ -230,7 +237,11 @@ func (s sessionHTTP) prepareSource(ctx context.Context, w http.ResponseWriter, r
 		return
 	}
 	if errors.Is(err, session.ErrRecordManifestKey) {
-		s.rejectSession(w, r, http.StatusServiceUnavailable, "record_inventory", "")
+		s.refuseSource(w, r, "record_inventory")
+		return
+	}
+	if errors.Is(err, errPrivacyUnavailable) {
+		s.refuseSource(w, r, "privacy_unavailable")
 		return
 	}
 	if err != nil || !rules.CompleteRecord(m.Ranges, src.Revision, len(m.Keys)) {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -167,9 +168,11 @@ func TestRecordPrepareOnly(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "b238d2cb4f03f532609adb4f1e01d234131e3488de2c56bbcc3f5bc67a9febb4") {
 		t.Fatal(w.Code, w.Body)
 	}
+	var intakes []string
+	edge.observeIntake = func(outcome string) { intakes = append(intakes, outcome) }
 	wire.Source.Tail.Inventory = strings.Repeat("0", 64)
-	if w := sourceRequest(t.Context(), edge, wire); w.Code != 503 || w.Header().Get("X-Omi-Session-Rejection") != "record_inventory" || len(edge.recordSlots) != 0 {
-		t.Fatal(w.Code, w.Header())
+	if w := sourceRequest(t.Context(), edge, wire); w.Code != 503 || w.Header().Get("X-Omi-Session-Rejection") != "record_inventory" || len(edge.recordSlots) != 0 || !slices.Equal(intakes, []string{"record_inventory"}) {
+		t.Fatal(w.Code, w.Header(), intakes)
 	}
 }
 
@@ -225,7 +228,11 @@ func TestRecordPrepareRefusesBeforeReadingFencedAudio(t *testing.T) {
 		user    = "users/owner"
 		gone    = "users/owner/deleted_conversations/recording"
 		account = "account_deletions/owner"
+		hold    = "legal_holds/owner"
 	)
+	held := func(active any, issuer string) map[string]map[string]any {
+		return map[string]map[string]any{hold: {"schema_version": "legal_hold.v1", "issuer": issuer, "active": active}}
+	}
 	privacy := "batch_pipeline_privacy/" + digestRecording("owner")
 	kept := map[string]any{"private_cloud_sync_enabled": true, "deleted": false}
 	for name, c := range map[string]struct {
@@ -245,6 +252,13 @@ func TestRecordPrepareRefusesBeforeReadingFencedAudio(t *testing.T) {
 		"purging":              {map[string]map[string]any{privacy: {"generation": int64(4), "purging": true}}, http.StatusGone},
 		"account deletion":     {map[string]map[string]any{account: {"wipe_status": "pending"}}, http.StatusGone},
 		"missing account":      {map[string]map[string]any{user: nil}, http.StatusGone},
+		"legal hold":           {held(true, "admin"), http.StatusGone},
+		"released hold":        {held(false, "legal_hold_service"), http.StatusOK},
+		"malformed hold":       {held("yes", "admin"), http.StatusServiceUnavailable},
+		"untrusted hold":       {held(false, "someone"), http.StatusServiceUnavailable},
+		"held recording":       {map[string]map[string]any{card: {"private_cloud_sync_enabled": true, "legal_hold": true}}, http.StatusGone},
+		"held account row":     {map[string]map[string]any{user: {"legal_hold": true}}, http.StatusGone},
+		"active account row":   {map[string]map[string]any{user: {"legal_hold_active": true}}, http.StatusGone},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -268,7 +282,8 @@ func TestRecordPrepareRefusesBeforeReadingFencedAudio(t *testing.T) {
 			wire.Source.Tail.Current, wire.Source.Meta.PrivacyGeneration = 1700000000.5, 4
 			w := sourceRequest(t.Context(), edge, wire)
 			allowed := c.status == http.StatusOK
-			if w.Code != c.status || (reads == 1) != allowed || !allowed && w.Header().Get("X-Omi-Session-Rejection") != "privacy" {
+			tag := map[int]string{http.StatusGone: "privacy", http.StatusServiceUnavailable: "privacy_unavailable"}[c.status]
+			if w.Code != c.status || (reads == 1) != allowed || w.Header().Get("X-Omi-Session-Rejection") != tag {
 				t.Fatal(w.Code, reads, w.Header())
 			}
 		})
@@ -280,9 +295,10 @@ func TestRecordPrepareStopsReadingOnceFenced(t *testing.T) {
 	for name, c := range map[string]struct {
 		refusal error
 		status  int
+		tag     string
 	}{
-		"deleted":               {session.PrivacyRefusal(false, true), http.StatusGone},
-		"authority unavailable": {errors.New("unavailable"), http.StatusServiceUnavailable},
+		"deleted":               {session.PrivacyRefusal(false, true), http.StatusGone, "privacy"},
+		"authority unavailable": {errors.New("unavailable"), http.StatusServiceUnavailable, "privacy_unavailable"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -311,11 +327,11 @@ func TestRecordPrepareStopsReadingOnceFenced(t *testing.T) {
 						return nil
 					}}
 				w := sourceRequest(t.Context(), edge, testSourceWire())
-				if w.Code != c.status || reads != 2 || len(edge.recordSlots) != 0 {
+				if w.Code != c.status || w.Header().Get("X-Omi-Session-Rejection") != c.tag || reads != 2 || len(edge.recordSlots) != 0 {
 					t.Fatal(w.Code, reads, len(edge.recordSlots))
 				}
 				edge.recordReadable = nil
-				if w := sourceRequest(t.Context(), edge, testSourceWire()); w.Code != http.StatusServiceUnavailable || reads != 2 {
+				if w := sourceRequest(t.Context(), edge, testSourceWire()); w.Code != http.StatusServiceUnavailable || w.Header().Get("X-Omi-Session-Rejection") != "privacy_unavailable" || reads != 2 {
 					t.Fatal("read without a privacy authority", w.Code, reads)
 				}
 			})
