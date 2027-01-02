@@ -429,6 +429,8 @@ func TestVendorDispatchConcurrencyAndShutdown(t *testing.T) {
 			for range limit {
 				select {
 				case <-vendor.started:
+				case <-time.After(10 * time.Second):
+					t.Fatal("dispatch did not fill all slots")
 				case <-t.Context().Done():
 					t.Fatal("dispatch did not fill all slots")
 				}
@@ -445,6 +447,8 @@ func TestVendorDispatchConcurrencyAndShutdown(t *testing.T) {
 			vendor.release <- struct{}{}
 			select {
 			case <-vendor.started:
+			case <-time.After(10 * time.Second):
+				t.Fatal("a freed slot did not refill")
 			case <-t.Context().Done():
 				t.Fatal("a freed slot did not refill")
 			}

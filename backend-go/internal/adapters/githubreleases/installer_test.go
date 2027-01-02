@@ -36,8 +36,21 @@ func TestInstallerProgress(t *testing.T) {
 	}
 
 	t.Run("gap exceeds idle deadline", func(t *testing.T) {
-		c := NewCandidates("test", nil, candidateTransport(50*time.Millisecond))
-		body := c.open(t.Context(), s.URL+"/Omi.zip")
+		slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if _, err := w.Write([]byte("data")); err != nil {
+				return
+			}
+			if err := http.NewResponseController(w).Flush(); err != nil {
+				return
+			}
+			select {
+			case <-time.After(250 * time.Millisecond):
+			case <-r.Context().Done():
+			}
+		}))
+		defer slow.Close()
+		c := NewCandidates("test", nil, candidateTransport(80*time.Millisecond))
+		body := c.open(t.Context(), slow.URL+"/Omi.zip")
 		if body == nil {
 			t.Fatal("installer unavailable")
 		}

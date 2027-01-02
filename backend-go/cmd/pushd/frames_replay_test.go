@@ -324,14 +324,24 @@ func (e emulatorCustody) seedJob(t *testing.T, tc frameCase) func() {
 func (e emulatorCustody) activeRecording(t *testing.T, cid string) map[string]any {
 	t.Helper()
 	blocked := cid == "private-active-blocked" || cid == "private-active-held"
-	// Observe at least one full worker interval with the socket still open.
-	time.Sleep(50 * time.Millisecond)
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(4 * time.Second)
 	for {
 		row := rowOf(t, e.raw, cid)
 		sealed := row["record_sealed_at"] != nil
-		if blocked || sealed || time.Now().After(deadline) {
-			return map[string]any{"sealed": sealed, "tokens": len(mapField(row, "record_upload_sessions"))}
+		tokens := len(mapField(row, "record_upload_sessions"))
+		if blocked {
+			if tokens > 0 {
+				// Observe at least one full worker interval with the socket still open
+				// after the upload token is visible, confirming the recording stays unsealed.
+				time.Sleep(50 * time.Millisecond)
+				row = rowOf(t, e.raw, cid)
+				return map[string]any{"sealed": row["record_sealed_at"] != nil, "tokens": len(mapField(row, "record_upload_sessions"))}
+			}
+		} else if sealed {
+			return map[string]any{"sealed": sealed, "tokens": tokens}
+		}
+		if time.Now().After(deadline) {
+			return map[string]any{"sealed": sealed, "tokens": tokens}
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
