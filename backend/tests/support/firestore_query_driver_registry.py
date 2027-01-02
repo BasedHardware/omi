@@ -1138,8 +1138,11 @@ _add(
 _add(
     CoveredByEntry(
         'database.action_items._count_query',
-        covered_by=('database.action_items.get_action_items',),
-        reason='count aggregation wrapper observed inside the get_action_items driver only',
+        covered_by=(
+            'database.action_items.count_action_items_for_window',
+            'database.action_items.get_action_items',
+        ),
+        reason='count aggregation wrapper observed inside both listed consumers',
     )
 )
 _add(
@@ -1156,6 +1159,7 @@ _add(
     CoveredByEntry(
         'database.action_items._iter_query_pages',
         covered_by=(
+            'database.action_items.count_action_items_for_window',
             'database.action_items.create_action_item',
             'database.action_items.get_action_item_ids',
             'database.action_items.get_active_action_item_by_description',
@@ -1288,6 +1292,11 @@ _add(
     )
 )
 _add(DriverEntry('database.action_items.iter_all_action_items', base={'uid': UID}))
+_add(
+    DriverEntry(
+        'database.action_items.count_action_items_for_window', base={'uid': UID, 'start_date': T0, 'end_date': T1}
+    )
+)
 _add(
     DriverEntry(
         'database.action_items.retire_action_items_for_conversation',

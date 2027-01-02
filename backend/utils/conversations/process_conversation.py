@@ -1223,6 +1223,8 @@ def update_goal_progress(
                 text,
                 idempotency_key_prefix=idempotency_key_prefix,
                 account_generation=account_generation,
+                allow_decrease=False,
+                source_time=conversation.started_at,
                 **({"effect_source": effect_source} if effect_source is not None else {}),
             )
         return True
