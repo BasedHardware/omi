@@ -267,12 +267,14 @@ async def test_deleting_a_full_page_says_more_may_remain(google, expired):
         google.add(f'evt-{n}', 'Standup', days=n + 1)
     if expired:
         google.expired_tokens.add('token')
+    now = datetime.now(timezone.utc)
+    dates = {'start_date': now.isoformat(), 'end_date': (now + timedelta(days=61)).isoformat()}
 
-    text = await _delete(event_title='Standup')
+    text = await _delete(event_title='Standup', **dates)
     assert 'Successfully deleted 50 calendar event(s)' in text and 'more may remain' in text
     assert len(google.events) == 10
 
-    text = await _delete(event_title='Standup')
+    text = await _delete(event_title='Standup', **dates)
     assert 'Successfully deleted 10 calendar event(s)' in text and 'more may remain' not in text
     assert not google.events
 
