@@ -204,7 +204,7 @@ def test_workflow_provisions_live_stt_alerts_independently_of_helm() -> None:
     assert provision['environment'] == deploy['environment']
     assert provision['permissions'] == {'contents': 'read'}
     assert 'needs' not in provision
-    assert provision_steps[0]['uses'] == 'actions/checkout@v7'
+    assert provision_steps[0]['uses'] == 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
     assert provision_steps[0]['with']['ref'] == '${{ github.sha }}'
     assert not any(
         'google-github-actions/auth@' in step.get('uses', '')
@@ -266,7 +266,7 @@ def test_pager_dispatch_can_only_run_the_protected_read_job() -> None:
     assert 'secrets' not in str(workflow.get('env', {}))
     checkout, receipt = pager['steps']
     assert set(checkout) == {'name', 'uses', 'with'}
-    assert checkout['uses'] == 'actions/checkout@v7'
+    assert checkout['uses'] == 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
     assert checkout['with'] == {'ref': '${{ github.sha }}', 'persist-credentials': 'false'}
     assert set(receipt) == {'name', 'env', 'run'}
     assert receipt['env'] == {'MONITOR_GRAFANA_VIEWER_TOKEN': '${{ secrets.MONITOR_GRAFANA_VIEWER_TOKEN }}'}

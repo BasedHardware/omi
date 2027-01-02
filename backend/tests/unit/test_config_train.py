@@ -750,6 +750,81 @@ def test_workflow_keeps_the_prod_approval_gate_and_the_train_lock():
             assert '${OPS_QUEUE:+"--queue=$OPS_QUEUE"}' in script
 
 
+@pytest.fixture(scope='module')
+def ops_repository(tmp_path_factory):
+    """A clone of a repository whose `feat/ops` branch changes both the ops data and ops_train.py."""
+
+    import subprocess
+
+    def git(cwd, *args):
+        identity = ('-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false')
+        subprocess.run(['git', *identity, *args], cwd=cwd, check=True, capture_output=True)
+
+    root = tmp_path_factory.mktemp('ops')
+    origin = root / 'origin'
+    (origin / 'backend/scripts').mkdir(parents=True)
+    (origin / 'backend/deploy/ops').mkdir(parents=True)
+    git(origin, 'init', '-q', '-b', 'main')
+    for branch in ('main', 'feat/ops'):
+        if branch != 'main':
+            git(origin, 'switch', '-q', '-c', branch)
+        for path in ('backend/scripts/ops_train.py', 'backend/deploy/ops/staging.yaml', 'backend/deploy/ops/prod.yaml'):
+            (origin / path).write_text(f'{branch}\n')
+        git(origin, 'add', '.')
+        git(origin, 'commit', '-q', '-m', branch)
+    git(origin, 'switch', '-q', 'main')
+    git(root, 'clone', '-q', str(origin), 'clone')
+    return root / 'clone'
+
+
+@pytest.mark.parametrize(
+    'environment, ref, data',
+    [
+        ('staging', 'main', 'main'),
+        ('staging', 'feat/ops', 'feat/ops'),
+        ('staging', '--upload-pack=touch pwned', None),
+        ('staging', 'main:refs/heads/x', None),
+        ('staging', 'missing', None),
+        ('prod', 'main', 'main'),
+        ('prod', 'feat/ops', None),
+    ],
+)
+def test_requested_ref_supplies_ops_data_but_never_code(ops_repository, tmp_path, environment, ref, data):
+    """W8D: the job can mint the deployer identity, so a staging branch's ops_train.py must never be checked out."""
+
+    import os
+    import shutil
+    import subprocess
+
+    (job,) = _workflow()['jobs'].values()
+    checkout = job['steps'][0]
+    assert checkout['with']['ref'] == '${{ github.workflow_sha }}' and checkout['with']['persist-credentials'] is False
+    script = next(step for step in job['steps'] if step.get('id') == 'source')['run']
+    clone = tmp_path / 'clone'
+    shutil.copytree(ops_repository, clone)
+    outputs = {name: str(tmp_path / name) for name in ('GITHUB_OUTPUT', 'GITHUB_STEP_SUMMARY')}
+    result = subprocess.run(
+        ['bash', '-c', script],
+        cwd=clone,
+        env={
+            **os.environ,
+            **outputs,
+            'OPS_ENV': environment,
+            'OPS_MODE': 'plan',
+            'OPS_REF': ref,
+            'BREAK_GLASS': 'false',
+            'GITHUB_RUN_ID': '1',
+            'GITHUB_RUN_ATTEMPT': '1',
+            'GITHUB_ACTOR': 't',
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert (result.returncode == 0) is (data is not None), result.stderr
+    assert (clone / 'backend/scripts/ops_train.py').read_text() == 'main\n'
+    assert (clone / f'backend/deploy/ops/{environment}.yaml').read_text() == f'{data or "main"}\n'
+
+
 def _ops_queue_step() -> str:
     action = yaml.safe_load((ROOT / '.github/actions/sync-backfill-lifecycle/action.yml').read_text())
     return next(step for step in action['runs']['steps'] if step.get('id') == 'ops-queues')['run']

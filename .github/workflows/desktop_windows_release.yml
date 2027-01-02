@@ -75,7 +75,7 @@ jobs:
       release_tag: ${{ steps.plan.outputs.release_tag }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
@@ -248,7 +248,7 @@ jobs:
         working-directory: desktop/windows
     steps:
       - name: Checkout release tag or draft source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.release_mode == 'draft_beta' && github.sha || needs.plan-and-tag.outputs.release_tag }}
 
@@ -257,7 +257,7 @@ jobs:
       # re-execute the probe that ran there. Re-validate the route now so a
       # backend rollback between tagging and publishing cannot mint a broken cohort.
       - name: Setup Python for re-probe
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.x'
       - name: Re-probe both Windows update-feed origins and channels before publish
@@ -267,16 +267,16 @@ jobs:
         run: |
           python .github/scripts/probe_windows_update_feed.py --release-profiles
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           version: 10
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           cache: pnpm
           cache-dependency-path: desktop/windows/pnpm-lock.yaml
       # OCR + UI-automation helpers are .NET projects built during install/build.
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: '8.0.x'
 

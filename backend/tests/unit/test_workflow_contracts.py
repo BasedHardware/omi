@@ -3533,7 +3533,7 @@ def test_notifications_job_deploy_restores_singleton_before_action_and_reattache
     steps = workflow['jobs']['deploy']['steps']
     deploy_index = next(i for i, step in enumerate(steps) if step.get('id') == 'deploy')
     deploy = steps[deploy_index]
-    assert deploy['uses'] == 'google-github-actions/deploy-cloudrun@v3'
+    assert deploy['uses'] == 'google-github-actions/deploy-cloudrun@2028e2d7d30a78c6910e0632e48dd561b064884d'
     assert deploy['with']['job'] == '${{ env.SERVICE }}'
     assert deploy['with']['env_vars'] == '${{ steps.runtime-env.outputs.notifications_job_env_vars }}'
     assert deploy['with']['secrets'] == '${{ steps.runtime-env.outputs.notifications_job_secrets }}'

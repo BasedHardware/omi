@@ -70,8 +70,11 @@ jobs:
       BREAK_GLASS: ${{ github.event.inputs.break_glass_lock }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          # This reviewed commit is the only code the job runs; the requested ref supplies ops YAML only.
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Select reviewed ops source
@@ -92,17 +95,22 @@ jobs:
           else
             # The requested ref or nothing: a failed fetch must not fall back to main's
             # FETCH_HEAD and apply main's staging.yaml under the requested name (M1 L07-3).
+            [[ "$OPS_REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ && "$OPS_REF" != *..* ]] || { echo "invalid staging ref" >&2; exit 1; }
             if source_sha="$(git rev-parse --verify -q "${OPS_REF}^{commit}")"; then :
             elif source_sha="$(git rev-parse --verify -q "refs/remotes/origin/${OPS_REF}^{commit}")"; then :
             else
-              git fetch --no-tags origin "$OPS_REF"
+              git fetch --no-tags origin -- "$OPS_REF"
               source_sha="$(git rev-parse --verify "FETCH_HEAD^{commit}")"
             fi
             if [[ "$OPS_REF" =~ ^[0-9a-f]{7,40}$ && "$source_sha" != "$OPS_REF"* ]]; then
               echo "requested $OPS_REF resolved to $source_sha" >&2; exit 1
             fi
           fi
-          git checkout --detach "$source_sha"
+          # Never check the ref out: a staging branch is unreviewed and this job can mint the deployer
+          # identity. Copy its ops files as plain data next to the reviewed ops_train.py.
+          for file in staging prod; do
+            git show "$source_sha:backend/deploy/ops/$file.yaml" > "backend/deploy/ops/$file.yaml"
+          done
           echo "sha=$source_sha" >> "$GITHUB_OUTPUT"
           echo "suffix=cfg-${source_sha:0:7}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
           {
@@ -122,20 +130,20 @@ jobs:
 
       - name: Google Auth (prod WIF)
         if: github.event.inputs.environment == 'prod'
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
 
       - name: Google Auth (staging WIF)
         if: github.event.inputs.environment != 'prod'
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           workload_identity_provider: projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github
           service_account: omi-ci-deployer-dev@based-hardware-dev.iam.gserviceaccount.com
 
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v3
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
 
       - name: Plan against live serving state
         id: plan
@@ -165,7 +173,7 @@ jobs:
 
       - name: Upload config-train evidence
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: config-train-${{ github.event.inputs.environment }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/

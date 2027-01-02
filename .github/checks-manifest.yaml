@@ -572,6 +572,16 @@ checks:
     triggers: [".github/workflows/**", ".github/scripts/check_workflow_template_guards.py", ".github/scripts/test_check_workflow_template_guards.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "2026-11-25 to 12-02: an unguarded fromJSON(inputs.evidence_request) in a Listen step env failed every deploy and rollback dispatch at template load for a week, unseen because nothing dispatched them (release delay audit); an optional dispatch input parsed by fromJSON must sit behind a short-circuit guard"
+  - id: workflow-untrusted-deploy-tree
+    command: ["python3", ".github/scripts/test_check_untrusted_deploy_tree.py"]
+    triggers: [".github/workflows/**", ".github/scripts/check_untrusted_deploy_tree.py", ".github/scripts/test_check_untrusted_deploy_tree.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "2027-01-02 supply-chain audit (W8D): config_train, gcp_plugins and gcp_llm_gateway dispatched from main ran a caller-chosen branch's scripts in a job that can mint the dev deployer identity; scripts in an id-token job must come from reviewed code"
+  - id: workflow-action-pins
+    command: ["python3", ".github/scripts/test_check_action_pins.py"]
+    triggers: [".github/workflows/**", ".github/actions/**", ".github/scripts/check_action_pins.py", ".github/scripts/test_check_action_pins.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "2027-01-02 supply-chain audit (W8D): 432 uses lines in jobs with write, OIDC or secret access named a movable tag such as auth@v3; a moved tag would run with those credentials, so privileged jobs pin full commit SHAs"
   - id: workflow-apt-network-bounds
     command: ["bash", "scripts/run-workflow-apt-network-bounds.sh"]
     triggers: [".github/workflows/**", ".github/actions/**", ".github/scripts/check_workflow_apt_network_bounds.py", ".github/scripts/test_check_workflow_apt_network_bounds.py", "scripts/run-workflow-apt-network-bounds.sh", ".github/checks-manifest.yaml"]

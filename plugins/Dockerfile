@@ -1,4 +1,6 @@
-FROM gcr.io/based-hardware-dev/python:3.11-slim-forky AS builder
+ARG PYTHON_BASE_IMAGE=gcr.io/based-hardware-dev/python:3.11-slim-forky@sha256:c03d17c563e917ae01d419ee176cafcd15768b5b2c08f114707018401d8f97c7
+
+FROM ${PYTHON_BASE_IMAGE} AS builder
 
 ENV PATH="/opt/venv/bin:$PATH"
 RUN python -m venv /opt/venv
@@ -12,7 +14,7 @@ ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken-cache
 COPY backend/scripts/prewarm_tiktoken_cache.py /tmp/prewarm_tiktoken_cache.py
 RUN python /tmp/prewarm_tiktoken_cache.py
 
-FROM gcr.io/based-hardware-dev/python:3.11-slim-forky
+FROM ${PYTHON_BASE_IMAGE}
 
 WORKDIR /app
 ENV PATH="/opt/venv/bin:$PATH"

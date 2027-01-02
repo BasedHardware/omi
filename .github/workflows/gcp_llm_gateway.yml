@@ -74,6 +74,7 @@ env:
   GIT_HTTP_LOW_SPEED_TIME: "60"
   SERVICE: llm-gateway
   REGION: us-central1
+  PYTHON_BASE_IMAGE: gcr.io/based-hardware-dev/python:3.11-slim-forky@sha256:c03d17c563e917ae01d419ee176cafcd15768b5b2c08f114707018401d8f97c7
 
 jobs:
   deploy:
@@ -88,6 +89,11 @@ jobs:
       id-token: 'write'
 
     runs-on: ubuntu-latest
+    env:
+      # Production runs the scripts of its admitted main commit. A development branch is unreviewed and
+      # this job can mint the deployer identity, so its scripts come from the workflow commit instead;
+      # the branch supplies only the Docker context and chart files.
+      DEPLOY_CONTROL_ROOT: ${{ github.event.inputs.environment == 'prod' && '.' || '.github/firestore-workflow' }}
     outputs:
       break_glass: ${{ steps.admitted_source.outputs.break_glass }}
       admitted_sha: ${{ steps.admitted_source.outputs.admitted_sha }}
@@ -109,7 +115,7 @@ jobs:
           fi
 
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # Production starts from fresh main only to validate the requested
           # immutable SHA; development retains its caller-selected branch.
@@ -194,7 +200,7 @@ jobs:
           fi
 
       - name: Checkout immutable Firestore gate controls
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
           path: .github/firestore-workflow
@@ -220,7 +226,7 @@ jobs:
       - name: Google Auth (prod WIF)
         id: auth-wif
         if: github.event.inputs.environment == 'prod'
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
@@ -228,25 +234,25 @@ jobs:
       - name: Google Auth
         id: auth
         if: github.event.inputs.environment != 'prod'
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           # Development: GitHub WIF as the dev deployer, no JSON key (credential hygiene WS-D).
           workload_identity_provider: projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github
           service_account: omi-ci-deployer-dev@based-hardware-dev.iam.gserviceaccount.com
 
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v3
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
 
       - name: Login to GCR
         run: gcloud auth configure-docker
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
         with:
           driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       - name: Install Helm
-        uses: azure/setup-helm@v5
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
 
       - name: Admit role-image digest opt-in
         # Plan B B3. Runs after GCR login so imagetools can read the private
@@ -258,7 +264,7 @@ jobs:
           ROLE_IMAGE_DIGEST_INPUT: ${{ github.event.inputs.gateway_image_digest }}
         run: |
           set -euo pipefail
-          python3 backend/scripts/admit_role_image.py \
+          python3 "$DEPLOY_CONTROL_ROOT/backend/scripts/admit_role_image.py" \
             --service llm-gateway \
             --digest "$ROLE_IMAGE_DIGEST_INPUT" \
             --project "${{ vars.GCP_PROJECT_ID }}" \
@@ -273,7 +279,7 @@ jobs:
 
       - name: Validate gateway env wiring
         run: |
-          python backend/scripts/validate-llm-gateway-env.py \
+          python "$DEPLOY_CONTROL_ROOT/backend/scripts/validate-llm-gateway-env.py" \
             backend/charts/backend-listen/${{ vars.ENV }}_omi_backend_listen_values.yaml \
             backend/charts/llm-gateway/${{ vars.ENV }}_omi_llm_gateway_values.yaml
 
@@ -287,14 +293,26 @@ jobs:
         # image instead of building one; the fat build stays the default.
         if: github.event.inputs.gateway_image_digest == ''
         run: |
-          docker build -t gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${IMAGE_TAG} -f backend/Dockerfile .
-          python3 backend/scripts/runtime_image_contracts.py smoke \
+          # Build from a clean worktree: the workspace holds the auth step's credentials file, which a
+          # branch Dockerfile could otherwise COPY.
+          context="$RUNNER_TEMP/gateway-context"
+          git worktree add --detach "$context" "$CHECKED_OUT_SHA"
+          (
+            cd "$context"
+            docker build --build-arg "PYTHON_BASE_IMAGE=$PYTHON_BASE_IMAGE" \
+              -t gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${IMAGE_TAG} -f backend/Dockerfile .
+          )
+          if [[ "$DEPLOY_CONTROL_ROOT" != . ]]; then
+            # The smoke reads the image registry and every backend module; the gate checkout has only a few.
+            git -C "$DEPLOY_CONTROL_ROOT" sparse-checkout add .github backend
+          fi
+          python3 "$DEPLOY_CONTROL_ROOT"/backend/scripts/runtime_image_contracts.py smoke \
             --dockerfile backend/Dockerfile \
             --image gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${IMAGE_TAG}
           docker push gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${IMAGE_TAG}
 
       - name: Get GKE credentials
-        uses: google-github-actions/get-gke-credentials@v3
+        uses: google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395 # v3
         with:
           cluster_name: ${{ vars.GKE_CLUSTER }}
           location: ${{ env.REGION }}
@@ -313,8 +331,10 @@ jobs:
           IMAGE_DIGEST: ${{ env.ROLE_IMAGE_DIGEST }}
           # Scopes a gateway-only release: the shared secret reapply is skipped, the presence check is not.
           SKIP_BACKEND_SECRETS: ${{ github.event.inputs.skip_backend_secrets == 'true' && 'true' || 'false' }}
+          # The deploy helper runs inline Python from the branch tree; keep that tree off sys.path.
+          PYTHONSAFEPATH: ${{ github.event.inputs.environment != 'prod' && '1' || '' }}
         run: |
-          IMAGE_TAG="${IMAGE_TAG}" backend/scripts/deploy-llm-gateway.sh
+          IMAGE_TAG="${IMAGE_TAG}" "$DEPLOY_CONTROL_ROOT/backend/scripts/deploy-llm-gateway.sh"
           if [[ -n "$IMAGE_DIGEST" ]]; then
             # Role-image opt-in: the gateway is outside the release vector, so prove the
             # rolled-out Deployment runs exactly the admitted digest.
@@ -331,7 +351,7 @@ jobs:
       - name: Verify LLM Gateway serving data plane
         id: gateway-serving
         run: |
-          python3 backend/scripts/verify-llm-gateway-serving.py \
+          python3 "$DEPLOY_CONTROL_ROOT/backend/scripts/verify-llm-gateway-serving.py" \
             --environment="${{ vars.ENV }}" \
             --project="${{ vars.GCP_PROJECT_ID }}" \
             --region="${{ env.REGION }}" \
@@ -339,7 +359,7 @@ jobs:
 
       - name: Probe LLM Gateway from the Cloud Run VPC
         run: |
-          bash backend/scripts/probe-llm-gateway-from-cloud-run.sh \
+          bash "$DEPLOY_CONTROL_ROOT/backend/scripts/probe-llm-gateway-from-cloud-run.sh" \
             --project "${{ vars.GCP_PROJECT_ID }}" \
             --region "${{ env.REGION }}" \
             --image "${ROLE_IMAGE_REFERENCE:-gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}:${IMAGE_TAG}}" \

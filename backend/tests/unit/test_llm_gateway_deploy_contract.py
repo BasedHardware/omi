@@ -570,6 +570,7 @@ def test_gateway_vpc_probe_workflows_execute_the_production_parser(tmp_path):
             'GITHUB_RUN_ID': '42',
             'GITHUB_SHA': 'abcdef0123456789',
             'DEPLOY_CONTROL_SCRIPTS': bash_path(BACKEND_ROOT / 'scripts', cwd=REPOSITORY_ROOT),
+            'DEPLOY_CONTROL_ROOT': '.',
             'OMI_TEST_FAKE_BIN': bash_path(tmp_path, cwd=REPOSITORY_ROOT),
         }
         run = (

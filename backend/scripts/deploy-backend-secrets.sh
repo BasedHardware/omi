@@ -15,6 +15,8 @@ WAIT_EXTERNAL_SECRET="${WAIT_EXTERNAL_SECRET:-true}"
 EXTERNAL_SECRET_WAIT_TIMEOUT_SECONDS="${EXTERNAL_SECRET_WAIT_TIMEOUT_SECONDS:-120}"
 EXTERNAL_SECRET_NAME="${EXTERNAL_SECRET_NAME:-}"
 TARGET_SECRET_NAME="${TARGET_SECRET_NAME:-}"
+# Tree the helper scripts run from. Charts and values always come from the working directory.
+DEPLOY_CONTROL_ROOT="${DEPLOY_CONTROL_ROOT:-.}"
 
 if [[ -z "$ENVIRONMENT" ]]; then
   echo "ERROR: ENVIRONMENT or ENV is required" >&2
@@ -101,7 +103,7 @@ HELM_ARGS=(
 
 verify_target_secret_keys() {
   kubectl -n "$NAMESPACE" get secret "$TARGET_SECRET_NAME" -o json \
-    | python3 backend/scripts/verify_k8s_secret_keys.py "$VALUES_FILE"
+    | python3 "$DEPLOY_CONTROL_ROOT/backend/scripts/verify_k8s_secret_keys.py" "$VALUES_FILE"
 }
 
 helm template "${HELM_ARGS[@]}" >/dev/null
@@ -118,7 +120,7 @@ kubectl -n "$NAMESPACE" annotate externalsecret \
   force-sync="${force_sync_at}" --overwrite
 if [[ "$WAIT_EXTERNAL_SECRET" == "true" ]]; then
   wait_status=0
-  python3 backend/scripts/wait_external_secret_refresh.py \
+  python3 "$DEPLOY_CONTROL_ROOT/backend/scripts/wait_external_secret_refresh.py" \
     --namespace "$NAMESPACE" \
     --name "$EXTERNAL_SECRET_NAME" \
     --min-refresh-time "${force_sync_at}" \

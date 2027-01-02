@@ -1532,7 +1532,11 @@ def test_firestore_readiness_contract_requires_validation_before_artifact_upload
     workflow_path = ROOT.parent / '.github/workflows' / workflow_name
     action = validator._load_yaml(ROOT.parent / '.github/actions/firestore-readiness/action.yml')
     steps = action['runs']['steps']
-    upload_index = next(index for index, step in enumerate(steps) if step.get('uses') == 'actions/upload-artifact@v7')
+    upload_index = next(
+        index
+        for index, step in enumerate(steps)
+        if step.get('uses') == 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
+    )
     upload = steps.pop(upload_index)
     validation_index = next(
         index for index, step in enumerate(steps) if step.get('id') == 'validate_firestore_proposal'

@@ -345,7 +345,7 @@ def test_custody_artifact_is_bound_to_the_native_serving_gate_and_contains_no_en
     assert (
         record['if'] == upload['if'] == "${{ success() && steps.verify-serving-release-vector.outcome == 'success' }}"
     )
-    assert upload['uses'] == 'actions/upload-artifact@v7'
+    assert upload['uses'] == 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
     assert upload['with']['path'] == 'artifacts/cloud-run-selection.json'
     assert set(record['env']) == {'ADMITTED_SOURCE', 'WORKFLOW_CONTROL', 'CLOUD_RUN_SELECTION', 'SPLIT_BINDING'}
     assert record['env']['SPLIT_BINDING'] == '${{ inputs.selected_split_binding }}'
