@@ -31,9 +31,13 @@ _LIST_COLUMNS = ["id", "category", "visibility", "content", "tags", "created_at"
 
 
 def _read_memory_file(path: Path) -> str:
-    """Read UTF-8 memory content from a file, mapping failures to UsageError."""
+    """Read UTF-8 memory content from a file, mapping failures to UsageError.
+
+    ``utf-8-sig`` drops the BOM that some Windows editors write, so it never
+    becomes part of the stored memory.
+    """
     try:
-        content = path.read_text(encoding="utf-8")
+        content = path.read_text(encoding="utf-8-sig")
     except FileNotFoundError:
         raise UsageError(
             message=f"Memory file not found: {path}",

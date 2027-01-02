@@ -95,6 +95,23 @@ def test_memory_create_from_file_posts_body(authed_profile, respx_mock, cli_runn
     assert body["tags"] == ["a"]
 
 
+def test_memory_create_from_file_drops_utf8_bom(authed_profile, respx_mock, cli_runner, tmp_path) -> None:
+    memory_file = tmp_path / "bom.txt"
+    memory_file.write_bytes(b"\xef\xbb\xbffrom notepad")
+    route = respx_mock.post("/v1/dev/user/memories").respond(json={"id": "m1", "content": "from notepad"})
+    result = cli_runner.invoke(app, ["--json", "memory", "create", "--file", str(memory_file)])
+    assert result.exit_code == 0, result.output
+    assert json.loads(route.calls.last.request.content)["content"] == "from notepad"
+
+
+def test_memory_create_from_file_with_only_a_bom_is_usage_error(authed_profile, cli_runner, tmp_path) -> None:
+    memory_file = tmp_path / "bom-only.txt"
+    memory_file.write_bytes(b"\xef\xbb\xbf")
+    result = cli_runner.invoke(app, ["memory", "create", "--file", str(memory_file)])
+    assert result.exit_code == 1
+    assert "empty" in result.stderr.lower()
+
+
 def test_memory_create_from_file_missing_is_usage_error(authed_profile, cli_runner, tmp_path) -> None:
     result = cli_runner.invoke(app, ["memory", "create", "--file", str(tmp_path / "nope.txt")])
     assert result.exit_code == 1
