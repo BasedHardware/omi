@@ -25,6 +25,7 @@ from google.api_core.exceptions import (
     AlreadyExists,
     DeadlineExceeded,
     FailedPrecondition,
+    Forbidden,
     InvalidArgument,
     NotFound,
     PreconditionFailed,
@@ -405,6 +406,7 @@ class _Bucket:
     def __init__(self, deletes: list[str]):
         self.deletes = deletes
         self.objects: dict[str, _Stored] = {}
+        self.forbidden: set[str] = set()
 
     def put(self, name: str, payload: bytes, generation: int = 1) -> None:
         self.objects[name] = _Stored(name, generation, payload)
@@ -415,6 +417,8 @@ class _Bucket:
 
         def delete(*args, **kwargs):
             self.deletes.append(name)
+            if name in self.forbidden:
+                raise Forbidden('private details')
             return original(*args, **kwargs)
 
         blob.delete = delete
@@ -1236,6 +1240,50 @@ def test_multi_fragment_group_reads_every_claim_before_the_first_write(store):
         assert claim == {'hold_id': group, 'fragment_id': fragment_id}
         assert f'chunks/{UID}/cap-held/{fragment_id}.opus.enc' in store.deletes
     assert _live_destinations(store, group) == [row['audio_path']]
+
+
+def test_forbidden_fragment_does_not_interrupt_seal_or_other_cleanup(store, caplog):
+    group = Publication(UID).identity
+    fragments = [Publication(UID).identity for _ in range(2)]
+    _plant_group_row(store, group, fragments)
+    locked, other = [part['audio_path'] for part in store.docs[group]['stage_parts']]
+    store.bucket.forbidden.add(locked)
+
+    assert live_cap_staging.seal(UID, group) is True
+    assert store.docs[group]['staging_cleanup'] is True
+    assert store.bucket.objects[locked].alive and not store.bucket.objects[other].alive
+    assert 'cleanup_forbidden object_kind=fragment' in caplog.text
+    assert 'private details' not in caplog.text
+    store.bucket.forbidden.clear()
+    live_cap_staging.cleanup(UID, _Doc(store, group))
+    assert not store.bucket.objects[locked].alive
+    assert store.docs[group]['staging_cleanup'] is False
+    assert _live_destinations(store, group) == [store.docs[group]['audio_path']]
+
+
+@pytest.mark.parametrize('superseded', [True, False])
+def test_forbidden_obsolete_composite_is_retried_without_removing_winner(store, caplog, superseded):
+    group = Publication(UID).identity
+    x, y = Publication(UID).identity, Publication(UID).identity
+    _plant_group_row(store, group, [x, y])
+    for lost in ([x, y] if superseded else [y]):
+        store.docs[f'users/{UID}/stt_cap_fragment_claims/{lost}'] = {'hold_id': 'winner'}
+    stale = live_cap_staging._compose_target(store.bucket, UID, group, [x, y]).name
+    store.bucket.put(stale, b'earlier attempt')
+    store.bucket.forbidden.add(stale)
+
+    assert live_cap_staging.seal(UID, group) is True
+    assert store.docs[group]['staging_cleanup'] is True
+    assert store.bucket.objects[stale].alive
+    assert 'cleanup_forbidden object_kind=composite' in caplog.text
+    assert 'private details' not in caplog.text
+    store.bucket.forbidden.clear()
+    live_cap_staging.cleanup(UID, _Doc(store, group))
+    assert not store.bucket.objects[stale].alive
+    assert store.docs[group]['staging_cleanup'] is False
+    assert store.bucket.objects[f'chunks/{UID}/cap-held/{y}.opus.enc'].alive
+    assert store.bucket.objects[f'chunks/{UID}/cap-held/{x}.opus.enc'].alive is superseded
+    assert _live_destinations(store, group) == ([] if superseded else [store.docs[group]['audio_path']])
 
 
 def test_retry_that_lost_a_fragment_composes_only_its_claimed_set(store, monkeypatch):
