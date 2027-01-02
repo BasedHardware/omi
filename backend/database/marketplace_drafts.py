@@ -224,6 +224,23 @@ def save(client, data, *, creating=False):
     invalidate_owner(commit(client.transaction()))
 
 
+def change_owner(client, app_id, new_uid, old_uid):
+    ref, draft_ref = _refs(client, app_id)
+
+    @transactional
+    def commit(tx):
+        app = ref.get(transaction=tx).to_dict()
+        if not app or app.get('uid') != old_uid:
+            return
+        draft = draft_ref.get(transaction=tx) if app.get('has_draft') else None
+        tx.update(ref, {'uid': new_uid})
+        if draft and draft.exists:
+            tx.update(draft_ref, {'uid': new_uid})
+
+    commit(client.transaction())
+    invalidate_owner(new_uid)
+
+
 def _version(snapshot, app):
     return f"{snapshot.update_time.rfc3339()}:{app.get('baseline_revision', 0)}:{app.get('draft_revision', 0)}"
 

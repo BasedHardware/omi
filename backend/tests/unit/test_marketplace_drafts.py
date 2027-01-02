@@ -98,6 +98,35 @@ def test_deleted_creator_cannot_be_promoted(db):
     assert db.rows == before
 
 
+def _migrate_owner(db, monkeypatch):
+    owned = Mock()
+    owned.collection.return_value.where.return_value.stream.return_value = [
+        db.collection('plugins_data').document('one')
+    ]
+    owned.collection.return_value.document.return_value.update.side_effect = db.rows[PARENT].update
+    monkeypatch.setattr(apps, 'db', owned)
+    apps.migrate_app_owner_id_db('google-user', 'owner')
+
+
+def test_owner_migration_keeps_the_submission(db, monkeypatch):
+    db.rows[PARENT].update(approved=False, status='under-review')
+    apps.update_app_in_db({'id': 'one', 'name': 'Candidate'})
+    _migrate_owner(db, monkeypatch)
+    assert db.rows[PARENT]['uid'] == 'google-user'
+    assert db.rows[DRAFT]['uid'] == 'google-user'
+    assert view('google-user')['name'] == 'Candidate' and view('owner') is None
+    apps.update_app_in_db({'id': 'one', 'name': 'Renamed'})
+    assert apps.apply_versioned_app_review('one', 'google-user', True, version(db))
+    assert view('other')['name'] == 'Renamed'
+
+
+@pytest.mark.parametrize('marked', [False, True])
+def test_owner_migration_moves_an_app_without_a_draft(db, monkeypatch, marked):
+    db.rows[PARENT]['has_draft'] = marked
+    _migrate_owner(db, monkeypatch)
+    assert db.rows[PARENT]['uid'] == 'google-user' and DRAFT not in db.rows
+
+
 def test_reject_revert_and_metadata(db):
     redis_db.enable_app('other', 'one', True)
     apps.update_app_in_db({'id': 'one', 'chat_prompt': 'candidate'})
