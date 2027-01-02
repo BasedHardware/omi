@@ -96,7 +96,8 @@ int clear_audio_file(uint8_t num);
 int clear_audio_directory();
 
 int save_offset(uint32_t offset);
-int get_offset();
+uint32_t get_offset(void);
+void update_file_size(void);
 
 void sd_on();
 void sd_off();
