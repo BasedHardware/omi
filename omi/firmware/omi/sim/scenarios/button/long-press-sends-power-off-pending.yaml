@@ -1,0 +1,14 @@
+id: button/long-press-sends-power-off-pending
+summary: Issue 25872. A button power-off raises power-off pending (6) before the shutdown request.
+tags: [guard]
+initial: {connected: true}
+timeline:
+  - {t: 5000, hold: 3500}
+end: 30000
+expect:
+  boot_count: 1
+  final: "off"
+  boots:
+    - {exit: poweroff, is_off: true,
+       log: ["button event 4", "long press detected", "button event 6", "Entering system off; press usr_btn to restart"]}
+  invariants: [poweroff-waits-release]

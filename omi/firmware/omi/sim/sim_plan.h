@@ -15,12 +15,13 @@ enum omi_sim_event_kind {
     OMI_SIM_EV_BUTTON = 1,  /* value: 1 pressed, 0 released */
     OMI_SIM_EV_CHARGER = 2, /* value: 1 charging (pin low), 0 not */
     OMI_SIM_EV_BATTERY_MV = 3,
-    OMI_SIM_EV_PANIC = 4,     /* k_panic() from a sim thread: real fatal path */
-    OMI_SIM_EV_CONNECTED = 5, /* value: 1 a central is connected, 0 not */
-    OMI_SIM_EV_SD = 6,        /* value: omi_sim_sd_state */
-    OMI_SIM_EV_APP_MUTE = 7,  /* capture_mute_set(value): the app's mute GATT write */
-    OMI_SIM_EV_DFU = 8,       /* value: enum omi_sim_dfu_op, delivered to the mcumgr callback */
-    OMI_SIM_EV_VIN = 9,       /* value: 1 dock 5V present (P1.06 high), 0 absent */
+    OMI_SIM_EV_PANIC = 4,               /* k_panic() from a sim thread: real fatal path */
+    OMI_SIM_EV_CONNECTED = 5,           /* value: 1 a central is connected, 0 not */
+    OMI_SIM_EV_SD = 6,                  /* value: omi_sim_sd_state */
+    OMI_SIM_EV_APP_MUTE = 7,            /* capture_mute_set(value): the app's mute GATT write */
+    OMI_SIM_EV_DFU = 8,                 /* value: enum omi_sim_dfu_op, delivered to the mcumgr callback */
+    OMI_SIM_EV_VIN = 9,                 /* value: 1 dock 5V present (P1.06 high), 0 absent */
+    OMI_SIM_EV_APP_POWER_OFF_HOLD = 10, /* value: ms, through the 19B10018 GATT write logic */
 };
 
 /* Image-management events an SMP client can cause (no SMP or radio is simulated). */

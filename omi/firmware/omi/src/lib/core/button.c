@@ -32,6 +32,9 @@
 
 LOG_MODULE_REGISTER(button, CONFIG_LOG_DEFAULT_LEVEL);
 
+/* Raw events and the configurable power-off hold (issue #25872); uses LOG_*. */
+#include "button_events.h"
+
 extern bool is_off;
 
 static void button_ccc_config_changed_handler(const struct bt_gatt_attr *attr, uint16_t value);
@@ -299,7 +302,11 @@ void check_button_level(struct k_work *work_item)
     bool pressed = (gpio_pin_get_dt(&usr_btn) == 1);
     atomic_set(&was_pressed, pressed ? 1 : 0);
 
-    enum omi_button_fsm_event ev = omi_button_fsm_step(&button_gesture_fsm, pressed, k_uptime_get());
+    /* One timestamp per GPIO sample: a notify retry in button_events_sample()
+     * must not shift gesture timing (a tap must not become a hold). */
+    int64_t now_ms = k_uptime_get();
+    button_events_sample(&button_gesture_fsm, pressed, now_ms);
+    enum omi_button_fsm_event ev = omi_button_fsm_step(&button_gesture_fsm, pressed, now_ms);
 
     switch (ev) {
     case OMI_BTN_EV_SINGLE_TAP:
@@ -315,7 +322,7 @@ void check_button_level(struct k_work *work_item)
     case OMI_BTN_EV_LONG_PRESS:
         LOG_INF("long press detected\n");
         /* Defer blocking shutdown to power_off_thread instead of starving k_sys_work_q. */
-        transport_request_power_off();
+        button_request_power_off();
         return;
     case OMI_BTN_EV_RELEASE:
         LOG_PRINTK("release detected\n");
@@ -438,6 +445,7 @@ void activate_button_work()
 void register_button_service()
 {
     bt_gatt_service_register(&button_service);
+    button_events_register();
 }
 
 FSM_STATE_T get_current_button_state()
