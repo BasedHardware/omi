@@ -13,7 +13,6 @@ from google.api_core.exceptions import Aborted
 
 from utils.conversations.relevance_rules import RULES_VERSION
 from database import conversation_finalization_jobs as jobs
-from database import finalization_queue_age
 from database.batch_pipeline_privacy import BatchPrivacyReason
 from database import conversation_terminal_title as terminal_title
 from database import firestore_transaction_retry
@@ -1447,7 +1446,7 @@ class _SummaryJobQuery:
         return self
 
     def limit(self, cap):
-        assert cap in (1, finalization_queue_age.QUEUE_AGE_READ_CAP)
+        assert cap == 1
         self.cap = cap
         return self
 
@@ -1471,9 +1470,6 @@ class _SummaryJobQuery:
         return SimpleNamespace(get=lambda: [[SimpleNamespace(value=value)]])
 
     def stream(self):
-        if self.clock is None:  # The capped missing-audio wait stock is the only unordered read.
-            assert ('last_failure_code', '==', jobs.LIVE_ARCHIVE_UNCOMMITTED) in self.filters and self.cap
-            return iter(())
         assert self.cap == 1 and self.clock in ('created_at', 'terminal_at')
         self.calls.append(('stream', self.filters, self.clock))
         rows = sorted(
@@ -1537,7 +1533,7 @@ def test_summary_counts_legacy_stock_while_other_totals_read_fixed_projection_sh
 
     assert len(projection.read_ids) == jobs.FINALIZATION_PROJECTION_SHARD_COUNT
     counts = [filters for kind, filters, _clock in job_query.calls if kind == 'count']
-    assert len(counts) == 3
+    assert len(counts) == 2
     assert counts[0] == [('status', '==', 'dead_letter')]
     reads = [(filters, clock) for kind, filters, clock in job_query.calls if kind == 'stream']
     assert len(reads) == 4  # Every ordered document stream is capped at one row.
@@ -1558,8 +1554,6 @@ def test_summary_counts_legacy_stock_while_other_totals_read_fixed_projection_sh
         'oldest_nonterminal_age_seconds': 0.0,
         'oldest_blocked_byok_age_seconds': 0.0,
         'oldest_dead_letter_age_seconds': 0.0,
-        'archive_waits': 0,
-        'oldest_archive_wait_age_seconds': 0.0,
     }
 
 
@@ -1590,7 +1584,12 @@ def test_oldest_nonterminal_age_sees_jobs_that_carry_no_reconcile_after_at():
                 return Projection()
             return _SummaryJobQuery(
                 [
-                    {'status': 'queued', 'requires_byok': True, 'created_at': created_at},
+                    {
+                        'status': 'queued',
+                        'last_failure_code': jobs.LIVE_ARCHIVE_UNCOMMITTED,
+                        'created_at': created_at,
+                        'reconcile_after_at': datetime.now(timezone.utc) + timedelta(seconds=10),
+                    },
                     {'status': 'blocked_byok', 'created_at': created_at - timedelta(days=10)},
                     {
                         'status': 'dead_letter',

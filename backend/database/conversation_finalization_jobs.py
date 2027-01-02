@@ -20,6 +20,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from config.capture_retention import RETAINED_AT
+from config.record_seal_owner import go_unsealed
 from config import listen_reconnect, server_batch
 from config.home import home_transcription_deadline_seconds
 from config.firestore_read_levers import lever_enabled
@@ -32,7 +33,7 @@ from database import conversations as conversations_db
 from database.go_conversation_purge import GO_SESSION_BINDING
 from utils.batch_pipeline import empty_transcription
 from utils.sync import capture_end
-from utils.conversations.fragment_visibility import is_relevance_discarded
+from utils.conversations.fragment_visibility import is_relevance_discarded, is_user_curated
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database import account_cutover as account_cutover_db
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
@@ -70,6 +71,7 @@ from database.firestore_index_registry import (
     MEETING_RECEIPTS_DUE_QUERY,
 )
 from database.people_stats_cache import invalidate_people_stats_cache
+from database.legal_holds import assert_legal_hold_inactive_transaction
 from models.client_processing import PROJECTION_FAMILY_FIELDS
 from database.conversation_idle_policy import deferred_reacquirable, idle_open_available, idle_open_claim_at
 from utils.conversations import recording_state
@@ -101,8 +103,8 @@ from utils.conversations.recovery import (
 from utils.observability.queue_flow import record_queue_rows
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from database.conversation_finalization_schema import FINALIZATION_HISTORY_TTL, FINALIZATION_JOBS_COLLECTION
-from database.conversation_finalization_schema import LIVE_ARCHIVE_IDLE_RECHECK_INTERVAL, LIVE_ARCHIVE_UNCOMMITTED
-from database import finalization_queue_age, native_finish_transcript
+from database.conversation_finalization_schema import LIVE_ARCHIVE_UNCOMMITTED
+from database import native_finish_transcript
 
 CONVERSATIONS_COLLECTION = 'conversations'
 # This projection starts at the first release that writes terminal outcomes.
@@ -121,9 +123,7 @@ BATCH_PRIVACY_BLOCKED = 'batch_privacy_blocked'
 LIVE_ARCHIVE_RECHECK_INTERVAL = timedelta(seconds=10)
 LIVE_ARCHIVE_FAST_RECHECK_WINDOW = timedelta(minutes=10)
 LIVE_ARCHIVE_SLOW_RECHECK_INTERVAL = timedelta(minutes=1)
-# A socket silent for an hour rarely commits. Minutely rechecks of those jobs would fill the
-# reconcile passes and hold up every other due retry.
-LIVE_ARCHIVE_SLOW_RECHECK_WINDOW = timedelta(hours=1)
+LIVE_ARCHIVE_WAIT_LIMIT = timedelta(minutes=15)
 
 
 OWNERSHIP_RECHECK_INTERVAL = timedelta(hours=1)
@@ -1575,7 +1575,7 @@ def _mark_finalization_fenced_txn(
     job = snapshot.to_dict() or {}
     if job.get('status') == 'completed':
         return int(job.get('lease_epoch') or 0) == lease_epoch and (
-            job.get('finalization_outcome') == 'fenced'
+            job.get('finalization_outcome') in ('fenced', 'audio_never_committed')
             or (privacy_reason is not None and job.get('privacy_outcome') == BATCH_PRIVACY_BLOCKED)
         )
     if not _is_current_lease(job, dispatch_generation, lease_epoch):
@@ -1902,6 +1902,131 @@ def mark_discarded_server_batch_fanout_completed(
     )
 
 
+def live_archive_expired(row, job) -> bool:
+    now = _now()
+    started = parse_timestamp(job.get('live_archive_wait_started_at'))
+    if started and now >= started + LIVE_ARCHIVE_WAIT_LIMIT:
+        return True
+    return server_batch.producer_drained(row)
+
+
+def resolve_live_archive(uid, cid, job_id, generation, epoch, observed, bounds, *, firestore_client=None):
+    """Storage was listed outside this transaction. A concurrent stamp wins on every retry."""
+    client = _client(firestore_client)
+    ref = client.collection('users').document(uid).collection('conversations').document(cid)
+    job_ref = client.collection(FINALIZATION_JOBS_COLLECTION).document(job_id)
+
+    @track_queue_transaction(firestore.transactional)
+    def commit(tx):
+        job = job_ref.get(transaction=tx).to_dict() or {}
+        snapshot = ref.get(transaction=tx)
+        row = snapshot.to_dict() or {}
+        revision = firestore_revision_datetime(getattr(snapshot, 'update_time', None))
+        now = _now()
+        if (
+            not _is_current_lease(job, generation, epoch)
+            or (isinstance(job.get('lease_expires_at'), datetime) and job['lease_expires_at'] <= now)
+            or job.get('uid') != uid
+            or job.get('conversation_id') != cid
+            or job.get('fanout_status') not in (None, 'pending')
+            or not job.get('finalization_revision')
+            or row.get('finalization_revision') != job['finalization_revision']
+            or row.get('finalization_job_id') != job_id
+            or not python_owns_finalization(row)
+            or recording_state.owns_audio(row)
+            or not server_batch.owned(row)
+            or row.get('status') not in ('processing', 'completed')
+            or any(
+                row.get(k)
+                for k in (
+                    'deleted',
+                    'discarded',
+                    'is_locked',
+                    'deferred',
+                    'uses_custom_stt',
+                    'deleted_spans',
+                    'sync_merged_into',
+                    'merge_job_id',
+                    'record_audio_removal_pending',
+                )
+            )
+            or not live_archive_expired(row, job)
+            or (revision is not None and revision != observed.get('updated_at'))
+            or any(
+                row.get(k) != observed.get(k)
+                for k in (
+                    'server_batch_audio_received',
+                    'server_batch_audio_closed',
+                    'record_upload_revision',
+                    'record_upload_sessions',
+                    'listen_audio_revision',
+                    'listen_audio_writers',
+                    'listen_batch_producer',
+                )
+            )
+            or row.get('server_batch_audio_start') is not None
+            or row.get('server_batch_audio_end') is not None
+        ):
+            return 'changed'
+
+        if not observed.get('transcript_segments') and _conversation_has_finalization_content(uid, row, ref, tx):
+            return 'changed'
+        if bounds:
+            if not row.get('private_cloud_sync_enabled') or RETAINED_AT in row:
+                return 'protected'
+            start, end = bounds
+            patch: dict[str, Any] = dict(
+                server_batch_audio_start=start,
+                server_batch_audio_end=end,
+                has_content=True,
+                server_batch_audio_received=True,
+                server_batch_audio_closed=True,
+            )
+            if not observed.get('transcript_segments'):
+                patch.update(
+                    started_at=datetime.fromtimestamp(start, timezone.utc),
+                    finished_at=datetime.fromtimestamp(end, timezone.utc),
+                )
+            tx.update(ref, patch)
+            return patch
+
+        if (
+            row.get('status') != 'processing'
+            or go_unsealed(row)
+            or RETAINED_AT in row
+            or is_user_curated(row)
+            or observed.get('transcript_segments')
+            or observed.get('photos')
+        ):
+            return 'protected'
+        assert_legal_hold_inactive_transaction(tx, client, uid=uid)
+        if not recording_sessions_db.delete_expired_shell(client, tx, ref, uid, cid, row, now):
+            return 'protected'
+        tx.update(
+            job_ref,
+            {
+                **_fenced_finalization_update(now),
+                'finalization_outcome': 'audio_never_committed',
+                'last_failure_code': 'audio_never_committed',
+                'terminal_at': now,
+            },
+        )
+        _record_projection_delta(
+            tx, client.collection(FINALIZATION_PROJECTION_COLLECTION), job, leased=-1, completed=1, stale=1
+        )
+        return 'empty'
+
+    with bump_conversation_epoch(uid, cid, writer=EpochWriter.EMPTY_DELETE):
+        outcome = transcript_pointer.run_preloaded_transactional(client, commit)
+    if isinstance(outcome, dict):
+        observed.update(outcome)
+        outcome = 'salvaged'
+    if outcome == 'empty':
+        stop_quiet_check_for_conversation(uid, cid, firestore_client=client)
+        invalidate_people_stats_cache(uid)
+    return outcome
+
+
 def _mark_finalization_retryable_txn(
     transaction: Any,
     job_ref: Any,
@@ -1934,12 +2059,12 @@ def _mark_finalization_retryable_txn(
     if park:
         retry_after = OWNERSHIP_RECHECK_INTERVAL
     elif waiting_for_archive:
+        remaining = wait_started + LIVE_ARCHIVE_WAIT_LIMIT - now
+        retry_after = LIVE_ARCHIVE_SLOW_RECHECK_INTERVAL
         if now < wait_started + LIVE_ARCHIVE_FAST_RECHECK_WINDOW:
             retry_after = LIVE_ARCHIVE_RECHECK_INTERVAL
-        elif now < wait_started + LIVE_ARCHIVE_SLOW_RECHECK_WINDOW:
-            retry_after = LIVE_ARCHIVE_SLOW_RECHECK_INTERVAL
-        else:
-            retry_after = LIVE_ARCHIVE_IDLE_RECHECK_INTERVAL
+        if remaining > timedelta(0):
+            retry_after = min(retry_after, remaining)
     transaction.update(
         job_ref,
         {
@@ -3960,10 +4085,9 @@ def advance_byok_abandonment_sweep_cursor(
 def get_finalization_job_summary(*, firestore_client: Any = None) -> dict[str, float | int]:
     """Publish generation-scoped outcomes and all-generation terminal inventory.
 
-    Only this startup/periodic summary performs the three server-side COUNTs;
+    Only this startup/periodic summary performs the two server-side COUNTs;
     no job documents are downloaded for stock or the rolling abandonment count.
-    Other totals retain fixed shard reads. Ages read one indexed row per status,
-    except queued and leased: see ``finalization_queue_age`` for that bounded walk.
+    Other totals retain fixed shard reads. Ages read one indexed row per status.
     """
     client = _client(firestore_client)
     now = _now()
@@ -4026,9 +4150,10 @@ def get_finalization_job_summary(*, firestore_client: Any = None) -> dict[str, f
     )
 
     # Ordered by age, independent of terminal history.
+    oldest_nonterminal_age_seconds = 0.0
     oldest_blocked_byok_age_seconds = 0.0
     oldest_dead_letter_age_seconds = 0.0
-    for status in ('blocked_byok', 'dead_letter'):
+    for status in ('queued', 'leased', 'blocked_byok', 'dead_letter'):
         clock = 'terminal_at' if status == 'dead_letter' else 'created_at'
         spec = (
             FINALIZATION_OLDEST_DEAD_LETTER_QUERY if status == 'dead_letter' else FINALIZATION_OLDEST_NONTERMINAL_QUERY
@@ -4040,7 +4165,9 @@ def get_finalization_job_summary(*, firestore_client: Any = None) -> dict[str, f
             clock_at = parse_timestamp((snapshot.to_dict() or {}).get(clock))
             if clock_at is not None:
                 age = max(0.0, (now - clock_at).total_seconds())
-                if status == 'blocked_byok':
+                if status in ('queued', 'leased'):
+                    oldest_nonterminal_age_seconds = max(oldest_nonterminal_age_seconds, age)
+                elif status == 'blocked_byok':
                     oldest_blocked_byok_age_seconds = max(oldest_blocked_byok_age_seconds, age)
                 else:
                     oldest_dead_letter_age_seconds = max(oldest_dead_letter_age_seconds, age)
@@ -4061,5 +4188,5 @@ def get_finalization_job_summary(*, firestore_client: Any = None) -> dict[str, f
         'terminal_unknown': 0,
         'oldest_blocked_byok_age_seconds': oldest_blocked_byok_age_seconds,
         'oldest_dead_letter_age_seconds': oldest_dead_letter_age_seconds,
-        **finalization_queue_age.queue_ages(jobs_collection, now),
+        'oldest_nonterminal_age_seconds': oldest_nonterminal_age_seconds,
     }

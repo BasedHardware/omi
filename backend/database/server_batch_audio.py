@@ -1,5 +1,6 @@
 """Committed original-audio content and bounds for server batch capture."""
 
+import logging
 import math
 from datetime import datetime, timezone
 from typing import Any, Literal
@@ -15,6 +16,7 @@ from config.server_batch import (
     has_retained_audio,
     language_compatible,
     no_live_audio_evidence,
+    producer_drained,
     owned as server_batch_owned,
 )
 from config.record_seal_owner import go_unsealed
@@ -26,6 +28,7 @@ from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database.go_conversation_purge import GO_SESSION_BINDING
 from database.home_feed_writer import note_stored_conversation
+from utils.observability.finalization import finalization_diagnostic_id
 
 _NEIGHBOUR_LIMIT = 50
 _NEIGHBOUR_FIELDS = (
@@ -152,7 +155,9 @@ def _other_socket_bounds(client, uid, conversation_id, row, start, end) -> tuple
     return left, right
 
 
-def close_missing_window(uid, conversation_id, job_id, generation, epoch, *, go_session_id=None, firestore_client=None):
+def close_missing_window(
+    uid, conversation_id, job_id, generation, epoch, *, go_session_id=None, drained=False, firestore_client=None
+):
     """Serialize the notes fallback against the first stamp. A winning stamp needs a fresh admission."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = client.collection('users').document(uid).collection('conversations').document(conversation_id)
@@ -187,7 +192,8 @@ def close_missing_window(uid, conversation_id, job_id, generation, epoch, *, go_
             job.get('status') != 'leased'
             or job.get('dispatch_generation') != generation
             or job.get('lease_epoch') != epoch
-            or not job.get('live_archive_wait_started_at')
+            or (drained and not producer_drained(row))
+            or (not drained and not job.get('live_archive_wait_started_at'))
         ):
             return False
         if not row.get('server_batch_audio_closed'):
@@ -228,6 +234,12 @@ def note_server_batch_audio(
         snapshot = ref.get(transaction=transaction)
         row = snapshot.to_dict() or {}
         note_stored_conversation(transaction, ref, row)
+        if not snapshot.exists or (row.get('server_batch_audio_closed') and not has_retained_audio(row)):
+            logging.getLogger(__name__).warning(
+                'event=live_archive_late_commit outcome=%s recording_hash=%s',
+                'closed' if snapshot.exists else 'missing',
+                finalization_diagnostic_id(conversation_id),
+            )
         if (
             not snapshot.exists
             or not server_batch_owned(row)

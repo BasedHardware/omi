@@ -76,7 +76,7 @@ def _made_by(conversation: Mapping[str, Any], recording_session_id: str | None) 
     return bool(recording_session_id) and external.get('recording_session_id') == recording_session_id
 
 
-def _preserve_registered_audio(conversation: Mapping[str, Any]) -> bool:
+def _preserve_registered_audio(conversation: Mapping[str, Any], *, archive_expired: bool = False) -> bool:
     """An empty-row cleanup never authorizes deleting a registered recording.
 
     Go binds a live row before its first words land, and drops the audio when the bound row is
@@ -86,12 +86,12 @@ def _preserve_registered_audio(conversation: Mapping[str, Any]) -> bool:
         conversation.get('audio_files')
         or conversation.get(GO_SESSION_BINDING)
         or conversation.get('listen_audio_writers')
-        or 'listen_audio_revision' in conversation
+        or (not archive_expired and 'listen_audio_revision' in conversation)
         or conversation.get('listen_audio_revisions')
         or conversation.get('mobile_batch_archived')
         or any(str(k).startswith('custody:') for k in conversation.get('record_upload_sessions') or {})
         or mobile_batch_guard.waiting(conversation, _now())
-        or conversation.get('server_batch_audio_received') is True
+        or (not archive_expired and conversation.get('server_batch_audio_received') is True)
         or conversation.get('server_batch_audio_start') is not None
         or conversation.get('server_batch_audio_end') is not None
     )
@@ -485,6 +485,45 @@ def tombstone_and_delete_empty_conversation(
         stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=client)
         invalidate_people_stats_cache(uid)
     return deleted
+
+
+def delete_expired_shell(client, transaction, ref, uid, cid, row, now):
+    """Only the archive expiry transaction can discount the first buffered frame."""
+    structured = row.get('structured') or {}
+    if not isinstance(structured, dict) or any(
+        structured.get(k) for k in ('title', 'overview', 'sections', 'events', 'action_items', 'gist')
+    ):
+        return False
+    if _preserve_registered_audio(row, archive_expired=True) or any(
+        row.get(key)
+        for key in (
+            'sync_content_revision',
+            'record_audio_partial',
+            'record_projection_revision',
+            'record_upload_sessions',
+            'record_upload_failed',
+            'record_wal_handoff_present',
+            'record_upload_revision',
+        )
+    ):
+        return False
+    sid = (row.get('external_data') or {}).get('recording_session_id')
+    if sid:
+        session_ref = _session_ref(client, uid, sid)
+        session = session_ref.get(transaction=transaction).to_dict() or {}
+        if session.get('conversation_id') == cid and session.get('uid') == uid:
+            if mobile_batch_guard.pending(session):
+                return False
+            if session.get('lifecycle_phase') not in _TERMINAL_PHASES:
+                transaction.update(
+                    session_ref,
+                    {
+                        **_phase_update('discarded', int(session.get('lifecycle_sequence') or 0), now),
+                        'empty_row_removed_at': now,
+                    },
+                )
+    transaction.delete(ref)
+    return True
 
 
 def _phase_update(phase: RecordingPhase, sequence: int, now: datetime) -> dict[str, Any]:

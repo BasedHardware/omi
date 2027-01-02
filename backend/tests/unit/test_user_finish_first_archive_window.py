@@ -14,7 +14,7 @@ from google.cloud import firestore
 
 from config import server_batch
 from database import conversation_finalization_jobs as jobs
-from database import finalization_queue_age
+from database import listen_audio_writers, server_batch_audio
 from routers import conversation_finalization as worker_router
 from utils.conversations import demand_processing, finalizer
 from utils.conversations import lifecycle
@@ -160,6 +160,8 @@ def _worker(monkeypatch, first, later, *, persist_capture=False):
             if persist_capture:
                 return function(*args, **kwargs)
             return 'completed'
+        if function in (jobs.get_finalization_job, finalizer._live_archive_bounds, jobs.resolve_live_archive):
+            return function(*args, **kwargs)
         if function is jobs.mark_finalization_retryable:
             calls.append('defer')
             return function(*args, **kwargs)
@@ -277,30 +279,6 @@ async def test_worker_defers_an_uncommitted_finish_and_replays_without_spending_
 
 
 @pytest.mark.asyncio
-async def test_a_wait_whose_rechecks_never_reach_a_worker_counts_as_a_stuck_job(monkeypatch):
-    db, job_path, clock, _deltas, deliver = _route(monkeypatch)
-    _worker(monkeypatch, db.rows[ROW], [])
-    job = db.rows[job_path]
-    job['live_archive_wait_started_at'] = NOW - timedelta(hours=5)
-    await deliver(1)
-    assert job['reconcile_after_at'] == NOW + timedelta(hours=1)
-    assert finalization_queue_age.is_scheduled_archive_wait(job, clock[0])
-
-    # The recheck is dispatched on time and is in flight, which is healthy.
-    clock[0] = NOW + timedelta(hours=1)
-    assert jobs.claim_finalization_replay(job_path[1], stale_after=timedelta(minutes=5))['created']
-    assert finalization_queue_age.is_scheduled_archive_wait(job, clock[0])
-
-    # Each lost task only moves the due time forward.
-    for _ in range(3):
-        clock[0] = job['reconcile_after_at']
-        assert jobs.claim_finalization_replay(job_path[1], stale_after=timedelta(minutes=5))['created']
-    clock[0] += timedelta(minutes=1)
-    assert job['reconcile_after_at'] > clock[0]
-    assert not finalization_queue_age.is_scheduled_archive_wait(job, clock[0])
-
-
-@pytest.mark.asyncio
 async def test_each_redelivery_inside_the_bound_defers_again(monkeypatch):
     db, job_path, clock, _deltas, deliver = _route(monkeypatch)
     db.rows[job_path]['live_archive_wait_started_at'] = (
@@ -383,12 +361,10 @@ async def test_open_archive_parks_then_processes_late_audio(monkeypatch, audio_r
     [
         (timedelta(minutes=10) - timedelta(seconds=1), timedelta(seconds=10)),
         (timedelta(minutes=10), timedelta(minutes=1)),
-        (timedelta(hours=1) - timedelta(seconds=1), timedelta(minutes=1)),
-        (timedelta(hours=1), timedelta(hours=1)),
-        (timedelta(days=30), timedelta(hours=1)),
+        (timedelta(minutes=15) - timedelta(seconds=1), timedelta(seconds=1)),
     ],
 )
-async def test_an_open_archive_backs_off_to_hourly_and_never_gives_up(monkeypatch, waited, recheck):
+async def test_an_open_archive_backs_off_without_overshooting_expiry(monkeypatch, waited, recheck):
     db, job_path, clock, _deltas, deliver = _route(monkeypatch)
     db.rows[job_path]['live_archive_wait_started_at'] = NOW - waited
     _worker(monkeypatch, db.rows[ROW], [])
@@ -400,7 +376,7 @@ async def test_an_open_archive_backs_off_to_hourly_and_never_gives_up(monkeypatc
     assert job['status'] == 'queued'
     assert job['attempt_count'] == job['worker_claim_count'] == 4
     assert job['reconcile_after_at'] == NOW + recheck
-    # The claim honours the due time, and the job is still replayable after any wait.
+    # The claim honours the due time, including a shortened final interval.
     clock[0] = NOW + recheck - timedelta(seconds=1)
     assert not jobs.claim_finalization_replay(job_path[1], stale_after=timedelta(minutes=5))['created']
     clock[0] = NOW + recheck
@@ -428,3 +404,122 @@ async def test_a_deleted_row_ends_the_wait_and_defers_to_the_replay_admission(mo
     assert await _finalize(ProcessingTrigger.CLIENT_FINALIZE) is finalizer.ConversationFinalizationDisposition.deferred
     assert calls == ['read', 'defer']
     assert deferred == [(('job', 1, 1, 'live_archive_uncommitted'), {'count_attempt': False})]
+
+
+def _expiring(monkeypatch, minutes=15):
+    db, path, clock, deltas, deliver = _route(monkeypatch)
+    db.rows[path]['live_archive_wait_started_at'] = clock[0] - timedelta(minutes=minutes)
+    db.rows[ROW].update(private_cloud_sync_enabled=True, structured={'title': '', 'overview': '', 'emoji': '💬'})
+    monkeypatch.setattr(jobs, 'stop_quiet_check_for_conversation', lambda *args, **kwargs: None)
+    monkeypatch.setattr(jobs, 'invalidate_people_stats_cache', lambda *args: None)
+    monkeypatch.setattr(jobs.conversations_db, 'serving_for', lambda *args, **kwargs: False)
+    calls = _worker(monkeypatch, dict(db.rows[ROW]), [], persist_capture=True)
+    return db, path, deltas, deliver, calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('minutes', [1, 15, 30 * 24 * 60])
+async def test_missing_archive_closes_empty_once_on_pod_loss_or_timeout(monkeypatch, minutes):
+    db, path, deltas, deliver, _ = _expiring(monkeypatch, minutes)
+    if minutes == 1:
+        db.rows[ROW].update(listen_audio_writers.initial('writer'))
+        monkeypatch.setattr(listen_audio_writers, 'is_draining', lambda: True)
+        listen_audio_writers.settle('uid-1', 'conversation-1', 'writer', firestore_client=db)
+        _worker(monkeypatch, dict(db.rows[ROW]), [])
+    listings = []
+
+    def empty(uid, cid, **kwargs):
+        assert kwargs['require_archive'] and kwargs['include_raw'] and kwargs['strict_refresh']
+        listings.append((uid, cid))
+        return []
+
+    monkeypatch.setattr(finalizer, 'list_audio_chunks', empty)
+    assert json.loads((await deliver(1)).body) == {'status': 'done'}
+    assert ROW not in db.rows
+    job = db.rows[path]
+    assert job['status'] == 'completed'
+    assert job['finalization_outcome'] == job['last_failure_code'] == 'audio_never_committed'
+    assert job['terminal_outcome'] == 'stale' and job['fanout_status'] == 'fenced'
+    assert job['terminal_at'] == NOW
+    assert json.loads((await deliver(1)).body) == {'status': 'acked', 'job_status': 'completed'}
+    assert deltas == [{'queued': -1, 'leased': 1}, {'leased': -1, 'completed': 1, 'stale': 1}]
+    assert listings == [('uid-1', 'conversation-1')]
+
+
+@pytest.mark.asyncio
+async def test_expiry_salvages_partial_chunks_and_hands_off_once(monkeypatch):
+    db, path, _, deliver, calls = _expiring(monkeypatch)
+    listings = []
+
+    def chunks(*args, **kwargs):
+        listings.append(args)
+        return [{'span': {'start': t, 'samples': 32000, 'sample_rate': 16000}} for t in (18, 7)]
+
+    monkeypatch.setattr(finalizer, 'list_audio_chunks', chunks)
+    assert json.loads((await deliver(1)).body) == {'status': 'done'}
+    assert json.loads((await deliver(1)).body)['job_status'] == 'completed'
+    assert len(listings) == 1
+    assert [kind for kind, _ in calls] == ['register', 'complete']
+    row = db.rows[ROW]
+    assert (row['server_batch_audio_start'], row['server_batch_audio_end']) == (7, 20)
+    assert row['server_batch_audio_closed'] and row['has_content']
+    assert db.rows[path]['finalization_outcome'] == 'server_batch_capture'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('race', ['commit', 'words', 'storage', 'skipped', 'reclaim', 'photo'])
+async def test_expiry_never_deletes_on_ambiguous_storage_or_concurrent_writes(monkeypatch, race):
+    db, path, _, deliver, _ = _expiring(monkeypatch)
+
+    def listing(uid, cid, **kwargs):
+        if race == 'commit':
+            assert server_batch_audio.note_server_batch_audio(uid, cid, 1, 30, firestore_client=db)
+        elif race == 'words':
+            db.rows[ROW].update(transcript_segments=[{'text': 'synthetic'}], has_content=True)
+        elif race == 'photo':
+            db.rows[ROW + ('photos', 'photo')] = {'id': 'photo'}
+        elif race == 'storage':
+            raise TimeoutError()
+        elif race == 'skipped':
+            kwargs['skipped'].append({'reason': 'name'})
+        else:
+            db.rows[path]['lease_epoch'] += 1
+        return []
+
+    monkeypatch.setattr(finalizer, 'list_audio_chunks', listing)
+    result = await deliver(1)
+    assert ROW in db.rows and not db.rows[ROW].get('server_batch_audio_closed')
+    assert db.rows[path]['status'] == ('leased' if race == 'reclaim' else 'queued')
+    if race != 'reclaim':
+        assert json.loads(result.body) == {'status': 'deferred'}
+        assert db.rows[path]['attempt_count'] == db.rows[path]['worker_claim_count'] == 4
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'evidence',
+    [
+        {'listen_audio_writers': {'another': 'active'}, 'listen_audio_revision': 2, 'live_archive_drained_revision': 1},
+        {'listen_audio_writers': {}, 'listen_audio_revision': 2, 'live_archive_drained_revision': 1},
+        {'listen_audio_writers': {}, 'listen_audio_revision': 1},
+    ],
+)
+async def test_stale_or_missing_producer_proof_cannot_shorten_wait(monkeypatch, evidence):
+    db, path, _, deliver, _ = _expiring(monkeypatch, minutes=1)
+    db.rows[ROW].update(evidence)
+    _worker(monkeypatch, dict(db.rows[ROW]), [])
+    monkeypatch.setattr(finalizer, 'list_audio_chunks', lambda *a, **kw: pytest.fail('premature storage lookup'))
+    assert json.loads((await deliver(1)).body) == {'status': 'deferred'}
+    assert db.rows[path]['live_archive_wait_started_at'] == NOW - timedelta(minutes=1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('field', ['record_wal_handoff_present', 'sync_batch_session_id', 'audio_files'])
+async def test_separate_audio_custody_survives_expiry_without_parking_the_live_job(monkeypatch, field):
+    db, path, _, deliver, _ = _expiring(monkeypatch)
+    db.rows[ROW][field] = 'held'
+    _worker(monkeypatch, dict(db.rows[ROW]), [])
+    monkeypatch.setattr(finalizer, 'list_audio_chunks', lambda *a, **kw: [])
+    assert json.loads((await deliver(1)).body) == {'status': 'done'}
+    assert db.rows[ROW][field] == 'held'
+    assert db.rows[path]['finalization_outcome'] == 'fenced'

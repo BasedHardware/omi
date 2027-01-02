@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timezone
 from typing import Any, Literal
 from enum import Enum
 
@@ -23,7 +22,7 @@ from config.server_batch import owned as server_batch_owned
 from config.server_batch import has_audio as server_batch_has_audio
 from config.server_batch import has_retained_audio as server_batch_has_retained_audio
 from config.server_batch import live_audio_uncommitted as server_batch_live_audio_uncommitted
-from config.server_batch import no_live_audio_evidence
+from config.server_batch import no_live_audio_evidence, producer_drained
 from config.server_batch import proven_empty as server_batch_proven_empty
 from config.rollout_cohorts import warm_rollout_cohorts
 
@@ -36,7 +35,8 @@ from database import conversations as conversations_db
 from database import conversation_tombstones
 from database import finalization_tasks, server_batch_audio
 from database.conversation_effect_fence import ConversationEffectFenced, UndeletedConversation
-from database.conversation_finalization_values import parse_timestamp
+from database.audio_timeline import chunk_span, span_valid
+from utils.other.storage import list_audio_chunks
 from database import conversation_finalization_jobs as finalization_jobs_db
 from database.firestore_read_metrics import FirestoreReadSite
 from database.go_conversation_purge import GO_SESSION_BINDING, go_bound
@@ -75,7 +75,7 @@ from utils.conversations.process_conversation import (
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.lifecycle_clocks import overlap_snapshot
 from utils.conversations.summary_delivery import finalization_pending, python_ordinary_sync_source
-from utils.executors import db_executor, lifecycle_executor, run_blocking
+from utils.executors import db_executor, lifecycle_executor, run_blocking, storage_executor
 from utils.metrics import OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL
 from utils.llm.gateway_error_contract import (
     GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL,
@@ -237,16 +237,76 @@ async def _upload_was_deleted(uid: str, conversation_id: str, conversation_data:
     return await run_blocking(db_executor, delete_wins)
 
 
-def _live_wait_over(job: dict[str, Any] | None) -> bool:
-    started = parse_timestamp((job or {}).get('live_archive_wait_started_at'))
-    return bool(started) and (
-        datetime.now(timezone.utc) >= started + finalization_jobs_db.LIVE_ARCHIVE_FAST_RECHECK_WINDOW
+def _live_archive_bounds(uid, cid):
+    """One fresh inventory, including raw originals whose projection never landed."""
+    skipped = []
+    chunks = list_audio_chunks(
+        uid,
+        cid,
+        timeout=10,
+        max_count=4096,
+        require_archive=True,
+        include_raw=True,
+        strict_raw=True,
+        strict_refresh=True,
+        skipped=skipped,
     )
+    if not chunks:
+        if skipped:
+            raise ValueError('unresolved archive objects')
+        return None
+    spans = []
+    for chunk in chunks:
+        span = chunk_span(chunk)
+        if not span:
+            raise ValueError('missing archive bounds')
+        start = span['start']
+        end = start + span['samples'] / span['sample_rate']
+        if not span_valid(start, end):
+            raise ValueError('invalid archive bounds')
+        spans.append((start, end))
+    return min(a for a, _ in spans), max(b for _, b in spans)
+
+
+async def _archive_window(uid, cid, row, job_id, generation, epoch, *, words=False, go_session_id=None):
+    if row.get('finalization_job_id') != job_id:
+        return 'wait'
+    job = await run_blocking(db_executor, finalization_jobs_db.get_finalization_job, job_id)
+    if not job or not finalization_jobs_db.live_archive_expired(row, job):
+        return 'wait'
+    try:
+        bounds = await run_blocking(storage_executor, _live_archive_bounds, uid, cid)
+    except Exception as error:
+        logger.warning('event=live_archive_expiry outcome=lookup_failed type=%s', type(error).__name__)
+        return 'wait'
+    if not bounds and words:
+        if not await run_blocking(
+            db_executor,
+            server_batch_audio.close_missing_window,
+            uid,
+            cid,
+            job_id,
+            generation,
+            epoch,
+            go_session_id=go_session_id,
+            drained=producer_drained(row),
+        ):
+            return 'wait'
+        return 'expired'
+    outcome = await run_blocking(
+        db_executor, finalization_jobs_db.resolve_live_archive, uid, cid, job_id, generation, epoch, row, bounds
+    )
+    logger.info('event=live_archive_expiry outcome=%s recording_hash=%s', outcome, finalization_diagnostic_id(cid))
+    if outcome == 'changed':
+        return 'wait'
+    if outcome == 'salvaged':
+        return 'ready'
+    return outcome
 
 
 async def _registration_window(
     uid, conversation_id, row, job_id, generation, epoch
-) -> Literal['ready', 'wait', 'expired']:
+) -> Literal['ready', 'wait', 'expired', 'protected']:
     """Wait before processing words. Audio-only captures keep their separate recovery path."""
 
     if not (
@@ -271,19 +331,15 @@ async def _registration_window(
     else:
         return 'ready'
 
-    if not _live_wait_over(await run_blocking(db_executor, finalization_jobs_db.get_finalization_job, job_id)):
+    outcome = await _archive_window(
+        uid, conversation_id, row, job_id, generation, epoch, words=True, go_session_id=go_session_id
+    )
+    if outcome == 'ready':
+        return 'ready'
+    if outcome == 'wait':
         return 'wait'
-    if not await run_blocking(
-        db_executor,
-        server_batch_audio.close_missing_window,
-        uid,
-        conversation_id,
-        job_id,
-        generation,
-        epoch,
-        go_session_id=go_session_id,
-    ):
-        return 'wait'
+    if outcome != 'expired':
+        return 'protected'
     if go_session_id:
         record_fallback(
             component='conversation_finalization',
@@ -442,11 +498,24 @@ async def _finalize_admitted_conversation(
                 raise ConversationFinalizationError('fanout_completion_conflict')
             logger.info('event=server_batch_finalization outcome=discarded')
             return ConversationFinalizationDisposition.discarded
-        if wait_for_archive and server_batch_live_audio_uncommitted(conversation_data):
+        if wait_for_archive and (conversation_data.get('transcript_segments') or conversation_data.get('photos')):
+            # The model predates the poll. Re-enter through transcript admission.
             return await _wait_for_audio(finalization_job_id, dispatch_generation, lease_epoch)
+        if not server_batch_has_audio(conversation_data) and (
+            not conversation_data.get('server_batch_audio_closed')
+            or conversation_data.get('server_batch_audio_received')
+            or conversation_data.get(GO_SESSION_BINDING)
+        ):
+            window = await _archive_window(
+                uid, conversation_id, conversation_data, finalization_job_id, dispatch_generation, lease_epoch
+            )
+            if window == 'wait':
+                if not wait_for_archive and not conversation_data.get('server_batch_audio_closed'):
+                    raise ServerBatchArchiveNotClosed('server batch archive is not closed')
+                return await _wait_for_audio(finalization_job_id, dispatch_generation, lease_epoch)
+            if window in ('empty', 'protected'):
+                return ConversationFinalizationDisposition.fenced
         if not server_batch_has_audio(conversation_data):
-            if not conversation_data.get('server_batch_audio_closed'):
-                raise ServerBatchArchiveNotClosed('server batch archive is not closed')
             if not await run_blocking(
                 db_executor,
                 lifecycle_service.delete_empty_recording_conversation,
@@ -496,6 +565,8 @@ async def _finalize_admitted_conversation(
     window = await _registration_window(
         uid, conversation_id, conversation_data, finalization_job_id, dispatch_generation, lease_epoch
     )
+    if window == 'protected':
+        return ConversationFinalizationDisposition.fenced
     if window == 'wait':
         return await _wait_for_audio(finalization_job_id, dispatch_generation, lease_epoch)
 
@@ -1049,6 +1120,8 @@ async def _load_admitted_conversation(
         window = await _registration_window(
             uid, conversation_id, conversation_data, finalization_job_id, dispatch_generation, lease_epoch
         )
+        if window == 'protected':
+            return ConversationFinalizationDisposition.fenced, None, None
         if window == 'wait':
             return await _wait_for_audio(finalization_job_id, dispatch_generation, lease_epoch), None, None
         if (

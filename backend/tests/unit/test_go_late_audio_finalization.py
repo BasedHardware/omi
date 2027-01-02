@@ -103,12 +103,12 @@ async def test_go_words_survive_missing_close_or_producer(harness, monkeypatch, 
     store, paid, registrations, waits = _worker(harness, monkeypatch, initial, change, record=True)
     _, row = harness
     missing_count = finalizer.RECORD_LIVE_AUDIO_MISSING._value.get()
-    for minutes in (0, 9):
+    for minutes in (0, 14):
         store.rows[JOB]['live_archive_wait_started_at'] = now - timedelta(minutes=minutes)
         assert await _finalize() is finalizer.ConversationFinalizationDisposition.deferred
     assert waits == [True, True] and not paid and not registrations
     assert not store.rows[ROW].get('server_batch_audio_closed')
-    store.rows[JOB]['live_archive_wait_started_at'] = now - timedelta(minutes=10)
+    store.rows[JOB]['live_archive_wait_started_at'] = now - timedelta(minutes=15)
     assert await _finalize() is finalizer.ConversationFinalizationDisposition.completed
     assert store.rows[ROW]['server_batch_audio_closed'] is True
     assert not store.rows[ROW]['server_batch_audio_received']
@@ -133,7 +133,7 @@ async def test_go_timeout_rechecks_the_live_window(harness, monkeypatch, race): 
         harness, monkeypatch, ConversationStatus.processing, change, record=True
     )
     now = datetime.now(timezone.utc)
-    store.rows[JOB]['live_archive_wait_started_at'] = now - timedelta(minutes=11)
+    store.rows[JOB]['live_archive_wait_started_at'] = now - timedelta(minutes=16)
     # Admission still sees the old snapshot. Only the transaction sees the concurrent change.
     if race == 'stamp':
         assert server_batch_audio.note_server_batch_audio('u', 'n', 1, 58, firestore_client=store)
@@ -184,7 +184,7 @@ async def test_first_window(harness, monkeypatch, initial, scenario):  # noqa: F
         assert await _finalize(trigger) is finalizer.ConversationFinalizationDisposition.deferred
         assert waits == [True] and not paid and not registrations
     if scenario in {'timeout', 'stamp_during_timeout'}:
-        store.rows[JOB]['live_archive_wait_started_at'] = datetime.now(timezone.utc) - timedelta(minutes=11)
+        store.rows[JOB]['live_archive_wait_started_at'] = datetime.now(timezone.utc) - timedelta(minutes=16)
     if scenario != 'timeout':
         assert stamp() is True
         if scenario == 'stamp_during_timeout':
@@ -270,6 +270,8 @@ def _worker(harness, monkeypatch, initial, change, *, record=False):
             return True
         if function is finalizer.finalization_jobs_db.get_finalization_job:
             return store.rows[JOB]
+        if function is finalizer._live_archive_bounds:
+            return None
         if function is server_batch_audio.close_missing_window:
             return function(*args, **kwargs)
         if function is finalizer.register_recording:
