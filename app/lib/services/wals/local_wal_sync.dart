@@ -124,6 +124,7 @@ part 'wal_policy.dart';
 part 'live_wal_receipt_replay.dart';
 part 'wal_job_reconciliation.dart';
 part 'wal_index_persistence.dart';
+part 'mono_input_review.dart';
 part 'device_chunk_persistence.dart';
 part 'wal_account_purge.dart';
 part 'wal_retired_audio.dart';
