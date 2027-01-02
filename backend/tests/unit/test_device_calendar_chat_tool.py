@@ -75,6 +75,12 @@ class _Store:
         ]
         return sorted(rows, key=lambda m: m['start_time'], reverse=newest_first)[:limit]
 
+    def get_meetings_in_time_range(self, _uid: str, start_time: datetime, end_time: datetime) -> list[dict]:
+        if self.fail_reads:
+            raise RuntimeError('firestore unavailable')
+        rows = [m for m in self.meetings if m['start_time'] < end_time and m['end_time'] > start_time]
+        return sorted((m for m in rows if not m.get('removed_at')), key=lambda m: m['start_time'])[:10]
+
 
 class _FakeGoogleCalendar:
     def __init__(self, events: list[dict]):
@@ -125,7 +131,11 @@ def calendar_tools(store: _Store) -> Iterator[ModuleType]:
         "langchain_core.tools": _module("langchain_core.tools", tool=_passthrough_tool),
         "langchain_core.runnables": _module("langchain_core.runnables", RunnableConfig=dict),
         "database.users": _module("database.users", get_integration=store.get_integration),
-        "database.calendar_meetings": _module("database.calendar_meetings", list_meetings=store.list_meetings),
+        "database.calendar_meetings": _module(
+            "database.calendar_meetings",
+            list_meetings=store.list_meetings,
+            get_meetings_in_time_range=store.get_meetings_in_time_range,
+        ),
         "database.google_calendar_preferences": _module(
             "database.google_calendar_preferences", get_selections=lambda _uid: {}
         ),
@@ -189,6 +199,24 @@ def test_device_calendar_answers_when_google_is_not_connected(calendar_tools, st
     assert 'alex@example.com' in result
     assert 'https://meet.google.com/abc-defg-hij' in result
     assert store.list_calls[0]['limit'] == 200
+
+
+def test_events_already_in_progress_are_listed(calendar_tools, store):
+    _google_disconnected(calendar_tools)
+    store.integrations['device_calendar'] = {'connected': True}
+    now = datetime.now(timezone.utc)
+    store.meetings = [
+        _meeting('Ended standup', now - timedelta(hours=2)),
+        _meeting('Running review', now - timedelta(minutes=20)),
+        _meeting('Offsite', now - timedelta(days=1), end_time=now + timedelta(days=1)),
+        _meeting('Later sync', now + timedelta(hours=3)),
+    ]
+
+    result = _run(calendar_tools)
+
+    assert 'Ended standup' not in result
+    assert result.index('Offsite') < result.index('Running review') < result.index('Later sync')
+    assert 'Running review' in _run(calendar_tools, search_query='review', start_date=now.isoformat())
 
 
 def test_device_calendar_search_matches_title_notes_and_participants(calendar_tools, store):

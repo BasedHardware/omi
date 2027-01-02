@@ -138,7 +138,8 @@ def read_device_events(
     """
     if not device_calendar_connected(uid):
         return None
-    events: List[Dict[str, Any]] = []
+    ongoing = calendar_db.get_meetings_in_time_range(uid, time_min, time_min)
+    events: List[Dict[str, Any]] = list(_matching_events(ongoing, search_query, google_events is not None))
     seen: set = set()
     # Read in display order so later pages cannot displace a full result.
     # Mixed Google keyword searches keep their existing newest-first scan.
