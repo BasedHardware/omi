@@ -155,7 +155,7 @@ func (s *Store) expand(rec *recording, tx *docstore.Tx, uid string, root docstor
 			indexed = true
 			continue
 		}
-		if gone[str(m["id"])] || m["deleted"] == true || m["is_locked"] == true || m["discarded"] == true || m["v3_derived"] == true || playback.Quarantined(m) {
+		if gone[str(m["id"])] || m["deleted"] == true || m["is_locked"] == true || m["discarded"] == true || m["v3_derived"] == true || playback.Quarantined(m) || playback.Withdrawn(m) {
 			complete = false
 			continue
 		}

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // PrepareMixed batches a page's recording and ordinary dependencies. The hold
@@ -85,7 +86,10 @@ func (c *Cards) originBatch(batch []string) error {
 }
 
 func unsafeOrigin(row map[string]any) bool {
-	for _, key := range []string{"recording", "v3_claims_transferred_to", "v3_audio_erased", "v3_audio_purge_pending", "v3_recording_ids", "v3_derived", "is_locked"} {
+	if playback.Withdrawn(row) {
+		return true
+	}
+	for _, key := range []string{"recording", "v3_claims_transferred_to", "v3_recording_ids", "v3_derived", "is_locked"} {
 		if truthy(row[key]) {
 			return true
 		}
@@ -368,7 +372,7 @@ func (c *Cards) moved(id string, kept map[string]bool) (bool, error) {
 func (c *Cards) sharedOrigin(id string, kept map[string]bool) error {
 	src := c.origins[id]
 	f := src.fields
-	if src.marked && !kept[src.redirect] || truthy(f["is_locked"]) || truthy(f["v3_audio_erased"]) || truthy(f["v3_audio_purge_pending"]) {
+	if src.marked && !kept[src.redirect] || truthy(f["is_locked"]) || playback.Withdrawn(f) {
 		return ErrHidden
 	}
 	if truthy(f["deleted"]) {

@@ -51,13 +51,13 @@ func (s Store) App(ctx context.Context, c apix.Call, id string) (map[string]any,
 }
 
 // TenantDoc reads the user or conversation in the deletion-marker snapshot. A conversation hidden
-// as an early recording reads as absent.
+// as an early recording, or withdrawn by its owner, reads as absent.
 func (s Store) TenantDoc(ctx context.Context, c apix.Call, path ...string) (map[string]any, error) {
 	var d data
 	err := s.Docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
 		d = nil
 		_, e := tx.Get(path, &d)
-		if playback.Quarantined(d) {
+		if playback.Quarantined(d) || playback.Withdrawn(d) {
 			d = nil
 		}
 		return e

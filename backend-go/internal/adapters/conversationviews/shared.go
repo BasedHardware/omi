@@ -41,7 +41,7 @@ func (s *Store) sharedDetail(ctx context.Context, tx docstore.TenantReadTx, owne
 	if marked || f["visibility"] != "public" && f["visibility"] != "shared" {
 		return Detail{}, ErrMissing
 	}
-	allowed, err := cards.PairingAllows(f)
+	allowed, err := cards.Allowed(f)
 	if err != nil {
 		return Detail{}, ErrUnsupported
 	}
