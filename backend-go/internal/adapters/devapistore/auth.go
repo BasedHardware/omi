@@ -168,17 +168,17 @@ func (a *Authenticator) lookupDocument(ctx context.Context, hash string, useCach
 		// error included, does not decide the answer: cache_dev_api_key fails open
 		// (redis_db.py:145-160, :918) and the marker read after the stamp decides.
 		a.cache.fill(ctx, hash, key)
-	}
-	// Python fills, then stamps (dev_api_key.py:302-324).
-	switch err := a.touch(ctx, key.UserID, key.KeyID, a.now.Now()); {
-	case errors.Is(err, docstore.ErrMissing):
-		return credential{}, unknownKey()
-	case errors.Is(err, docstore.ErrPath):
-		// The uid is not a document id, so no deletion fence can guard a write. Python's
-		// fence raises reading it and answers 503 (endpoints.py:103-118); apix's gate does
-		// the same, so the key is admitted unstamped.
-	case err != nil:
-		return credential{}, internalError()
+		// Only a cache miss has a TTL to bound the stamp rate.
+		switch err := a.touch(ctx, key.UserID, key.KeyID, a.now.Now()); {
+		case errors.Is(err, docstore.ErrMissing):
+			return credential{}, unknownKey()
+		case errors.Is(err, docstore.ErrPath):
+			// The uid is not a document id, so no deletion fence can guard a write. Python's
+			// fence raises reading it and answers 503 (endpoints.py:103-118); apix's gate does
+			// the same, so the key is admitted unstamped.
+		case err != nil:
+			return credential{}, internalError()
+		}
 	}
 	if answer, refusal, done := a.checkpoint(ctx, hash, useCache); done {
 		return answer, refusal

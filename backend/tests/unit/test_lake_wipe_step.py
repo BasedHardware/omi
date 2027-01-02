@@ -416,7 +416,7 @@ def test_conversation_retry_uses_raw_inventory_after_blob_already_purged(world, 
     monkeypatch.setattr(
         conversations_db, 'get_conversation', Mock(side_effect=AssertionError('decoded deletion inventory'))
     )
-    monkeypatch.setattr(conversations_db, 'get_conversation_photos', lambda *args: [])
+    monkeypatch.setattr(conversations_db, 'get_conversation_photos', lambda *args, include_pixels=True: [])
     monkeypatch.setattr(evidence.frame_requests_db, 'list_all_frame_request_storage_ids', lambda *args, **kwargs: [])
     monkeypatch.setattr(
         evidence.frame_requests_db, 'persist_conversation_frame_deletion_outbox', lambda *args: events.append('outbox')

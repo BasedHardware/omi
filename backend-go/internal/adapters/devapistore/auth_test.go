@@ -371,10 +371,10 @@ func TestUnreadableMarkerReloadsButNeverAdmitsUnfenced(t *testing.T) {
 		cost   [4]int32
 	}{
 		{name: "redis refusing connections", at: 0, status: 503, cost: [4]int32{3, 0, 1, 0}},
-		{name: "at entry", at: 1, cost: [4]int32{4, 0, 1, 1}},
-		{name: "in the cache read", at: 2, cost: [4]int32{4, 0, 1, 1}},
-		{name: "after the Firestore read", at: 3, cost: [4]int32{7, 0, 2, 1}},
-		{name: "after the stamp", at: 4, cost: [4]int32{8, 1, 2, 2}},
+		{name: "at entry", at: 1, cost: [4]int32{4, 0, 1, 0}},
+		{name: "in the cache read", at: 2, cost: [4]int32{4, 0, 1, 0}},
+		{name: "after the Firestore read", at: 3, cost: [4]int32{7, 0, 2, 0}},
+		{name: "after the stamp", at: 4, cost: [4]int32{8, 1, 2, 1}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -404,6 +404,26 @@ func TestUnreadableMarkerReloadsButNeverAdmitsUnfenced(t *testing.T) {
 	})
 }
 
+func TestCacheReadOutageDoesNotStampOnEveryLookup(t *testing.T) {
+	t.Parallel()
+	b := openAuth(t)
+	b.seed(t, true, []any{"goals:read"})
+	b.probe.fault = func(args []string) bool {
+		return args[0] == "GET" && args[1] == contextKey(b.hash)
+	}
+	for range 2 {
+		principal, refusal := b.authenticate(t.Context())
+		expectScopes(t, principal.Scopes, []string{"goals:read"}, refusal)
+	}
+	b.expectCost(t, 10, 0, 2, 0)
+	b.probe.fault = nil
+	for range 2 {
+		principal, refusal := b.authenticate(t.Context())
+		expectScopes(t, principal.Scopes, []string{"goals:read"}, refusal)
+	}
+	b.expectCost(t, 19, 1, 3, 1)
+}
+
 // D5. Python leaves a payload that is not a JSON object in place and disables the positive
 // cache for that request: no hit, no fill (api_key_cache.py:93-115). A JSON object that fails
 // validation is a miss and is refilled.
@@ -431,7 +451,7 @@ func TestCachePayloadThatIsNotAnObjectIsLeftInPlace(t *testing.T) {
 				}
 				return
 			}
-			b.expectCost(t, 5, 0, 1, 1)
+			b.expectCost(t, 5, 0, 1, 0)
 			if stored != c.payload {
 				t.Fatalf("malformed entry replaced with %q", stored)
 			}

@@ -300,7 +300,7 @@ def purge_derived_user_data(uid: str, *, before_storage_page: Callable[[], None]
         # referenced pixels live in GCS and would otherwise become orphaned.
         photo_storage_ids = []
         for conversation_id in get_conversation_ids(uid):
-            for photo in get_conversation_photos(uid, conversation_id) or []:
+            for photo in get_conversation_photos(uid, conversation_id, include_pixels=False) or []:
                 if isinstance(photo, dict) and isinstance(photo.get('storage_id'), str) and photo.get('storage_id'):
                     photo_storage_ids.append(str(photo['storage_id']))
         frame_storage_ids = frame_requests_db.list_all_frame_request_storage_ids(uid)

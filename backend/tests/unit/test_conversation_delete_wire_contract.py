@@ -300,7 +300,11 @@ def test_lake_failure_answers_retryable_503_with_intent_and_documents_intact(mon
                 uid, cid, delete_conversation=deleted
             ),
         )
-        monkeypatch.setattr(conversation_frame_evidence.conversations_db, 'get_conversation_photos', lambda *args: [])
+        monkeypatch.setattr(
+            conversation_frame_evidence.conversations_db,
+            'get_conversation_photos',
+            lambda *args, include_pixels=True: [],
+        )
         monkeypatch.setattr(
             conversation_frame_evidence.frame_requests_db,
             'list_all_frame_request_storage_ids',
@@ -432,7 +436,9 @@ def _real_lake_delete(monkeypatch, tmp_path):
     monkeypatch.setattr(space_keys, '_cache', None)
     monkeypatch.setattr(object_lake, '_lake_bucket', lambda: bucket)
     monkeypatch.setattr(object_lake, 'create_storage_client', lambda: bucket.client)
-    monkeypatch.setattr(conversation_frame_evidence.conversations_db, 'get_conversation_photos', lambda *args: [])
+    monkeypatch.setattr(
+        conversation_frame_evidence.conversations_db, 'get_conversation_photos', lambda *args, include_pixels=True: []
+    )
     monkeypatch.setattr(
         conversation_frame_evidence.frame_requests_db, 'list_all_frame_request_storage_ids', lambda *args, **kw: []
     )

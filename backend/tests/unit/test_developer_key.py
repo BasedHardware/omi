@@ -170,3 +170,54 @@ def test_missing_or_wrong_owner_key_is_unauthorized(boundary, monkeypatch, raw):
     )
     monkeypatch.setattr(module, "get_firestore_client", lambda: store)
     assert TestClient(app).get("/v1/dev/key").status_code == 401
+
+
+def test_cache_outage_only_writes_durable_repairs_and_keeps_revocation_fences(monkeypatch):
+    from unittest.mock import MagicMock
+    from database import dev_api_key as keys
+
+    store = MagicMock()
+    doc = MagicMock(id="key")
+    data = {"id": "key", "app_id": keys.DEV_API_KEY_APP_ID, "user_id": "owner", "scopes": ["goals:read"]}
+    doc.to_dict.return_value = data
+    store.collection().where().limit().stream.return_value = [doc]
+    monkeypatch.setattr(keys, "_db", lambda: store)
+    marker = MagicMock(return_value=None)
+    monkeypatch.setattr(keys.api_key_cache, "is_revoked", marker)
+    for _ in range(2):
+        assert keys._get_api_key_auth_result("hash").context["user_id"] == "owner"
+    doc.reference.update.assert_not_called()
+
+    del data["app_id"]
+    assert keys._get_api_key_auth_result("hash").context
+    doc.reference.update.assert_called_once_with({"app_id": keys.DEV_API_KEY_APP_ID})
+    doc.reference.update.side_effect = keys.NotFound("revoked")
+    assert keys._get_api_key_auth_result("hash").context is None
+
+    data["app_id"] = keys.DEV_API_KEY_APP_ID
+    marker.side_effect = [False, False, True]
+    assert keys._get_api_key_auth_result("hash", cache_available=False).context is None
+    assert doc.reference.update.call_count == 2
+
+
+def test_healthy_miss_stamps_once_and_hit_skips_firestore(monkeypatch):
+    from unittest.mock import MagicMock
+    from database import dev_api_key as keys
+
+    store = MagicMock()
+    doc = MagicMock(id="key")
+    data = {"id": "key", "app_id": keys.DEV_API_KEY_APP_ID, "user_id": "owner", "scopes": ["goals:read"]}
+    doc.to_dict.return_value = data
+    store.collection().where().limit().stream.return_value = [doc]
+    monkeypatch.setattr(keys, "_db", lambda: store)
+    monkeypatch.setattr(keys.api_key_cache, "is_revoked", lambda *args: False)
+    monkeypatch.setattr(keys.redis_db, "cache_dev_api_key", lambda *args, **kwargs: True)
+    cached = dict(data, key_id="key", auth_context_version=keys.DEV_API_KEY_AUTH_CONTEXT_VERSION)
+    reads = iter([None, SimpleNamespace(mode=keys.ApiKeyCacheReadMode.HIT, data=cached), None])
+    monkeypatch.setattr(keys.redis_db, "read_cached_dev_api_key_data", lambda key: next(reads))
+    for _ in range(2):
+        assert keys._get_api_key_auth_result("hash").context["key_id"] == "key"
+    doc.reference.update.assert_called_once()
+    assert isinstance(doc.reference.update.call_args.args[0]["last_used_at"], datetime)
+    doc.reference.update.side_effect = keys.NotFound("revoked")
+    assert keys._get_api_key_auth_result("hash").context is None

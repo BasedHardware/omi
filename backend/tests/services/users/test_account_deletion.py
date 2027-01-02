@@ -2059,7 +2059,8 @@ def test_purge_derived_user_data_isolates_backends_and_reloads_conversation_ids(
         'purge_canonical_derived_user_data',
         MagicMock(return_value={'vector_ids': ['canonical-1', 'canonical-2']}),
     )
-    monkeypatch.setattr(account_deletion, 'get_conversation_photos', lambda uid, conversation_id: [])
+    list_photos = MagicMock(return_value=[])
+    monkeypatch.setattr(account_deletion, 'get_conversation_photos', list_photos)
     monkeypatch.setattr(
         account_deletion.frame_requests_db, 'list_all_frame_request_storage_ids', lambda uid: ['request-object']
     )
@@ -2098,6 +2099,7 @@ def test_purge_derived_user_data_isolates_backends_and_reloads_conversation_ids(
         'vectors_deleted': 8,
         'recordings_deleted': 3,
     }
+    list_photos.assert_called_once_with('uid1', 'c3', include_pixels=False)
     delete_frame_pixels.assert_called_once_with('uid1', ['request-object', 'orphan-object', 'deferred-object'])
 
 

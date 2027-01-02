@@ -27,7 +27,9 @@ def test_conversation_frame_read_requires_owner_conversation_and_photo(monkeypat
     monkeypatch.setattr(
         conversation_frame_evidence.conversations_db,
         "get_conversation_photos",
-        lambda uid, cid: [{"id": "photo-1", "storage_id": "permanent/uid/frame", "content_type": "image/webp"}],
+        lambda uid, cid, include_pixels=True: [
+            {"id": "photo-1", "storage_id": "permanent/uid/frame", "content_type": "image/webp"}
+        ],
     )
     reads = []
     monkeypatch.setattr(
@@ -51,7 +53,9 @@ def test_conversation_frame_read_rejects_soft_deleted_tombstone(monkeypatch):
     monkeypatch.setattr(
         conversation_frame_evidence.conversations_db,
         "get_conversation_photos",
-        lambda uid, cid: [{"id": "photo-1", "storage_id": "permanent/uid/frame", "content_type": "image/webp"}],
+        lambda uid, cid, include_pixels=True: [
+            {"id": "photo-1", "storage_id": "permanent/uid/frame", "content_type": "image/webp"}
+        ],
     )
     reads = []
     monkeypatch.setattr(
@@ -83,7 +87,7 @@ def test_conversation_frame_deletion_outboxes_before_metadata_and_retries_failed
     monkeypatch.setattr(
         conversation_frame_evidence.conversations_db,
         "get_conversation_photos",
-        lambda *_args: [{"storage_id": "permanent/photo"}],
+        lambda *_args, include_pixels=True: [{"storage_id": "permanent/photo"}],
     )
     monkeypatch.setattr(
         conversation_frame_evidence.frame_requests_db,
@@ -144,7 +148,7 @@ def test_conversation_frame_deletion_defaults_to_sync_sources_deleter(monkeypatc
     monkeypatch.setattr(
         conversation_frame_evidence.conversations_db,
         "get_conversation_photos",
-        lambda *_args: [],
+        lambda *_args, include_pixels=True: [],
     )
     monkeypatch.setattr(
         conversation_frame_evidence.frame_requests_db,
@@ -175,7 +179,9 @@ def _stub_frame_delete(monkeypatch, events):
     from utils.other import lake_wipe
 
     monkeypatch.setattr(lake_wipe, '_fence_conversation_uploads', lambda *args: None)
-    monkeypatch.setattr(conversation_frame_evidence.conversations_db, 'get_conversation_photos', lambda *args: [])
+    monkeypatch.setattr(
+        conversation_frame_evidence.conversations_db, 'get_conversation_photos', lambda *args, include_pixels=True: []
+    )
     monkeypatch.setattr(
         conversation_frame_evidence.frame_requests_db, 'list_all_frame_request_storage_ids', lambda *args, **kwargs: []
     )
