@@ -64,7 +64,9 @@ class AppleHealthSummaryMergeTest < Minitest::Test
                 precondition(Thread.isMainThread)
                 payload = value as? [String: Any]
             }
-            while payload == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.001)) }
+            let deadline = Date().addingTimeInterval(5)
+            while payload == nil && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.001)) }
+            precondition(payload != nil, "getHealthSummary never returned a payload")
             let summary = payload!
             precondition(Set(summary.keys) == (round % 2 == 0 ? base.union(["heartRate"]) : base))
             precondition(summary["totalSteps"] as? Int == 700)

@@ -27,6 +27,14 @@ final class OmiRecordingAudioDevice: NSObject {
 
     var bytesPerFrame: Int { sampleSize * channelCount }
 
+    /// Splits a Core Audio slice into (offset, length) pieces no larger than the
+    /// buffer size Twilio's AudioFormat advertises.
+    static func forEachTwilioChunk(totalBytes: Int, maxChunkBytes: Int, _ body: (Int, Int) -> Void) {
+        for offset in stride(from: 0, to: totalBytes, by: maxChunkBytes) {
+            body(offset, min(maxChunkBytes, totalBytes - offset))
+        }
+    }
+
     // MARK: - Thread-Safe Audio State
 
     @OmiAudioLock private var _audioUnit: AudioUnit?
@@ -445,7 +453,12 @@ private func omiAudioPlayoutCallback(
     guard !buf.isEmpty else { return noErr }
     if let data = buf[0].mData {
         let size = Int(inNumberFrames * UInt32(device.bytesPerFrame))
-        AudioDeviceReadRenderData(context: context.deviceContext, data: data, sizeInBytes: size)
+        OmiRecordingAudioDevice.forEachTwilioChunk(
+            totalBytes: size, maxChunkBytes: Int(device.framesPerBuffer) * device.bytesPerFrame
+        ) { offset, length in
+            AudioDeviceReadRenderData(context: context.deviceContext, data: data.advanced(by: offset),
+                                      sizeInBytes: length)
+        }
 
         // Stream remote audio to Flutter (channel 2)
         if let callback = device.onAudioData {
@@ -499,7 +512,12 @@ private func omiAudioRecordCallback(
     }
 
     // Send to Twilio
-    AudioDeviceWriteCaptureData(context: context.deviceContext, data: data, sizeInBytes: size)
+    OmiRecordingAudioDevice.forEachTwilioChunk(
+        totalBytes: size, maxChunkBytes: Int(device.framesPerBuffer) * device.bytesPerFrame
+    ) { offset, length in
+        AudioDeviceWriteCaptureData(context: context.deviceContext, data: data.advanced(by: offset),
+                                    sizeInBytes: length)
+    }
 
     return status
 }
