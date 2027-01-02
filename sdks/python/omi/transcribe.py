@@ -1,4 +1,6 @@
 import asyncio
+import sys
+from types import ModuleType
 from typing import Any, Callable, Optional
 from asyncio import Queue
 
@@ -36,3 +38,13 @@ async def transcribe(
     else:
         raise ValueError(f"unknown engine: {engine}")
     await transcriber.run(audio_queue, on_transcript=on_transcript)
+
+
+class _CallableModule(ModuleType):
+    """Keeps ``omi.transcribe(...)`` working once this module has replaced the function of the same name."""
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        return transcribe(*args, **kwargs)
+
+
+sys.modules[__name__].__class__ = _CallableModule
