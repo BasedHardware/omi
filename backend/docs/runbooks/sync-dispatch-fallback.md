@@ -1,49 +1,45 @@
-# Sync dispatch — enqueue uncertainty and deliberate inline modes
+# Sync v2 dispatch acknowledgement uncertainty
 
-**What it means:** A sync v2 upload normally uses a deterministic Cloud Tasks
-task. An `enqueue_uncertain` event means the create-task acknowledgement was
-lost after two same-name attempts; the task may already exist, so the service
-returns a pollable `queued` job while preserving staged GCS audio and the
-content claim. It does not start an inline worker.
+Grafana rule `bfobs1syncenq01` warns when more than 20% of session admission
+requests have an uncertain acknowledgement over a rolling 10 minutes for
+10 minutes. It retains the Omi - Services Alerting (Telegram) receiver and
+agent tier. See panel 3 on `omi-resilience-fallbacks`.
 
-**Signals (emitted by `sync.py` on Cloud Run `backend-sync`):**
+The legacy Cloud Tasks transcription dispatcher was removed. Its
+`event=sync_dispatch` log is no longer a detection signal. The replacement
+measures each request from `utils/batch_pipeline/go_session.py::_submit` to
+workerd, including individual parts of split uploads. Polls and uploads that
+never reach this transport are outside the denominator.
 
-- `event=sync_dispatch outcome=enqueue_uncertain` — actionable hard delivery
-  uncertainty. Inspect Cloud Tasks using the job ID from the correlated request
-  log before deleting or re-enqueueing anything.
-- `omi_sync_dispatch_attempts_total{mode="enqueue_uncertain"}` — bounded
-  counter for the same condition. Divide by all dispatch attempts for a rate.
-- `omi_fallback_event component=sync_dispatch reason=byok|dispatch_disabled`
-  — intentional inline modes, not an enqueue failure. BYOK cannot cross a
-  task boundary; an explicitly disabled queue is configuration-controlled.
+- `acknowledged` means a matching accepted, cached or permitted staged receipt.
+- `refused` covers explicit rejection and known pre-send failures.
+- `enqueue_uncertain` means the request may have committed, but the caller
+  lacks a valid receipt. This includes a lost reply or mismatched receipt.
 
-**Prometheus scrape gap:** Metric definitions and emit sites live in-repo
-(`utils/metrics.py` + `routers/sync.py` on Cloud Run `backend-sync`), but GKE
-Prometheus does not currently scrape this Cloud Run service. The Grafana panel
-and alert are therefore advisory until the source-only monitoring contract in
-[#9587](https://github.com/BasedHardware/omi/issues/9587) enables verified
-delivery. Until then, use the structured Cloud Logging event above.
+The transport has no client build, so all three modes use `app_build="unknown"`.
+Each starts at zero. The backend-sync Cloud Run collector keeps `omi_sync_.*`
+on a 120-second interval. The rule and panel query `gmp-cloud-run` directly.
 
-**PromQL (when scrape exists):**
-`sum(rate(omi_sync_dispatch_attempts_total{mode="enqueue_uncertain"}[10m])) / clamp_min(sum(rate(omi_sync_dispatch_attempts_total[10m])), 1e-9)`
+## Verify deployment and diagnose NoData
 
-**First checks:** Cloud Tasks queue depth/errors and the deterministic task
-name; GCS staging permissions and object presence; `SYNC_TASKS_*` runtime
-configuration; then whether the job reaches a terminal state. Do not release
-the content claim or unstage blobs while the task outcome is uncertain.
+After Release rolls out backend-sync, allow multiple scrapes. In Grafana
+Explore on `gmp-cloud-run`, check aggregate activity by mode.
 
-**Recovery boundary:** If staging fails *before* enqueue, the service safely
-removes partial blobs, terminalizes the job, and returns 503 so the client WAL
-can retry. If acknowledgement remains uncertain after staging, the client keeps
-its WAL and polls; a missing/expired job restores normal re-upload recovery.
+```promql
+sum by (mode) (increase(omi_sync_dispatch_attempts_total{project_id="based-hardware",cluster="__run__",job="omi-cloud-run-application-metrics",namespace="backend-sync"}[10m]))
+```
 
-**Lost-dispatch exit (#10033):** A cloud_tasks job still `queued` with no
-attempt ever started (`started_at`/`attempt` unset) goes stale after 30
-minutes; the poll route's lease-owned finalizer terminalizes it with
-`error=sync_dispatch_lost`, releasing the content claim so the client reverts
-its WALs to `miss` and re-uploads from retained local files. Distinct from
-`sync_worker_stale` (a died worker) so the two populations stay separable.
-Inline queued jobs and worker re-queues between Cloud Tasks retries
-(`attempt` set) are never poll-terminalized.
+Verify positive total traffic and a present `enqueue_uncertain` child, which
+can legitimately be zero. Compare panel 3 and rule query A at the same UTC
+timestamp. Record the revision, provisioning receipt, aggregate result and
+rule evaluation. A missing numerator, insufficient samples or zero total
+rate yields NoData. Check revision traffic and collector health before
+interpreting a gap. Query errors use Error.
 
-**Owner:** backend-sync team.
+For an elevated share, check workerd availability, latency and aggregate
+`go_session_admission` rejection reasons. A timeout does not establish that
+the upload failed. Preserve ownership and staged audio while the normal
+receipt and retry paths resolve it. Do not force a second dispatch.
+
+Release can revert the instrumentation and Grafana changes together. No
+job state or migration changes are required. Owner is the backend-sync team.

@@ -41,7 +41,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "sum(rate(omi_sync_dispatch_attempts_total{mode=\"enqueue_uncertain\"}[10m])) / clamp_min(sum(rate(omi_sync_dispatch_attempts_total[10m])), 1e-9)",
+      "expression": "sum(rate(omi_sync_dispatch_attempts_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",mode=\"enqueue_uncertain\"}[10m])) / (sum(rate(omi_sync_dispatch_attempts_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\"}[10m])) > 0)",
       "file": "alerts/backend-sync.json",
       "issues": [],
       "metrics": [
@@ -8279,7 +8279,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "sum(rate(omi_sync_dispatch_attempts_total{mode=\"enqueue_uncertain\"}[10m])) / clamp_min(sum(rate(omi_sync_dispatch_attempts_total[10m])), 1e-9)",
+      "expression": "sum(rate(omi_sync_dispatch_attempts_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",mode=\"enqueue_uncertain\"}[10m])) / (sum(rate(omi_sync_dispatch_attempts_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\"}[10m])) > 0)",
       "file": "dashboards/omi-services/resilience-fallbacks.json",
       "issues": [],
       "metrics": [
@@ -8289,7 +8289,7 @@
       "owner_uid": "omi-resilience-fallbacks",
       "panel": {
         "id": 3,
-        "title": "Sync dispatch \u2014 enqueue uncertainty share (PAGE SLO)"
+        "title": "Sync dispatch \u2014 enqueue uncertainty share"
       },
       "pointer": "/panels/2/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
