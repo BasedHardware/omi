@@ -508,8 +508,8 @@
     {
       "rule": "ui-sync-file-io",
       "path": "app/lib/services/wals/wal_sqlite_store.dart",
-      "count": 1,
-      "reason": "Worker: the -wal sidecar existsSync on open; the store is opened only on the wal_sqlite worker and reader isolates (foreground budget ui_sqlite_opens = 0)."
+      "count": 2,
+      "reason": "Worker: the store existsSync before a writable open (read-only newer-schema probe) and the -wal sidecar existsSync on open; the store is opened only on the wal_sqlite worker and reader isolates (foreground budget ui_sqlite_opens = 0)."
     }
   ]
 }
