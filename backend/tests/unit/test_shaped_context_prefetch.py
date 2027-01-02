@@ -388,3 +388,9 @@ def test_refresh_admits_many_sessions_and_dedupes_identity(monkeypatch):
         context.schedule_refresh(*identity, ['m'])
     assert context._REFRESHING == {('u1', 's'), ('u2', 's'), ('u3', 's'), ('u1', 't')}
     assert len(started) == 4
+
+
+def test_channel_turn_drops_unfenced_digest(monkeypatch, reads):
+    monkeypatch.setattr(context, 'context_surface', lambda: 'telegram')
+    assert context._prepared_result(TimeoutError(), 'Other activity')['digest'] == ''
+    assert context._prepared_result({}, 'Other activity')['digest'] == 'Other activity'

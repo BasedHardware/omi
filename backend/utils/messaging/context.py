@@ -174,9 +174,11 @@ def _prepared_result(state, digest, *, pending=False, guard_failed=False):
         )
     )
     CONTEXT_TURNS.labels(context_surface(), outcome).inc()
-    # A slow or queued summary load says nothing about the independent digest. A failed
-    # owner/link/generation guard, including one that could not finish, discards it.
-    keep_digest = not guard_failed and (readable or isinstance(state, (TimeoutError, ExecutorSaturatedError)))
+    # A slow or queued summary load says nothing about the independent digest, but no fence
+    # ran: only app turns keep it, since a channel link may have been revoked. A failed guard,
+    # including one that could not finish, always discards it.
+    unfenced = context_surface() == 'app' and isinstance(state, (TimeoutError, ExecutorSaturatedError))
+    keep_digest = not guard_failed and (readable or unfenced)
     result = {
         'summary': summary[:SUMMARY_CHARS] if isinstance(summary, str) else '',
         'digest': digest if keep_digest and isinstance(digest, str) else '',
@@ -197,9 +199,10 @@ async def cover_dropped_span(context, uid, session_id, message_ids, *, store=Non
     try:
 
         async def read():
-            reader = store or await run_blocking(db_executor, ChatContextStore)
+            # The isolated zero-queue pool: a read abandoned on timeout cannot starve turn setup.
+            reader = store or await run_blocking(get_context_executor(), ChatContextStore)
             return await run_blocking(
-                db_executor, reader.source_page, uid, session_id, message_ids[0], context.get('cursor')
+                get_context_executor(), reader.source_page, uid, session_id, message_ids[0], context.get('cursor')
             )
 
         rows, _, more = await measured('dropped_span', read(), timeout=PREFETCH_SECONDS)
