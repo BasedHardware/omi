@@ -7,6 +7,7 @@ from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 
 REQUEST_TIMEOUT = (5, 30)
+USER_MESSAGE_SUBTYPES = {"file_share", "me_message", "thread_broadcast"}
 
 load_dotenv()
 
@@ -443,7 +444,11 @@ class SlackClient:
                             # Filter out bot messages and system messages
                             user_messages = [
                                 msg for msg in messages 
-                                if not msg.get("bot_id") and not msg.get("subtype")
+                                if not msg.get("bot_id")
+                                and (
+                                    not msg.get("subtype")
+                                    or (msg["subtype"] in USER_MESSAGE_SUBTYPES and msg.get("text"))
+                                )
                             ]
                             
                             print(f"📊 Filtered to {len(user_messages)} user messages", flush=True)
