@@ -68,6 +68,7 @@ enum SiriDonations {
     let wipe = Task {
       _ = await earlier?.value
       var isConfirmed = await SiriIndexLifecycle.wait(atMost: limit) { await donation?.value }
+      if !isConfirmed { log("Siri donation wipe stays due: an earlier donation has no answer yet") }
       for intent in [OmiOpenIntent.self, OmiOpenMemoryIntent.self, OmiOpenTaskIntent.self] as [any AppIntent.Type] {
         do { try await delete(intent) } catch {
           isConfirmed = false

@@ -34,6 +34,12 @@ final class RewindDatabaseLifecycleTests: XCTestCase {
       .appendingPathComponent("anonymous", isDirectory: true)
     try FileManager.default.createDirectory(at: legacyAnonymousRoot, withIntermediateDirectories: true)
     try Data("anonymous-db".utf8).write(to: legacyAnonymousRoot.appendingPathComponent("omi.db"))
+    let earlierAudio = [profileRoot, legacyRoot].map { $0.appendingPathComponent("wals/audio_earlier.bin") }
+    for file in earlierAudio {
+      try FileManager.default.createDirectory(
+        at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try Data("audio".utf8).write(to: file)
+    }
 
     try await RewindDatabase.shared.applyAcceptedAccountDeletionLocalDataPolicy(
       ownerID: ownerID,
@@ -43,6 +49,9 @@ final class RewindDatabaseLifecycleTests: XCTestCase {
       includeLegacyStorage: true)
 
     XCTAssertFalse(FileManager.default.fileExists(atPath: ownerRoot.path))
+    for file in earlierAudio {
+      XCTAssertEqual(try Data(contentsOf: file), Data("audio".utf8), "audio of no known account is left as it is")
+    }
     for artifact in [
       "omi.db", "omi.db-wal", "omi.db-shm", ".omi_running",
       "Screenshots", "Videos", "backups",

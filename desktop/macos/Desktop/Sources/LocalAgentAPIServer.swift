@@ -47,23 +47,42 @@ enum LocalAgentAPISettings {
     "\(serverURL)/v1/local/tool"
   }
 
+  /// Every account has a token of its own.
+  private static func tokenAccount(for ownerID: String) -> String { "\(tokenKeychainAccount).\(ownerID)" }
+
+  /// The signed-in account's token.
   static func storedToken() -> String? {
-    if let token = DesktopKeychainStore.string(
-      service: tokenKeychainService,
-      account: tokenKeychainAccount
-    ) {
+    guard let owner = RuntimeOwnerIdentity.currentOwnerId() else { return nil }
+    if let token = DesktopKeychainStore.string(service: tokenKeychainService, account: tokenAccount(for: owner)) {
       return token
     }
-    let token = UserDefaults.standard.string(forKey: tokenKey) ?? ""
+    // The token from before accounts had their own belongs to the account that used this Mac then.
+    guard UserDefaults.standard.string(forKey: AccountSettings.firstHolderKey) ?? owner == owner else { return nil }
+    let token =
+      DesktopKeychainStore.string(service: tokenKeychainService, account: tokenKeychainAccount)
+      ?? UserDefaults.standard.string(forKey: tokenKey) ?? ""
     guard !token.isEmpty else { return nil }
-    if DesktopKeychainStore.setString(token, service: tokenKeychainService, account: tokenKeychainAccount) {
-      UserDefaults.standard.removeObject(forKey: tokenKey)
-      log("LocalAgentAPISettings: migrated token from UserDefaults to Keychain")
-      return token
-    }
     UserDefaults.standard.removeObject(forKey: tokenKey)
-    log("LocalAgentAPISettings: failed to migrate token to Keychain")
-    return nil
+    guard save(token, for: owner) else {
+      log("LocalAgentAPISettings: failed to migrate token to Keychain")
+      return nil
+    }
+    DesktopKeychainStore.delete(service: tokenKeychainService, account: tokenKeychainAccount)
+    log("LocalAgentAPISettings: migrated the earlier token to its account")
+    return token
+  }
+
+  /// Drop the token of an account that was deleted, also one from before
+  /// accounts had their own if that was this account's.
+  static func forgetToken(of ownerID: String) {
+    DesktopKeychainStore.delete(service: tokenKeychainService, account: tokenAccount(for: ownerID))
+    guard UserDefaults.standard.string(forKey: AccountSettings.firstHolderKey) ?? ownerID == ownerID else { return }
+    DesktopKeychainStore.delete(service: tokenKeychainService, account: tokenKeychainAccount)
+    UserDefaults.standard.removeObject(forKey: tokenKey)
+  }
+
+  private static func save(_ token: String, for ownerID: String) -> Bool {
+    DesktopKeychainStore.setString(token, service: tokenKeychainService, account: tokenAccount(for: ownerID))
   }
 
   static func ensureToken() throws -> String {
@@ -75,7 +94,7 @@ enum LocalAgentAPISettings {
     // (that query can show the login-keychain password dialog). Callers that
     // still hold the pre-scoping token must re-copy the new token from Settings.
     let token = "omi_local_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())"
-    guard DesktopKeychainStore.setString(token, service: tokenKeychainService, account: tokenKeychainAccount) else {
+    guard let owner = RuntimeOwnerIdentity.currentOwnerId(), save(token, for: owner) else {
       log("LocalAgentAPISettings: failed to save token to Keychain")
       throw LocalAgentAPIError.tokenStorageUnavailable
     }
@@ -86,7 +105,7 @@ enum LocalAgentAPISettings {
 
   static func createNewToken() throws -> String {
     let token = "omi_local_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())"
-    guard DesktopKeychainStore.setString(token, service: tokenKeychainService, account: tokenKeychainAccount) else {
+    guard let owner = RuntimeOwnerIdentity.currentOwnerId(), save(token, for: owner) else {
       isEnabled = false
       log("LocalAgentAPISettings: failed to save replacement token to Keychain")
       throw LocalAgentAPIError.tokenStorageUnavailable
@@ -135,12 +154,26 @@ final class LocalAgentAPIServer: @unchecked Sendable {
   private static let maxRequestBytes = 1024 * 1024
 
   private let queue = DispatchQueue(label: "com.omi.desktop.local-agent-api")
+  private let listenerLock = NSLock()
   private var listener: NWListener?
 
   private init() {}
 
+  /// Serve only while an account that turned the feature on is signed in.
+  func accountDidChange() {
+    guard LocalAgentAPISettings.isEnabled, RuntimeOwnerIdentity.currentOwnerId() != nil else {
+      listenerLock.withLock {
+        listener?.cancel()
+        listener = nil
+      }
+      return
+    }
+    startIfNeeded()
+  }
+
   func startIfNeeded() {
-    guard LocalAgentAPISettings.isEnabled else { return }
+    guard LocalAgentAPISettings.isEnabled, let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
+    else { return }
     // If the feature was enabled before team+bundle scoping, the old Keychain
     // token is intentionally unread (to avoid password prompts). Mint a fresh
     // scoped token so the server can authenticate again; clients must re-copy it.
@@ -148,9 +181,13 @@ final class LocalAgentAPIServer: @unchecked Sendable {
       _ = try LocalAgentAPISettings.ensureToken()
     } catch {
       log("LocalAgentAPIServer: cannot start — token storage unavailable (\(error.localizedDescription))")
-      LocalAgentAPISettings.isEnabled = false
+      if RuntimeOwnerIdentity.isAuthorizationCurrent(session) { LocalAgentAPISettings.isEnabled = false }
       return
     }
+    listenerLock.withLock { openListener() }
+  }
+
+  private func openListener() {
     guard listener == nil else { return }
 
     do {
@@ -298,7 +335,7 @@ final class LocalAgentAPIServer: @unchecked Sendable {
     }
 
     if request.method == "GET", request.path == "/v1/local/tools" {
-      guard authenticate(request.headers["authorization"]) else {
+      guard authenticate(request.headers["authorization"]) != nil else {
         return errorResponse("invalid_or_missing_local_token", statusCode: 401)
       }
       return jsonResponse([
@@ -311,10 +348,20 @@ final class LocalAgentAPIServer: @unchecked Sendable {
       return errorResponse("unsupported_route", statusCode: 404)
     }
 
-    guard authenticate(request.headers["authorization"]) else {
+    guard let session = authenticate(request.headers["authorization"]) else {
       return errorResponse("invalid_or_missing_local_token", statusCode: 401)
     }
+    let response = await runTool(request, for: session)
+    // The answer belongs to the session that asked for it.
+    guard RuntimeOwnerIdentity.isAuthorizationCurrent(session) else {
+      return errorResponse("invalid_or_missing_local_token", statusCode: 401)
+    }
+    return response
+  }
 
+  private func runTool(
+    _ request: LocalHTTPRequest, for session: RuntimeOwnerAuthorizationSnapshot
+  ) async -> LocalHTTPResponse {
     guard
       let json = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any],
       let toolName = json["name"] as? String
@@ -338,7 +385,8 @@ final class LocalAgentAPIServer: @unchecked Sendable {
     }
     let executorToolName = toolName == "search_screen_history" ? "semantic_search" : toolName
     let result = await ChatToolExecutor.execute(
-      ToolCall(name: executorToolName, arguments: arguments, thoughtSignature: nil))
+      ToolCall(name: executorToolName, arguments: arguments, thoughtSignature: nil),
+      expectedOwnerID: session.ownerID, authorizationSnapshot: session)
     return toolResponse(name: toolName, result: result)
   }
 
@@ -370,12 +418,15 @@ final class LocalAgentAPIServer: @unchecked Sendable {
     return allowed.contains(value)
   }
 
-  private func authenticate(_ authorization: String?) -> Bool {
-    guard let token = LocalAgentAPISettings.storedToken(), let authorization else {
-      return false
-    }
+  /// The signed-in session whose token was supplied, if any.
+  private func authenticate(_ authorization: String?) -> RuntimeOwnerAuthorizationSnapshot? {
+    guard let authorization, LocalAgentAPISettings.isEnabled,
+      let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot(),
+      let token = LocalAgentAPISettings.storedToken()
+    else { return nil }
     let supplied = authorization.hasPrefix("Bearer ") ? String(authorization.dropFirst(7)) : authorization
-    return constantTimeEquals(supplied, token)
+    guard constantTimeEquals(supplied, token), RuntimeOwnerIdentity.isAuthorizationCurrent(session) else { return nil }
+    return session
   }
 
   private func constantTimeEquals(_ lhs: String, _ rhs: String) -> Bool {

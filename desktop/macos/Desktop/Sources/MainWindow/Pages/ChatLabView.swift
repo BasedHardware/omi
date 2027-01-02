@@ -93,11 +93,6 @@ class ChatLabViewModel: ObservableObject {
     self.userApiKey = UserDefaults.standard.string(forKey: "chatlab_anthropic_api_key") ?? ""
     loadDefaultQuestions()
     loadCurrentPrompt()
-    // Load history in background — don't block the UI
-    Task.detached(priority: .background) { [weak self] in
-      guard let self else { return }
-      await self.loadPromptHistory()
-    }
   }
 
   func loadDefaultQuestions() {
@@ -189,7 +184,7 @@ class ChatLabViewModel: ObservableObject {
       try process.run()
       // Timeout after 10 seconds
       let deadline = Date().addingTimeInterval(10)
-      while process.isRunning && Date() < deadline {
+      while process.isRunning && !Task.isCancelled && Date() < deadline {
         try? await Task.sleep(nanoseconds: 100_000_000)
       }
       if process.isRunning { process.terminate() }
@@ -201,7 +196,7 @@ class ChatLabViewModel: ObservableObject {
       // Deduplicate by date and take last 10
       var seenDates = Set<String>()
       var entries: [PromptHistoryEntry] = []
-      for line in lines {
+      for line in lines where !Task.isCancelled {
         let parts = line.components(separatedBy: "|")
         guard parts.count >= 3 else { continue }
         let hash = parts[0]
@@ -352,7 +347,7 @@ class ChatLabViewModel: ObservableObject {
   func runAllQuestions() async {
     isRunningAll = true
     let vIdx = selectedVersionIndex
-    guard vIdx < versions.count else {
+    guard let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot(), vIdx < versions.count else {
       isRunningAll = false
       return
     }
@@ -363,7 +358,8 @@ class ChatLabViewModel: ObservableObject {
     }
     versions[vIdx].evaluations = evals
 
-    for i in 0..<questions.count {
+    // The key and the answers belong to the session that started the run.
+    for i in 0..<questions.count where RuntimeOwnerIdentity.isAuthorizationCurrent(session) {
       let q = questions[i]
       versions[vIdx].evaluations[i].isRunning = true
 
@@ -380,7 +376,9 @@ class ChatLabViewModel: ObservableObject {
       versions[vIdx].evaluations[i].response = response
 
       // AI-grade the response
-      let (aiScore, aiComment) = await gradeResponse(question: q.text, response: response)
+      let (aiScore, aiComment) =
+        RuntimeOwnerIdentity.isAuthorizationCurrent(session)
+        ? await gradeResponse(question: q.text, response: response) : (0, "")
       versions[vIdx].evaluations[i].aiScore = aiScore
       versions[vIdx].evaluations[i].aiComment = aiComment
       versions[vIdx].evaluations[i].isRunning = false
@@ -412,7 +410,7 @@ class ChatLabViewModel: ObservableObject {
   }
 
   func generateNextVersion() async {
-    guard !anthropicKey.isEmpty else { return }
+    guard !anthropicKey.isEmpty, let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot() else { return }
     isGenerating = true
 
     let currentVersion = versions[selectedVersionIndex]
@@ -442,7 +440,7 @@ class ChatLabViewModel: ObservableObject {
       """
 
     let (newPrompt, _, _) = await callClaude(
-      systemPrompt: "You are a prompt engineering expert.", userMessage: metaPrompt)
+      systemPrompt: "You are a prompt engineering expert.", userMessage: metaPrompt, session: session)
 
     if !newPrompt.isEmpty {
       let newVersion = LabPromptVersion(
@@ -469,7 +467,9 @@ class ChatLabViewModel: ObservableObject {
     selectedVersionIndex = versions.count - 1
   }
 
-  private func callClaude(systemPrompt: String, userMessage: String) async -> (String, Int, String) {
+  private func callClaude(
+    systemPrompt: String, userMessage: String, session: RuntimeOwnerAuthorizationSnapshot
+  ) async -> (String, Int, String) {
     guard !anthropicKey.isEmpty else { return ("No API key", 0, "") }
 
     do {
@@ -492,6 +492,7 @@ class ChatLabViewModel: ObservableObject {
       let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
       let content = json?["content"] as? [[String: Any]]
       let responseText = content?.first?["text"] as? String ?? "No response"
+      guard RuntimeOwnerIdentity.isAuthorizationCurrent(session) else { return ("", 0, "") }
 
       // Grade the response
       let (aiScore, aiComment) = await gradeResponse(question: userMessage, response: responseText)
@@ -581,6 +582,7 @@ struct ChatLabView: View {
     // No ground of its own: the glass window owns it. `glassContent()` also pins the panel's light
     // appearance, without which `Ink`'s ladder resolves up on a Dark Mac and the page goes blank.
     .glassContent()
+    .task(priority: .background) { await vm.loadPromptHistory() }
   }
 
   // MARK: - Production Prompt History
@@ -1133,7 +1135,8 @@ class ChatLabWindowManager {
   private var window: NSWindow?
 
   func openWindow(chatProvider: ChatProvider? = nil) {
-    if let existing = window, existing.isVisible {
+    if let existing = window, existing.isVisible || existing.isMiniaturized {
+      if existing.isMiniaturized { existing.deminiaturize(nil) }
       existing.makeKeyAndOrderFront(nil)
       return
     }
@@ -1162,5 +1165,11 @@ class ChatLabWindowManager {
     w.makeKeyAndOrderFront(nil)
 
     window = w
+  }
+
+  /// The window holds a provider key and answers from its session.
+  func closeWindow() {
+    window?.close()
+    window = nil
   }
 }

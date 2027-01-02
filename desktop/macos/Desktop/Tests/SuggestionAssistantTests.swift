@@ -761,11 +761,8 @@ final class SuggestionDeliveryPolicyTests: XCTestCase {
   }
 }
 
-/// Goals are personal. `APIClient.getGoals()` documents that its short-lived shared cache
-/// is NOT owner-validated, so an unsnapshotted fetch can return the *previous* account's
-/// goals — which would then sit in the assistant's 10-minute cache and be pasted into the
-/// next owner's prompt. These pin the capture/pass/validate contract at the authority
-/// level: a snapshot taken before an account switch must not validate after it.
+/// Goals are scoped to the open account. These pin the capture/pass/validate contract at
+/// the authority level: a snapshot taken before an account change must not validate after it.
 final class SuggestionGoalOwnerScopingTests: XCTestCase {
   private let authority = RuntimeOwnerAuthorizationAuthority.shared
 

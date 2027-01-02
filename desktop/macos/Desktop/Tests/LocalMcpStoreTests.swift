@@ -37,6 +37,17 @@ final class LocalMcpStoreTests: XCTestCase {
     XCTAssertTrue(LocalMcpStore.listServers().isEmpty)
   }
 
+  func testASavedServerStaysInTheFileItWasReadFrom() throws {
+    try LocalMcpStore.upsertServer("example", entry: ["url": "https://example.com", "token": "old"])
+    let file = LocalMcpStore.fileURL
+    LocalSkillsStore.rootURLOverride = tempRoot.appendingPathComponent("accounts/other", isDirectory: true)
+
+    try LocalMcpStore.upsertServer("example", entry: ["url": "https://example.com", "token": "new"], in: file)
+
+    XCTAssertTrue(LocalMcpStore.readAllServers().isEmpty)
+    XCTAssertEqual((LocalMcpStore.readAllServers(in: file)["example"] as? [String: Any])?["token"] as? String, "new")
+  }
+
   func testAFileWithATypoIsNeverOverwritten() throws {
     try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
     for broken in [
@@ -45,7 +56,9 @@ final class LocalMcpStoreTests: XCTestCase {
     ] {
       try Data(broken.utf8).write(to: LocalMcpStore.fileURL)
 
-      XCTAssertThrowsError(try LocalMcpStore.addCommandServer(name: "calc", commandLine: "node calc.js"))
+      XCTAssertThrowsError(try LocalMcpStore.addCommandServer(name: "calc", commandLine: "node calc.js")) {
+        XCTAssertTrue($0.localizedDescription.hasPrefix(LocalMcpStore.displayPath), "names the file to fix")
+      }
       XCTAssertThrowsError(try LocalMcpStore.upsertServer("calc", entry: ["command": "node"]))
       XCTAssertThrowsError(try LocalMcpStore.removeServer(name: "deepwiki"))
       XCTAssertEqual(try String(contentsOf: LocalMcpStore.fileURL, encoding: .utf8), broken)

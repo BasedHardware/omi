@@ -211,6 +211,7 @@ enum ExtensionCatalogService {
         LocalMcpStore.Entry(name: name, summary: ([command] + args).joined(separator: " "), isCommand: true))
 
     case .skill(let source):
+      let folder = LocalSkillsStore.skillsDirURL
       guard let markdownURL = source.markdownURL,
         let data = await get(markdownURL, area: "extension_catalog_skill_body"),
         let markdown = String(data: data, encoding: .utf8)
@@ -221,7 +222,7 @@ enum ExtensionCatalogService {
       let files = await bundledFiles(of: source)
       try Task.checkCancellation()
       let slug = try LocalSkillsStore.saveSkillBundle(
-        title: entry.name, markdown: markdown, files: files)
+        title: entry.name, markdown: markdown, files: files, in: folder)
       return .skill(slug: slug)
     }
   }

@@ -46,6 +46,13 @@ final class RuntimeOwnerAuthorityTestFixture: @unchecked Sendable {
       automationBackupID: originalAutomationBackup)
   }
 
+  /// Drops what real account changes recorded about whose settings are in place.
+  static func clearAccountSettings(in defaults: UserDefaults = .standard) {
+    for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("accountSettings.") {
+      defaults.removeObject(forKey: key)
+    }
+  }
+
   private static func establish(
     defaults: UserDefaults,
     authOwnerID: String?,

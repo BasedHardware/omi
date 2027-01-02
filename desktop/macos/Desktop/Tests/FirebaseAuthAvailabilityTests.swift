@@ -32,6 +32,7 @@ final class FirebaseAuthAvailabilityTests: XCTestCase {
     auth.tokenStorageHooks = .live
     await RewindDatabase.shared.close()
     clearAuthDefaults()
+    RuntimeOwnerAuthorityTestFixture.clearAccountSettings()
     for ownerID in createdOwnerIDs {
       try? FileManager.default.removeItem(at: userDirectory(ownerID))
     }

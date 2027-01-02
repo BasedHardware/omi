@@ -382,7 +382,7 @@ class RewindSettings: ObservableObject {
 
   @Published var retentionDays: Int {
     didSet {
-      defaults.set(retentionDays, forKey: "rewindRetentionDays")
+      save(retentionDays, forKey: .rewindRetentionDays)
     }
   }
 
@@ -421,8 +421,7 @@ class RewindSettings: ObservableObject {
         RewindCaptureExclusionGeneration.setExcluded(
           appName, excluded: excludedApps.contains(appName))
       }
-      let array = Array(excludedApps)
-      defaults.set(array, forKey: "rewindExcludedApps")
+      save(Array(excludedApps), forKey: .rewindExcludedApps)
     }
   }
 
@@ -430,28 +429,53 @@ class RewindSettings: ObservableObject {
   /// This prevents them from being re-added on future launches.
   private var removedDefaults: Set<String> {
     didSet {
-      defaults.set(Array(removedDefaults), forKey: "rewindRemovedDefaultApps")
+      save(Array(removedDefaults), forKey: .rewindRemovedDefaultApps)
     }
   }
 
   private init() {
     // Load settings with defaults
-    self.retentionDays = defaults.object(forKey: "rewindRetentionDays") as? Int ?? 7
+    self.retentionDays = Self.savedRetentionDays(in: defaults)
     self.captureInterval = defaults.object(forKey: "rewindCaptureInterval") as? Double ?? 3.0
-    self.removedDefaults = Set(defaults.array(forKey: "rewindRemovedDefaultApps") as? [String] ?? [])
-
-    // Load excluded apps, merging in any new defaults
-    if let savedApps = defaults.array(forKey: "rewindExcludedApps") as? [String] {
-      var apps = Set(savedApps)
-      // Add any new defaults that the user hasn't explicitly removed
-      let newDefaults = Self.defaultExcludedApps.subtracting(apps).subtracting(removedDefaults)
-      apps.formUnion(newDefaults)
-      self.excludedApps = apps
-    } else {
-      self.excludedApps = Self.defaultExcludedApps
-    }
+    let exclusions = Self.savedExclusions(in: defaults)
+    self.removedDefaults = exclusions.removedDefaults
+    self.excludedApps = exclusions.apps
     RewindCaptureExclusionGeneration.setInitialExcludedApps(self.excludedApps)
+    accountChange = NotificationCenter.default.publisher(for: .accountSettingsDidChange)
+      .sink { [weak self] _ in self?.reloadAccountSettings() }
+  }
 
+  private var accountChange: AnyCancellable?
+
+  /// Values that were just read are not stored again.
+  private var isReloading = false
+
+  private func save(_ value: Any, forKey key: DefaultsKey) {
+    if !isReloading { defaults.set(value, forKey: key) }
+  }
+
+  private static func savedRetentionDays(in defaults: UserDefaults) -> Int {
+    defaults.object(forKey: .rewindRetentionDays) as? Int ?? 7
+  }
+
+  private static func savedExclusions(in defaults: UserDefaults) -> (apps: Set<String>, removedDefaults: Set<String>) {
+    let removedDefaults = Set(defaults.array(forKey: .rewindRemovedDefaultApps) as? [String] ?? [])
+    guard let savedApps = defaults.array(forKey: .rewindExcludedApps) as? [String] else {
+      return (defaultExcludedApps, removedDefaults)
+    }
+    // Merge in any new defaults that the user hasn't explicitly removed
+    return (Set(savedApps).union(defaultExcludedApps.subtracting(removedDefaults)), removedDefaults)
+  }
+
+  /// The signed-in account changed, and these settings are its own.
+  private func reloadAccountSettings() {
+    isReloading = true
+    defer { isReloading = false }
+    let days = Self.savedRetentionDays(in: defaults)
+    if days != retentionDays { retentionDays = days }
+    let exclusions = Self.savedExclusions(in: defaults)
+    if exclusions.removedDefaults != removedDefaults { removedDefaults = exclusions.removedDefaults }
+    if exclusions.apps != excludedApps { excludedApps = exclusions.apps }
   }
 
   /// Check if an app is excluded from screen capture

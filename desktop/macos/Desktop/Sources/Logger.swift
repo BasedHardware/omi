@@ -186,6 +186,11 @@ private func ensureLogParentDirectories() -> Bool {
   true
 }
 
+/// Start the log over. A different account's session gets a log of its own.
+func startNewLogFile() {
+  logQueue.async { try? FileManager.default.removeItem(atPath: logFile) }
+}
+
 private func logLine(timestamp: String, category: String, message: String) -> String {
   return
     "[\(timestamp)] [\(category)] [bundle_id=\(logBundleIdentifier) pid=\(logProcessID)] \(message)"

@@ -117,19 +117,23 @@ extension APIClient {
   /// Activate the Bring-Your-Own-Keys free plan on the backend.
   /// Sends SHA-256 fingerprints (never the keys themselves) so the backend
   /// can tell when the user rotates keys and re-validate.
-  func activateBYOK(fingerprints: [String: String]) async throws {
+  func activateBYOK(
+    fingerprints: [String: String], authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil
+  ) async throws {
     struct Request: Encodable {
       let fingerprints: [String: String]
     }
     struct Empty: Decodable {}
     let _: Empty = try await post(
-      "v1/users/me/byok-active", body: Request(fingerprints: fingerprints), includeBYOK: false
+      "v1/users/me/byok-active", body: Request(fingerprints: fingerprints), includeBYOK: false,
+      authorizationSnapshot: authorizationSnapshot
     )
   }
 
   /// Deactivate BYOK (user cleared keys) so they return to the paid plan gate.
-  func deactivateBYOK() async throws {
-    try await delete("v1/users/me/byok-active", includeBYOK: false)
+  func deactivateBYOK(authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil) async throws {
+    try await delete(
+      "v1/users/me/byok-active", includeBYOK: false, authorizationSnapshot: authorizationSnapshot)
   }
 
   /// Fetches all people for the current user

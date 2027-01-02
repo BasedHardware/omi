@@ -36,6 +36,11 @@ Work that outlives the wait carries its owner in `RecordingOwnerScope` and stops
 once that owner's database is no longer the open one; the row stays with its own
 account and is finalized the next time that account is signed in.
 
+Preferences, provider keys and connections that belong to the person are listed in
+`AccountSettings`. The transition puts them aside for their account and puts the
+next account's in place before any new-owner work is admitted. Signing out alone
+puts only the provider keys aside; they come back when the same account signs in.
+
 The same boundary owns the local agent runtime. It waits for Node's correlated
 previous-owner revocation receipt, drains all Swift physical-tool tasks to
 completion, and confirms the old child process has exited before defaults can

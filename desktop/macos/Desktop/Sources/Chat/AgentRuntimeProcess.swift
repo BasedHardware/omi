@@ -2638,7 +2638,7 @@ actor AgentRuntimeProcess {
     // plugin gate would silently miss them; write the manifest before spawn.
     LocalSkillsStore.ensurePluginManifestIfSkillsExist()
     env["OMI_LOCAL_MCP_FILE"] = LocalMcpStore.fileURL.path
-    Task { await LocalMcpStore.refreshExpiredTokens() }
+    Task { [file = LocalMcpStore.fileURL] in await LocalMcpStore.refreshExpiredTokens(in: file) }
 
     try assertStartupAuthority(
       authorizationSnapshot,

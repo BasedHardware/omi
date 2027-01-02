@@ -1807,6 +1807,7 @@ class ChatProvider: ObservableObject {
     cachedAIProfile = ""
     cachedDatabaseSchema = ""
     schemaLoaded = false
+    workingDirectory = nil
   }
 
   var runtimeOwnerId: String? {
@@ -2511,9 +2512,11 @@ class ChatProvider: ObservableObject {
   /// Loads prompt knowledge from the released local memory and profile stores.
   private func refreshMemoriesForPrompt() async {
     do {
-      cachedMemories = try await MemoryStorage.shared.getLocalMemories(limit: 50)
+      cachedMemories = try await loadForCurrentSession { try await MemoryStorage.shared.getLocalMemories(limit: 50) }
       memoriesLoaded = true
       log("ChatProvider refreshed \(cachedMemories.count) memories from local DB")
+    } catch is CancellationError {
+      // Loaded again for the session that is current now.
     } catch {
       logError("Failed to load memories from local DB", error: error)
       // Continue without memories - non-critical
@@ -2585,9 +2588,11 @@ class ChatProvider: ObservableObject {
     guard !goalsLoaded else { return }
 
     do {
-      cachedGoals = try await GoalStorage.shared.getLocalGoals(activeOnly: false)
+      cachedGoals = try await loadForCurrentSession { try await GoalStorage.shared.getLocalGoals(activeOnly: false) }
       goalsLoaded = true
       log("ChatProvider loaded \(cachedGoals.count) goals from local DB")
+    } catch is CancellationError {
+      // Loaded again for the session that is current now.
     } catch {
       logError("Failed to load goals for chat context", error: error)
     }
@@ -2633,11 +2638,12 @@ class ChatProvider: ObservableObject {
   /// Fetches the latest 20 active tasks from local database for context
   private func refreshTasksForPrompt() async {
     do {
-      cachedTasks = try await ActionItemStorage.shared.getLocalActionItems(
-        limit: 20,
-        completed: false
-      )
+      cachedTasks = try await loadForCurrentSession {
+        try await ActionItemStorage.shared.getLocalActionItems(limit: 20, completed: false)
+      }
       log("ChatProvider loaded \(cachedTasks.count) tasks for context")
+    } catch is CancellationError {
+      // Loaded again for the session that is current now.
     } catch {
       logError("Failed to load tasks for chat context", error: error)
     }
@@ -2673,7 +2679,8 @@ class ChatProvider: ObservableObject {
   /// Reads the backend-owned AI user profile from the service's in-memory cache, so an
   /// edit or a backend refresh reaches the next turn without a network read per prompt.
   private func loadAIProfileIfNeeded() async {
-    cachedAIProfile = await AIUserProfileService.shared.getLatestProfile()?.profileText ?? ""
+    let profile = try? await loadForCurrentSession { await AIUserProfileService.shared.getLatestProfile() }
+    cachedAIProfile = profile?.profileText ?? ""
   }
 
   /// Formats AI profile into a prompt section

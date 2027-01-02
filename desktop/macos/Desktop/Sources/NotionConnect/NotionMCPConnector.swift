@@ -60,6 +60,7 @@ final class NotionMCPConnector: @unchecked Sendable {
   /// Full browser OAuth: register a client for a fresh loopback port, open the
   /// consent page, await the redirect, exchange the code, store tokens.
   func connect() async throws {
+    let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     let listener = try OAuthCallbackListener()
     defer { listener.cancel() }
     let redirectURI = "http://localhost:\(listener.port)/callback"
@@ -114,6 +115,7 @@ final class NotionMCPConnector: @unchecked Sendable {
         "client_id": clientID,
         "code_verifier": verifier,
       ])
+    try MemoryExportService.requireSession(session)
     try storeAuth(from: token, clientID: clientID)
   }
 
@@ -123,7 +125,8 @@ final class NotionMCPConnector: @unchecked Sendable {
     now >= expiresAt.addingTimeInterval(-300)
   }
 
-  private func validAccessToken() async throws -> String {
+  private func validAccessToken(in session: RuntimeOwnerAuthorizationSnapshot?) async throws -> String {
+    try MemoryExportService.requireSession(session)
     guard let auth = loadAuth() else { throw ConnectError.notConnected }
     guard Self.needsRefresh(expiresAt: auth.expiresAt) else { return auth.accessToken }
     guard let refreshToken = auth.refreshToken else { throw ConnectError.notConnected }
@@ -134,6 +137,7 @@ final class NotionMCPConnector: @unchecked Sendable {
         "refresh_token": refreshToken,
         "client_id": auth.clientID,
       ])
+    try MemoryExportService.requireSession(session)
     try storeAuth(from: token, clientID: auth.clientID, fallbackRefreshToken: refreshToken)
     guard let refreshed = loadAuth() else { throw ConnectError.notConnected }
     return refreshed.accessToken
@@ -174,16 +178,18 @@ final class NotionMCPConnector: @unchecked Sendable {
 
   /// Writes the markdown pack to the "Omi Memories" page: replaces content when
   /// the page exists, creates it (and remembers its id) on first sync or if the
-  /// user deleted it.
-  func syncMemories(markdown: String) async throws -> URL? {
-    let token = try await validAccessToken()
+  /// user deleted it. The page is one of the settings of the account in `ownerSession`.
+  func syncMemories(markdown: String, in ownerSession: RuntimeOwnerAuthorizationSnapshot?) async throws -> URL? {
+    let token = try await validAccessToken(in: ownerSession)
     let session = try await initializeSession(token: token)
+    try MemoryExportService.requireSession(ownerSession)
 
     if let pageID = UserDefaults.standard.string(forKey: Self.pageIDKey) {
       let update = try await toolsCall(
         name: "notion-update-page",
         arguments: ["page_id": pageID, "command": "replace_content", "new_str": markdown],
         token: token, session: session)
+      try MemoryExportService.requireSession(ownerSession)
       if !Self.toolCallFailed(update) {
         return memoriesPageURL
       }
@@ -199,6 +205,7 @@ final class NotionMCPConnector: @unchecked Sendable {
     guard let record = Self.pageRecord(fromToolResult: create) else {
       throw ConnectError.badResponse("Notion did not return the created page")
     }
+    try MemoryExportService.requireSession(ownerSession)
     UserDefaults.standard.set(record.id, forKey: Self.pageIDKey)
     UserDefaults.standard.set(record.url, forKey: Self.pageURLKey)
     return URL(string: record.url)

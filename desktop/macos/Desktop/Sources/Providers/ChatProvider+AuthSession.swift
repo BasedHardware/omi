@@ -36,4 +36,12 @@ extension ChatProvider {
     await loadDefaultChatMessages()
     await refreshJournalProjection()
   }
+
+  /// Runs `load` and drops its result when the session it was started in has ended.
+  func loadForCurrentSession<Value>(_ load: () async throws -> Value) async throws -> Value {
+    let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
+    let value = try await load()
+    guard session == RuntimeOwnerIdentity.captureAuthorizationSnapshot() else { throw CancellationError() }
+    return value
+  }
 }
