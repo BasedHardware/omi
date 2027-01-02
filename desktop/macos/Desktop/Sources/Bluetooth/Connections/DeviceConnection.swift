@@ -197,23 +197,6 @@ protocol DeviceConnection: AnyObject, StorageSyncTransport {
 
   /// Get microphone gain
   func getMicGain() async -> Int?
-
-  // MARK: - WiFi Sync
-
-  /// Check if WiFi sync is supported
-  func isWifiSyncSupported() async -> Bool
-
-  /// Setup WiFi sync with credentials
-  func setupWifiSync(ssid: String, password: String) async -> WifiSyncSetupResult
-
-  /// Start WiFi sync
-  func startWifiSync() async -> Bool
-
-  /// Stop WiFi sync
-  func stopWifiSync() async -> Bool
-
-  /// Get a stream of WiFi sync status updates
-  func getWifiSyncStatusStream() -> AsyncThrowingStream<Int, Error>
 }
 
 // MARK: - Base Implementation
@@ -752,30 +735,4 @@ class BaseDeviceConnection: DeviceConnection {
   func getLedDimRatio() async -> Int? { nil }
   func setMicGain(_ gain: Int) async {}
   func getMicGain() async -> Int? { nil }
-
-  // MARK: - WiFi Sync (Default - Override in subclass)
-
-  func isWifiSyncSupported() async -> Bool { false }
-
-  func setupWifiSync(ssid: String, password: String) async -> WifiSyncSetupResult {
-    // Validate credentials first
-    if let ssidError = WifiCredentialsValidator.validateSsid(ssid) {
-      return .failure(.ssidLengthInvalid, customMessage: ssidError)
-    }
-    if let passwordError = WifiCredentialsValidator.validatePassword(password) {
-      return .failure(.passwordLengthInvalid, customMessage: passwordError)
-    }
-
-    // Default implementation returns not supported
-    return .failure(.wifiHardwareNotAvailable)
-  }
-
-  func startWifiSync() async -> Bool { false }
-  func stopWifiSync() async -> Bool { false }
-
-  func getWifiSyncStatusStream() -> AsyncThrowingStream<Int, Error> {
-    // Default implementation returns empty stream
-    AsyncThrowingStream { $0.finish() }
-  }
-
 }

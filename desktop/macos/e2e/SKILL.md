@@ -131,11 +131,9 @@ Assert `injected_bytes` equals the clip length, then inspect only the typed diag
 route, pending deadlines, terminal reason). This is the first automated surface for the actual PTT
 manager; use a natural authenticated physical PTT press as the final UX validation.
 
-### 2c. Verify SD-card WAL cloud upload (WiFi / BLE)
-After a device SD-card download (WiFi or BLE), confirm the WAL uploaded — not just
-saved locally. Both `StorageSyncService` and `WifiSyncService` call `syncToCloud()`
-after `updateWalWithDownloadedData`; the WiFi path tears down the device SoftAP
-first so the Mac can regain internet before upload.
+### 2c. Verify BLE SD-card WAL cloud upload
+After a BLE SD-card download, confirm the WAL uploaded. `StorageSyncService` calls
+`syncToCloud()` after `updateWalWithDownloadedData` and before sync teardown.
 ```bash
 # Structured WAL state via automation bridge (named test bundle must be running)
 cd desktop/macos && ./scripts/omi-ctl action wal_snapshot
@@ -143,11 +141,11 @@ cd desktop/macos && ./scripts/omi-ctl action wal_snapshot
 
 # After triggering SD sync in a named test bundle:
 OMI_LOG_PATH="$(./scripts/omi-ctl log-path)"
-rg 'Uploaded WAL|WiFi sync completed|syncToCloud' "$OMI_LOG_PATH" | tail -20
+rg 'Uploaded WAL|syncToCloud' "$OMI_LOG_PATH" | tail -20
 ```
 Expect log lines like `Uploaded WAL <id>: status=synced` (or `status=uploaded` for
 202-queued jobs). Hermetic regression:
-`cd desktop/macos && xcrun swift test --filter 'WifiSync|SdCardSyncParity'`.
+`cd desktop/macos && xcrun swift test --package-path Desktop --filter 'StorageSync|SdCardSyncParity'`.
 
 ### 2d. Inject backend faults (failure-path testing)
 The hermetic E2E harness is backend-only, so desktop failure paths (backend 5xx →

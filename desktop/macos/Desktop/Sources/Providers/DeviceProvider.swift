@@ -604,12 +604,6 @@ final class DeviceProvider: ObservableObject {
     return await connection.getFeatures()
   }
 
-  /// Check if the connected device supports WiFi sync
-  func isWifiSyncSupported() async -> Bool {
-    guard let connection = activeConnection else { return false }
-    return await connection.isWifiSyncSupported()
-  }
-
   // MARK: - Device Settings
 
   /// Set the LED dim ratio (0-100)
@@ -634,28 +628,6 @@ final class DeviceProvider: ObservableObject {
   func getMicGain() async -> Int? {
     guard let connection = activeConnection else { return nil }
     return await connection.getMicGain()
-  }
-
-  // MARK: - WiFi Sync
-
-  /// Setup WiFi sync with credentials
-  func setupWifiSync(ssid: String, password: String) async -> WifiSyncSetupResult {
-    guard let connection = activeConnection else {
-      return .connectionFailed()
-    }
-    return await connection.setupWifiSync(ssid: ssid, password: password)
-  }
-
-  /// Start WiFi sync
-  func startWifiSync() async -> Bool {
-    guard let connection = activeConnection else { return false }
-    return await connection.startWifiSync()
-  }
-
-  /// Stop WiFi sync
-  func stopWifiSync() async -> Bool {
-    guard let connection = activeConnection else { return false }
-    return await connection.stopWifiSync()
   }
 
   // MARK: - Button Stream

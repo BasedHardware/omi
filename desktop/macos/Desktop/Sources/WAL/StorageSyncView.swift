@@ -7,13 +7,8 @@ import SwiftUI
 /// View for managing device storage sync operations
 struct StorageSyncView: View {
   @ObservedObject var storageSyncService = StorageSyncService.shared
-  @ObservedObject var wifiSyncService = WifiSyncService.shared
   @ObservedObject var walService = WALService.shared
   @ObservedObject var deviceProvider = DeviceProvider.shared
-
-  @State private var showWifiSetup = false
-  @State private var wifiSsid = ""
-  @State private var wifiPassword = ""
 
   var body: some View {
     VStack(alignment: .leading, spacing: OmiSpacing.lg) {
@@ -50,12 +45,12 @@ struct StorageSyncView: View {
       }
 
       // Sync progress
-      if storageSyncService.isSyncing || wifiSyncService.isSyncing {
+      if storageSyncService.isSyncing {
         syncProgressSection
       }
 
       // Error message
-      if let error = storageSyncService.errorMessage ?? wifiSyncService.errorMessage {
+      if let error = storageSyncService.errorMessage {
         errorView(error)
       }
 
@@ -69,9 +64,6 @@ struct StorageSyncView: View {
       RoundedRectangle(cornerRadius: SettingsGlassMetrics.cardRadius, style: .continuous)
         .fill(Ink.wash)
     )
-    .dismissableSheet(isPresented: $showWifiSetup) {
-      wifiSetupSheet
-    }
   }
 
   // MARK: - Subviews
@@ -138,7 +130,7 @@ struct StorageSyncView: View {
   private var syncProgressSection: some View {
     VStack(alignment: .leading, spacing: OmiSpacing.sm) {
       // Progress bar
-      let progress = storageSyncService.isSyncing ? storageSyncService.progress : wifiSyncService.progress
+      let progress = storageSyncService.progress
 
       GeometryReader { geometry in
         ZStack(alignment: .leading) {
@@ -177,17 +169,6 @@ struct StorageSyncView: View {
             .foregroundColor(Ink.secondary)
         }
       }
-
-      // WiFi status
-      if wifiSyncService.isSyncing {
-        HStack(spacing: OmiSpacing.xs) {
-          Image(systemName: "wifi")
-            .scaledFont(size: OmiType.micro)
-          Text(wifiSyncService.status.displayName)
-            .scaledFont(size: OmiType.caption)
-        }
-        .foregroundColor(Ink.secondary)
-      }
     }
     .padding(OmiSpacing.md)
     .background(
@@ -209,7 +190,6 @@ struct StorageSyncView: View {
 
       Button("Dismiss") {
         storageSyncService.errorMessage = nil
-        wifiSyncService.errorMessage = nil
       }
       .scaledFont(size: OmiType.caption, weight: .medium)
       .foregroundColor(Ink.primary)
@@ -243,32 +223,12 @@ struct StorageSyncView: View {
         .foregroundColor(Ink.surface)
       }
       .buttonStyle(.plain)
-      .disabled(storageSyncService.isSyncing || wifiSyncService.isSyncing)
-
-      // WiFi Sync button
-      Button(action: {
-        showWifiSetup = true
-      }) {
-        HStack(spacing: OmiSpacing.xs) {
-          Image(systemName: "wifi")
-          Text("WiFi Sync")
-        }
-        .scaledFont(size: OmiType.caption, weight: .medium)
-        .padding(.horizontal, OmiSpacing.md)
-        .padding(.vertical, OmiSpacing.sm)
-        .background(
-          RoundedRectangle(cornerRadius: SettingsGlassMetrics.controlRadius, style: .continuous)
-            .stroke(Ink.hairline, lineWidth: 1)
-        )
-        .foregroundColor(Ink.primary)
-      }
-      .buttonStyle(.plain)
-      .disabled(storageSyncService.isSyncing || wifiSyncService.isSyncing)
+      .disabled(storageSyncService.isSyncing)
 
       Spacer()
 
       // Stop button
-      if storageSyncService.isSyncing || wifiSyncService.isSyncing {
+      if storageSyncService.isSyncing {
         Button(action: {
           Task { await stopSync() }
         }) {
@@ -284,59 +244,6 @@ struct StorageSyncView: View {
         .buttonStyle(.plain)
       }
     }
-  }
-
-  private var wifiSetupSheet: some View {
-    VStack(spacing: OmiSpacing.xl) {
-      // Header
-      HStack {
-        Text("WiFi Sync Setup")
-          .scaledFont(size: OmiType.subheading, weight: .semibold)
-          .foregroundColor(Ink.primary)
-        Spacer()
-        DismissButton(action: { showWifiSetup = false })
-      }
-
-      VStack(alignment: .leading, spacing: OmiSpacing.sm) {
-        Text("Network Name (SSID)")
-          .scaledFont(size: OmiType.caption, weight: .medium)
-          .foregroundColor(Ink.secondary)
-
-        TextField("Enter WiFi network name", text: $wifiSsid)
-          .textFieldStyle(.roundedBorder)
-      }
-
-      VStack(alignment: .leading, spacing: OmiSpacing.sm) {
-        Text("Password")
-          .scaledFont(size: OmiType.caption, weight: .medium)
-          .foregroundColor(Ink.secondary)
-
-        SecureField("Enter WiFi password", text: $wifiPassword)
-          .textFieldStyle(.roundedBorder)
-      }
-
-      Spacer()
-
-      HStack(spacing: OmiSpacing.md) {
-        Button("Cancel") {
-          showWifiSetup = false
-        }
-        .buttonStyle(.plain)
-        .foregroundColor(Ink.secondary)
-
-        Button("Start Sync") {
-          showWifiSetup = false
-          Task {
-            await startWifiSync()
-          }
-        }
-        .buttonStyle(.borderedProminent)
-        .disabled(wifiSsid.isEmpty || wifiPassword.count < 8)
-      }
-    }
-    .padding(OmiSpacing.xxl)
-    .frame(width: 360, height: 280)
-    .background(Ink.wash)
   }
 
   // MARK: - Actions
@@ -358,31 +265,9 @@ struct StorageSyncView: View {
     }
   }
 
-  private func startWifiSync() async {
-    guard let device = deviceProvider.connectedDevice,
-      let connection = deviceProvider.activeConnection
-    else { return }
-
-    let codec = await connection.getAudioCodec()
-
-    do {
-      try await wifiSyncService.startWifiSync(
-        device: device,
-        codec: codec.name,
-        ssid: wifiSsid,
-        password: wifiPassword
-      )
-    } catch {
-      // Error is shown in UI
-    }
-  }
-
   private func stopSync() async {
     if storageSyncService.isSyncing {
       await storageSyncService.stopSync()
-    }
-    if wifiSyncService.isSyncing {
-      wifiSyncService.stopSync()
     }
   }
 

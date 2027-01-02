@@ -27,7 +27,7 @@ enum WALCloudSyncLogic {
   /// `reconcileUploadedWals` runs per-job network `await`s on the main actor, so it
   /// operates on a value-type SNAPSHOT of `wals` taken before those suspensions. During
   /// the awaits, other main-actor work (the chunk timer's `createWalFromCurrentFrames`,
-  /// SD/WiFi `createSdCardWal`, write-completion mutations) can append new WALs to the
+  /// SD-card `createSdCardWal`, write-completion mutations) can append new WALs to the
   /// live array. Assigning the snapshot back wholesale (`wals = workingWals`) silently
   /// drops those appended WALs — permanent data loss for an in-progress recording.
   ///

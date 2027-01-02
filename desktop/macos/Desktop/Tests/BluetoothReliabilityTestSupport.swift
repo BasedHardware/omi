@@ -405,15 +405,6 @@ final class SessionConnectionDouble: DeviceConnection {
   func getLedDimRatio() async -> Int? { nil }
   func setMicGain(_ gain: Int) async {}
   func getMicGain() async -> Int? { nil }
-  func isWifiSyncSupported() async -> Bool { false }
-  func setupWifiSync(ssid: String, password: String) async -> WifiSyncSetupResult {
-    .connectionFailed()
-  }
-  func startWifiSync() async -> Bool { false }
-  func stopWifiSync() async -> Bool { false }
-  func getWifiSyncStatusStream() -> AsyncThrowingStream<Int, Error> {
-    AsyncThrowingStream { $0.finish() }
-  }
 }
 
 @MainActor

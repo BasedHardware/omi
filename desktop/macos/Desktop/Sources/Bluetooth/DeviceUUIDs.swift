@@ -37,7 +37,6 @@ enum DeviceUUIDs {
     static let service = CBUUID(string: "30295780-4301-EABD-2904-2849ADFEAE43")
     static let dataStream = CBUUID(string: "30295781-4301-EABD-2904-2849ADFEAE43")
     static let readControl = CBUUID(string: "30295782-4301-EABD-2904-2849ADFEAE43")
-    static let wifi = CBUUID(string: "30295783-4301-EABD-2904-2849ADFEAE43")
   }
 
   // MARK: - Accelerometer Service
