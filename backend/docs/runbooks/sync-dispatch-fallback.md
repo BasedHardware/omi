@@ -34,7 +34,8 @@ can legitimately be zero. Compare panel 3 and rule query A at the same UTC
 timestamp. Record the revision, provisioning receipt, aggregate result and
 rule evaluation. A missing numerator, insufficient samples or zero total
 rate yields NoData. Check revision traffic and collector health before
-interpreting a gap. Query errors use Error.
+interpreting a gap. Query errors use KeepLast to preserve the previous alert
+state, including a firing alert. Check the datasource health alerts for outages.
 
 For an elevated share, check workerd availability, latency and aggregate
 `go_session_admission` rejection reasons. A timeout does not establish that

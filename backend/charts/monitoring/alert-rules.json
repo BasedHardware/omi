@@ -3211,7 +3211,7 @@
     ],
     "updated": "2026-07-08T21:00:00Z",
     "noDataState": "NoData",
-    "execErrState": "Error",
+    "execErrState": "KeepLast",
     "for": "10m",
     "keep_firing_for": "0s",
     "annotations": {
