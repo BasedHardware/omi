@@ -62,6 +62,7 @@ void main() {
     expect(pairingBlockFromNativeScan('bluetooth_off'), DevicePairingBlockedReason.bluetoothOff);
     expect(pairingBlockFromNativeScan('no_adapter'), DevicePairingBlockedReason.noAdapter);
     expect(pairingBlockFromNativeScan('scanner_unavailable'), DevicePairingBlockedReason.scannerUnavailable);
+    expect(pairingBlockFromNativeScan('location_services_off'), DevicePairingBlockedReason.locationPermissionMissing);
     expect(pairingBlockFromNativeScan('something_else'), isNull);
   });
 

@@ -172,6 +172,43 @@ void main() {
     await tester.pump();
   }
 
+  test('only a retry the person asked for clears a stale-bond block', () async {
+    final service = ServiceManager.instance().device;
+    addTearDown(service.clearStaleBondRecoveryRequirement);
+    service.requireStaleBondRecovery();
+
+    await provider.scanDevices(onShowDialog: () {});
+    expect(service.staleBondRecoveryRequired, isTrue);
+
+    await provider.scanDevices(onShowDialog: () {}, userRetry: true);
+    expect(service.staleBondRecoveryRequired, isFalse);
+    provider.cancelActiveScan();
+
+    service.requireStaleBondRecovery();
+    await provider.handleTap(
+        device: BtDevice(id: 'AA:00:00:00:00:09', name: 'Omi', type: DeviceType.omi, rssi: -50),
+        isFromOnboarding: false);
+    expect(service.staleBondRecoveryRequired, isFalse);
+  });
+
+  test('a failed Android version read is read again', () async {
+    const permissions = MethodChannel('flutter.baseflow.com/permissions/methods');
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(permissions, (_) async => 0);
+    addTearDown(() => binding.defaultBinaryMessenger.setMockMethodCallHandler(permissions, null));
+    var reads = 0;
+    final retried = OnboardingProvider(debugReadAndroidSdk: () async {
+      if (reads++ == 0) throw PlatformException(code: 'transient');
+      return 30;
+    });
+    addTearDown(retried.dispose);
+    await pumpEventQueue();
+
+    await retried.scanDevices(onShowDialog: () {});
+    expect(reads, 2);
+    expect(retried.pairingPermissionPrompt, PairingPermission.location);
+    retried.cancelActiveScan();
+  });
+
   testWidgets('Connect and Scan Again discover a replacement without forgetting the saved pendant', (tester) async {
     final saved = BtDevice(id: 'AA:00:00:00:00:01', name: 'Omi', type: DeviceType.omi, rssi: -50);
     await SharedPreferencesUtil().btDeviceSet(saved);
@@ -1022,6 +1059,46 @@ void main() {
         ..deviceProvider = device;
     });
     tearDown(() => binding.defaultBinaryMessenger.setMockMethodCallHandler(permissions, null));
+
+    testWidgets("Location switched off: the card says so and opens the phone's Location settings", (tester) async {
+      const geolocator = MethodChannel('flutter.baseflow.com/geolocator');
+      final calls = <String>[];
+      var servicesOn = false;
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(geolocator, (call) async {
+        calls.add(call.method);
+        return true;
+      });
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(permissions, (call) async {
+        if (call.method == 'checkServiceStatus') return servicesOn ? 1 : 0;
+        return 1;
+      });
+      addTearDown(() => binding.defaultBinaryMessenger.setMockMethodCallHandler(geolocator, null));
+      tester.view.physicalSize = const Size(1179, 2556);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(polish.host(polish.connect(provider, device: device), platform: TargetPlatform.android));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(provider.locationServicesOff, isTrue);
+      expect(find.text(AppLocalizationsEn().locationServiceDisabledDesc), findsOneWidget);
+      expect(device.sources, isEmpty);
+      final openSettings = find.byKey(const Key('pairing_failure_open_settings'));
+      await tester.ensureVisible(openSettings);
+      await tester.tap(openSettings);
+      await tester.pump();
+      expect(calls, ['openLocationSettings']);
+
+      servicesOn = true;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(provider.locationServicesOff, isFalse);
+      expect(device.sources, contains('Onboarding'));
+      await tester.pumpWidget(const SizedBox());
+    });
 
     Future<void> open(WidgetTester tester) async {
       tester.view.physicalSize = const Size(1179, 2556);

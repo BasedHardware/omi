@@ -18,6 +18,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -25,6 +26,8 @@ import android.os.ParcelUuid
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
+import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -43,6 +46,7 @@ class OmiBleManager private constructor(private val application: Application) {
 
     companion object {
         private const val TAG = "OmiBle"
+        private const val SCANNED_DEVICE_LIMIT = 128
         private const val RSSI_HISTORY_LIMIT = 120
         private const val BOND_TIMEOUT_MS = 15000L // 15s — bond request timeout
         private const val PREFS_BATTERY = "battery_history"
@@ -102,6 +106,23 @@ class OmiBleManager private constructor(private val application: Application) {
                 }
             }
         }
+
+        /**
+         * A scanned device keeps its advertised address type; an address alone does not carry it.
+         * Without one, API 34+ assumes random (Omi pendants), which autoConnect after a Bluetooth
+         * toggle needs. The framework rejects ADDRESS_TYPE_UNKNOWN here.
+         */
+        internal fun resolveRemoteDevice(
+            adapter: BluetoothAdapter,
+            address: String,
+            sdkInt: Int,
+            scannedDevice: BluetoothDevice?,
+        ): BluetoothDevice = scannedDevice
+            ?: if (sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                adapter.getRemoteLeDevice(address, BluetoothDevice.ADDRESS_TYPE_RANDOM)
+            } else {
+                adapter.getRemoteDevice(address)
+            }
 
         /** CCCD UUID for enabling/disabling notifications. */
         private val CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
@@ -290,6 +311,14 @@ class OmiBleManager private constructor(private val application: Application) {
 
     // ── Scanning ──
 
+    /** Last devices seen by a scan, by upper-case address. Survives stopScan() for the tap that follows. */
+    private val scannedDevices: MutableMap<String, BluetoothDevice> = Collections.synchronizedMap(
+        object : LinkedHashMap<String, BluetoothDevice>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, BluetoothDevice>?): Boolean =
+                size > SCANNED_DEVICE_LIMIT
+        },
+    )
+
     private fun reportScanBlocked(reason: String): Nothing {
         Log.w(TAG, "startScan blocked: $reason")
         if (isFlutterAlive) mainHandler.post { flutterApi?.onScanBlocked(reason) {} }
@@ -314,6 +343,14 @@ class OmiBleManager private constructor(private val application: Application) {
             ContextCompat.checkSelfPermission(application, android.Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) {
             Log.w(TAG, "BLUETOOTH_SCAN permission not granted, cannot scan")
             reportScanBlocked("nearby_devices_denied")
+        }
+
+        // Android 11 and older return no scan results while system Location is off.
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.R) {
+            val locationManager = application.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            if (!LocationManagerCompat.isLocationEnabled(locationManager)) {
+                reportScanBlocked("location_services_off")
+            }
         }
 
         stopScan()
@@ -351,6 +388,7 @@ class OmiBleManager private constructor(private val application: Application) {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val device = result.device
                 val address = device.address.uppercase()
+                scannedDevices[address] = device
                 val record = result.scanRecord
                 val name = discoveredPeripheralName(
                     advertisedName = record?.deviceName,
@@ -411,12 +449,7 @@ class OmiBleManager private constructor(private val application: Application) {
         val addr = address.uppercase()
         discoveryReconnectPolicy.onConnectAttempt(addr)
         val adapter = bluetoothAdapter ?: return null
-        // Use getRemoteLeDevice with ADDRESS_TYPE_RANDOM to specify the correct address type.
-        val device = if (android.os.Build.VERSION.SDK_INT >= 34) {
-            adapter.getRemoteLeDevice(addr, BluetoothDevice.ADDRESS_TYPE_RANDOM)
-        } else {
-            adapter.getRemoteDevice(addr)
-        }
+        val device = resolveRemoteDevice(adapter, addr, Build.VERSION.SDK_INT, scannedDevices[addr])
         val callback = createGattCallback()
         val gatt = device.connectGatt(application, autoConnect, callback, BluetoothDevice.TRANSPORT_LE)
         if (gatt != null) {

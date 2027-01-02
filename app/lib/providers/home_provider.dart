@@ -42,7 +42,7 @@ class HomeProvider extends ChangeNotifier {
   bool hasSpeakerProfile = true;
 
   /// Whether [hasSpeakerProfile] came from a successful server read (or the voice flow just ran).
-  /// A failed read leaves [hasSpeakerProfile] true so no banner nags, but voice setup must not take
+  /// A failed read leaves [hasSpeakerProfile] as it was, and voice setup must not take
   /// that as the owner's voice being in place.
   bool speakerProfileKnown = false;
 
@@ -280,12 +280,16 @@ class HomeProvider extends ChangeNotifier {
   Future setupHasSpeakerProfile() async {
     final generation = _sessionGeneration;
     setIsLoading(true);
-    final status = await speakerProfileStatus();
+    bool? status;
+    try {
+      status = await speakerProfileStatus();
+    } catch (_) {} // omi-ux-allow: silent-catch -- the profile stays unknown; voice setup shows Try Again
     if (generation != _sessionGeneration) return;
     speakerProfileKnown = status != null;
-    final res = status ?? true;
-    setSpeakerProfile(res);
-    SharedPreferencesUtil().hasSpeakerProfile = res;
+    // A failed read is not an enrolment: leave what is stored alone.
+    if (status == null) return setIsLoading(false);
+    setSpeakerProfile(status);
+    SharedPreferencesUtil().hasSpeakerProfile = status;
     Logger.debug('_setupHasSpeakerProfile: ${SharedPreferencesUtil().hasSpeakerProfile}');
     PlatformManager.instance.analytics.setUserAttribute('Speaker Profile', SharedPreferencesUtil().hasSpeakerProfile);
 

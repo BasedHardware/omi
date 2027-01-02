@@ -1,0 +1,4 @@
+{
+  "change": "Finding and reconnecting your pendant is more reliable, including when Location is off on older phones, and a failed check no longer hides voice setup",
+  "platforms": ["android"]
+}

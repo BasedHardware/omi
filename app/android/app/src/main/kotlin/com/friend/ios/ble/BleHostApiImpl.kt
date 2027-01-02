@@ -270,6 +270,13 @@ class BleHostApiImpl(private val getActivity: () -> Activity?) : BleHostApi {
             }
         }
 
+        // Already associated: asking again would only reopen the system chooser.
+        if (cm.getMacAddresses().any { it.equals(deviceAddress, ignoreCase = true) }) {
+            cm.startObserving(deviceAddress)
+            callback(Result.success(deviceAddress))
+            return
+        }
+
         companionAssociationCallback = callback
         cm.associate(deviceAddress = deviceAddress) { finishAssociation("") }
     }

@@ -5,6 +5,7 @@ import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/material.dart';
 
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -140,15 +141,15 @@ class _PermissionsPageState extends State<PermissionsPage> with WidgetsBindingOb
   }
 
   Future<void> _handleLocationTap() async {
+    if (await Permission.location.serviceStatus.isDisabled) {
+      await Geolocator.openLocationSettings();
+      await _checkPermissions();
+      PlatformManager.instance.analytics.permissionChanged(permission: 'location', granted: _locationGranted);
+      return;
+    }
     if (_locationGranted) {
       await openAppSettings();
     } else {
-      if (await Permission.location.serviceStatus.isDisabled) {
-        await openAppSettings();
-        await _checkPermissions();
-        PlatformManager.instance.analytics.permissionChanged(permission: 'location', granted: _locationGranted);
-        return;
-      }
       final answer = await requestPermissions(const [Permission.locationWhenInUse]);
       if (answer.granted && Platform.isIOS) {
         // iOS-only: chain Always so background location updates work.
