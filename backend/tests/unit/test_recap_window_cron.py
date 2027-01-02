@@ -63,7 +63,9 @@ def fakes(monkeypatch):
     monkeypatch.setattr(notif, 'generate_comprehensive_daily_summary', generate)
     monkeypatch.setattr(notif, 'memories_learned_payload', lambda *a, **k: [])
     created = []
-    monkeypatch.setattr(notif.daily_summaries_db, 'create_daily_summary', lambda uid, p: created.append(p) or 'r1')
+    monkeypatch.setattr(
+        notif.daily_summaries_db, 'create_daily_summary_if_absent', lambda uid, p: created.append(p) or ('r1', True, p)
+    )
     monkeypatch.setattr(notif.daily_summaries_db, 'mark_daily_summary_delivery_completed', lambda *_a: None)
     monkeypatch.setattr(notif, 'send_notification_result', lambda *a, **k: 1)
 

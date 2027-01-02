@@ -1906,9 +1906,9 @@ def download_audio_chunks_and_merge(
             merged_data.extend(pcm_data)
 
             # Update current time based on chunk duration
-            # PCM16 mono: 2 bytes per sample
+            # PCM16 mono: 2 bytes per sample. A nested chunk must not rewind it.
             chunk_duration = len(pcm_data) / (sample_rate * 2)
-            current_time = timestamp + chunk_duration
+            current_time = max(current_time, timestamp + chunk_duration)
     else:
         # Original behavior - just concatenate without gap filling
         for timestamp in timestamps:

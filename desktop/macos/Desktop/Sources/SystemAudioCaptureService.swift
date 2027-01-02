@@ -48,6 +48,7 @@ class SystemAudioCaptureService: @unchecked Sendable {
 
   private var tapID: AudioObjectID = kAudioObjectUnknown
   private var aggregateDeviceID: AudioObjectID = kAudioObjectUnknown
+  private var streamFormat: AudioStreamBasicDescription?
   private var ioProcID: AudioDeviceIOProcID?
   private var isCapturing = false
   private let streamActivity = CaptureStreamActivity()
@@ -302,11 +303,12 @@ class SystemAudioCaptureService: @unchecked Sendable {
     log("SystemAudioCapture: Created aggregate device with ID \(aggregateDeviceID)")
 
     // 4. Get audio format from the tap
-    guard let format = getStreamFormat(for: aggregateDeviceID) else {
+    guard let format = AudioInputStream.getStreamFormat(for: aggregateDeviceID) else {
       cleanup()
       throw SystemAudioCaptureError.formatError
     }
 
+    streamFormat = format
     sourceSampleRate = format.mSampleRate
     log(
       "SystemAudioCapture: Source format - \(format.mSampleRate)Hz, \(format.mChannelsPerFrame) channels, \(format.mBitsPerChannel) bits"
@@ -402,6 +404,7 @@ class SystemAudioCaptureService: @unchecked Sendable {
       self.onAudioChunk = nil
       self.onAudioLevel = nil
       self.audioConverter = nil
+      self.streamFormat = nil
       self.inputFormat = nil
       self.targetFormat = nil
       self.sourceSampleRate = 0.0
@@ -447,29 +450,6 @@ class SystemAudioCaptureService: @unchecked Sendable {
 
   // MARK: - Private Methods
 
-  /// Get stream format for a device
-  private func getStreamFormat(for deviceID: AudioObjectID) -> AudioStreamBasicDescription? {
-    var address = AudioObjectPropertyAddress(
-      mSelector: kAudioDevicePropertyStreamFormat,
-      mScope: kAudioDevicePropertyScopeInput,
-      mElement: kAudioObjectPropertyElementMain
-    )
-
-    var format = AudioStreamBasicDescription()
-    var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
-
-    let status = AudioObjectGetPropertyData(
-      deviceID,
-      &address,
-      0,
-      nil,
-      &size,
-      &format
-    )
-
-    return status == noErr ? format : nil
-  }
-
   /// Builds the converter input format. It is ALWAYS mono: `handleAudioInput`
   /// down-mixes stereo source frames into a single channel (channel 0) and never
   /// fills a second channel, so the converter must see a mono input and perform only
@@ -496,59 +476,24 @@ class SystemAudioCaptureService: @unchecked Sendable {
     frameCount: AVAudioFrameCount, sourceSampleRate: Double, targetSampleRate: Double
   ) -> AVAudioFrameCount {
     guard frameCount > 0, sourceSampleRate > 0, targetSampleRate > 0 else { return 0 }
-    return AVAudioFrameCount(ceil(Double(frameCount) * targetSampleRate / sourceSampleRate))
+    // Allow one extra frame for fractional resampler carry between callbacks.
+    return AVAudioFrameCount(exactly: ceil(Double(frameCount) * targetSampleRate / sourceSampleRate) + 1) ?? 0
   }
 
   /// Handle incoming audio data from the tap
   private func handleAudioInput(_ inputData: UnsafePointer<AudioBufferList>?, timestamp: UnsafePointer<AudioTimeStamp>?)
   {
     guard isCapturing,
-      let bufferList = inputData?.pointee,
-      let converter = audioConverter,
-      let targetFmt = targetFormat
+      let inputData, let streamFormat,
+      let converter = audioConverter, let targetFmt = targetFormat, let inputFmt = inputFormat,
+      let decoder = AudioPCMDecoder(inputData, format: streamFormat),
+      let inputBuffer = AVAudioPCMBuffer(pcmFormat: inputFmt, frameCapacity: decoder.frameCount),
+      let mono = inputBuffer.floatChannelData?[0]
     else { return }
-
-    // Get the first buffer (interleaved or first channel)
-    let buffer = bufferList.mBuffers
-
-    guard let data = buffer.mData, buffer.mDataByteSize > 0 else { return }
-
-    // Calculate frame count
-    let bytesPerFrame = UInt32(MemoryLayout<Float32>.size) * buffer.mNumberChannels
-    guard bytesPerFrame > 0 else { return }
-    let frameCount = buffer.mDataByteSize / bytesPerFrame
-
-    guard frameCount > 0 else { return }
-
-    // Create input AVAudioPCMBuffer
-    guard let inputFmt = inputFormat,
-      let inputBuffer = AVAudioPCMBuffer(pcmFormat: inputFmt, frameCapacity: frameCount)
-    else { return }
-
+    let frameCount = decoder.frameCount
     inputBuffer.frameLength = frameCount
+    decoder.decodeMono(into: mono)
 
-    // Copy data to input buffer
-    // System audio is typically interleaved stereo Float32
-    let srcPtr = data.assumingMemoryBound(to: Float32.self)
-    let channelCount = Int(buffer.mNumberChannels)
-
-    if channelCount >= 2 {
-      // Mix stereo to mono by averaging channels
-      guard let floatData = inputBuffer.floatChannelData else { return }
-      let monoPtr = floatData[0]
-
-      for i in 0..<Int(frameCount) {
-        let left = srcPtr[i * channelCount]
-        let right = srcPtr[i * channelCount + 1]
-        monoPtr[i] = (left + right) / 2.0
-      }
-    } else {
-      // Already mono, just copy
-      guard let floatData = inputBuffer.floatChannelData else { return }
-      memcpy(floatData[0], srcPtr, Int(buffer.mDataByteSize))
-    }
-
-    // Calculate output frame count based on sample rate conversion
     let outputFrameCapacity = Self.resampledFrameCapacity(
       frameCount: frameCount, sourceSampleRate: sourceSampleRate, targetSampleRate: targetSampleRate)
     guard outputFrameCapacity > 0,
@@ -569,10 +514,11 @@ class SystemAudioCaptureService: @unchecked Sendable {
       return inputBuffer
     }
 
-    converter.convert(to: outputBuffer, error: &error, withInputFrom: inputBlock)
+    let conversion = converter.convert(to: outputBuffer, error: &error, withInputFrom: inputBlock)
 
-    if let error = error {
-      logError("SystemAudioCapture: Conversion error", error: error)
+    if conversion == .error || error != nil {
+      converter.reset()
+      if let error { logError("SystemAudioCapture: Conversion error", error: error) }
       return
     }
 
@@ -584,7 +530,7 @@ class SystemAudioCaptureService: @unchecked Sendable {
     pcmData.reserveCapacity(processedFrameLength)
 
     for i in 0..<processedFrameLength {
-      let sample = channelData[i]
+      let sample = channelData[i].isFinite ? channelData[i] : 0
       // Clamp and convert to Int16 range (-32768 to 32767)
       let pcmSample = Int16(max(-32768, min(32767, sample * 32767)))
       pcmData.append(pcmSample)
@@ -637,6 +583,7 @@ class SystemAudioCaptureService: @unchecked Sendable {
 
     cleanupTap()
 
+    streamFormat = nil
     audioConverter = nil
     inputFormat = nil
     targetFormat = nil

@@ -16,6 +16,7 @@ import contextlib
 import ipaddress
 import logging
 import socket
+import threading
 import time
 import zlib
 from collections import defaultdict
@@ -901,14 +902,33 @@ def get_auth_client() -> httpx.AsyncClient:
 
 
 def get_stt_client() -> httpx.AsyncClient:
-    """Return a shared async HTTP client for STT/ML services (long timeout)."""
+    """Return a shared async HTTP client for STT/ML services."""
     return _get_client(
         'stt',
         lambda: httpx.AsyncClient(
-            timeout=httpx.Timeout(300.0, connect=5.0),
+            timeout=httpx.Timeout(connect=5.0, read=60.0, write=30.0, pool=5.0),
             limits=_connection_limits(max_connections=8, max_keepalive_connections=4),
         ),
     )
+
+
+_sync_clients_lock = threading.Lock()
+_stt_sync_client: httpx.Client | None = None
+
+
+def get_stt_sync_client() -> httpx.Client:
+    """Return a process-wide pooled sync HTTP client for blocking STT/embedding helpers."""
+    global _stt_sync_client
+    client = _stt_sync_client
+    if client is not None and not client.is_closed:
+        return client
+    with _sync_clients_lock:
+        if _stt_sync_client is None or _stt_sync_client.is_closed:
+            _stt_sync_client = httpx.Client(
+                timeout=httpx.Timeout(connect=5.0, read=60.0, write=30.0, pool=5.0),
+                limits=_connection_limits(max_connections=4, max_keepalive_connections=4),
+            )
+        return _stt_sync_client
 
 
 def get_batch_vendor_client() -> httpx.AsyncClient:
@@ -1045,6 +1065,15 @@ async def close_all_clients():
             logger.warning(f"Error closing HTTP client: {e}")
     _clients.clear()
     _loopless_clients.clear()
+    global _stt_sync_client
+    with _sync_clients_lock:
+        sync_client = _stt_sync_client
+        _stt_sync_client = None
+    if sync_client is not None:
+        try:
+            sync_client.close()
+        except Exception as e:
+            logger.warning(f"Error closing sync STT HTTP client: {e}")
     # Reset stateful registries
     _semaphores.clear()
     _webhook_circuit_breakers.clear()

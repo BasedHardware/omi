@@ -17,6 +17,7 @@
        "android": {
         "collapse_key": "2b07a7e7a2d411c4",
         "notification": {
+         "channel_id": "channel",
          "tag": "2b07a7e7a2d411c4"
         },
         "priority": "normal"
@@ -103,6 +104,7 @@
        "android": {
         "collapse_key": "49b1ea1ca01f1e87",
         "notification": {
+         "channel_id": "channel",
          "tag": "49b1ea1ca01f1e87"
         },
         "priority": "normal"
@@ -142,6 +144,7 @@
        "android": {
         "collapse_key": "49b1ea1ca01f1e87",
         "notification": {
+         "channel_id": "channel",
          "tag": "49b1ea1ca01f1e87"
         },
         "priority": "normal"
@@ -181,6 +184,7 @@
        "android": {
         "collapse_key": "49b1ea1ca01f1e87",
         "notification": {
+         "channel_id": "channel",
          "tag": "49b1ea1ca01f1e87"
         },
         "priority": "normal"
@@ -220,6 +224,7 @@
        "android": {
         "collapse_key": "49b1ea1ca01f1e87",
         "notification": {
+         "channel_id": "channel",
          "tag": "49b1ea1ca01f1e87"
         },
         "priority": "normal"
@@ -259,6 +264,7 @@
        "android": {
         "collapse_key": "49b1ea1ca01f1e87",
         "notification": {
+         "channel_id": "channel",
          "tag": "49b1ea1ca01f1e87"
         },
         "priority": "normal"
@@ -298,6 +304,7 @@
        "android": {
         "collapse_key": "49b1ea1ca01f1e87",
         "notification": {
+         "channel_id": "channel",
          "tag": "49b1ea1ca01f1e87"
         },
         "priority": "normal"
@@ -337,6 +344,7 @@
        "android": {
         "collapse_key": "49b1ea1ca01f1e87",
         "notification": {
+         "channel_id": "channel",
          "tag": "49b1ea1ca01f1e87"
         },
         "priority": "normal"
@@ -376,6 +384,7 @@
        "android": {
         "collapse_key": "49b1ea1ca01f1e87",
         "notification": {
+         "channel_id": "channel",
          "tag": "49b1ea1ca01f1e87"
         },
         "priority": "normal"
@@ -415,6 +424,7 @@
        "android": {
         "collapse_key": "49b1ea1ca01f1e87",
         "notification": {
+         "channel_id": "channel",
          "tag": "49b1ea1ca01f1e87"
         },
         "priority": "normal"
@@ -454,6 +464,7 @@
        "android": {
         "collapse_key": "49b1ea1ca01f1e87",
         "notification": {
+         "channel_id": "channel",
          "tag": "49b1ea1ca01f1e87"
         },
         "priority": "normal"
@@ -493,6 +504,7 @@
        "android": {
         "collapse_key": "49b1ea1ca01f1e87",
         "notification": {
+         "channel_id": "channel",
          "tag": "49b1ea1ca01f1e87"
         },
         "priority": "normal"
@@ -532,6 +544,7 @@
        "android": {
         "collapse_key": "49b1ea1ca01f1e87",
         "notification": {
+         "channel_id": "channel",
          "tag": "49b1ea1ca01f1e87"
         },
         "priority": "normal"
@@ -571,6 +584,7 @@
        "android": {
         "collapse_key": "49b1ea1ca01f1e87",
         "notification": {
+         "channel_id": "channel",
          "tag": "49b1ea1ca01f1e87"
         },
         "priority": "normal"
@@ -646,6 +660,7 @@
        "android": {
         "collapse_key": "2a0947e13f3cb741",
         "notification": {
+         "channel_id": "channel",
          "tag": "2a0947e13f3cb741"
         },
         "priority": "normal"
@@ -685,6 +700,7 @@
        "android": {
         "collapse_key": "2a0947e13f3cb741",
         "notification": {
+         "channel_id": "channel",
          "tag": "2a0947e13f3cb741"
         },
         "priority": "normal"
@@ -724,6 +740,7 @@
        "android": {
         "collapse_key": "2a0947e13f3cb741",
         "notification": {
+         "channel_id": "channel",
          "tag": "2a0947e13f3cb741"
         },
         "priority": "normal"
@@ -763,6 +780,7 @@
        "android": {
         "collapse_key": "2a0947e13f3cb741",
         "notification": {
+         "channel_id": "channel",
          "tag": "2a0947e13f3cb741"
         },
         "priority": "normal"
@@ -802,6 +820,7 @@
        "android": {
         "collapse_key": "2a0947e13f3cb741",
         "notification": {
+         "channel_id": "channel",
          "tag": "2a0947e13f3cb741"
         },
         "priority": "normal"
@@ -841,6 +860,7 @@
        "android": {
         "collapse_key": "2a0947e13f3cb741",
         "notification": {
+         "channel_id": "channel",
          "tag": "2a0947e13f3cb741"
         },
         "priority": "normal"
@@ -880,6 +900,7 @@
        "android": {
         "collapse_key": "2a0947e13f3cb741",
         "notification": {
+         "channel_id": "channel",
          "tag": "2a0947e13f3cb741"
         },
         "priority": "normal"
@@ -919,6 +940,7 @@
        "android": {
         "collapse_key": "2a0947e13f3cb741",
         "notification": {
+         "channel_id": "channel",
          "tag": "2a0947e13f3cb741"
         },
         "priority": "normal"
@@ -958,6 +980,7 @@
        "android": {
         "collapse_key": "2a0947e13f3cb741",
         "notification": {
+         "channel_id": "channel",
          "tag": "2a0947e13f3cb741"
         },
         "priority": "normal"
@@ -997,6 +1020,7 @@
        "android": {
         "collapse_key": "2a0947e13f3cb741",
         "notification": {
+         "channel_id": "channel",
          "tag": "2a0947e13f3cb741"
         },
         "priority": "normal"
@@ -1036,6 +1060,7 @@
        "android": {
         "collapse_key": "2a0947e13f3cb741",
         "notification": {
+         "channel_id": "channel",
          "tag": "2a0947e13f3cb741"
         },
         "priority": "normal"
@@ -1075,6 +1100,7 @@
        "android": {
         "collapse_key": "2a0947e13f3cb741",
         "notification": {
+         "channel_id": "channel",
          "tag": "2a0947e13f3cb741"
         },
         "priority": "normal"
@@ -1138,6 +1164,7 @@
        "android": {
         "collapse_key": "6d0af0def76171d1",
         "notification": {
+         "channel_id": "channel",
          "tag": "6d0af0def76171d1"
         },
         "priority": "normal"
@@ -1177,6 +1204,7 @@
        "android": {
         "collapse_key": "6d0af0def76171d1",
         "notification": {
+         "channel_id": "channel",
          "tag": "6d0af0def76171d1"
         },
         "priority": "normal"
@@ -1239,6 +1267,7 @@
        "android": {
         "collapse_key": "20640b8f56a77f3e",
         "notification": {
+         "channel_id": "channel",
          "tag": "20640b8f56a77f3e"
         },
         "priority": "normal"
@@ -1278,6 +1307,7 @@
        "android": {
         "collapse_key": "20640b8f56a77f3e",
         "notification": {
+         "channel_id": "channel",
          "tag": "20640b8f56a77f3e"
         },
         "priority": "normal"
@@ -1340,6 +1370,7 @@
        "android": {
         "collapse_key": "99bb41533b08e6e0",
         "notification": {
+         "channel_id": "channel",
          "tag": "99bb41533b08e6e0"
         },
         "priority": "normal"
@@ -1379,6 +1410,7 @@
        "android": {
         "collapse_key": "99bb41533b08e6e0",
         "notification": {
+         "channel_id": "channel",
          "tag": "99bb41533b08e6e0"
         },
         "priority": "normal"
@@ -1418,6 +1450,7 @@
        "android": {
         "collapse_key": "99bb41533b08e6e0",
         "notification": {
+         "channel_id": "channel",
          "tag": "99bb41533b08e6e0"
         },
         "priority": "normal"
@@ -1482,6 +1515,7 @@
        "android": {
         "collapse_key": "370b0c1d5d57a943",
         "notification": {
+         "channel_id": "channel",
          "tag": "370b0c1d5d57a943"
         },
         "priority": "normal"
@@ -1521,6 +1555,7 @@
        "android": {
         "collapse_key": "370b0c1d5d57a943",
         "notification": {
+         "channel_id": "channel",
          "tag": "370b0c1d5d57a943"
         },
         "priority": "normal"
@@ -1560,6 +1595,7 @@
        "android": {
         "collapse_key": "370b0c1d5d57a943",
         "notification": {
+         "channel_id": "channel",
          "tag": "370b0c1d5d57a943"
         },
         "priority": "normal"
@@ -1599,6 +1635,7 @@
        "android": {
         "collapse_key": "370b0c1d5d57a943",
         "notification": {
+         "channel_id": "channel",
          "tag": "370b0c1d5d57a943"
         },
         "priority": "normal"
@@ -1658,6 +1695,7 @@
        "android": {
         "collapse_key": "495e6b67af15983a",
         "notification": {
+         "channel_id": "channel",
          "tag": "495e6b67af15983a"
         },
         "priority": "normal"
@@ -1697,6 +1735,7 @@
        "android": {
         "collapse_key": "495e6b67af15983a",
         "notification": {
+         "channel_id": "channel",
          "tag": "495e6b67af15983a"
         },
         "priority": "normal"
@@ -1761,6 +1800,7 @@
        "android": {
         "collapse_key": "87d36fde8775c502",
         "notification": {
+         "channel_id": "channel",
          "tag": "87d36fde8775c502"
         },
         "priority": "normal"
@@ -1800,6 +1840,7 @@
        "android": {
         "collapse_key": "87d36fde8775c502",
         "notification": {
+         "channel_id": "channel",
          "tag": "87d36fde8775c502"
         },
         "priority": "normal"
@@ -1839,6 +1880,7 @@
        "android": {
         "collapse_key": "87d36fde8775c502",
         "notification": {
+         "channel_id": "channel",
          "tag": "87d36fde8775c502"
         },
         "priority": "normal"
@@ -1878,6 +1920,7 @@
        "android": {
         "collapse_key": "87d36fde8775c502",
         "notification": {
+         "channel_id": "channel",
          "tag": "87d36fde8775c502"
         },
         "priority": "normal"
@@ -1917,6 +1960,7 @@
        "android": {
         "collapse_key": "87d36fde8775c502",
         "notification": {
+         "channel_id": "channel",
          "tag": "87d36fde8775c502"
         },
         "priority": "normal"
@@ -1985,6 +2029,7 @@
        "android": {
         "collapse_key": "b891fe6ea87f6db7",
         "notification": {
+         "channel_id": "channel",
          "tag": "b891fe6ea87f6db7"
         },
         "priority": "normal"
@@ -2024,6 +2069,7 @@
        "android": {
         "collapse_key": "b891fe6ea87f6db7",
         "notification": {
+         "channel_id": "channel",
          "tag": "b891fe6ea87f6db7"
         },
         "priority": "normal"
@@ -2063,6 +2109,7 @@
        "android": {
         "collapse_key": "b891fe6ea87f6db7",
         "notification": {
+         "channel_id": "channel",
          "tag": "b891fe6ea87f6db7"
         },
         "priority": "normal"
@@ -2102,6 +2149,7 @@
        "android": {
         "collapse_key": "b891fe6ea87f6db7",
         "notification": {
+         "channel_id": "channel",
          "tag": "b891fe6ea87f6db7"
         },
         "priority": "normal"
@@ -2179,6 +2227,7 @@
        "android": {
         "collapse_key": "734cb42a2b04601a",
         "notification": {
+         "channel_id": "channel",
          "tag": "734cb42a2b04601a"
         },
         "priority": "normal"
@@ -2237,6 +2286,7 @@
        "android": {
         "collapse_key": "687c4adee4c0c7b6",
         "notification": {
+         "channel_id": "channel",
          "tag": "687c4adee4c0c7b6"
         },
         "priority": "normal"
@@ -2293,6 +2343,7 @@
        "android": {
         "collapse_key": "1281c3c1a3d7df03",
         "notification": {
+         "channel_id": "channel",
          "tag": "1281c3c1a3d7df03"
         },
         "priority": "normal"
@@ -2334,6 +2385,65 @@
    "uid": "uid-15"
   },
   {
+   "attempts": {
+    "unregistered#legacy": 1
+   },
+   "body": "dead legacy only",
+   "codes": {
+    "unregistered#legacy": "NOT_FOUND"
+   },
+   "legacy": "unregistered#legacy",
+   "removed": [
+    "unregistered#legacy"
+   ],
+   "requests": [
+    {
+     "authorization": "Bearer test-token",
+     "body": {
+      "message": {
+       "android": {
+        "collapse_key": "898e4f4ce077ff7d",
+        "notification": {
+         "channel_id": "channel",
+         "tag": "898e4f4ce077ff7d"
+        },
+        "priority": "normal"
+       },
+       "apns": {
+        "headers": {
+         "apns-collapse-id": "898e4f4ce077ff7d"
+        }
+       },
+       "notification": {
+        "body": "dead legacy only",
+        "title": "Webhook says"
+       },
+       "token": "unregistered#legacy",
+       "webpush": {
+        "headers": {
+         "Topic": "898e4f4ce077ff7d",
+         "Urgency": "high"
+        },
+        "notification": {
+         "body": "dead legacy only",
+         "icon": "/logo.png",
+         "title": "Webhook says"
+        }
+       }
+      }
+     },
+     "client": "fire-admin-python/6.5.0",
+     "content_type": "application/json",
+     "format": "2",
+     "path": "/v1/projects/demo-proj/messages:send"
+    }
+   ],
+   "success": 0,
+   "title": "Webhook says",
+   "tokens": [],
+   "uid": "uid-21"
+  },
+  {
    "attempts": {},
    "body": "no devices",
    "codes": {},
@@ -2360,6 +2470,7 @@
        "android": {
         "collapse_key": "7f3e0cbc7cf9ad74",
         "notification": {
+         "channel_id": "channel",
          "tag": "7f3e0cbc7cf9ad74"
         },
         "priority": "normal"
@@ -2399,6 +2510,7 @@
        "android": {
         "collapse_key": "7f3e0cbc7cf9ad74",
         "notification": {
+         "channel_id": "channel",
          "tag": "7f3e0cbc7cf9ad74"
         },
         "priority": "normal"
@@ -2459,6 +2571,7 @@
        "android": {
         "collapse_key": "2bfe5ccee63c4482",
         "notification": {
+         "channel_id": "channel",
          "tag": "2bfe5ccee63c4482"
         },
         "priority": "normal"
@@ -2498,6 +2611,7 @@
        "android": {
         "collapse_key": "2bfe5ccee63c4482",
         "notification": {
+         "channel_id": "channel",
          "tag": "2bfe5ccee63c4482"
         },
         "priority": "normal"
@@ -2555,6 +2669,7 @@
        "android": {
         "collapse_key": "ffb2a05241e24e10",
         "notification": {
+         "channel_id": "channel",
          "tag": "ffb2a05241e24e10"
         },
         "priority": "normal"
@@ -2594,6 +2709,7 @@
        "android": {
         "collapse_key": "ffb2a05241e24e10",
         "notification": {
+         "channel_id": "channel",
          "tag": "ffb2a05241e24e10"
         },
         "priority": "normal"
@@ -2651,6 +2767,7 @@
        "android": {
         "collapse_key": "e6494db9d5eee877",
         "notification": {
+         "channel_id": "channel",
          "tag": "e6494db9d5eee877"
         },
         "priority": "normal"

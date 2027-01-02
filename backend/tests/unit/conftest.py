@@ -439,8 +439,10 @@ def no_deleted_conversations(monkeypatch):
 @pytest.fixture(autouse=True)
 def isolated_dream_dynamic_control(monkeypatch):
     """Unit tests inject flag state instead of reading remote operator config."""
-    from config import dream_control
+    from config import dream_control, reliability_experiments
 
+    # An imported app may have bound the real store read, where DEFAULT_ON names are on with no store.
+    monkeypatch.setattr(reliability_experiments, '_resolver', None)
     monkeypatch.setattr(dream_control, '_until', float('inf'))
     monkeypatch.setattr(dream_control, '_allowed', True)
     monkeypatch.setattr(dream_control, '_refreshing', False)

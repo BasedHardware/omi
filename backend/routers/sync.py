@@ -2697,7 +2697,7 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
         try:
             with PLAYBACK_BUILD_SECONDS.labels('file').time() if playback_on_demand() else nullcontext():
                 mp3_data = await run_blocking(
-                    sync_executor,
+                    postprocess_executor,
                     sync_playback.build_playback_artifact,
                     uid,
                     conversation_id,
@@ -2902,7 +2902,7 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
         try:
             with PLAYBACK_BUILD_SECONDS.labels('conversation').time() if demand else nullcontext():
                 mp3_size, spans = await run_blocking(
-                    sync_executor,
+                    postprocess_executor,
                     playback_build.ensure_conversation_artifact,
                     uid,
                     conversation_id,

@@ -207,7 +207,7 @@ def _loaded_job() -> Iterator[Tuple[ModuleType, ModuleType, FakeRedis, RecordedF
         'database.daily_summaries': _module(
             'database.daily_summaries',
             get_daily_summary_by_date=lambda *_args: None,
-            create_daily_summary=lambda *_args: 'summary-id',
+            create_daily_summary_if_absent=lambda uid, data: ('summary-id', True, data),
             mark_daily_summary_delivery_completed=lambda *_args: None,
         ),
     }
@@ -791,7 +791,7 @@ def _loaded_send_path(
         'database.daily_summaries': _module(
             'database.daily_summaries',
             get_daily_summary_by_date=lambda *_args: None,
-            create_daily_summary=lambda *_args: 'summary-id',
+            create_daily_summary_if_absent=lambda uid, data: ('summary-id', True, data),
             mark_daily_summary_delivery_completed=lambda *_args: None,
         ),
     }

@@ -27,3 +27,23 @@ func TestScanListenDisabledWithoutBLETag(t *testing.T) {
 		t.Fatalf("ReadCodec: want ErrBLEDisabled, got %v", err)
 	}
 }
+
+func TestConnectDecision(t *testing.T) {
+	cancelledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if allow, err := connectDecision(cancelledCtx, true); !errors.Is(err, context.Canceled) || allow {
+		t.Fatalf("cancelled+found: got (%v, %v), want (false, context.Canceled)", allow, err)
+	}
+	if allow, err := connectDecision(cancelledCtx, false); !errors.Is(err, context.Canceled) || allow {
+		t.Fatalf("cancelled+not-found: got (%v, %v), want (false, context.Canceled)", allow, err)
+	}
+
+	liveCtx := context.Background()
+	if allow, err := connectDecision(liveCtx, false); err != nil || !allow {
+		t.Fatalf("live+not-found: got (%v, %v), want (true, nil)", allow, err)
+	}
+	if allow, err := connectDecision(liveCtx, true); err != nil || allow {
+		t.Fatalf("live+found: got (%v, %v), want (false, nil)", allow, err)
+	}
+}
