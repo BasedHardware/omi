@@ -13,12 +13,13 @@ import 'package:omi/backend/http/api/conversations.dart' show ConversationApi;
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/activity/past_processing_section.dart';
 import 'package:omi/pages/conversation_detail/conversation_live_guard.dart';
-import 'package:omi/pages/conversations/home/home_model.dart' show listedOnHome;
+import 'package:omi/pages/conversations/home/home_model.dart' show HomeInputs, buildHome, homeTileState, listedOnHome;
 import 'package:omi/pages/conversations/home_rows.dart';
 import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
 import 'package:omi/pages/conversations/widgets/conversation_state_tile.dart';
@@ -157,6 +158,39 @@ void main() {
         expect(failedActivityConversations(pending: const [], conversations: [c], v3Only: true).isNotEmpty, activity,
             reason: '$tile in Activity');
       }
+    });
+
+    test('server home_step failed overrides an in-progress v3 tile without overriding done or admitted retries', () {
+      for (final tile in const ['live', 'transcribing', 'writing']) {
+        final failed = _decoded(tile, status: 'processing', extra: {'home_step': 'failed'});
+        expect(serverStepFailedWhileInProgress(failed), isTrue, reason: '$tile with failed home_step');
+        expect(isFailedConversation(failed), isTrue, reason: '$tile leaves Home as failed');
+        expect(homeTileState(failed), ConversationTileState.failed, reason: '$tile paints failed');
+        expect(listedOnHome(failed), isFalse, reason: '$tile hidden from Home');
+        expect(failedActivityConversations(pending: const [], conversations: [failed], v3Only: true), hasLength(1),
+            reason: '$tile moves to Activity');
+      }
+
+      final doneWithFailedStep = _decoded('done', status: 'completed', extra: {'home_step': 'failed'});
+      expect(serverStepFailedWhileInProgress(doneWithFailedStep), isFalse);
+      expect(isFailedConversation(doneWithFailedStep), isFalse, reason: 'done tile still wins');
+      expect(homeTileState(doneWithFailedStep), ConversationTileState.done);
+
+      final admittedRetry = _decoded('transcribing',
+          status: 'processing', extra: {'home_step': 'failed', 'transcription_admission': 'processing'});
+      expect(serverStepFailedWhileInProgress(admittedRetry), isFalse);
+      expect(isFailedConversation(admittedRetry), isFalse, reason: 'admitted transcription retry wins');
+      expect(homeTileState(admittedRetry), ConversationTileState.transcribing);
+
+      final liveRow = _decoded('live', id: 'live-1', status: 'in_progress');
+      final listedFailedLive = _decoded('live', id: 'live-1', status: 'processing', extra: {'home_step': 'failed'});
+      final model = buildHome(HomeInputs(
+        now: DateTime(2026, 11, 1, 12),
+        defaultView: true,
+        live: liveRow,
+        listed: [listedFailedLive],
+      ));
+      expect(model.rows, isEmpty, reason: 'list failure clears stale live slot and leaves Home');
     });
   });
 

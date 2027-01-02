@@ -101,14 +101,28 @@ class HomeEpisodeLayout {
   }
 }
 
+/// Whether the server's Home step already failed while the v3 tile still reads in-progress
+/// (e.g. a processing row whose wait expired in `home_step.classify`). A `done` tile or an
+/// active transcription admission still wins over a stale failed step.
+bool serverStepFailedWhileInProgress(ServerConversation c) {
+  if (c.isAdmittedForTranscription || c.homeStep != 'failed') return false;
+  final tile = c.v3?.tileState;
+  return tile == ConversationTileState.live ||
+      tile == ConversationTileState.transcribing ||
+      tile == ConversationTileState.writing;
+}
+
 /// The one answer to "did this conversation fail?" (X5), for Home, Activity, the bell and the
 /// conversation page. A v3 conversation's tile state wins: the server sets it for Home, and a v3
-/// conversation can be `completed` with a failed tile. Without one, failed status and the server's
-/// failed Home projection decide. A failed conversation leaves Home for Activity's Needs attention,
-/// with Try Again, and lights the bell until Activity shows it (SCA-5226); its row with Retry still
-/// draws on the day page and other conversation lists.
+/// conversation can be `completed` with a failed tile. If the server's Home step already failed
+/// while the tile is still in-progress, treat it as failed so it moves to Activity instead of
+/// spinning on Home. Without a tile, failed status and the server's failed Home projection decide.
+/// A failed conversation leaves Home for Activity's Needs attention, with Try Again, and lights
+/// the bell until Activity shows it (SCA-5226); its row with Retry still draws on the day page
+/// and other conversation lists.
 bool isFailedConversation(ServerConversation c) {
   if (c.isAdmittedForTranscription) return false;
+  if (serverStepFailedWhileInProgress(c)) return true;
   final tile = c.v3?.tileState;
   if (tile != null) return tile == ConversationTileState.failed;
   return c.status == ConversationStatus.failed || homeStepOf(c) == HomeStep.failed;
