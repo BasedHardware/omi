@@ -232,7 +232,7 @@ async def list_google_calendar_events(
     x_app_version: Optional[str] = Header(None, alias='X-App-Version'),
     x_app_build: Optional[str] = Header(None, alias='X-App-Build'),
     uid: str = Depends(auth.get_current_user_uid),
-    response: Response = None,
+    response: Response = None,  # type: ignore[assignment]
 ):
     """List Google Calendar events within a time range.
 
@@ -275,6 +275,7 @@ async def list_google_calendar_events(
         if "error 401" in error_msg.lower() or "authentication failed" in error_msg.lower():
             new_token = await refresh_google_token(uid, integration)
             if new_token:
+                completeness.clear()
                 try:
                     events = await get_google_calendar_events(
                         truncation_out=completeness,
@@ -303,7 +304,7 @@ async def list_google_calendar_events(
 
     converted_events = [converted for event in events if (converted := _event_to_response(event))]
     emit_sync_succeeded(telemetry_context, item_count=len(converted_events))
-    if response is not None:
+    if response:
         response.headers['X-Omi-Truncated'] = str(completeness.get('truncated', False)).lower()
     return converted_events
 
@@ -317,7 +318,7 @@ async def get_calendar_capture_gaps(
     start: datetime = Query(..., description="Window start (ISO format, inclusive)"),
     end: datetime = Query(..., description="Window end (ISO format, inclusive)"),
     uid: str = Depends(auth.get_current_user_uid),
-    response: Response = None,
+    response: Response = None,  # type: ignore[assignment]
 ):
     """Accepted calendar events in [start, end] with no overlapping non-discarded conversation.
 
@@ -357,6 +358,7 @@ async def get_calendar_capture_gaps(
         if "error 401" in error_msg.lower() or "authentication failed" in error_msg.lower():
             new_token = await refresh_google_token(uid, integration)
             if new_token:
+                completeness.clear()
                 try:
                     events = await get_google_calendar_events(
                         truncation_out=completeness,
@@ -392,7 +394,7 @@ async def get_calendar_capture_gaps(
     )
 
     truncated = completeness.get('truncated', False) or len(conversations or []) >= CAPTURE_GAPS_MAX_CONVERSATIONS
-    if response is not None:
+    if response:
         response.headers['X-Omi-Truncated'] = str(truncated).lower()
     gaps = [CalendarCaptureGap(**row, truncated=truncated) for row in select_capture_gaps(events, conversations or [])]
     emit_sync_succeeded(telemetry_context, item_count=len(gaps))

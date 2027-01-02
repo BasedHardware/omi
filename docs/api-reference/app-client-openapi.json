@@ -6166,6 +6166,11 @@
             "description": "Event title/summary",
             "title": "Title",
             "type": "string"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
           }
         },
         "required": [
