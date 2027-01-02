@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:in_app_purchase_platform_interface/in_app_purchase_platform_interface.dart';
@@ -233,6 +235,73 @@ void main() {
     platform.onLaunch = [playPurchase(PurchaseStatus.purchased)];
     final next = await billing.purchase(offer: offers.monthly!, withTrial: false, obfuscatedAccountId: 'a');
     expect(next.outcome, PlayPurchaseOutcome.purchased);
+  });
+
+  test('a late purchase after timeout notifies the entitlement refresh callback', () async {
+    var granted = 0;
+    billing = PlayBilling(
+        platform: () => platform, verify: server.call, store: store, purchaseTimeout: const Duration(milliseconds: 5));
+    billing.startListening(obfuscatedAccountId: 'a', onSubscriptionGranted: () => granted++);
+    final offers = (await billing.loadOffers(playConfig))!;
+    final silent = await billing.purchase(offer: offers.monthly!, withTrial: false, obfuscatedAccountId: 'a');
+    expect(silent.outcome, PlayPurchaseOutcome.failed);
+
+    platform.controller.add([playPurchase(PurchaseStatus.purchased, token: 'late-token')]);
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    expect(server.received, ['omi_pro:late-token']);
+    expect(granted, 1);
+  });
+
+  test('retrying after a timeout reconciles an already-completed purchase instead of opening a second sheet', () async {
+    billing = PlayBilling(
+        platform: () => platform, verify: server.call, store: store, purchaseTimeout: const Duration(milliseconds: 5));
+    final offers = (await billing.loadOffers(playConfig))!;
+    final silent = await billing.purchase(offer: offers.monthly!, withTrial: false, obfuscatedAccountId: 'a');
+    expect(silent.outcome, PlayPurchaseOutcome.failed);
+    expect(platform.launched.length, 1);
+
+    platform.owned = [playPurchase(PurchaseStatus.restored, token: 'owned-from-first')];
+    final retry = await billing.purchase(offer: offers.yearly!, withTrial: false, obfuscatedAccountId: 'a');
+    expect(retry.outcome, PlayPurchaseOutcome.purchased);
+    expect(platform.launched.length, 1);
+    expect(server.received, ['omi_pro:owned-from-first']);
+  });
+
+  test('a delayed purchase predating a later checkout does not settle the later sheet', () async {
+    var clockMs = 1000;
+    var granted = 0;
+    billing = PlayBilling(
+      platform: () => platform,
+      verify: server.call,
+      store: store,
+      purchaseTimeout: const Duration(milliseconds: 50),
+      now: () => DateTime.fromMillisecondsSinceEpoch(clockMs),
+    );
+    billing.startListening(obfuscatedAccountId: 'a', onSubscriptionGranted: () => granted++);
+    final offers = (await billing.loadOffers(playConfig))!;
+    final silent = await billing.purchase(offer: offers.monthly!, withTrial: false, obfuscatedAccountId: 'a');
+    expect(silent.outcome, PlayPurchaseOutcome.failed);
+
+    clockMs = 5000;
+    final launched = Completer<void>();
+    final second = billing.purchase(
+      offer: offers.yearly!,
+      withTrial: false,
+      obfuscatedAccountId: 'a',
+      onLaunched: launched.complete,
+    );
+    await launched.future;
+    platform.controller.add([playPurchase(PurchaseStatus.purchased, token: 'stale-first', transactionDate: '1500')]);
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    expect(server.received, ['omi_pro:stale-first']);
+    expect(granted, 1);
+    expect(billing.busy, isTrue);
+
+    platform.controller.add([playPurchase(PurchaseStatus.purchased, token: 'fresh-second', transactionDate: '5100')]);
+    expect((await second).outcome, PlayPurchaseOutcome.purchased);
+    expect(server.received, ['omi_pro:stale-first', 'omi_pro:fresh-second']);
   });
 
   test('the timeout does not cut off a server confirmation already under way', () async {
