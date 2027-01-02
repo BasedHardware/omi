@@ -9,6 +9,7 @@ Verifies:
 6. Unsorted input produces correctly ordered upload
 """
 
+import hashlib
 import os
 from pathlib import Path
 from types import ModuleType
@@ -858,7 +859,9 @@ class TestBatchUploadNoOverwriteByContent:
     def _bucket_with_existing(self, initial_bytes):
         bucket = MagicMock()
         blob = MagicMock()
-        blob.exists.return_value = initial_bytes is not None
+        blob.metadata = {}
+        if initial_bytes is None:
+            blob.reload.side_effect = storage_mod.NotFound('missing')
         blob.download_as_bytes.return_value = initial_bytes
         written = bytearray()
 
@@ -879,15 +882,35 @@ class TestBatchUploadNoOverwriteByContent:
             }
         ]
 
+    @pytest.mark.parametrize('matches', [True, False])
+    def test_batch_digest_checks_whole_plaintext_without_downloading(self, matches):
+        chunks = self._chunks(b'aa') + self._chunks(b'bb', 1000.5)
+        _, blob, _ = self._bucket_with_existing(b'ciphertext')
+        blob.metadata = {'pcm_sha256': hashlib.sha256(b'aabb' if matches else b'aacc').hexdigest()}
+
+        def retry():
+            return storage_mod.upload_audio_chunks_batch(chunks, 'uid', 'conv', 'enhanced', reconcile_prefix=False)
+
+        if matches:
+            assert retry() == ['chunks/uid/conv/1000.000-1000.500.batch.enc']
+        else:
+            with pytest.raises(storage_mod.AudioChunkContentConflict):
+                retry()
+        blob.reload.assert_called_once_with()
+        blob.exists.assert_not_called()
+        blob.download_as_bytes.assert_not_called()
+        blob.open.assert_not_called()
+
     @patch.object(storage_mod, 'users_db')
     def test_standard_identical_retry_is_idempotent(self, mock_users_db):
         mock_users_db.get_data_protection_level.return_value = 'standard'
         payload = b'\x05' * 200
-        _bucket, _blob, written = self._bucket_with_existing(payload)
+        _bucket, blob, written = self._bucket_with_existing(payload)
 
         paths = storage_mod.upload_audio_chunks_batch(self._chunks(payload), 'uid', 'conv')
 
         assert paths == ['chunks/uid/conv/1000.000.batch.bin']
+        blob.download_as_bytes.assert_called_once_with()
         assert bytes(written) == b'', 'an identical retry must not rewrite the blob'
 
     @patch.object(storage_mod, 'users_db')
@@ -959,7 +982,7 @@ class TestBatchUploadNoOverwriteByContent:
         mock_users_db.get_data_protection_level.return_value = 'standard'
         bucket = MagicMock()
         blob = MagicMock()
-        blob.exists.return_value = True
+        blob.metadata = {}
         blob.download_as_bytes.side_effect = RuntimeError('network partition')
         bucket.blob.return_value = blob
         storage_mod.storage_client.bucket.return_value = bucket
@@ -968,17 +991,17 @@ class TestBatchUploadNoOverwriteByContent:
             storage_mod.upload_audio_chunks_batch(self._chunks(b'\x05' * 200), 'uid', 'conv')
 
     @patch.object(storage_mod, 'users_db')
-    def test_exists_probe_failure_fails_closed(self, mock_users_db):
+    def test_reload_probe_failure_fails_closed(self, mock_users_db):
         """An existence probe that errors cannot prove the object absent.
 
-        Treating a raised ``exists()`` as "not there" would open the blob for
+        Treating a failed ``reload()`` as "not there" would open the blob for
         write and replace whatever object actually sits at the colliding
         3-decimal key; it must fail closed exactly like an unreadable blob.
         """
         mock_users_db.get_data_protection_level.return_value = 'standard'
         bucket = MagicMock()
         blob = MagicMock()
-        blob.exists.side_effect = RuntimeError('probe timeout')
+        blob.reload.side_effect = RuntimeError('probe timeout')
         bucket.blob.return_value = blob
         storage_mod.storage_client.bucket.return_value = bucket
 

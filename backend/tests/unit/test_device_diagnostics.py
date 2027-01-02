@@ -1,5 +1,7 @@
 import base64
 import json
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
 from fastapi import FastAPI
@@ -94,12 +96,14 @@ def test_admin_read_requires_key(monkeypatch):
 
 def test_private_storage_round_trip_and_owner_path(monkeypatch):
     objects = {}
+    custom_times = {}
 
     class Blob:
         def __init__(self, name):
             self.name = name
 
         def upload_from_string(self, data, content_type=None):
+            custom_times[self.name] = self.custom_time
             objects[self.name] = data.encode() if isinstance(data, str) else data
 
         def exists(self):
@@ -119,8 +123,11 @@ def test_private_storage_round_trip_and_owner_path(monkeypatch):
 
     monkeypatch.setattr(device_diagnostics_storage.storage, '_get_storage_client', lambda: Client())
     monkeypatch.setattr(device_diagnostics_storage.secrets, 'token_hex', lambda n: 'abcdef123456')
+    before = datetime.now(timezone.utc) + timedelta(days=30)
     ticket = device_diagnostics_storage.save_bundle('owner', b'{"schema_version":2}')
     assert ticket == 'ABCDEF123456'
-    assert 'diagnostics/owner/ABCDEF123456.json' in objects
+    after = datetime.now(timezone.utc) + timedelta(days=30)
+    assert set(custom_times) == {'diagnostics/owner/ABCDEF123456.json', 'diagnostics/tickets/ABCDEF123456.json'}
+    assert all(before <= value <= after for value in custom_times.values())
     assert device_diagnostics_storage.read_bundle(ticket) == {'schema_version': 2}
     assert device_diagnostics_storage.read_bundle('FFFFFFFFFFFF') is None

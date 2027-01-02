@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import secrets
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from utils.other import storage
@@ -15,10 +16,13 @@ def save_bundle(uid: str, bundle: bytes) -> str:
     path = f'diagnostics/{uid}/{ticket}.json'
     # The ticket lookup is private too. Neither object is served as a public URL.
     with storage.owner_storage_write_gate(uid, bucket):
-        bucket.blob(path).upload_from_string(bundle, content_type='application/json')
-        bucket.blob(f'diagnostics/tickets/{ticket}.json').upload_from_string(
-            json.dumps({'uid': uid, 'path': path}), content_type='application/json'
-        )
+        expires_at = datetime.now(timezone.utc) + timedelta(days=30)
+        blob = bucket.blob(path)
+        blob.custom_time = expires_at
+        blob.upload_from_string(bundle, content_type='application/json')
+        lookup = bucket.blob(f'diagnostics/tickets/{ticket}.json')
+        lookup.custom_time = expires_at
+        lookup.upload_from_string(json.dumps({'uid': uid, 'path': path}), content_type='application/json')
     return ticket
 
 
