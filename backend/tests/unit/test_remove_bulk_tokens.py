@@ -66,4 +66,50 @@ def test_a_kept_token_does_not_return_to_the_account_it_was_taken_from(monkeypat
 
     assert notification_db.remove_bulk_tokens({'t': 'NOT_FOUND'}) == 0
     assert db.batch.return_value.mock_calls == []
-    db.collection.assert_not_called()
+    db.collection.assert_called_once_with('users')
+
+
+def test_dead_legacy_token_is_removed_without_deleting_profile(monkeypatch):
+    db = _database(monkeypatch)
+    users = db.collection.return_value
+    profile = users.document.return_value.get.return_value
+    profile.to_dict.return_value = {'fcm_token': 'dead', 'name': 'kept'}
+    users.where.return_value.stream.return_value = [profile]
+    batch = db.batch.return_value
+
+    def commit():
+        assert batch.update.call_args.args == (profile.reference, {'fcm_token': notification_db.DELETE_FIELD})
+        assert batch.update.call_args.kwargs['option']._last_update_time == profile.update_time
+        del profile.to_dict.return_value['fcm_token']
+
+    batch.commit.side_effect = commit
+    assert notification_db.get_all_tokens('u') == ['dead']
+    assert notification_db.remove_bulk_tokens({'dead': 'UNREGISTERED'}) == 1
+    assert notification_db.get_all_tokens('u') == []
+    assert profile.to_dict() == {'name': 'kept'}
+    batch.delete.assert_not_called()
+
+
+def test_malformed_records_do_not_interrupt_cleanup(monkeypatch):
+    records = [MagicMock() for _ in range(5)]
+    for doc, token in zip(records, [None, '', [], 'other', 'dead']):
+        doc.to_dict.return_value = {'token': token, 'created_at': 'bad'} if token is not None else {}
+    fresh = _record('dead', FRESH)
+    fresh.to_dict.return_value['created_at'] = fresh.to_dict.return_value['created_at'].replace(tzinfo=None)
+    sibling = _record('dead', OLD)
+    db = _database(monkeypatch, *records, fresh, sibling)
+    assert notification_db.remove_bulk_tokens({'dead': 'UNREGISTERED'}) == 2
+    assert [call.args[0] for call in db.batch.return_value.delete.call_args_list] == [
+        records[-1].reference,
+        sibling.reference,
+    ]
+
+
+def test_parent_updates_are_batched(monkeypatch):
+    db = _database(monkeypatch)
+    doc = MagicMock()
+    doc.to_dict.return_value = {'fcm_token': 'dead'}
+    db.collection.return_value.where.return_value.stream.return_value = [doc] * 501
+    assert notification_db.remove_bulk_tokens({'dead': 'NOT_FOUND'}) == 501
+    assert db.batch.return_value.commit.call_count == 2
+    assert db.batch.return_value.update.call_count == 501

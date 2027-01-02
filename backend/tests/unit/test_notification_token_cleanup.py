@@ -4,6 +4,8 @@ from types import ModuleType, SimpleNamespace
 from typing import Any, Iterator
 from unittest.mock import MagicMock
 
+from firebase_admin import messaging as firebase_messaging
+
 from testing.import_isolation import load_module_fresh, stub_modules
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -144,3 +146,24 @@ def test_send_notification_body_is_plain_text() -> None:
         body = sent_messages[0].notification.body
         assert '**' not in body
         assert body == "• 🇺🇸 US President: Donald Trump\n• 🇮🇳 India's President: Droupadi Murmu"
+
+
+def test_visible_and_data_only_platform_configs(monkeypatch):
+    monkeypatch.delenv('WEB_APP_ORIGIN', raising=False)
+    with _loaded_notifications() as (notifications, _, _):
+        notifications.messaging = firebase_messaging
+        assert notifications._build_android_config('t', is_data_only=False).notification.channel_id == 'channel'
+        assert notifications._build_android_config('t', is_data_only=True).notification is None
+        web = notifications._build_webpush_config
+        assert web('t', title=None, body=None).notification is None
+        assert web('t', title='', body='').notification is None
+        visible = web('t', title='T', body='B', link='/chat/omi')
+        assert visible.notification.icon == '/logo.png'
+        assert visible.fcm_options.link == 'https://app.omi.me/chat/omi'
+        for link in ('http://evil', '//evil.com', 'ftp://evil', 'relative'):
+            assert web('t', link=link).fcm_options is None
+        monkeypatch.setenv('WEB_APP_ORIGIN', 'https://example.org/')
+        assert web('t', link='/x').fcm_options.link == 'https://example.org/x'
+        monkeypatch.setenv('WEB_APP_ORIGIN', 'http://example.org')
+        assert web('t', link='/x').fcm_options is None
+        assert web('t', link='https://example.com/y').fcm_options.link == 'https://example.com/y'
