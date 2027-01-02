@@ -138,6 +138,7 @@ class CandidateTest(unittest.TestCase):
     def test_replaces_stale_release_contracts_on_store_base(self):
         contracts = (
             ".github/scripts/fixtures/codemagic_workflow_contract/v1.json",
+            ".github/scripts/check-release-process-guards.py",
             ".github/scripts/test_check_release_process_guards.py",
             ".github/scripts/test_collect_mobile_release_admission.py",
             ".github/scripts/test_verify_mobile_release_admission.py",
