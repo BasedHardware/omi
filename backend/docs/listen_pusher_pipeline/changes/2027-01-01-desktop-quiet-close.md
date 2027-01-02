@@ -8,7 +8,8 @@ session setup and at every socket exit.
 
 - **With words or photos:** a 1000 close still finalizes at once. Every other close finalizes after the quiet timeout and
   the five-minute recording lease both expire.
-- **Empty:** the row is deleted after the same wait, only if it never registered audio and storage holds none.
+- **Empty:** the row is deleted after the same wait, only if it never registered audio and storage holds none. This also
+  needs `QUIET_EMPTY_EXIT_ENABLED`, which defaults off and is on in production; without it the row stays open.
 - **Reconnects:** a Mac that comes back renews the lease, and the check waits again.
 - **Older rows:** self-heal admits a desktop row only if a quiet check armed it, so a deploy does not finalize history.
 - **Recording seal:** rows owned by Go are refused when the check arms, wakes and finalizes. A row with registered

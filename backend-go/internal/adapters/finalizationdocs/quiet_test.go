@@ -64,6 +64,36 @@ func TestF18QuietArmsDesktopRecordings(t *testing.T) {
 	}
 }
 
+func TestF19RecoveryAdmitsOnlyArmedDesktopRecordings(t *testing.T) {
+	t.Parallel()
+	for _, armed := range []bool{false, true} {
+		store, bench, ref := quietFixture(t)
+		row := read(t, bench, conversationPath)
+		row["source"] = "desktop"
+		put(t, bench, conversationPath, row)
+		a := queuetest.Admitting(t, ref.Owner)
+		if armed {
+			if _, err := store.ArmQuiet(t.Context(), a, ref, 30, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		due := store.Clock.Now().Add(time.Hour)
+		store.Clock = clock.Fixed{T: due}
+		setRecordingLease(t, bench, ref, due)
+		seen := false
+		req := finalization.AdmissionRequest{Ref: ref, Trigger: rules.ServerRecovery, RequireExpiredLease: true, RecoveryCutoff: due}
+		if _, err := store.Admit(t.Context(), a, req, func(facts rules.AdmissionFacts) rules.AdmissionAction {
+			seen = true
+			if facts.RecoverySource != armed {
+				t.Errorf("armed=%v: recovery source %v", armed, facts.RecoverySource)
+			}
+			return rules.Refuse
+		}); err != nil || !seen {
+			t.Fatalf("armed=%v: decided=%v %v", armed, seen, err)
+		}
+	}
+}
+
 func TestF19QuietSuccessorBeforeAdmissionAndReconnectFence(t *testing.T) {
 	t.Parallel()
 	store, bench, ref := quietFixture(t)
