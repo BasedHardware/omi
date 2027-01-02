@@ -1,3 +1,4 @@
+import 'package:omi/services/experiments/default_on_flags.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'dart:async';
 import 'package:omi/utils/reliability_experiments.dart';
@@ -65,15 +66,15 @@ part 'conversation_search_decode.dart';
 /// already finalized. Reporting it floods crash reporting with noise.
 bool isBenignInProgressConversationCreateStatus(int statusCode) => statusCode == 404;
 
-/// Reliability experiment `end_open_conversation`: the server stored this End but no conversation has
+/// The server stored this End but no conversation has
 /// landed for it yet (`X-Omi-End-Accepted: pending`; the body is the listening session's own empty
 /// recording, still in progress). The conversation is ended and summarised as soon as its audio lands,
 /// so this is "result to come", the same outcome as the 404 for a recording the server already
-/// closed, and not "audio not received". Off, the header is not read and the answer is the baseline.
+/// closed, and not "audio not received". Off ([EndOpenConversation]), the header is not read.
 const endAcceptedHeader = 'x-omi-end-accepted';
 
 bool endAcceptedWithNoConversationYet(http.Response response) =>
-    ReliabilityExperiments.enabled('end_open_conversation') && response.headers[endAcceptedHeader] == 'pending';
+    EndOpenConversation.enabled && response.headers[endAcceptedHeader] == 'pending';
 
 /// True only for the backend's typed, recoverable processing failure.
 @visibleForTesting
@@ -96,7 +97,7 @@ Future<CreateConversationResponse?> processInProgressConversation() async {
   return (await processInProgressConversationOutcome()).response;
 }
 
-/// Reliability experiment `end_open_conversation`: the moment the person ended the conversation, as
+/// The moment the person ended the conversation, as
 /// seconds since the epoch on this phone's clock (the clock that stamps its recordings).
 const endedAtHeader = 'X-Omi-Ended-At';
 

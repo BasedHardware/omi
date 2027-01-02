@@ -110,7 +110,7 @@ class MobileStandardBatch {
     if (buffer.failed) throw StateError('Recording batch is still waiting for durable storage');
   }
 
-  /// Reliability experiment `end_open_conversation`: the person ended the conversation. Seal the speech
+  /// Default-on flag end_open_conversation: the person ended the conversation. Seal the speech
   /// file being written, so the audio up to the End is published and uploads in the normal order
   /// instead of waiting for two seconds without speech or the 60 s cap. Frames after this open the
   /// next file. Nothing to seal is a no-op.
