@@ -19,9 +19,6 @@ class BleCompanionService : CompanionDeviceService() {
 
     companion object {
         private const val TAG = "OmiBle.CompanionSvc"
-
-        @Volatile
-        private var appearCount = 0
     }
 
     private fun hasBluetoothPermission(): Boolean {
@@ -86,27 +83,14 @@ class BleCompanionService : CompanionDeviceService() {
 
     // ---- API 31-35: String-based callbacks ----
 
+    // These callbacks are abstract on API 31–32. On 36+ only the presence
+    // event should drive recovery, even if Android also delivers a legacy callback.
     override fun onDeviceAppeared(address: String) {
-        super.onDeviceAppeared(address)
-        if (Build.VERSION.SDK_INT >= 36) return
-
-        if (OmiBleForegroundService.isActive()) {
-            appearCount++
-            return
-        }
-
-        appearCount = 1
-        handleDeviceAppeared(address)
+        if (Build.VERSION.SDK_INT < 36) handleDeviceAppeared(address)
     }
 
     override fun onDeviceDisappeared(address: String) {
-        super.onDeviceDisappeared(address)
-        if (Build.VERSION.SDK_INT >= 36) return
-
-        appearCount--
-        if (appearCount == 0) {
-            handleDeviceDisappeared()
-        }
+        if (Build.VERSION.SDK_INT < 36) handleDeviceDisappeared()
     }
 
     // ---- API 36+: DevicePresenceEvent-based callback ----

@@ -191,65 +191,48 @@ class OmiCompanionManager(
         getAssociations().forEach { disassociate(it) }
     }
 
-    /**
-     * Start observing device presence for the most recent association.
-     * This enables BleCompanionService to receive appear/disappear callbacks.
-     * Requires API 33+ (startObservingDevicePresence). On older APIs, auto-reconnect
-     * relies on autoConnect=true GATT and ForegroundService.
-     */
+    /** Android 12 accepts MAC addresses. Android 16 uses the association ID. */
     @Suppress("deprecation")
     fun startObserving() {
-        if (Build.VERSION.SDK_INT < 33) {
-            Log.d(TAG, "startObserving: skipped (API ${Build.VERSION.SDK_INT} < 33)")
-            return
-        }
+        if (Build.VERSION.SDK_INT < 31) return
         stopObserving()
-        val associations = companionDeviceManager.myAssociations
-        if (associations.isEmpty()) return
-
-        val association = associations.last()
-
-        if (Build.VERSION.SDK_INT >= 36) {
-            try {
+        try {
+            if (Build.VERSION.SDK_INT >= 36) {
+                val association = companionDeviceManager.myAssociations.lastOrNull() ?: return
                 val request = ObservingDevicePresenceRequest.Builder()
                     .setAssociationId(association.id)
                     .build()
                 companionDeviceManager.startObservingDevicePresence(request)
-                Log.d(TAG, "Observing device presence (API 36+) for association ${association.id}")
-            } catch (e: Exception) {
-                Log.w(TAG, "startObserving (API 36+) failed: ${e.message}")
+            } else {
+                val address = getMacAddresses().lastOrNull() ?: return
+                companionDeviceManager.startObservingDevicePresence(address)
             }
-        } else {
-            val mac = association.deviceMacAddress
-            if (mac != null) {
-                try {
-                    companionDeviceManager.startObservingDevicePresence(mac.toString())
-                    Log.d(TAG, "Started observing device presence for $mac")
-                } catch (e: Exception) {
-                    Log.w(TAG, "startObserving failed: ${e.message}")
-                }
-            }
+        } catch (e: Exception) {
+            Log.w(TAG, "startObserving failed: ${e.message}")
         }
     }
 
     @Suppress("deprecation")
     fun stopObserving() {
-        if (Build.VERSION.SDK_INT < 33) return
-        for (association in companionDeviceManager.myAssociations) {
-            try {
-                if (Build.VERSION.SDK_INT >= 36) {
+        if (Build.VERSION.SDK_INT < 31) return
+        if (Build.VERSION.SDK_INT >= 36) {
+            for (association in companionDeviceManager.myAssociations) {
+                try {
                     val request = ObservingDevicePresenceRequest.Builder()
                         .setAssociationId(association.id)
                         .build()
                     companionDeviceManager.stopObservingDevicePresence(request)
-                } else {
-                    val mac = association.deviceMacAddress
-                    if (mac != null) {
-                        companionDeviceManager.stopObservingDevicePresence(mac.toString())
-                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "stopObserving failed: ${e.message}")
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "stopObserving failed: ${e.message}")
+            }
+        } else {
+            for (address in getMacAddresses()) {
+                try {
+                    companionDeviceManager.stopObservingDevicePresence(address)
+                } catch (e: Exception) {
+                    Log.w(TAG, "stopObserving failed: ${e.message}")
+                }
             }
         }
     }

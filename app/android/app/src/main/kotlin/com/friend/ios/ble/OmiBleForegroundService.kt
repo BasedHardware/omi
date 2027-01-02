@@ -85,7 +85,7 @@ class OmiBleForegroundService : Service() {
             private set
 
         @Volatile
-        private var lastCompanionRequestTimestamp: Long = 0
+        private var lastCompanionRequest: Pair<String, Long>? = null
 
         fun isActive(): Boolean = instance != null
 
@@ -118,11 +118,13 @@ class OmiBleForegroundService : Service() {
             if (caller.startsWith("CompanionSvc") && !matchesManagedDevice(deviceAddress, prefs.getString(PREFS_KEY, null))) return false
             if (caller.startsWith("CompanionSvc")) {
                 val now = System.currentTimeMillis()
-                if (now - lastCompanionRequestTimestamp < COMPANION_RATE_LIMIT_MS) {
+                val last = lastCompanionRequest
+                if (last != null && last.first.equals(deviceAddress, ignoreCase = true) &&
+                    now - last.second < COMPANION_RATE_LIMIT_MS) {
                     Log.d(TAG, "startService($caller): rate-limited, skipping")
                     return false
                 }
-                lastCompanionRequestTimestamp = now
+                lastCompanionRequest = deviceAddress to now
             }
 
             val inst = instance
@@ -498,7 +500,14 @@ class OmiBleForegroundService : Service() {
     // ── Managed device lifecycle ──
 
     private fun prepareManagedDevice(addr: String, requiresBond: Boolean): Boolean {
-        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val previous = prefs.getString(PREFS_KEY, null)?.substringBefore('|')?.uppercase()
+        if (previous != null && previous != addr) {
+            // A late Dart release of the old transport must not mark the new owner disconnected.
+            if (bleManager.savedReconnect.isEnabled(previous)) bleManager.savedReconnect.block(previous)
+            retireManagedDevice(previous)
+        }
+        prefs.edit()
             .putString(PREFS_KEY, "$addr|$requiresBond")
             .putBoolean(PREFS_USER_DISCONNECTED, false)
             .apply()
@@ -524,9 +533,8 @@ class OmiBleForegroundService : Service() {
         forceReconnect(addr, requiresBond, "manageDevice")
     }
 
-    fun unmanageDevice(address: String) {
-        val addr = address.uppercase()
-        val managed = managedDevices[addr] ?: return
+    private fun retireManagedDevice(addr: String): Boolean {
+        val managed = managedDevices[addr] ?: return false
         persistDisconnectEvent(addr, 0, isManual = true, eventType = "disconnect")
         managedDevices.remove(addr)
 
@@ -535,16 +543,23 @@ class OmiBleForegroundService : Service() {
         managed.pendingReconnect?.let { handler.removeCallbacks(it) }
         managed.stabilityTimerRunnable?.let { handler.removeCallbacks(it) }
 
-        bleManager.disconnectGatt(addr)
-        bleManager.closeGatt(addr)
-
-        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
-            .putBoolean(PREFS_USER_DISCONNECTED, true)
-            .apply()
-
+        // closeGatt also drains the shared command queue. A device in backoff
+        // has already closed its GATT and may have a replacement link running.
+        if (bleManager.connectedGatts.containsKey(addr)) {
+            bleManager.disconnectGatt(addr)
+            bleManager.closeGatt(addr)
+        }
         bleManager.mainHandler.post {
             bleManager.flutterApi?.onPeripheralDisconnected(addr, "unmanaged") {}
         }
+        return true
+    }
+
+    fun unmanageDevice(address: String) {
+        if (!retireManagedDevice(address.uppercase())) return
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+            .putBoolean(PREFS_USER_DISCONNECTED, true)
+            .apply()
 
         stopRequested = true
         stopSelf()
