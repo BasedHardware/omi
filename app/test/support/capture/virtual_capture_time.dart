@@ -129,6 +129,14 @@ class ManualScheduler implements CaptureScheduling {
     }
   }
 
+  /// Simulate suspension by delaying delivery of every outstanding timer.
+  void suspend(Duration duration) {
+    for (final timer in pendingTimers) {
+      timer._nextDeadline = timer._nextDeadline.add(duration);
+    }
+    clock.advanceTo(clock.now().add(duration));
+  }
+
   /// Advances virtual time by [duration], firing every timer that comes due.
   /// Callbacks run synchronously; any [Future] they return is tracked until
   /// [waitForCallbackIo] (see [CaptureReplayWorld.settle]).

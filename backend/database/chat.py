@@ -132,6 +132,9 @@ def _decrypt_chat_data(chat_data: Dict[str, Any], uid: str) -> Dict[str, Any]:
         # A server version that stores this text plain keeps the row's level when it edits the text.
         if not encryption.is_envelope(raw_text):
             return data
+        if data.get('data_protection_level') == 'e2ee':
+            data['text'] = encryption.decrypt_legacy_plaintext(raw_text, uid)
+            return data
         try:
             data['text'] = encryption.decrypt(raw_text, uid)
         except Exception:
@@ -142,7 +145,7 @@ def _decrypt_chat_data(chat_data: Dict[str, Any], uid: str) -> Dict[str, Any]:
 
 
 def _prepare_data_for_write(data: Dict[str, Any], uid: str, level: str) -> Dict[str, Any]:
-    if level == 'enhanced':
+    if encryption.uses_at_rest_encryption(level):
         return _encrypt_chat_data(data, uid)
     return data
 
@@ -157,7 +160,7 @@ def _protected_text_fields(uid: str, fields: Dict[str, Any], *, firestore_client
 def _protected_preview(uid: str, text: str, level: str) -> Dict[str, Any]:
     """Session list line. A protected one has its own field, so ``preview`` never holds an opaque value."""
     preview = text[:100] if text else None
-    if preview is None or level != 'enhanced':
+    if preview is None or not encryption.uses_at_rest_encryption(level):
         return {'preview': preview, PROTECTED_PREVIEW_FIELD: firestore.DELETE_FIELD}
     return {'preview': None, PROTECTED_PREVIEW_FIELD: encryption.encrypt(preview, uid)}
 
@@ -173,7 +176,7 @@ def _session_preview(session: Dict[str, Any], uid: str) -> Optional[str]:
 
 def _prepare_message_for_read(message_data: Dict[str, Any], uid: str) -> Dict[str, Any]:
     level = message_data.get('data_protection_level')
-    if level == 'enhanced':
+    if encryption.uses_at_rest_encryption(level):
         return _decrypt_chat_data(message_data, uid)
 
     return message_data

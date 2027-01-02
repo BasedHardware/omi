@@ -32,7 +32,11 @@ def _isolate_firestore_collection_iterators(monkeypatch):
 
 def test_iter_user_data_export_streams_all_top_level_sections(monkeypatch):
     now = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
-    monkeypatch.setattr(data_export, "get_user_profile", MagicMock(return_value={"created_at": now}))
+    monkeypatch.setattr(
+        data_export,
+        "get_user_profile",
+        MagicMock(return_value={"created_at": now, "language": "en", "agentVm": {"auth_token": "private"}}),
+    )
     memory_service = MagicMock()
     memory_service.export_memories.return_value = [MagicMock(model_dump=MagicMock(return_value={"id": "mem1"}))]
     memory_service.iter_portability_export_memories.return_value = iter(
@@ -72,7 +76,7 @@ def test_iter_user_data_export_streams_all_top_level_sections(monkeypatch):
     payload = json.loads(body)
 
     assert payload == {
-        "profile": {"created_at": "2026-01-02T03:04:05+00:00"},
+        "profile": {"created_at": "2026-01-02T03:04:05+00:00", "language": "en"},
         "conversations": [{"id": "conv1", "is_locked": True}, {"id": "conv2"}],
         "memories": [{"id": "mem1"}],
         "memory_review_data": {name: [{"id": f"{name}-1"}] for name in registry.section("memory_review_data")},

@@ -39,6 +39,7 @@ func TestOwnerSettingsMatchPythonDefaults(t *testing.T) {
 	put(t, b, "users/standard", map[string]any{"data_protection_level": "standard"})
 	put(t, b, "users/nulled", map[string]any{"private_cloud_sync_enabled": nil, "data_protection_level": nil})
 	put(t, b, "users/explicit", map[string]any{"private_cloud_sync_enabled": true, "data_protection_level": "enhanced"})
+	put(t, b, "users/e2ee", map[string]any{"private_cloud_sync_enabled": true, "data_protection_level": "e2ee"})
 	put(t, b, "users/empty", map[string]any{})
 	for uid, want := range map[string]Owner{
 		"absent":   {PrivateCloudSync: true, Encrypted: true},
@@ -47,6 +48,7 @@ func TestOwnerSettingsMatchPythonDefaults(t *testing.T) {
 		"standard": {PrivateCloudSync: true, Encrypted: false},
 		"nulled":   {PrivateCloudSync: false, Encrypted: false},
 		"explicit": {PrivateCloudSync: true, Encrypted: true},
+		"e2ee":     {PrivateCloudSync: true, Encrypted: true},
 	} {
 		got, err := s.Owner(t.Context(), uid)
 		if err != nil || got != want {

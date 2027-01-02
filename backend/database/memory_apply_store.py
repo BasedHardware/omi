@@ -445,11 +445,11 @@ def transactional(func: F) -> F:
     otherwise falls back to a transaction-lifecycle simulator used by local
     unit tests that mock Firestore.
     """
-    if _firestore_transactional is not None:
-        return cast("F", _firestore_transactional(func))
 
     @wraps(func)
     def wrapper(transaction: Any, *args: Any, **kwargs: Any) -> Any:
+        if _firestore_transactional is not None:
+            return _firestore_transactional(func)(transaction, *args, **kwargs)
         if hasattr(transaction, "_begin"):
             transaction._begin()
         try:

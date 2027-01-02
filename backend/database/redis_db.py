@@ -1239,16 +1239,13 @@ PAYMENT_RECOVERY_NOTIFICATION_TTL_SECONDS = 90 * 24 * 60 * 60
 
 
 def claim_payment_recovery_notification(uid: str, invoice_id: str) -> bool:
-    """Atomically claim one recovery push per owner and current Stripe invoice.
-
-    The 90-day bound comfortably covers Stripe webhook retries and dunning while
-    allowing a distinct later invoice its own notification. Unlike the optional
-    webhook event ledger, this marker also dedupes different event IDs for the
-    same invoice. Redis errors deliberately propagate so the webhook remains
-    retryable and cannot send without a confirmed claim.
-    """
+    """Deduplicate recovery pushes across event IDs for 90 days. Redis errors propagate for retry."""
     key = f'users:{uid}:payment_recovery_notification:{invoice_id}'
     return claim_key(r, key, PAYMENT_RECOVERY_NOTIFICATION_TTL_SECONDS)
+
+
+def release_payment_recovery_notification(uid: str, invoice_id: str) -> None:
+    r.delete(f'users:{uid}:payment_recovery_notification:{invoice_id}')
 
 
 def payment_recovery_notification_claimed(uid: str, invoice_id: str) -> bool:
@@ -1260,14 +1257,13 @@ TRIAL_ENDING_NOTIFICATION_TTL_SECONDS = 60 * 24 * 60 * 60
 
 
 def claim_trial_ending_notification(uid: str, subscription_id: str, trial_end: int) -> bool:
-    """Atomically claim one trial-ending reminder per subscription and trial end.
-
-    Stripe retries and replays of the same `trial_will_end` event send nothing twice; an
-    extended trial (new `trial_end`) earns its own reminder. Redis errors propagate so the
-    webhook stays retryable and never sends without a confirmed claim.
-    """
+    """Claim once per trial end so extensions earn a reminder. Redis errors propagate for retry."""
     key = f'users:{uid}:trial_ending_notification:{subscription_id}:{trial_end}'
     return claim_key(r, key, TRIAL_ENDING_NOTIFICATION_TTL_SECONDS)
+
+
+def release_trial_ending_notification(uid: str, subscription_id: str, trial_end: int) -> None:
+    r.delete(f'users:{uid}:trial_ending_notification:{subscription_id}:{trial_end}')
 
 
 # ******************************************************

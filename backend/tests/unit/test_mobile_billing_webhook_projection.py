@@ -33,7 +33,8 @@ def webhook(monkeypatch):
     async def run_blocking(executor, function, *args, **kwargs):
         return function(*args, **kwargs)
 
-    def write(uid, data):
+    def write(uid, data, *, stripe_write):
+        assert stripe_write.previous == state['stored']
         if state['write_error']:
             raise state['write_error']
         state['writes'].append((uid, data))
@@ -48,7 +49,10 @@ def webhook(monkeypatch):
     monkeypatch.setattr(payment.stripe_utils, 'parse_event', lambda payload, signature: event)
     monkeypatch.setattr(payment, 'record_subscription_event', lambda **kwargs: None)
     monkeypatch.setattr(payment.users_db, 'get_user_profile', lambda uid: {'uid': uid})
-    monkeypatch.setattr(payment.users_db, 'get_existing_user_subscription', lambda uid: state['stored'])
+    monkeypatch.setattr(payment, 'stripe_binding_guard_state', lambda uid: 'legacy')
+    monkeypatch.setattr(
+        payment.users_db, 'get_existing_user_subscription_and_fields', lambda uid, fields: (state['stored'], {})
+    )
     monkeypatch.setattr(payment.users_db, 'get_user_subscription_promo', lambda uid: None)
     monkeypatch.setattr(payment.users_db, 'update_user_subscription', write)
     monkeypatch.setattr(payment.users_db, 'clear_stripe_renewal_state', lambda uid, subscription_id: False)

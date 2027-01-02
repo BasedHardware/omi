@@ -4,13 +4,12 @@ import uuid
 import logging
 
 from google.cloud.firestore_v1 import FieldFilter
-from google.cloud.firestore_v1 import transactional  # type: ignore[reportUnknownVariableType]
 
 from models.memory_contracts import deterministic_contract_id
 from models.memory_promotion import PROMOTION_GRAPH_ASSERTION_V2_VERSION, MemoryGraphAssertion
 from models.product_memory import RESTRICTED_SENSITIVITY_LABELS
 
-from ._client import db, run_transactional
+from ._client import db, run_transactional, transactional
 from .conversation_effect_fence import ConversationEffectFenced
 from .conversation_effect_fence import require_active_account  # type: ignore[reportUnknownVariableType]
 from .read_boundary import parse_snapshot_or_none

@@ -68,6 +68,32 @@ func TestTranscriptPostsTheClientProjectionWithUIDAndNotifiesALongMessage(t *tes
 	}
 }
 
+func TestOnlyAShortHTTPSReplyNotifies(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		serve func(http.Handler) *httptest.Server
+		reply string
+		want  int
+	}{
+		{"6 runes", httptest.NewTLSServer, "éééééé", 1},
+		{"240 runes", httptest.NewTLSServer, strings.Repeat("é", 240), 1},
+		{"241 runes", httptest.NewTLSServer, strings.Repeat("é", 241), 0},
+		{"6 runes over http", httptest.NewServer, "éééééé", 0},
+	} {
+		e := startEndpoint(t, tc.serve, `{"message":"`+tc.reply+`"}`, http.StatusOK)
+		b := open(t, e.server.Client().Transport, Config{})
+		b.configure(t, RealtimeTranscript, "true", e.server.URL)
+		if err := b.hooks.Transcript(t.Context(), b.uid, "ios", segments(`{}`)); err != nil {
+			t.Fatal(err)
+		}
+		notes, outcomes, _ := b.rec.snapshot()
+		if len(notes) != tc.want || !slices.Equal(outcomes, []Outcome{Delivered}) {
+			t.Errorf("%s: notes %v outcomes %v", tc.name, notes, outcomes)
+		}
+	}
+}
+
 func TestNothingIsSentUnlessTheWebhookIsToggledOnWithAURL(t *testing.T) {
 	t.Parallel()
 	e := newEndpoint(t, "", http.StatusOK)

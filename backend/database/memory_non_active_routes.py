@@ -6,13 +6,23 @@ import hashlib
 import json
 from datetime import datetime, timezone
 from enum import Enum
+from functools import wraps
 from typing import Any, Dict, List, Optional
 
 try:
-    from google.cloud.firestore_v1 import transactional
+    from google.cloud.firestore_v1 import transactional as _firestore_transactional
+
+    def transactional(func):
+        @wraps(func)
+        def wrapper(transaction, *args, **kwargs):
+            return _firestore_transactional(func)(transaction, *args, **kwargs)
+
+        return wrapper
+
 except ImportError:  # pragma: no cover - local unit tests mock Firestore.
 
     def transactional(func):
+        @wraps(func)
         def wrapper(transaction, *args, **kwargs):
             if hasattr(transaction, "_begin"):
                 transaction._begin()

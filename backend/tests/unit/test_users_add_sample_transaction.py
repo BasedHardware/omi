@@ -39,6 +39,7 @@ def users_db():
     )
     client_stub.data_plane_db = client_stub.db
     client_stub.run_transactional = MagicMock()
+    client_stub.is_expired_transaction_error = lambda error: False
 
     firestore_stub = ModuleType("google.cloud.firestore")
     google_pkg = ModuleType("google")
@@ -60,6 +61,7 @@ def users_db():
     fv1_stub = ModuleType("google.cloud.firestore_v1")
     fv1_stub.FieldFilter = MagicMock()
     fv1_stub.transactional = lambda func: func
+    client_stub.transactional = fv1_stub.transactional
 
     fakes = {
         "database.transcript_pointer": transcript_pointer,

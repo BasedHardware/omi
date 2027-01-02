@@ -71,6 +71,8 @@ def drop_stale_module(module_name: str, expected_file: str) -> None:
 
 
 def make_database_client_stub() -> ModuleType:
+    from testing.import_isolation import fake_firestore_transactional
+
     client_mod = types.ModuleType("database._client")
     client_mod.db = MagicMock()
     client_mod.delete_collection_recursive = MagicMock()
@@ -94,6 +96,7 @@ def make_database_client_stub() -> ModuleType:
             return operation(client.transaction(), *args, **kwargs)
 
     client_mod.run_transactional = run_transactional
+    client_mod.transactional = fake_firestore_transactional
     client_mod.run_in_transaction = run_transactional
     client_mod.transaction_body = transaction_body
     client_mod.in_transaction_body = in_body.get

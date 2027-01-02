@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/status.dart' as socket_channel_status;
 import 'package:web_socket_channel/web_socket_channel.dart';
@@ -80,6 +81,12 @@ class PureSocket implements ListenProgress {
       : _headersProvider =
             headersProvider ?? (() => buildHeaders(requireAuthCheck: true, url: url, forWebSocket: true)),
         _extraHeaders = Map.unmodifiable(extraHeaders);
+
+  @visibleForTesting
+  void attachChannelForTesting(WebSocketChannel channel) {
+    _channel = channel;
+    _status = PureSocketStatus.connected;
+  }
 
   @override
   void setListener(IPureSocketListener listener) {
@@ -279,6 +286,10 @@ class PureSocket implements ListenProgress {
 
   @override
   void send(message) {
-    _channel?.sink.add(message);
+    try {
+      _channel?.sink.add(message);
+    } catch (error, stackTrace) {
+      onError(error, stackTrace);
+    }
   }
 }

@@ -170,8 +170,12 @@ returns the pieces to cut by.
 
 Only the original owner and exact committed upload can repair a missing
 unsettled GPU chunk. Skip live or ambiguous device matches, refunded usage,
-changed privacy or epoch, and any previous handover. A fresh generation must
-read back byte for byte. Keep the same receipt and send only failed chunks
+changed privacy or epoch, and any previous handover. The staged generation must
+differ from the failed chunk's and read back byte for byte. It can be one that an
+interrupted retry left behind, if that copy is at most an hour old or under a
+hold: the bucket deletes it by age, and the queued work still needs it. An older
+copy is refused until the bucket expires it. A failed retry discards only
+generations it created itself. Keep the same receipt and send only failed chunks
 through the existing second transcriber. A queued response keeps the phone
 copy. An empty retry result cannot report completion. Check
 `TestIncidentReplay` and `TestMissingRetry*` with the local emulators.

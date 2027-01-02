@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from unittest.mock import Mock
 
+import fakeredis
 import pytest
 from fastapi import HTTPException
 
@@ -26,6 +27,7 @@ def pending_sync(monkeypatch):
     saved_counts = iter([1, 0])
     integration_updates = []
 
+    monkeypatch.setattr(x_connector.redis_db, 'r', fakeredis.FakeRedis())
     monkeypatch.setattr(x_connector, 'run_blocking', _inline_run_blocking)
     monkeypatch.setattr(x_connector.users_db, 'get_integration', lambda *args: {'x_user_id': 'x-user'})
     monkeypatch.setattr(
@@ -81,6 +83,7 @@ def test_disconnect_stops_ingestion_before_deleting_vectors_and_marks_pending_on
             'set_integration',
             {
                 'connected': False,
+                'syncing': False,
                 'access_token': '',
                 'refresh_token': '',
                 'connection_generation': 3,

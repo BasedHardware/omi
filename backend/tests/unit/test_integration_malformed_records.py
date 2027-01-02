@@ -140,6 +140,7 @@ finally:
 def _setup_gates(monkeypatch):
     monkeypatch.setattr(integ, 'visible_action_items', visible_action_items)
     monkeypatch.setattr(integ.redis_db, 'get_enabled_apps', MagicMock(return_value=['app-1']))
+    monkeypatch.setattr(integ, 'check_rate_limit_inline', lambda *_a, **_kw: None)
 
 
 def _call_tasks():

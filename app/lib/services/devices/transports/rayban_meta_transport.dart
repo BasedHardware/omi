@@ -20,6 +20,9 @@ class RayBanMetaTransport extends DeviceTransport {
   final Map<String, StreamController<List<int>>> _streamControllers = {};
 
   DeviceTransportState _state = DeviceTransportState.disconnected;
+  Future<void>? _disconnectFuture;
+
+  void Function(String code)? onAudioCaptureLost;
 
   static RayBanMetaFlutterBridge? _bridge;
   static final List<StreamController<List<int>>> _audioControllers = [];
@@ -110,6 +113,11 @@ class RayBanMetaTransport extends DeviceTransport {
         },
         onErrorCb: (String code, String message) {
           Logger.debug('RayBanMeta Transport: native error $code: $message');
+          if (code == 'audio_interrupted' || code == 'audio_route_lost' || code == 'audio_config_changed') {
+            for (final transport in _instances.toList()) {
+              transport.onAudioCaptureLost?.call(code);
+            }
+          }
         },
       );
       RayBanMetaFlutterAPI.setUp(_bridge!);
@@ -161,11 +169,23 @@ class RayBanMetaTransport extends DeviceTransport {
   }
 
   @override
-  Future<void> disconnect() async {
+  Future<void> disconnect() {
+    final inFlight = _disconnectFuture;
+    if (inFlight != null) return inFlight;
     if (_state == DeviceTransportState.disconnected) {
-      return;
+      return Future<void>.value();
     }
 
+    final future = _performDisconnect();
+    _disconnectFuture = future;
+    return future.whenComplete(() {
+      if (identical(_disconnectFuture, future)) {
+        _disconnectFuture = null;
+      }
+    });
+  }
+
+  Future<void> _performDisconnect() async {
     _updateState(DeviceTransportState.disconnecting);
 
     await _runNativeTeardownStep(label: 'stopping audio during disconnect', action: _hostAPI.stopAudioCapture);
