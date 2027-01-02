@@ -169,11 +169,11 @@ class TestSpeakerEmbeddingHttpxMigration:
 
     def test_extract_embedding_uses_httpx_post(self):
         src = _read_source('utils/stt/speaker_embedding.py')
-        assert 'get_stt_sync_client()' in src
+        assert 'get_stt_sync_client().post(' in src
 
     def test_extract_embedding_has_float_timeout(self):
         src = _read_source('utils/stt/speaker_embedding.py')
-        assert 'timeout=60.0' in src
+        assert 'timeout: float = 60.0' in src
 
 
 class TestVadHttpxMigration:

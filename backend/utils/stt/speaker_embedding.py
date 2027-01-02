@@ -104,6 +104,15 @@ def _record_pilot_embedding_call() -> None:
         record_paid_call_cost('embedding', rate)
 
 
+def _sync_request_timeout(timeout: float) -> httpx.Timeout:
+    return httpx.Timeout(
+        connect=min(timeout, 5.0),
+        read=timeout,
+        write=min(timeout, 30.0),
+        pool=min(timeout, 5.0),
+    )
+
+
 def extract_embedding(audio_path: str) -> np.ndarray[Any, Any]:
     """
     Extract speaker embedding from an audio file using hosted API.
@@ -123,7 +132,7 @@ def extract_embedding(audio_path: str) -> np.ndarray[Any, Any]:
     with io.BytesIO(audio_data) as f:
         files = {'file': (os.path.basename(audio_path), f, 'audio/wav')}
         _record_pilot_embedding_call()
-        response = get_stt_sync_client().post(f"{api_url}/v2/embedding", files=files, timeout=60.0)
+        response = get_stt_sync_client().post(f"{api_url}/v2/embedding", files=files)
         response.raise_for_status()
 
     result = response.json()
@@ -180,7 +189,7 @@ def extract_embedding_from_bytes(
     post = client.post if client is not None else get_stt_sync_client().post
     _record_pilot_embedding_call()
     server_text_send.check_source()
-    response = post(f"{api_url}/v2/embedding", files=files, timeout=timeout)
+    response = post(f"{api_url}/v2/embedding", files=files, timeout=_sync_request_timeout(timeout))
     response.raise_for_status()
 
     result = response.json()

@@ -562,6 +562,8 @@ class TestSttClientTimeoutsAndSemaphores:
         import wave
         from types import SimpleNamespace
 
+        import httpx
+
         import utils.http_client as hc
         from utils.stt import speaker_embedding
 
@@ -591,7 +593,10 @@ class TestSttClientTimeoutsAndSemaphores:
         speaker_embedding.extract_embedding_from_bytes(wav_bytes, timeout=0.5, use_cache=False)
 
         assert seen_clients == [shared, shared]
-        assert seen_timeouts == [60.0, 0.5]
+        assert seen_timeouts == [
+            httpx.Timeout(connect=5.0, read=60.0, write=30.0, pool=5.0),
+            httpx.Timeout(connect=0.5, read=0.5, write=0.5, pool=0.5),
+        ]
 
     @pytest.mark.asyncio
     async def test_async_speaker_embedding_acquires_stt_semaphore(self, monkeypatch):
@@ -650,6 +655,7 @@ class TestSttClientTimeoutsAndSemaphores:
                 post_started.set()
                 return SimpleNamespace(raise_for_status=lambda: None, json=lambda: [{'start': 0.0, 'end': 1.0}])
 
+        monkeypatch.setenv('STT_GPU_FLEET_OFF', 'false')
         monkeypatch.setenv('HOSTED_VAD_API_URL', 'http://vad.test/vad')
         monkeypatch.setattr(vad, '_read_file', lambda _path: b'RIFF....')
         monkeypatch.setattr(vad, 'get_stt_client', lambda: _FakeAsyncClient())
