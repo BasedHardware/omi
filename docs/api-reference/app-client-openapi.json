@@ -47766,6 +47766,9 @@
             },
             "description": "Successful Response"
           },
+          "402": {
+            "description": "All shared tasks are locked. A paid plan is required."
+          },
           "404": {
             "$ref": "#/components/responses/Error404"
           },
