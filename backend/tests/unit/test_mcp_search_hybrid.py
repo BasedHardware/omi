@@ -365,7 +365,8 @@ def test_transcript_search_in_one_conversation(monkeypatch, scan):
     row = conversation('one', count=400, words={12: 'series a', 300: 'the series a again'})
     projections = []
 
-    def fetch(uid, cid, extra_field_paths=None):
+    def fetch(uid, cid, extra_field_paths=None, *, for_search=False):
+        assert for_search is True
         projections.append(extra_field_paths)
         return dict(row) if cid == 'one' else None
 

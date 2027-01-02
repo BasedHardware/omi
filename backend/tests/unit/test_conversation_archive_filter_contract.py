@@ -170,15 +170,26 @@ def conversations_db():
     """Load the production query function against a minimal in-memory Firestore seam."""
     # Load the pure policy/registry before the fixture closes the utils import path.
     import config.dream_agent  # noqa: F401
-    from utils.conversations import summary_delivery, lifecycle_clocks, home_titles, transcribing_hold, llm_input_dedupe
+    from utils.conversations import (
+        summary_delivery,
+        lifecycle_clocks,
+        home_titles,
+        home_step,
+        transcribing_hold,
+        llm_input_dedupe,
+        index_delete_reason,
+        phase_shadow,
+        recording_state,
+    )
     from utils.conversations import end_checkpoint_receipt, terminal_settled, media_disclosure
     from utils.conversations import v3 as conversations_v3_package
-    from utils.conversations.v3 import metrics as conversations_v3_metrics
+    from utils.conversations.v3 import metrics as conversations_v3_metrics, policy as conversations_v3_policy
     from utils import summary_quality
     from models import structured
     from database import conversations_v3_fence, sync_live_overlap, transcript_part_retirement, transcript_pointer
     from utils.sync import live_overlap, stage
-    from utils.home_feed import projection as home_feed_projection
+    from utils.home_feed import list_transcript as home_feed_list_transcript, projection as home_feed_projection
+    from utils.mcp_server import search_timing as mcp_search_timing
 
     firestore = _Firestore([])
 
@@ -212,6 +223,7 @@ def conversations_db():
     database_client.delete_collection_recursive = MagicMock()
     database_client.get_firestore_client = MagicMock()
     database_client.run_transactional = MagicMock()
+    database_client.transactional = lambda func: func
     firestore_read_metrics = ModuleType("database.firestore_read_metrics")
     firestore_read_metrics.FirestoreReadOutcome = SimpleNamespace(HIT="hit", MISS="miss")
     firestore_read_metrics.FirestoreReadSite = SimpleNamespace(UNATTRIBUTED="unattributed")
@@ -277,8 +289,13 @@ def conversations_db():
         # Archive reads do not execute notes writes; retain the module-level pure seams.
         "utils.summary_quality": summary_quality,
         "utils.conversations.llm_input_dedupe": llm_input_dedupe,
+        "utils.conversations.index_delete_reason": index_delete_reason,
+        "utils.conversations.phase_shadow": phase_shadow,
+        "utils.conversations.recording_state": recording_state,
         "utils.conversations.end_checkpoint_receipt": end_checkpoint_receipt,
+        "utils.home_feed.list_transcript": home_feed_list_transcript,
         "utils.home_feed.projection": home_feed_projection,
+        "utils.mcp_server.search_timing": mcp_search_timing,
         "utils.conversations": utils_conversations,
         "utils.conversations.summary_delivery": summary_delivery,
         "utils.conversations.transcribing_hold": transcribing_hold,
@@ -286,9 +303,11 @@ def conversations_db():
         "utils.conversations.terminal_settled": terminal_settled,
         "utils.conversations.media_disclosure": media_disclosure,
         "utils.conversations.home_titles": home_titles,
+        "utils.conversations.home_step": home_step,
         # database.conversations stamps v3 summary-latency receipts; keep the real pure metrics module.
         "utils.conversations.v3": conversations_v3_package,
         "utils.conversations.v3.metrics": conversations_v3_metrics,
+        "utils.conversations.v3.policy": conversations_v3_policy,
         "utils.llm": utils_llm,
         "utils.llm.model_constants": utils_llm_model_constants,
         "utils.encryption": AutoMockModule("utils.encryption"),

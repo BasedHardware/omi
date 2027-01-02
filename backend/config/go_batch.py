@@ -3,6 +3,7 @@
 import logging
 import math
 import os
+import re
 from urllib.parse import urlsplit
 
 from config.policy.batch import cohort_bucket
@@ -201,6 +202,14 @@ def compute_endpoint() -> tuple[str, str] | None:
     return url, audience
 
 
+def compute_route() -> str:
+    """The Go queue this GPU worker serves: Parakeet's, or the Cohere lane (SCA-11819). Never both."""
+    route = os.getenv('BATCH_PIPELINE_GO_COMPUTE_ROUTE', '').strip() or 'parakeet'
+    if route not in {'parakeet', 'cohere'}:
+        raise ValueError('BATCH_PIPELINE_GO_COMPUTE_ROUTE must be parakeet or cohere')
+    return route
+
+
 def backfill_route_enabled() -> bool:
     """Only explicit opt-in may enroll a new held upload."""
     return os.getenv('GO_BATCH_BACKFILL_ROUTE') == 'on'
@@ -213,3 +222,10 @@ def record_wal_route_enabled() -> bool:
 def declared_server_batch_native_record_enabled() -> bool:
     """Opt in to new declared Record claims. Existing claims settle independently."""
     return os.getenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED') == 'true'
+
+
+def record_parity_sample_percent() -> int:
+    """``shadow:N`` (1-100) on the same switch compares N% of recordings read-only. Only ``true`` can commit."""
+    raw = os.getenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', '')
+    match = re.fullmatch(r'shadow:([1-9][0-9]?|100)', raw)
+    return int(match[1]) if match else 0

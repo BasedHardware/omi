@@ -99,12 +99,20 @@ def _task_responses_from_snapshots(snapshots: Any, *, context: str, uid: str, cl
     ]
     rows = [dict(_snapshot_dict(snapshot), id=snapshot.id) for snapshot in active_snapshots]
     shown, events, incomplete = visible_projection(uid, rows, events, client=client)
-    visible = {row['id'] for row in shown}
+    visible = {row['id']: row for row in shown}
+
+    def projected(snapshot):
+        row = visible[snapshot.id]
+        description = row.get('description')
+        if row.get('is_locked') and isinstance(description, str) and len(description) > 70:
+            return {**row, 'description': description[:70] + '...'}
+        return row
+
     return (
         parse_snapshots(
             ActionItemResponse,
             [snapshot for snapshot in active_snapshots if snapshot.id in visible],
-            document_id_field='id',
+            payload_from_snapshot=projected,
         ),
         events,
         incomplete,

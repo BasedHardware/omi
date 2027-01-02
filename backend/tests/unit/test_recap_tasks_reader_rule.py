@@ -26,7 +26,7 @@ def test_a_recap_lists_the_tasks_of_what_it_shows_whole(cards, store, monkeypatc
     monkeypatch.setattr(
         conversations_db,
         'get_conversations_by_id_without_photos',
-        lambda uid, ids, include_discarded, read_budget, markers_asked_later: cards(
+        lambda uid, ids, include_discarded, read_budget, markers_asked_later, verify_transcript: cards(
             *(cid for cid in ids if cid in store._rows and (include_discarded or not store._rows[cid]['discarded']))
         ),
     )
@@ -46,7 +46,7 @@ def _sourced(name, *sources, cid=None):
     return {'id': name, 'conversation_id': cid, 'description': 'synthetic', 'provenance': refs}
 
 
-def test_a_recap_checks_the_other_sources_of_a_task_like_the_task_list(monkeypatch):
+def test_a_recap_checks_the_other_sources_of_a_task_like_the_task_list(monkeypatch, source_documents):
     asked = []
     monkeypatch.setattr(
         conversation_markers, 'deleted_ids', lambda uid, ids, **_: asked.extend(ids) or {'gone'} & set(ids)
@@ -77,7 +77,7 @@ def test_tasks_whose_conversations_cannot_be_read_stop_the_recap(monkeypatch, er
 def test_the_tasks_of_a_recap_share_one_limit_of_reads(cards, monkeypatch):
     budgets = []
 
-    def read(uid, ids, include_discarded, read_budget, markers_asked_later):
+    def read(uid, ids, include_discarded, read_budget, markers_asked_later, verify_transcript):
         budgets.append(read_budget)
         return cards(*ids)
 
@@ -104,7 +104,7 @@ def test_the_conversations_and_the_tasks_of_a_recap_have_a_whole_limit_each(card
 
 
 def test_the_tasks_of_a_recap_need_no_more_reads_than_the_limit(cards, monkeypatch):
-    def read(uid, ids, include_discarded, read_budget, markers_asked_later):
+    def read(uid, ids, include_discarded, read_budget, markers_asked_later, verify_transcript):
         read_budget.charge(len(ids))
         return cards(*ids)
 

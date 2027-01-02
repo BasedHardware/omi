@@ -44,6 +44,15 @@ def device_shadow_enabled() -> bool:
     return os.getenv('RECORD_WAL_DEVICE_SHADOW_ENABLED', 'true').strip().lower() not in _OFF
 
 
+def part_shadow_percent() -> float:
+    """Percent of refused late uploads that ``recording_part_shadow`` measures. Unset is 1; 0 or not a percentage is off."""
+    try:
+        percent = float(os.getenv('SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT', '1'))
+    except ValueError:
+        return 0.0
+    return percent if 0 < percent <= 100 else 0.0
+
+
 def pending_limits():
     """Zero closes admission; malformed limits fail closed before any object write."""
     return {

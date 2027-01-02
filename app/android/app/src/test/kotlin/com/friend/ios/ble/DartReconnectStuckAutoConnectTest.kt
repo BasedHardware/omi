@@ -94,6 +94,26 @@ class DartReconnectStuckAutoConnectTest {
         assertFalse(shadowOf(direct).isClosed)
     }
 
+    @Test fun `brief connections retain retry backoff until a stable connection resets it`() {
+        var gatt = parkAutoConnect()
+        val listener = manager.connectionListener!!
+        val main = shadowOf(Looper.getMainLooper())
+        for (delaySeconds in listOf(3L, 3L, 4L, 8L, 16L, 32L, 60L)) {
+            listener.onGattConnected(address, gatt)
+            listener.onGattDisconnected(address, gatt.hashCode(), 133)
+            main.idleFor(Duration.ofSeconds(delaySeconds).minusMillis(1))
+            assertNull(manager.connectedGatts[address])
+            main.idleFor(Duration.ofMillis(1))
+            gatt = manager.connectedGatts.getValue(address)
+        }
+
+        listener.onGattConnected(address, gatt)
+        main.idleFor(Duration.ofSeconds(60))
+        listener.onGattDisconnected(address, gatt.hashCode(), 8)
+        main.idleFor(Duration.ofSeconds(3))
+        assertNotSame(gatt, manager.connectedGatts.getValue(address))
+    }
+
     @Test fun `Dart reconnect starts immediately during retry backoff`() {
         val parked = parkAutoConnect()
         manager.connectionListener!!.onGattDisconnected(address, parked.hashCode(), 133)

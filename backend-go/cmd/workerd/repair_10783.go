@@ -78,7 +78,7 @@ func repair10783(ctx context.Context, docs *docstore.Store, conn *pgx.Conn, c do
 		return false, e
 	}
 	changed := false
-	e = docs.Fenced(ctx, maintenanceOwner(uid), uid, func(tx *docstore.Tx) error {
+	e = maintenanceFence(docs, apply)(ctx, maintenanceOwner(uid), uid, func(tx *docstore.Tx) error {
 		changed = false
 		_, job, jobErr := maintenanceRead(tx, "conversation_finalization_jobs", id)
 		if jobErr != nil || job["uid"] != uid || job["conversation_id"] != cid || job["status"] != "dead_letter" || job["last_failure_code"] != "processing_failed" {

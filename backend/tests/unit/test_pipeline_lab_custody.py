@@ -1,10 +1,9 @@
 """Batch-custody lab lane: invented-text metric, vendor cassette keying, LID replay and the custody driver.
 
-The near-silent arms reproduce of the owner's invented-text cards (SCA-6889): a near-silent
-unit leaves the worker (``unsupported_language`` after a ``ja`` LID verdict, or ``empty_asr`` for a declared
-English speaker), quarantine recovery sends it to Velma ``multi``, and Velma's subtitle credit and kana land on
-the conversation labelled ``words_provider='legacy_sync'``. With ``speech_first_lid`` on the same units close
-below the speech floor with no vendor call.
+The near-silent arms are the owner's invented-text cards (SCA-6889): a near-silent unit leaves the worker
+(``unsupported_language`` after a ``ja`` LID verdict, or ``empty_asr`` for a declared English speaker).
+Quarantine recovery once sent it to Velma ``multi``, which invented a subtitle credit and kana; recovery now
+closes it below the speech floor with no vendor call.
 """
 
 from __future__ import annotations
@@ -145,8 +144,7 @@ def test_lid_replay_answers_the_product_probe_from_the_committed_fixture(tmp_pat
 
 # ----------------------------------------------------------------------------- driver
 @functools.lru_cache(maxsize=None)
-def _run(name: str, arm=()):
-    overrides = dict(arm) or None
+def _run(name: str):
     root = Path('/nonexistent-pipeline-lab-root')  # replay only: committed fixtures, never a private root
     lid, vendor = LidCache(root, record=False), VendorCassette(None)
     if name == 'red_unsupported_language':
@@ -155,7 +153,6 @@ def _run(name: str, arm=()):
             lid=lid,
             vendor=vendor,
             stage_overrides=GUARDED_ROUTE_OFF,
-            overrides=overrides,
         )
     if name == 'red_empty_asr':
         return replay_custody(
@@ -163,7 +160,6 @@ def _run(name: str, arm=()):
             lid=lid,
             vendor=vendor,
             input_language='en',
-            overrides=overrides,
         )
     if name == 'red_record_proof':
         return replay_custody(
@@ -172,7 +168,6 @@ def _run(name: str, arm=()):
             vendor=vendor,
             language_source='record',
             self_lid=SelfLidCache(root, record=False),
-            overrides=overrides,
         )
     if name == 'prod_intake_ja':
         return replay_custody([CustodyUnit(synthetic.near_silent_unit())], lid=lid, vendor=vendor)
@@ -199,38 +194,37 @@ def test_control_speech_keeps_its_worker_words():
 
 
 @pytest.mark.slow  # whole custody pipeline (real Silero VAD); over the fast-unit CPU limit
-def test_red_unsupported_language_reaches_velma_through_recovery():
-    """The reproduction itself: every step is the product's, the invented text carries the recovery label."""
+def test_red_unsupported_language_closes_in_recovery_without_velma():
     result = _run('red_unsupported_language')
     (unit,) = result.units
     assert unit['lid'] == {'language': 'ja', 'evidence': 'audio_lid'}
     assert unit['frozen_language'] == 'ja'
     assert unit['worker'] == 'vad_windows:unsupported_language'
     assert unit['recovery'] == 'recovered'
-    assert result.driver['vendor_served'][0]['provider'] == 'modulate'
-    assert {(s['words_provider'], s['stage']) for s in result.segments} == {('legacy_sync', 'recovery')}
+    assert not result.driver['vendor_served']
+    assert result.segments == []
 
 
 @pytest.mark.slow  # whole custody pipeline (real Silero VAD); over the fast-unit CPU limit
-def test_red_empty_asr_reaches_velma_for_a_declared_english_speaker():
+def test_red_empty_asr_closes_without_velma_for_a_declared_english_speaker():
     result = _run('red_empty_asr')
     assert result.units[0]['bound_worker_vad']
     (unit,) = result.units
     assert unit['lid']['evidence'] == 'declared' and unit['frozen_language'] == 'en'
     assert unit['worker'] == 'assemble_words:empty_asr'
     assert unit['recovery'] == 'recovered'
-    assert {(s['words_provider'], s['stage']) for s in result.segments} == {('legacy_sync', 'recovery')}
+    assert result.segments == []
 
 
 @pytest.mark.slow  # whole custody pipeline (real Silero VAD); over the fast-unit CPU limit
-def test_red_record_proof_freezes_und_and_reaches_velma():
-    """The production route for a native record with an auto pin: one window's ja verdict freezes the unit und."""
+def test_red_record_proof_freezes_und_and_closes_without_velma():
+    """The production route for a native record with an auto pin: no window has a second of speech to prove."""
     result = _run('red_record_proof')
     (unit,) = result.units
     assert unit['lid'] == {'language': 'und', 'evidence': 'unavailable'} and unit['frozen_language'] == 'und'
     assert unit['worker'] == 'vad_windows:unsupported_language'
     assert unit['recovery'] == 'recovered'
-    assert {(s['words_provider'], s['stage']) for s in result.segments} == {('legacy_sync', 'recovery')}
+    assert result.segments == []
 
 
 @pytest.mark.slow  # whole custody pipeline (real Silero VAD); over the fast-unit CPU limit
@@ -244,23 +238,13 @@ def test_prod_intake_routes_a_ja_unit_to_the_provider_stage():
     assert 'recovery' not in unit and result.segments == []
 
 
-SPEECH_FIRST = (('OMI_RELIABILITY_EXPERIMENTS', 'speech_first_lid'),)  # hashable: _run is cached
 RED = ['red_unsupported_language', 'red_record_proof', 'red_empty_asr']
 
 
 @pytest.mark.slow  # whole custody pipeline (real Silero VAD); over the fast-unit CPU limit
 @pytest.mark.parametrize('name', RED)
-def test_near_silent_unit_invents_text_with_the_rule_off(name):
-    """The reproduction: refused, record-proof and empty-ASR near-silent units reach Velma, which invents text."""
-    report = invented_report(_run(name).segments)
-    assert report['invented_segments'] > 0
-    assert report['invented_segments.provider.legacy_sync'] == report['invented_segments']
-
-
-@pytest.mark.slow  # whole custody pipeline (real Silero VAD); over the fast-unit CPU limit
-@pytest.mark.parametrize('name', RED)
-def test_near_silent_unit_invents_no_text_with_speech_first_lid(name):
+def test_near_silent_unit_invents_no_text(name):
     """The fix (SCA-6889): below the 1 s strict-VAD floor recovery closes the unit with no vendor call."""
-    result = _run(name, SPEECH_FIRST)
+    result = _run(name)
     assert invented_report(result.segments)['invented_segments'] == 0
     assert not [segment for segment in result.segments if segment.get('words_provider') == 'legacy_sync']

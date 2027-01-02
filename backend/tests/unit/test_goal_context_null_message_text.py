@@ -38,3 +38,13 @@ def test_all_valid_messages_present(monkeypatch):
 
     assert 'User: hello' in result['chat_context']
     assert 'Omi: hi there' in result['chat_context']
+
+
+def test_goal_history_requests_model_visibility(monkeypatch):
+    from unittest.mock import Mock
+
+    _isolate(monkeypatch, [])
+    history = Mock(return_value=[])
+    monkeypatch.setattr(goals.chat_db, 'get_messages', history)
+    goals._get_goal_context('u1', 'fitness')
+    history.assert_called_once_with('u1', limit=15, app_id=None, for_model=True)

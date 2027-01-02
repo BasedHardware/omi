@@ -20,7 +20,7 @@ import 'package:omi/pages/conversations/widgets/empty_conversations.dart';
 import 'package:omi/pages/home/widgets/free_minutes_row.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/services/auth/auth_token_result.dart' show AuthSessionSnapshot;
-import 'package:omi/services/experiments/home_sample_conversation_gate.dart';
+import 'package:omi/services/experiments/default_on_flags.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 
 import '../../support/typed_conversation_screen.dart';
@@ -57,52 +57,6 @@ class _CountingHttpOverrides extends HttpOverrides {
   }
 }
 
-typedef _Reply = ApiResult<List<GeneratedClientFlag>>;
-
-_Reply _rule(bool on) => ApiSuccess([GeneratedClientFlag(key: HomeSampleConversationGate.enabledFlag, enabled: on)]);
-const _Reply _noRule = ApiSuccess(<GeneratedClientFlag>[GeneratedClientFlag(key: 'other-flag', enabled: true)]);
-const _Reply _failed = ApiFailure(ApiProblem(ApiProblemKind.transport));
-
-/// The signed-in session and the flag store, as the gate sees them. Each ask is answered with
-/// [reply] at once; a null [reply] leaves it waiting in [asks].
-class _Flags {
-  AuthSessionSnapshot? session = const AuthSessionSnapshot(ownerUid: 'owner-a', generation: 1);
-  DateTime now = DateTime(2026, 12, 8, 9);
-  _Reply? reply = _rule(true);
-  final asks = <({AuthSessionSnapshot? session, Completer<_Reply> answer})>[];
-  final changes = StreamController<int>.broadcast(sync: true);
-
-  void install() => HomeSampleConversationGate.debugConfigure(
-        session: () => session,
-        isCurrent: (s) => session != null && session!.ownerUid == s.ownerUid && session!.generation == s.generation,
-        fetch: () {
-          final answer = Completer<_Reply>();
-          asks.add((session: session, answer: answer));
-          if (reply case final r?) answer.complete(r);
-          return answer.future;
-        },
-        sessionChanges: () => changes.stream,
-        now: () => now,
-      );
-
-  /// A new sign-in: [uid] gets a new session generation.
-  void signIn(String uid) {
-    final generation = (session?.generation ?? 0) + 1;
-    session = AuthSessionSnapshot(ownerUid: uid, generation: generation);
-    changes.add(generation);
-  }
-
-  /// A new app process: nothing asked yet, a new session for the same account.
-  void relaunch() {
-    final uid = session!.ownerUid;
-    asks.clear();
-    install();
-    session = AuthSessionSnapshot(ownerUid: uid, generation: session!.generation + 1);
-  }
-}
-
-late _Flags _flags;
-
 class _Home {
   _Home(this.api, this.provider);
   final _Api api;
@@ -129,7 +83,6 @@ Future<_Home> _pump(
   prepare?.call(provider);
   final screen = await buildTypedConversationScreen(provider, initializePreferences: initializePreferences);
   SharedPreferencesUtil().uid = uid;
-  if (_flags.session?.ownerUid != uid) _flags.signIn(uid);
   await tester.pumpWidget(screen);
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 300));
@@ -152,15 +105,12 @@ final _row = find.byKey(const ValueKey('home_sample_conversation_row'));
 void main() {
   setUp(() {
     HomeSampleConversation.resetSession();
-    _flags = _Flags()..install();
     _events.clear();
     HomeSampleConversation.track = _events.add;
   });
-  tearDown(HomeSampleConversationGate.debugReset);
 
   group('HomeSampleConversation.shows', () {
     bool shows({
-      bool flagOn = true,
       bool retired = false,
       bool defaultView = true,
       bool filtered = false,
@@ -172,7 +122,6 @@ void main() {
       bool explainingRecording = false,
     }) =>
         HomeSampleConversation.shows(
-          flagOn: flagOn,
           retired: retired,
           defaultView: defaultView,
           filtered: filtered,
@@ -184,9 +133,8 @@ void main() {
           explainingRecording: explainingRecording,
         );
 
-    test('only for a loaded, empty, unfiltered Home with the flag on', () {
+    test('only for a loaded, empty, unfiltered Home', () {
       expect(shows(), isTrue);
-      expect(shows(flagOn: false), isFalse);
       expect(shows(retired: true), isFalse);
       expect(shows(defaultView: false), isFalse, reason: 'search or selection');
       expect(shows(filtered: true), isFalse);
@@ -265,145 +213,45 @@ void main() {
     await _unmount(tester);
   });
 
-  for (final (name, reply) in [
-    ('off', _rule(false)),
-    ('missing', _noRule),
-    ('request failed', _failed),
-    ('not answered yet', null),
-  ]) {
-    testWidgets('not with the flag $name: today\'s empty Home', (tester) async {
-      _flags.reply = reply;
-      final home = await _pump(tester);
-      await _load(tester, home);
-      expect(_flags.asks, hasLength(1));
-      expect(_row, findsNothing);
-      expect(find.byType(NoConversationsHero), findsOneWidget, reason: 'the empty state is unchanged');
-      expect(_events, isEmpty);
-      await _unmount(tester);
-    });
-  }
-
-  testWidgets('signed out or anonymous: no request, no sample', (tester) async {
-    final home = await _pump(tester);
-    _flags.session = null;
-    await _load(tester, home);
-    expect(_flags.asks, isEmpty);
-    expect(_row, findsNothing);
-    await _unmount(tester);
-  });
-
-  testWidgets('asks only once the list has landed empty, and only while Home could show the sample', (tester) async {
-    final home = await _pump(tester);
-    expect(_flags.asks, isEmpty, reason: 'nothing read yet: no request');
-    await _load(tester, home);
-    expect(_flags.asks, hasLength(1));
-
-    // An account with a conversation never asks.
-    await _unmount(tester);
-    HomeSampleConversationGate.debugReset();
-    _flags = _Flags()..install();
-    final full = await _pump(tester, uid: 'owner-c', api: _Api()..rows = [_real('one')]);
-    await _load(tester, full);
-    await tester.pump(const Duration(minutes: 20));
-    expect(_flags.asks, isEmpty);
-    await _unmount(tester);
-  });
-
-  testWidgets('cold start: an answer that lands after the empty list brings the sample in, no pull', (tester) async {
-    _flags.reply = null;
-    final home = await _pump(tester);
-    await _load(tester, home);
-    expect(_flags.asks, hasLength(1));
-    expect(_row, findsNothing, reason: 'answer pending: today\'s Home');
-    expect(find.byType(NoConversationsHero), findsOneWidget);
-    _flags.asks.single.answer.complete(_rule(true));
-    await tester.pump();
-    await tester.pump();
-    expect(_row, findsOneWidget);
-    expect(find.byType(NoConversationsHero), findsNothing);
-    await _unmount(tester);
-  });
-
-  testWidgets('cold start: first answer off or missing, a later one on: the sample shows without a pull',
-      (tester) async {
-    _flags.reply = _noRule;
-    final home = await _pump(tester);
-    await _load(tester, home);
-    expect(_row, findsNothing);
-
-    // Inside 15 minutes Home's minute rebuilds ask nothing.
-    _flags.reply = _rule(true);
-    _flags.now = _flags.now.add(const Duration(minutes: 14));
-    await tester.pump(const Duration(minutes: 1));
-    await tester.pump();
-    expect(_flags.asks, hasLength(1));
-    expect(_row, findsNothing);
-
-    // After 15 minutes the next rebuild asks again, and the answer is on.
-    _flags.now = _flags.now.add(const Duration(minutes: 1));
-    await tester.pump(const Duration(minutes: 1));
-    await tester.pump();
-    expect(_flags.asks, hasLength(2));
-    expect(_row, findsOneWidget);
-    await _unmount(tester);
-  });
-
-  testWidgets('rollback: a rule turned off removes the row at the next ask, within 15 minutes', (tester) async {
-    final home = await _pump(tester);
-    await _load(tester, home);
-    expect(_row, findsOneWidget);
-    _flags.reply = _rule(false);
-    _flags.now = _flags.now.add(HomeSampleConversationGate.refreshEvery);
-    await tester.pump(const Duration(minutes: 1));
-    await tester.pump();
-    expect(_flags.asks, hasLength(2));
-    expect(_row, findsNothing);
-    expect(find.byType(NoConversationsHero), findsOneWidget);
-    await _unmount(tester);
-  });
-
-  testWidgets('second launch: the new session asks again and the sample comes back without a pull', (tester) async {
+  testWidgets('second launch: the sample comes back and is counted again', (tester) async {
     var home = await _pump(tester);
     await _load(tester, home);
     expect(_row, findsOneWidget);
     expect(_events.whereType<HomeSampleConversationShown>(), hasLength(1));
     await _unmount(tester);
 
-    // Next launch: a new process and session; the first answer is still on its way.
     HomeSampleConversation.resetSession();
-    _flags
-      ..relaunch()
-      ..reply = null;
     home = await _pump(tester, initializePreferences: false);
     expect(_row, findsNothing);
-    expect(_flags.asks, isEmpty);
     await _load(tester, home);
-    expect(_flags.asks, hasLength(1));
-    expect(_flags.asks.single.session?.generation, 2);
-    expect(_row, findsNothing, reason: 'the last launch\'s answer is not this one\'s');
-    _flags.asks.single.answer.complete(_rule(true));
-    await tester.pump();
-    await tester.pump();
     expect(_row, findsOneWidget);
     expect(_events.whereType<HomeSampleConversationShown>(), hasLength(2), reason: 'once per launch');
     await _unmount(tester);
   });
 
-  testWidgets('an answer for another session or account is dropped', (tester) async {
-    _flags.reply = null;
-    final home = await _pump(tester);
-    await _load(tester, home);
-    expect(_flags.asks, hasLength(1));
-    // owner-a signs out and owner-b signs in while the request is out.
-    _flags.signIn('owner-b');
-    SharedPreferencesUtil().uid = 'owner-b';
-    _flags.asks.single.answer.complete(_rule(true));
-    await tester.pump();
-    await tester.pump();
-    expect(HomeSampleConversationGate.enabled, isFalse);
-    expect(_row, findsNothing);
-    await _unmount(tester);
-  });
+  for (final background in [false, true]) {
+    testWidgets(
+        'Home ${background ? 'opened in the background asks the flag store nothing' : 'asks the flag store once'}',
+        (tester) async {
+      var asks = 0;
+      DefaultOnFlags.debugConfigure(
+        session: () => const AuthSessionSnapshot(ownerUid: 'owner-a', generation: 1),
+        isCurrent: (_) => true,
+        fetch: () async {
+          asks++;
+          return const ApiSuccess(<GeneratedClientFlag>[]);
+        },
+      );
+      addTearDown(DefaultOnFlags.debugReset);
+      // Inactive, not paused: a paused test binding draws no frame, so Home's callback would not run at all.
+      if (background) tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+      final home = await _pump(tester);
+      await _load(tester, home);
+      expect(asks, background ? 0 : 1);
+      await _unmount(tester);
+    });
+  }
 
   testWidgets('not while a later read is in flight', (tester) async {
     final api = _Api();
@@ -423,8 +271,7 @@ void main() {
   });
 
   testWidgets('not on the first frame of a new Home, before its own first read', (tester) async {
-    // The gate already answered on for this session, and the provider already holds an empty read:
-    // a Home built again still waits for its own first read.
+    // The provider already holds an empty read: a Home built again still waits for its own first read.
     final home = await _pump(tester);
     await _load(tester, home);
     expect(_row, findsOneWidget);

@@ -17,6 +17,8 @@ Provides shared executors with strict separation (bulkhead pattern):
 - stripe_executor: Stripe API calls (Subscription.retrieve, etc.). External network I/O
   with unpredictable latency, isolated from everything else.
 - sync_executor: sync pipeline VAD/STT/segment processing.
+- batch_serving_executor and provider_stt_executor: separate backend-integration
+  maintenance and provider delivery workers, with async backpressure.
 - postprocess_executor: best-effort post-processing (memories, trends, vectors,
   action items, goals, conversation processing, webhook delivery).
 - cleanup_executor: long-running account-deletion wipes (vectors, recordings,
@@ -346,6 +348,25 @@ batch_vocabulary_executor = MonitoredThreadPoolExecutor(
 )
 stripe_executor = MonitoredThreadPoolExecutor(name="stripe", max_workers=4, thread_name_prefix="stripe")
 sync_executor = MonitoredThreadPoolExecutor(name="sync", max_workers=16, thread_name_prefix="sync")
+# Split the old 16-worker batch ceiling so a sweep can't strand provider
+# settlement (or vice versa). Allow one queued wave, then await capacity in
+# run_blocking. Keep the original pool on services that don't host these loops.
+_batch_serving_executor = MonitoredThreadPoolExecutor(
+    name="batch_serving", max_workers=8, max_queue_size=8, wait_on_saturation=True, thread_name_prefix="batch-serving"
+)
+_provider_stt_executor = MonitoredThreadPoolExecutor(
+    name="provider_stt", max_workers=8, max_queue_size=8, wait_on_saturation=True, thread_name_prefix="provider-stt"
+)
+
+
+def batch_serving_executor() -> MonitoredThreadPoolExecutor:
+    return _batch_serving_executor if os.getenv('K_SERVICE') == 'backend-integration' else sync_executor
+
+
+def provider_stt_executor() -> MonitoredThreadPoolExecutor:
+    return _provider_stt_executor if os.getenv('K_SERVICE') == 'backend-integration' else sync_executor
+
+
 # Auth dependencies under a request deadline are bounded by it. A
 # stalled identity/Firestore call cannot be interrupted, so the wait is
 # abandoned at the deadline; this pool holds those abandoned calls apart from
@@ -440,6 +461,15 @@ playback_index_executor = MonitoredThreadPoolExecutor(
     wait_on_saturation=True,
     thread_name_prefix="playback-index",
 )
+# Leaf I/O for the two admitted playback index coordinators only. Keep shadow
+# traffic out of both the custody pools and the playback media download pool.
+playback_inventory_executor = MonitoredThreadPoolExecutor(
+    name="playback_inventory",
+    max_workers=12,
+    max_queue_size=12,
+    wait_on_saturation=True,
+    thread_name_prefix="playback-inventory",
+)
 playback_debt_executor = MonitoredThreadPoolExecutor(
     name="playback_debt",
     max_workers=2,
@@ -501,6 +531,8 @@ _ALL_EXECUTORS = [
     admission_executor,
     batch_vocabulary_executor,
     sync_executor,
+    _batch_serving_executor,
+    _provider_stt_executor,
     auth_deadline_executor,
     from_segments_executor,
     record_language_executor,
@@ -514,6 +546,7 @@ _ALL_EXECUTORS = [
     batch_identity_lookup_executor,
     playback_metadata_executor,
     playback_index_executor,
+    playback_inventory_executor,
     playback_debt_executor,
     speaker_tag_verify_executor,
     cimd_executor,

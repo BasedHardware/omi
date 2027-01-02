@@ -18,8 +18,8 @@ from fastapi.routing import APIRoute
 from pydantic import ValidationError
 from starlette.exceptions import HTTPException
 
-from database import redis_db, action_item_versions
-from database.conversation_markers import ConversationMarkersUnavailable, MarkerReadUnavailable, has_markers
+from database import redis_db, action_item_versions, generation_sources
+from database.conversation_markers import MarkerReadUnavailable
 from utils import external_polling_cache as polling_cache
 from utils.encryption import derive_key
 from utils.executors import db_executor, submit_with_context
@@ -441,14 +441,21 @@ def cached_external_list(
         query=query,
         max_documents=budget.max_documents if budget is not None else None,
     )
-    if cached is not None and request.url.path in {'/v1/dev/user/memories', '/v1/mcp/memories'}:
-        # The released wire models omit evidence. Re-read the source if this owner
-        # has any markers or if absence cannot be confirmed.
-        try:
-            if bytes(cached.body) != b'[]' and has_markers(context.uid, budget=budget):
+    if request.url.path in {'/v1/dev/user/memories', '/v1/mcp/memories'}:
+        # The encrypted entry records the admission policy. Its wire projection
+        # has no provenance, so any marker or source risk forces an origin read.
+        policy = {'memory_visibility': 'whole_sources_v1'}
+        entry = getattr(request.state, 'external_list_cache_entry', None)
+        if entry is not None:
+            entry.sources = policy
+        if cached is not None and bytes(cached.body) != b'[]':
+            if getattr(request.state, 'external_list_sources', None) != policy:
                 return None
-        except ConversationMarkersUnavailable:
-            return None
+            try:
+                if not generation_sources.clean_account(context.uid, budget=budget):
+                    return None
+            except ListReadBudgetExhausted:
+                return None
     return cached
 
 

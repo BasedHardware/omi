@@ -2,6 +2,7 @@ package screenframes
 
 import (
 	"bytes"
+	"encoding/json"
 	"image"
 	"image/jpeg"
 	"image/png"
@@ -95,5 +96,41 @@ func TestSyncRowPythonAliases(t *testing.T) {
 	}
 	if docs["8"]["appName"] != "Browser" || docs["8"]["captureEligible"] != false {
 		t.Fatal("camelCase aliases must win even for false")
+	}
+}
+
+func TestScreenshotFlags(t *testing.T) {
+	t.Parallel()
+	for raw, want := range map[string]bool{`"YeS"`: true, `"off"`: false, "0": false, "1.0": true, "true": true} {
+		enabled, err := decodeSettings(apix.Input{Body: []byte(`{"meeting_note_screenshots_enabled":` + raw + `}`)})
+		if err != nil || enabled != want {
+			t.Errorf("settings %s: %v %v", raw, enabled, err)
+		}
+		req, err := decodeSharing(apix.Input{Path: func(string) string { return "c" }, Body: []byte(`{"enabled":` + raw + `}`)})
+		if err != nil || req.enabled != want {
+			t.Errorf("sharing %s: %+v %v", raw, req, err)
+		}
+	}
+	for _, raw := range []string{`{}`, `{"Enabled":true}`, `{"enabled":null}`, `{"enabled":false,"extra":1}`, `{"enabled":2}`, `{"enabled":[]}`} {
+		if _, err := decodeFlag(apix.Input{Body: []byte(raw)}, "enabled"); err == nil || err.Status != 422 {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+	for raw, wantType := range map[string]string{
+		`{"enabled":2}`:    "bool_parsing",
+		`{"enabled":-1}`:   "bool_parsing",
+		`{"enabled":2.0}`:  "bool_parsing",
+		`{"enabled":1.5}`:  "bool_type",
+		`{"enabled":null}`: "bool_type",
+	} {
+		_, err := decodeFlag(apix.Input{Body: []byte(raw)}, "enabled")
+		if err == nil {
+			t.Errorf("%s: expected 422 error", raw)
+			continue
+		}
+		encoded, marshalErr := json.Marshal(err.Detail)
+		if marshalErr != nil || !strings.Contains(string(encoded), `"type":"`+wantType+`"`) {
+			t.Errorf("%s: got %s (%v), want issue type %q", raw, encoded, marshalErr, wantType)
+		}
 	}
 }

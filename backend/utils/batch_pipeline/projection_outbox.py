@@ -16,7 +16,7 @@ from utils.batch_pipeline.leader import PROJECTION_OUTBOX_SCAN, TABLE, LeaderLea
 from utils.batch_pipeline.projection import Projector, error_type
 from utils.batch_pipeline.projection_delivery import fenced_delivery
 from utils.batch_pipeline.projection_followup import MAX_FOLLOWUPS, ProjectionFollowups
-from utils.executors import db_executor, run_blocking, sync_executor
+from utils.executors import batch_serving_executor, db_executor, run_blocking
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -145,7 +145,7 @@ class ProjectionOutbox:
         try:
             with fenced_delivery(key, token, self.clock):
                 async with asyncio.timeout(ATTEMPT_SECONDS):
-                    outcome = await run_blocking(sync_executor, self._assign_or_project, key, token)
+                    outcome = await run_blocking(batch_serving_executor(), self._assign_or_project, key, token)
                     if outcome == 'followup':
                         outcome = await self.followups.run(key.segment_id, track_backoff=False, source='outbox')
         except ProjectionPredecessorPending:

@@ -12,6 +12,8 @@ import typesense
 
 from config.lexical_recall import lexical_recall_enabled
 from config.long_plain_search_guard import long_plain_search_guard_enabled
+from database import conversations as conversations_db
+from utils.conversations import search_disclosure
 from database.conversation_scan import SPEAKER_BROWSE_BATCH, SPEAKER_BROWSE_SCAN_CAP
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.metrics import OMI_CONVERSATION_PLAIN_SEARCH_TOTAL
@@ -429,6 +431,22 @@ def _long_plain_search_params(stripped_query: str) -> tuple[str, Dict[str, Any]]
     return 'applied', {'num_typos': 1, 'min_len_1typo': 7, 'prefix': False}
 
 
+def _verified_hits(uid, ids, include_discarded, budget):
+    try:
+        rows = conversations_db.get_conversations_by_id_without_photos(
+            uid, ids, include_discarded=include_discarded, read_budget=budget
+        )
+        unreadable: set[str] = set()
+        cards = search_disclosure.cards(
+            uid, [r for r in rows if not r.get('is_locked')], budget=budget, unreadable=unreadable
+        )
+        if unreadable and budget is not None:
+            budget.mark_partial()
+        return cards
+    except Exception as exc:
+        raise ConversationSearchUnavailableError('Conversation visibility unavailable') from exc
+
+
 def search_conversations(
     uid: str,
     query: str,
@@ -517,29 +535,32 @@ def search_conversations(
             try:
                 # Convert all three into locals first, then assign, so a hit that fails partway is
                 # never left half-converted.
-                created_at = _utc_iso(int(doc['created_at']))
-                started_at = _utc_iso(int(doc['started_at']))
-                finished_at = _utc_iso(int(doc['finished_at']))
+                _utc_iso(int(doc['created_at']))
+                _utc_iso(int(doc['started_at']))
+                _utc_iso(int(doc['finished_at']))
             except (KeyError, TypeError, ValueError, OverflowError, OSError) as e:
                 # One malformed/legacy indexed doc (missing, null, or out-of-range timestamp) must not
                 # 500 the whole search page; skip just this hit (mirrors the per-record tolerance in
                 # routers/memories.py get_memories).
                 logger.warning("search_conversations skipping malformed hit uid=%s id=%s: %s", uid, doc.get('id'), e)
                 continue
-            doc['created_at'] = created_at
-            doc['started_at'] = started_at
-            doc['finished_at'] = finished_at
-            memories.append(doc)
-        # Internal discovery advances over raw hits, even if hydration or a
-        # malformed index record removes every candidate. Public metadata uses
-        # only visible results.
+            if doc.get('id'):
+                memories.append({'id': doc['id']})
+        # The owner endpoint combines pointer-only candidates with chunk hits
+        # before one hydration pass. Never return index text or highlights.
+        # A full candidate page can shrink during authoritative rechecks. Preserve
+        # its continuation without exposing the global count or index-known locks.
         has_more = len(hits if include_locked else memories) >= per_page
+        if memories and not include_locked:
+            memories = _verified_hits(uid, [item['id'] for item in memories], include_discarded, read_budget)
         return {
             'items': memories,
             'total_pages': page + 1 if has_more else page,
             'current_page': page,
             'per_page': per_page,
         }
+    except ConversationSearchUnavailableError:
+        raise
     except ListReadBudgetExhausted as e:
         raise ConversationSearchUnavailableError(
             'Typesense search temporarily unavailable', error_class=_search_error_class(e)
@@ -615,7 +636,8 @@ def _recall_conversation_ids(
         for row in rows
         if not row.get('is_locked', False) and not is_pre_pairing_quarantined(row)
     ]
-    return [hit.id for hit in rank_documents(plan, documents)[(page - 1) * limit : page * limit]]
+    ids = [hit.id for hit in rank_documents(plan, documents)[(page - 1) * limit : page * limit]]
+    return [row['id'] for row in _verified_hits(uid, ids, False, read_budget)] if ids else []
 
 
 def keyword_search_conversation_ids(
@@ -649,7 +671,9 @@ def keyword_search_conversation_ids(
         except Exception as e:
             error_class = _search_error_class(e)
             logger.warning("ranked conversation keyword search failed error_class=%s", error_class)
-            if isinstance(e, ListReadBudgetExhausted) or _is_typesense_transient_error(e):
+            if isinstance(
+                e, (ListReadBudgetExhausted, ConversationSearchUnavailableError)
+            ) or _is_typesense_transient_error(e):
                 # The index is down, so a second search would only double the wait.
                 if raise_on_error:
                     raise ConversationSearchUnavailableError(

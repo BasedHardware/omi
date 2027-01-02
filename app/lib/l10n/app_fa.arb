@@ -1543,7 +1543,7 @@
     "@searchingForDevices": {
         "description": "Status text while scanning for Bluetooth devices"
     },
-    "devicesFoundNearby": "{count} {count, plural, =1{DEVICE} other{DEVICES}} FOUND NEARBY",
+    "devicesFoundNearby": "{count} {count, plural, =1{دستگاه} other{دستگاه}} در نزدیکی",
     "@devicesFoundNearby": {
         "placeholders": {
             "count": {
@@ -1551,7 +1551,7 @@
             }
         }
     },
-    "pairingSuccessful": "جفت‌سازی موفق",
+    "pairingSuccessful": "متصل شدید!",
     "errorConnectingAppleWatch": "خطا در اتصال به Apple Watch: {error}",
     "@errorConnectingAppleWatch": {
         "placeholders": {
@@ -1592,7 +1592,7 @@
     "@backgroundActivity": {
         "description": "Title for background activity permission"
     },
-    "backgroundActivityDesc": "تا Omi هنگام خاموش بودن صفحه یا تغییر برنامه همچنان ضبط کند.",
+    "backgroundActivityDesc": "Omi می‌تواند وقتی صفحه‌تان خاموش است یا از برنامه دیگری استفاده می‌کنید، به ضبط ادامه دهد.",
     "@backgroundActivityDesc": {
         "description": "Description for background activity permission"
     },
@@ -1731,7 +1731,7 @@
     "@enterYourName": {
         "description": "Hint text for name input field"
     },
-    "speakTranscribeSummarize": "صحبت کنید. رونویس کنید. خلاصه کنید.",
+    "speakTranscribeSummarize": "شما صحبت می‌کنید. Omi یادداشت‌برداری می‌کند.",
     "@speakTranscribeSummarize": {
         "description": "Tagline or slogan on the welcome/auth screen"
     },
@@ -1763,23 +1763,23 @@
     "@appleWatchSetup": {
         "description": "Title for Apple Watch setup page"
     },
-    "permissionRequestedExclaim": "اجازه درخواست شد!",
+    "permissionRequestedExclaim": "به اپل واچ خود برگردید",
     "@permissionRequestedExclaim": {
         "description": "Title when permission has been requested"
     },
-    "microphonePermission": "اجازه میکروفن",
+    "microphonePermission": "اجازه دهید Omi صدای شما را بشنود",
     "@microphonePermission": {
         "description": "Title for microphone permission section"
     },
-    "permissionGrantedNow": "اجازه اعطا شد! اکنون:\n\nبرنامه Omi را روی ساعت خود باز کنید و روی \"Continue\" زیر ضربه بزنید",
+    "permissionGrantedNow": "Omi را روی اپل واچ خود باز کنید، سپس همین‌جا روی ادامه بزنید.",
     "@permissionGrantedNow": {
         "description": "Instructions after permission is granted"
     },
-    "needMicrophonePermission": "ما به اجازه میکروفن نیاز داریم.\n\n1. روی \"اعطای اجازات\" ضربه بزنید\n2. در iPhone خود اجازه دهید\n3. برنامه ساعت بسته می‌شود\n4. دوباره باز کنید و روی \"Continue\" ضربه بزنید",
+    "needMicrophonePermission": "Omi برای ضبط گفتگوها به دسترسی میکروفون نیاز دارد. روی ادامه بزنید و سپس انتخاب کنید که در آیفون خود اجازه دسترسی می‌دهید یا خیر. اگر Omi روی ساعت شما بسته شد، دوباره بازش کنید.",
     "@needMicrophonePermission": {
         "description": "Instructions for granting microphone permission"
     },
-    "grantPermissionButton": "اعطای اجازات",
+    "grantPermissionButton": "ادامه",
     "@grantPermissionButton": {
         "description": "Button to request permission"
     },
@@ -1787,7 +1787,7 @@
     "@needHelp": {
         "description": "Link to help dialog"
     },
-    "troubleshootingSteps": "حل‌مسئله:\n\n1. مطمئن شوید که Omi روی ساعت شما نصب شده است\n2. برنامه Omi را روی ساعت خود باز کنید\n3. برای بالا رفتن اجازه به دنبال پنجره اجازات باشید\n4. هنگام درخواست، روی \"Allow\" ضربه بزنید\n5. برنامه روی ساعت شما بسته می‌شود - دوباره باز کنید\n6. به iPhone بازگردید و روی \"Continue\" ضربه بزنید",
+    "troubleshootingSteps": "Omi را روی ساعت خود نصب و باز کنید. اگر می‌خواهید ضبط کنید، اجازه دسترسی به میکروفون را بدهید. اگر برنامه بسته شد، دوباره بازش کنید. سپس روی iPhone خود روی ادامه بزنید.",
     "@troubleshootingSteps": {
         "description": "Troubleshooting instructions for watch setup"
     },
@@ -1798,11 +1798,11 @@
     "@recordingStartedSuccessfully": {
         "description": "Success message"
     },
-    "permissionNotGrantedYet": "اجازه هنوز اعطا نشده است. لطفاً مطمئن شوید که دسترسی میکروفن را اجازه داده‌اید و برنامه را روی ساعت خود دوباره باز کرده‌اید.",
+    "permissionNotGrantedYet": "Omi همچنان به دسترسی میکروفون نیاز دارد. تنظیمات خود را بررسی کنید و سپس Omi را روی ساعت خود دوباره باز کنید.",
     "@permissionNotGrantedYet": {
         "description": "Error message when permission is missing"
     },
-    "errorRequestingPermission": "خطا در درخواست اجازات: {error}",
+    "errorRequestingPermission": "درخواست دسترسی میکروفون ممکن نشد. دوباره تلاش کنید.",
     "@errorRequestingPermission": {
         "description": "Error message for permission request failure",
         "placeholders": {
@@ -1811,7 +1811,7 @@
             }
         }
     },
-    "errorStartingRecording": "خطا در شروع ضبط: {error}",
+    "errorStartingRecording": "نتوانستیم اتصال اپل واچ شما را بررسی کنیم. دوباره تلاش کنید.",
     "@errorStartingRecording": {
         "description": "Error message for recording start failure",
         "placeholders": {
@@ -1824,7 +1824,7 @@
     "@selectPrimaryLanguage": {
         "description": "Title for language selection dialog"
     },
-    "languageBenefits": "Omi از این زبان برای رونویسی، خلاصه‌ها و یادداشت‌ها استفاده می‌کند.",
+    "languageBenefits": "Omi آنچه می‌گویید را می‌نویسد و در این زبان خلاصه‌ها و خاطرات ایجاد می‌کند.",
     "@languageBenefits": {
         "description": "Explanation of why language selection matters"
     },
@@ -5829,7 +5829,7 @@
     "@iveInstalledAndOpenedTheApp": {
         "description": "Button text confirming user has installed and opened the app"
     },
-    "unableToOpenWatchApp": "نتوانستیم برنامه Apple Watch را باز کنیم. لطفا برنامه Watch را روی Apple Watch خود به‌صورت دستی باز کنید و Omi را از بخش \"برنامه‌های موجود\" نصب کنید.",
+    "unableToOpenWatchApp": "برنامه Watch را روی آیفون خود باز کنید. Omi را در بخش برنامه‌های در دسترس پیدا کنید و روی نصب بزنید.",
     "@unableToOpenWatchApp": {
         "description": "Error message when Watch app cannot be opened automatically"
     },
@@ -5837,7 +5837,7 @@
     "@appleWatchConnectedSuccessfully": {
         "description": "Success message when Apple Watch connects"
     },
-    "appleWatchNotReachable": "Apple Watch هنوز در دسترس نیست. لطفا مطمئن شوید که برنامه Omi روی ساعت شما باز است.",
+    "appleWatchNotReachable": "نتوانستیم به اپل واچ شما متصل شویم. Omi را روی ساعت خود باز کنید و دوباره تلاش کنید.",
     "@appleWatchNotReachable": {
         "description": "Error message when Apple Watch is not reachable"
     },
@@ -10325,7 +10325,7 @@
     "deviceTutorial": "نحوه استفاده از Omi",
     "deviceOnboardingAskQuestionTitle": "از Omi سؤالی بپرسید",
     "deviceOnboardingAskQuestionSubtitle": "یک‌بار دکمه را فشار دهید، سؤالتان را بگویید و پس از پایان دوباره فشار دهید",
-    "deviceOnboardingProcessingQuestion": "در حال پردازش سؤال شما…",
+    "deviceOnboardingProcessingQuestion": "در حال فکر کردن…",
     "deviceOnboardingListening": "در حال شنیدن…",
     "deviceOnboardingTurnOffTitle": "خاموش کردن",
     "deviceOnboardingTurnOnTitle": "روشن کردن",
@@ -10339,7 +10339,7 @@
     "deviceRecordingAfterSetup": "پس از راه‌اندازی، برای شروع ضبط دو بار دکمهٔ Omi را فشار دهید.",
     "deviceRecordingAutomatic": "همیشه روشن",
     "deviceRecordingAutomaticHint": "Omi خودکار ضبط می‌کند.",
-    "deviceRecordingChoiceFailed": "وضعیت ضبط تأیید نشد. اتصال را بررسی و دوباره امتحان کنید.",
+    "deviceRecordingChoiceFailed": "نتوانستیم تأیید کنیم که آیا Omi در حال ضبط است یا خیر. اتصال خود را بررسی کنید و دوباره تلاش کنید.",
     "deviceRecordingChoiceTitle": "Omi چه زمانی ضبط کند؟",
     "deviceRecordingOnDemand": "در صورت نیاز",
     "deviceRecordingOnDemandHint": "وقتی تلفن متصل است، برای شروع یا مکث ضبط، دکمهٔ Omi را دو بار فشار دهید.",
@@ -11091,7 +11091,7 @@
     "speakerLabelEarlierMatches": "{count, plural, =1{در 1 گفتگوی قبلی پیدا شد} other{در {count} گفتگوی قبلی پیدا شد}}",
     "speakerLabelText": "{part, select, likely{احتمالاً} soundsLike{شبیه {name} است} notPerson{{name} نیست} alsoTitle{آیا این هم {name} است؟} alsoBody{Omi همین صدا را در گفتگوهای قبلی پیدا کرد.} confirmed{شما این برچسب را تأیید کردید} other{بررسی}}",
     "speakerLabelTalkTime": "{duration} از این صدا",
-    "findDeviceNoneTitle": "Omi پیدا نشد",
+    "findDeviceNoneTitle": "نتوانستیم Omi شما را پیدا کنیم",
     "findDeviceNoneMessage": "آن را روشن کنید و نزدیک تلفن خود نگه دارید.",
     "startupFailedDetails": "جزئیات",
     "couldNotLoadApiKeys": "بارگیری کلیدهای API ممکن نشد.",
@@ -11409,7 +11409,7 @@
     "pairingBluetoothPermission": "Allow Bluetooth access for Omi in Settings, then try again.",
     "pairingNearbyPermission": "Allow Nearby devices access for Omi in Settings, then try again.",
     "pairingLocationPermission": "Allow location access for Omi in Settings so this phone can find your device, then try again.",
-    "pairingNotFoundOrDropped": "Couldn't reach your Omi. Make sure it's charged, close to your phone, and its light is blinking, then try again.",
+    "pairingNotFoundOrDropped": "بررسی کنید که Omi شارژ داشته باشد و چراغش قرمز باشد. آن را نزدیک گوشی‌تان نگه دارید و دوباره تلاش کنید.",
     "pairingBondRecovery": "Forget Omi in your phone’s Bluetooth settings, then try pairing again.",
     "pairingHowTo": "How to pair",
     "firstCaptureWatchInstructions": "Open Omi on your Apple Watch and tap Record. Allow microphone access if asked. Your capture will sync to Omi on this phone.",
@@ -11743,7 +11743,7 @@
     "trialUpsellRenewalTerms": "بعد از {days} روز طرح پولی شما با قیمت زیر شروع می‌شود، مگر اینکه قبل از آن لغو کنید. لغو از تنظیمات، سپس طرح و استفاده.",
     "trialUpsellClaim": "دریافت آزمایشی {days} روزه",
     "settingsUpgradeTrialSubtitle": "آزمایش رایگان {days} روزه را شروع کنید",
-    "pairingPowerOnTitle": "Omi را روشن کنید",
+    "pairingPowerOnTitle": "Omi خود را روشن کنید",
     "pairingPowerOnSubtitle": "یک بار دکمه را فشار دهید و نزدیک گوشی نگه دارید.",
     "walkthroughBackgroundRecordingNote": "همین. Omi به ضبط مکالمات شما در پس‌زمینه ادامه می‌دهد.",
     "noThanks": "نه، ممنون",
@@ -12295,10 +12295,13 @@
     "firstMemoryGotYourVoice": "صدایتان را شناختیم",
     "paywallTrialPerMonth": "{price}/ماه",
     "firstMemoryKeepTalking": "به صحبت ادامه دهید…",
+    "pairingEmptyWake": "چراغی روشن نیست؟ یک بار دکمه Omi را فشار دهید. هنوز روشن نشد؟ آن را شارژ کنید.",
+    "pairingEmptyBlue": "چراغ آبی روشن است؟ اتصال Omi را از گوشی دیگر خود قطع کنید.",
+    "pairingEmptyRed": "چراغ قرمز ثابت یا چشمک‌زن است؟ Omi را نزدیک آیفون خود نگه دارید.",
     "pairingClosedCheckLight": "چراغی روشن نیست؟ یک بار دکمه را فشار دهید تا روشن شود.",
     "pairingClosedCheckCharge": "هنوز چراغ روشن نیست؟ چند دقیقه شارژش کنید.",
     "pairingClosedCheckNear": "دستگاهتان را کنار تلفن خود نگه دارید و دوباره امتحان کنید.",
-    "pairingPickerClosed": "پنجره جفت‌سازی بسته شد.",
+    "pairingPickerClosed": "هیچ دستگاهی انتخاب نشد.",
     "syncCardNoNewRecordings": "ضبط جدیدی برای همگام‌سازی نیست",
     "localAudioKeepRecentConfirmTitle": "فقط ۷ روز اخیر نگه داشته شود؟",
     "pairingSetupFailed": "راه‌اندازی کامل نشد. دستگاه را نزدیک گوشی‌تان نگه دارید و دوباره تلاش کنید.",
@@ -12331,7 +12334,7 @@
     "speakerClipStop": "توقف کلیپ",
     "localAudioKeepAlwaysSubtitle": "همه ضبط‌ها در این گوشی می‌مانند.",
     "firstMemoryTranscriptPlaceholder": "هنگام صحبت، حرف‌هایتان اینجا نمایش داده می‌شوند.",
-    "pairingPickerUnavailable": "پنجره جفت‌سازی باز نشد. لحظه‌ای دیگر دوباره تلاش کنید.",
+    "pairingPickerUnavailable": "شروع اتصال ممکن نشد. کمی بعد دوباره تلاش کنید.",
     "pairingLookingForDevice": "در حال پیدا کردن دستگاه…",
     "localAudioKeepRecentConfirmAction": "حذف صداهای قدیمی‌تر",
     "firstMemoryMicrophoneNeeded": "Omi برای شنیدن صدای شما به میکروفون نیاز دارد.",
@@ -12342,7 +12345,7 @@
     "firstMemoryFreeTalkTitle": "درباره هفته‌تان به Omi بگویید",
     "onTheWayMovingFromOmi": "صدا از Omi شما به این گوشی منتقل می‌شود. گفتگوها با رسیدن صدا تکمیل می‌شوند.",
     "pairingConnectFailed": "اتصال برقرار نشد. بررسی کنید چراغ قرمز باشد و دستگاه کنار تلفنتان قرار داشته باشد، یا دستگاه دیگری انتخاب کنید.",
-    "permissionPrimingLocationBody": "Omi مکان هر گفتگو را یادداشت می‌کند تا بعداً بتوانید آن را بر اساس مکان پیدا کنید. هر زمان بخواهید می‌توانید این گزینه را در تنظیمات تغییر دهید.",
+    "permissionPrimingLocationBody": "Omi از موقعیت مکان شما برای ثبت مکان گفتگوها و ارائه پاسخ‌های محلی در گفتگو (مانند آب‌وهوا و مکان‌های نزدیک) به کمک هوش مصنوعی و جستجوی وب استفاده می‌کند. می‌توانید این مورد را هر زمان در تنظیمات تغییر دهید.",
     "deviceOnboardingEndConversationSaved": "ذخیره شد. گفتگوی جدید آغاز شد.",
     "permissionPrimingNotificationsCta": "اجازه دادن به اعلان‌ها",
     "localAudioKeepUntilDeleted": "تا وقتی حذفش کنید",
@@ -12359,7 +12362,7 @@
     "pairingWakeStepClose": "آن را کنار تلفنتان نگه دارید و روی ادامه بزنید.",
     "pairingChooseDifferentDevice": "انتخاب دستگاهی دیگر",
     "pairingStillConnecting": "هنوز در حال اتصال است… بررسی کنید چراغ قرمز باشد و دستگاه درست کنار تلفنتان قرار داشته باشد.",
-    "pairingSwitchingDevice": "در حال توقف این دستگاه…",
+    "pairingSwitchingDevice": "در حال قطع این اتصال…",
     "pairingHelpTitle": "راهنمای جفت‌شدن",
     "pairingHelpLightTitle": "معنی چراغ",
     "pairingHelpLightRed": "قرمز: روشن و آمادهٔ جفت‌شدن",
@@ -12412,7 +12415,7 @@
     "pairingRemoveDevice": "حذف از Omi",
     "pairingRemoveDeviceFailed": "حذف این دستگاه ممکن نشد. دوباره تلاش کنید یا آن را از تنظیمات > Omi > لوازم جانبی حذف کنید.",
     "pairingPairNewDevice": "جفت‌سازی دستگاه جدید",
-    "pairingNewDeviceHint": "دستگاه‌هایی که قبلاً روی این گوشی راه‌اندازی شده‌اند در فهرست بالا دیده می‌شوند و هنگام جفت‌کردن دستگاه جدید ظاهر نمی‌شوند. در فهرست نیست؟ آن را روشن کنید، نزدیک گوشی خود نگه دارید و سپس آن را جفت کنید.",
+    "pairingNewDeviceHint": "قبلاً این دستگاه را متصل کرده‌اید؟ آن را از فهرست بالا انتخاب کنید. برای دستگاه جدید، آن را روشن کنید و نزدیک گوشی‌تان نگه دارید.",
     "voiceSetupTitle": "به Omi یاد بدهید صداها را تشخیص دهد",
     "voiceSetupProgress": "{done}/{total} انجام‌شده",
     "voiceSetupReadyTitle": "تشخیص صدا روشن است",
@@ -12909,11 +12912,11 @@
     "freshSamplePlace": "قهوه با Sam",
     "freshSamplePlaceDetail": "مرکز شهر · ۱۰:۳۰",
     "freshNotificationsOffTitle": "اطلاع‌رسانی‌ها خاموش است",
-    "freshNotificationsOffBody": "وقتی خلاصه یا وظیفه‌ای آماده شود، باخبر نمی‌شوید.",
+    "freshNotificationsOffBody": "وقتی خلاصه‌ها یا وظایف آماده می‌شوند، هشداری دریافت نمی‌کنید.",
     "freshLocationOffTitle": "مکان خاموش است",
     "freshLocationOffBody": "محل انجام گفتگوهایتان نشان داده نمی‌شود.",
     "freshTurnOnInSettings": "روشن کردن در تنظیمات",
-    "freshContinueWithout": "ادامه بدون آن",
+    "freshContinueWithout": "در هر صورت ادامه دهید",
     "freshMoreLanguages": "زبان‌های بیشتر",
     "freshRedLightReady": "چراغ قرمز یعنی آمادهٔ اتصال است.",
     "freshKickerTour": "آشنایی",
@@ -12927,9 +12930,9 @@
     "freshVoiceHeadphonesDetail": "خصوصی، فقط در گوش شما",
     "freshVoiceAlwaysDetail": "بلندگوی تلفن، وقتی هدفون وصل نیست",
     "freshKickerPower": "روشن و خاموش",
-    "freshTurnOffTitle": "بیایید خاموش کردن Omi را یاد بگیرید",
+    "freshTurnOffTitle": "Omi خود را خاموش کنید",
     "freshTurnOffDetail": "چراغ خاموش می‌شود و Omi هم خاموش می‌شود",
-    "freshTurnOnTitle": "بیایید روشن کردن Omi را یاد بگیرید",
+    "freshTurnOnTitle": "Omi خود را دوباره روشن کنید",
     "freshTurnOnPress": "دکمه را یک بار فشار دهید",
     "freshTurnOnDetail": "Omi می‌لرزد و دوباره ضبط را شروع می‌کند",
     "freshLightBlue": "آبی",
@@ -13017,5 +13020,30 @@
     "connectDotSetUp": "راه‌اندازی در Dot",
     "homeOfflineUpdated": "آفلاین · {time} به‌روزرسانی شد",
     "homeCouldNotRefreshUpdated": "بازخوانی نشد · {time} به‌روزرسانی شد",
-    "homeLastUpdated": "آخرین به‌روزرسانی: {time}"
+    "homeLastUpdated": "آخرین به‌روزرسانی: {time}",
+    "batteryAfterFirstCharge": "باتری پس از اولین شارژ نمایش داده می‌شود (حدود ۲۰ تا ۳۰ دقیقه)",
+    "batteryChargingFirstReading": "درحال شارژ باتری · نمایش تا حدود ۲۰ تا ۳۰ دقیقه دیگر",
+    "batteryFirstChargeSheetTitle": "نمایش باتری",
+    "batteryFirstChargeSheetBody": "درصد باتری Omi شما پس از اولین شارژ قابل اعتماد می‌شود. تا آن زمان، آن را پنهان می‌کنیم تا عدد نادرستی نبینید.",
+    "batteryFirstChargeReliableLabel": "نمایش قابل اعتماد",
+    "batteryFirstChargeReliableValue": "حدود ۲۰ تا ۳۰ دقیقه روی شارژر",
+    "batteryFirstChargeFullLabel": "شارژ کامل",
+    "batteryFirstChargeFullValue": "حدود ۴۵ تا ۶۰ دقیقه",
+    "batteryFirstChargeUnplugTip": "هنگام شارژ، ممکن است نمایش پنهان بماند تا زمانی که Omi را برای لحظه‌ای از شارژر بردارید.",
+    "useLocationInChat": "استفاده از موقعیت مکان در گفتگو",
+    "useLocationInChatDesc": "موقعیت مکان خود را با گفتگوی Omi و جستجوی وب به اشتراک بگذارید تا پاسخ‌های محلی مانند آب‌وهوا و مکان‌های نزدیک دریافت کنید.",
+    "pairingTurnBluetoothOn": "روشن کردن بلوتوث",
+    "pairingAndroidBluetoothOff": "بلوتوث خاموش است. برای یافتن Omi خود آن را روشن کنید.",
+    "pairingBluetoothWaiting": "Omi به محض آماده شدن بلوتوث جستجو را شروع می‌کند.",
+    "pairingBluetoothUnavailable": "تنظیمات بلوتوث گوشی خود را بررسی کنید و دوباره تلاش کنید.",
+    "pairingNearbyDevices": "اجازه دستگاه‌های نزدیک",
+    "pairingNearbyReason": "Omi برای یافتن و اتصال به دستگاه پوشیدنی شما به این مجوز نیاز دارد.",
+    "pairingLocationReason": "این نسخه از اندروید برای یافتن Omi شما به دسترسی به موقعیت مکانی نیاز دارد.",
+    "pairingNearbySettings": "در تنظیمات، روی مجوزها ضربه بزنید و دستگاه‌های نزدیک را برای Omi مجاز کنید.",
+    "pairingLocationSettings": "در تنظیمات، روی مجوزها ضربه بزنید و موقعیت مکانی را برای Omi هنگام استفاده از اپلیکیشن مجاز کنید.",
+    "pairingBluetoothOffTitle": "بلوتوث را روشن کنید",
+    "pairingBluetoothWaitingTitle": "در انتظار بلوتوث",
+    "pairingBluetoothUnavailableTitle": "بلوتوث در دسترس نیست",
+    "setupGetOmiDevice": "خرید Omi",
+    "pairingErrorTryAgain": "اتصال برقرار نشد. دوباره تلاش کنید."
 }

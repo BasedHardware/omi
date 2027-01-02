@@ -19,7 +19,10 @@ from utils.http_client import (
     safe_request_target,
     UnsafeWebhookURLError,
     get_pinned_delivery_client,
-    get_webhook_client,
+    TOOL_BODY_CAP,
+    WEBHOOK_BODY_CAP,
+    ResponseTooLarge,
+    send_bounded,
     get_webhook_circuit_breaker,
     get_webhook_semaphore,
     latest_wins_start,
@@ -57,7 +60,7 @@ from models.chat import Message
 from models.conversation import Conversation
 from models.transcript_segment import transcript_segment_for_client
 from models.conversation_enums import ConversationSource
-from utils.conversations import history_gate
+from utils.conversations import history_gate, search_disclosure
 from utils.conversations.factory import deserialize_conversations
 from utils.conversations.outgoing import as_sent
 from utils.conversations.render import conversations_to_string
@@ -369,17 +372,20 @@ async def trigger_external_integrations(
                     headers.update(
                         transport.delivery_headers(uid, url, payload, idempotency_key=idempotency_key or None)
                     )
-                client = get_pinned_delivery_client() if transport else get_webhook_client()
+                client = get_pinned_delivery_client()
                 try:
                     await check_delivery(uid, event_type='app_conversation', again=True)
-                    response = await client.post(
+                    response = await send_bounded(
+                        client,
+                        'POST',
                         pinned_url,
+                        max_bytes=WEBHOOK_BODY_CAP,
                         json=payload,
                         headers=headers,
                         extensions=pin_kwargs['extensions'],
                         follow_redirects=False,
                     )
-                except (httpx.RequestError, TimeoutError) as e:
+                except (httpx.RequestError, TimeoutError, ResponseTooLarge) as e:
                     is_timeout = isinstance(e, (httpx.TimeoutException, TimeoutError))
                     journey_attempt.fail('upstream_timeout' if is_timeout else 'provider_error')
                     cb.record_failure()
@@ -550,14 +556,13 @@ async def trigger_realtime_integrations(
     source: str | None = None,
     *,
     client_kind: ClientKind = 'unknown',
+    live_check=None,
     ownership=None,
 ):
     logger.debug(f"trigger_realtime_integrations {uid}")
     """REALTIME STREAMING"""
     if ownership is not None:
         await ownership.check()
-    elif await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
-        return {}
     return await _async_trigger_realtime_integrations(
         uid,
         segments,
@@ -565,6 +570,7 @@ async def trigger_realtime_integrations(
         source=source,
         client_kind=bounded_client_kind(client_kind),
         ownership=ownership,
+        live_check=live_check,
     )
 
 
@@ -588,7 +594,7 @@ def _retrieve_contextual_memories(uid: str, user_context):
             return []
         conversation_ids = keyword_search_conversation_ids(uid=uid, query=question, limit=5)
         convos = conversations_db.get_conversations_by_id(uid, conversation_ids) if conversation_ids else []
-        return [c for c in history_gate.apply(uid, convos) if not c.get('is_locked')]
+        return search_disclosure.cards(uid, [c for c in history_gate.apply(uid, convos) if not c.get('is_locked')])
     with generated_compute_scope(uid):
         vector = generate_embedding(question) if isinstance(question, str) and question else [0] * 3072
     logger.info(f"query_vectors vector: {vector[:5]}")
@@ -611,7 +617,7 @@ def _retrieve_contextual_memories(uid: str, user_context):
         dates=filter_list('dates'),
     )
     convos = conversations_db.get_conversations_by_id(uid, memories_id)
-    return [c for c in history_gate.apply(uid, convos) if not c.get('is_locked')]
+    return search_disclosure.cards(uid, [c for c in history_gate.apply(uid, convos) if not c.get('is_locked')])
 
 
 def _hit_proactive_notification_rate_limits(uid: str, app: App):
@@ -774,7 +780,9 @@ def _process_proactive_notification(uid: str, app: App, data, ownership=None):
         # from here, so an unguarded build silently dropped the proactive notification every run
         # until the bad row aged out of the last-10 window. deserialize_many_safe (#8882) is the
         # shared safe-deserialize path for exactly this class.
-        chat_messages = list(reversed(Message.deserialize_many_safe(get_app_messages(uid, app.id, limit=10))))
+        chat_messages = list(
+            reversed(Message.deserialize_many_safe(get_app_messages(uid, app.id, limit=10, for_model=True)))
+        )
 
     # Build prompt with substitutions
     for param in filter_scopes:
@@ -897,10 +905,13 @@ async def _async_trigger_realtime_audio_bytes(uid: str, sample_rate: int, data: 
                     return  # Check again after acquiring semaphore
                 if transport:
                     headers.update(transport.raw_delivery_headers(uid, url, body))
-                client = get_pinned_delivery_client() if transport else get_webhook_client()
+                client = get_pinned_delivery_client()
                 await check_delivery(uid, event_type='app_audio', fresh=False)
-                response = await client.post(
+                response = await send_bounded(
+                    client,
+                    'POST',
                     pinned_url,
+                    max_bytes=WEBHOOK_BODY_CAP,
                     content=body,
                     headers=headers,
                     extensions=pin_kwargs['extensions'],
@@ -944,6 +955,7 @@ async def _async_trigger_realtime_integrations(
     source: str | None = None,
     *,
     client_kind: ClientKind = 'unknown',
+    live_check=None,
     ownership=None,
 ) -> dict:
     if ownership is not None:
@@ -951,6 +963,11 @@ async def _async_trigger_realtime_integrations(
     apps: List[App] = await run_blocking(db_executor, get_available_apps, uid, enabled_only=True)
     filtered_apps = [app for app in apps if app.triggers_realtime() and app.enabled]
     if not filtered_apps:
+        return {}
+
+    if ownership is None and await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
+        return {}
+    if live_check is not None and not await live_check():
         return {}
 
     results = {}
@@ -994,19 +1011,25 @@ async def _async_trigger_realtime_integrations(
             return
 
         payload = {"session_id": uid, "segments": [transcript_segment_for_client(s) for s in segments]}
+        effect_begun = False
         try:
             headers = dict(pin_kwargs['headers'])
             async with get_webhook_semaphore():
                 if transport:
                     headers.update(transport.delivery_headers(uid, url, payload))
-                client = get_pinned_delivery_client() if transport else get_webhook_client()
+                client = get_pinned_delivery_client()
                 if ownership is not None:
                     await ownership.check()
                     if not await ownership.begin(webhook_effect):
                         return
+                    effect_begun = True
                 await check_delivery(uid, event_type='app_transcript', fresh=False)
-                response = await client.post(
+                # Proactive notification prompts allow up to 128,000 characters (<= 512 KiB in UTF-8).
+                response = await send_bounded(
+                    client,
+                    'POST',
                     pinned_url,
+                    max_bytes=TOOL_BODY_CAP,
                     json=payload,
                     headers=headers,
                     extensions=pin_kwargs['extensions'],
@@ -1015,6 +1038,7 @@ async def _async_trigger_realtime_integrations(
             if response.status_code < 200 or response.status_code >= 300:
                 if ownership is not None:
                     await ownership.finish(webhook_effect)
+                    effect_begun = False
                     await ownership.check()
                 journey_attempt.fail('upstream_rejected')
                 cb.record_failure()
@@ -1030,6 +1054,7 @@ async def _async_trigger_realtime_integrations(
 
             journey_attempt.succeed()
             if ownership is not None:
+                effect_begun = False
                 if not await ownership.finish(webhook_effect):
                     raise AppIntegrationOwnershipLost('app integration request token was lost')
                 await ownership.check()
@@ -1105,6 +1130,7 @@ async def _async_trigger_realtime_integrations(
                 journey_attempt.fail('dependency_unavailable')
             if ownership is not None:
                 await ownership.finish(webhook_effect)
+                effect_begun = False
             return
         except (AppIntegrationAccountBlocked, AppIntegrationOwnershipLost):
             raise
@@ -1113,6 +1139,9 @@ async def _async_trigger_realtime_integrations(
             cb.record_failure()
             error_str = type(e).__name__
             if ownership is not None:
+                if effect_begun:
+                    await ownership.finish(webhook_effect)
+                    effect_begun = False
                 try:
                     await ownership.check()
                 except (AppIntegrationAccountBlocked, AppIntegrationOwnershipLost):

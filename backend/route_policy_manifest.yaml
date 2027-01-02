@@ -123,7 +123,6 @@ routes:
   - {route_type: http, method: POST, path: /v1/users/waiting-room, policy: {review_status: reviewed, auth: {mechanisms: [firebase_id_token, admin_key_uid_prefix], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: "none", key_subject: none, enforcement: none, placement: none}, timeout_class: default_method, surface: first_party_app, visibility: first_party, data_domain: user_profile, deprecation: {state: active}, owner: backend}}
   - {route_type: http, method: GET, path: /v1/users/budget-choice, policy: {review_status: reviewed, auth: {mechanisms: [firebase_id_token, admin_key_uid_prefix], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: "users:budget_choice", key_subject: uid, enforcement: fail_closed, placement: dependency}, timeout_class: default_method, surface: first_party_app, visibility: first_party, data_domain: user_profile, deprecation: {state: active}, owner: backend}}
   - {route_type: http, method: PUT, path: /v1/users/budget-choice, policy: {review_status: reviewed, auth: {mechanisms: [firebase_id_token, admin_key_uid_prefix], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: "users:budget_choice", key_subject: uid, enforcement: fail_closed, placement: dependency}, timeout_class: default_method, surface: first_party_app, visibility: first_party, data_domain: user_profile, deprecation: {state: active}, owner: backend}}
-  - {route_type: http, method: GET, path: /v2/sync-local-files/held-audio, policy: {review_status: reviewed, auth: {mechanisms: [firebase_id_token, admin_key_uid_prefix], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: "sync:held_local_replay", key_subject: uid, enforcement: fail_closed, placement: dependency}, timeout_class: default_method, surface: first_party_app, visibility: first_party, data_domain: conversations, deprecation: {state: active}, owner: backend}}
   - {route_type: http, method: GET, path: "/v2/sync-local-files/held-audio/{segment_id}/audio", policy: {review_status: reviewed, auth: {mechanisms: [firebase_id_token, admin_key_uid_prefix], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: "sync:held_local_replay", key_subject: uid, enforcement: fail_closed, placement: dependency}, timeout_class: default_method, surface: first_party_app, visibility: first_party, data_domain: conversations, deprecation: {state: active}, owner: backend}}
   - {route_type: http, method: POST, path: /v2/sync-local-files/held-audio/commit, policy: {review_status: reviewed, auth: {mechanisms: [firebase_id_token, admin_key_uid_prefix], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: "sync:held_local_replay", key_subject: uid, enforcement: fail_closed, placement: dependency}, timeout_class: default_method, surface: first_party_app, visibility: first_party, data_domain: conversations, deprecation: {state: active}, owner: backend}}
   - {route_type: http, method: DELETE, path: /v1/users/preferences/app, policy: {review_status: reviewed, auth: {mechanisms: [firebase_id_token, admin_key_uid_prefix], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: none, key_subject: none, enforcement: none, placement: none}, timeout_class: default_method, surface: first_party_app, visibility: first_party, data_domain: user_profile, deprecation: {state: active}, owner: backend}}
@@ -1976,29 +1975,6 @@ routes:
       owner: backend
   - route_type: http
     method: GET
-    path: /v1/goals/{goal_id}
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-        placement: dependency
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: unknown
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: GET
     path: /v1/conversations/{conversation_id}/action-items/count
     policy:
       review_status: reviewed
@@ -2368,29 +2344,6 @@ routes:
   - route_type: http
     method: POST
     path: /v1/candidates/{candidate_id}/reject
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-        placement: dependency
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: unknown
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: GET
-    path: /v1/goals/canonical/list
     policy:
       review_status: reviewed
       auth:
@@ -2893,52 +2846,6 @@ routes:
       surface: first_party_app
       visibility: first_party
       data_domain: user_profile
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: PUT
-    path: /v1/users/location-context-consent
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-        placement: dependency
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: user_profile
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: POST
-    path: /v1/action-items/restore-legacy-conversation-items
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-        placement: dependency
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: action_items
       deprecation:
         state: active
       owner: backend

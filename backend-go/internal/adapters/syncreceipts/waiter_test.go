@@ -237,7 +237,17 @@ func TestOpenWaitsShareOneSubscriptionConnection(t *testing.T) {
 			answers <- got
 		}()
 	}
-	time.Sleep(time.Second) // Every wait has read its notes and is parked on the hub.
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for f.waiter.Hub.Waiting() != waits {
+		select {
+		case <-tick.C:
+		case <-answers:
+			t.Fatal("wait returned before all registrations")
+		case <-t.Context().Done():
+			t.Fatal("waits did not register")
+		}
+	}
 	runtime.ReadMemStats(&after)
 	t.Logf("%d open waits: %.1f KiB heap each", waits, float64(after.HeapAlloc-before.HeapAlloc)/waits/1024)
 	numsub, err := redis.Do(t.Context(), "PUBSUB", "NUMSUB", "sync_receipt_ready:"+owners[0], "sync_receipt_ready:"+owners[waits-1])

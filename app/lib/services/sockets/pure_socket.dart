@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/status.dart' as socket_channel_status;
 import 'package:web_socket_channel/web_socket_channel.dart';
@@ -80,6 +81,12 @@ class PureSocket implements ListenProgress {
       : _headersProvider =
             headersProvider ?? (() => buildHeaders(requireAuthCheck: true, url: url, forWebSocket: true)),
         _extraHeaders = Map.unmodifiable(extraHeaders);
+
+  @visibleForTesting
+  void attachChannelForTesting(WebSocketChannel channel) {
+    _channel = channel;
+    _status = PureSocketStatus.connected;
+  }
 
   @override
   void setListener(IPureSocketListener listener) {
@@ -203,7 +210,6 @@ class PureSocket implements ListenProgress {
   @override
   Future disconnect() async {
     DebugLogManager.logEvent('pure_socket_disconnecting', {'url': url, 'current_status': _status.toString()});
-    if (_status == PureSocketStatus.disconnected && _channel == null) return;
     Logger.debug("[Socket] disconnect");
     onClosed(_channel?.closeCode);
   }
@@ -216,6 +222,7 @@ class PureSocket implements ListenProgress {
 
   @override
   void onClosed([int? closeCode]) {
+    if (_status == PureSocketStatus.disconnected && _channel == null) return;
     _status = PureSocketStatus.disconnected;
     _retireChannel();
     final closeReason = _getCloseCodeReason(closeCode);
@@ -279,6 +286,10 @@ class PureSocket implements ListenProgress {
 
   @override
   void send(message) {
-    _channel?.sink.add(message);
+    try {
+      _channel?.sink.add(message);
+    } catch (error, stackTrace) {
+      onError(error, stackTrace);
+    }
   }
 }

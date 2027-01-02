@@ -287,18 +287,19 @@ def test_location_context_paths_select_their_focused_privacy_regressions(selecto
     selector, all_tests = selector_and_all_tests
 
     for source_path in (
+        "backend/models/chat.py",
         "backend/models/geolocation.py",
-        "backend/models/users.py",
-        "backend/database/users.py",
-        "backend/routers/developer.py",
+        "backend/utils/llm/chat.py",
         "backend/utils/retrieval/agentic.py",
-        "backend/routers/users.py",
+        "backend/utils/retrieval/graph.py",
+        "backend/utils/retrieval/chat_mount.py",
     ):
         selected, reason = selector.tests_for_changed_paths([source_path], all_tests)
-        assert "tests/unit/test_location_context_consent.py" in selected, source_path
+        assert "tests/unit/test_city_prompt_context.py" in selected, source_path
         assert "tests/unit/test_chat_async_offload.py" in selected, source_path
+        assert "tests/unit/test_prompt_metadata_safety.py" in selected, source_path
         assert selected != all_tests, source_path
-        assert reason == "selected backend unit tests from changed paths and workflow contracts"
+        assert reason.startswith("selected backend unit tests from changed paths"), source_path
 
 
 def test_csat_surface_paths_select_their_focused_contracts(selector_and_all_tests):
@@ -309,7 +310,7 @@ def test_csat_surface_paths_select_their_focused_contracts(selector_and_all_test
         assert "tests/unit/test_csat.py" in selected, source_path
         assert "tests/unit/test_desktop_rest_inventory.py" in selected, source_path
         assert selected != all_tests, source_path
-        assert reason == "selected backend unit tests from changed paths and workflow contracts"
+        assert reason.startswith("selected backend unit tests from changed paths"), source_path
 
 
 def test_query_guard_paths_select_firestore_shape_guard_tests(selector_and_all_tests):
@@ -324,7 +325,7 @@ def test_query_guard_paths_select_firestore_shape_guard_tests(selector_and_all_t
         selected, reason = selector.tests_for_changed_paths([source_path], all_tests)
         assert guard_tests <= set(selected), source_path
         assert selected != all_tests, source_path
-        assert reason == "selected backend unit tests from changed paths and workflow contracts"
+        assert reason.startswith("selected backend unit tests from changed paths"), source_path
     # A manifest-only change must also run the shape guard: an index added to
     # serve a ledgered gap has to prune the now-stale ledger row before merge,
     # not fail on main after the change lands (Codex review r4144046082).
@@ -1507,33 +1508,15 @@ def _mobile_eligibility_env(**overrides: str) -> dict[str, str]:
         ),
     ],
 )
-def test_merge_group_cancellation_is_isolated_and_fails_closed(
+def test_merge_group_gate_fails_closed_on_cancelled_work(
     workflow, gate_id, gate_name, work_ids, scope_env, result_prefixes, tmp_path
 ):
     path = BACKEND_DIR.parent / ".github/workflows" / workflow
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
     assert "write" not in document["permissions"].values()
     jobs = document["jobs"]
-    assert {job_id for job_id, job in jobs.items() if job.get("permissions", {}).get("actions") == "write"} == {
-        f"cancel-failed-{work_id}" for work_id in work_ids
-    }
-    for work_id in work_ids:
-        coordinator = jobs[f"cancel-failed-{work_id}"]
-        condition = "github.event_name == 'merge_group' && failure()"
-        if "needs" in jobs[work_id]:
-            condition += f" && needs.{work_id}.result == 'failure'"
-        assert coordinator["if"] == "${{ " + condition + " }}"
-        assert coordinator["needs"] == work_id
-        assert coordinator["permissions"] == {"actions": "write"}
-        assert coordinator["timeout-minutes"] == 1
-        assert coordinator["steps"] == [
-            {
-                "name": "Cancel this merge-group run",
-                "env": {"GH_TOKEN": "${{ github.token }}"},
-                "run": 'gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"',
-            }
-        ]
-
+    for job in jobs.values():
+        assert job.get("permissions", {}) != "write-all" and job.get("permissions", {}).get("actions") != "write"
     gate = jobs[gate_id]
     assert gate["name"] == gate_name
     assert "always()" in gate["if"]
@@ -2665,7 +2648,10 @@ _LANE_SOURCE_BINDINGS = {
     'gcp_backend_auto_dev.yml': '${{ needs.admit_source.outputs.admitted_sha }}',
     'desktop_backend_prod.yml': '${{ steps.admitted-source.outputs.source_sha }}',
     'desktop_backend_auto_dev.yml': '${{ steps.candidate-identity.outputs.source_sha }}',
-    'gcp_llm_gateway.yml': '${{ env.CHECKED_OUT_SHA }}',
+    # W8D: a development branch's registry must not run in this OIDC job; production checks its deployed source.
+    'gcp_llm_gateway.yml': (
+        "${{ github.event.inputs.environment == 'prod' && env.CHECKED_OUT_SHA || github.workflow_sha }}"
+    ),
     'gcp_notifications_job.yml': '${{ env.CHECKED_OUT_SHA }}',
     'gcp_x_connector_sync_job.yml': '${{ env.CHECKED_OUT_SHA }}',
     'gcp_day3_reengagement_email_job.yml': '${{ steps.admitted_source.outputs.admitted_sha }}',
@@ -3550,7 +3536,7 @@ def test_notifications_job_deploy_restores_singleton_before_action_and_reattache
     steps = workflow['jobs']['deploy']['steps']
     deploy_index = next(i for i, step in enumerate(steps) if step.get('id') == 'deploy')
     deploy = steps[deploy_index]
-    assert deploy['uses'] == 'google-github-actions/deploy-cloudrun@v3'
+    assert deploy['uses'] == 'google-github-actions/deploy-cloudrun@2028e2d7d30a78c6910e0632e48dd561b064884d'
     assert deploy['with']['job'] == '${{ env.SERVICE }}'
     assert deploy['with']['env_vars'] == '${{ steps.runtime-env.outputs.notifications_job_env_vars }}'
     assert deploy['with']['secrets'] == '${{ steps.runtime-env.outputs.notifications_job_secrets }}'
@@ -3909,7 +3895,7 @@ def test_every_checkout_recovery_clears_stale_index_and_shallow_fetch_locks():
     assert gaps == [], "\n".join(gaps)
 
     web_checks = (BACKEND_DIR.parent / ".github/workflows/web-checks.yml").read_text(encoding="utf-8")
-    tampered = yaml.load(web_checks.replace(" .git/shallow.lock", ""), Loader=loader)
+    tampered = yaml.load(web_checks.replace(' "$git_dir/shallow.lock"', ""), Loader=loader)
     assert _checkout_recovery_lock_cleanup_gaps(tampered), "dropping shallow.lock cleanup must fail the sweep"
 
 

@@ -32,6 +32,7 @@ from prometheus_client import Counter, Gauge
 
 from config.capture_retention import RETAINED_AT
 from database import conversation_tombstones, home_visibility_index, recurring_voice_privacy
+from database.home_feed_fields import sync_hint
 from database.conversation_effect_fence import (
     ConversationEffectFenced,
     require_active_account,
@@ -480,10 +481,13 @@ def _prepare_rejoin(
         'discarded': False,
         'recording': False,
         'home_hidden': False,
-        'home_hidden_reason': None,
         'has_content': True,
         'summary_output_present': True,
     }
+    # _stage_rejoin verifies this exact revision in its transaction. A repeated
+    # batch should not clear an already explicit null and rotate the privacy token.
+    if 'home_hidden_reason' not in conv or conv['home_hidden_reason'] is not None:
+        patch['home_hidden_reason'] = None
     if not conv.get('language'):
         patch['language'] = language
     if started_at and not conv.get('started_at'):
@@ -539,6 +543,7 @@ def _stage_rejoin(tx: FirestoreTransaction, uid: str, plan: _ReplayWrite) -> Non
     recurring_voice_privacy.filter_processing_write(tx.transaction, user, encoded)
     patch['transcript_segments'] = encoded['transcript_segments']
     patch['transcript_segments_compressed'] = encoded['transcript_segments_compressed']
+    patch.update(sync_hint(current, has_sync=True))
     defer_held_rejoin(tx, uid, cid, home_visibility_index.stamp(patch, current))
 
 

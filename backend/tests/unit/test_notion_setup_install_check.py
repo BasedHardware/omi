@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -46,10 +47,11 @@ def enable(monkeypatch, notion, service_keys, connected):
     service.include_router(notion.router)
 
     class Service:
-        async def get(self, url, **kwargs):
+        @asynccontextmanager
+        async def stream(self, method, url, **kwargs):
             with patch.dict(os.environ, {'OMI_PLUGIN_VERIFY_KEYS': service_keys}):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(service)) as client:
-                    return await client.get(url)
+                    yield await client.request(method, url)
 
     record = {
         'id': APP,
@@ -68,8 +70,8 @@ def enable(monkeypatch, notion, service_keys, connected):
     monkeypatch.setattr(apps, 'get_available_app_by_id', lambda app_id, uid, *, fresh: record)
     monkeypatch.setattr(apps, 'safe_request_targets', lambda url: [(url, {'headers': {}, 'extensions': {}})])
     monkeypatch.setattr(apps, 'get_pinned_delivery_client', lambda: Service())
-    monkeypatch.setattr(apps, 'is_tester', lambda uid: False)
-    monkeypatch.setattr(apps, 'enable_app', lambda uid, app_id, counted: enabled.append(app_id))
+    monkeypatch.setattr(apps, 'can_tester_access_app', lambda uid, app_id: False)
+    monkeypatch.setattr(apps, 'enable_app', lambda uid, app_id, *args, **kwargs: enabled.append(app_id))
     api = FastAPI()
     api.include_router(apps.router)
     api.dependency_overrides[apps.auth.get_current_user_uid] = lambda: UID

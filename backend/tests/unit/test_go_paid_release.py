@@ -40,6 +40,8 @@ class Account:
         self.path = ('users', uid)
         self.db = StrictFirestore({self.path: {'subscription': subscription}})
         self.before_commit = None
+        self.db.project, self.db._database = 'demo-paid-release', 'test'
+        monkeypatch.setattr(users_db, 'get_data_plane_firestore_client', lambda: self.db)
         monkeypatch.setattr(users_db, 'db', self.db)
         monkeypatch.setattr(users_db, 'invalidate_subscription', lambda uid: None)
         monkeypatch.setattr(users_db, 'run_transactional', self.run)
@@ -77,7 +79,10 @@ def webhook(account):
 
 
 def refresh(account):
-    subscription_utils._persist_reconciled_subscription('owner', paid())
+    prior = Subscription.model_validate(account.user['subscription'])
+    subscription_utils._persist_reconciled_subscription(
+        'owner', paid(), subscription_utils.StripeSubscriptionWrite(prior, None, None)
+    )
 
 
 @pytest.mark.parametrize('order', [(refresh, webhook), (webhook, refresh), (webhook, webhook)])

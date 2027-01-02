@@ -74,6 +74,7 @@ class _MemoryCache:
 def marketplace(monkeypatch, app_doc):
     memory = _MemoryCache()
     redis = {}
+    monkeypatch.setattr(redis_db, 'get_app_grants', lambda uid, ids: {})
     monkeypatch.setattr(
         redis_db, 'r', SimpleNamespace(get=redis.get, set=lambda key, value, ex: redis.__setitem__(key, value))
     )
@@ -86,6 +87,7 @@ def marketplace(monkeypatch, app_doc):
     monkeypatch.setattr(apps_utils, 'get_private_apps', lambda uid: [])
     monkeypatch.setattr(apps_utils, 'get_public_unapproved_apps', lambda uid: [])
     monkeypatch.setattr(apps_utils, 'is_tester', lambda uid: False)
+    monkeypatch.setattr(apps_utils, 'can_tester_access_app', lambda uid, app_id: False)
     monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid, **_kw: False)
     for module in (apps_utils, apps_router):
         monkeypatch.setattr(module, 'get_enabled_apps', lambda uid: {'app-1'})
@@ -372,6 +374,7 @@ async def test_owner_mcp_tool_uses_credentials_from_storage(app_doc, monkeypatch
     app_doc.update(private=True, approved=False)
     monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid, *, fresh: False)
     monkeypatch.setattr(apps_utils, 'is_tester', lambda uid: False)
+    monkeypatch.setattr(apps_utils, 'can_tester_access_app', lambda uid, app_id: False)
     monkeypatch.setattr(app_tools, 'get_enabled_apps', lambda uid: {'app-1'})
     monkeypatch.setattr(app_tools, 'get_app_by_id_db', lambda app_id: copy.deepcopy(app_doc))
     monkeypatch.setattr(app_tools, 'is_app_webhook_disabled', lambda app_id: False)
@@ -731,6 +734,7 @@ def test_an_app_that_is_not_published_is_shown_to_its_owner_alone(app_routes, ap
     app_doc.update(flags)
     app_doc.pop('external_integration')
     monkeypatch.setattr(apps_utils, 'is_tester', lambda uid: True)
+    monkeypatch.setattr(apps_utils, 'can_tester_access_app', lambda uid, app_id: True)
 
     assert _one_app(app_routes.read(_SUGGESTED, 'owner'))['id'] == 'app-1'
     assert _one_app(app_routes.read(_DETAIL, 'owner'))['id'] == 'app-1'

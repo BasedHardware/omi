@@ -59,7 +59,7 @@ func (s *Store) HoldGPU(ctx context.Context, a queue.Admitting, leases []Lease, 
 		ready_at=statement_timestamp()+$4::bigint*interval '1 microsecond'
 		FROM unnest($2::text[],$3::text[]) AS held(chunk_key,reservation)
 		WHERE c.uid=$1 AND c.chunk_key=held.chunk_key AND c.reservation=held.reservation
-		AND c.route='gpu' AND c.state='reserved' AND c.authorized_at IS NULL`,
+		AND c.route IN ('gpu','cohere') AND c.state='reserved' AND c.authorized_at IS NULL`,
 		a.Tenant(), keys, reservations, pause.Microseconds())
 	return err
 }

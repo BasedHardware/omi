@@ -121,6 +121,7 @@ _conv_render_mod.conversation_to_citation_card = MagicMock(return_value={})
 _conv_render_mod.conversations_to_string = MagicMock(return_value="Formatted conversations")
 
 # The free-history gate has its own suite; here it hides nothing.
+_mod("utils.conversations.search_disclosure").cards = lambda _uid, rows, **kwargs: rows
 _history_gate_mod = _mod("utils.conversations.history_gate")
 _history_gate_mod.search_note = MagicMock(return_value='')
 _history_gate_mod.apply = lambda _uid, rows: list(rows)

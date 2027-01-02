@@ -26,7 +26,6 @@ class ProcessingTrigger(str, Enum):
     SYNC_UPDATE = 'sync_update'  # offline sync created or appended to it
     FIRST_OPEN = 'first_open'  # deferred enrichment when the user opens it
     BACKLOG_CHOICE = 'backlog_choice'  # authenticated explicit funded-backlog consent
-    FIRST_WEEK_FORCED_CLOSE = 'first_week_forced_close'  # bounded first-week spend override; summary only
     USER_REPROCESS = 'user_reprocess'  # the user asked to reprocess it
     MERGE = 'merge'  # the user merged conversations into it
     SMART_MERGE = 'smart_merge'  # a finished conversation was folded into this survivor
@@ -71,7 +70,6 @@ PROCESSING_MODES: Mapping[ProcessingTrigger, ProcessingMode] = MappingProxyType(
         ProcessingTrigger.SYNC_UPDATE: ProcessingMode(True, True, _ASSESS),
         ProcessingTrigger.FIRST_OPEN: ProcessingMode(True, False, _KEEP),
         ProcessingTrigger.BACKLOG_CHOICE: ProcessingMode(True, True, _KEEP),
-        ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE: ProcessingMode(True, True, _KEEP),
         ProcessingTrigger.USER_REPROCESS: ProcessingMode(True, True, _KEEP),
         ProcessingTrigger.MERGE: ProcessingMode(True, False, _KEEP),
         # Regenerates an existing, already-kept survivor over its longer transcript:
@@ -101,7 +99,6 @@ REPROCESS_TRIGGERS = frozenset(
     {
         ProcessingTrigger.SYNC_UPDATE.value,
         ProcessingTrigger.BACKLOG_CHOICE.value,
-        ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE.value,
         ProcessingTrigger.HELD_BACKLOG_SUMMARY.value,
     }
 )
@@ -123,10 +120,8 @@ def held_summary_active() -> bool:
     return _HELD_SUMMARY.get()
 
 
-def reprocess_trigger(*, user_selected: bool = False, first_week_forced: bool = False) -> ProcessingTrigger:
-    """The trigger for a sync-path reprocess; a forced close outranks a backlog choice."""
-    if first_week_forced:
-        return ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE
+def reprocess_trigger(*, user_selected: bool = False) -> ProcessingTrigger:
+    """The trigger for a sync-path reprocess."""
     if user_selected:
         return ProcessingTrigger.BACKLOG_CHOICE
     return ProcessingTrigger.HELD_BACKLOG_SUMMARY if _HELD_SUMMARY.get() else ProcessingTrigger.SYNC_UPDATE

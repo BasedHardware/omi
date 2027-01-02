@@ -166,8 +166,3 @@ between the used and recorded policy. Its listen harness reuses the E2 Redis
 boundary to prove reconnect stability and that `policy_source=fallback` appears
 only when Redis fails. The `policy_window` characterization is also replayed
 from its stored policy part and policy ID.
-
-Run the complete matrix from `backend/` with
-`python scripts/policy_pairwise_sweep.py --seed 1`. The script prints factor,
-feasible-pair, row, simulation, spend and runtime totals. Scheduling that sweep
-nightly remains pending David; E3 adds no workflow.

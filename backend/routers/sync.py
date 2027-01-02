@@ -61,7 +61,7 @@ from utils.sync.resume_policy import ResumeCheck, may_resume
 from utils.sync.recovery_source import recovery_source_conversation
 from utils.sync.deleted_conversation import deleted_conversation_result, is_conversation_deleted
 from utils.sync import designed_refusal
-from utils.batch_pipeline import go_session_intake, late_rollover, record_wal_metrics
+from utils.batch_pipeline import go_session_intake, late_rollover, record_wal_metrics, recording_part_shadow
 from utils.batch_pipeline.go_engine import GO_STATUS_PREFIX as GO_BATCH_STATUS_PREFIX
 from utils.sync.go_batch_status import read_go_sync_job_status
 from database.account_deletion_marker import account_deletion_blocks_user_work
@@ -132,7 +132,7 @@ from utils.batch_pipeline.intake_support import empty_upload_response, status_re
 from utils.sync.assignment_errors import SyncAssignmentSuperseded
 from utils.analytics import record_sync_v1_usage as record_usage
 from utils.other import endpoints as auth
-from utils.other.request_deadline import reset_request_deadline, set_request_deadline
+from utils.other.request_deadline import request_deadline_at
 from utils.account_cutover.access import should_skip_background_account_mutation
 from utils.other.storage import (
     delete_rejected_upload_archives,
@@ -210,7 +210,8 @@ from utils.observability.stt_cap_dispatch import (
     record_phone_first_upload,
 )
 from config.firestore_read_levers import lever_enabled
-from utils.transcription_allowance import FIRST_PAIRING_WINDOW_REASON
+from database.firestore_tier_context import capture_subscription
+from utils.transcription_allowance import FIRST_PAIRING_WINDOW_REASON, PAID_RENEWAL_GRACE_REASON, TranscriptionAllowance
 from utils.subscription import (
     TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS,
     has_transcription_credits,
@@ -332,27 +333,35 @@ SESSION_CLAIM_TRAILING_SLACK_SECONDS = 60.0
 
 def _enrolled_upload_allowance(uid: str, scope: str, byok_request: bool = False):
     """Paid plans fall through. Named and full enforce free or missing subscriptions.
-    The phone-first canary also falls through on unknown plans and lookup errors.
+    The phone-first canary also falls through on unknown plans and unresolved pairing history.
     """
     try:
-        subscription = users_db.get_user_valid_subscription(uid, provision=False)
-        plan = getattr(subscription, 'plan', None)
-        plan = getattr(plan, 'value', plan)
-        if scope == 'percent':
-            # BYOK funding is not what the enforced resolver admits (Deepgram no longer serves), so a
-            # percentage user with BYOK keeps today's answer.
+        with capture_subscription(uid) as rows:
+            subscription = users_db.get_user_valid_subscription(uid, provision=False)
+    except Exception:
+        # The stored plan might be renewing. Never turn a failed read into a Free decision.
+        return TranscriptionAllowance('on_device', 0, 'allowance_unavailable')
+    plan = getattr(subscription, 'plan', None)
+    plan = getattr(plan, 'value', plan)
+    if scope == 'percent':
+        # BYOK and unknown plans keep the canary's existing monthly answer.
+        try:
             if plan != 'basic' or byok_request or users_db.is_byok_active(uid):
                 return None
-            allowance = resolve_transcription_allowance(
-                uid, enforce=True, subscription=subscription, provision_subscription=False
-            )
-            return None if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS else allowance
-        if subscription is not None and plan != 'basic':
+        except Exception:
             return None
-    except Exception:
-        if scope == 'percent':
-            return None
-    return resolve_transcription_allowance(uid, enforce=True)
+    elif subscription is not None and plan != 'basic':
+        return None
+    allowance = resolve_transcription_allowance(
+        uid,
+        enforce=True,
+        subscription=subscription,
+        stored_subscription=rows[-1] if rows else None,
+        provision_subscription=False,
+    )
+    if scope == 'percent' and allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
+        return None
+    return allowance
 
 
 router = APIRouter(route_class=MultipartMaxPartSizeRoute, dependencies=[Depends(sync_stage.require_http_stage)])
@@ -1196,7 +1205,9 @@ async def sync_local_files_v2(
         else None
     )
     if gate is not None and (
-        not gate.managed or upload_scope in ('named', 'full') or gate.reason == FIRST_PAIRING_WINDOW_REASON
+        not gate.managed
+        or upload_scope in ('named', 'full')
+        or gate.reason in (FIRST_PAIRING_WINDOW_REASON, PAID_RENEWAL_GRACE_REASON)
     ):
         should_lock = False
         allowance = gate
@@ -1216,7 +1227,7 @@ async def sync_local_files_v2(
             record_cloud_admission_refusal(allowance.reason, '429', upload_scope)
             return JSONResponse(
                 status_code=429,
-                headers={'Retry-After': '86400'},
+                headers={'Retry-After': '14400'},
                 content={
                     'code': 'cloud_admission_refused',
                     'detail': 'Transcription for this plan runs on the phone; local audio was not consumed',
@@ -1307,6 +1318,17 @@ async def sync_local_files_v2(
     )
     if refusal is not None:
         record_wal_metrics.observe_phone_clock(measurement_clock)
+        await recording_part_shadow.observe_early(
+            files,
+            filenames,
+            refusal,
+            uid=uid,
+            cid=conversation_id,
+            sid=recording_session_id,
+            source=source.value,
+            device=client_device_context.client_device_id,
+            clock=measurement_clock,
+        )
         return pace_conflict(refusal)
 
     # Create job_id early so we have it for the directory
@@ -2168,11 +2190,8 @@ async def _sync_status_deadline(request: Request):
     if budget is None:
         yield None
         return
-    token = set_request_deadline(budget.deadline - time.monotonic())
-    try:
+    with request_deadline_at(budget.deadline):
         yield budget
-    finally:
-        reset_request_deadline(token)
 
 
 @router.get("/v2/sync-local-files/{job_id}", response_model=SyncJobStatusResponse, response_model_exclude_none=True)
@@ -2678,7 +2697,7 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
         try:
             with PLAYBACK_BUILD_SECONDS.labels('file').time() if playback_on_demand() else nullcontext():
                 mp3_data = await run_blocking(
-                    sync_executor,
+                    postprocess_executor,
                     sync_playback.build_playback_artifact,
                     uid,
                     conversation_id,
@@ -2883,7 +2902,7 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
         try:
             with PLAYBACK_BUILD_SECONDS.labels('conversation').time() if demand else nullcontext():
                 mp3_size, spans = await run_blocking(
-                    sync_executor,
+                    postprocess_executor,
                     playback_build.ensure_conversation_artifact,
                     uid,
                     conversation_id,

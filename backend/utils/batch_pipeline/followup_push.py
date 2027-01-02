@@ -178,7 +178,7 @@ async def _flush(projector) -> None:
             continue
         hints = getattr(projector, 'followup_owners', None)
         if hints is not None:
-            hints.note(owner, [row])  # So a failed attempt can be retried in process (rule commit_wake).
+            hints.note(owner, [row])  # So a failed attempt can be retried in process.
         rows.append(row)
         count(SOURCE, 'requested')
     if rows:

@@ -4,6 +4,7 @@ GO_RECORD_SEAL: "false"
 GO_RECORDING_SHADOW: "false"
 SYNC_PART_CUSTODY: "false"
 SYNC_PART_TRANSCRIBE: "false"
+SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT: "1"
 # Rendering defaults creates no resources. Enabling this release only drains
 # durable admitted work; the lead separately controls backend admission cohorts.
 enabled: false
@@ -193,9 +194,9 @@ worker:
   prepareFlightEnabled: true
   projectionOutbox: true
   shadowRecoveryApiUrl: ""
-  # Omi flag store the worker reads per-owner rules from (reliability experiment
-  # commit_wake, docs/runbooks/omi-flags.md). An empty project leaves the store
-  # unconfigured: every rule reads off and the worker sends no commit wake.
+  # Omi flag store the worker reads per-owner rules from
+  # (docs/runbooks/omi-flags.md). An empty project leaves the store unconfigured:
+  # every rule reads off.
   flagStoreProject: ""
   flagStoreDatabase: ""
   # CPU strict-VAD shadow sampling percent; 0 disables the shadow (retired after workerSilenceDispositionEnabled shipped at 100%), 10/100 restore sampling.
@@ -476,3 +477,33 @@ audioSaver:
   checkShare: "0.01"
   serviceAccountName: go-playback-saver
   keySecret: go-playback-saver
+
+# SCA-11819: the Cohere GPU lane (ja, ko, zh, ar, vi), a release of its own from
+# <env>_omi_batch-pipeline-worker_cohere_values.yaml. workerd decides what enters the lane
+# (flag batch_cohere_lane) and sends back to a vendor what this pool does not finish.
+cohereWorker:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 2
+  targetQueueAgeSeconds: "60"
+  targetGpuBusyPerWorker: "0.7"
+  env:
+    BATCH_PIPELINE_COHERE2_VLLM_URL: "http://127.0.0.1:8000/v1/audio/transcriptions"
+    BATCH_PIPELINE_COHERE2_CONCURRENCY: "4"
+    # Both HPAs read the worker_flight histogram. Production defaults profiling off.
+    BATCH_PIPELINE_STAGE_PROFILING_ENABLED: "true"
+    BATCH_PIPELINE_WORKER_PROCESSES: "3"
+    BATCH_PIPELINE_WORKER_PIPELINE_DEPTH: "3"
+    BATCH_PIPELINE_MPS_ENABLED: "true"
+    BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT: "2500M"
+    BATCH_PIPELINE_MODEL_BATCH_SIZE: "8"
+    BATCH_PIPELINE_WINDOW_SECONDS: "90"
+    BATCH_PIPELINE_CONTEXT_SECONDS: "5"
+    BATCH_PIPELINE_PADDED_SECONDS: "800"
+    BATCH_PIPELINE_DIARIZER: pyannote
+    BATCH_PIPELINE_SHARED_EMBEDDING_TRUNK_ENABLED: "true"
+    BATCH_PIPELINE_VAD_SEGMENTATION_REUSE_ENABLED: "true"
+    BATCH_PIPELINE_DIARIZE_SPEECH_ONLY_ENABLED: "true"
+  resources:
+    requests: {cpu: "6", memory: 24Gi, nvidia.com/gpu: 1}
+    limits: {cpu: "8", memory: 26Gi, nvidia.com/gpu: 1}

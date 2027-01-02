@@ -98,6 +98,15 @@ func TestViewerRedisReadsAreKeyedByTheTenant(t *testing.T) {
 	t.Parallel()
 	b := open(t)
 	viewer, other := b.uid("viewer"), b.uid("other")
+	key := "users:" + viewer + ":app_grants"
+	b.do("HSET", key, "app-1", `["capability:chat"]`)
+	t.Cleanup(func() { b.do("DEL", key) })
+	if grant, err := b.store.Access(t.Context(), b.call(viewer), "app-1"); err != nil || !slices.Equal(grant, []string{"capability:chat"}) {
+		t.Fatalf("grant %v: %v", grant, err)
+	}
+	if grant, err := b.store.Access(t.Context(), b.call(other), "app-1"); err != nil || grant != nil {
+		t.Fatalf("other grant %v: %v", grant, err)
+	}
 	b.do("SADD", "users:"+viewer+":enabled_plugins", "app-1")
 	b.do("SET", "users:"+viewer+":paid_apps:app-1", "app-1")
 	t.Cleanup(func() { b.do("DEL", "users:"+viewer+":enabled_plugins", "users:"+viewer+":paid_apps:app-1") })
@@ -234,6 +243,10 @@ func TestDeletingRemembersAMarkerForItsLifetimeAndTreatsRestoredAsNotDeleting(t 
 	warm := b.counted(func() { blocked, err = b.store.Deleting(t.Context(), b.call(""), uids) })
 	if err != nil || !blocked[leaving] || warm != 0 {
 		t.Fatalf("inside its lifetime a marker is remembered: %v after %d reads, %v", blocked, warm, err)
+	}
+	b.put(docstore.MarkerCollection, staying, map[string]any{"wipe_status": "wipe_in_progress"})
+	if live, liveErr := b.store.CurrentDeleting(t.Context(), b.call(""), uids); liveErr != nil || live[leaving] || !live[staying] {
+		t.Fatalf("live markers = %v, %v", live, liveErr)
 	}
 	b.clock.advance(2 * time.Second)
 	if blocked, err = b.store.Deleting(t.Context(), b.call(""), uids); err != nil || blocked[leaving] {

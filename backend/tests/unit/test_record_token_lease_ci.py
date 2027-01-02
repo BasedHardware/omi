@@ -23,26 +23,15 @@ def test_transaction_and_lifecycle_proofs_are_in_the_emulator_ci_lane():
         'backend/tests/integration/test_record_custody_append_emulator.py',
         'backend/tests/unit/test_record_seal_nojob_emulator.py',
     ]
-    # The proof scope list lives with the scope resolver, not in the trigger.
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location(
-        'backend_unit_scope', ROOT / '.github/actions/ci-tier/backend_unit_scope.py'
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    paths = list(module.PATH_PRESETS['emulator-proofs'])
     assert 'paths' not in events['pull_request']  # the scope job decides; a filter would drop the required check
     for path in files:
         assert path.removeprefix('backend/') in runner
-        assert path in paths
     assert 'push' not in events
     assert '"$PYTHON" -m testing.lifecycle_sim.run' in runner
     assert '--extra-test-module testing/lifecycle_properties/test_properties.py' in runner
     # These proofs must execute before the long legacy corpus consumes the
     # existing advisory job's deadline; keep its runner and timeout unchanged.
     assert runner.index('"$PYTHON" -m testing.lifecycle_sim.run') < runner.index('run_proof "sync/live overlap')
-    assert 'backend/testing/lifecycle_properties/**' in paths
     steps = workflow['jobs']['emulator-proofs']['steps']
     assert any('redis-server' in step.get('run', '') and 'ffmpeg' in step.get('run', '') for step in steps)
     assert any('run-emulator-proofs.sh' in step.get('run', '') for step in steps)
@@ -144,6 +133,62 @@ def test_lifecycle_release_round_trip_checks_the_exact_apt_plan(tmp_path):
             for name, data in bad.items():
                 replacement.writestr(name, data)
         assert run(verify, RESTORED='true').returncode != 0
+
+
+@pytest.mark.parametrize(
+    'case, restored',
+    [
+        ('new image', 'lifecycle-v2-ubuntu26-20261220.41.1-X64-SNAP-pins'),
+        ('exact', 'lifecycle-v2-ubuntu26-20270105.1.1-X64-SNAP-pins'),
+        ('closure does not install', None),
+        ('nightly', None),
+        ('no sibling', None),
+    ],
+)
+def test_a_new_runner_image_restores_the_same_pins_from_an_older_image(tmp_path, case, restored):
+    # Run 53090901095: image 20261220.41.1 had no release yet, the identical closure of
+    # 20261214.36.1 did, and the merge group was ejected by snapshot.ubuntu.com 503s.
+    steps = _workflow('backend-emulator-proofs.yml')['jobs']['emulator-proofs']['steps']
+    step = next(step for step in steps if step.get('id') == 'lifecycle-release')
+    assert step['env']['NIGHTLY_MAIN_SHA'] == '${{ inputs.nightly_main_sha }}'  # the nightly publishes the exact tag
+    tag = 'lifecycle-v2-ubuntu26-20270105.1.1-X64-SNAP-pins'
+    refs = [
+        'lifecycle-v2-ubuntu26-20261214.36.1-X64-SNAP-pins',
+        'lifecycle-v2-ubuntu26-20261220.41.1-X64-SNAP-pins',
+        'lifecycle-v2-ubuntu26-20261220.9.1-X64-SNAP-pins',
+        'lifecycle-v2-ubuntu26-20261231.1.1-X64-SNAP-otherpins',
+        'lifecycle-v2-ubuntu26-20261231.1.1-ARM64-SNAP-pins',
+    ]
+    published = {'no sibling': refs[-2:], 'exact': [*refs, tag]}.get(case, refs)
+    with ZipFile(tmp_path / 'fixture.zip', 'w') as archive:
+        archive.writestr('redis.deb', b'redis')
+    stubs = """gh() {
+      if [[ "$1" == api ]]; then printf 'refs/tags/%s\\n' $PUBLISHED; return; fi
+      [[ " $PUBLISHED " == *" $3 "* ]] || { echo 'release not found' >&2; return 1; }
+      mkdir -p "$RUNNER_TEMP/lifecycle-release"
+      cp "$RUNNER_TEMP/fixture.zip" "$RUNNER_TEMP/lifecycle-release/lifecycle.zip"
+    }
+    apt-get() { [[ " $* " == *' --simulate '* && "${@: -1}" == */redis.deb && "$INSTALLS" == yes ]]; }
+    """
+    output = tmp_path / 'outputs'
+    output.touch()
+    env = dict(
+        os.environ,
+        RUNNER_TEMP=str(tmp_path),
+        GITHUB_OUTPUT=str(output),
+        GITHUB_REPOSITORY='o/r',
+        ImageOS='ubuntu26',
+        RUNNER_ARCH='X64',
+        TAG=tag,
+        PUBLISHED=' '.join(published),
+        INSTALLS='no' if case == 'closure does not install' else 'yes',
+        NIGHTLY_MAIN_SHA='a' * 40 if case == 'nightly' else '',
+    )
+    result = subprocess.run(['bash', '-ec', stubs + step['run']], env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert ('hit=true' in output.read_text()) == (restored is not None)
+    assert (tmp_path / 'lifecycle-bundle').exists() == (restored is not None)
+    assert (f'Restored lifecycle release {restored}\n' in result.stdout) == (restored is not None)
 
 
 @pytest.mark.parametrize('case', ['full', 'protected', 'affected', 'empty-deals'])

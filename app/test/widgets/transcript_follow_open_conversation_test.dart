@@ -21,8 +21,8 @@ import 'package:omi/pages/conversation_detail/widgets/transcript_tab.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/people_provider.dart';
+import 'package:omi/services/experiments/default_on_flags.dart';
 import 'package:omi/ui/ui.dart';
-import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/widgets/transcript.dart';
 
 import '../helpers/recording_speaker_fixtures.dart';
@@ -532,13 +532,14 @@ void main() {
         (tester) async {
       SharedPreferences.setMockInitialValues({'uid': 'owner-1'});
       await SharedPreferencesUtil.init();
-      addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+      addTearDown(DefaultOnFlags.debugReset);
+      DefaultOnFlags.overrideForTesting(NoLivePlayer.enabledFlag, false);
       TranscriptWidget list() => tester.widget<TranscriptWidget>(find.byType(TranscriptWidget));
 
       final detail = await pumpTab(tester, live: true, v3: true, onSegmentTap: (_) {});
       expect(list().onSegmentTap, isNotNull, reason: 'off: a line tap plays from that line');
 
-      ReliabilityExperiments.overrideForTesting({'no_live_player'});
+      DefaultOnFlags.overrideForTesting(NoLivePlayer.enabledFlag, null);
       detail.notifyListeners();
       await tester.pumpAndSettle();
       expect(list().onSegmentTap, isNull);

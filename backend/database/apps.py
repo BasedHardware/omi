@@ -13,11 +13,14 @@ from models.app import (
     redact_app_credentials,
     sent_app_fields,
 )
-from . import marketplace_drafts
+from . import marketplace_drafts, redis_db
+from .redis_claims import claim_key
+from utils.observability.fallback import record_fallback
 from .account_deletion_marker import account_deletion_collection, account_deletion_firestore_client
 from .account_deletion_policy import account_deletion_marker_blocks_access
 from .cache import get_memory_cache, get_pubsub_manager
 from .apps_catalog_cache import (
+    PUBLIC_APPROVED_APPS_COMPRESSED_CACHE_KEY,
     delete_public_approved_apps_cache,
     get_public_approved_apps_cache,
     set_public_approved_apps_cache,
@@ -36,6 +39,7 @@ from database.account_deletion_policy import account_deletion_blocks_access, nor
 from ._client import data_plane_db, db, get_data_plane_firestore_client, get_firestore_client
 import logging
 import math
+import secrets
 import time
 
 logger = logging.getLogger(__name__)
@@ -219,10 +223,45 @@ def _fetch_public_approved_apps() -> List[Dict[str, Any]]:
     if cached:
         logger.info('get_public_approved_apps_data from Redis cache')
         return [redact_app_credentials(app) for app in cached]
-    logger.info('get_public_approved_apps_data from db')
-    reduced = [App.reduce_dict(app) for app in get_public_approved_apps_db()]
-    set_public_approved_apps_cache(reduced, PUBLIC_APPROVED_APPS_REDIS_TTL_SECONDS)
-    return reduced
+
+    key = 'cache:public_approved_apps:v3:fill'
+    token = secrets.token_hex(16)
+    claimed = False
+    try:
+        try:
+            client = redis_db.request_deadline_redis_client()
+            claimed = claim_key(client, key, 60, value=token)
+            # Check for a fill between the miss and the claim without fetching the large blob twice.
+            if not claimed or client.exists(PUBLIC_APPROVED_APPS_COMPRESSED_CACHE_KEY):
+                deadline = time.monotonic() + 2.0
+                while True:
+                    cached = get_public_approved_apps_cache()
+                    if cached is not None:
+                        return [redact_app_credentials(app) for app in cached]
+                    remaining = deadline - time.monotonic()
+                    if claimed or remaining <= 0:
+                        break
+                    time.sleep(min(0.05, remaining))
+        except Exception:
+            record_fallback(
+                component='firestore_read',
+                from_mode='cached',
+                to_mode='uncached',
+                reason='unavailable',
+                outcome='degraded',
+                log=logger,
+            )
+
+        logger.info('get_public_approved_apps_data from db')
+        reduced = [App.reduce_dict(app) for app in get_public_approved_apps_db()]
+        set_public_approved_apps_cache(reduced, PUBLIC_APPROVED_APPS_REDIS_TTL_SECONDS)
+        return reduced
+    finally:
+        if claimed:
+            try:
+                redis_db.release_token_lock(key, token)
+            except Exception:
+                logger.warning('Failed to release public catalog fill claim', exc_info=True)
 
 
 def get_public_approved_apps_cached_db() -> List[Dict[str, Any]]:
@@ -340,10 +379,15 @@ def search_apps_db(
 
 
 def viewer_projections(apps: list[dict[str, Any]], uid: str) -> list[dict[str, Any]]:
-    preview_all = any(
-        a.get('uid') != uid and (a.get('has_draft') or a.get('private') or not a.get('approved')) for a in apps
-    ) and is_tester_db(uid)
-    return [view for app in apps if (view := resolve_marketplace_app(app, preview_all or app.get('uid') == uid))]
+    restricted = any(
+        a.get('uid') != uid and (a.get('has_draft') or a.get('private') or a.get('approved') is not True) for a in apps
+    )
+    allowed = get_tester_allowed_app_ids_db(uid) if uid and restricted else set()
+    return [
+        view
+        for app in apps
+        if (view := resolve_marketplace_app(app, bool(uid and (app.get('uid') == uid or app.get('id') in allowed))))
+    ]
 
 
 # This returns public unapproved apps for a user
@@ -726,12 +770,26 @@ def remove_tester_db(uid: str) -> None:
     app_ref.delete()
 
 
+def get_tester_allowed_app_ids_db(uid: str) -> set[str]:
+    if not uid:
+        return set()
+    doc = db.collection(testers_collection).document(uid).get()
+    if not doc.exists:
+        return set()
+    apps = _typed_doc(doc).get('apps')
+    if not isinstance(apps, (list, tuple, set, frozenset)):
+        return set()
+    return {app_id for app_id in apps if isinstance(app_id, str) and app_id}
+
+
 def can_tester_access_app_db(app_id: str, uid: str) -> bool:
-    app_ref = db.collection(testers_collection).document(uid)
-    doc = app_ref.get()
-    if doc.exists:
-        return app_id in _typed_doc(doc).get('apps', [])
-    return False
+    if not app_id or not uid:
+        return False
+    doc = db.collection(testers_collection).document(uid).get()
+    if not doc.exists:
+        return False
+    apps = _typed_doc(doc).get('apps')
+    return isinstance(apps, (list, tuple, set, frozenset)) and app_id in apps
 
 
 def is_tester_db(uid: str) -> bool:

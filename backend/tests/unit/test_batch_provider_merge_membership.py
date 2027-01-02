@@ -731,6 +731,7 @@ async def test_settled_owner_drain_commits_in_capture_order_and_never_skips_the_
     # The drain reads the wall clock, so the rows become ready "now".
     settle(store, 'p1', now=time.time())
     settle(store, 'p3', now=time.time())
+    store.rows['jobs', 'p2']['enqueued_at'] = time.time()  # Recent, so its text may still arrive.
     await Serving(store).drain_settled_async(OWNER)
     # p1 commits; p3 is ready behind the unsettled p2 and has not waited out the head wait.
     assert job(store, 'p1')['state'] == 'committed'

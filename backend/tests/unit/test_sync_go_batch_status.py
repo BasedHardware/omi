@@ -93,7 +93,7 @@ def test_go_poll_never_returns_a_cancelled_or_privacy_blocked_result(ledger):
     assert b'new_memories' not in blocked.body
 
 
-def test_go_poll_keeps_legacy_artifact_retry_and_frame_experiment(ledger, monkeypatch):
+def test_go_poll_keeps_legacy_artifact_retry_and_frame_outcomes(ledger):
     row, _, _, _ = ledger
     view = {
         **VIEW,
@@ -102,29 +102,26 @@ def test_go_poll_keeps_legacy_artifact_retry_and_frame_experiment(ledger, monkey
         'result': {**VIEW['result'], 'frame_outcomes_v1': []},
     }
     row['batch_go']['status'] = view
-    monkeypatch.setattr(go_batch_status, 'experiment', lambda *_: False)
     legacy = sync._read_sync_job_status(JOB, UID, None)
     assert legacy['status'] == 'processing'
     assert legacy['poll_after_ms'] == 300000
-    assert 'frame_outcomes_v1' not in legacy['result']
+    assert legacy['result']['frame_outcomes_v1'] == []
 
-    monkeypatch.setattr(go_batch_status, 'experiment', lambda *_: True)
     capable = sync._read_sync_job_status(JOB, UID, '1')
     assert capable['status'] == 'failed'
     assert capable['result']['frame_outcomes_v1'] == []
 
 
-def test_go_completed_verdict_survives_disabled_frame_outcomes(ledger, monkeypatch):
+def test_go_completed_result_keeps_verdict_and_frame_outcomes(ledger):
     row, _, _, _ = ledger
     row['batch_go']['status'] = {
         **VIEW,
         'result': {**VIEW['result'], 'frame_outcomes_v1': [], 'speech_detected_no_text': True},
     }
-    monkeypatch.setattr(go_batch_status, 'experiment', lambda *_: False)
 
     result = sync._read_sync_job_status(JOB, UID, None)['result']
 
-    assert result == {**VIEW['result'], 'speech_detected_no_text': True}
+    assert result == {**VIEW['result'], 'frame_outcomes_v1': [], 'speech_detected_no_text': True}
 
 
 def test_python_handles_do_not_access_go_status(monkeypatch):

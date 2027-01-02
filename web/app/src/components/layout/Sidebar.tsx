@@ -60,6 +60,17 @@ import { PROFILE_MENU_MAX_HEIGHT } from '@/lib/profileMenu';
 import { ConfettiBurst } from '@/components/ui/ConfettiBurst';
 import { OpenSurface } from '@/components/ui/OpenSurface';
 
+function getSidebarDownload(userAgent: string) {
+  // iOS user agents also contain "like Mac OS X".
+  const isMac = /Mac/.test(userAgent) && !/iPhone|iPad|iPod|Android/i.test(userAgent);
+  const bannerHref = isMac
+    ? 'https://macos.omi.me/'
+    : /Android/i.test(userAgent)
+    ? 'https://play.google.com/store/apps/details?id=com.friend.ios&referrer=utm_source%3Dweb_sidebar%26utm_medium%3Dweb_app'
+    : 'https://apps.apple.com/us/app/omi-ai-smart-meeting-notes/id6502156163?ct=web_sidebar&mt=8';
+  return { isMac, bannerHref };
+}
+
 /** How long the banner takes to swell and pop, and the burst to clear it. */
 const BANNER_BURST_MS = 420;
 const BANNER_CONFETTI_COLORS = ['#FFFFFF', '#E5E5E5', '#B0B0B0', '#888888'];
@@ -587,11 +598,9 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
         <AnimatePresence>
           {!mobileAppDismissed &&
             (() => {
-              const isMac =
-                typeof navigator !== 'undefined' && /Mac/.test(navigator.userAgent);
-              const bannerHref = isMac
-                ? 'https://macos.omi.me/'
-                : 'https://onelink.to/rbsrxc';
+              const { isMac, bannerHref } = getSidebarDownload(
+                typeof navigator === 'undefined' ? '' : navigator.userAgent,
+              );
               const bannerTitle = isMac
                 ? 'Omi is 10X better on macOS'
                 : 'Take Omi with you';

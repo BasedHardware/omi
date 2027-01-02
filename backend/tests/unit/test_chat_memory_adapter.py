@@ -110,7 +110,7 @@ def test_chat_default_memory_adapter_keeps_expired_unadjudicated_short_term_and_
     db_client = _FirestoreFake(docs)
     result = search_memory_default_chat_memories_text(uid='u1', query='coffee', limit=10, db_client=db_client, now=now)
     assert db_client.document_get_paths == ['users/u1/memory_control/state']
-    assert db_client.collection_paths == ['users/u1/memory_items', 'users']
+    assert db_client.collection_paths == ['users/u1/memory_items', 'users', 'users']
     assert result is not None
     assert result.startswith("Found 3 memory default memories matching 'coffee':")
     assert 'content_quoted="coffee fresh short term"' in result
@@ -179,7 +179,7 @@ def test_chat_default_memory_adapter_ignores_retired_mode_and_honors_explicit_gr
         search_memory_default_chat_memories_text(uid='u1', query='coffee', limit=10, db_client=grantless_db, now=now)
         is None
     )
-    assert disabled_db.collection_paths == ['users/u1/memory_items', 'users']
+    assert disabled_db.collection_paths == ['users/u1/memory_items', 'users', 'users']
     assert grantless_db.collection_paths == []
 
 

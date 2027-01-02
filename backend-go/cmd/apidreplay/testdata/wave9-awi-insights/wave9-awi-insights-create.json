@@ -1,0 +1,183 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/advice/a": {
+        "fields": {
+          "category": {
+            "stringValue": "focus"
+          },
+          "content": {
+            "stringValue": "Take a break a"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "id": {
+            "stringValue": "a"
+          },
+          "is_dismissed": {
+            "booleanValue": false
+          },
+          "is_read": {
+            "booleanValue": true
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/advice/b": {
+        "fields": {
+          "category": {
+            "stringValue": "focus"
+          },
+          "content": {
+            "stringValue": "Take a break b"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "id": {
+            "stringValue": "b"
+          },
+          "is_dismissed": {
+            "booleanValue": false
+          },
+          "is_read": {
+            "booleanValue": false
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/advice/c": {
+        "fields": {
+          "category": {
+            "stringValue": "focus"
+          },
+          "content": {
+            "stringValue": "Take a break c"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          },
+          "id": {
+            "stringValue": "c"
+          },
+          "is_dismissed": {
+            "booleanValue": false
+          },
+          "is_read": {
+            "booleanValue": false
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-30T01:00:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-awi-insights-create",
+  "normalize": [],
+  "python": {
+    "commit": "e665e03441fd11cc5bdb78440b37ef8b50c23a44",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-awi-insights.create"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "category": "focus",
+      "confidence": 0.75,
+      "content": "Stretch",
+      "context_summary": null,
+      "created_at": "2026-01-02T03:04:05Z",
+      "current_activity": null,
+      "id": "9e25de38-cfad-471e-92be-e68708bbe876",
+      "is_dismissed": false,
+      "is_read": false,
+      "reasoning": null,
+      "source_app": null,
+      "updated_at": "2026-01-02T03:04:05Z"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-w1/advice/9e25de38-cfad-471e-92be-e68708bbe876": {
+        "fields": {
+          "category": {
+            "stringValue": "focus"
+          },
+          "confidence": {
+            "doubleValue": 0.75
+          },
+          "content": {
+            "stringValue": "Stretch"
+          },
+          "context_summary": {
+            "nullValue": null
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "current_activity": {
+            "nullValue": null
+          },
+          "id": {
+            "stringValue": "9e25de38-cfad-471e-92be-e68708bbe876"
+          },
+          "is_dismissed": {
+            "booleanValue": false
+          },
+          "is_read": {
+            "booleanValue": false
+          },
+          "reasoning": {
+            "nullValue": null
+          },
+          "source_app": {
+            "nullValue": null
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-awi-insights",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "json": {
+      "category": "focus",
+      "confidence": 0.75,
+      "content": "  Stretch  "
+    },
+    "method": "POST",
+    "path": "/v1/advice",
+    "query": []
+  }
+}

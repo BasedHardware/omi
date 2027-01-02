@@ -6,7 +6,6 @@ import 'package:permission_handler/permission_handler.dart';
 
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/ui/ui.dart';
-import 'package:omi/utils/error_message.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 /// Asks for the microphone before an Apple Watch is connected. Pops with true once it is allowed and the
@@ -88,7 +87,8 @@ class _AppleWatchPermissionPageState extends State<AppleWatchPermissionPage> {
       }
       if (mounted) setState(() => _permissionRequested = true);
     } catch (e) {
-      if (mounted) OmiFeedback.error(context, context.l10n.errorRequestingPermission(readableError(e)));
+      debugPrint('Apple Watch microphone permission request failed: $e');
+      if (mounted) OmiFeedback.error(context, context.l10n.errorRequestingPermission);
     }
   }
 
@@ -110,7 +110,8 @@ class _AppleWatchPermissionPageState extends State<AppleWatchPermissionPage> {
         );
       }
     } catch (e) {
-      if (mounted) OmiFeedback.error(context, context.l10n.errorStartingRecording(readableError(e)));
+      debugPrint('Apple Watch connection check failed: $e');
+      if (mounted) OmiFeedback.error(context, context.l10n.errorStartingRecording);
     }
   }
 

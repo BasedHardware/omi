@@ -522,12 +522,32 @@ def get_user_app_subscription_customer_id(app_id: str, uid: str) -> Optional[str
     return val.decode()
 
 
-def enable_app(uid: str, app_id: str, counted: bool = False) -> bool:
-    return bool(r.eval(installs.ENABLE, 3, *installs.keys(uid, app_id), app_id, uid, int(counted)))
+def get_app_grants(uid: str, ids: list[str]) -> dict[str, set[str]]:
+    if not ids:
+        return {}
+    values = r.hmget(installs.grants_key(uid), ids)
+    return {key: set(json.loads(raw)) for key, raw in zip(ids, values) if raw is not None}
+
+
+def enable_app(
+    uid: str, app_id: str, counted: bool = False, access: set[str] | None = None, renew: bool = False
+) -> bool:
+    return bool(
+        r.eval(
+            installs.ENABLE,
+            4,
+            *installs.keys(uid, app_id),
+            app_id,
+            uid,
+            int(counted),
+            'renew' if renew else 'install',
+            json.dumps(sorted(access or set())),
+        )
+    )
 
 
 def disable_app(uid: str, app_id: str) -> bool:
-    return bool(r.eval(installs.DISABLE, 3, *installs.keys(uid, app_id), app_id, uid))
+    return bool(r.eval(installs.DISABLE, 4, *installs.keys(uid, app_id), app_id, uid))
 
 
 def is_app_enabled(uid: str, app_id: str) -> bool:
@@ -673,6 +693,18 @@ def delete_cached_signed_url(blob_path: str) -> None:
     r.delete(f'urls:{blob_path}')
 
 
+_GEOLOCATION_TTL_SECONDS = 30 * 60
+
+
+def refresh_user_geolocation_ttl(uid: str) -> None:
+    """Keep the original capture intact, even if renewal fails."""
+    key = f'users:{uid}:geolocation'
+    try:
+        request_deadline_redis_client().expire(key, _GEOLOCATION_TTL_SECONDS)
+    except Exception as exc:
+        _record_cache_write_skipped(key, _cache_write_fail_open_reason(exc) or 'unknown')
+
+
 def cache_user_geolocation(uid: str, geolocation: Dict[str, Any]) -> None:
     # Unset optional fields are dropped rather than serialized as JSON ``null``.
     # This key is written by the API tier and read by pusher, which deploys on its
@@ -687,7 +719,7 @@ def cache_user_geolocation(uid: str, geolocation: Dict[str, Any]) -> None:
     _cache_set_fail_open(
         f'users:{uid}:geolocation',
         _serialize_cache_value(present_fields),
-        60 * 30,
+        _GEOLOCATION_TTL_SECONDS,
     )
 
 
@@ -706,13 +738,6 @@ def delete_cached_user_geolocation(uid: str) -> None:
 # DAILY SUMMARY UID LOOKUP
 def store_daily_summary_to_uid(summary_id: str, uid: str) -> None:
     r.set(f'daily-summary:{summary_id}', uid)
-
-
-def get_daily_summary_uid(summary_id: str) -> str:
-    uid = r.get(f'daily-summary:{summary_id}')
-    if not uid:
-        return ''
-    return uid.decode()
 
 
 def remove_daily_summary_to_uid(summary_id: str) -> None:
@@ -1214,16 +1239,13 @@ PAYMENT_RECOVERY_NOTIFICATION_TTL_SECONDS = 90 * 24 * 60 * 60
 
 
 def claim_payment_recovery_notification(uid: str, invoice_id: str) -> bool:
-    """Atomically claim one recovery push per owner and current Stripe invoice.
-
-    The 90-day bound comfortably covers Stripe webhook retries and dunning while
-    allowing a distinct later invoice its own notification. Unlike the optional
-    webhook event ledger, this marker also dedupes different event IDs for the
-    same invoice. Redis errors deliberately propagate so the webhook remains
-    retryable and cannot send without a confirmed claim.
-    """
+    """Deduplicate recovery pushes across event IDs for 90 days. Redis errors propagate for retry."""
     key = f'users:{uid}:payment_recovery_notification:{invoice_id}'
     return claim_key(r, key, PAYMENT_RECOVERY_NOTIFICATION_TTL_SECONDS)
+
+
+def release_payment_recovery_notification(uid: str, invoice_id: str) -> None:
+    r.delete(f'users:{uid}:payment_recovery_notification:{invoice_id}')
 
 
 def payment_recovery_notification_claimed(uid: str, invoice_id: str) -> bool:
@@ -1235,14 +1257,13 @@ TRIAL_ENDING_NOTIFICATION_TTL_SECONDS = 60 * 24 * 60 * 60
 
 
 def claim_trial_ending_notification(uid: str, subscription_id: str, trial_end: int) -> bool:
-    """Atomically claim one trial-ending reminder per subscription and trial end.
-
-    Stripe retries and replays of the same `trial_will_end` event send nothing twice; an
-    extended trial (new `trial_end`) earns its own reminder. Redis errors propagate so the
-    webhook stays retryable and never sends without a confirmed claim.
-    """
+    """Claim once per trial end so extensions earn a reminder. Redis errors propagate for retry."""
     key = f'users:{uid}:trial_ending_notification:{subscription_id}:{trial_end}'
     return claim_key(r, key, TRIAL_ENDING_NOTIFICATION_TTL_SECONDS)
+
+
+def release_trial_ending_notification(uid: str, subscription_id: str, trial_end: int) -> None:
+    r.delete(f'users:{uid}:trial_ending_notification:{subscription_id}:{trial_end}')
 
 
 # ******************************************************

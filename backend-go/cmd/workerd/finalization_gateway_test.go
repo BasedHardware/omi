@@ -299,7 +299,7 @@ func gatewayTestJob(t *testing.T) (*queuetest.Harness, *finalizationRuntime, que
 	if _, err := bench.Raw.Doc("users/"+ref.Owner+"/conversations/"+ref.ID).Set(t.Context(), row); err != nil {
 		t.Fatal(err)
 	}
-	h := queuetest.Open(t, queuetest.Policy(), workerdKinds()...)
+	h := queuetest.OpenCopy(t, queueSchema, queuetest.Policy(), workerdKinds()...)
 	effects := syntheticEffects{}
 	family := &finalization.Service{
 		Queue: h.Store, Meeting: effects, Effects: effects, Targets: effects, Batch: effects, Integrations: effects,

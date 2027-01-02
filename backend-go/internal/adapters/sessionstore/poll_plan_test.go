@@ -19,6 +19,7 @@ import (
 // last digit selects pending (0-2), reserved (3) or settled (4-9). Arrival
 // lag varies independently of the fresh flag within each batch.
 func TestSessionPollPlans(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	ctx := t.Context()
 	// Include the privacy indexes and the actual publication function.
@@ -79,7 +80,7 @@ func TestSessionPollPlans(t *testing.T) {
 	}
 	pgtest.CheckPlan(t, s.pool, "vendor", claimSQL(false, 1, 0), session.Soniox, 1, 10.0, time.Minute.Microseconds(), 1, 3)
 	pgtest.CheckPlan(t, s.pool, "agedVendor", claimSQL(false, 1, agedClassCount), session.Soniox, 1, 10.0, time.Minute.Microseconds(), 1, 3)
-	pgtest.CheckPlan(t, s.pool, "routeDepth", routeDepthSQL, 5, DefaultMaxAttempts)
+	pgtest.CheckPlan(t, s.pool, "routeDepth", routeDepthSQL, 5, DefaultMaxAttempts, cohereAttempts)
 	pgtest.CheckPlan(t, s.pool, "receipt", replayReceiptSQL, session.Soniox)
 	pgtest.CheckPlan(t, s.pool, "recovery", replayReceiptSQL, "")
 	// Session 63 has an authorized Soniox reservation for owner 64.
@@ -111,6 +112,8 @@ func TestSessionPollPlans(t *testing.T) {
 		}
 	}
 	pgtest.CheckPlan(t, s.pool, "expiry", expireAuthorizedSQL, DefaultMaxAttempts, true, true)
+	pgtest.CheckPlan(t, s.pool, "cohereSweep", sweepCohereSQL, false, CohereMaxWait.Microseconds(), cohereSweep)
+	pgtest.CheckPlan(t, s.pool, "cohereState", cohereStateSQL, coherePullFresh.Microseconds(), cohereBacklog.Microseconds())
 	pgtest.CheckPlan(t, s.pool, "promotion", promotionTargetsSQL, 32)
 	pgtest.CheckPlan(t, s.pool, "summary", summaryTargetsSQL, now.Add(-rules.SummaryIdle), now, 32)
 	pgtest.CheckPlan(t, s.pool, "publication", publicationTargetsSQL, now, 32)
@@ -121,7 +124,7 @@ func TestSessionPollPlans(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows, err := s.pool.Query(ctx, "EXPLAIN "+routeDepthSQL, 5, DefaultMaxAttempts)
+	rows, err := s.pool.Query(ctx, "EXPLAIN "+routeDepthSQL, 5, DefaultMaxAttempts, cohereAttempts)
 	if err != nil {
 		t.Fatal(err)
 	}

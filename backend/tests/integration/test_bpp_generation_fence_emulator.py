@@ -11,9 +11,15 @@ import inspect
 import os
 import threading
 from types import SimpleNamespace
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
+from google.cloud import firestore
+
+from scripts import unlock_soft_cap_locked
+from database import recording_cuts
+from database.batch_privacy_attempt import CONVERSATION_AUTHORITY_FIELDS
 
 pytestmark = pytest.mark.integration
 
@@ -391,33 +397,48 @@ def test_versioned_metadata_update_preserves_privacy_memo(world):
         assert w.check() == 7
 
 
-def test_a_processing_result_cannot_turn_cloud_sync_off(world):
+def test_a_processing_result_cannot_turn_cloud_sync_off(world, monkeypatch):
     from database.batch_privacy_attempt import batch_privacy_attempt
 
     w = world
+    authority = {
+        'data_protection_level': 'standard',
+        'is_locked': False,
+        'owner_uid': w.uid,
+        'home_hidden_reason': None,
+    }
+    w.source.update(authority)
+    invalidate = Mock()
+    monkeypatch.setattr(w.fence, 'invalidate_tokenless', invalidate)
     with batch_privacy_attempt():
         assert w.check() == 7
         before = w.token.get().to_dict()
-        result = {'id': 'source', 'private_cloud_sync_enabled': False, 'status': 'completed'}
+        result = {'id': 'source', 'private_cloud_sync_enabled': False, 'status': 'completed', **authority}
         inspect.unwrap(w.conversations.persist_processing_result_with_lifecycle)(w.uid, result)
         row = w.source.get().to_dict()
         assert row['status'] == 'completed' and row['private_cloud_sync_enabled'] is True
+        invalidate.assert_not_called()
         assert w.token.get().to_dict() == before
         assert w.check() == 7
 
 
-def test_failed_cas_rolls_back_source_and_token(world):
+@pytest.mark.parametrize('field', ['deleted', 'is_locked'])
+def test_failed_cas_rolls_back_source_and_token(world, monkeypatch, field):
     from google.api_core.exceptions import FailedPrecondition
     from google.cloud import firestore
 
     w = world
     snapshot = w.source.get()
     before = w.token.get().to_dict()
+    invalidate = Mock()
+    monkeypatch.setattr(w.fence, 'invalidate_tokenless', invalidate)
     # A false source precondition must not rotate the appended token.
     with pytest.raises(FailedPrecondition):
         w.source.update(
-            {'deleted': True}, option=w.client.write_option(last_update_time=datetime(2000, 1, 1, tzinfo=timezone.utc))
+            {field: True},
+            option=w.client.write_option(last_update_time=datetime(2000, 1, 1, tzinfo=timezone.utc)),
         )
+    invalidate.assert_not_called()
     assert w.source.get().to_dict() == snapshot.to_dict()
     assert w.token.get().to_dict() == before
 
@@ -1015,3 +1036,88 @@ def test_negative_mismatch_survives_authorization_rollback(world, monkeypatch):
     with pytest.raises(w.privacy.BatchPrivacyBlocked, match='conversation_deleted'):
         w.check()
     assert hits._value.get() == before + 1
+
+
+def _assert_rotates(w, invalidate, patch, version=None):
+    before = w.token.get().get('memo_token')
+    invalidate.reset_mock()
+    w.requests.clear()
+    option = w.client.write_option(last_update_time=version) if version else None
+    w.source.update(patch, option=option)
+    [request] = w.requests
+    names = [write.update.name for write in request.writes]
+    assert w.source._document_path in names
+    assert names.count(w.token._document_path) == 1
+    after = w.token.get()
+    assert after.get('memo_token') != before and after.get('generation') == 7
+    invalidate.assert_called_once_with({w.token._document_path}, after.update_time)
+
+
+@pytest.mark.parametrize('field', sorted(CONVERSATION_AUTHORITY_FIELDS))
+def test_authority_updates_delete_and_transforms_rotate_on_ack(world, monkeypatch, field):
+    invalidate = Mock()
+    monkeypatch.setattr(world.fence, 'invalidate_tokenless', invalidate)
+    for value in (True, firestore.DELETE_FIELD, firestore.ArrayUnion([1]), firestore.ArrayRemove([1])):
+        _assert_rotates(world, invalidate, {field: value})
+
+
+def test_recording_block_and_versioned_cut_fence_source_without_card_write(world, monkeypatch):
+    w = world
+    w.source.update({'recording': True, 'status': 'completed', 'claims': [{'conversation_id': 'card'}]})
+    row = {'started_at': 10, 'finished_at': 20, 'v3_recording_ids': ['source']}
+    invalidate = Mock()
+    monkeypatch.setattr(w.fence, 'invalidate_tokenless', invalidate)
+    [(ref, block, version)] = recording_cuts.plan_send_block(w.client, w.uid, 'card', row)
+    assert ref == w.source and version is None and isinstance(block['send_blocked_spans'], firestore.ArrayUnion)
+    _assert_rotates(w, invalidate, block)
+    blocked = w.source.get().get('send_blocked_spans')
+    [(ref, cut, version)] = recording_cuts.plan_cut(w.client, w.uid, 'card', row)
+    assert ref == w.source and version and cut['deleted_spans'] == blocked
+    _assert_rotates(w, invalidate, cut, version)
+    assert w.source.get().get('send_blocked_spans') == []
+    assert w.source.get().get('deleted_spans') == blocked
+
+
+def test_live_append_and_metadata_updates_preserve_token(world, monkeypatch):
+    w = world
+    w.source.update(
+        {
+            'status': 'in_progress',
+            'data_protection_level': 'standard',
+            'is_locked': False,
+            'started_at': datetime.now(timezone.utc),
+            'transcript_segments': [],
+        }
+    )
+    invalidate = Mock()
+    monkeypatch.setattr(w.fence, 'invalidate_tokenless', invalidate)
+    before = w.token.get()
+    segments = [
+        {'id': 'one', 'start': 0.0, 'end': 1.0, 'text': 'Synthetic speech', 'speaker': 'SPEAKER_00', 'is_user': False}
+    ]
+    assert w.conversations.update_conversation_segments(
+        w.uid, w.source.id, [], live_segments=segments, data_protection_level='standard', firestore_client=w.client
+    )
+    assert w.source.get().get('transcript_segments')
+    w.source.update({'structured.title': 'Synthetic', 'updated_at': firestore.SERVER_TIMESTAMP})
+    w.source.update({'claims': firestore.ArrayUnion([{'conversation_id': 'card'}])})
+    w.source.update({'transcript_segments': [], 'status': 'completed'})
+    assert before.update_time == w.token.get().update_time
+    invalidate.assert_not_called()
+
+
+def test_standalone_unlock_installs_fence_and_rotates_once(world, monkeypatch):
+    w = world
+    w.source.update({'is_locked': True})
+    w.user.collection('conversations').document('other').set({'is_locked': True})
+    before = w.token.get().get('memo_token')
+    install = Mock(wraps=w.fence.install_write_fence)
+    invalidate = Mock()
+    monkeypatch.setattr(unlock_soft_cap_locked, 'install_write_fence', install)
+    monkeypatch.setattr(w.fence, 'invalidate_tokenless', invalidate)
+    assert unlock_soft_cap_locked.unlock_collection(w.client, w.uid, 'conversations') == 2
+    install.assert_called_once_with()
+    assert w.source.get().get('is_locked') is False
+    after = w.token.get()
+    assert after.get('memo_token') != before
+    invalidate.assert_called_once_with({w.token._document_path}, after.update_time)

@@ -28,7 +28,6 @@ from models.shared import StatusResponse
 from models.staged_task import (
     MigrateConversationItemsResponse,
     PromoteStagedTaskResponse,
-    RestoreLegacyConversationItemsResponse,
     StagedTask,
     StagedTaskListResponse,
 )
@@ -70,9 +69,12 @@ def _candidate_as_staged(candidate: CandidateRecord) -> dict:
 def _legacy_as_staged(row: dict) -> dict:
     created_at = row.get('created_at') or row.get('updated_at') or _MISSING_TIMESTAMP
     updated_at = row.get('updated_at') or created_at
+    description = row.get('description') or 'Suggested task'
+    if row.get('is_locked') and isinstance(description, str) and len(description) > 70:
+        description = description[:70] + '...'
     return {
         'id': str(row['id']),
-        'description': row.get('description') or 'Suggested task',
+        'description': description,
         'completed': False,
         'created_at': created_at,
         'updated_at': updated_at,
@@ -163,11 +165,9 @@ def _merged_staged_projection(uid: str, *, account_generation: int, status=None)
         if status is None:
             raise HTTPException(status_code=503, detail='Staged tasks temporarily unavailable')
         status['incomplete'] = True
-    visible = {id(row) for row in shown}
-    candidate_items = [
-        _candidate_as_staged(candidate) for candidate, row in zip(pending, records) if id(row) in visible
-    ]
-    legacy_items = [_legacy_as_staged(row) for row in legacy if id(row) in visible]
+    visible = {row['candidate_id'] for row in shown if 'candidate_id' in row}
+    candidate_items = [_candidate_as_staged(candidate) for candidate in pending if candidate.candidate_id in visible]
+    legacy_items = [_legacy_as_staged(row) for row in shown if 'candidate_id' not in row]
     by_id: dict[str, dict] = {}
     for item in [*legacy_items, *candidate_items]:
         # Candidate items are appended last and are authoritative on the
@@ -539,19 +539,3 @@ def migrate_conversation_items(
         'has_more': False,
         'next_cursor': None,
     }
-
-
-@router.post(
-    '/v1/action-items/restore-legacy-conversation-items',
-    tags=['action-items'],
-    response_model=RestoreLegacyConversationItemsResponse,
-)
-def restore_legacy_conversation_items(
-    limit: int = Query(default=50, ge=1, le=100),
-    cursor: str | None = Query(default=None, min_length=1, max_length=256),
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    # The old recovery moved rows directly into action_items and bypassed
-    # Candidate authority. Keep the endpoint decodable, permanently inert.
-    del limit, cursor, uid
-    return {'status': 'ok', 'restored': 0, 'skipped_existing': 0, 'has_more': False, 'next_cursor': None}

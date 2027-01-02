@@ -35,7 +35,7 @@ def test_batch_delivery_and_queue_safety_rules_use_the_existing_import_and_live_
     gated = set(verifier.load_gated_uids(verifier.load_all_committed_rules()))
     assert expected <= imported.keys()
     assert expected <= gated
-    for uid in expected - {'omi-batch-timeliness-sample-stale', 'omi-batch-timeliness-scan-blind'}:
+    for uid in expected - {'omi-batch-timeliness-scan-blind'}:
         rule = imported[uid]
         assert rule['labels']['tier'] == 'page'
         assert rule['labels']['audience'] == 'human'

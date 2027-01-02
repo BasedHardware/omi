@@ -49,7 +49,8 @@ from utils.byok import get_byok_key, get_byok_uid, get_cached_byok_state, has_va
 from utils.log_sanitizer import sanitize
 from utils.metrics import OMI_NEW_BUYER_CHECKOUT_REJECTED
 from utils.plan_wire_capabilities import understands_plan_identity
-from utils.transcription_allowance import FIRST_PAIRING_WINDOW_REASON, TranscriptionAllowance
+from database.firestore_tier_context import capture_subscription
+from utils.transcription_allowance import FIRST_PAIRING_WINDOW_REASON, PAID_RENEWAL_GRACE_REASON, TranscriptionAllowance
 from utils.observability.fallback import record_fallback
 import logging
 from config import ladder_v1 as ladder_policy
@@ -1074,12 +1075,15 @@ def _check_stripe_checkout_lag(uid: str, target_price_id: Optional[str]) -> Tupl
     return True, "User can make payment"
 
 
-def find_active_paid_subscription_for_user(uid: str) -> Optional[Subscription]:
-    """Resolve the user's current active *paid* subscription straight from Stripe.
+def find_active_paid_subscription_for_user(uid: str, *, raise_on_error: bool = False) -> Optional[Subscription]:
+    """Resolve the user's current active or trialing *paid* subscription straight from Stripe.
 
-    Lists the customer's active subscriptions and returns the first one that
-    maps to a paid plan (matching this uid's metadata when present). Returns
-    None if there's no customer, no active paid sub, or Stripe is unreachable.
+    Lists the customer's active subscriptions (falling back to trialing when no
+    active paid subscription is found) and returns the first one that maps to a
+    paid plan (matching this uid's metadata when present). Returns None if
+    there's no customer, no active/trialing paid sub, or Stripe is unreachable
+    (unless ``raise_on_error=True``, which propagates Stripe errors so callers
+    such as webhook downgrade shields fail closed and trigger a retry).
 
     Used to (a) self-heal a Firestore record stuck on `basic` whose stored
     subscription id points at an old/canceled sub, and (b) stop an old
@@ -1088,32 +1092,41 @@ def find_active_paid_subscription_for_user(uid: str) -> Optional[Subscription]:
     different Stripe customer).
     """
     customer_id = users_db.get_stripe_customer_id(uid)
+    if raise_on_error:
+        return _find_active_paid_subscription_for_customer(uid, customer_id, raise_on_error=True)
     return _find_active_paid_subscription_for_customer(uid, customer_id)
 
 
 def _find_active_paid_subscription_for_customer(
-    uid: str, customer_id: str | None, *, verify_customer: bool = False
+    uid: str,
+    customer_id: str | None,
+    *,
+    verify_customer: bool = False,
+    raise_on_error: bool = False,
 ) -> Optional[Subscription]:
     if not customer_id:
         return None
-    try:
-        subs = stripe_read(
-            stripe.Subscription.list, 'subscriptions', 'list', customer=customer_id, status='active', limit=10
-        )
-    except Exception as e:
-        if request_read_budget.get() is not None:
-            raise
-        logger.error(f"[find_active_paid_subscription_for_user] Stripe lookup failed for uid={uid}: {e}")
-        return None
-    subscriptions = subs.data
-    if verify_customer:
-        subscriptions = [
-            sub
-            for sub in subscriptions
-            if sub.get('customer') == customer_id and not (sub.get('metadata') or {}).get('app_id')
-        ]
-    found = _first_active_paid(uid, subscriptions)
-    return found[0] if found else None
+    for status in ('active', 'trialing'):
+        try:
+            subs = stripe_read(
+                stripe.Subscription.list, 'subscriptions', 'list', customer=customer_id, status=status, limit=10
+            )
+        except Exception as e:
+            if raise_on_error or request_read_budget.get() is not None:
+                raise
+            logger.error(f"[find_active_paid_subscription_for_user] Stripe lookup failed for uid={uid}: {e}")
+            return None
+        subscriptions = subs.data
+        if verify_customer:
+            subscriptions = [
+                sub
+                for sub in subscriptions
+                if sub.get('customer') == customer_id and not (sub.get('metadata') or {}).get('app_id')
+            ]
+        found = _first_active_paid(uid, subscriptions)
+        if found:
+            return found[0]
+    return None
 
 
 def _find_active_paid_subscription_by_uid(uid: str) -> Optional[Tuple[Subscription, Any]]:
@@ -1668,11 +1681,33 @@ def _percentage_pairing_window(uid, subscription, now, firestore_client, *, cred
     return first_pairing_window_live(first_paired_at, now)
 
 
+PAID_RENEWAL_GRACE_SECONDS = 86400
+
+
+def _renewing_plan(uid, stored, now, firestore_client):
+    """Keep active, noncanceling paid access for less than 24 hours after a known end.
+    Zero is an expired Unix timestamp. None means no known expiry for legacy, comped or
+    incomplete rows. Never infer an end from the start, which may be months ago on annual plans.
+    """
+    if stored is _UNRESOLVED:
+        stored = users_db.get_cached_existing_user_subscription(uid, firestore_client=firestore_client)
+    if (
+        stored is not None
+        and is_paid_plan(stored.plan)
+        and stored.status == SubscriptionStatus.active
+        and not getattr(stored, 'cancel_at_period_end', False)
+        and (stored.current_period_end is None or now - stored.current_period_end < PAID_RENEWAL_GRACE_SECONDS)
+    ):
+        return stored
+    return None
+
+
 def resolve_transcription_allowance(
     uid: str,
     source: Optional[str] = None,
     *,
     subscription: Any = _UNRESOLVED,
+    stored_subscription: Any = _UNRESOLVED,
     usage: Any = _UNRESOLVED,
     byok_active: Any = _UNRESOLVED,
     omi_funded: bool = False,
@@ -1709,22 +1744,39 @@ def resolve_transcription_allowance(
         else:
             if subscription is _UNRESOLVED:
                 kwargs = {} if provision_subscription else {'provision': False}
-                subscription = users_db.get_user_valid_subscription(uid, **kwargs)
+                with capture_subscription(uid) as rows:
+                    subscription = users_db.get_user_valid_subscription(uid, **kwargs)
+                stored_subscription = rows[-1] if rows else None
             if subscription is None or (not enforce and not subscription):
                 facts = Facts(now, active=False)
             else:
                 limit = transcription_allowance_seconds(subscription.plan)
-                if not enforce:
+                lookup = usage is _UNRESOLVED
+                if not enforce and limit is not None and lookup:
+                    usage = (
+                        get_monthly_usage_for_subscription(uid, ready_only=True)
+                        if ready_usage_only
+                        else get_monthly_usage_for_subscription(uid)
+                    )
+                renewal = None
+                if subscription.plan == PlanType.basic:
+                    # Batch has no upload header. At Basic exhaustion, check the same
+                    # percentage cohort as pairing, before spending support credit.
+                    used = None if enforce else _usage_seconds(usage)
+                    if enforce or (
+                        used is not None
+                        and limit is not None
+                        and used >= limit
+                        and cloud_admission_upload_scope(uid, phone_first=True) == 'percent'
+                    ):
+                        renewal = _renewing_plan(uid, stored_subscription, now, firestore_client)
+                        if renewal is not None:
+                            subscription = renewal
+                            limit = transcription_allowance_seconds(subscription.plan)
+                if not enforce and renewal is None:
                     if limit is None:
                         result = TranscriptionAllowance('managed', None, 'plan_unlimited', limit_seconds=None)
                     else:
-                        lookup = usage is _UNRESOLVED
-                        if lookup:
-                            usage = (
-                                get_monthly_usage_for_subscription(uid, ready_only=True)
-                                if ready_usage_only
-                                else get_monthly_usage_for_subscription(uid)
-                            )
                         result = (
                             _closed('allowance_unavailable', limit_seconds=limit)
                             if lookup and ready_usage_only and usage is None
@@ -1749,6 +1801,8 @@ def resolve_transcription_allowance(
                     now,
                     usage_read=usage_read,
                 )
+                if renewal is not None and facts.paid:
+                    facts = Facts(now, paid_renewal_grace=True)
     except Exception as exc:
         logger.warning('transcription allowance unavailable for uid=%s: %s', uid, type(exc).__name__)
         facts = Facts(now, unavailable=True)
@@ -1764,6 +1818,11 @@ def resolve_transcription_allowance(
         case FundingReason.SUPPORT_CREDIT:
             credit = TranscriptionAllowance('managed', facts.support_seconds, credits.REASON, limit_seconds=limit)
             return _with_go_published(credit, usage_read[-1] if usage_read else None)
+        case FundingReason.PAID_RENEWAL_GRACE:
+            plan = TranscriptionAllowance(
+                TRANSCRIPTION_MODE_MANAGED, remaining, PAID_RENEWAL_GRACE_REASON, limit_seconds=limit
+            )
+            return _with_go_published(plan, usage_read[-1] if usage_read else None)
         case FundingReason.PAID | FundingReason.TRIAL:
             reason_code = 'plan_unlimited' if remaining is None else 'plan_within_allowance'
             plan = TranscriptionAllowance('managed', remaining, reason_code, limit_seconds=limit)
@@ -1969,10 +2028,34 @@ def _stored_paid_period_lapsed(subscription: Subscription) -> bool:
     return not end or datetime.fromtimestamp(end, tz=timezone.utc) < datetime.now(timezone.utc)
 
 
-def _persist_reconciled_subscription(uid: str, subscription: Subscription, customer_id: Any = None) -> None:
-    if customer_id and isinstance(customer_id, str):
-        users_db.set_stripe_customer_id(uid, customer_id)
-    users_db.update_user_subscription(uid, subscription.model_dump())
+def _persist_reconciled_subscription(uid: str, active: Subscription, fence: StripeSubscriptionWrite) -> Subscription:
+    outcome = users_db.update_user_subscription(uid, active.model_dump(), stripe_write=fence)
+    if outcome in ('changed', 'deleting'):
+        assert fence.previous is not None
+        return fence.previous
+    return active
+
+
+async def _read_stripe_subscription_snapshot(
+    subscription_id: str, stripe_snapshot: Optional[Dict[str, Any]]
+) -> tuple[Any, Optional[Dict[str, Any]]]:
+    try:
+        stripe_sub = await read_billing_stripe(
+            stripe_read, stripe.Subscription.retrieve, 'subscriptions', 'retrieve', subscription_id
+        )
+    except Exception as e:
+        if request_read_budget.get() is not None and not (
+            isinstance(e, stripe.InvalidRequestError) and e.code == 'resource_missing'
+        ):
+            raise
+        logger.warning('Stripe subscription reconciliation lookup failed: %s', type(e).__name__)
+        return None, None
+    stripe_sub_dict: Optional[Dict[str, Any]] = (
+        stripe_sub.to_dict() if stripe_sub else None  # type: ignore[reportDeprecated]  # stripe public serialization API
+    )
+    if stripe_snapshot is not None and stripe_sub_dict:
+        stripe_snapshot.update(stripe_sub_dict)
+    return stripe_sub, stripe_sub_dict
 
 
 async def reconcile_basic_plan_with_stripe(
@@ -1991,74 +2074,45 @@ async def reconcile_basic_plan_with_stripe(
     if subscription.plan != PlanType.basic and not _stored_paid_period_lapsed(subscription):
         return subscription
 
-    if await read_billing_db(stripe_uid_heal.stripe_binding_guard, uid):
+    binding = await read_billing_db(stripe_uid_heal.stripe_binding_guard_state, uid)
+    if subscription.provider == 'play':
+        return subscription
+    if binding == 'unavailable':
+        # Do not mutate entitlement while the ops guard is unreadable, but still share the
+        # read-only Stripe snapshot so GET /v1/users/me/subscription can surface payment issues.
+        if stripe_snapshot is not None and subscription.stripe_subscription_id:
+            await _read_stripe_subscription_snapshot(subscription.stripe_subscription_id, stripe_snapshot)
+        return subscription
+    if binding == 'verified':
         return await _reconcile_verified_binding(uid, subscription, stripe_snapshot)
 
     try:
-        if subscription.stripe_subscription_id:
-            try:
-                stripe_sub = await read_billing_stripe(
-                    stripe_read,
-                    stripe.Subscription.retrieve,
-                    'subscriptions',
-                    'retrieve',
-                    subscription.stripe_subscription_id,
-                )
-            except Exception as e:
-                if request_read_budget.get() is not None and not (
-                    isinstance(e, stripe.InvalidRequestError) and e.code == 'resource_missing'
-                ):
-                    raise
-                logger.warning('Stripe subscription reconciliation lookup failed: %s', type(e).__name__)
-                stripe_sub = None
-            stripe_sub_dict: Optional[Dict[str, Any]] = (
-                stripe_sub.to_dict() if stripe_sub else None  # type: ignore[reportDeprecated]  # stripe public serialization API
-            )
-            if stripe_snapshot is not None and stripe_sub_dict:
-                stripe_snapshot.update(stripe_sub_dict)
-            if stripe_sub_dict:
-                items: List[Dict[str, Any]] = stripe_sub_dict.get('items', {}).get('data') or []
-                price_id: Optional[str] = None
-                if items and items[0].get('price'):
-                    price_id = items[0]['price'].get('id')
-
-                stripe_status = stripe_sub_dict.get('status')
-                if stripe_status in ('active', 'trialing') and price_id:
-                    try:
-                        plan_type = get_plan_type_from_price_id(price_id)
-                    except ValueError:
-                        plan_type = None
-
-                    if plan_type and is_paid_plan(plan_type):
-                        sub_period_end = stripe_sub_dict.get('current_period_end')
-                        if sub_period_end:
-                            period_end_dt = datetime.fromtimestamp(sub_period_end, tz=timezone.utc)
-                            if period_end_dt >= datetime.now(timezone.utc):
-                                subscription.plan = plan_type
-                                subscription.status = SubscriptionStatus.active
-                                subscription.current_period_end = sub_period_end
-                                subscription.current_period_start = stripe_sub_dict.get('current_period_start')
-                                subscription.cancel_at_period_end = stripe_sub_dict.get('cancel_at_period_end', False)
-                                subscription.current_price_id = price_id
-                                subscription.limits = get_plan_limits(plan_type)
-                                await read_billing_db(
-                                    _persist_reconciled_subscription, uid, subscription, stripe_sub_dict.get('customer')
-                                )
-                                return subscription
-
         customer_id = await read_billing_db(users_db.get_stripe_customer_id, uid)
-        if not customer_id:
-            return subscription
-        active = await read_billing_stripe(_find_active_paid_subscription_for_customer, uid, customer_id)
+        active = replacement_customer = None
+        if subscription.stripe_subscription_id:
+            stripe_sub, stripe_sub_dict = await _read_stripe_subscription_snapshot(
+                subscription.stripe_subscription_id, stripe_snapshot
+            )
+            if stripe_sub_dict and stripe_sub_dict.get('status') in ('active', 'trialing'):
+                direct = _first_active_paid(uid, [stripe_sub])
+                if direct and not _stored_paid_period_lapsed(direct[0]):
+                    active, replacement_customer = direct
+                    active.stripe_subscription_id = subscription.stripe_subscription_id
+
+        if not active and customer_id:
+            active = await read_billing_stripe(_find_active_paid_subscription_for_customer, uid, customer_id)
+        if not active and customer_id and await read_billing_db(stripe_uid_heal.claim, uid):
+            elsewhere = await read_billing_stripe(_find_active_paid_subscription_by_uid, uid)
+            if elsewhere:
+                active, replacement_customer = elsewhere
         if active:
-            await read_billing_db(_persist_reconciled_subscription, uid, active)
-            return active
-        # The owner may pay on another Stripe customer; adopt that subscription and its customer (#27876).
-        claimed = await read_billing_db(stripe_uid_heal.claim, uid)
-        elsewhere = await read_billing_stripe(_find_active_paid_subscription_by_uid, uid) if claimed else None
-        if elsewhere:
-            await read_billing_db(_persist_reconciled_subscription, uid, elsewhere[0], elsewhere[1])
-            return elsewhere[0]
+            customer = replacement_customer if isinstance(replacement_customer, str) else None
+            return await read_billing_db(
+                _persist_reconciled_subscription,
+                uid,
+                active,
+                StripeSubscriptionWrite(subscription, customer, customer_id),
+            )
 
     except Exception as e:
         if request_read_budget.get() is not None:

@@ -14,7 +14,7 @@ import (
 const requestCollection = "frame_requests"
 
 func request(tx *docstore.Tx, owner, id string) (docstore.Ref, screenframes.FrameRequest, error) {
-	row := screenframes.FrameRequest{State: screenframes.Requested, Cleanup: "not_required"}
+	row := screenframes.FrameRequest{ID: id, State: screenframes.Requested, Cleanup: "not_required"}
 	ref, err := ownerRef(owner, requestCollection, id)
 	if err != nil {
 		return ref, row, err

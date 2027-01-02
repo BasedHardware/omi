@@ -240,7 +240,7 @@ func ruleDiscard(row fields) bool {
 
 func originalIDs(row fields) []string {
 	empty := []string{}
-	if row["status"] == "failed" || row["status"] == "merging" || heldOrigin(row["merge_job_id"]) || ruleDiscard(row) {
+	if mixedAudio(row) || row["status"] == "failed" || row["status"] == "merging" || heldOrigin(row["merge_job_id"]) || ruleDiscard(row) {
 		return empty
 	}
 	for _, key := range []string{"recording", "home_hidden", "v3_backfill_deleted_copies", "discarded", "v3_claims_transferred_to", "sync_merged_into", "dream_duplicate_of"} {

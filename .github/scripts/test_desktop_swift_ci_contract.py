@@ -1131,6 +1131,26 @@ class DesktopSwiftCIContractTests(unittest.TestCase):
         )
         self.assertEqual(passed.returncode, 0, passed.stderr)
 
+        # app/ios/** and package.json select the macOS manifest checks while
+        # should_run stays false. The gate passed without reading that verdict.
+        manifest_only = base | {"SHOULD_RUN": "false", "TESTS_REQUIRED": "false"}
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = {"GITHUB_STEP_SUMMARY": str(Path(tmp) / "summary")}
+            for verdict, static, want in (
+                ("failure", "true", 1),
+                ("skipped", "true", 1),
+                ("success", "true", 0),
+                ("skipped", "false", 0),
+            ):
+                with self.subTest(verdict=verdict, static=static):
+                    result = subprocess.run(
+                        ["bash", "-e", "-c", script],
+                        env=os.environ | manifest_only | summary | {"VERIFY_RESULT": verdict, "STATIC_REQUIRED": static},
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(result.returncode, want, result.stderr)
+
     # --- adversarial: removing any guard must fail -------------------------
 
     def test_adversarial_remove_runner_mode_detected(self):

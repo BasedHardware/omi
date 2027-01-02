@@ -1,0 +1,112 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "client_telemetry_channel_roster/uid-test-center": {
+        "fields": {
+          "channel": {
+            "stringValue": "production"
+          },
+          "owner": {
+            "stringValue": "uid-test-center"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-01T08:30:00Z"
+          }
+        }
+      },
+      "client_telemetry_channel_roster/uid-test-left": {
+        "fields": {
+          "channel": {
+            "stringValue": "production"
+          },
+          "owner": {
+            "stringValue": "uid-test-left"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-01T08:30:00Z"
+          }
+        }
+      },
+      "client_telemetry_channel_roster/uid-test-right": {
+        "fields": {
+          "channel": {
+            "stringValue": "production"
+          },
+          "owner": {
+            "stringValue": "uid-test-right"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-01T08:30:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-tsp-ops-enroll",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "06d1bfd6774067591ade4a7a0cbef2fd478454bd",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-tsp-ops.enroll"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "channel": "beta",
+      "owner": "uid-test-w1",
+      "updated_at": "2026-01-02T03:04:05Z"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "client_telemetry_channel_roster/uid-test-w1": {
+        "fields": {
+          "channel": {
+            "stringValue": "beta"
+          },
+          "owner": {
+            "stringValue": "uid-test-w1"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave9-tsp-ops",
+  "when": {
+    "headers": [
+      [
+        "X-Admin-Key",
+        "apitest-admin-key-0123456789abcdef"
+      ]
+    ],
+    "json": {
+      "channel": "beta",
+      "owner": "uid-test-w1"
+    },
+    "method": "POST",
+    "path": "/v1/telemetry/client/ops/enroll-channel",
+    "query": []
+  }
+}

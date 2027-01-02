@@ -30,7 +30,11 @@ queued work. Already dispatched work may finish but must pass the source fence
 before persistence. Repeated renewals do not start another catch-up page.
 
 Viewed demand always uses the Luna-backed `viewed_v1` whole-segment policy
-through the configured translation route. Viewed cache entries have a separate
+through the configured translation route. Production Listen sets
+`TRANSLATION_ONDEMAND_DEADLINE_SECONDS=10` for viewed batches so larger
+structured responses have time to finish. Explicit detail reads keep their
+three-second deadline. Roll back the Listen override to 3 if worker
+occupancy or stale results increase. Viewed cache entries have a separate
 policy, source-hint, target, and mode identity in memory and Redis; legacy cache
 keys stay intact. Demand metrics are recorded only while the live demand gate is
 enabled and are labeled `enforced`.

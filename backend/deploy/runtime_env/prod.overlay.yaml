@@ -62,12 +62,16 @@ overlay:
       values_file: backend/charts/parakeet/prod_omi_parakeet_lid_values.yaml
     backend-listen:
       env:
-        GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
-        GO_OWNER_RETRY: {value: 'false', category: ops_kill}
-        GO_RECORD_SEAL: {value: 'false', category: ops_kill}
-        GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
+        TRANSLATION_ONDEMAND_DEADLINE_SECONDS: {value: '10', category: rollout}
+        GO_RECORDING_STATE_READS: {value: 'true', category: ops_kill}
+        GO_OWNER_RETRY: {value: 'true', category: ops_kill}
+        GO_RECORD_SEAL: {value: 'true', category: ops_kill}
+        GO_RECORD_SEAL_OWNER_ENABLED: {value: 'false', category: rollout}
+        GO_RECORD_SEAL_OWNER_PERCENT: {value: '0', category: rollout}
+        GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
         SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
         SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
+        SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT: {value: '1', category: ops_kill}
         LISTEN_DRAIN_JITTER_SECONDS: {value: '80', category: reliability}
         CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
         LIVE_AUDIO_HOLD_ENABLED:
@@ -380,12 +384,13 @@ overlay:
           category: rollout
     pusher:
       env:
-        GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
-        GO_OWNER_RETRY: {value: 'false', category: ops_kill}
-        GO_RECORD_SEAL: {value: 'false', category: ops_kill}
-        GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
+        GO_RECORDING_STATE_READS: {value: 'true', category: ops_kill}
+        GO_OWNER_RETRY: {value: 'true', category: ops_kill}
+        GO_RECORD_SEAL: {value: 'true', category: ops_kill}
+        GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
         SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
         SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
+        SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT: {value: '1', category: ops_kill}
         CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
         # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
         CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
@@ -640,12 +645,13 @@ overlay:
       name: prod-omi-backend-config
   desktop_backend:
     env:
-      GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
-      GO_OWNER_RETRY: {value: 'false', category: ops_kill}
-      GO_RECORD_SEAL: {value: 'false', category: ops_kill}
-      GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
+      GO_RECORDING_STATE_READS: {value: 'true', category: ops_kill}
+      GO_OWNER_RETRY: {value: 'true', category: ops_kill}
+      GO_RECORD_SEAL: {value: 'true', category: ops_kill}
+      GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
       SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
       SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
+      SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT: {value: '1', category: ops_kill}
       CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
       # SCA-4247 2026-12-18: #29092 falsifier hit (desktop Flex 429 fallback 5-12% vs 5%). Kill switch off;
       # set 'on' to resume desktop extraction/maintenance on Flex.
@@ -808,14 +814,15 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
-          GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
-          GO_OWNER_RETRY: {value: 'false', category: ops_kill}
-          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
-          GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
+          GO_RECORDING_STATE_READS: {value: 'true', category: ops_kill}
+          GO_OWNER_RETRY: {value: 'true', category: ops_kill}
+          GO_RECORD_SEAL: {value: 'true', category: ops_kill}
+          GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
-          # Restore 'true' on backend, backend-sync and backend-integration to reopen manual admission.
-          MANUAL_CONVERSATION_MERGE_ENABLED: {value: 'false', category: ops_kill}
+          SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT: {value: '1', category: ops_kill}
+          # Set 'false' on backend, backend-sync and backend-integration to pause manual admission.
+          MANUAL_CONVERSATION_MERGE_ENABLED: {value: 'true', category: ops_kill}
           CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # David 2026-12-14 & 2026-12-28 (#28603): enforce shared per-UID daily MCP/developer API caps (basic 100/d
           # with once-daily 80% nudge; legacy paid plans bypass). Rollback: set 'false' (never delete: Cloud Run carries omitted keys).
@@ -1015,9 +1022,6 @@ overlay:
           # app server writes paid_since and creates conversations, so it serves the
           # guarantee as well. Rollback: set false.
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'true', category: ops_kill}
-          FIRST_WEEK_FORCED_CLOSE_ENABLED: {value: 'false', category: ops_kill}
-          FIRST_WEEK_CLOSE_RESERVE_HOURS: {value: '24', category: config}
-          FIRST_WEEK_REPAIR_ADMISSION_LIMIT: {value: '4', category: config}
           ENRICHMENT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: reliability}
           ENRICHMENT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: service_auth}
 
@@ -1428,13 +1432,14 @@ overlay:
             secret: OMI_PLUGIN_TRANSPORT_JSON
             version: latest
         env:
-          GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
-          GO_OWNER_RETRY: {value: 'false', category: ops_kill}
-          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
-          GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
+          GO_RECORDING_STATE_READS: {value: 'true', category: ops_kill}
+          GO_OWNER_RETRY: {value: 'true', category: ops_kill}
+          GO_RECORD_SEAL: {value: 'true', category: ops_kill}
+          GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
-          MANUAL_CONVERSATION_MERGE_ENABLED: {value: 'false', category: ops_kill}
+          SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT: {value: '1', category: ops_kill}
+          MANUAL_CONVERSATION_MERGE_ENABLED: {value: 'true', category: ops_kill}
           CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # Nonempty pin binds the matching Secret Manager version during composition.
           RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
@@ -1630,9 +1635,6 @@ overlay:
           ENRICHMENT_FIRST_WEEK_TASKS_QUEUE: {value: enrichment-first-week, category: reliability}
           FIRST_WEEK_SUMMARY_DEADLINE_HOURS: {value: '168', category: config}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'true', category: ops_kill}
-          FIRST_WEEK_FORCED_CLOSE_ENABLED: {value: 'false', category: ops_kill}
-          FIRST_WEEK_CLOSE_RESERVE_HOURS: {value: '24', category: config}
-          FIRST_WEEK_REPAIR_ADMISSION_LIMIT: {value: '4', category: config}
           ENRICHMENT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: reliability}
           ENRICHMENT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: service_auth}
           # Plan C8: provider-STT wakes (BYOK and non-Parakeet units) on the provider-stt queue, served by
@@ -2041,12 +2043,13 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
-          GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
-          GO_OWNER_RETRY: {value: 'false', category: ops_kill}
-          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
-          GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
+          GO_RECORDING_STATE_READS: {value: 'true', category: ops_kill}
+          GO_OWNER_RETRY: {value: 'true', category: ops_kill}
+          GO_RECORD_SEAL: {value: 'true', category: ops_kill}
+          GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
+          SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT: {value: '1', category: ops_kill}
           CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # Nonempty pin binds the matching Secret Manager version during composition.
           RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
@@ -2213,9 +2216,6 @@ overlay:
           ENRICHMENT_FIRST_WEEK_TASKS_QUEUE: {value: enrichment-first-week, category: reliability}
           FIRST_WEEK_SUMMARY_DEADLINE_HOURS: {value: '168', category: config}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
-          FIRST_WEEK_FORCED_CLOSE_ENABLED: {value: 'false', category: ops_kill}
-          FIRST_WEEK_CLOSE_RESERVE_HOURS: {value: '24', category: config}
-          FIRST_WEEK_REPAIR_ADMISSION_LIMIT: {value: '4', category: config}
           ENRICHMENT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: reliability}
           ENRICHMENT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: service_auth}
 
@@ -2536,13 +2536,14 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
-          GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
-          GO_OWNER_RETRY: {value: 'false', category: ops_kill}
-          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
-          GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
+          GO_RECORDING_STATE_READS: {value: 'true', category: ops_kill}
+          GO_OWNER_RETRY: {value: 'true', category: ops_kill}
+          GO_RECORD_SEAL: {value: 'true', category: ops_kill}
+          GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
-          MANUAL_CONVERSATION_MERGE_ENABLED: {value: 'false', category: ops_kill}
+          SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT: {value: '1', category: ops_kill}
+          MANUAL_CONVERSATION_MERGE_ENABLED: {value: 'true', category: ops_kill}
           # SCA-11369: off after the one-hour CPU sampler run. Never delete the lines while a serving revision
           # has the sampler on: the deployer carries omitted keys over from it.
           OMI_CPU_SAMPLER: {value: '0', category: rollout}
@@ -2771,9 +2772,6 @@ overlay:
           ENRICHMENT_FIRST_WEEK_TASKS_QUEUE: {value: enrichment-first-week, category: reliability}
           FIRST_WEEK_SUMMARY_DEADLINE_HOURS: {value: '168', category: config}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'true', category: ops_kill}
-          FIRST_WEEK_FORCED_CLOSE_ENABLED: {value: 'false', category: ops_kill}
-          FIRST_WEEK_CLOSE_RESERVE_HOURS: {value: '24', category: config}
-          FIRST_WEEK_REPAIR_ADMISSION_LIMIT: {value: '4', category: config}
           ENRICHMENT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: reliability}
           ENRICHMENT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: service_auth}
           # Plan C8: provider-STT wakes (BYOK and non-Parakeet units) on the provider-stt queue, served by
@@ -2820,9 +2818,7 @@ overlay:
           BATCH_PIPELINE_RECOVERY_DISPATCH_BATCH_SIZE:
             value: '64'
             category: reliability
-          # Window pass for lately refused units, beside the sweep. It acts only on owners the
-          # recovery_fresh_dispatch rule admits, so with no rule it reads and hands over nothing.
-          # Short on purpose while the rule is partial. Rollback: delete this entry.
+          # Window pass for lately refused units, beside the sweep. Rollback: delete this entry.
           BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS:
             value: '900'
             category: reliability
@@ -3028,12 +3024,13 @@ overlay:
             secret: REDIS_DB_PASSWORD
             version: latest
         env:
-          GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
-          GO_OWNER_RETRY: {value: 'false', category: ops_kill}
-          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
-          GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
+          GO_RECORDING_STATE_READS: {value: 'true', category: ops_kill}
+          GO_OWNER_RETRY: {value: 'true', category: ops_kill}
+          GO_RECORD_SEAL: {value: 'true', category: ops_kill}
+          GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
+          SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT: {value: '1', category: ops_kill}
           # SCA-6618 2026-12-17: retried after #28856 (paged cohorts) passed at 7200. Rollback: set explicitly to '7200' because job deploys merge env vars.
           DAILY_SUMMARY_COHORT_MAX_AGE_SECONDS: {value: '64800', category: config}
           # SCA-4247 2026-12-18: cron daily recap off Flex with the desktop lanes (#29092 falsifier). Rollback: 'on'.
@@ -3089,12 +3086,13 @@ overlay:
         flags:
           --service-account: backend-runtime@based-hardware.iam.gserviceaccount.com
         env:
-          GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
-          GO_OWNER_RETRY: {value: 'false', category: ops_kill}
-          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
-          GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
+          GO_RECORDING_STATE_READS: {value: 'true', category: ops_kill}
+          GO_OWNER_RETRY: {value: 'true', category: ops_kill}
+          GO_RECORD_SEAL: {value: 'true', category: ops_kill}
+          GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
+          SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT: {value: '1', category: ops_kill}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
@@ -3114,12 +3112,13 @@ overlay:
             secret: SERVICE_ACCOUNT_JSON
             version: latest
         env:
-          GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
-          GO_OWNER_RETRY: {value: 'false', category: ops_kill}
-          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
-          GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
+          GO_RECORDING_STATE_READS: {value: 'true', category: ops_kill}
+          GO_OWNER_RETRY: {value: 'true', category: ops_kill}
+          GO_RECORD_SEAL: {value: 'true', category: ops_kill}
+          GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
+          SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT: {value: '1', category: ops_kill}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
@@ -3131,12 +3130,13 @@ overlay:
         flags:
           --service-account: backend-jobs-runtime@based-hardware.iam.gserviceaccount.com
         env:
-          GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
-          GO_OWNER_RETRY: {value: 'false', category: ops_kill}
-          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
-          GO_RECORDING_SHADOW: {value: 'false', category: ops_kill}
+          GO_RECORDING_STATE_READS: {value: 'true', category: ops_kill}
+          GO_OWNER_RETRY: {value: 'true', category: ops_kill}
+          GO_RECORD_SEAL: {value: 'true', category: ops_kill}
+          GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
+          SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT: {value: '1', category: ops_kill}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}

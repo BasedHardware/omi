@@ -86,17 +86,24 @@ func (b sourceBench) candidate(t *testing.T, id string, age int, change map[stri
 func (b sourceBench) mark(t *testing.T) {
 	t.Helper()
 	b.seed(t, "users/"+sourceOwner+"/deleted_conversations/deleted", map[string]any{"deleted_at": b.now})
+	b.seed(t, "users/"+sourceOwner+"/deleted_conversations/deleted-too", map[string]any{"deleted_at": b.now})
 	b.seed(t, "users/"+sourceOwner+"/deleted_conversations/merged", map[string]any{"sync_merged_into": "live"})
 	b.seed(t, "users/usr-other/deleted_conversations/foreign", map[string]any{"deleted_at": b.now})
+}
+
+func send(t *testing.T, handler http.Handler, target string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, http.NoBody)
+	req.Header.Set("Authorization", apitest.Bearer(sourceOwner))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, req)
+	return response
 }
 
 func (b sourceBench) get(t *testing.T, handler http.Handler, target string, wantStatus, wantMarkers int) string {
 	t.Helper()
 	*b.markers = 0
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, http.NoBody)
-	req.Header.Set("Authorization", apitest.Bearer(sourceOwner))
-	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, req)
+	response := send(t, handler, target)
 	if response.Code != wantStatus || *b.markers != wantMarkers {
 		t.Fatalf("GET %s = %d with %d marker reads, want %d with %d: %s",
 			target, response.Code, *b.markers, wantStatus, wantMarkers, response.Body)
@@ -134,7 +141,7 @@ func TestCandidatesHideOnlyWhenEveryConversationIsDeleted(t *testing.T) {
 	b.candidate(t, "gone", 1, nil, "deleted")
 	b.candidate(t, "live", 2, nil, "live")
 	b.candidate(t, "mixed", 3, nil, "deleted", "live")
-	b.candidate(t, "both-gone", 4, nil, "deleted", "merged", "deleted")
+	b.candidate(t, "both-gone", 4, nil, "deleted", "deleted-too", "deleted")
 	b.candidate(t, "foreign", 5, nil, "foreign")
 	b.candidate(t, "unsourced", 6, nil)
 
@@ -164,8 +171,9 @@ func TestSuggestedHidesDeletedSourcesAndKeepsAnswers(t *testing.T) {
 	b.candidate(t, "gone", 1, nil, "deleted")
 	b.candidate(t, "mixed", 2, nil, "deleted", "live")
 	b.candidate(t, "unsourced", 3, nil)
+	b.candidate(t, "kept", 3, nil, "merged")
 	// A hidden suggestion does not take the place of the same one from a live conversation.
-	b.candidate(t, "twin-gone", 4, same("Twin"), "merged")
+	b.candidate(t, "twin-gone", 4, same("Twin"), "deleted-too")
 	b.candidate(t, "twin-live", 5, same("Twin"), "live")
 	// An answer or a mute still holds after its conversation is deleted.
 	b.candidate(t, "answered-again", 60, same("Answered"), "live")
@@ -180,8 +188,8 @@ func TestSuggestedHidesDeletedSourcesAndKeepsAnswers(t *testing.T) {
 		"account_generation": 0, "expires_at": b.now.Add(time.Hour), "dedupe_key": "candidate_" + hex.EncodeToString(digest[:16]),
 	})
 
-	// Three markers: deleted, live and merged. Closed suggestions cost no read.
-	b.list(t, "surface=suggested", 3, false, "mixed", "unsourced", "twin-live")
+	// Four markers: deleted, live, merged and deleted-too. Closed suggestions cost no read.
+	b.list(t, "surface=suggested", 4, false, "mixed", "unsourced", "kept", "twin-live")
 }
 
 func TestStagedTasksHideRowsFromDeletedConversations(t *testing.T) {
@@ -249,11 +257,11 @@ func TestStagedTasksHideRowsFromDeletedConversations(t *testing.T) {
 		}
 		return answer.Items
 	}
-	rows := page("", false, "b-live", "e-foreign", "f-invalid", "g-unsourced", "candidate-live")
+	rows := page("", false, "b-live", "e-foreign", "g-unsourced", "candidate-live")
 	// Hidden rows leave the list before it is cut into pages.
 	page("?limit=1", true, "b-live")
-	page("?limit=2&offset=1", true, "e-foreign", "f-invalid")
-	page("?limit=2&offset=3", false, "g-unsourced", "candidate-live")
+	page("?limit=2&offset=1", true, "e-foreign", "g-unsourced")
+	page("?limit=2&offset=3", false, "candidate-live")
 
 	// fmt prints the keys of a map in order, so equal rows print the same.
 	var got, want map[string]any
@@ -294,7 +302,7 @@ func TestCandidatesFromStagedTasksHideOnEveryRoute(t *testing.T) {
 	}{
 		{"only-row", "", []string{"gone"}, 1, true},
 		{"only-done-row", "", []string{"done"}, 1, true},
-		{"row-and-conversation", "merged", []string{"gone-too"}, 2, true},
+		{"row-and-conversation", "deleted-too", []string{"gone-too"}, 2, true},
 		{"conversation-and-missing-row", "deleted", []string{"missing"}, 1, true},
 		{"no-row", "deleted", nil, 1, true},
 		{"live-row", "", []string{"gone", "live"}, 2, false},
@@ -321,7 +329,7 @@ func TestCandidatesFromStagedTasksHideOnEveryRoute(t *testing.T) {
 			t.Errorf("%s answered %s", tc.id, body)
 		}
 	}
-	// Four markers: deleted, merged, only-done and live.
+	// Four markers: deleted, deleted-too, only-done and live.
 	b.list(t, "status=pending", 4, false, shown...)
 	b.list(t, "surface=suggested", 4, false, shown[:5]...) // This surface shows at most five.
 

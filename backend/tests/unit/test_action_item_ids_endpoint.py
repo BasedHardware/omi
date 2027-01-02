@@ -298,7 +298,7 @@ def test_batch_delete_preflight_chunks_large_id_lists(monkeypatch):
 
 
 @pytest.fixture
-def ids_route(monkeypatch):
+def ids_route(monkeypatch, source_documents):
     """GET the ID list for the given documents and return the response with each source lookup."""
     lookups = []
 

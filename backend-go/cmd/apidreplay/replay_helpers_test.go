@@ -26,8 +26,8 @@ func replayOwner(t *testing.T, route, id string, raw []byte) (string, []byte, bo
 		strings.HasPrefix(id, "speakers-matches-") || strings.HasPrefix(id, "speakers-picker-") || strings.Contains(id, "-job-sealed-") {
 		uid = caseUID
 	}
-	// Goal idempotency receipts hash the original owner into their document IDs.
-	if strings.HasPrefix(id, "mutation-goal-") {
+	// Goal receipts and workstream document IDs hash the original owner.
+	if strings.HasPrefix(id, "mutation-goal-") || strings.HasPrefix(id, "wave9-awi-workstreams-") {
 		uid = caseUID
 	}
 	// Task receipt IDs are derived from the exact synthetic owner.
@@ -165,7 +165,7 @@ func seedAppKeys(t *testing.T, rdb *redisx.Client, uid string, c parityCase) []s
 	case strings.HasPrefix(c.ID, "app-summary-"):
 		globalKeys = []string{seedAppSummary(t, rdb, c)}
 	case strings.HasPrefix(c.ID, "app-removal-"):
-		globalKeys = reserveCatalogKeys(t, rdb)
+		globalKeys = reserveAppKeys(t, rdb, catalogKeys())
 	case strings.HasPrefix(c.ID, "app-notification-") || strings.HasPrefix(c.ID, "app-tasks-"):
 		globalKeys = reserveAppKeys(t, rdb, []string{"apps:projection:v2:consumer"})
 	case strings.HasPrefix(c.ID, "app-reauthorize-"):

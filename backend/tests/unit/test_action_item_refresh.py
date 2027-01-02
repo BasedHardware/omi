@@ -1,7 +1,7 @@
 """Real preservation writer/transactions with synthetic task rows and fake integrations only."""
 
 import fakeredis
-from database import action_item_versions
+from database import action_item_versions, conversations
 
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -125,6 +125,7 @@ def world(monkeypatch):
         }
     )
     monkeypatch.setattr(db, 'get_firestore_client', lambda: store)
+    monkeypatch.setattr(conversations, 'get_firestore_client', lambda: store)
     monkeypatch.setattr(db, 'bump_action_items_list_version', lambda uid: None)
     monkeypatch.setattr(db, 'run_transactional', lambda client, fn: fn(client.transaction()))
     monkeypatch.setattr(pc.conversation_capture, 'canonical_conversation_fields', lambda *a: {})
@@ -461,6 +462,18 @@ def test_vector_failure_then_empty_extraction_retries_pending_once(world, monkey
     monkeypatch.setattr(pc, 'upsert_action_item_vectors_batch', lambda *a: None)
     world.write([])
     world.drain()
+    world.write(['Book room'])
+    world.drain()
+    assert len(world.external) == 1
+
+
+def test_preserve_refresh_zero_vector_count_fails_when_index_available(world, monkeypatch):
+    monkeypatch.setattr(flow, 'vector_index_available', lambda: True)
+    monkeypatch.setattr(pc, 'upsert_action_item_vectors_batch', lambda *a: 0)
+    with pytest.raises(RuntimeError, match='Action item vector batch upsert failed'):
+        world.write(['Book room'])
+    assert not world.queue
+    monkeypatch.setattr(flow, 'vector_index_available', lambda: False)
     world.write(['Book room'])
     world.drain()
     assert len(world.external) == 1

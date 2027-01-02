@@ -194,7 +194,17 @@ async def test_new_words_during_call_and_overlapping_delivery(strict, card, answ
 async def test_go_or_python_pending_source_blocks_publication(strict, card, answer):
     task, _ = card
     strict.rows[path(CID)]['v3_recording_ids'] = ['source']
-    source = {'recording': True, 'v3_pending': True, 'sync_content_revision': 1}
+    start = strict.rows[path(CID)]['started_at']
+    end = strict.rows[path(CID)]['finished_at']
+    source = {
+        'id': 'source',
+        'recording': True,
+        'v3_pending': True,
+        'sync_content_revision': 1,
+        'started_at': start,
+        'finished_at': end,
+        'claims': [dict(conversation_id=CID, start=start, end=end)],
+    }
     strict.rows[path('source')] = source
     policy.plan_name(strict.rows[path(CID)], {'source': source})
     calls = []

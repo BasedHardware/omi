@@ -197,7 +197,12 @@ func TestPlugin(t *testing.T) {
 	b.seed(t, "users/"+actor+"/conversations/c", data{"pre_pairing_quarantined": true})
 	send(t, b.h, "HEAD", audio, "plugin", "", 404)
 	send(t, b.h, "GET", audio, "plugin", "", 404)
-	b.seed(t, "users/"+actor+"/conversations/c", data{"is_locked": false})
+	for _, value := range []any{true, time.Now()} {
+		b.seed(t, "users/"+actor+"/conversations/c", data{"v3_owner_deleted": value})
+		send(t, b.h, "HEAD", audio, "plugin", "", 404)
+		send(t, b.h, "GET", audio, "plugin", "", 404)
+	}
+	b.seed(t, "users/"+actor+"/conversations/c", data{"is_locked": false, "v3_owner_deleted": false})
 	send(t, b.h, "HEAD", audio, "plugin", "", 200)
 	send(t, b.h, "GET", audio, "plugin", "", 200, "audio_files")
 	w := send(t, b.h, "POST", "apps/a/zapier-connection", "plugin", "", 200, "offline-connection")

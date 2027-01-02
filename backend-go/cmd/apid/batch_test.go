@@ -16,20 +16,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/deletionmarkercache"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/deletionmarkercache/deletionmarkercachetest"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
-	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -285,19 +281,7 @@ func startSelected(t *testing.T, b *batch, mode, units string) (net.Addr, net.Ad
 
 func audioDatabase(t *testing.T) string {
 	t.Helper()
-	h := queuetest.Open(t, queuetest.Policy())
-	pool, err := pgxpool.New(t.Context(), h.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	if err := sessionstore.New(pool, h.Store).Migrate(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err := sessionprivacy.New(pool).Migrate(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	return h.URL
+	return sessionSchema.New(t)
 }
 
 func TestCombinedHTTP(t *testing.T) {
@@ -481,5 +465,19 @@ func TestGateFailsClosedWhenRedisAndFirestoreFail(t *testing.T) {
 	}
 	if _, err := (&batch{markers: markers}).Status(t.Context(), "u1"); err == nil {
 		t.Fatal("an unreadable marker was read as absent")
+	}
+}
+
+func TestTaskShareProfileFallback(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]string{"- Sam Smith is a designer\n- interests": "Sam", "- Loves hiking": "", "Biography\n- Sam Smith": "", "- 李明 (Li Ming)": "李明"} {
+		user := map[string]any{"ai_user_profile": map[string]any{"profile_text": text}}
+		if got := taskFirstName(user); got != want {
+			t.Errorf("%q: %q, want %q", text, got, want)
+		}
+		user["name"] = "Alex Doe"
+		if got := taskFirstName(user); got != "Alex" {
+			t.Errorf("explicit name: %q", got)
+		}
 	}
 }

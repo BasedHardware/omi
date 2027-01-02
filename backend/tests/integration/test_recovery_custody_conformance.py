@@ -115,7 +115,7 @@ def held_recovery(h, monkeypatch, *, speech=1.0):
     return item, recovery, artifacts, provider, second
 
 
-@pytest.mark.parametrize('speech', [0.46, 1.0, 3.9])
+@pytest.mark.parametrize('speech', [1.0, 3.9])
 def test_pl049_positive_speech_empty_recovery_keeps_custody_and_spends_once(h, monkeypatch, speech):
     item, recovery, artifacts, provider, second = held_recovery(h, monkeypatch, speech=speech)
     assert recovery.recover(item.segment_id, item.owner_id) == 'failed_held'
@@ -138,6 +138,16 @@ def test_pl049_positive_speech_empty_recovery_keeps_custody_and_spends_once(h, m
     # Positive speech earns at most one independent second chance; an uncertain call keeps custody held and
     # is never repeated by later sweeps.
     assert second.call_count == 1
+
+
+def test_pl049_speech_under_the_floor_settles_without_paid_recovery(h, monkeypatch):
+    item, recovery, artifacts, provider, second = held_recovery(h, monkeypatch, speech=0.46)
+    assert recovery.recover(item.segment_id, item.owner_id) == 'recovered'
+    assert job(h)['result']['outcome'] == 'no_recoverable_speech'
+    assert job(h)['audio_uri'] == item.audio_uri
+    assert artifacts.persist_recovery_result.call_args.args[1]['words'] == []
+    provider.assert_not_called()
+    second.assert_not_called()
 
 
 def test_pl049_measured_silence_can_settle_without_paid_recovery(h, monkeypatch):

@@ -5,6 +5,7 @@ from typing import cast
 
 from prometheus_client import REGISTRY, Counter
 
+from database.conversation_revisions import SyncConversationPersistenceFenced
 from models.conversation import Conversation
 from utils.conversations.processing_trigger import held_summary_active
 
@@ -25,10 +26,6 @@ def require_transcript_decoded(row: dict) -> None:
 
         TRANSCRIPT_DECODE_FAILURES.inc()
         raise TranscriptUnreadable('transcript_decode_failed')
-
-
-class SyncConversationPersistenceFenced(RuntimeError):
-    """Conversation lifecycle rejected this worker's stale processing result."""
 
 
 def require_current_persistence(persisted: bool) -> None:

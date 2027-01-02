@@ -39,6 +39,7 @@ func waitingFor(t *testing.T, s *Store, uid string, want map[string]float64) {
 // Until a file is transcribed it can still cost its whole length. Then the receipt has its
 // speech, and nothing waits.
 func TestAFileWaitsWithItsLengthUntilTheReceiptHasItsSpeech(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"o": {}, "other": {}})
 	s.Plans.Clock = clock.System{}
 	last, month := lastMonth(), thisMonth()
@@ -59,6 +60,7 @@ func TestAFileWaitsWithItsLengthUntilTheReceiptHasItsSpeech(t *testing.T) {
 }
 
 func TestAFailedFileWaitsForNothing(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"failed": {}})
 	admitWithMetadata(t, s, "failed", 1000, 100, `{}`, funded)
 	settleNext(t, s, "failed", session.Result{Failed: true})
@@ -67,6 +69,7 @@ func TestAFailedFileWaitsForNothing(t *testing.T) {
 
 // What costs the owner nothing needs no room, held or not.
 func TestOnlyFilesThatCanStillBeChargedWait(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"byok": {}, "record": {}})
 	s.Plans.Clock = clock.System{}
 	change := func(uid, set string) {
@@ -87,6 +90,7 @@ func TestOnlyFilesThatCanStillBeChargedWait(t *testing.T) {
 // Python charges what was over the cap, with its whole hold. Until a day after the transcript it may
 // not have written that down, and only it knows the month: that of the file or a later one.
 func TestAFileThatWasOverTheCapWaitsUntilPythonHasIt(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"o": {}, "other": {}})
 	s.Plans.Clock = clock.System{}
 	last, month := lastMonth(), thisMonth()
@@ -126,6 +130,7 @@ func TestAFileThatWasOverTheCapWaitsUntilPythonHasIt(t *testing.T) {
 
 // Any decision for this month may release a held file. One for another month only while it is current.
 func TestAHeldFileWaitsInEveryMonthItCanBeReleasedIn(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"held": {}, "other": {}})
 	s.Plans.Clock = clock.System{}
 	last, month := lastMonth(), thisMonth()
@@ -173,6 +178,7 @@ func TestAHeldFileWaitsInEveryMonthItCanBeReleasedIn(t *testing.T) {
 
 // Python signed the upload before anybody asked, and the last decision before it is old.
 func TestAHeldFileIsSeenBeforeAnUploadReleasesIt(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"o": {}})
 	s.Plans.Clock = clock.System{}
 	admitWithMetadata(t, s, "o", 1000, 300, `{}`, &session.AllowanceClaim{Seconds: 0, Period: thisMonth()})
@@ -191,6 +197,7 @@ func TestAHeldFileIsSeenBeforeAnUploadReleasesIt(t *testing.T) {
 // Held audio is charged to the month of the decision that releases it, a file without one to
 // the month it came in.
 func TestAFileWaitsInTheMonthItIsChargedTo(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"held": {}, "old": {}})
 	s.Plans.Clock = clock.System{}
 	last := lastMonth()
@@ -238,6 +245,7 @@ func follow(t *testing.T, s *Store, uid string) (look, done func()) {
 }
 
 func TestAReleaseBySettlingIsSeenBeforeItHappens(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"o": {}})
 	s.Plans.Clock = clock.System{}
 	admit := func(start, length float64, allowed int64) {
@@ -267,6 +275,7 @@ func TestAReleaseBySettlingIsSeenBeforeItHappens(t *testing.T) {
 
 // The read of the receipt itself ends a repeat check, which gives seconds back and releases.
 func TestAReleaseByReadingTheReceiptIsSeenBeforeItHappens(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	live := recording(900, span{900, 1100})
 	f.conversation("live", with(live, "record_units_landed_seal_at", nil))
@@ -287,6 +296,7 @@ func TestAReleaseByReadingTheReceiptIsSeenBeforeItHappens(t *testing.T) {
 
 // A file another transcriber takes over, or whose reply is saved but not counted yet, still waits.
 func TestAFileWaitsThroughAHandoverAndASavedReply(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"o": {}})
 	s.Plans.Clock, s.SecondTranscriber = clock.System{}, true
 	admitWithMetadata(t, s, "o", 1000, 100, `{}`, funded)
@@ -331,6 +341,7 @@ func TestAFileWaitsThroughAHandoverAndASavedReply(t *testing.T) {
 // A phone file that may repeat a recording is transcribed before anybody knows whether it
 // costs anything. It waits with its speech, and stops when the check is over.
 func TestAFileWhoseRepeatCheckIsOpenWaitsWithItsSpeech(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	live := recording(900, span{900, 1100})
 	f.conversation("live", with(live, "record_units_landed_seal_at", nil))
@@ -352,6 +363,7 @@ func TestAFileWhoseRepeatCheckIsOpenWaitsWithItsSpeech(t *testing.T) {
 
 // A release for an owner who is funded by then names no month: the file goes to its own.
 func TestAHeldFileOfAnEarlierMonthIsSeenBeforeAFundedRelease(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	admitRecording(t, f.Store, "owner", 1000, 40)
 	f.exec(`UPDATE session_chunks SET received_at=received_at-interval '31 days'`)
@@ -375,7 +387,9 @@ func TestAHeldFileOfAnEarlierMonthIsSeenBeforeAFundedRelease(t *testing.T) {
 // A scheduled job reopens a file whose hold ran out, while its copy is kept, into the month of
 // that day's decision.
 func TestAFileWhoseHoldRanOutWaitsUntilItCannotBeReopened(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
+	f.Plans.Clock = clock.System{}
 	f.DisableRepeatCheck = true
 	admitRecording(t, f.Store, "owner", 1000, 40)
 	f.expire("owner")

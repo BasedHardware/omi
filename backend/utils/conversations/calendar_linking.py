@@ -41,6 +41,20 @@ MIN_OVERLAP_PERCENTAGE = 0.50
 MAX_CAPTURE_GAP_EVENT_SECONDS = 8 * 60 * 60
 
 
+def _event_title(event: Dict[str, Any]) -> str:
+    """The event's title, or the missing-field fallback when the summary is unusable.
+
+    Google omits ``summary`` for untitled events, but some provider rows carry a
+    null, empty or whitespace-only value instead; the ``get`` default never fires
+    for those and ``str(None)`` would surface the literal ``None`` (blanks render
+    empty) where these helpers already have an ``Untitled Event`` fallback.
+    """
+    summary = event.get('summary')
+    if isinstance(summary, str) and summary.strip():
+        return summary
+    return 'Untitled Event'
+
+
 def _as_utc(value) -> Optional[datetime]:
     if not isinstance(value, datetime):
         return None
@@ -193,7 +207,7 @@ def select_capture_gaps(
         rows.append(
             {
                 'event_id': str(event.get('id', '')),
-                'title': str(event.get('summary', 'Untitled Event')),
+                'title': _event_title(event),
                 'start_time': event_start,
                 'end_time': event_end,
                 'status': str(event.get('status', 'confirmed')),
@@ -307,7 +321,7 @@ async def get_overlapping_calendar_event(
 
     return CalendarEventLink(
         event_id=str(best_match.get('id', '')),
-        title=str(best_match.get('summary', 'Untitled Event')),
+        title=_event_title(best_match),
         attendees=attendee_names,
         attendee_emails=attendee_emails,
         start_time=event_start,

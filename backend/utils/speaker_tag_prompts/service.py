@@ -5,7 +5,7 @@ quota and never grant enrollment consent. Paid naming cards retain the existing
 manual tagging and quality-gated, preference-controlled teaching behavior.
 """
 
-from utils.conversations import history_gate
+from utils.conversations import generation_disclosure, history_gate
 from utils.conversations.layer import read_product as read_product_conversation
 import asyncio
 import contextvars
@@ -432,6 +432,7 @@ def get_prompts(uid: str, now: Optional[datetime] = None, *, owner_excerpt: bool
         start_date=now - PROMPT_WINDOW,
         end_date=now,
     )
+    conversations = generation_disclosure.context(uid, conversations)
     stored_people = [person for person in users_db.get_people(uid) if person.get('id')] if named_allowed else []
     people = {person['id']: person.get('name') or '' for person in stored_people}
     pinned = {person['id'] for person in stored_people if person.get('pinned') is True}
@@ -998,7 +999,7 @@ def list_ignored_voices(uid: str) -> IgnoredVoicesResponse:
     entries = voice_profiles_db.ignored_voices(voice_profiles_db.get_tag_prompt_state(uid))
     ids = list(dict.fromkeys(entry['conversation_id'] for entry in entries))
     rows = [c for c in conversations_db.get_conversations_by_id_without_photos(uid, ids) if c] if ids else []
-    conversations = {c.get('id'): c for c in history_gate.apply(uid, rows)}
+    conversations = {c.get('id'): c for c in history_gate.apply(uid, generation_disclosure.context(uid, rows))}
     voices = []
     for entry in entries:
         conversation = conversations.get(entry['conversation_id'])
@@ -1147,7 +1148,9 @@ async def store_owner_voice_sample(
         if not conversation:
             outcome = 'clip_not_clean'
             return outcome
-        conversation, segment_ids, check_source = teaching_source(uid, conversation_id, conversation, segment_ids)
+        conversation, segment_ids, check_source = await run_blocking(
+            db_executor, teaching_source, uid, conversation_id, conversation, segment_ids
+        )
         if not conversation or check_source is None:
             outcome = 'stale_assignment'
             return outcome

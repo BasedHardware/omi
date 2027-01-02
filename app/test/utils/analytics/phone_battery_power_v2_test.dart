@@ -22,15 +22,24 @@ void main() {
   bool? v2Enabled;
   var charging = false;
   var metricKitTakes = 0;
+  var metricKitDiagnosticTakes = 0;
   Future<List<Object?>?> Function()? metricKit;
-  // Fake native OmiMetricKitSubscriber: bounded queue behind a collection gate.
+  Future<List<Object?>?> Function()? metricKitDiagnostics;
+  // Fake native OmiMetricKitSubscriber: bounded queues behind a collection gate.
   late List<Object?> nativeQueue;
+  late List<Object?> nativeDiagnosticsQueue;
   late bool nativeCollecting;
   late List<String> controlCalls;
   void deliver(Object? summary) {
     if (!nativeCollecting) return;
     nativeQueue.add(summary);
     if (nativeQueue.length > 3) nativeQueue.removeAt(0);
+  }
+
+  void deliverDiagnostic(Object? summary) {
+    if (!nativeCollecting) return;
+    nativeDiagnosticsQueue.add(summary);
+    if (nativeDiagnosticsQueue.length > 5) nativeDiagnosticsQueue.removeAt(0);
   }
 
   PhoneBatterySampleTelemetry build() => PhoneBatterySampleTelemetry(
@@ -51,12 +60,25 @@ void main() {
           nativeQueue.clear();
           return taken;
         },
+        readMetricKitDiagnostics: () async {
+          metricKitDiagnosticTakes++;
+          if (metricKitDiagnostics != null) return metricKitDiagnostics!();
+          final taken = [...nativeDiagnosticsQueue];
+          nativeDiagnosticsQueue.clear();
+          return taken;
+        },
         metricKitControl: (method, [argument]) async {
           controlCalls.add(argument == null ? method : '$method:$argument');
-          if (method == 'clearMetricKitPayloads') nativeQueue.clear();
+          if (method == 'clearMetricKitPayloads') {
+            nativeQueue.clear();
+            nativeDiagnosticsQueue.clear();
+          }
           if (method == 'setMetricKitCollection') {
             nativeCollecting = argument == true;
-            if (!nativeCollecting) nativeQueue.clear();
+            if (!nativeCollecting) {
+              nativeQueue.clear();
+              nativeDiagnosticsQueue.clear();
+            }
           }
         },
         readBattery: () async => {
@@ -80,8 +102,11 @@ void main() {
     v2Enabled = null;
     charging = false;
     metricKitTakes = 0;
+    metricKitDiagnosticTakes = 0;
     metricKit = null;
+    metricKitDiagnostics = null;
     nativeQueue = [];
+    nativeDiagnosticsQueue = [];
     nativeCollecting = true;
     controlCalls = [];
     counters = {
@@ -548,6 +573,131 @@ void main() {
       expect(PhoneBatterySampleTelemetry.metricKitProperties(payload(cpu: '12')), isNull);
       expect(PhoneBatterySampleTelemetry.metricKitProperties(null), isNull);
       expect(PhoneBatterySampleTelemetry.metricKitProperties({'window_start_ms': 1}), isNull);
+      final withExits = PhoneBatterySampleTelemetry.metricKitProperties({
+        ...payload(),
+        'exit_fg_memory_limit': 2,
+        'exit_fg_watchdog': 1,
+        'exit_bg_memory_pressure': 3,
+      });
+      expect(withExits?['exit_fg_memory_limit'], 2);
+      expect(withExits?['exit_fg_watchdog'], 1);
+      expect(withExits?['exit_bg_memory_pressure'], 3);
+      expect(withExits?.containsKey('exit_bg_cpu_limit'), isFalse);
+      expect(
+        PhoneBatterySampleTelemetry.metricKitProperties({...payload(), 'exit_fg_memory_limit': -1}),
+        isNull,
+      );
+      expect(
+        PhoneBatterySampleTelemetry.metricKitProperties({...payload(), 'exit_fg_watchdog': '1'}),
+        isNull,
+      );
+    });
+  });
+
+  group('MetricKit Diagnostic', () {
+    Map<String, Object?> diagnostic({
+      String kind = 'crash',
+      int start = 1764806400000,
+      int? end,
+      Map<String, Object?> extra = const {},
+    }) =>
+        {
+          'diagnostic_id': 'internal-id-not-emitted',
+          'kind': kind,
+          'window_start_ms': start,
+          'window_end_ms': end ?? start + 1000,
+          'app_version': '1.0.622',
+          'app_build': '1996',
+          'os_version': 'iOS 27.2.1',
+          'exception_type': 1,
+          'signal': 6,
+          'termination_namespace': 'SPRINGBOARD',
+          'termination_code': '0x8badf00d',
+          'top_binary': 'Runner',
+          'top_offset': 4096,
+          'top_uuid': '12345678-1234-1234-1234-1234567890AB',
+          'frames': ['Runner+0x1000', 'Flutter+0x100'],
+          'user_email': 'leak-me@example.com',
+          ...extra,
+        };
+
+    List<Map<String, dynamic>> diagnosticEvents() => [
+          for (final e in events)
+            if (e.name == PhoneBatterySampleTelemetry.metricKitDiagnosticEventName) e.properties,
+        ];
+
+    Future<void> resume(WidgetTester tester) async {
+      sampler.didChangeAppLifecycleState(AppLifecycleState.paused);
+      sampler.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      await settle(tester);
+    }
+
+    testWidgets('drains allow-listed diagnostic summaries and drops unknown keys', (tester) async {
+      await foreground(tester);
+      deliverDiagnostic(diagnostic());
+      deliverDiagnostic(diagnostic(kind: 'hang', extra: {'hang_duration_ms': 2500}));
+      deliverDiagnostic(diagnostic(kind: 'invalid_kind'));
+      await resume(tester);
+      final emitted = diagnosticEvents();
+      expect(emitted, hasLength(2));
+      expect(emitted[0]['kind'], 'crash');
+      expect(emitted[0]['termination_namespace'], 'SPRINGBOARD');
+      expect(emitted[0]['termination_code'], '0x8badf00d');
+      expect(emitted[0]['frames'], ['Runner+0x1000', 'Flutter+0x100']);
+      expect(emitted[0].containsKey('user_email'), isFalse);
+      expect(emitted[0].containsKey('diagnostic_id'), isFalse);
+      expect(emitted[1]['kind'], 'hang');
+      expect(emitted[1]['hang_duration_ms'], 2500);
+      expect(nativeDiagnosticsQueue, isEmpty);
+      sampler.dispose();
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+    testWidgets('diagnostics respect identity switch, consent off, and kill switch', (tester) async {
+      await foreground(tester);
+      deliverDiagnostic(diagnostic());
+      identity = 'user-b';
+      identityChanges.value++;
+      await settle(tester);
+      expect(nativeDiagnosticsQueue, isEmpty);
+      await resume(tester);
+      expect(diagnosticEvents(), isEmpty);
+
+      deliverDiagnostic(diagnostic());
+      consent.value = false;
+      await settle(tester);
+      expect(nativeDiagnosticsQueue, isEmpty);
+      consent.value = true;
+      await settle(tester);
+      await resume(tester);
+      expect(diagnosticEvents(), isEmpty);
+
+      v2Enabled = false;
+      metricKitDiagnosticTakes = 0;
+      sampler.dispose();
+      sampler = build();
+      deliverDiagnostic(diagnostic());
+      await foreground(tester);
+      expect(metricKitDiagnosticTakes, 0);
+      expect(diagnosticEvents(), isEmpty);
+      sampler.dispose();
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+    test('diagnostic validation rejects unknown kinds, bad windows, and malformed fields', () {
+      expect(PhoneBatterySampleTelemetry.metricKitDiagnosticProperties(diagnostic()), isNotNull);
+      expect(PhoneBatterySampleTelemetry.metricKitDiagnosticProperties(diagnostic(kind: 'unknown')), isNull);
+      expect(PhoneBatterySampleTelemetry.metricKitDiagnosticProperties(diagnostic(end: 1764806399999)), isNull);
+      expect(
+        PhoneBatterySampleTelemetry.metricKitDiagnosticProperties(diagnostic(extra: {'hang_duration_ms': -1})),
+        isNull,
+      );
+      expect(
+        PhoneBatterySampleTelemetry.metricKitDiagnosticProperties(diagnostic(extra: {'frames': 'not-a-list'})),
+        isNull,
+      );
+      expect(
+        PhoneBatterySampleTelemetry.metricKitDiagnosticProperties(diagnostic(extra: {'app_build': 'x' * 33})),
+        isNull,
+      );
     });
   });
 }

@@ -53,7 +53,11 @@ async def get_relevant_memories(uid: str, limit: int = 100) -> List[MemoryRecord
         limit=limit,
         offset=0,
     )
-    return [m.dict() for m in universal_memories if not m.is_locked]
+    from utils.conversations import generation_disclosure
+
+    return await run_blocking(
+        db_executor, generation_disclosure.sourced, uid, [m.dict() for m in universal_memories if not m.is_locked]
+    )
 
 
 async def generate_notification_message(uid: str, name: str, plan_type: str = "basic") -> Tuple[str, str]:

@@ -1,0 +1,107 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1/integrations/google_calendar": {
+        "fields": {
+          "connected": {
+            "booleanValue": false
+          },
+          "label": {
+            "stringValue": "google_calendar"
+          },
+          "onboarding_skipped": {
+            "booleanValue": false
+          }
+        }
+      },
+      "users/uid-test-w1/integrations/notion": {
+        "fields": {
+          "connected": {
+            "booleanValue": false
+          },
+          "label": {
+            "stringValue": "notion"
+          },
+          "onboarding_skipped": {
+            "booleanValue": false
+          }
+        }
+      },
+      "users/uid-test-w1/integrations/slack": {
+        "fields": {
+          "connected": {
+            "booleanValue": false
+          },
+          "label": {
+            "stringValue": "slack"
+          },
+          "onboarding_skipped": {
+            "booleanValue": false
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "calendar-onboarding-skip",
+  "normalize": [],
+  "python": {
+    "commit": "628286b1516de1a29451bfc9432942aeaa784c1a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "calendar-onboarding.skip"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "skipped": true
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-w1/integrations/google_calendar": {
+        "fields": {
+          "connected": {
+            "booleanValue": false
+          },
+          "label": {
+            "stringValue": "google_calendar"
+          },
+          "onboarding_skipped": {
+            "booleanValue": true
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "calendar-onboarding",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "POST",
+    "path": "/v1/calendar/onboarding/skip",
+    "query": []
+  }
+}

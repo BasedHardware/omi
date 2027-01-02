@@ -121,7 +121,9 @@ func TestLeaderWatchFailsAfterPostgresTerminatesTheSession(t *testing.T) {
 	}
 	probe, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	if err := watchLeader(probe, leader, newMetrics()); !errors.Is(err, errLeadershipLost) {
+	held, lost := context.WithCancel(t.Context())
+	defer lost()
+	if err := watchLeader(probe, leader, lost, newMetrics()); !errors.Is(err, errLeadershipLost) || held.Err() == nil {
 		t.Fatalf("terminated leader: got %v, want leadership loss", err)
 	}
 }

@@ -1,0 +1,12 @@
+[
+  {
+    "method": "POST",
+    "url": "https://api.omi.me/v1/apps/enable?app_id=01JQJNSV0X8EN7HF0CP1JZ6MS4",
+    "headers": { "Authorization": "Bearer test" }
+  },
+  {
+    "method": "POST",
+    "url": "https://api.omi.me/v1/apps/enable?app_id=01JQ6XEB4SNXAN5642HGZ0CY4C",
+    "headers": { "Authorization": "Bearer test" }
+  }
+]

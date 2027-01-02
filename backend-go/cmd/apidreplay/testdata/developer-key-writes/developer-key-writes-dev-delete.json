@@ -1,0 +1,106 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "dev_api_keys/other": {
+        "fields": {
+          "hashed_key": {
+            "stringValue": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "id": {
+            "stringValue": "other"
+          },
+          "name": {
+            "stringValue": "other"
+          },
+          "user_id": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      },
+      "dev_api_keys/target": {
+        "fields": {
+          "hashed_key": {
+            "stringValue": "b398d575d5afc684507484fd2a2f1ca32ad8e9f13e7aee71dd0e163e77ecaa98"
+          },
+          "id": {
+            "stringValue": "target"
+          },
+          "name": {
+            "stringValue": "target"
+          },
+          "user_id": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      },
+      "dev_api_keys/third": {
+        "fields": {
+          "hashed_key": {
+            "stringValue": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          },
+          "id": {
+            "stringValue": "third"
+          },
+          "name": {
+            "stringValue": "third"
+          },
+          "user_id": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "developer-key-writes-dev-delete",
+  "normalize": [],
+  "python": {
+    "commit": "2c642abd9d375d43c0a8f17cd43d27bbf481d098",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer-key-writes.dev-delete"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": null,
+    "cost": {
+      "firestore_deletes": 1,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "dev_api_keys/target": null
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "api_key:revoked:dev:b398d575d5afc684507484fd2a2f1ca32ad8e9f13e7aee71dd0e163e77ecaa98": {
+        "ttl": -1,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 204
+  },
+  "unit": "developer-key-writes",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer fixture-uid-test-w1"
+      ]
+    ],
+    "method": "DELETE",
+    "path": "/v1/dev/keys/target",
+    "query": []
+  }
+}

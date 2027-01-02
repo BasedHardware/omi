@@ -139,6 +139,7 @@ def test_kill_switch_off_keeps_the_head_wait(monkeypatch):
     monkeypatch.setenv(SWITCH, 'false')
     store, _, _ = admitted({'a': 1, 'b': 2})
     recovered(store, 'b', time.time())  # Serving uses the wall clock: settled just now.
+    store.rows['jobs', 'a']['enqueued_at'] = time.time()  # Recent, so its text may still arrive.
     merge = OrderedMerge(store, head_wait_seconds=W)
     assert merge.commit_next('heavy', 501, release=['b']) is None
     service = Serving(store)

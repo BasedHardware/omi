@@ -195,7 +195,11 @@ def test_absorb_commit_aborted_by_a_delete_reads_the_deletion_record_again(sdk_w
         for name in request['documents']
         if '/deleted_conversations/' in name
     ]
-    assert {name.rsplit('/', 1)[1] for _, name in names} == {'n', 'p'} and all(txn for txn, _ in names)
+    # The offer also checks the flattened parts. The commit must independently fence all four.
+    reads = [(txn, name.rsplit('/', 1)[1]) for txn, name in names]
+    assert {cid for txn, cid in reads if txn} == {'n', 'p', 'g1', 'g2'}
+    assert all(txn for txn, cid in reads if cid in {'n', 'p'})
+    assert len({txn for txn, cid in reads if cid == deleted}) == 2
     assert not any('deleted' in write.update.fields for write in _committed_writes(test))
     assert {cid: world.transcript(cid) for cid in ('p', 'n')} == before
     assert _visible(world) == ['n', 'p']

@@ -17,7 +17,6 @@
       "byHand": ["Verify matching prod batch namespace, Firestore database and Redis UID bucket, the stage index and other Python activity recording routes for replay clients."]
     },
     "developer-cards": {
-      "blocked": "Firestore read budget needs owner acceptance or a safety-preserving fix. The page snapshot costs one extra deletion read, and a cold credential stamp costs one more.",
       "why": "Use the same single account plane, no daily caps, and presentation-gated cards without the legacy external list response cache.",
       "routes": ["GET /v1/dev/user/conversations"],
       "backendEnv": {
@@ -28,7 +27,7 @@
         "emptyOrUnset": ["CORS_ALLOWED_ORIGINS"],
         "sameAsApid": ["HOME_TRANSCRIPTION_PRESENTATION_GATE"]
       },
-      "byHand": ["Confirm the credential and deletion Redis plane, identical dev:conversation_reads_total and dev:conversations_read boosts, no dynamic daily caps, no released memory projection cache, and the 500-document card scan cap before shifting traffic."]
+      "byHand": ["Confirm the credential and deletion Redis plane, identical dev:conversation_reads_total and dev:conversations_read boosts, no dynamic daily caps, no released memory projection cache, and the 500-document card scan cap before shifting traffic.", "Deletion checks: APID_DELETION_MARKER_CACHE is not off (off costs up to two marker reads more than Python). The checks before the credential stamp and after the page are the gate's (deletionmarkercache.Request): they read Firestore if Redis shows a marker writer or cannot answer, and otherwise reuse an answer at most 30 s old, which is Python's deletion_marker_cache contract. Only Python writes markers; one written while Redis cannot record its writer fence can go unseen for up to those 30 s."]
     },
     "mcp-hosted": {
       "why": "The native waiter assumes single-plane API key reads without cutover or daily caps. The 30s apid backend timeout excludes explicit wait_seconds, including 50s.",
@@ -191,14 +190,14 @@
         {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/llm-usage/total", "graduated": true},
         {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/usage", "graduated": true},
         {"unit": "goals", "method": "GET", "pattern": "/v1/goals/all", "graduated": true},
-        {"unit": "goals", "method": "GET", "pattern": "/v1/goals/canonical/list"},
+        {"unit": "goals", "method": "GET", "pattern": "/v1/goals/canonical/list", "graduated": true},
         {"unit": "goals", "method": "GET", "pattern": "/v1/daily-score", "graduated": true},
         {"unit": "goals", "method": "GET", "pattern": "/v1/scores", "graduated": true},
         {"unit": "staged-tasks", "method": "GET", "pattern": "/v1/candidates/control", "graduated": true},
         {"unit": "users", "method": "GET", "pattern": "/v1/users/profile", "graduated": true},
         {"unit": "users", "method": "GET", "pattern": "/v1/users/available-languages", "graduated": true},
-        {"unit": "action-items", "method": "GET", "pattern": "/v1/action-items/shared/{token}", "urlPath": "/v1/action-items/shared/*"},
-        {"unit": "user-content", "method": "GET", "pattern": "/v1/daily-summaries/{summary_id}/shared", "urlPath": "/v1/daily-summaries/*"},
+        {"unit": "action-items", "method": "GET", "pattern": "/v1/action-items/shared/{token}", "urlPath": "/v1/action-items/shared/*", "graduated": true},
+        {"unit": "user-content", "method": "GET", "pattern": "/v1/daily-summaries/{summary_id}/shared", "urlPath": "/v1/daily-summaries/*", "graduated": true},
         {"unit": "telemetry", "method": "GET", "pattern": "/v1/announcements/changelogs", "graduated": true},
         {"unit": "telemetry", "method": "GET", "pattern": "/v1/announcements/features", "graduated": true},
         {"unit": "telemetry", "method": "GET", "pattern": "/v1/announcements/general", "graduated": true},
@@ -260,7 +259,7 @@
         {"unit": "edge", "method": "POST", "pattern": "/v1/proactivity/items/{item_id}/outcomes", "urlPath": "/v1/proactivity/items/*", "boostedRateLimit": "proactivity:api"},
         {"unit": "staged-tasks", "method": "POST", "pattern": "/v1/staged-tasks/migrate"},
         {"unit": "staged-tasks", "method": "POST", "pattern": "/v1/staged-tasks/migrate-conversation-items"},
-        {"unit": "staged-tasks", "method": "POST", "pattern": "/v1/action-items/restore-legacy-conversation-items"},
+        {"unit": "staged-tasks", "method": "POST", "pattern": "/v1/action-items/restore-legacy-conversation-items", "graduated": true},
         {"unit": "staged-tasks", "method": "POST", "pattern": "/v1/candidates/migrate-staged"}
       ]
     },
@@ -502,7 +501,6 @@
       "routes": [
         {"unit": "users", "method": "GET", "pattern": "/v1/users/assistant-settings", "graduated": true},
         {"unit": "users", "method": "GET", "pattern": "/v1/users/language", "graduated": true},
-        {"unit": "users", "method": "GET", "pattern": "/v1/users/location-context-consent", "graduated": true},
         {"unit": "users", "method": "GET", "pattern": "/v1/users/private-cloud-sync", "graduated": true},
         {"unit": "users", "method": "GET", "pattern": "/v1/users/store-recording-permission", "graduated": true},
         {"unit": "users", "method": "GET", "pattern": "/v1/users/training-data-opt-in", "graduated": true},
@@ -512,7 +510,7 @@
         {"unit": "staged-tasks", "method": "GET", "pattern": "/v1/candidates/{candidate_id}"},
         {"unit": "staged-tasks", "method": "GET", "pattern": "/v1/staged-tasks"},
         {"unit": "goals", "method": "GET", "pattern": "/v1/goals", "graduated": true},
-        {"unit": "goals", "method": "GET", "pattern": "/v1/goals/{goal_id}"},
+        {"unit": "goals", "method": "GET", "pattern": "/v1/goals/{goal_id}", "graduated": true},
         {"unit": "goals", "method": "GET", "pattern": "/v1/goals/{goal_id}/detail"},
         {"unit": "goals", "method": "GET", "pattern": "/v1/goals/{goal_id}/history"},
         {"unit": "goals", "method": "GET", "pattern": "/v1/goals/{goal_id}/progress-events", "graduated": true},
@@ -520,7 +518,7 @@
         {"unit": "insights", "method": "GET", "pattern": "/v1/wrapped/{year}"},
         {"unit": "folders", "method": "GET", "pattern": "/v1/folders/{folder_id}", "graduated": true},
         {"unit": "chat-sessions", "method": "GET", "pattern": "/v2/chat-sessions"},
-        {"unit": "chat-sessions", "method": "GET", "pattern": "/v2/chat-sessions/{session_id}"},
+        {"unit": "chat-sessions", "method": "GET", "pattern": "/v2/chat-sessions/{session_id}", "graduated": true},
         {"unit": "memories", "method": "GET", "pattern": "/v3/memories/review-queue/{review_id}", "graduated": true},
         {"unit": "telemetry", "method": "GET", "pattern": "/v1/announcements/{announcement_id}", "graduated": true},
         {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/previews/{slug}", "graduated": true},
@@ -780,7 +778,7 @@
       ],
       "iam": [],
       "routes": [
-        {"unit": "synchttp-held-manifest", "method": "GET", "pattern": "/v2/sync-local-files/held-audio", "boostedRateLimit": "sync:held_local_replay"}
+        {"unit": "synchttp-held-manifest", "method": "GET", "pattern": "/v2/sync-local-files/held-audio", "boostedRateLimit": "sync:held_local_replay", "graduated": true}
       ]
     },
     {

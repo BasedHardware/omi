@@ -139,11 +139,16 @@ return 1`
 // UsernameTTL matches Python's USERNAME_LATCH_TTL_SECONDS.
 const UsernameTTL = "86400"
 
+// usernameAttempts bounds the candidates of one generated name, base included. Each costs a
+// Firestore query and a Redis call while the request waits.
+const usernameAttempts = 100
+
 // Username claims base, or with generate the first free numbered suffix of it. A name a
 // persona of another account holds is taken even when its latch is missing; an explicit
-// name that is taken returns "" and claims nothing.
+// name that is taken returns "" and claims nothing, and so does a generated one when the first
+// usernameAttempts candidates are all taken.
 func (s Store) Username(base string, generate bool) (string, error) {
-	for i := 0; ; i++ {
+	for i := range usernameAttempts {
 		name := base
 		if i > 0 {
 			name += strconv.Itoa(i)
@@ -162,9 +167,10 @@ func (s Store) Username(base string, generate bool) (string, error) {
 			return name, nil
 		}
 		if !generate {
-			return "", nil
+			break
 		}
 	}
+	return "", nil
 }
 
 const (

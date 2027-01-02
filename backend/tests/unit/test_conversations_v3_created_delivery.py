@@ -641,7 +641,8 @@ def test_explicit_retry_settle_wakes_the_owner_to_deliver(monkeypatch):
     assert len(wakes) == 1 and wakes[0][0] == 'u'
 
 
-def test_persisted_summary_deadline_settles_processing_and_preserves_retry(monkeypatch):
+@pytest.mark.parametrize('superseded', [True, False])
+def test_processing_fence_skips_failure_and_persisted_deadline_still_settles(monkeypatch, superseded):
     monkeypatch.setattr(processing.leases, 'acquire', lambda *a: 'token')
     monkeypatch.setattr(processing.leases, 'keepalive', lambda *a: nullcontext())
     monkeypatch.setattr(processing.leases, 'release', lambda *a: None)
@@ -666,6 +667,16 @@ def test_persisted_summary_deadline_settles_processing_and_preserves_retry(monke
     def fn(uid, language, conversation, *, persistence_observer, **kwargs):
         persistence_observer(True)
         raise RequestDeadlineExceeded('request budget spent after summary persistence')
+
+    if superseded:
+
+        def stale(*args, **kwargs):
+            raise processing.SyncConversationPersistenceFenced('revision changed')
+
+        with pytest.raises(processing.SyncConversationPersistenceFenced):
+            processing.run_external(stale, 'u', 'en', conversation)
+        assert not settles
+        return
 
     with pytest.raises(RequestDeadlineExceeded, match='after summary persistence'):
         processing.run_external(fn, 'u', 'en', conversation)

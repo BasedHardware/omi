@@ -67,7 +67,8 @@ def case(subscription_locks, monkeypatch):
         stripe_subscription_id='sub_trial_fixture',
     )
     monkeypatch.setattr(payment.users_db, 'get_user_subscription', lambda uid: sub)
-    write = Mock(side_effect=lambda *a: calls.append('write'))
+    write = Mock(side_effect=lambda *a, stripe_write: calls.append('write'))
+    monkeypatch.setattr(payment.users_db, 'get_stripe_customer_id', lambda uid: 'cus_fixture')
     monkeypatch.setattr(payment.users_db, 'update_user_subscription', write)
     monkeypatch.setattr(
         stripe.Subscription, 'retrieve', lambda sid: stripe.Subscription.construct_from(state['obj'], 'fake')

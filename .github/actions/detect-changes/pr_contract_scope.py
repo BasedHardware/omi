@@ -21,7 +21,6 @@ PATHS = {
         "desktop/windows/src/renderer/src/lib/omiApi.generated.ts",
         "web/app/src/lib/omiApi.generated.ts",
         "web/admin/lib/services/omi-api/omiApi.generated.ts",
-        "web/personas-open-source/src/lib/omiApi.generated.ts",
         "docs/docs.json",
         ".github/workflows/openapi-contract.yml",
         ".github/workflows/repo-checks.yml",

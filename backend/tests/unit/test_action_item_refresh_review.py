@@ -45,7 +45,7 @@ def test_transferred_pending_donor_never_reschedules_or_exports(world):
 
 
 @pytest.fixture
-def real_sync(world, monkeypatch):
+def real_sync(world, monkeypatch, source_documents):
     # Keep task_sync's real already_exported/Apple logic; replace only DB/provider IO.
     from utils import task_sync
 

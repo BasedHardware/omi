@@ -54,6 +54,8 @@ WITH revenue AS (
 ), trial_runs AS (
   SELECT date,
     SAFE_CAST(JSON_VALUE(TO_JSON_STRING(p), '$.trial_conversion_rate_organic') AS FLOAT64) AS organic_rate,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(p), '$.conversion_rate_month_organic') AS FLOAT64) AS monthly_rate,
+    SAFE_CAST(JSON_VALUE(TO_JSON_STRING(p), '$.conversion_rate_year_organic') AS FLOAT64) AS yearly_rate,
     SAFE_CAST(JSON_VALUE(TO_JSON_STRING(p), '$.trial_conversion_rate') AS FLOAT64) AS headline_rate,
     SAFE_CAST(JSON_VALUE(TO_JSON_STRING(p), '$.standard_trialing_subs') AS INT64) AS standard_trials,
     SAFE_CAST(JSON_VALUE(TO_JSON_STRING(p), '$.long_trialing_subs') AS INT64) AS long_trials,
@@ -64,6 +66,8 @@ WITH revenue AS (
 ), trials AS (
   SELECT FORMAT_DATE('%F', date) AS day,
     MAX(organic_rate) AS organic_rate,
+    MAX(monthly_rate) AS monthly_rate,
+    MAX(yearly_rate) AS yearly_rate,
     MAX(headline_rate) AS headline_rate,
     MAX(standard_trials) AS standard_trials,
     MAX(long_trials) AS long_trials,
@@ -75,7 +79,7 @@ WITH revenue AS (
 SELECT TO_JSON_STRING(STRUCT(
   ARRAY(SELECT AS STRUCT day, plan, mrr_usd, paying_subs, paying_customers, non_usd_paying_subs, refreshed
         FROM revenue WHERE rn = 1 ORDER BY day) AS mrr,
-  ARRAY(SELECT AS STRUCT day, organic_rate, headline_rate, standard_trials, long_trials, trialing_subs
+  ARRAY(SELECT AS STRUCT day, organic_rate, monthly_rate, yearly_rate, headline_rate, standard_trials, long_trials, trialing_subs
         FROM trials ORDER BY day) AS trials
 )) AS history`;
 
@@ -98,6 +102,10 @@ SELECT TO_JSON_STRING(STRUCT(
 export interface FinopsTrialDay {
   /** Organic standard-trial conversion rate (profit basis 2026-12-18.1), in percent (0..100). */
   organicPct: number | null;
+  /** Organic monthly-interval standard-trial conversion rate, in percent (0..100). */
+  monthlyPct?: number | null;
+  /** Organic yearly-interval standard-trial conversion rate, in percent (0..100). */
+  yearlyPct?: number | null;
   /** Headline standard-trial conversion rate (incl. $0 coupon trials), in percent (0..100). */
   headlinePct: number | null;
   /** Active standard trials (<=31d) at end of settled UTC day. */
@@ -214,6 +222,8 @@ export function parseFinopsHistory(json: string): FinopsHistory {
     trials?: {
       day: string;
       organic_rate?: number | null;
+      monthly_rate?: number | null;
+      yearly_rate?: number | null;
       headline_rate?: number | null;
       standard_trials?: number | null;
       long_trials?: number | null;
@@ -260,6 +270,8 @@ export function parseFinopsHistory(json: string): FinopsHistory {
       if (organicPct == null && headlinePct == null) continue;
       trialConversion[r.day] = {
         organicPct,
+        monthlyPct: pct(r.monthly_rate),
+        yearlyPct: pct(r.yearly_rate),
         headlinePct,
         standardTrials: count(r.standard_trials),
         longTrials: count(r.long_trials),

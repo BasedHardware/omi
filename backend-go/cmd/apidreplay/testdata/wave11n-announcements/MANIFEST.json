@@ -1,0 +1,31 @@
+{
+  "cases": [
+    {
+      "id": "wave11n-announcements-all",
+      "sha256": "d06453214b34acdb3fabb2b01b8245c6ca045dc6a4730cb59faa9ccd85c4420a"
+    },
+    {
+      "id": "wave11n-announcements-detail",
+      "sha256": "be58f1f8a9bf534ce4222da835a73013b8f1324a171034698bc0b2e41f01e21d"
+    },
+    {
+      "id": "wave11n-announcements-features",
+      "sha256": "8016ef871294376777facfbde83d40c734741705e9e981d8bf48dc9de8335b07"
+    },
+    {
+      "id": "wave11n-announcements-general",
+      "sha256": "70154d76101083f4de4d3209ba92b8554bbaaae06458f180c667b67941373380"
+    }
+  ],
+  "python": {
+    "commit": "8c8668a40b5a43da1b0a9a2b4f0fb6eaabb1ff44",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/announcements.py": "bdd279f09f32a1140043ca9fa4214c2b23b0c291560a2dd25c2b93696622a3e0",
+    "backend/models/announcement.py": "7354433ec3473ef611f487bfd9002a1cdf0f71b400b881b3da105964031cb064",
+    "backend/routers/announcements.py": "273f3312c8da80008631508f2bfc64df9ad62a85d0bb0e3b687b7bccaae32371"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave11n-announcements"
+}

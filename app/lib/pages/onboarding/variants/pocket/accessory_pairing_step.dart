@@ -19,6 +19,7 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/widgets/connection_guide_sheet.dart';
 import 'package:omi/widgets/omi_pairing_help_sheet.dart';
 
 /// "Hold Omi close to your phone", then Apple's accessory sheet (iOS 18+, AccessorySetupKit). The
@@ -89,10 +90,11 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
     release: (device) =>
         widget.release?.call(device) ??
         (widget.connect == null ? releaseAccessory(device, _onboarding!) : Future<void>.value()),
-    onPick: (pick) => PlatformManager.instance.analytics
-        .track('Onboarding Accessory Picker', properties: accessoryPickAnalytics(pick)),
+    onPick: (properties) =>
+        PlatformManager.instance.analytics.track('Onboarding Accessory Picker', properties: properties),
   )..addListener(_onFlow);
   bool _left = false;
+  AccessoryPairingPhase? _lastHapticPhase;
 
   /// Read up front: leaving the step releases a pick from [dispose], where the context is gone.
   OnboardingProvider? _onboarding;
@@ -120,9 +122,15 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
   void _onFlow() {
     if (!mounted) return;
     setState(() {});
-    if (_flow.phase == AccessoryPairingPhase.connected) {
-      OmiHaptics.success();
-      Future.delayed(const Duration(milliseconds: 900), () => _leave(widget.onConnected));
+    final phase = _flow.phase;
+    if (phase != _lastHapticPhase) {
+      _lastHapticPhase = phase;
+      if (phase == AccessoryPairingPhase.connected) {
+        unawaited(OmiHaptics.success());
+        Future.delayed(const Duration(milliseconds: 900), () => _leave(widget.onConnected));
+      } else if (phase == AccessoryPairingPhase.failed) {
+        unawaited(OmiHaptics.error());
+      }
     }
   }
 
@@ -141,6 +149,9 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
     final listing = _flow.choices.isNotEmpty && !connected;
     // Every listed device was removed: nothing runs, so offer the picker instead of "Looking for".
     final empty = phase == AccessoryPairingPhase.idle && !listing && _flow.choicesLoaded;
+    // Under "Your devices" a closed sheet (it never shows a listed device) is not a dead end.
+    final pickerClosed = phase == AccessoryPairingPhase.cancelled && !listing;
+    final nothingFound = pickerClosed && _flow.nothingFound;
     final String? status = switch (phase) {
       // The list's own header says what to do.
       AccessoryPairingPhase.idle when listing => null,
@@ -152,13 +163,11 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
       AccessoryPairingPhase.connecting when _flow.slow => l10n.pairingStillConnecting,
       AccessoryPairingPhase.connecting => l10n.pairingConnecting,
       AccessoryPairingPhase.connected => l10n.pairingConnected,
+      AccessoryPairingPhase.cancelled when nothingFound => null,
       AccessoryPairingPhase.cancelled => l10n.pairingPickerClosed,
       AccessoryPairingPhase.failed when listing && _flow.onListedDevice => null,
       AccessoryPairingPhase.failed => accessoryPairingFailureText(context, _flow.failure),
     };
-    // Under "Your devices" a closed sheet (it never shows a listed device) is not a dead end.
-    final pickerClosed = phase == AccessoryPairingPhase.cancelled && !listing;
-    final nothingFound = pickerClosed && _flow.nothingFound;
     final title = connected
         ? l10n.pairingReadyTitle
         // The sheet listed nothing: no Omi was on and in reach, which the checklist below is about.
@@ -175,17 +184,16 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
         )
       else
         OmiFreshHead(kicker: l10n.connect, title: title, titleKey: const Key('pairing_accessory_title')),
-      const SizedBox(height: OmiSpacing.sm),
-      if (status != null)
+      if (status != null) ...[
+        const SizedBox(height: OmiSpacing.sm),
         Semantics(
           liveRegion: true,
           container: true,
           excludeSemantics: pickerClosed,
           label: pickerClosed
               ? [
-                  if (nothingFound) title,
                   status,
-                  ...accessoryClosedChecks(context).map((check) => check.text),
+                  ...accessoryClosedChecks(context, nothingFound: false).map((check) => check.text),
                 ].join('\n')
               : null,
           child: Row(
@@ -205,12 +213,21 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
             ],
           ),
         ),
+      ],
     ];
-    // The announcement above reads these out with the status.
+    // With no subtitle, announce the title and tips on the checklist itself.
     final checklist = pickerClosed
-        ? ExcludeSemantics(
+        ? Semantics(
+            liveRegion: nothingFound,
+            container: nothingFound,
+            excludeSemantics: true,
+            label: nothingFound
+                ? [title, ...accessoryClosedChecks(context, nothingFound: true).map((check) => check.text)].join('\n')
+                : null,
             key: const Key('pairing_accessory_closed_checklist'),
-            child: gate == null ? const AccessoryClosedChecklist() : const PairingChecks(),
+            child: gate == null
+                ? AccessoryClosedChecklist(nothingFound: nothingFound)
+                : PairingChecks(nothingFound: nothingFound),
           )
         : null;
     // In the scrolling content, so a long list never pushes the actions off screen.
@@ -297,7 +314,14 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
       ],
       if (!connected) ...[
         // Connect-first onboarding has Help in the top corner.
-        if (gate == null)
+        if (_flow.showConnectionGuide)
+          OmiButton.secondary(
+            label: l10n.connectionGuide,
+            expand: true,
+            maxLines: null,
+            onPressed: () => ConnectionGuideSheet.show(context),
+          )
+        else if (gate == null)
           OmiButton.tertiary(
             key: const Key('pairing_accessory_trouble'),
             label: l10n.pairingHavingTrouble,
@@ -316,12 +340,18 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
     ];
     if (gate != null) {
       if (connected) return OmiFreshConnected(title: title);
+      // Leave the three checks above the pinned actions, even with the extra guide button.
+      final compact = nothingFound && MediaQuery.sizeOf(context).height < 800;
+      final pendantSize = nothingFound
+          ? 104.0
+          : pickerClosed
+              ? 200.0
+              : 236.0;
       return OmiFreshPage(
         // Apple's sheet covers the lower half, so while it is up the words stay above it.
         header: pickerClosed || listing ? const [] : words,
-        hero: listing
-            ? null
-            : OmiFreshPendant(light: OmiLight.red, size: pickerClosed ? 200 : 236, pressing: _flow.isBusy),
+        hero:
+            listing || compact ? null : OmiFreshPendant(light: OmiLight.red, size: pendantSize, pressing: _flow.isBusy),
         content: [
           if (pickerClosed || listing) ...words,
           if (checklist != null) ...[const SizedBox(height: 22), checklist],
@@ -387,8 +417,15 @@ class OmiFreshConnected extends StatelessWidget {
 }
 
 /// What to check after Apple's picker closed without a pick: light, charge, distance.
-List<({IconData icon, String text})> accessoryClosedChecks(BuildContext context) {
+List<({IconData icon, String text})> accessoryClosedChecks(BuildContext context, {required bool nothingFound}) {
   final l10n = context.l10n;
+  if (nothingFound) {
+    return [
+      (icon: Icons.touch_app_rounded, text: l10n.pairingEmptyWake),
+      (icon: Icons.bluetooth_connected, text: l10n.pairingEmptyBlue),
+      (icon: Icons.phone_iphone_rounded, text: l10n.pairingEmptyRed),
+    ];
+  }
   return [
     (icon: Icons.touch_app_rounded, text: l10n.pairingClosedCheckLight),
     (icon: Icons.battery_charging_full_rounded, text: l10n.pairingClosedCheckCharge),
@@ -398,14 +435,17 @@ List<({IconData icon, String text})> accessoryClosedChecks(BuildContext context)
 
 /// The checklist under a closed picker (onboarding and Home's Connect page).
 class AccessoryClosedChecklist extends StatelessWidget {
-  const AccessoryClosedChecklist({super.key});
+  const AccessoryClosedChecklist({super.key, required this.nothingFound});
+
+  final bool nothingFound;
 
   @override
   Widget build(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        for (final check in accessoryClosedChecks(context)) _CheckRow(icon: check.icon, text: check.text),
+        for (final check in accessoryClosedChecks(context, nothingFound: nothingFound))
+          _CheckRow(icon: check.icon, text: check.text),
       ],
     );
   }

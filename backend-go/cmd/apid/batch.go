@@ -73,6 +73,7 @@ type batch struct {
 	markers           *deletionmarkercache.Cache // the shell gate's reads of docs' deletion marker
 	redis, voiceRedis *redisx.Client
 	mcpIndex          *httpx.Client
+	experimentClient  *httpx.Client
 	addMCPUnreadable  func(float64)
 	redisRequired     bool
 	metrics           *prometheus.Registry
@@ -98,6 +99,9 @@ func (b *batch) close() error {
 	}
 	if b.jobs != nil {
 		b.jobs.Close()
+	}
+	if b.experimentClient != nil {
+		b.experimentClient.Close()
 	}
 	if b.mcpIndex != nil {
 		b.mcpIndex.Close()
@@ -175,7 +179,7 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	if err = b.openMarkers(); err != nil {
 		return nil, err
 	}
-	cfg := apix.Config{UploadProxy: syncProxy(opt.mode), ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: captureScope(appScope(mcpScope(meter.Scope))), Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
+	cfg := apix.Config{UploadProxy: syncProxy(opt.mode), ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: captureScope(appScope(mcpScope(b.markerScope(meter.Scope)))), Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
 		LogSalt: make([]byte, 32), QuietSuccess: quietSuccess(os.Getenv), ShutdownTimeout: shutdown}
 	// crypto/rand.Read always fills its buffer or terminates the process.
 	_, _ = rand.Read(cfg.LogSalt)
@@ -368,7 +372,8 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 		return err
 	}
 	receipts := slices.Contains(names, synchttp.ReceiptsWaitName)
-	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || slices.Contains(names, "conversation-entities") || slices.Contains(names, "entity-pages") || slices.Contains(names, "speakers") || slices.Contains(names, "speakerstail") || slices.Contains(names, "convwrite") || slices.Contains(names, "chat-data") || syncFlags || receipts {
+	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || slices.Contains(names, "conversation-entities") || slices.Contains(names, "entity-pages") || slices.Contains(names, "speakers") || slices.Contains(names, "speakerstail") || slices.Contains(names, "convwrite") || slices.Contains(names, "chat-data") ||
+		slices.Contains(names, "flag-experiments") || slices.Contains(names, "budget-choice") || syncFlags || receipts {
 		if err = b.openFlags(ctx, emulator, receipts); err != nil {
 			return err
 		}
@@ -423,10 +428,7 @@ func (b *batch) Status(ctx context.Context, tenant string) (apix.Marker, error) 
 	if state, ok := ctx.Value(mcpScopeKey{}).(*mcpAdmission); ok {
 		return b.mcpGate(ctx, tenant, state)
 	}
-	if b.markers == nil {
-		return apix.Marker{}, errors.New("deletion gate unavailable")
-	}
-	fields, err := b.markers.ReadDeletionMarker(ctx, tenant)
+	fields, err := b.deletionMarker(ctx, tenant)
 	return apix.Marker{Exists: fields != nil, Status: fields["wipe_status"]}, err
 }
 

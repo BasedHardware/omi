@@ -11,6 +11,7 @@ import (
 )
 
 func TestSearchOverview(t *testing.T) {
+	t.Parallel()
 	records := pythonRecords(t)
 	replay(t, unpackCases(t, "searchtools"), func(t *testing.T, e env) apix.Unit {
 		t.Helper()

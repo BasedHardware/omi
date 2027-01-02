@@ -12,6 +12,7 @@ import (
 )
 
 func TestNativeClaimOnlyPullsEligiblePredecessors(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	var chunks []session.Chunk
 	for i := 100; i <= 105; i++ {

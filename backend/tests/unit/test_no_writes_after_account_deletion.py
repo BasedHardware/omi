@@ -72,7 +72,6 @@ STRICT = {
     'protection_projected': _projected,
     'language': lambda db, uid: users.set_user_language_preference(uid, 'en'),
     'onboarding': lambda db, uid: users.set_user_onboarding_state(uid, {'done': True}, firestore_client=db),
-    'location': lambda db, uid: users.set_user_location_context_consent(uid, enabled=True, firestore_client=db),
     'default_tasks': lambda db, uid: users.set_default_task_integration(uid, 'todoist'),
     'task_integration': lambda db, uid: users.set_task_integration(uid, 'todoist', {'access_token': 's'}),
     'integration': lambda db, uid: users.set_integration(uid, 'notion', {'access_token': 's'}),
@@ -304,3 +303,31 @@ def test_the_late_refusal_carries_the_erasing_status(store):
     with pytest.raises(AccountUnavailable) as refused:
         LENIENT['recap'](store, UID)
     assert refused.value.status == 'running'
+
+
+@pytest.mark.parametrize(
+    'expected,stored,accepted', [(None, None, True), (None, 'new', False), ('old', 'new', False), ('old', 'old', True)]
+)
+def test_token_refresh_updates_only_an_existing_matching_grant(store, expected, stored, accepted):
+    key = ('users', UID, 'integrations', 'google_calendar')
+    fields = {'refresh_token': 'rotated', 'access_token': 'fresh'}
+    assert not users.update_integration_tokens(UID, 'google_calendar', expected, fields)
+    assert key not in store.rows
+    original = {'refresh_token': stored, 'sync_cursor': 'latest'}
+    store.rows[key] = original.copy()
+    assert users.update_integration_tokens(UID, 'google_calendar', expected, fields) is accepted
+    if accepted:
+        assert store.rows[key].pop('updated_at').tzinfo == timezone.utc
+        assert store.rows[key] == {**original, **fields}
+    else:
+        assert store.rows[key] == original
+
+
+@pytest.mark.parametrize('status,during_grace', [('pending_deletion', False), ('running', False), ('running', True)])
+def test_refresh_cannot_write_after_account_fence(store, status, during_grace):
+    key = ('users', UID, 'integrations', 'x')
+    store.rows[key] = {'refresh_token': 'old'}
+    store.rows['account_deletions', UID] = {'wipe_status': status}
+    with pytest.raises(AccountUnavailable):
+        users.update_integration_tokens(UID, 'x', 'old', {'access_token': 'new'}, during_grace=during_grace)
+    assert store.rows[key] == {'refresh_token': 'old'}

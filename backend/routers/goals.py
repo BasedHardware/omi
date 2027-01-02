@@ -43,16 +43,6 @@ IdempotencyHeader = Annotated[str, Header(alias='Idempotency-Key', min_length=1,
 AccountGenerationHeader = Annotated[int, Header(alias='X-Account-Generation', ge=0)]
 
 
-@router.get('/v1/goals/canonical/list', tags=['goals'], response_model=List[GoalResponse])
-def get_canonical_goals(
-    include_ended: bool = Query(False),
-    uid: str = Depends(require_canonical_task_user),
-) -> List[dict]:
-    """List goals through the generation-fenced universal task system."""
-    goals = goals_db.get_all_goals(uid, include_inactive=include_ended)
-    return [normalize_goal_response(goal) for goal in goals]
-
-
 @router.post('/v1/goals', tags=['goals'], response_model=GoalResponse)
 def create_goal(goal: GoalCreate, uid: str = Depends(auth.get_current_user_uid)) -> dict:
     """Create a durable goal without changing any other goal's focus or lifecycle."""
@@ -318,7 +308,7 @@ def extract_and_update_progress(
     if result is None:
         return {'updated': False, 'reason': 'No active goal'}
 
-    if result.get('status') == 'updated':
+    if result.get('status') in ('updated', 'partial'):
         updates = result.get('updates', [])
         return {
             'updated': True,
@@ -335,19 +325,3 @@ def extract_and_update_progress(
         }
 
     return {'updated': False, 'reason': result.get('message', 'No progress found in text')}
-
-
-# Declared after the static /v1/goals/* routes (/all, /suggest, /advice, /extract-progress) so
-# those match first and are not captured as a goal_id.
-@router.get('/v1/goals/{goal_id}', tags=['goals'], response_model=GoalResponse)
-def get_goal_by_id(goal_id: str, uid: str = Depends(auth.get_current_user_uid)) -> dict:
-    """Fetch a single goal by id.
-
-    The list routes cap how many goals are returned, and update/delete/progress/history/advice
-    already address a goal by id, so this exposes the matching read for one goal (404 if it does
-    not exist or belongs to another user).
-    """
-    goal = goals_db.get_goal_by_id(uid, goal_id)
-    if not goal:
-        raise HTTPException(status_code=404, detail="Goal not found")
-    return normalize_goal_response(goal)

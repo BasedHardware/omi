@@ -32,20 +32,11 @@ type Preferences struct {
 	CustomSTTSince        *time.Time
 }
 
-// Consent is the canonical location disclosure record.
-type Consent struct {
-	Status, Purpose      string
-	Providers            []string
-	GrantedAt, ExpiresAt time.Time
-	RevokedAt            *time.Time
-}
-
 // Settings is the collection of projections used by the read routes.
 type Settings struct {
 	Recording, PrivateSync *bool
 	Language               string
 	Preferences            Preferences
-	Consent                Consent
 	TrainingOptedIn        bool
 	TrainingStatus         *string
 }
@@ -65,7 +56,6 @@ type Patch struct {
 	Language   string
 	Single     *bool
 	Vocabulary *[]string
-	Consent    *Consent
 }
 
 // ErrProfileMissing means the owner has no profile fields.

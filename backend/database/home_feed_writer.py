@@ -67,6 +67,8 @@ SAFE_FIELDS = frozenset(
         'audio_url',
         'audio_base64_url',
         'record_upload_sessions',
+        'sync_audio_writers',
+        'sync_audio_upload_revision',
         'share_email_recipients',
         'share_email_in_flight',
         'external_data',

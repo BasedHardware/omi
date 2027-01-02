@@ -71,7 +71,8 @@ type ownerProgress struct {
 }
 
 type ledgerProgress struct {
-	after time.Time
+	// after is the last row handled, or the zero cursor between walks.
+	after LedgerCursor
 	limit int
 }
 

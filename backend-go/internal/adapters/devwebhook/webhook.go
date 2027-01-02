@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -259,7 +260,8 @@ func (w *Webhooks) settle(ctx context.Context, hook Webhook, uid, target string,
 		w.breakers.Success(target)
 		w.recordSuccess(ctx, uid, hook)
 		w.obs.Delivery(hook, Delivered)
-		if message := resp.message; resp.status == http.StatusOK && utf8.RuneCountInString(message) > 5 {
+		length := utf8.RuneCountInString(resp.message)
+		if message := resp.message; resp.status == http.StatusOK && isHTTPS(target) && length > 5 && length <= 240 {
 			// Python swallows a failed `message` notification.
 			if notifyErr := w.notify.Notify(ctx, uid, "Webhook says", message); notifyErr != nil {
 				w.obs.Attempt(hook, "notify_error")
@@ -278,6 +280,12 @@ func (w *Webhooks) settle(ctx context.Context, hook Webhook, uid, target string,
 		return w.disable(ctx, uid, hook)
 	}
 	return nil
+}
+
+// isHTTPS reports whether a reply from target may reach the user as a notification.
+func isHTTPS(target string) bool {
+	u, err := url.Parse(target)
+	return err == nil && strings.EqualFold(u.Scheme, "https")
 }
 
 func success(status int) bool { return status >= 200 && status < 300 }

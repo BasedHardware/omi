@@ -42,6 +42,7 @@ func (f *handoverFixture) reupload(objects *restagedObjects) session.UploadRecei
 }
 
 func TestReuploadReopensAGPUFailedChunk(t *testing.T) {
+	t.Parallel()
 	f := newHandoverFixture(t)
 	// A row the old worker failed: no words, its audio deleted, its session discarded as empty.
 	f.gpu.store.SecondTranscriber = false
@@ -82,6 +83,7 @@ func TestReuploadReopensAGPUFailedChunk(t *testing.T) {
 }
 
 func TestReuploadKeepsOtherFailuresClosed(t *testing.T) {
+	t.Parallel()
 	for name, fail := range map[string]string{
 		"cancelled": "UPDATE sessions SET deleted_at=now()",
 		"erased":    "UPDATE session_chunks SET settled_at=now(),paid=true",
@@ -89,6 +91,7 @@ func TestReuploadKeepsOtherFailuresClosed(t *testing.T) {
 		"vendor":    `UPDATE session_chunks SET route='modulate',settled_at=now(),metadata='{"gpu_handover":[{"start":0,"end":6}]}'`,
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newHandoverFixture(t)
 			f.gpu.store.SecondTranscriber = false
 			f.admit()

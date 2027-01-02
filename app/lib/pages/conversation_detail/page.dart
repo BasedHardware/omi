@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:omi/services/experiments/default_on_flags.dart';
 import 'package:omi/widgets/transcript.dart' show TranscriptWidget;
 
 import 'package:flutter_provider_utilities/flutter_provider_utilities.dart' hide NotificationListener;
@@ -327,8 +328,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   bool _initialLiveHydrationFinished = false;
   Timer? _liveSummaryTimer;
 
-  // Reliability experiment instant_live_text: this page has told the listening connection that its
-  // transcript is on screen.
+  // instant_live_text: the listening connection knows that this page's transcript is on screen.
   bool _reportedTranscriptOnScreen = false;
   String? _liveSummaryInterval;
   int _liveSummaryTick = 0;
@@ -1608,7 +1608,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
       (context.read<ConversationsV3Provider?>()?.v3 ?? false) &&
       conversation.v3?.tileState == ConversationTileState.live;
 
-  /// Reliability experiment instant_live_text. The page shows the account's open conversation and this
+  /// Default-on flag instant_live_text. The page shows the account's open conversation and this
   /// phone's capture feeds it: its listening recording is a source, or the server's device stamp says the
   /// latest speech came from this install.
   bool _showsOpenConversationThisPhoneFeeds(ServerConversation shown, CaptureProvider capture) {
@@ -1637,7 +1637,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     final capture = context.read<CaptureProvider?>();
     final want = capture != null &&
         ModalRoute.isCurrentOf(context) != false &&
-        (ReliabilityExperiments.enabled('instant_live_text') ||
+        (InstantLiveText.enabled ||
             (selectedTab == ConversationTab.transcript && capture.livePreview?.vendorFallbackActive == true)) &&
         _showsOpenConversationThisPhoneFeeds(widget.conversation, capture);
     if (want == _reportedTranscriptOnScreen) return;
@@ -1646,12 +1646,12 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
         want ? ListenClientState.instance.capturePageOpened : ListenClientState.instance.capturePageClosed);
   }
 
-  /// Reliability experiment instant_live_text: the lines the server streamed to this phone's listening
+  /// Default-on flag instant_live_text: the lines the server streamed to this phone's listening
   /// connection that the open conversation does not hold yet. Only where the phone shows no lines from
   /// its own recogniser (a session without the on-phone preview).
   Widget? _streamedLinesTail(ServerConversation conversation, CaptureProvider? capture, {Widget? whenEmpty}) {
     final startedAt = conversation.startedAt;
-    if (!ReliabilityExperiments.enabled('instant_live_text') || capture == null || startedAt == null) return null;
+    if (!InstantLiveText.enabled || capture == null || startedAt == null) return null;
     bool applies() => !capture.liveWordsShown && _showsOpenConversationThisPhoneFeeds(conversation, capture);
     if (!applies()) return null;
     final coverage = LivePreviewCoverage.forFinals(conversation.transcriptSegments, startedAt);
@@ -1715,11 +1715,11 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
       }
       final recordingId = capture.verifiedLiveServerRecordingId;
       if (recordingId != null && (current.v3?.recordingIds.contains(recordingId) ?? false)) return true;
-      // Reliability experiment instant_live_text: a phone that uploads its speech as files never has its
+      // Default-on flag instant_live_text: a phone that uploads its speech as files never has its
       // listening recording among the sources. The server's device stamp on the open conversation says the
       // latest speech came from this install, which is the same fact.
       // Reliability experiment vendor_recognizer_on_opened_app shows its merged words by the same fact.
-      if (!ReliabilityExperiments.enabled('instant_live_text') &&
+      if (!InstantLiveText.enabled &&
           !ReliabilityExperiments.enabled('vendor_recognizer_on_opened_app') &&
           !preview.vendorFallbackActive) {
         return false;
@@ -2034,7 +2034,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     final needsPreviewSetup = context.select<CaptureProvider?, bool>((c) => c?.livePreviewNeedsSetup ?? false);
     context.select<ConversationsV3Provider?, bool>((provider) => provider?.v3 ?? false);
     if (needsPreviewSetup ||
-        ReliabilityExperiments.enabled('instant_live_text') ||
+        InstantLiveText.enabled ||
         ReliabilityExperiments.enabled('vendor_recognizer_on_opened_app')) {
       // The device stamp arrives on the live read; rebuild when it does.
       context.select<ConversationsV3Provider?, (String?, String?)>(

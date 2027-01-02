@@ -4,6 +4,7 @@ import hashlib
 import math
 import os
 import secrets
+import time
 from collections import defaultdict
 from datetime import datetime, timezone
 from functools import partial
@@ -12,6 +13,11 @@ from typing import List, Tuple, Dict, Any, Optional, Set, cast
 import httpx
 from fastapi import HTTPException
 from pydantic import ValidationError
+from database import redis_db as app_state
+from database.redis_claims import claim_key
+from utils.observability.fallback import record_fallback
+from utils.other.request_deadline import request_deadline_remaining_seconds
+from models.app_access import permitted_app
 from database.cache import get_memory_cache, get_pubsub_manager
 from database.redis_db import delete_generic_cache
 from database.apps import (
@@ -35,6 +41,7 @@ from database.apps import (
     remove_tester_db,
     is_tester_db,
     can_tester_access_app_db,
+    get_tester_allowed_app_ids_db,
     get_apps_for_tester_db,
     update_app_in_db,
     get_audio_apps_count,
@@ -97,7 +104,13 @@ from utils import stripe
 from utils.llm.persona import condense_conversations, condense_memories, generate_persona_description, condense_tweets
 from utils.llm.usage_tracker import track_usage, Features
 from utils.plugin_transport import plugin_transport
-from utils.http_client import UnsafeWebhookURLError, safe_request_targets
+from utils.http_client import (
+    WEBHOOK_BODY_CAP,
+    ResponseTooLarge,
+    UnsafeWebhookURLError,
+    safe_request_targets,
+    send_bounded_sync,
+)
 from utils.executors import run_blocking, db_executor, llm_executor
 from utils.social import get_twitter_timeline
 from utils.marketplace_reviewers import parse_marketplace_reviewers, is_marketplace_reviewer
@@ -195,6 +208,7 @@ def _pinned_request(
     headers: Optional[Dict[str, str]] = None,
     timeout: float = 10.0,
     follow_redirects: bool = False,
+    max_bytes: int | None = WEBHOOK_BODY_CAP,
     **kwargs: Any,
 ) -> httpx.Response:
     """Send one request to a developer-controlled URL through the public-address guard.
@@ -208,13 +222,10 @@ def _pinned_request(
     with httpx.Client(timeout=timeout, follow_redirects=False) as client:
         for pinned_url, pin in safe_request_targets(url):
             try:
-                return client.request(
-                    method,
-                    pinned_url,
-                    headers={**(headers or {}), **pin['headers']},
-                    extensions=pin['extensions'],
-                    **kwargs,
-                )
+                options = dict(headers={**(headers or {}), **pin['headers']}, extensions=pin['extensions'], **kwargs)
+                if max_bytes is not None:
+                    return send_bounded_sync(client, method, pinned_url, max_bytes=max_bytes, **options)
+                return client.request(method, pinned_url, **options)
             except (httpx.ConnectError, httpx.ConnectTimeout) as e:
                 last_error = e
     assert last_error is not None  # safe_request_targets never returns an empty list
@@ -296,6 +307,11 @@ def validate_app_endpoints_for_reenable(app_dict: Dict[str, Any], update_dict: D
             raise HTTPException(
                 status_code=400, detail=f'Cannot connect to {label} endpoint. Fix it before re-enabling.'
             )
+        except ResponseTooLarge:
+            raise HTTPException(
+                status_code=400,
+                detail=f'{label.capitalize()} endpoint response exceeded the size limit. Fix it before re-enabling.',
+            )
         except UnsafeWebhookURLError:
             raise HTTPException(
                 status_code=400,
@@ -310,6 +326,24 @@ def validate_app_endpoints_for_reenable(app_dict: Dict[str, Any], update_dict: D
             )
 
 
+def disabled_app_install_detail(app: App, uid: str) -> str:
+    """Explain a blocked install truthfully.
+
+    The previous copy claimed a live connectivity problem and that the developer
+    had been notified. Neither is checked here: `disabled` is a stored flag set
+    up to months earlier, and the notification went out then. Owners chased
+    their own healthy servers looking for a request that is never sent.
+    """
+    when = f' on {app.disabled_at[:10]}' if app.disabled_at else ''
+    if app.uid == uid:
+        cause = f' Last error: {app.disabled_error}.' if app.disabled_error else ''
+        return (
+            f'This app was automatically disabled{when} after its webhook endpoint failed for 72 hours.'
+            f'{cause} Fix the endpoint, then press Re-enable on the app page.'
+        )
+    return f'This app was disabled{when} because its endpoint stopped responding. Its developer has to re-enable it.'
+
+
 # ********************************
 # ************ TESTER ************
 # ********************************
@@ -321,6 +355,10 @@ def is_tester(uid: str) -> bool:
 
 def can_tester_access_app(uid: str, app_id: str) -> bool:
     return can_tester_access_app_db(app_id, uid)
+
+
+def get_tester_allowed_app_ids(uid: str) -> Set[str]:
+    return get_tester_allowed_app_ids_db(uid)
 
 
 def _invalidate_tester_cache(uid: str) -> None:
@@ -491,10 +529,15 @@ def get_popular_apps() -> List[App]:
 def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only: bool = False) -> List[App]:
     """Apps this user may see. ``enabled_only`` returns only the apps the user enabled.
 
-    With ``enabled_only`` the result equals ``[app for app in get_available_apps(uid) if app.enabled]``.
+    Execution reads (enabled_only) intersect the current catalog with this account's install grant.
     Under the ``PUSHER_CREATOR_FILTER_FIRST`` kill switch the enabled filter runs before the creator
     deletion check, so a realtime frame checks only the creators of its enabled apps (SCA-3508).
     """
+    # A negative install lookup needs only Redis. Avoid loading catalogs or
+    # creator records on every realtime batch for a user without apps.
+    user_enabled: Set[str] = set(get_enabled_apps(uid))
+    if enabled_only and not user_enabled:
+        return []
     memory_cache = get_memory_cache()
 
     tester = is_tester(uid)
@@ -518,7 +561,6 @@ def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only:
     )
     tester_apps: List[Dict[str, Any]] = cast(List[Dict[str, Any]], user_slice.get('tester_apps', []))
 
-    user_enabled: Set[str] = set(get_enabled_apps(uid))
     public_approved_ids = {app.get('id') for app in public_approved_data if app.get('id')}
     combined_records = (
         [app for app in private_data if app.get('id') not in public_approved_ids]
@@ -538,17 +580,24 @@ def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only:
     if enabled_only:
         all_apps = [record for record in all_apps if record['id'] in user_enabled]
     apps: List[App] = []
+    allowed_tester_apps = (
+        get_tester_allowed_app_ids(uid) if tester and any(app.get('uid') != uid for app in all_apps) else set()
+    )
 
     app_ids = [app['id'] for app in all_apps]
+    grants = app_state.get_app_grants(uid, app_ids) if enabled_only else {}
     apps_install = get_apps_installs_count(app_ids)
     apps_review = get_apps_reviews(app_ids) if include_reviews else {}
 
     for app in all_apps:
         if app.get('disabled'):
             continue
-        app_dict = resolve_marketplace_app(app, tester or app.get('uid') == uid)
+        preview = app.get('uid') == uid or app['id'] in allowed_tester_apps
+        app_dict = resolve_marketplace_app(app, preview)
         if not app_dict:
             continue
+        if enabled_only:
+            app_dict = permitted_app(app_dict, grants.get(app['id']))
         app_dict['enabled'] = app['id'] in user_enabled
         app_dict['rejected'] = app.get('approved') is False
         app_dict['installs'] = apps_install.get(app['id'], 0)
@@ -572,6 +621,13 @@ def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only:
     return apps
 
 
+def get_app_for_execution(app_id: str, uid: str) -> dict[str, Any] | None:
+    app = get_available_app_by_id(app_id, uid, fresh=True)
+    if not app:
+        return None
+    return permitted_app(app, app_state.get_app_grants(uid, [app_id]).get(app_id))
+
+
 def get_available_app_model_by_id(app_id: str, uid: str | None) -> Optional[App]:
     """`get_available_app_by_id` as a validated App model.
 
@@ -579,7 +635,11 @@ def get_available_app_model_by_id(app_id: str, uid: str | None) -> Optional[App]
     (routers/users.py), for readers that must honor what that route admitted
     rather than re-deciding availability with a different check (#10074).
     """
-    raw_app = get_available_app_by_id(app_id, uid)
+    raw_app = (
+        get_app_for_execution(app_id, uid)
+        if uid and is_user_app_enabled(uid, app_id)
+        else get_available_app_by_id(app_id, uid)
+    )
     return _safe_build_app(dict(raw_app)) if raw_app else None
 
 
@@ -588,7 +648,7 @@ def marketplace_record_for_viewer(app: dict, uid: str | None) -> dict | None:
     if is_app_creator_deletion_blocked(app, fresh=True):
         return None
     restricted = app.get('private') or app.get('approved') is not True or app.get('has_draft')
-    preview = bool(uid and (owner == uid or (restricted and is_tester(uid))))
+    preview = bool(uid and (owner == uid or (restricted and can_tester_access_app(uid, app.get('id') or ''))))
     return resolve_marketplace_app(app, preview)
 
 
@@ -795,10 +855,66 @@ def set_app_review(app_id: str, uid: str, review: Dict[str, Any]) -> Dict[str, s
 # Review reads. Redis holds a TTL'd copy of plugins_data/{app_id}/reviews; a missing key
 # is unknown, not empty, so it is rebuilt from Firestore. An app with no reviews is cached
 # as {} too, so catalog builds do not re-read every review-less app.
-def _load_app_reviews(app_id: str) -> Dict[str, Any]:
-    reviews: Dict[str, Any] = get_app_reviews_from_db(app_id)
-    fill_app_reviews_cache(app_id, reviews)
-    return reviews
+def _load_app_reviews(app_id: str, *, wait_budget: Optional[List[Optional[float]]] = None) -> Dict[str, Any]:
+    key = f'plugins:{app_id}:reviews:fill'
+    token = secrets.token_hex(16)
+    claimed = False
+    try:
+        try:
+            client = app_state.request_deadline_redis_client()
+            claimed = claim_key(client, key, 30, value=token)
+            # A previous holder may have filled and released since the caller's MGET.
+            owner = None if claimed else client.get(key)
+            deadline: Optional[float] = None
+            while True:
+                cached = get_app_reviews_or_none(app_id)
+                if cached is not None:
+                    return cached
+                if claimed or owner is None:
+                    break
+                now = time.monotonic()
+                if deadline is None:
+                    if wait_budget is not None:
+                        if wait_budget[0] is None:
+                            wait_budget[0] = now + 2.0
+                        deadline = wait_budget[0]
+                    else:
+                        deadline = now + 2.0
+                remaining = deadline - now
+                req_remaining = request_deadline_remaining_seconds()
+                if req_remaining is not None:
+                    remaining = min(remaining, req_remaining)
+                if remaining <= 0:
+                    break
+                time.sleep(min(0.05, remaining))
+                current_owner = client.get(key)
+                if current_owner is None or current_owner != owner:
+                    cached = get_app_reviews_or_none(app_id)
+                    if cached is not None:
+                        return cached
+                    break
+        except Exception:
+            record_fallback(
+                component='firestore_read',
+                from_mode='cached',
+                to_mode='uncached',
+                reason='unavailable',
+                outcome='degraded',
+                log=logger,
+            )
+
+        reviews: Dict[str, Any] = get_app_reviews_from_db(app_id)
+        try:
+            fill_app_reviews_cache(app_id, reviews)
+        except Exception:
+            logger.warning('Failed to cache app reviews', exc_info=True)
+        return reviews
+    finally:
+        if claimed:
+            try:
+                app_state.release_token_lock(key, token)
+            except Exception:
+                logger.warning('Failed to release app reviews fill claim', exc_info=True)
 
 
 def get_app_reviews(app_id: str) -> Dict[str, Any]:
@@ -808,7 +924,11 @@ def get_app_reviews(app_id: str) -> Dict[str, Any]:
 
 def get_apps_reviews(app_ids: List[str]) -> Dict[str, Any]:
     cached = get_apps_reviews_or_none(app_ids)
-    return {app_id: reviews if reviews is not None else _load_app_reviews(app_id) for app_id, reviews in cached.items()}
+    wait_budget: List[Optional[float]] = [None]
+    return {
+        app_id: reviews if reviews is not None else _load_app_reviews(app_id, wait_budget=wait_budget)
+        for app_id, reviews in cached.items()
+    }
 
 
 def get_specific_user_review(app_id: str, uid: str) -> Dict[str, Any]:
@@ -1011,7 +1131,11 @@ def find_app_subscription(app_id: str, uid: str, status_filter: str = 'all') -> 
 
 
 def is_audio_bytes_app_enabled(uid: str):
-    enabled_apps = get_enabled_apps(uid)
+    ids = get_enabled_apps(uid)
+    grants = app_state.get_app_grants(uid, ids)
+    # Startup selects candidates only. Delivery applies the published legacy access limit.
+    audio = {'trigger:audio_bytes', 'capability:external_integration'}
+    enabled_apps = [key for key in ids if key not in grants or audio <= grants[key]]
     # https://firebase.google.com/docs/firestore/query-data/queries#in_and_array-contains-any
     limit = 30
     enabled_apps = list(set(enabled_apps))
@@ -1039,11 +1163,8 @@ async def _recent_conversations(uid: str) -> List[Dict[str, Any]]:
     """
     with ask_again_if_unread():
         rows = [row for row in await run_blocking(db_executor, get_conversations, uid, limit=10) if row.get('id')]
-        # The rule leaves a locked row to its caller, so it is asked about each one as if it were not.
-        asked = [{**row, 'is_locked': False} for row in rows]
-        cards = await run_blocking(db_executor, visible_cards, uid, asked, budget=read_budget())
-    locked = {row['id'] for row in rows if row.get('is_locked')}
-    return [{**card, 'is_locked': card['id'] in locked} for card in cards]
+        asked = [row for row in rows if not row.get('is_locked')]
+        return await run_blocking(db_executor, visible_cards, uid, asked, budget=read_budget())
 
 
 async def _persona_sources(
@@ -1066,14 +1187,14 @@ async def _persona_sources(
         return [m.dict() for m in universal_memories if m.visibility == 'public' and not m.is_locked], _NOTHING_SHARED
     unanswered_refresh = refresh and choice is None
     if unanswered_refresh:
-        memories = [m.dict() for m in universal_memories if m.visibility == 'public']
+        memories = [m.dict() for m in universal_memories if m.visibility == 'public' and not m.is_locked]
     else:
         memories = [m.dict() for m in universal_memories if not m.is_locked]
 
     # Get and condense recent conversations
     if recent is None:
         recent = await _recent_conversations(uid)
-    conversations = deserialize_conversations([c for c in recent if unanswered_refresh or not c['is_locked']])
+    conversations = deserialize_conversations([c for c in recent if not c.get('is_locked')])
     conversation_history = conversations_to_string(conversations)
     with track_usage(uid, Features.PERSONA):
         conversation_history = await run_blocking(llm_executor, condense_conversations, [conversation_history])
@@ -1908,6 +2029,7 @@ def fetch_app_chat_tools_from_manifest(
         response = _pinned_request(
             'GET',
             manifest_url,
+            max_bytes=WEBHOOK_BODY_CAP,
             timeout=float(timeout),
             headers={'Accept': 'application/json', 'User-Agent': 'Omi-App-Store/1.0'},
         )
@@ -1974,6 +2096,9 @@ def fetch_app_chat_tools_from_manifest(
 
         return result
 
+    except ResponseTooLarge:
+        logger.warning("Manifest response exceeded the size limit")
+        return None
     except UnsafeWebhookURLError as e:
         logger.warning(f"⚠️ Manifest URL rejected (not a public address): {e}")
         return None

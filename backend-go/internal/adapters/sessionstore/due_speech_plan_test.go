@@ -8,6 +8,7 @@ import (
 )
 
 func TestDueSpeechPlan(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	ctx := t.Context()
 	if _, err := s.pool.Exec(ctx, `

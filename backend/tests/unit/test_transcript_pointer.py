@@ -122,6 +122,8 @@ def test_flag_off_golden_encoding(lake_world, monkeypatch, level):
         'transcript_segments': expected,
         'transcript_segments_compressed': True,
         'recording_speaker_scopes': [],
+        'has_sync_speech': False,
+        'has_sync_speech_revision': None,
     }
     assert lake_world.calls == {'get': 0, 'put': 0}
 

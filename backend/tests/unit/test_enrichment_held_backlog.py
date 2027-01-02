@@ -31,6 +31,7 @@ from tests.unit.test_enrichment_route import client, rows, KEY  # noqa: F401
 from tests.unit.test_sync_reprocess_coalesce import state  # noqa: F401
 from utils.conversations.processing_trigger import (
     PROCESSING_MODES,
+    REPROCESS_TRIGGERS,
     ProcessingTrigger,
     RelevancePolicy,
     held_summary_active,
@@ -794,7 +795,11 @@ def test_the_trigger_assesses_relevance_and_takes_the_summary_only_seam():
     with held_summary_authorized():
         assert reprocess_trigger() is ProcessingTrigger.HELD_BACKLOG_SUMMARY
         assert reprocess_trigger(user_selected=True) is ProcessingTrigger.BACKLOG_CHOICE
-        assert reprocess_trigger(first_week_forced=True) is ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE
+    assert REPROCESS_TRIGGERS == {
+        ProcessingTrigger.SYNC_UPDATE.value,
+        ProcessingTrigger.BACKLOG_CHOICE.value,
+        ProcessingTrigger.HELD_BACKLOG_SUMMARY.value,
+    }
 
 
 def test_the_notes_dispatch_is_one_bounded_one_shot_call(monkeypatch):

@@ -118,6 +118,6 @@ func proxyEndpoint(tb testing.TB, host string, check authorize) string {
 			tb.Error(stopErr)
 		}
 	})
-	tb.Setenv(HostEnv, "") // Otherwise the client dials the emulator past the proxy.
+	hideHost(tb) // Otherwise the client dials the emulator past the proxy.
 	return listener.Addr().String()
 }

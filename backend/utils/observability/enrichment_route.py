@@ -80,7 +80,7 @@ def claimed(row):
 def _source(row):
     if row.get('effects_only'):
         return 'eager_effects' if 'go_eager_revision' in row else 'effects'
-    if row.get('summary_repair') or row.get('first_week_summary') or row.get('first_week_forced_policy'):
+    if row.get('summary_repair') or row.get('first_week_summary'):
         return 'repair_or_first_week'
     if row.get('go_session_summary') and not row.get('summary_seen'):
         return 'session'

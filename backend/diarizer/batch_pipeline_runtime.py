@@ -23,7 +23,7 @@ import urllib.error
 import urllib.request
 
 from omi_logging import configure_logging
-from prometheus_client import CollectorRegistry, CONTENT_TYPE_LATEST, generate_latest
+from prometheus_client import CollectorRegistry, CONTENT_TYPE_LATEST, Gauge, generate_latest
 from prometheus_client.metrics_core import Metric
 from prometheus_client.parser import text_string_to_metric_families
 from prometheus_client.registry import Collector
@@ -387,14 +387,23 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
         # quiescence and the pump; samples land on the worker's own registry.
         timings = StageTimings(registry)
         worker.timings = timings
+        # The scheduled floor needs fleet identity even without a Python queue sampler.
+        release = os.environ.get('BATCH_PIPELINE_WORKER_RELEASE', 'unscoped')
+        namespace = os.environ.get('POD_NAMESPACE', 'unscoped')
+        Gauge(
+            'omi_batch_pipeline_worker_present',
+            'Loaded GPU worker process',
+            ['worker_release', 'namespace'],
+            registry=registry,
+        ).labels(release, namespace).set(1)
         pump_leader = worker_sampler_lease = metrics = None
         if local:
             pump_leader = LeaderLease(store, PUMP_RECOVERY, ttl_seconds=30)
             worker_sampler_lease = LeaderLease(store, WORKER_QUEUE_METRICS, ttl_seconds=30)
             metrics = QueueMetrics(
                 registry,
-                worker_release=os.environ.get('BATCH_PIPELINE_WORKER_RELEASE', 'unscoped'),
-                namespace=os.environ.get('POD_NAMESPACE', 'unscoped'),
+                worker_release=release,
+                namespace=namespace,
                 capacity_sampling=True,
                 live_ready_leader=pump_leader,
                 worker_sampler_leader=worker_sampler_lease,
@@ -428,7 +437,6 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
             # GPU batch hands over after the TTL. Fails open on store errors.
             leader=pump_leader,
             inline_metrics=False,  # supervise() samples on its own task.
-            # Reliability experiment commit_wake: the hook decides per owner and sends nothing while it is off.
             on_committed=commit_wake_sender_from_env(count=commit_wake_count) if local else None,
         )
         # One child per pod publishes the local heartbeat and contends for the
@@ -495,8 +503,9 @@ class WorkerProcess:
 # a pod once its model has loaded. It needs the MPS daemon and a device cap.
 LIVE_EMBEDDING_PORT_ENV = 'BATCH_PIPELINE_LIVE_EMBEDDING_PORT'
 LIVE_EMBEDDING_MEMORY_ENV = 'BATCH_PIPELINE_LIVE_EMBEDDING_MEMORY_LIMIT'
-# Serving on after SIGTERM while the endpoint removal reaches every caller's node.
-LIVE_EMBEDDING_DRAIN_SECONDS = 10.0
+# Serve on after SIGTERM: NEG detach took 11.8-12.5s (apid, 2026-12-15) and this pod has no preStop,
+# so match apid's 25s sleep to avoid Gateway 502s on rolls and preemptions (25 + 30 fits the 480s grace).
+LIVE_EMBEDDING_DRAIN_SECONDS = 25.0
 
 
 def live_embedding_config() -> tuple[int, str, float] | None:

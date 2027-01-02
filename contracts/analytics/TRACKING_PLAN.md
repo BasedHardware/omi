@@ -147,7 +147,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | integrationsPageOpened | Integrations Page Opened | none | active | mobile-instrumentation-presence |
 | paymentsPageOpened | Payments Page Opened | none | active | mobile-instrumentation-presence |
 | connectDevicePageOpened | Connect Device Page Opened | none | active | mobile-instrumentation-presence |
-| getOmiDeviceClicked | Get Omi Device Clicked | none | active | mobile-instrumentation-presence |
+| getOmiDeviceClicked | Get Omi Device Clicked | source | active | mobile-instrumentation-presence |
 | connectionGuideOpened | Connection Guide Opened | none | active | mobile-instrumentation-presence |
 | dataPrivacyPageOpened | Data Privacy Page Opened | none | active | mobile-instrumentation-presence |
 | aiAppGeneratorPageOpened | AI App Generator Page Opened | none | active | mobile-instrumentation-presence |
@@ -265,6 +265,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | appForegroundEnded | App Foreground Ended | foreground_seconds, capturing_seconds | active | app-foreground-time |
 | accountCheckErrorShown | Account Check Error Shown | reason | active | account-check-error |
 | batteryReadingHidden | Battery Reading Hidden | reason | active | battery-reading-hidden |
+| batteryReadingRevealed | Battery Reading Revealed | reason, elapsed_seconds, first_charge, was_charging, firmware_family | active | battery-reading-revealed |
 | conversationAudioReady | Conversation Audio Ready | source, local_coverage, load_ms, poll_count, conversation_age_hours | active | conversation-playback-readiness |
 | subscriptionCancelHelpTapped | Subscription Cancel Help Tapped | reason | active | subscription-funnel |
 | subscriptionCancelOfferShown | Subscription Cancel Offer Shown | arm, offer, reason | active | cancel-flow-offer |

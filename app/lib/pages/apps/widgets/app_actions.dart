@@ -1,9 +1,12 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import 'package:collection/collection.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/schema/app.dart';
+import 'package:omi/pages/apps/app_detail/widgets/app_permissions_card.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -30,19 +33,55 @@ bool appNeedsDetailToEnable(App app) {
   return integration.authSteps.isNotEmpty || (integration.setupInstructionsFilePath?.isNotEmpty ?? false);
 }
 
-/// The one consent question before an app that works outside Omi receives the reader's data.
+/// Ask before enabling an external app or renewing an installed app’s permissions.
 ///
-/// Resolves `true` straight away for apps that stay inside Omi. Otherwise asks
+/// For an initial install inside Omi, resolves `true` straight away. Otherwise asks
 /// "Allow {app} Access?" with what leaves Omi and where it goes, and resolves `true` only when the
 /// reader chose Enable.
 Future<bool> confirmAppDataAccess(BuildContext context, App app) async {
-  if (!app.worksExternally()) return true;
+  final review = app.accessReview;
+  if (!app.worksExternally() && review == null) return true;
   final l10n = context.l10n;
   final name = app.name.decodeString;
+  final permissions = review == null ? <String>[] : (jsonDecode(review) as List).cast<String>();
+  // Review keys are sorted hashes, so show the detail list as a group without pairing names to keys.
+  bool isTool(String key) => key.startsWith('chat_tool:');
+  final toolCount = permissions.where(isTool).length;
+  final toolNames = <String>[];
+  if (toolCount > 0) {
+    for (final tool in app.chatTools ?? const <ChatTool>[]) {
+      final label = AppChatToolsCard.formatToolName(tool.name.trim()).trim();
+      toolNames.add(label.isEmpty ? l10n.unknown : label);
+    }
+    while (toolNames.length < toolCount) {
+      toolNames.add(l10n.unknown);
+    }
+  }
+
+  String label(String access) => switch (access) {
+        'capability:external_integration' => l10n.externalAppAccess,
+        'capability:proactive_notification' => l10n.notifications,
+        'scope:user_name' => l10n.name,
+        'scope:user_facts' => l10n.memories,
+        'capability:chat' || 'scope:user_chat' => l10n.chat,
+        'capability:memories' || 'scope:user_context' || 'trigger:memory_creation' => l10n.conversations,
+        'trigger:transcript_processed' => l10n.liveTranscript,
+        'action:read_conversations' => l10n.permissionReadConversations,
+        'action:read_memories' => l10n.permissionReadMemories,
+        'action:read_tasks' => l10n.permissionReadTasks,
+        'action:create_conversation' => l10n.permissionCreateConversations,
+        'action:create_facts' => l10n.permissionCreateMemories,
+        'trigger:audio_bytes' => l10n.realtimeListening,
+        _ => access.split(':').last.replaceAll('_', ' '),
+      };
   return showOmiConfirm(
     context,
     title: l10n.appDataAccessTitle(name),
-    message: l10n.appDataAccessMessage(name),
+    message: [
+      if (app.worksExternally()) l10n.appDataAccessMessage(name),
+      for (final permission in permissions.whereNot(isTool).map(label).toSet()) '• $permission',
+      if (toolNames.isNotEmpty) '• ${l10n.chatFeatures}: ${toolNames.join(', ')}',
+    ].join('\n'),
     confirmLabel: l10n.enable,
   );
 }

@@ -76,6 +76,37 @@ class OmiLockedParkTest {
     private fun packet(writer: OmiBatchAudioWriter, byte: Byte = 5) =
         writer.handleCharacteristic("DEVICE", "svc", "audio", byteArrayOf(0, 0, 0, byte))
 
+    @Test fun separateRecordingsKeepTheirAudioAndCaptureTime() {
+        CaptureAdmissionLatch.resetForTest()
+        for (overflow in listOf(false, true)) {
+            val dir = folder.newFolder()
+            val saved = config(dir)
+            prefs.edit()
+                .putBoolean("flutter.batchModeEnabled", !overflow)
+                .putBoolean("flutter.onDeviceOverflowActive", overflow)
+                .putString("flutter.nativeBleStreamConfig", saved.toString())
+                .putString("flutter.batchAudioDir", dir.path)
+                .commit()
+            val writer = OmiBatchAudioWriter(context)
+            packet(writer, 1)
+            if (overflow) writer.stop("disconnected")
+            else prefs.edit().putBoolean("flutter.batchCutRequested", true).commit()
+            packet(writer, 2)
+            writer.stop("test")
+
+            val files = dir.listFiles()!!.filter { it.extension == "bin" }
+            assertEquals(2, files.size)
+            for (file in files) {
+                val fields = file.nameWithoutExtension.split('_')
+                assertEquals(if (overflow) "omibatchoverflow" else "omibatch", fields[1])
+                assertEquals(fields[fields.size - 3], fields.last())
+                assertTrue(fields.last().toLong() > 0)
+            }
+            assertEquals(setOf(listOf<Byte>(1, 0, 0, 0, 1), listOf<Byte>(1, 0, 0, 0, 2)),
+                files.map { it.readBytes().toList() }.toSet())
+        }
+    }
+
     @Test fun interceptMuteAndExit() {
         val writer = OmiBatchAudioWriter(context)
         assertTrue(writer.enterLockedPark(config(folder.root)))

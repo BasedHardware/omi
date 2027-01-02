@@ -155,7 +155,7 @@ def test_network_flags_still_required(monkeypatch):
         _MODULE['_render_flags']({'--network': {'env_var': 'CLOUD_RUN_VPC_NETWORK'}})
 
 
-def test_manual_merge_pause_only_closes_the_three_production_http_services():
+def test_manual_merge_switch_is_open_on_the_three_production_http_services():
     from config.refactor_modes import default_on
 
     key = 'MANUAL_CONVERSATION_MERGE_ENABLED'
@@ -165,12 +165,12 @@ def test_manual_merge_pause_only_closes_the_three_production_http_services():
         assert endpoints <= services.keys()
         for name, service in services.items():
             env = service['env']
-            paused = stage == 'prod' and name in endpoints
-            assert (key in env) == paused
+            explicit = stage == 'prod' and name in endpoints
+            assert (key in env) == explicit
             binding = {key: env[key]} if key in env else {}
             rendered = dict(_MODULE['_parse_deploy_cloud_run_env_vars'](_MODULE['_render_env_vars'](binding)))
-            assert rendered == ({key: 'false'} if paused else {})
-            assert default_on(key, environ=rendered) is (not paused)
+            assert rendered == ({key: 'true'} if explicit else {})
+            assert default_on(key, environ=rendered)
 
 
 def test_prod_record_token_lease_shadow_is_scoped_and_reversible(monkeypatch):
@@ -1329,7 +1329,7 @@ def test_cloud_run_omitted_price_updates_preserve_existing_identity(monkeypatch,
     ]
     assert len(deploys) == 2
     for deploy in deploys:
-        assert deploy['uses'] == 'google-github-actions/deploy-cloudrun@v3'
+        assert deploy['uses'] == 'google-github-actions/deploy-cloudrun@2028e2d7d30a78c6910e0632e48dd561b064884d'
         assert deploy['with'].get('env_vars_update_strategy', 'merge') == 'merge'
         assert all(key not in deploy['with'].get('flags', '') for key in keys)
     from scripts.attach_cloud_run_gmp_sidecar import _validate_expected_literal_env

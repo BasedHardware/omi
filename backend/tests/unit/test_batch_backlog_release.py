@@ -10,7 +10,7 @@ from google.api_core.exceptions import Aborted, ServiceUnavailable
 from testing.pipeline_sim.store import CustomerData, SimStore
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, MemoryTransaction
 from utils.batch_pipeline import backlog_release as gate, backlog_release_checks as checks
-from utils.batch_pipeline.merge import OrderedMerge
+from utils.batch_pipeline.merge import OrderedMerge, _backlog_held
 from utils.batch_pipeline.scheduler import owner_key
 
 NOW = 1_000_000.0  # Capture 1000 is then older than the historical age.
@@ -316,6 +316,24 @@ LISTED = dict(
     mode='allowlist_only',
     owner_keys=['a' * 64],
 )
+
+
+def test_open_gate_rejects_all_mode_even_with_a_current_heartbeat():
+    row = {**LISTED, 'reach_seconds': 0}
+    assert gate.Gate.parse(row).standing(NOW) is None
+    assert gate.Gate.parse({**row, 'mode': 'all'}).standing(NOW) == 'allowlist'
+
+
+def test_meter_holds_only_nonfresh_provider_rows_even_with_legacy_release(monkeypatch):
+    monkeypatch.setenv(RELEASE, 'true')
+    job = {'owner_id': 'synthetic', 'stt_route': {'stt_route': 'provider'}}
+    assert _backlog_held(job)
+    assert _backlog_held({**job, 'fresh_capture': False})
+    assert not _backlog_held({**job, 'fresh_capture': True})
+    assert not _backlog_held({**job, 'stt_route': {'stt_route': 'gpu'}})
+
+    monkeypatch.setenv(METER, 'false')
+    assert not _backlog_held(job)
 
 
 @pytest.mark.parametrize('release,expected', [('false', False), ('true', True), (None, True)])

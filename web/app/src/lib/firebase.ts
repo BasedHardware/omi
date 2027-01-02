@@ -233,6 +233,34 @@ export const getMessagingInstance = async (): Promise<Messaging | null> => {
 };
 
 /**
+ * Wait for a service worker to activate. Rejects if it is discarded or stalls.
+ */
+export function waitUntilActive(
+  worker: ServiceWorker,
+  timeoutMs = 10_000,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const settle = (error?: Error) => {
+      clearTimeout(timer);
+      worker.removeEventListener('statechange', check);
+      if (error) reject(error);
+      else resolve();
+    };
+    const check = () => {
+      if (worker.state === 'activated') settle();
+      else if (worker.state === 'redundant')
+        settle(new Error('service worker redundant'));
+    };
+    const timer = setTimeout(
+      () => settle(new Error('service worker activation timed out')),
+      timeoutMs,
+    );
+    worker.addEventListener('statechange', check);
+    check();
+  });
+}
+
+/**
  * Register the service worker for FCM and wait for it to be active
  */
 const registerServiceWorker = async (): Promise<ServiceWorkerRegistration | null> => {
@@ -245,32 +273,8 @@ const registerServiceWorker = async (): Promise<ServiceWorkerRegistration | null
       '/firebase-messaging-sw.js',
     );
 
-    // Wait for the service worker to be active
-    const installingWorker = registration.installing;
-    if (installingWorker) {
-      await new Promise<void>((resolve) => {
-        const handler = (e: Event) => {
-          if ((e.target as ServiceWorker).state === 'activated') {
-            installingWorker.removeEventListener('statechange', handler);
-            resolve();
-          }
-        };
-        installingWorker.addEventListener('statechange', handler);
-      });
-    } else {
-      const waitingWorker = registration.waiting;
-      if (waitingWorker) {
-        await new Promise<void>((resolve) => {
-          const handler = (e: Event) => {
-            if ((e.target as ServiceWorker).state === 'activated') {
-              waitingWorker.removeEventListener('statechange', handler);
-              resolve();
-            }
-          };
-          waitingWorker.addEventListener('statechange', handler);
-        });
-      }
-    }
+    const pendingWorker = registration.installing || registration.waiting;
+    if (pendingWorker) await waitUntilActive(pendingWorker);
 
     // Also ensure the service worker is ready
     await navigator.serviceWorker.ready;

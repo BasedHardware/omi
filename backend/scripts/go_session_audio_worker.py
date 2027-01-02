@@ -50,6 +50,12 @@ def _paid(stop: Event, budget: Budget) -> bool:
     return False
 
 
+def _made_progress(result: dict[str, int]) -> bool:
+    if not any(result.get(state) for state in go_session_audio.OWED):
+        return True
+    return any(result.get(key) for key in ('stored', 'staged_missing', 'no_words', 'saved'))
+
+
 def _save(budget, uid, session, guard):
     writes = budget.writes
     try:
@@ -61,25 +67,27 @@ def _save(budget, uid, session, guard):
         )
     except Exception as error:
         FAILURES.labels(type(error).__name__).inc()
-        return 1
+        return 1, 0
     if result.get('stored') and budget.writes == writes:
         raise RuntimeError('a save wrote audio that the budget did not see')
     if result.get('saved') and not any(result.get(state) for state in go_session_audio.OWED):
         SAVES.inc()
         SUCCESS.set_to_current_time()
-    return 0
+    return 0, 1 if _made_progress(result) else 0
 
 
 def _batch(stop, budget, claims, started, pool, parallel, guard):
     # Only the coordinator admits work. No queued futures or concurrent saves
     # for an owner whose recordings may have merged into a single target.
-    pending, active, raised = list(claims), {}, 0
+    pending, active, raised, progressed = list(claims), {}, 0, 0
     while pending or active:
         available = next((pair for pair in pending if pair[0] not in active.values()), None)
         if active and (not available or len(active) >= parallel):
             for future in wait(active, return_when=FIRST_COMPLETED).done:
                 del active[future]
-                raised += future.result()
+                err, done = future.result()
+                raised += err
+                progressed += done
             continue
         if guard.reason or not _paid(stop, budget) or monotonic() - started >= 600:
             pending.clear()
@@ -97,10 +105,12 @@ def _batch(stop, budget, claims, started, pool, parallel, guard):
             pending.clear()
             continue
         if pool is None:
-            raised += _save(budget, uid, session, guard)
+            err, done = _save(budget, uid, session, guard)
+            raised += err
+            progressed += done
         else:
             active[pool.submit(Context().run, _save, budget, uid, session, guard)] = uid
-    return raised
+    return raised, progressed
 
 
 def run(stop: Event, budget: Budget, parallel: int = 1, *, stop_saves=0, check_share=0.01, trial=False):
@@ -148,7 +158,7 @@ def run(stop: Event, budget: Budget, parallel: int = 1, *, stop_saves=0, check_s
                 stop.wait(60 + uniform(0, 10))
                 continue
             try:
-                raised = _batch(stop, budget, claims, started, pool, parallel, guard)
+                raised, progressed = _batch(stop, budget, claims, started, pool, parallel, guard)
             except go_session.GoAdmissionUnavailable as error:
                 ERRORS.labels(type(error).__name__).inc()
                 stop.wait(60 + uniform(0, 10))
@@ -157,7 +167,13 @@ def run(stop: Event, budget: Budget, parallel: int = 1, *, stop_saves=0, check_s
                 return
             if guard.reason or budget.exhausted():
                 break
-            if more and (not claims or raised < len(claims)):
+            if more and not claims:
+                # Avoid a tight 1 s multi-pod spin while workerd walks a cold skipped prefix.
+                stop.wait(5 + uniform(0, 5))
+            elif raised < len(claims) and not progressed and (more or len(claims) == limit):
+                # Back off when every claimed session was blocked/deferred without settling progress.
+                stop.wait(5 + uniform(0, 5))
+            elif more and raised < len(claims):
                 stop.wait(1)
             elif len(claims) < limit or raised == len(claims):
                 stop.wait(60 + uniform(0, 10))

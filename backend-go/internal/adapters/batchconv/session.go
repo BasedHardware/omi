@@ -452,5 +452,6 @@ func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionS
 	if s.RecordingReads {
 		stampTranscript(fields, row.ID, len(segments))
 	}
+	omitUnchangedAuthority(fields, stored)
 	return fields, nil
 }

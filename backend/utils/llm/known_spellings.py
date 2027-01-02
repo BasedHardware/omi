@@ -345,7 +345,10 @@ def memory_terms(memories: Iterable[Any]) -> list[str]:
 def _memory_terms(uid: str) -> list[dict[str, Any]]:
     budget = ListReadBudget(deadline_monotonic=time.monotonic() + MEMORY_READ_SECONDS)
     rows = MemoryService(db_client=get_firestore_client()).read(uid, limit=MAX_MEMORIES_READ, budget=budget)
-    return [{'spelling': term} for term in memory_terms(row.dict() for row in rows)]
+    from utils.conversations import generation_disclosure
+
+    visible = generation_disclosure.sourced(uid, [row.dict() for row in rows], budget=budget)
+    return [{'spelling': term} for term in memory_terms(visible)]
 
 
 def _shared_people_spellings(uid: str) -> list[dict[str, Any]]:

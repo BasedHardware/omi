@@ -79,6 +79,9 @@ class Query:
 
     def where(self, *args, **kwargs):
         query = copy.copy(self)
+        if self.path.endswith('/conversations') and not any(key.startswith(self.path + '/') for key in self.store.rows):
+            # No source documents can match any sparse visibility predicate.
+            return query
         field_filter = kwargs.get('filter')
         constraint = (field_filter.field_path, field_filter.op_string, field_filter.value) if field_filter else args
         query.filters = self.filters + [constraint]
@@ -142,7 +145,7 @@ class Query:
             rows = rows[index + 1 :]
         selected = rows[self.skip : self.skip + self.n]
         self.store.physical += min(self.skip, len(rows)) + len(selected)
-        if self.path.endswith('/deleted_conversations') and not selected:
+        if self.path.endswith(('/deleted_conversations', '/conversations')) and not selected:
             self.store.physical += 1
         self.store.windows.append((self.path, self.orders, self.n, len(selected)))
         return iter(Snapshot(path, data) for path, data in selected)
@@ -475,7 +478,7 @@ def test_memory_sources_are_checked_even_when_the_last_evidence_is_current():
     rows = [mixed, unrelated, {'conversation_id': 'hidden'}, {'id': 'unlinked'}]
     assert visible_records('owner', rows, client=store) == [unrelated, {'id': 'unlinked'}]
     assert visible_records('other', rows, client=store) == rows
-    assert store.batch_gets == 2
+    assert store.batch_gets == 3
 
 
 @pytest.mark.parametrize('mode', ['keyset', 'offset', 'ingest'])
@@ -557,7 +560,7 @@ def test_memory_page_checks_only_the_prefix_that_fits_after_hydration(monkeypatc
         result = service.read_page('owner', limit=20, request_budget=allowance)
         assert result.truncated and result.next_cursor is None
         page = result.memories
-    assert [memory.id for memory in page] == [f'h-{i}' for i in range(1, 10)]
+    assert [memory.id for memory in page] == [f'h-{i}' for i in range(1, 5)]
     assert allowance.truncated and store.physical <= allowance.docs_scanned <= allowance_size
 
 

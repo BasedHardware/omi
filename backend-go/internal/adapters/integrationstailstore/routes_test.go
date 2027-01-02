@@ -343,3 +343,39 @@ func TestBoundaries(t *testing.T) {
 	f.send(t, "POST", "messaging/link-proofs", `{"channel":"invalid!","provider":"demo","kind":"token"}`, 422, "detail")
 	f.send(t, "PATCH", "messaging/links/"+strings.Repeat("b", 64), `{"insights":true}`, 404, "Link not found")
 }
+
+func TestCalendarOnboarding(t *testing.T) {
+	f := open(t, false)
+	u := tail.CalendarOnboarding(f.s, clock.Fixed{T: epoch()})
+	f.h = apitest.Open(t, u, apitest.Deps{
+		Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}, ActivityHook: apitest.IgnoreActivity,
+	}).Handler()
+	const doc = "users/" + uid + "/integrations/google_calendar"
+	const prefix = "calendar/onboarding/"
+	f.send(t, "POST", prefix+"skip", "", 200, `{"skipped":true}`)
+	row := f.read(t, doc)
+	if row["onboarding_skipped"] != true || row["created_at"] != epoch() || row["updated_at"] != epoch() {
+		t.Fatal("incorrect initial skip")
+	}
+	created := epoch().Add(-time.Hour)
+	f.seed(t, doc, map[string]any{
+		"created_at": created, "access_token": "keep", "connected": true,
+		"reauth_required": true, "reauth_reason": "expired",
+	})
+	f.send(t, "POST", prefix+"skip", "", 200, `{"skipped":true}`)
+	row = f.read(t, doc)
+	if row["reauth_required"] != true || row["reauth_reason"] != "expired" {
+		t.Fatal("skip cleared reconnect state")
+	}
+	f.send(t, "POST", prefix+"reset", "", 200, `{"reset":true}`)
+	row = f.read(t, doc)
+	reason, present := row["reauth_reason"]
+	if row["onboarding_skipped"] != false || row["reauth_required"] != false || !present || reason != nil ||
+		row["created_at"] != created || row["updated_at"] != epoch() || row["access_token"] != "keep" || row["connected"] != true {
+		t.Fatal("reset must merge only the prompt and reconnect fields")
+	}
+	f.bench.Mark(t, uid, map[string]any{"wipe_status": "pending"})
+	if f.s.Onboard(t.Context(), apitest.CallForTest(t, uid), true, epoch()) == nil || f.read(t, doc)["onboarding_skipped"] != false {
+		t.Fatal("skip crossed deletion fence")
+	}
+}

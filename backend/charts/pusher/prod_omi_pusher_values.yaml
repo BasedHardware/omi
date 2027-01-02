@@ -124,14 +124,16 @@ env:
     value: "false"
   - name: SYNC_PART_TRANSCRIBE
     value: "false"
+  - name: SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT
+    value: "1"
   - name: GO_RECORDING_STATE_READS
-    value: "false"
+    value: "true"
   - name: GO_OWNER_RETRY
-    value: "false"
+    value: "true"
   - name: GO_RECORD_SEAL
-    value: "false"
+    value: "true"
   - name: GO_RECORDING_SHADOW
-    value: "false"
+    value: "true"
   - name: CONVERSATIONS_V3_WAKE_COALESCE
     value: "passes"
   - name: CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT

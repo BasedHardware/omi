@@ -733,6 +733,13 @@ const FUNNEL_STEPS = [
   ["Conversation, week 1", 6],
   ["Activated", ACTIVATED],
 ] as const;
+// Concise labels (<=10 chars) for the narrow 5-column TV wall; omits the
+// synthetic New users device/organic share row so every bar is a true funnel step.
+const WALL_FUNNEL_STEPS = [
+  ["D1 capture", 5],
+  ["W1 capture", 6],
+  ["Activated", ACTIVATED],
+] as const;
 
 export function funnelFrames(legs: Legs, now: Date) {
   const all = (legs.deviceFunnel || []) as unknown as unknown[][];
@@ -753,6 +760,9 @@ export function funnelFrames(legs: Legs, now: Date) {
 
   const latest = week(0);
   const people = count(latest, PEOPLE);
+  const onboardingLatest = latest.filter((r) =>
+    ONBOARDING_PLATFORMS.includes(r[1])
+  );
   const funnel: Row[] = people
     ? [
         {
@@ -760,17 +770,23 @@ export function funnelFrames(legs: Legs, now: Date) {
           Device: percent(count(device(latest), PEOPLE), people),
           Organic: percent(count(organic(latest), PEOPLE), people),
         },
-        split(
-          "Onboarded",
-          latest.filter((r) => ONBOARDING_PLATFORMS.includes(r[1])),
-          ONBOARDED
-        ),
+        split("Onboarded", onboardingLatest, ONBOARDED),
         ...FUNNEL_STEPS.map(([step, column]) => split(step, latest, column)),
       ]
     : [];
+  const wallFunnel: Row[] = people
+    ? [
+        split("Onboarded", onboardingLatest, ONBOARDED),
+        ...WALL_FUNNEL_STEPS.map(([step, column]) =>
+          split(step, latest, column)
+        ),
+      ]
+    : [];
   const older = week(FUNNEL_KEPT_PERIOD);
-  if (people && count(older, PEOPLE))
+  if (people && count(older, PEOPLE)) {
     funnel.push(split("Kept, weeks 2–5", older, KEPT));
+    wallFunnel.push(split("Kept W2–5", older, KEPT));
+  }
 
   // Users ride in the label, largest platform first, as on Activation by capture.
   const funnelPlatforms: Row[] = Object.entries(FUNNEL_PLATFORMS)
@@ -798,7 +814,7 @@ export function funnelFrames(legs: Legs, now: Date) {
         Organic: rate(organic(rows), ACTIVATED),
       });
   }
-  return { funnel, funnelPlatforms, funnelWeekly };
+  return { funnel, wallFunnel, funnelPlatforms, funnelWeekly };
 }
 
 export function activationFrames(
@@ -977,12 +993,15 @@ export function revenueFrames(
   }));
 
   // Rolling 60-day standard-trial conversion (profit basis 2026-12-18.1 organic
-  // primary, with headline all-standard-trials companion and active trial counts).
+  // primary + monthly/yearly organic splits, with headline all-standard-trials
+  // and active trial counts in tooltip).
   const trialPoints = new Map<string, Row>();
   for (const [day, t] of Object.entries(legs.finops?.trialConversion || {})) {
     if (t.organicPct == null && t.headlinePct == null) continue;
     trialPoints.set(day, {
       organic: t.organicPct,
+      monthly: t.monthlyPct ?? null,
+      yearly: t.yearlyPct ?? null,
       headline: t.headlinePct,
       standardTrials: t.standardTrials,
       activeTrials: t.trialingSubs,
@@ -993,6 +1012,8 @@ export function revenueFrames(
       if (m.trialConversionRateOrganic == null) continue;
       trialPoints.set(m.day, {
         organic: round(m.trialConversionRateOrganic * 100, 1),
+        monthly: null,
+        yearly: null,
         headline: null,
         standardTrials: null,
         activeTrials: null,
@@ -1993,8 +2014,9 @@ type Doc = LegDoc<LegEntry>;
  * that day instead of serving the old rows until the next UTC day.
  * growth 2: FG_DAYS_ROW_PREFIX rows for Power users.
  * finops 2: carried book days and `carriedFrom` (carryBookGaps).
- * finops 3: daily `trialConversion` series from plan_revenue_daily. */
-const LEG_VERSIONS: Partial<Record<LegName, number>> = { growth: 2, finops: 3 };
+ * finops 3: daily `trialConversion` series from plan_revenue_daily.
+ * finops 4: organic monthly/yearly trial conversion rates (`monthlyPct`, `yearlyPct`). */
+const LEG_VERSIONS: Partial<Record<LegName, number>> = { growth: 2, finops: 4 };
 interface LocalLeg {
   doc: Doc | null;
   readAt: number;

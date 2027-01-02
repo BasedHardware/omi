@@ -127,7 +127,7 @@ class _NoPhone extends Fake implements LocalWalSync {}
 
 class _Capture extends ChangeNotifier implements CaptureProvider {
   @override
-  Future<bool> clearUserData({bool accountDeleted = false}) async => true;
+  Future<bool> clearUserData({bool accountDeleted = false, String? ownerUid}) async => true;
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

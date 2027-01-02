@@ -95,7 +95,6 @@ class _AiToolsStepState extends State<AiToolsStep> {
 
   Future<void> _pick(AiToolChoice choice) async {
     if (_busy) return;
-    OmiHaptics.selection();
     setState(() => _busy = true);
     try {
       await routeToPage(
@@ -117,7 +116,6 @@ class _AiToolsStepState extends State<AiToolsStep> {
 
   void _noAi() {
     if (_busy) return;
-    OmiHaptics.selection();
     _gate.saveAiTools({AiTool.none});
     const TypedEvents().emit(const OnboardingAiToolsAnswered(
       chatgpt: false,
@@ -132,7 +130,6 @@ class _AiToolsStepState extends State<AiToolsStep> {
 
   void _skip() {
     if (_busy) return;
-    OmiHaptics.selection();
     _continue();
   }
 
@@ -144,7 +141,7 @@ class _AiToolsStepState extends State<AiToolsStep> {
           label: choice.label(l10n),
           selected: choice == _choice,
           onTap: () {
-            OmiHaptics.selection();
+            OmiHaptics.rigid();
             setState(() => _choice = choice);
           },
         );
@@ -171,6 +168,7 @@ class _AiToolsStepState extends State<AiToolsStep> {
           label: _choice == AiToolChoice.other ? l10n.continueButton : l10n.freshAiToolsConnect(_choice.label(l10n)),
           expand: true,
           maxLines: null,
+          haptic: OmiHaptic.medium,
           onPressed: _busy ? null : () => _pick(_choice),
         ),
         const SizedBox(height: 6),
@@ -198,7 +196,12 @@ class _AiToolsStepState extends State<AiToolsStep> {
           choice: choice,
           label: choice.label(l10n),
           sender: _sender,
-          onTap: _busy ? null : () => _pick(choice),
+          onTap: _busy
+              ? null
+              : () {
+                  OmiHaptics.rigid();
+                  _pick(choice);
+                },
         ),
     ];
     const perRow = 4;

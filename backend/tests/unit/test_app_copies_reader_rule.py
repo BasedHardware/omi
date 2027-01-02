@@ -124,7 +124,7 @@ def test_a_persona_is_built_from_what_an_app_could_read(condensed, refresh):
     assert condensed == [[CUT, UNCUT]]
 
 
-@pytest.mark.parametrize('refresh,read', [(True, [CUT, UNCUT]), (False, [UNCUT])])
+@pytest.mark.parametrize('refresh,read', [(True, [UNCUT]), (False, [UNCUT])])
 def test_a_locked_conversation_in_a_persona_is_checked_too(condensed, store, refresh, read):
     for cid in ('card', 'gone'):
         store._rows[cid]['is_locked'] = True
@@ -200,7 +200,7 @@ FIRST, SECOND, PUBLIC = (
 def test_the_personas_of_an_account_share_one_read(condensed, reads, store, monkeypatch):
     store._rows['card']['is_locked'] = True
     assert sorted(_refresh(monkeypatch, FIRST, SECOND)) == ['first', 'second', 'set']
-    assert reads.call_count == 1 and sorted(condensed, key=len) == [[UNCUT], [CUT, UNCUT]]
+    assert reads.call_count == 1 and sorted(condensed, key=len) == [[UNCUT], [UNCUT]]
 
 
 def test_a_refreshed_prompt_is_built_from_the_conversations_already_read(monkeypatch):
