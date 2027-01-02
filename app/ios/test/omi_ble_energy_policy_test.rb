@@ -72,6 +72,63 @@ class OmiBleEnergyPolicyTest < Minitest::Test
     end
   end
 
+  def test_ring_packets_batch_by_link_until_control_or_short_deadline
+    Dir.mktmpdir('omi-ring-batch') do |directory|
+      harness = File.join(directory, 'main.swift')
+      binary = File.join(directory, 'ring-batch-test')
+      File.write(harness, <<~SWIFT)
+        import Foundation
+        final class Link {}
+        let state = OmiRingReadDiagnostics()
+        let characteristic = OmiRingReadDiagnostics.characteristic
+        let stream = OmiBleAudioBatches<Link>.Stream(service: "service", characteristic: characteristic)
+        var deliveries: [String: [[UInt8]]] = [:]
+        var timers: [() -> Void] = []
+        let batches = OmiBleAudioBatches<Link>(schedule: { delay, task in
+            precondition(delay == 0.04)
+            timers.append(task)
+            return {}
+        }, send: { id, _, packets in
+            deliveries[id, default: []].append(packets.map { $0.last! })
+        })
+        let a = Link(), b = Link()
+        let data = Data([3, 1])
+        let begin = Data([5] + Array(repeating: 0, count: 12))
+        let done = Data([4] + Array(repeating: 0, count: 9))
+        for (key, link) in [("a", a), ("b", b)] {
+            batches.begin(key, link: link)
+            state.connected(key)
+            precondition(!state.isRingData(key, characteristic: characteristic, data: data))
+            state.requested(key, characteristic: characteristic, data: Data([17] + Array(repeating: 0, count: 8)))
+            state.received(key, characteristic: characteristic, data: begin, now: 1)
+            precondition(state.isRingData(key, characteristic: characteristic, data: data))
+            precondition(!state.isRingData(key, characteristic: "audio", data: data))
+            precondition(!state.isRingData(key, characteristic: characteristic, data: done))
+        }
+        for i in 0..<25 {
+            batches.append("a", link: a, stream: stream, value: Data([3, UInt8(i)]))
+        }
+        batches.append("b", link: b, stream: stream, value: Data([3, 77]))
+        precondition(deliveries["a"]?.count == 2 && deliveries["b"] == nil)
+        state.received("a", characteristic: characteristic, data: done, now: 2)
+        batches.flush("a")
+        precondition(deliveries["a"]!.flatMap { $0 } == (0..<25).map(UInt8.init))
+        precondition(!state.isRingData("a", characteristic: characteristic, data: data))
+        precondition(state.isRingData("b", characteristic: characteristic, data: data))
+        timers.last!()
+        precondition(deliveries["b"] == [[77]])
+        batches.setBackground(true)
+        batches.append("b", link: b, stream: stream, value: Data([3, 78]))
+        timers.last!()
+        precondition(deliveries["b"] == [[77], [78]])
+      SWIFT
+      output, status = Open3.capture2e('swiftc', POLICY_SOURCE, harness, '-o', binary)
+      assert status.success?, output
+      output, status = Open3.capture2e(binary)
+      assert status.success?, output
+    end
+  end
+
   def test_background_batch_cap_deadline_resume_and_control_flush
     Dir.mktmpdir('omi-ble-background-audio-batches') do |directory|
       harness = File.join(directory, 'main.swift')
