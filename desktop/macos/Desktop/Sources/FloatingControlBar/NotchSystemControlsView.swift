@@ -38,8 +38,12 @@ struct NotchSystemControlsView: View {
 
       HStack(spacing: OmiSpacing.xs) {
         // Hide leads: it acts on the notch itself, so it sits apart from the two capture
-        // toggles rather than reading as a third input the user could switch on.
+        // toggles, behind a hairline, rather than reading as a third input to switch on.
         hideButton
+        Rectangle()
+          .fill(NotchGlass.ink(.w12))
+          .frame(width: 1, height: NotchSystemControlsLayout.dividerHeight)
+          .accessibilityHidden(true)
         controlButton(
           icon: "rectangle.dashed.badge.record",
           label: "Screen",
@@ -97,7 +101,8 @@ struct NotchSystemControlsView: View {
     // One row per configurable shortcut, named the way Settings advertises it
     // ("Open Omi Shortcut"). The fixed window-summon chord is deliberately not
     // listed: two near-identical "open" rows read as a bug, not a feature.
-    VStack(alignment: .trailing, spacing: 3) {
+    // One line, not a column: the column left a band of empty black above the pills.
+    HStack(spacing: OmiSpacing.sm) {
       if shortcuts.pttEnabled {
         shortcutRow("Talk", keys: shortcuts.pttShortcut.displayTokens)
       }
@@ -142,16 +147,15 @@ struct NotchSystemControlsView: View {
           .font(.system(size: 9, weight: .semibold))
         Text(label)
           .scaledFont(size: OmiType.micro, weight: .semibold)
+        // On or off at a glance: filled when the capture runs, an empty ring when it does not.
+        Circle()
+          .fill(isOn ? NotchGlass.primary : Color.clear)
+          .overlay(Circle().strokeBorder(isOn ? NotchGlass.primary : NotchGlass.ink(.w45), lineWidth: 1))
+          .frame(width: NotchSystemControlsLayout.stateDot, height: NotchSystemControlsLayout.stateDot)
+          .accessibilityHidden(true)
       }
-      .foregroundColor(NotchGlass.controlLabel(isActive: isOn))
-      .padding(.horizontal, OmiSpacing.sm)
-      .padding(.vertical, OmiSpacing.xxs)
-      .background(
-        Capsule().fill(NotchGlass.controlFill(isActive: isOn, isHovering: false))
-      )
-      .contentShape(Capsule())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(NotchControlPillStyle(isOn: isOn))
     .accessibilityLabel("\(label) capture")
     .accessibilityValue(isOn ? "On" : "Off")
     .accessibilityHint("Toggles whether Omi captures \(label.lowercased())")
@@ -168,15 +172,8 @@ struct NotchSystemControlsView: View {
         Text("Hide")
           .scaledFont(size: OmiType.micro, weight: .semibold)
       }
-      .foregroundColor(NotchGlass.controlLabel(isActive: false))
-      .padding(.horizontal, OmiSpacing.sm)
-      .padding(.vertical, OmiSpacing.xxs)
-      .background(
-        Capsule().fill(NotchGlass.controlFill(isActive: false, isHovering: false))
-      )
-      .contentShape(Capsule())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(NotchControlPillStyle(isOn: false))
     .accessibilityLabel("Hide notch")
     .accessibilityHint("Hides the notch. Bring it back from the Omi menu bar icon, Push-to-Talk, or Settings")
     .help("Hide the notch — bring it back from the menu bar (Show Floating Bar)")
@@ -202,5 +199,53 @@ struct NotchSystemControlsView: View {
   private func toggleAudioRecording() {
     let outcome = SystemCaptureControls.setAudioRecording(!audioRecordingOn)
     audioRecordingOn = outcome.resultingIsOn
+  }
+}
+
+/// Sizes for the notch's control panel, shared with the window so the hover surface is only as
+/// tall as what it shows.
+enum NotchSystemControlsLayout {
+  /// The panel under the chrome: the "watching" line, the shortcut line and the pill row, with
+  /// the stack's spacing between them and above. It was 92, which left a band of empty black.
+  static let panelHeight: CGFloat = 66
+  /// The hairline between Hide and the two capture toggles.
+  static let dividerHeight: CGFloat = 12
+  /// The on or off dot on a capture toggle.
+  static let stateDot: CGFloat = 5
+}
+
+/// The pills' look and feedback, on the same ladder as `NotchDismissButton`, so they read as
+/// buttons: a hairline edge at rest, the fill and label step up under the pointer and again when
+/// pressed, and the pointer becomes a hand. An "on" toggle keeps its lit fill.
+private struct NotchControlPillStyle: ButtonStyle {
+  let isOn: Bool
+
+  func makeBody(configuration: Configuration) -> some View {
+    Chrome(configuration: configuration, isOn: isOn)
+  }
+
+  /// A nested view so the hover flag is real `@State` (see `NotchDismissButtonStyle`).
+  private struct Chrome: View {
+    let configuration: Configuration
+    let isOn: Bool
+    @State private var isHovering = false
+
+    var body: some View {
+      configuration.label
+        .foregroundColor(NotchGlass.controlLabel(isActive: isOn || isHovering || configuration.isPressed))
+        .padding(.horizontal, OmiSpacing.sm)
+        .padding(.vertical, OmiSpacing.xxs)
+        .background(
+          Capsule().fill(
+            NotchGlass.controlFill(isActive: isOn || configuration.isPressed, isHovering: isHovering))
+        )
+        .overlay(Capsule().strokeBorder(NotchGlass.edge, lineWidth: 1))
+        .scaleEffect(configuration.isPressed ? 0.96 : 1)
+        .contentShape(Capsule())
+        .pointingHandOnHover { isHovering = $0 }
+        .animation(InkReduceMotion.animation(.easeOut(duration: InkMotion.press)), value: isHovering)
+        .animation(
+          InkReduceMotion.animation(.easeOut(duration: InkMotion.press)), value: configuration.isPressed)
+    }
   }
 }
