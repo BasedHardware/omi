@@ -36,7 +36,7 @@ func (s *sessionRuntime) startSessionLoops(ctx context.Context, logger *slog.Log
 	}
 	if s.store.RecordingFailure != nil {
 		if s.sealer != nil {
-			group.Go(func() { s.tick(ctx, logger, "recording_due", 30*time.Second, s.recordingDue) })
+			group.Go(func() { s.tick(ctx, logger, "recording_due", recordingDueInterval, s.recordingDue) })
 		}
 		drain := &recordingfacts.Drain{Clock: clock.System{}, Docs: s.writer.Docs, Queue: s.gpu.queue, Store: s.store}
 		group.Go(func() { s.tick(ctx, logger, "recording_facts", time.Second, drain.Pass) })

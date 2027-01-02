@@ -63,7 +63,7 @@ after a listing failure).
 
 - **Retirement.** After 24 hours without a changed inventory, the coordinator enters `partial_retired` and increments the closed
   `outcome=retired` rerun counter once. No audio or plan is deleted, no completion/TTL receipt is created, and the conversation remains
-  partial with `record_audio_closed=false`.
+  partial.
 - **Rearm.** A later producer upload that increments `record_upload_revision` lets the repair pass refresh the partial barrier, after fresh
   producer inventory, and reopen the coordinator with its prior coverage. A storage-only late arrival without that revision signal is **not
   automatically picked up after retirement**; operator recovery must rearm it under a separately authorized repair. A matching partial
@@ -107,10 +107,8 @@ verify decoding and interior coverage, including raw-live files and confirmed
 pauses. Keep unexplained gaps pending, leave gaps of at least 30 seconds open
 for phone uploads, and release five clean recordings first. Check one transcript
 per recording, no extra conversation or notification, and remaining budget
-before expanding; recheck newly arrived bytes before each release. Activation
-uses private revision-pinned Secrets wired to the serving charts and the four
-production Cloud Run `RECORD_REPAIR_HOLD_REVISION` values; rollout, validation
-and undo steps are in the [change note](changes/2026-12-25-exact-record-repair-hold.md).
+before expanding; recheck newly arrived bytes before each release. Activation,
+validation and undo steps are in the [change note](changes/2026-12-25-exact-record-repair-hold.md).
 
 Release order: keep `recordSealRules.partialEnabled=false` until every old pusher has drained. Roll pusher first; require rollout completion
 **and** an authoritative PodList with zero old-image pusher instances, including terminating ones. Roll all CPU admission/projection hosts
@@ -180,8 +178,8 @@ off/shadow; accepted bytes still schedule recovery after a mode rollback.
 The active repair CronJob exports the sampled oldest-unsealed age and child probe counters on `/metrics`, scraped every 15s, without
 enabling the idle worker. Memoized waits do no token IO; observed append heartbeats coalesce to lease/2. Serve-only frames after complete
 seal re-open the row and use the partial continuation for interior gaps. Late WAL holes are retained create-only for that same worker; raw
-audio stays retained. See the [review fixes](changes/2026-11-09-token-lease-review-fixes.md).
-See [rollout and rollback](changes/2026-11-09-record-token-lease.md).
+audio stays retained. See [review fixes](changes/2026-11-09-token-lease-review-fixes.md) and
+[rollout and rollback](changes/2026-11-09-record-token-lease.md).
 
 Only the independent repair job opts into retrying `record_upload_failed` rows. `RECORD_SEAL_UPLOAD_FAILED_REPAIR_ENABLED=false` disables
 that rule. After full proof of retained audio and dead producers, repair clears the failure flag and seals in the same transaction, fenced
@@ -194,43 +192,46 @@ controls. Roll all pusher failure-marker writers before allowing failed-row repa
 fence a repair. New Jobs take the chart env; stop active repair Jobs for immediate rollback.
 
 Overlap rollback must set `RECORD_SEAL_OVERLAP_TRIM_ENABLED=false` on every CPU admission role as well as worker
-`recordSealRules.overlapTrimEnabled`; a worker-only override does not roll back CPU admission. In prod the listen value is a literal in
+`recordSealRules.overlapTrimEnabled`. In prod the listen value is a literal in
 `prod_omi_backend_listen_values.yaml`: change it by a reviewed PR and listen deploy, because the chart refuses any `privateEnv` overlay once
 `privateSecretEnv` is set (#25660). In dev the `privateEnv.RECORD_SEAL_OVERLAP_TRIM_ENABLED=false` override still emits exactly one env
 entry.
 
 ## Recording seal owner
 
-`record_seal_engine` names the only sealer of a recording. `go` means workerd; anything else means the pusher and the
-Python repairs. It is written once, when the row is created, and no later write changes it.
+`record_seal_engine` names a recording's only sealer: `go` means workerd, anything else the pusher and Python repairs.
+It is set once, at creation.
 
-A new `batch_live_v1` row gets `go` when `GO_RECORD_SEAL_OWNER_ENABLED` is on (default off), `GO_RECORD_SEAL` and
-`GO_RECORDING_SHADOW` are on, and the owner's `go_record_seal_owner_v1` bucket is below `GO_RECORD_SEAL_OWNER_PERCENT`
-(default 0, whole numbers to 100). `config/record_seal_owner.py` and listend share those rules and their test cases. A row
-or account that workerd would refuse, such as custom STT, cloud sync off or a legal hold, is not marked.
+A new `batch_live_v1` row gets `go` when `GO_RECORD_SEAL_OWNER_ENABLED` (default off), `GO_RECORD_SEAL` and
+`GO_RECORDING_SHADOW` are on and the owner's `go_record_seal_owner_v1` bucket is below `GO_RECORD_SEAL_OWNER_PERCENT`
+(default 0, whole numbers to 100). `config/record_seal_owner.py` and listend share those rules. A row or account workerd
+would refuse, such as custom STT or a legal hold, is not marked.
 
-On a marked row Go's turn starts when the first upload is registered. That transaction, and any later one that reopens the
-row, writes a Go fact, because workerd claims only those. The fact is `open`, or `words_saved` when the row was sealed
-before or has words, because published words outrank `open`. Words that land while the row is open again wait for the seal. Python still seals a marked row that never registered
-audio, and its proof-backed repair still handles a failed upload.
+Go's turn on marked rows starts at the first registered upload. That transaction, and any that reopens the row, writes
+the Go fact workerd claims: `open`, or `words_saved` when the row was sealed before or has words, because published
+words outrank `open`. Words landing on a reopened row await the seal. Python still seals a marked row that never
+registered audio and repairs failed uploads.
+
+Every 5s workerd claims up to 8 batches of 16 due rows, active ones (empty `recordings.reason`) first. `held` and
+`missing` back off 15m, 1h, 6h; `partial` 6h; non-Go owners 24h. A newer fact ends the wait. A stopped `batch_live_v1`
+row with no content, a readable transcript decoding to an empty list and no [audio or batch
+evidence](changes/2027-01-02-go-sealer-queue-no-audio-and-held-backoff.md) (`record_upload_revision`,
+`record_upload_sessions` and others) ends `no_audio`; else, without a valid tail, it stays `missing`. `no_audio` is
+Firestore `completed`, `has_content: false`, `record_transcription_empty: true`, and Postgres `deadline_at` NULL; V3
+recognizes it. A legal hold, cloud sync off, migration or stopped builder mid-recording holds the row unsealed; Python
+never takes it back. It resumes after the block; deletion ends it as `erased`.
 
 ## Record drain pacing
 
-`RECORD_DRAIN_IDLE_WITHOUT_PROGRESS` defaults to `on`. Only `off` after
-trimming whitespace and lowercasing disables it; unset and other values keep
-it enabled. The capacity control lives in `config/record_drain.py`.
-
-A full page continues immediately only if a row left `record_pending` for
-a non-dead state and privacy blocked no rows. Otherwise wait 20 seconds,
-as for partial pages. Admitting a child while its parent stays pending
-does not count as progress. `RECORD_DRAIN_IDLE_WITHOUT_PROGRESS=off` restores
-the old full-page behavior. Privacy blocking, partial-page waits and
-`RECORD_DRAIN_PRIVACY_DEFER_SECONDS` (default 900) remain independent.
-See [drain pacing](changes/2026-11-14-record-drain-pacing.md).
+A full page continues immediately only if a row left `record_pending` for a non-dead state and privacy blocked no rows.
+Other pages wait 20 seconds. Admitting a child of a pending parent is not progress. Setting
+`RECORD_DRAIN_IDLE_WITHOUT_PROGRESS` (`config/record_drain.py`) to `off`, after trimming whitespace and lowercasing,
+restores the old full-page behavior; all other values keep it enabled. Privacy blocking, partial-page waits and
+`RECORD_DRAIN_PRIVACY_DEFER_SECONDS` (default 900) [remain independent](changes/2026-11-14-record-drain-pacing.md).
 
 Within a pass, rows a seal woke (`available_at` 0) are claimed before the
-backlog, for at most half the page. `RECORD_DRAIN_WOKEN_FIRST=off` restores one
-shuffled page. See [woken first](changes/2026-12-24-record-drain-woken-first.md).
+backlog, for at most half the page. `RECORD_DRAIN_WOKEN_FIRST=off` shuffles [one
+page](changes/2026-12-24-record-drain-woken-first.md).
 
 [Inventory overflow](changes/2026-12-18-inventory-overflow.md) retries after
 60s, 5m at 10m, daily past 1h. `RECORD_DRAIN_INVENTORY_BACKOFF=off` restores
@@ -241,7 +242,7 @@ with [retained reads](changes/2026-12-16-retained-gcs-fragments.md).
 
 `BATCH_INPUT_EXPIRING_ENABLED` defaults on via `config/refactor_modes.py`; `false` is the kill for new day-59 transitions in the held sweep.
 The transition applies only to inputs under `session-staging/`, the one prefix the bucket still deletes by age. Every other held or parked
-input is kept and stays releasable at any age (#27930, `input_retention.age_deleted`). Eligible GPU-quarantined and assignment-held staging
+input stays releasable at any age (#27930, `input_retention.age_deleted`). Eligible GPU-quarantined and assignment-held staging
 inputs use `audio_staged_at` for replacement objects with a finite positive numeric clock, else `enqueued_at`. Two unusable clocks never
 authorize `input_expiring`. Exact-bundle repair stamps the new object time without changing original enqueue. At 59 days the job retains its
 audio, results and paid history as `state=dead`, `dead_letter_reason=input_expiring`, with `input_expiring_at` and `input_expiring_leg`
