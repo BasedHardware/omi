@@ -83,13 +83,14 @@ type RetentionBatch struct {
 // once the copy is gone, so a row that still has it owes a deletion. Copies under session-held and unfinished
 // coldline copies have no age rule and are found only through the row (sessionprivacy.PurgeHeld).
 // Metadata keeps what a settlement, a server-held backfill, a phone retry or the rescue budget still reads.
+// journal_generation is no longer written, but a delete is final: an old row that carries it stays.
 const prunableChunk = `c.kind='external_upload' AND c.state='complete' AND c.session_id IS NOT NULL
  AND c.audio_state=ANY($6::text[]) AND c.settled_at IS NOT NULL AND c.lease_until IS NULL
  AND c.staging_purge_at IS NULL AND c.staging_purge_if_refused_at IS NULL
  AND c.retention_ambiguous IS NOT TRUE
  AND (c.object_uri IS NULL OR c.object_uri NOT LIKE '%/session-held/owners/%')
  AND NOT COALESCE(c.metadata ?| (` + serverHeldKeys + `
-  || ARRAY['coldline_intent','speech_due','second_error_due','phone_retry','phone_retry_blocked']),false)
+  || ARRAY['journal_generation','coldline_intent','speech_due','second_error_due','phone_retry','phone_retry_blocked']),false)
  AND NOT COALESCE(c.metadata ? 'free_reserved' AND NOT c.metadata ? 'free_settled',false)
  AND NOT COALESCE(c.metadata @> '` + recoveredMark + `',false)
  AND GREATEST(c.received_at,c.settled_at)<statement_timestamp()-$1::float8*interval '1 second'
