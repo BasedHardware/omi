@@ -72,7 +72,7 @@ def _decorator_command(dec: ast.AST, app_attr: str = "app") -> tuple[str, str] |
 
 def parse_module(path: pathlib.Path) -> tuple[list[ast.FunctionDef | ast.AsyncFunctionDef], list[ast.Call]]:
     """Return (functions, module-level calls) for a module parsed with ast."""
-    tree = ast.parse(path.read_text())
+    tree = ast.parse(path.read_text(encoding="utf-8"))
     funcs = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
     calls = [n.value for n in tree.body if isinstance(n, ast.Expr) and isinstance(n.value, ast.Call)]
     return funcs, calls
@@ -138,7 +138,7 @@ def collect() -> dict:
             entry["commands"] = command_functions(path)
             # nested groups declared inside the module: x_app = typer.Typer(); app.add_typer(x_app, name=...)
             funcs, calls = parse_module(path)
-            tree = ast.parse(path.read_text())
+            tree = ast.parse(path.read_text(encoding="utf-8"))
             typer_vars = set()
             for node in ast.walk(tree):
                 if not isinstance(node, ast.Assign) or not isinstance(node.value, ast.Call):
@@ -237,7 +237,7 @@ def generated_block(data: dict) -> str:
 def main() -> int:
     data = collect()
     block = generated_block(data)
-    text = DOC.read_text()
+    text = DOC.read_text(encoding="utf-8")
     if BEGIN in text and END in text:
         head = text.split(BEGIN)[0]
         tail = text.split(END)[1]
@@ -255,7 +255,7 @@ def main() -> int:
                                     fromfile=str(DOC), tofile=str(DOC) + " (expected)")
         sys.stdout.writelines(diff)
         return 1
-    DOC.write_text(new)
+    DOC.write_text(new, encoding="utf-8")
     print(f"wrote {DOC}")
     return 0
 
