@@ -27,10 +27,13 @@ os.environ.setdefault(
 # the firestore_client parameter and monkeypatch on the module's encryption singleton.
 from database import memories  # noqa: E402
 from database.legal_holds import DestructiveOperationInProgress  # noqa: E402
+from utils.encryption import uses_at_rest_encryption  # noqa: E402
 
 
 class FakeEnc:
     """Per-user keyed stand-in for utils.encryption: content encrypted for one uid is unreadable to another."""
+
+    uses_at_rest_encryption = staticmethod(uses_at_rest_encryption)
 
     @staticmethod
     def encrypt(content, uid):
