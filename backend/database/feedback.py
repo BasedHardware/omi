@@ -184,7 +184,9 @@ def record_feedback_event(
         return event_id
     except Exception as e:
         # The comment may hold user text, so log the shape and never the row.
-        logger.error(f'Failed to record feedback event (surface={record["surface"]}, value={value}): {e}')
+        logger.error(
+            "Failed to record feedback event (surface=%s, value=%s): %s", record["surface"], value, type(e).__name__
+        )
         if raise_on_error:
             raise
         return None
@@ -321,8 +323,12 @@ def record_feedback_event_idempotent(
     return event_id, False
 
 
-def get_feedback_event(event_id: str) -> Optional[FeedbackEvent]:
-    doc = get_firestore_client().collection(FEEDBACK_EVENTS_COLLECTION).document(event_id).get()
+def get_feedback_event(event_id: str, *, firestore_client: Any | None = None) -> Optional[FeedbackEvent]:
+    clean_id = str(event_id or '').strip()
+    if not clean_id:
+        return None
+    client = firestore_client or get_firestore_client()
+    doc = client.collection(FEEDBACK_EVENTS_COLLECTION).document(clean_id).get()
     return parse_snapshot_or_none(FeedbackEvent, doc)
 
 
@@ -337,7 +343,8 @@ def list_negative_events(start_at: datetime, end_at: datetime, limit: int = 501)
     # top-level import would make merely importing this module fail there.
     from google.cloud.firestore_v1 import FieldFilter
 
-    collection = get_firestore_client().collection(FEEDBACK_EVENTS_COLLECTION)
+    client = get_firestore_client()
+    collection = client.collection(FEEDBACK_EVENTS_COLLECTION)
     query = NEGATIVE_FEEDBACK_EVENTS_QUERY.build(
         collection,
         {'value': -1, 'start_at': start_at, 'end_at': end_at},
@@ -349,6 +356,10 @@ def list_negative_events(start_at: datetime, end_at: datetime, limit: int = 501)
     return parse_snapshots(FeedbackEvent, query.stream())
 
 
-def get_report(date: str) -> Optional[FeedbackReport]:
-    doc = get_firestore_client().collection(FEEDBACK_REPORTS_COLLECTION).document(date).get()
+def get_report(date: str, *, firestore_client: Any | None = None) -> Optional[FeedbackReport]:
+    clean_date = str(date or '').strip()
+    if not clean_date:
+        return None
+    client = firestore_client or get_firestore_client()
+    doc = client.collection(FEEDBACK_REPORTS_COLLECTION).document(clean_date).get()
     return parse_snapshot_or_none(FeedbackReport, doc)
