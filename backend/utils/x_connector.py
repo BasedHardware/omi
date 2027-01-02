@@ -653,6 +653,12 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
                 db_executor, _save_sync_state, uid, {'tweet_walk_started': True, 'tweet_since_id': since_id}
             )
         written = await run_blocking(db_executor, x_posts_db.save_x_posts, uid, new_posts)
+        current = await run_blocking(db_executor, users_db.get_integration, uid, INTEGRATION_KEY) or {}
+        if not current.get('connected') or current.get('connection_generation', 0) != integ.get(
+            'connection_generation', 0
+        ):
+            emit_sync_failed(sync_context, 'connection_changed')
+            return {'success': False, 'error': 'not_connected', 'new_posts': 0, 'memories_created': 0}
         if cursors:
             await run_blocking(db_executor, _save_sync_state, uid, cursors)
         # Raw rows own extraction progress. This includes interrupted prior
@@ -773,24 +779,35 @@ def connection_status(uid: str) -> Dict:
 
 
 def disconnect(uid: str) -> None:
-    integ = users_db.get_integration(uid, INTEGRATION_KEY) or {}
-    if integ.get('refresh_token'):
-        _revoke(integ['refresh_token'])
-    users_db.set_integration(
-        uid,
-        INTEGRATION_KEY,
-        {
-            'connected': False,
-            'access_token': '',
-            'refresh_token': '',
-            'syncing': False,
-            'connection_generation': integ.get('connection_generation', 0) + 1,
-            'tweet_walk_started': False,
-            'tweet_since_id': None,
-            'tweet_next_token': None,
-            'bookmark_next_token': None,
-        },
-    )
+    client = get_firestore_client()
+    ref = client.collection('users').document(uid).collection('integrations').document(INTEGRATION_KEY)
+
+    @transactional
+    def clear(transaction):
+        require_account_not_erasing(transaction, client, uid)
+        current = ref.get(transaction=transaction).to_dict() or {}
+        refresh = current.get('refresh_token') or ''
+        transaction.set(
+            ref,
+            {
+                'connected': False,
+                'access_token': '',
+                'refresh_token': '',
+                'syncing': False,
+                'connection_generation': current.get('connection_generation', 0) + 1,
+                'tweet_walk_started': False,
+                'tweet_since_id': None,
+                'tweet_next_token': None,
+                'bookmark_next_token': None,
+                'updated_at': datetime.now(timezone.utc),
+            },
+            merge=True,
+        )
+        return refresh
+
+    refresh = run_transactional(client, clear, transient=True)
+    if refresh:
+        _revoke(refresh)
     _unregister_user(uid)
 
 

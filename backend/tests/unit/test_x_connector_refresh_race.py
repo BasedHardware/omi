@@ -1,4 +1,5 @@
 import asyncio
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -52,6 +53,9 @@ async def test_concurrent_refresh_retries_only_firestore(grant, monkeypatch):
     refresh.assert_awaited_once_with('R1')
     assert len(attempts) == 2
     assert grant[KEY]['refresh_token'] == 'R2'
+    x.disconnect('u')
+    assert not grant[KEY]['connected'] and grant[KEY]['connection_generation'] == 1
+    assert [call.kwargs['data']['token'] for call in x.httpx.post.call_args_list] == ['R2']
 
 
 async def test_lock_unavailable_fails_closed(grant, monkeypatch):
@@ -74,15 +78,34 @@ async def test_disconnect_rejects_rotation(grant, monkeypatch):
     assert x.httpx.post.call_args.args == ('https://api.x.com/2/oauth2/revoke',)
 
 
-async def test_disconnect_during_fetch_stops_ingestion(grant, monkeypatch):
+@pytest.mark.parametrize('when', ['fetch', 'save'])
+async def test_disconnect_mid_sync_stops_later_work(grant, monkeypatch, when):
     async def fetch(*args):
-        x.disconnect('u')
+        if when == 'fetch':
+            x.disconnect('u')
         return [{'id': '1'}], None
 
+    saved = []
+
+    def save(uid, posts):
+        saved.extend(posts)
+        if when == 'save':
+            x.disconnect(uid)
+        return len(posts)
+
+    pending = Mock()
     monkeypatch.setattr(x, 'get_valid_access_token', AsyncMock(return_value='old'))
     monkeypatch.setattr(x, 'fetch_tweets', fetch)
     monkeypatch.setattr(x, 'fetch_bookmarks', AsyncMock(return_value=([], None)))
-    monkeypatch.setattr(x.x_posts_db, 'get_newest_tweet_id', lambda _: None)
-    monkeypatch.setattr(x.x_posts_db, 'save_x_posts', Mock())
+    monkeypatch.setattr(
+        x,
+        'x_posts_db',
+        SimpleNamespace(
+            get_newest_tweet_id=lambda _: None,
+            save_x_posts=save,
+            get_pending_memory_extraction_posts=pending,
+        ),
+    )
     assert not (await x.sync_x_for_user('u'))['success']
-    x.x_posts_db.save_x_posts.assert_not_called()
+    assert bool(saved) is (when == 'save')
+    pending.assert_not_called()
