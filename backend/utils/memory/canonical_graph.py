@@ -428,11 +428,12 @@ def _read_canonical_graph_page_once(
                     revision,
                     cursor_boundary=query_boundary,
                 )
-                snapshots = list(query.limit(limit + 1).stream())
+                fetch_limit = min(limit, max(1, scan_cap - scanned))
+                snapshots = list(query.limit(fetch_limit + 1).stream())
                 if not snapshots:
                     pending_window_has_more = False
                     break
-                pending_window_has_more = len(snapshots) > limit
+                pending_window_has_more = len(snapshots) > fetch_limit
                 pending_snapshots = list(snapshots)
 
             snapshot = pending_snapshots.pop(0)
