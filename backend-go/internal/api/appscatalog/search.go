@@ -88,6 +88,15 @@ func (s *Service) search(ctx context.Context, call apix.Call, request searchRequ
 	}, nil
 }
 
+func needsTesterLookup(tenant string, candidates []*App) bool {
+	for _, app := range candidates {
+		if app.owner() != tenant && (app.Private || !app.Approved) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Service) resolveSearchVisibility(ctx context.Context, call apix.Call, surface rules.Surface, candidates []*App) ([]*App, map[string]bool, error) {
 	if surface == rules.SurfaceSearchPublic {
 		current, err := s.current(ctx, call, candidates, nil)
@@ -96,21 +105,20 @@ func (s *Service) resolveSearchVisibility(ctx context.Context, call apix.Call, s
 		}
 		return pointers(current), nil, nil
 	}
-	if surface == rules.SurfaceSearchInstalled || surface == rules.SurfaceSearchInstalledMany {
-		for _, app := range candidates {
-			if app.owner() != call.Tenant() && (app.Private || !app.Approved) {
-				grant, err := s.ports.Viewer.Tester(ctx, call)
-				if err != nil {
-					return nil, nil, err
-				}
-				if !grant.Is || len(grant.Apps) == 0 {
-					return candidates, nil, nil
-				}
-				return candidates, set(grant.Apps), nil
-			}
-		}
+	if surface != rules.SurfaceSearchInstalled && surface != rules.SurfaceSearchInstalledMany {
+		return candidates, nil, nil
 	}
-	return candidates, nil, nil
+	if !needsTesterLookup(call.Tenant(), candidates) {
+		return candidates, nil, nil
+	}
+	grant, err := s.ports.Viewer.Tester(ctx, call)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !grant.Is || len(grant.Apps) == 0 {
+		return candidates, nil, nil
+	}
+	return candidates, set(grant.Apps), nil
 }
 
 // searchFilter applies the category and capability parameters; an empty one filters nothing.

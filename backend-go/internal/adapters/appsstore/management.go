@@ -79,7 +79,10 @@ func previewApp(tx *docstore.Tx, app map[string]any, uid string) error {
 	if public && !appscatalog.Present(app["has_draft"]) {
 		return nil
 	}
-	id, _ := app["id"].(string)
+	id, ok := app["id"].(string)
+	if !ok {
+		id = ""
+	}
 	allowed, err := testerAllowed(tx, uid, id)
 	if err != nil {
 		return err
@@ -103,7 +106,10 @@ func testerAllowed(tx *docstore.Tx, uid, appID string) (bool, error) {
 	if _, err = tx.Get(ref, &fields); err != nil {
 		return false, err
 	}
-	apps, _ := fields["apps"].([]any)
+	apps, ok := fields["apps"].([]any)
+	if !ok {
+		return false, nil
+	}
 	return appID != "" && slices.Contains(apps, any(appID)), nil
 }
 
