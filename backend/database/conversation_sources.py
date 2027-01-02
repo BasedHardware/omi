@@ -353,7 +353,7 @@ def _source_batch(client, references, budget, ids, fields):
     raise ConversationMarkersUnavailable('Incomplete conversation batch')
 
 
-def _recap_checks(uid, keys, client, budget):
+def _sources_needing_transcripts(uid, keys, client, budget):
     """Resolve marker-heavy pages from live card metadata before loading speech.
 
     A marker can belong to a recording or a neighbouring claimant. The owner
@@ -435,10 +435,19 @@ def withheld_sources(uid, ids, *, client=None, budget=None, locked=None):
     withheld = set()
     batch_size = 50 if _owner_list(budget) else 250
 
+    phase = 'metadata'
     try:
         with _source_budget(budget):
-            if _owner_list(budget) and budget.route == 'daily_summaries' and len(keys) > 30:
-                keys = _recap_checks(uid, keys, client, budget)
+            if _owner_list(budget) and budget.route in {'daily_summaries', 'action-item-ids'} and len(keys) > 30:
+                # A completion bucket can span the entire account. Bound the
+                # live cards and backing claims held for one disclosure pass.
+                window = 500 if budget.route == 'action-item-ids' else len(keys)
+                keys = [
+                    key
+                    for start in range(0, len(keys), window)
+                    for key in _sources_needing_transcripts(uid, keys[start : start + window], client, budget)
+                ]
+            phase = 'transcripts'
             for start in range(0, len(keys), batch_size):
                 batch = set(keys[start : start + batch_size])
                 absent = set()
@@ -446,7 +455,25 @@ def withheld_sources(uid, ids, *, client=None, budget=None, locked=None):
                 if _owner_list(budget):
                     budget.check()
                 withheld.update(batch - absent - (views.keys() - reduced))
-    except (GoogleAPICallError, RetryError, TimeoutError, ListReadBudgetExhausted, TranscriptPointerError) as exc:
+    except (
+        ConversationMarkersUnavailable,
+        GoogleAPICallError,
+        RetryError,
+        TimeoutError,
+        ListReadBudgetExhausted,
+        TranscriptPointerError,
+    ) as exc:
+        if _owner_list(budget) and budget.route == 'action-item-ids':
+            logger.warning(
+                'action item ID verification failed phase=%s sources=%d documents=%d elapsed=%.2f reason=%s',
+                phase,
+                len(ids),
+                budget.docs_scanned,
+                budget.elapsed_seconds,
+                budget.exhaustion_reason or type(exc.__cause__ or exc).__name__,
+            )
+        if isinstance(exc, ConversationMarkersUnavailable):
+            raise
         raise ConversationMarkersUnavailable('Referenced conversations unavailable') from exc
     return withheld
 

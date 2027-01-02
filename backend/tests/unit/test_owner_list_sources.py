@@ -139,6 +139,49 @@ def test_owner_pages_retry_a_slow_batch_and_only_serve_verified_rows(store, api,
     assert not diagnostics(caplog)
 
 
+def test_task_id_census_keeps_slow_transcripts_inside_the_deadline(store, api, monkeypatch):
+    # One marker rules out the account shortcut. Twenty full 50-card reads at
+    # 1.25s each would exceed 24s even though each is below the RPC timeout.
+    for i in range(100, 1000):
+        key = f'c{i:03}'
+        store.rows[f'users/owner/action_items/{key}'] = dict(id=key, conversation_id=key, completed=False)
+        if i >= 500:
+            store.rows[f'users/owner/conversations/{key}'] = dict(store.rows['users/owner/conversations/c005'], id=key)
+    store.rows['users/owner/conversations/c999']['v3_text_erased'] = AT
+    store.failure = None
+    now = 0.0
+    budget = ListReadBudget.for_request(None, route='action-item-ids', seconds=24, clock=lambda: now)
+    monkeypatch.setattr(ListReadBudget, 'for_request', lambda *args, **kwargs: budget)
+    original = store.get_all
+
+    def read(refs, **kwargs):
+        nonlocal now
+        now += 1.25 if 'transcript_segments' in kwargs['field_paths'] else 0.04
+        return original(refs, **kwargs)
+
+    monkeypatch.setattr(store, 'get_all', read)
+    response = api.get(IDS)
+    assert response.status_code == 200
+    assert response.json()['ids'] == [f'c{i:03}' for i in range(4, 999)]
+    assert sorted(store.transcript_reads) == [f'users/owner/conversations/c{i:03}' for i in (1, 2, 3, 999)]
+    assert not budget.truncated
+
+
+@pytest.mark.parametrize('overflow', [False, True])
+def test_task_id_marker_probe_keeps_merge_evidence_and_checks_overflow(store, api, overflow):
+    if overflow:
+        store.rows = {**{f'users/owner/deleted_conversations/old{i}': {} for i in range(4)}, **store.rows}
+    # A retained merge can authorize a secondary reference, never a deleted primary.
+    store.rows['users/owner/deleted_conversations/c000'] = {'kept_by_merge': True}
+    store.rows['users/owner/action_items/merged'] = dict(completed=False, source_conversation_id='c000')
+    response = api.get(IDS)
+    assert response.status_code == 200
+    assert response.json()['ids'] == [f'c{i:03}' for i in range(4, 100)] + ['merged']
+    markers = [limit for path, _, limit, _ in store.windows if path.endswith('/deleted_conversations')]
+    assert markers[:2] == [1, 4]
+    assert len(markers) == (6 if overflow else 2)
+
+
 def test_cached_tasks_recheck_live_sources(store, api, monkeypatch):
     store.failure = 'once'
     rows = [dict(id=f'c{i:03}', conversation_id=f'c{i:03}', description='Task') for i in range(100)]
@@ -198,7 +241,7 @@ def test_persistently_incomplete_batch_cannot_authorize_a_page(store, api, path)
     assert len(store.batches) == 2
 
 
-def test_retry_charged_and_bounded_by_the_same_clock(store, monkeypatch):
+def test_retry_charged_and_bounded_by_the_same_clock(store, monkeypatch, caplog):
     now = 0
     budget = ListReadBudget.for_request(None, route='action-item-ids', seconds=2.5, clock=lambda: now)
     timeouts = []
@@ -219,6 +262,7 @@ def test_retry_charged_and_bounded_by_the_same_clock(store, monkeypatch):
         conversation_sources.withheld_sources('owner', {f'c{i:03}' for i in range(100)}, client=store, budget=budget)
     assert timeouts == [2, 0.5]
     assert budget.docs_scanned == 100
+    assert 'action item ID verification failed phase=metadata sources=100 documents=100 elapsed=2.50' in caplog.text
 
 
 @pytest.mark.parametrize('path', [MEMORIES + '8', MEMORIES + '5000', SUMMARIES, IDS])
@@ -232,6 +276,9 @@ def test_unreadable_source_cannot_replace_cached_records_or_reconcile_ids(store,
     assert 'X-Omi-List-Truncated' not in response.headers
     assert 'c005' not in response.text
     assert 'conversation source verification reason=unreadable count=1' in caplog.messages
+    if path == IDS:
+        assert 'action item ID verification failed phase=transcripts sources=99' in caplog.text
+        assert 'c005' not in caplog.text
     assert bool(diagnostics(caplog)) == path.startswith(MEMORIES)
 
 
