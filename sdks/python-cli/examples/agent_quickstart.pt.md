@@ -32,32 +32,32 @@ export OMI_API_KEY=omi_dev_...          # efêmero, amigável para contêineres
 ### 1. Ler memórias
 
 ```bash
-omi memory list --json --limit 50 | jq '.[] | {id, content, category}'
+omi --json memory list --limit 50 | jq '.[] | {id, content, category}'
 ```
 
 ### 2. Criar uma memória
 
 ```bash
-omi memory create --json "O usuário prefere modo escuro" --category lifestyle
+omi --json memory create "O usuário prefere modo escuro" --category lifestyle
 ```
 
 ### 3. Ler conversas
 
 ```bash
-omi conversation list --json --limit 5 \
+omi --json conversation list --limit 5 \
   | jq '.[] | {id, title: .structured.title, started_at}'
 ```
 
 ### 4. Ler itens de ação abertos
 
 ```bash
-omi action-item list --json --open
+omi --json action-item list --open
 ```
 
 ### 5. Marcar um item de ação como concluído
 
 ```bash
-omi action-item complete --json a1b2c3d4
+omi --json action-item complete a1b2c3d4
 ```
 
 ## API local do Desktop

@@ -30,32 +30,32 @@ export OMI_API_KEY=omi_dev_...          # 临时生效，适合容器环境
 ### 1. 读取记忆
 
 ```bash
-omi memory list --json --limit 50 | jq '.[] | {id, content, category}'
+omi --json memory list --limit 50 | jq '.[] | {id, content, category}'
 ```
 
 ### 2. 创建一条记忆
 
 ```bash
-omi memory create --json "User prefers dark mode" --category lifestyle
+omi --json memory create "User prefers dark mode" --category lifestyle
 ```
 
 ### 3. 读取对话
 
 ```bash
-omi conversation list --json --limit 5 \
+omi --json conversation list --limit 5 \
   | jq '.[] | {id, title: .structured.title, started_at}'
 ```
 
 ### 4. 读取未完成的待办事项
 
 ```bash
-omi action-item list --json --open
+omi --json action-item list --open
 ```
 
 ### 5. 把待办事项标记为完成
 
 ```bash
-omi action-item complete --json a1b2c3d4
+omi --json action-item complete a1b2c3d4
 ```
 
 ## 本地 Desktop API

@@ -24,32 +24,32 @@ export OMI_API_KEY=omi_dev_...          # ชั่วคราว เหมา�
 ### 1. อ่านความทรงจำ
 
 ```bash
-omi memory list --json --limit 50 | jq '.[] | {id, content, category}'
+omi --json memory list --limit 50 | jq '.[] | {id, content, category}'
 ```
 
 ### 2. สร้างความทรงจำใหม่
 
 ```bash
-omi memory create --json "User prefers dark mode" --category lifestyle
+omi --json memory create "User prefers dark mode" --category lifestyle
 ```
 
 ### 3. อ่านบทสนทนา
 
 ```bash
-omi conversation list --json --limit 5 \
+omi --json conversation list --limit 5 \
   | jq '.[] | {id, title: .structured.title, started_at}'
 ```
 
 ### 4. อ่านรายการสิ่งที่ต้องทำที่ยังเปิดอยู่
 
 ```bash
-omi action-item list --json --open
+omi --json action-item list --open
 ```
 
 ### 5. ทำเครื่องหมายรายการสิ่งที่ต้องทำว่าเสร็จสิ้น
 
 ```bash
-omi action-item complete --json a1b2c3d4
+omi --json action-item complete a1b2c3d4
 ```
 
 ## Local Desktop API (API บนเดสก์ท็อปในเครื่อง)

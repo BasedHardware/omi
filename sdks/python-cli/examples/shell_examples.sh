@@ -23,7 +23,7 @@ set -euo pipefail
 omi memory list --limit 10
 
 # Get just the IDs and content as JSON for further processing:
-omi memory list --json --limit 50 | jq '.[] | {id, content}'
+omi --json memory list --limit 50 | jq '.[] | {id, content}'
 
 # Create a memory with a category and tags:
 omi memory create "Wakes up at 6am most days" --category habits --tag morning --tag routine
@@ -42,10 +42,10 @@ omi memory delete m_xyz --yes
 omi conversation list --limit 5 --include-transcript
 
 # Time-bounded query:
-omi conversation list \
+omi --json conversation list \
     --start-date 2026-04-01T00:00:00Z \
     --end-date 2026-04-26T00:00:00Z \
-    --json | jq 'length'
+    | jq 'length'
 
 # Create from raw text (stdin form):
 echo "We agreed to ship the CLI on Friday." | omi conversation create --text - --text-source message

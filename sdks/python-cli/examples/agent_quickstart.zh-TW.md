@@ -30,32 +30,32 @@ export OMI_API_KEY=omi_dev_...          # 臨時生效，適合容器環境
 ### 1. 讀取記憶
 
 ```bash
-omi memory list --json --limit 50 | jq '.[] | {id, content, category}'
+omi --json memory list --limit 50 | jq '.[] | {id, content, category}'
 ```
 
 ### 2. 建立一則記憶
 
 ```bash
-omi memory create --json "User prefers dark mode" --category lifestyle
+omi --json memory create "User prefers dark mode" --category lifestyle
 ```
 
 ### 3. 讀取對話
 
 ```bash
-omi conversation list --json --limit 5 \
+omi --json conversation list --limit 5 \
   | jq '.[] | {id, title: .structured.title, started_at}'
 ```
 
 ### 4. 讀取未完成的待辦事項
 
 ```bash
-omi action-item list --json --open
+omi --json action-item list --open
 ```
 
 ### 5. 把待辦事項標記為完成
 
 ```bash
-omi action-item complete --json a1b2c3d4
+omi --json action-item complete a1b2c3d4
 ```
 
 ## 本機 Desktop API
