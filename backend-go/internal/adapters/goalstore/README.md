@@ -11,4 +11,5 @@
 | The mounted endpoint returns legacy aliases and only serves the authenticated owner's goals. | `TestGoalHTTPCompatibility` |
 | Linked tasks of a goal or a workstream leave with their source conversation. One from a locked conversation stays as a locked preview. Only evidence survives a merge, as in Python. | `TestLinkedTasksFollowTheirSourceConversations` |
 | A progress event leaves when it cites a withheld or locked conversation, or when all it cites are deleted. | `TestProgressEventsFollowTheirSourceConversations` |
+| A conversation that tasks and events both cite is read once. | `TestGoalDetailReadsASharedSourceOnce` |
 | A source that cannot be read answers 503, never a partial list. | `TestGoalReadsFailWhenASourceCannotBeRead` |

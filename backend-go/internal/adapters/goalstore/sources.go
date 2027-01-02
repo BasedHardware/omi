@@ -56,3 +56,16 @@ func visibleEvents(sources docstore.SourceStates, events []goals.Document) []goa
 		return !sources.Shown(cited) || slices.ContainsFunc(cited, sources.Restricted)
 	})
 }
+
+// events reads the progress events that their conversations do not hide.
+func events(tx docstore.TenantReadTx, ref []string, limit int) ([]goals.Document, error) {
+	stored, err := storedEvents(tx, ref, limit)
+	if err != nil {
+		return nil, err
+	}
+	sources, err := sourceStates(tx, nil, stored)
+	if err != nil {
+		return nil, err
+	}
+	return visibleEvents(sources, stored), nil
+}

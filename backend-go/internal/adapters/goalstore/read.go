@@ -155,18 +155,6 @@ func readGoal(tx docstore.TenantReadTx, ref []string, req goals.Read, now time.T
 	return goalResponse(g, now), nil
 }
 
-func events(tx docstore.TenantReadTx, ref []string, limit int) ([]goals.Document, error) {
-	stored, err := storedEvents(tx, ref, limit)
-	if err != nil {
-		return nil, err
-	}
-	sources, err := sourceStates(tx, nil, stored)
-	if err != nil {
-		return nil, err
-	}
-	return visibleEvents(sources, stored), nil
-}
-
 // storedEvents includes the events that their conversations hide.
 func storedEvents(tx docstore.TenantReadTx, ref []string, limit int) ([]goals.Document, error) {
 	rows, err := tx.ScanChildren(ref, docstore.GroupScan{Collection: "events", Limit: limit,

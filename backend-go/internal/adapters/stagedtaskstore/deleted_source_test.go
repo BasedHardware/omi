@@ -189,7 +189,7 @@ func TestSuggestedHidesDeletedSourcesAndKeepsAnswers(t *testing.T) {
 	})
 
 	// Four markers: deleted, live, merged and deleted-too. Closed suggestions cost no read.
-	b.list(t, "surface=suggested", 4, false, "mixed", "kept", "unsourced", "twin-live")
+	b.list(t, "surface=suggested", 4, false, "mixed", "unsourced", "kept", "twin-live")
 }
 
 func TestStagedTasksHideRowsFromDeletedConversations(t *testing.T) {

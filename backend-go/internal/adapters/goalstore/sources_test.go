@@ -1,8 +1,10 @@
 package goalstore
 
 import (
+	"context"
 	"errors"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -32,6 +34,11 @@ func seedSources(t *testing.T, b docstoretest.Bench) {
 		"conversations/early":              {"home_hidden_reason": "pre_account_untrusted_capture"},
 		"conversations/locked":             {"is_locked": true},
 		"conversations/withdrawn":          {"v3_owner_deleted": time.Unix(1, 0)},
+		"conversations/hidden":             {"hidden": true},
+		"conversations/untrusted":          {"capture_time_trust": "untrusted", "started_at": time.Unix(1, 0)},
+		"conversations/erased-audio":       {"recording": true, "v3_audio_erased": true},
+		"conversations/card":               {"v3_recording_ids": []any{"erased-audio"}},
+		"conversations/claimed":            {"claims": []any{map[string]any{"conversation_id": "deleted"}}},
 	}
 	documents := map[string]map[string]any{}
 	for path, row := range rows {
@@ -68,6 +75,7 @@ func TestLinkedTasksFollowTheirSourceConversations(t *testing.T) {
 	for id, visible := range map[string]bool{
 		"live": true, "absent": true, "merged": true, "locked": true,
 		"deleted": false, "flagged": false, "quarantined": false, "early": false, "withdrawn": false, "a/b": false, "": false,
+		"hidden": false, "untrusted": false, "card": false, "claimed": false,
 		// Python hides a task still linked to a conversation with any marker. Only its evidence survives a merge.
 		"kept": false, "redirected": false,
 	} {
@@ -158,7 +166,7 @@ func TestProgressEventsFollowTheirSourceConversations(t *testing.T) {
 	for _, id := range []string{"live", "absent", "merged", "kept", "redirected"} {
 		add(id, true, id)
 	}
-	for _, id := range []string{"deleted", "flagged", "quarantined", "early", "locked", "withdrawn"} {
+	for _, id := range []string{"deleted", "flagged", "quarantined", "early", "locked", "withdrawn", "hidden", "untrusted", "card", "claimed"} {
 		add(id, false, id)
 	}
 	add("deleted-and-live", true, "deleted", "live")
@@ -203,5 +211,40 @@ func TestGoalReadsFailWhenASourceCannotBeRead(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestGoalDetailReadsASharedSourceOnce(t *testing.T) {
+	b, _, call := fixture(t)
+	seedSources(t, b)
+	seed(t, b, "/goals/g/events/e", goals.Document{"event_id": "e", "goal_id": "g", "sequence": 1, "kind": "evidence",
+		"summary": "Summary", "evidence_refs": cite("live"), "created_at": time.Unix(1, 0)})
+	seed(t, b, "/action_items/t", goals.Document{"description": "Task", "completed": false, "goal_id": "g", "conversation_id": "live",
+		"created_at": time.Unix(1, 0), "updated_at": time.Unix(1, 0)})
+	project := strings.Split(b.Raw.Doc("users/owner").Path, "/")[1]
+	host := os.Getenv(docstoretest.HostEnv)
+	t.Setenv(docstoretest.HostEnv, "")
+	reads := map[string]int{}
+	store, err := docstore.Open(t.Context(), docstore.Config{Project: project, Emulator: host}, docstore.Accounting{
+		Enabled: func(context.Context) bool { return true },
+		Read:    func(collection, _, _ string, n int) { reads[collection] += n },
+		Write:   func(string, string, string) { t.Error("unexpected write") },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	detail, ok := read(t, New(store, clock.Fixed{T: time.Unix(1, 0)}, nil, nil), call, goals.Read{Operation: goals.Detail, ID: "g"}).(goals.Document)
+	if !ok {
+		t.Fatal("detail shape")
+	}
+	tasks, okTasks := detail["tasks"].([]goals.Document)
+	events, okEvents := detail["progress_events"].([]goals.Document)
+	if !okTasks || !okEvents || len(tasks) != 1 || len(events) != 1 || reads["users/conversations"] != 1 || reads["users/deleted_conversations"] != 1 {
+		t.Errorf("%d tasks and %d events with reads %v", len(tasks), len(events), reads)
 	}
 }

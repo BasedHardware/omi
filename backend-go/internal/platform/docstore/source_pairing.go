@@ -49,16 +49,13 @@ func (r *sourceReader) pairingAllows(row map[string]any) (bool, error) {
 // pairingAnchor mirrors resolve_pairing_anchor (backend/utils/conversations/pre_pairing_quarantine.py):
 // when the device of the capture was paired, else the owner's first pairing, else the account's creation.
 func pairingAnchor(user, row map[string]any) (time.Time, bool) {
-	pendants, _ := user["paired_pendants"].(map[string]any)
-	pairedAt := func(pendant any) any {
-		fields, _ := pendant.(map[string]any)
-		return fields["first_paired_at"]
-	}
+	pendants := storedMap(user["paired_pendants"])
+	pairedAt := func(pendant any) any { return storedMap(pendant)["first_paired_at"] }
 	var device []any
 	for _, name := range deviceFields() {
-		text, _ := row[name].(string)
+		text, ok := row[name].(string)
 		key := strings.TrimSpace(text)
-		if key == "" {
+		if !ok || key == "" {
 			continue
 		}
 		sum := sha256.Sum256([]byte(strings.ToLower(key)))
@@ -76,6 +73,14 @@ func pairingAnchor(user, row map[string]any) (time.Time, bool) {
 		}
 	}
 	return time.Time{}, false
+}
+
+// storedMap is a stored map, or nil for any other value.
+func storedMap(value any) map[string]any {
+	if fields, ok := value.(map[string]any); ok {
+		return fields
+	}
+	return nil
 }
 
 func earliestTime(values ...any) (time.Time, bool) {

@@ -81,7 +81,7 @@ func claimsOf(row map[string]any) ([]sourceClaim, bool) {
 	}
 	claims := make([]sourceClaim, 0, len(raw))
 	for _, item := range raw {
-		fields, _ := item.(map[string]any)
+		fields := storedMap(item)
 		id, text := fields["conversation_id"].(string)
 		if !text || !StorableID(id) {
 			return nil, false
@@ -249,7 +249,7 @@ func cutSpans(row map[string]any, field string) ([]sourceSpan, bool) {
 	}
 	spans := make([]sourceSpan, 0, len(raw))
 	for _, item := range raw {
-		fields, _ := item.(map[string]any)
+		fields := storedMap(item)
 		span, valid := readSpan(fields)
 		if !valid {
 			return nil, false
