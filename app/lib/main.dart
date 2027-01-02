@@ -696,6 +696,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     // From launch on, before any listen socket opens: Home may never mount on a background launch.
     ListenClientState.instance.onLifecycle(WidgetsBinding.instance.lifecycleState);
+    SyncReconciler.instance.onLaunch(WidgetsBinding.instance.lifecycleState);
     if (!PhysicalQualification.enabled) {
       _appSessionTelemetry.recordColdStart(
         firstFrameMs: !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS && AnalyticsManager.trackingEnabled
@@ -759,7 +760,8 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     final resumeUser = FirebaseAuth.instance.currentUser;
     final resumeOwner = (resumeUser != null && !resumeUser.isAnonymous) ? resumeUser.uid : null;
     await checkAccountOnReturn(resumeOwner);
-    SyncReconciler.instance.onForeground();
+    // The app can close again while the check above is still in flight.
+    if (!SyncReconciler.instance.onAccountChecked(WidgetsBinding.instance.lifecycleState)) return;
     unawaited(SyncUploadGate.instance.reconcileFairUseStatus());
   }
 
@@ -784,6 +786,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     ListenClientState.instance.onLifecycle(state);
 
     if (state == AppLifecycleState.resumed) {
+      SyncReconciler.instance.onResumed();
       ServerExperiments.instance.refreshIfDue();
       _patchUpdates?.resume();
       if (!PhysicalQualification.enabled) _startDeviceSignalHeartbeat();
