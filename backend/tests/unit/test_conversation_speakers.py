@@ -344,6 +344,42 @@ def test_abstained_segment_sharing_a_manual_id_keeps_the_receipt():
     assert abs(resolution.coverage - 19 / 20) < 1e-9
 
 
+def test_status_coverage_leaves_out_only_unplaced_exempt_rows():
+    segments, embeddings, _ = _fragmented([0, 1] * 5)
+    gaps = {'s8', 's9'}
+
+    raw = resolve_conversation_speakers(segments, embeddings, abstained_segment_ids={'s7'} | gaps)
+    resolution = resolve_conversation_speakers(
+        segments,
+        embeddings,
+        abstained_segment_ids={'s7'} | gaps,
+        # s0 is placed, so exempting it changes nothing; s7 is unplaced but not exempt and still counts.
+        coverage_exempt_segment_ids=gaps | {'s0'},
+    )
+
+    assert abs(resolution.coverage - 7 / 10) < 1e-9
+    assert abs(resolution.status_coverage - 7 / 8) < 1e-9
+    assert raw.status_coverage == raw.coverage == resolution.coverage
+    assert resolution.speaker_ids == raw.speaker_ids
+
+
+def test_exempt_speech_over_a_third_is_not_left_out():
+    segments, embeddings, _ = _fragmented([0, 1, 0] * 3)
+    gaps = {'s6', 's7', 's8'}
+
+    def resolve():
+        return resolve_conversation_speakers(
+            segments, embeddings, abstained_segment_ids=gaps, coverage_exempt_segment_ids=gaps
+        )
+
+    at_limit = resolve()
+    assert abs(at_limit.coverage - 2 / 3) < 1e-9 and at_limit.status_coverage == 1.0
+
+    segments[8]['end'] += 0.01
+    over = resolve()
+    assert over.status_coverage == over.coverage < 2 / 3
+
+
 def test_abstaining_every_segment_returns_none():
     segments, embeddings, _ = _fragmented([0, 1])
     assert resolve_conversation_speakers(segments, embeddings, abstained_segment_ids={'s0', 's1'}) is None
