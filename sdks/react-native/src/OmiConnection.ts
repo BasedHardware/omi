@@ -102,7 +102,12 @@ export class OmiConnection {
       }
 
       // Discover services and characteristics
-      await device.discoverAllServicesAndCharacteristics();
+      try {
+        await device.discoverAllServicesAndCharacteristics();
+      } catch (error) {
+        await device.cancelConnection().catch(() => undefined);
+        throw error;
+      }
 
       // Each connection owns a fresh listener, even when BLE reuses the device.
       const listener = device.onDisconnected(() => {
