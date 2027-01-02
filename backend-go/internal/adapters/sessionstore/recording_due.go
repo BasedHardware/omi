@@ -17,7 +17,7 @@ const RecordingClaimLimit = 16
 // DueRecording carries the exact checkpoint leased by this pass.
 type DueRecording struct {
 	UID, Span, CID, Session, State string
-	Bytes, Words                   int64
+	Bytes, Parts, Words            int64
 	Observed, Deadline             time.Time
 	Reason                         string // Why an earlier pass deferred the row. Empty when it is active.
 }
@@ -48,12 +48,12 @@ func claimRecordings(ctx context.Context, tx pgx.Tx, priority string, limit int)
  ORDER BY deadline_at,uid,span_id LIMIT $1 FOR UPDATE SKIP LOCKED)
  UPDATE recordings r SET deadline_at=now()+interval '5 minutes'
  FROM due WHERE r.uid=due.uid AND r.span_id=due.span_id
- RETURNING r.uid,r.span_id,r.conversation_id,r.session_id,r.state,r.audio_bytes,r.words_rev,r.observed_at,r.deadline_at,r.reason`, limit)
+ RETURNING r.uid,r.span_id,r.conversation_id,r.session_id,r.state,r.audio_bytes,r.parts_rev,r.words_rev,r.observed_at,r.deadline_at,r.reason`, limit)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (r DueRecording, err error) {
-		err = row.Scan(&r.UID, &r.Span, &r.CID, &r.Session, &r.State, &r.Bytes, &r.Words, &r.Observed, &r.Deadline, &r.Reason)
+		err = row.Scan(&r.UID, &r.Span, &r.CID, &r.Session, &r.State, &r.Bytes, &r.Parts, &r.Words, &r.Observed, &r.Deadline, &r.Reason)
 		return r, err
 	})
 }
@@ -65,8 +65,8 @@ func (s *Store) DeferRecording(ctx context.Context, a queue.Admitting, r DueReco
 		return err
 	}
 	_, err := s.pool.Exec(ctx, `UPDATE recordings SET deadline_at=now()+$1*interval '1 microsecond',reason=$2
- WHERE uid=$3 AND span_id=$4 AND engine='go' AND state=$5 AND observed_at=$6 AND deadline_at=$7 AND words_rev=$8`,
-		delay.Microseconds(), reason, a.Tenant(), r.Span, r.State, r.Observed, r.Deadline, r.Words)
+ WHERE uid=$3 AND span_id=$4 AND engine='go' AND state=$5 AND observed_at=$6 AND deadline_at=$7 AND words_rev=$8 AND parts_rev=$9`,
+		delay.Microseconds(), reason, a.Tenant(), r.Span, r.State, r.Observed, r.Deadline, r.Words, r.Parts)
 	return err
 }
 
@@ -79,8 +79,8 @@ func (s *Store) FinishRecording(ctx context.Context, a queue.Admitting, r DueRec
  deadline_at=CASE WHEN $1 IN ('sealed','words_saved') THEN now()+interval '5 minutes' END,
  shown_rev=CASE WHEN $1='visible' THEN words_rev ELSE shown_rev END,
  words_rev=CASE WHEN $1='words_saved' THEN greatest(words_rev,1) ELSE words_rev END
- WHERE uid=$2 AND span_id=$3 AND engine='go' AND state=$4 AND observed_at=$5 AND deadline_at=$6 AND words_rev=$7`,
-		state, a.Tenant(), r.Span, r.State, r.Observed, r.Deadline, r.Words)
+ WHERE uid=$2 AND span_id=$3 AND engine='go' AND state=$4 AND observed_at=$5 AND deadline_at=$6 AND words_rev=$7 AND parts_rev=$8`,
+		state, a.Tenant(), r.Span, r.State, r.Observed, r.Deadline, r.Words, r.Parts)
 	return e
 }
 

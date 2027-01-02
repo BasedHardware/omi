@@ -10,11 +10,11 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 )
 
-// A batch recording listend created, whose producer drained without a single frame.
+// A batch recording whose producer is gone and never registered an upload.
 func emptyBatch(change row) row {
 	f := row{
 		"status": "in_progress", "record_seal_engine": "go", "record_lane_owner": "batch_live_v1", "private_cloud_sync_enabled": true,
-		"server_batch_audio_received": false, "has_content": false, revisionField: int64(1), closedField: false, sessionsField: row{},
+		"server_batch_audio_received": false, "has_content": false, closedField: false, "pod": "gone", "process_started_at": int64(1),
 		"started_at": time.Unix(10, 0), "finished_at": time.Unix(100, 0),
 	}
 	maps.Copy(f, change)
@@ -50,6 +50,8 @@ func TestDueBatchWithoutAudioIsFinal(t *testing.T) {
 		"words in parts":        {row{"transcript_parts_present": true}, 0, "missing"},
 		"observed bytes":        {nil, 1, "missing"},
 		"manifest":              {row{"audio_files": []any{row{"id": "audio"}}}, 0, "missing"},
+		"registered upload":     {row{revisionField: int64(1)}, 0, "missing"},
+		"abandoned upload":      {row{sessionsField: row{"one": row{"pod": "gone", "process_started_at": int64(12)}}}, 0, "missing"},
 		"first frame":           {row{"server_batch_audio_received": true}, 0, "missing"},
 		"archive bounds":        {row{"server_batch_audio_end": int64(100)}, 0, "missing"},
 		"document bytes":        {row{"audio_bytes": int64(1)}, 0, "missing"},

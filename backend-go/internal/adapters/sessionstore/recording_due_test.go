@@ -56,7 +56,7 @@ func TestClaimRecordingsTakesActiveRowsFirst(t *testing.T) {
 	}
 }
 
-func TestDueDeferralYieldsToObservations(t *testing.T) {
+func TestDueWritesYieldToObservations(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		change string
@@ -68,6 +68,7 @@ func TestDueDeferralYieldsToObservations(t *testing.T) {
 		"another claim":  {"deadline_at=now()", false},
 		"python owns it": {"engine='python'", false},
 		"new words":      {"words_rev=words_rev+1", false},
+		"new parts":      {"parts_rev=parts_rev+1", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -90,6 +91,21 @@ func TestDueDeferralYieldsToObservations(t *testing.T) {
 			if err = s.pool.QueryRow(ctx, `SELECT reason='held_1h' AND state='open' AND engine='go'
  AND deadline_at BETWEEN now()+interval '59 minutes' AND now()+interval '1 hour' FROM recordings`).Scan(&deferred); err != nil || deferred != c.lands {
 				t.Fatalf("deferred %t, want %t: %v", deferred, c.lands, err)
+			}
+			if c.lands {
+				// The deferral moved the deadline, so only a new claim could finish this row.
+				if err = s.pool.QueryRow(ctx, "UPDATE recordings SET deadline_at=$1 RETURNING deadline_at", rows[0].Deadline).Scan(&rows[0].Deadline); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err = q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+				return s.FinishRecording(ctx, sc.Admitting(), rows[0], "erased")
+			}); err != nil {
+				t.Fatal(err)
+			}
+			var finished bool
+			if err = s.pool.QueryRow(ctx, "SELECT state='erased' FROM recordings").Scan(&finished); err != nil || finished != c.lands {
+				t.Fatalf("finished %t, want %t: %v", finished, c.lands, err)
 			}
 		})
 	}

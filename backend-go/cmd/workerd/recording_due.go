@@ -71,11 +71,14 @@ func (s *sessionRuntime) processDue(ctx context.Context, r sessionstore.DueRecor
 		if e != nil {
 			return e
 		}
-		due := pushdrecord.DueOutcome{Outcome: "held"}
-		if !refused {
-			if due, e = s.sealer.RecoverDueDetail(call, r.UID, r.CID, r.Bytes, proof, chase); e != nil {
-				return e
-			}
+		var due pushdrecord.DueOutcome
+		if refused {
+			due, e = s.sealer.RecoverRefused(call, r.UID, r.CID)
+		} else {
+			due, e = s.sealer.RecoverDueDetail(call, r.UID, r.CID, r.Bytes, proof, chase)
+		}
+		if e != nil {
+			return e
 		}
 		s.steps.WithLabelValues("recording_due", due.Outcome).Inc()
 		switch due.Outcome {

@@ -171,10 +171,12 @@ func hasNoAudio(f row, bytes int64) bool {
 		bytes == 0 && !truthy(f["audio_files"]) && !truthy(f["server_batch_audio_received"]) && number(f["audio_bytes"]) == 0
 }
 
-// batchEvidence finds sound or words a batch recording keeps outside its manifest: committed
-// archive bounds, a phone's own copy, an upload Go transcribes, or words stored in parts.
+// batchEvidence finds sound or words a batch recording keeps outside its manifest: a registered
+// upload, whose audio can still arrive, committed archive bounds, a phone's own copy, an upload
+// Go transcribes, or words stored in parts.
 func batchEvidence(f row) bool {
-	return f["server_batch_audio_start"] != nil || f["server_batch_audio_end"] != nil || truthy(f["record_wal_handoff_present"]) ||
+	return truthy(f[revisionField]) || truthy(f[sessionsField]) ||
+		f["server_batch_audio_start"] != nil || f["server_batch_audio_end"] != nil || truthy(f["record_wal_handoff_present"]) ||
 		truthy(f["sync_batch_session_id"]) || truthy(f["transcript_parts_present"])
 }
 
@@ -219,6 +221,39 @@ func (s Store) RecoverDueDetail(ctx context.Context, uid, cid string, bytes int6
 		return err
 	})
 	return due, e
+}
+
+// RecoverRefused looks at a recording whose owner or session may not publish. It reads only the
+// recording's tombstone: a deletion still ends the row, and everything else is held.
+func (s Store) RecoverRefused(ctx context.Context, uid, cid string) (DueOutcome, error) {
+	var due DueOutcome
+	e := s.Docs.FencedRead(ctx, owner(uid), uid, func(tx *docstore.Tx) error {
+		var err error
+		due, _, err = s.stopped(tx, uid, cid)
+		return err
+	})
+	if errors.Is(e, docstore.ErrOwnerDeleting) {
+		return DueOutcome{Outcome: "held"}, nil // The account's wipe removes the row.
+	}
+	return due, e
+}
+
+// stopped reports a repair hold or a tombstone, which end a pass before it reads the recording.
+// Otherwise its outcome is the "held" of a recording that may not advance.
+func (s Store) stopped(tx *docstore.Tx, uid, cid string) (DueOutcome, bool, error) {
+	held := DueOutcome{Outcome: "held"}
+	if s.Config.Held.contains(uid, cid) {
+		return held, true, nil
+	}
+	_, deleted, e := readRow(tx, "users", uid, "deleted_conversations", cid)
+	if e != nil || deleted == nil {
+		return held, false, e
+	}
+	switch deleted["delete_scope"] {
+	case "conversation", "with_memories", "everything":
+		return DueOutcome{Outcome: "erased"}, true, nil
+	}
+	return held, true, nil
 }
 
 func quiet(f row, now time.Time) bool { return epoch(now)-timestamp(f["finished_at"]) > 86400 }
@@ -276,20 +311,9 @@ func scheduleChase(tx *docstore.Tx, ref docstore.Ref, f row, now time.Time, resu
 }
 
 func (s Store) recoverRecording(tx *docstore.Tx, uid, cid string, bytes int64, p PodProof, chase bool) (DueOutcome, error) {
-	held := DueOutcome{Outcome: "held"}
-	if s.Config.Held.contains(uid, cid) {
-		return held, nil
-	}
-	_, deleted, e := readRow(tx, "users", uid, "deleted_conversations", cid)
-	if e != nil {
+	held, done, e := s.stopped(tx, uid, cid)
+	if done || e != nil {
 		return held, e
-	}
-	if deleted != nil {
-		switch deleted["delete_scope"] {
-		case "conversation", "with_memories", "everything":
-			return DueOutcome{Outcome: "erased"}, nil
-		}
-		return held, nil
 	}
 	ref, f, e := readRow(tx, "users", uid, "conversations", cid)
 	if e != nil {

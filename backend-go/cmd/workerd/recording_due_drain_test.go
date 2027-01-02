@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
+	"google.golang.org/grpc/codes"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdrecord"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
@@ -70,19 +71,23 @@ func (b *dueBench) due(t *testing.T, prefix, reason string, n int, age time.Dura
 		reason, age.Seconds(), prefix, n)
 }
 
-// capture stores a drained batch recording that received no frame.
+// capture stores a drained batch recording. Without audio it is a closed one that never
+// registered an upload, the only kind without evidence.
 func (b *dueBench) capture(t *testing.T, id, engine string, audio bool) {
 	t.Helper()
 	start := time.Now().Add(-time.Hour).Truncate(time.Second)
 	end := start.Add(time.Minute)
 	f := map[string]any{
-		"status": "in_progress", "record_lane_owner": "batch_live_v1", "private_cloud_sync_enabled": true, "record_upload_revision": 1,
-		"record_audio_closed": false, "server_batch_audio_received": audio, "has_content": audio, "started_at": start, "finished_at": end,
+		"status": "in_progress", "record_lane_owner": "batch_live_v1", "private_cloud_sync_enabled": true,
+		"record_audio_closed": !audio, "server_batch_audio_received": audio, "has_content": audio, "started_at": start, "finished_at": end,
 	}
 	if engine != "" {
 		f["record_seal_engine"] = engine
 	}
-	if audio {
+	if !audio {
+		f["status"] = "completed"
+	} else {
+		f["record_upload_revision"] = 1
 		f["audio_files"] = []any{map[string]any{"id": "audio", "uid": "owner", "conversation_id": id,
 			"chunk_spans": []any{map[string]any{"start": start.Unix(), "end": end.Unix()}}}}
 	}
@@ -238,6 +243,48 @@ func TestRecordingDueBlockedAccountBacksOffThenSeals(t *testing.T) {
 			set(c.off, c.sql)
 			b.pass(t)
 			b.row(t, "go-1", "sealed", "", 5*time.Minute)
+		})
+	}
+}
+
+// A refusal stops sealing. It must not stop a deletion from ending the row.
+func TestRecordingDueRefusedOwner(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		marker, account map[string]any
+		want            string
+	}{
+		"deleted conversation": {map[string]any{"delete_scope": "conversation"}, nil, "state='erased' AND deadline_at IS NULL AND reason=''"},
+		"not by its owner":     {map[string]any{"delete_scope": "not_by_person"}, nil, "state='open' AND reason='held_15m'"},
+		"no deletion":          {nil, nil, "state='open' AND reason='held_15m'"},
+		"deleting account":     {nil, map[string]any{"wipe_status": "pending"}, "state='open' AND reason='held_15m'"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := openDue(t)
+			b.capture(t, "go-1", "go", true)
+			b.due(t, "go", "", 1, time.Minute)
+			if c.marker != nil {
+				b.put(t, "users/owner/deleted_conversations/go-1", c.marker)
+			}
+			if c.account != nil {
+				b.Mark(t, "owner", c.account)
+			}
+			b.exec(t, "INSERT INTO session_owner_privacy(uid,revision,generation,memo_token,refused,deleting) VALUES('owner',now(),1,'test',true,false)")
+			ref := b.Raw.Doc("users/owner/conversations/go-1")
+			before, err := ref.Get(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Any read of the recording itself fails the pass.
+			b.s.sealer.Docs = b.Refusing(t, codes.PermissionDenied, "users/owner/conversations/go-1")
+			b.pass(t)
+			if b.count(t, c.want) != 1 {
+				t.Fatalf("row is not %s", c.want)
+			}
+			if after, err := ref.Get(t.Context()); err != nil || !after.UpdateTime.Equal(before.UpdateTime) {
+				t.Fatalf("wrote to a refused recording: %v", err)
+			}
 		})
 	}
 }
