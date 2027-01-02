@@ -33,8 +33,8 @@ Fresh claim writes five documents and, for the seal cohort, reads two more. The 
 with eight reads and one write before buffering, even if decode fails. Producer checks read up to nine documents
 per attempt, with two writes for claim or renewal and three for disconnect.
 Each pack uses two route transactions (up to ten reads each), two pre-write
-checks, two post-write deletion checks (three reads each) and a final receipt
-check. Each pusher connection adds one check. At most four writes per
+checks, two post-write deletion checks (three reads each), a receipt check before
+the relay and another before the send. Each pusher connection adds one check. At most four writes per
 pack cover reservation, regional publication, audio bounds and projection debt.
 The 20-second producer check renews every 120 seconds. Retries repeat reads.
 Claim and disconnect bracket the entire transaction with the Python Redis
@@ -63,10 +63,13 @@ when readiness drops, leaving a separate 24-second seal budget.
 The pusher stream must negotiate timeline v2 before conversation ID (103)
 and timestamped PCM (101). Its ACK cannot release the phone WAL. Only mapped
 original packets produce an audio receipt. Queue it once the pack is durable and
-the producer check has run, before the relay. A relay failure or any check
-failure except account deletion still sends the receipt, then ends the socket
-without a drain. The repair debt owns the missing projection. A receipt leaves
-the queue only after its send succeeds.
+the producer check has run, before the relay. Only account deletion keeps it out
+of the queue. The session repeats the producer check immediately before each
+send and sends nothing if that check fails for any reason. While the peer is
+connected, a relay failure still sends the receipt, then ends the socket without
+a drain. Once the peer has closed, no receipt is sent and the phone recovers
+from its WAL. The repair debt owns the missing projection. A receipt leaves the
+queue only after its send succeeds.
 After a peer restart the next pack opens and binds a new timeline.
 An ambiguous send is never replayed. On an unsealed exit, expire only this
 producer's lease clocks. After a transient error or three-second timeout,
@@ -124,7 +127,8 @@ reversal of an existing producer token is required.
 | Original Opus, encrypted manifest, projection and Python wire validation agree. | `TestBatchMobileOriginalReceiptAndProjection` |
 | No ACK on incomplete objects or on a tombstone, privacy revocation or stale producer before the pack is durable. | `TestBatchMobileNeverAcknowledgesPartialCustody` |
 | A relay failure after the commit keeps the receipt and never stores the pack twice. | `TestReceiptSurvivesRelayFailureAfterCommit`, `TestBatchMobileDeliversReceiptWhenPusherFails` |
-| Of all check failures after the commit, only account deletion withholds the receipt. | `TestReceiptAfterCommitWithholdsOnlyForAccountDeletion` |
+| Of all check failures after the commit, only account deletion keeps the receipt out of the queue. | `TestReceiptAfterCommitWithholdsOnlyForAccountDeletion` |
+| Account deletion that starts after the receipt is queued still withholds it, with or without a relay failure. | `TestDeletionBeforeSendWithholdsReceipt` |
 | A receipt stays queued until its send succeeds. | `TestEventsStayQueuedUntilDelivered` |
 | Retry obeys the reserved destination and published generations. | `TestBatchMobileRouteRetryPinsOriginalDestinationAndGenerations` |
 | Account deletion that starts during an upload erases the generation just created, keeps an earlier one and leaves an unreadable authority to the purge. | `TestAccountDeletionDuringUploadErasesOnlyTheNewGeneration` |

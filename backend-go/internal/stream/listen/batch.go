@@ -199,9 +199,12 @@ func (r *batchRun) receive(ctx context.Context, msg incoming) (rules.Side, bool)
 		return r.finish(ctx, rules.Side{Act: rules.ActClose, Code: 1009, Reason: "frame too large"}), true
 	}
 	if err := r.accept(ctx, msg); err != nil {
-		return r.fail(err), true
+		return r.fail(context.WithoutCancel(ctx), err), true
 	}
-	if !r.publish() {
+	if err := r.publish(context.WithoutCancel(ctx)); err != nil {
+		if errors.Is(err, ErrOwnerDeleting) {
+			return batchFailure(err), true
+		}
 		return r.finish(ctx, retryBatch()), true
 	}
 	return rules.Side{}, false
@@ -267,21 +270,32 @@ func (r *batchRun) accept(ctx context.Context, msg incoming) error {
 	return nil
 }
 
-func (r *batchRun) publish() bool {
+// A receipt lets the phone release its copy, and account deletion can start
+// after the sink queued it. Check the owner again before every send. Any check
+// failure leaves the receipt unsent, because deletion cannot be ruled out.
+func (r *batchRun) publish(ctx context.Context) error {
 	for _, event := range r.Sink.Events(r.session) {
+		check, cancel := context.WithTimeout(ctx, 4*time.Second)
+		err := r.Producer.Check(check, r.session, false)
+		cancel()
+		if err != nil {
+			return err
+		}
 		if err := r.client.Send(r.session, Message{Text: true, Data: event}); err != nil {
-			return false
+			return err
 		}
 		r.Sink.Delivered(r.session)
 	}
-	return true
+	return nil
 }
 
-// Audio stored before the failure still gets its receipt, except while the
-// account is being deleted.
-func (r *batchRun) fail(err error) rules.Side {
+// Audio stored before the failure still gets its receipt while the peer is
+// connected and the owner check passes.
+func (r *batchRun) fail(ctx context.Context, err error) rules.Side {
 	if !r.gone && !errors.Is(err, ErrOwnerDeleting) {
-		r.publish()
+		if held := r.publish(ctx); errors.Is(held, ErrOwnerDeleting) {
+			err = held
+		}
 	}
 	return batchFailure(err)
 }
@@ -295,7 +309,7 @@ func (r *batchRun) finish(ctx context.Context, side rules.Side) rules.Side {
 	}
 	through, err := r.Sink.Seal(tail, r.session)
 	if err != nil {
-		return r.fail(err)
+		return r.fail(tail, err)
 	}
 	if through.ProducerToken == "" || through.ProducerToken != r.Producer.Token(r.session) || through.Frames != r.frames || through.Samples != r.samples {
 		return retryBatch()
@@ -303,7 +317,9 @@ func (r *batchRun) finish(ctx context.Context, side rules.Side) rules.Side {
 	// A peer that already closed cannot receive a final event. Its WAL remains
 	// recoverable. Any close this server starts can still send a verified tail.
 	if !r.gone {
-		r.publish()
+		if err := r.publish(tail); errors.Is(err, ErrOwnerDeleting) {
+			return batchFailure(err)
+		}
 	}
 	if err := r.Producer.Disconnect(tail, r.session, dropped, r.terminal); err != nil {
 		return batchFailure(err)

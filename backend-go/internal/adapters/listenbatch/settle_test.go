@@ -127,7 +127,7 @@ func TestReceiptAfterCommitWithholdsOnlyForAccountDeletion(t *testing.T) {
 				m.set(t, docstore.MarkerCollection+"/"+m.req.UID, row{"uid": m.req.UID, "status": "pending"})
 			}
 			err = a.settle(ctx, session, w, receipt)
-			if tc.name != "unavailable" && !errors.Is(err, tc.want) || err == nil {
+			if !errors.Is(err, tc.want) {
 				t.Fatalf("settle = %v, want %v", err, tc.want)
 			}
 			if got := custodyReceipts(t, a.Events(session)); got != tc.receipts || len(a.active.frames) != 0 {
@@ -155,6 +155,49 @@ func TestBatchMobileDeliversReceiptWhenPusherFails(t *testing.T) {
 		if (<-m.projection).Op == pushd.OpAudio {
 			t.Fatal("denied relay received audio")
 		}
+	}
+}
+
+// deletionSink starts account deletion once the pack is committed, checked and
+// relayed, but before the session sends the queued receipt.
+type deletionSink struct {
+	*archive
+	start  func()
+	queued int
+}
+
+func (d *deletionSink) Accept(ctx context.Context, s listen.Session, in listen.BatchFrame) error {
+	if err := d.archive.Accept(ctx, s, in); err != nil {
+		return err
+	}
+	err := d.flush(ctx, s)
+	d.queued = len(d.events)
+	d.start()
+	return err
+}
+
+func TestDeletionBeforeSendWithholdsReceipt(t *testing.T) {
+	for name, secret := range map[string]string{"relayed": "test-only", "relay_failed": "denied"} {
+		t.Run(name, func(t *testing.T) {
+			m := newMobile(t)
+			m.svc.Secret = secret
+			b := m.prepare(t)
+			a, ok := b.Sink.(*archive)
+			if !ok {
+				t.Fatal("missing archive")
+			}
+			d := &deletionSink{archive: a, start: func() {
+				m.set(t, docstore.MarkerCollection+"/"+m.req.UID, row{"uid": m.req.UID, "status": "pending"})
+			}}
+			b.Sink = d
+			s := runMobile(t, b)
+			if d.queued != 1 || (a.relay.ws != nil) && name == "relay_failed" {
+				t.Fatalf("queued %d before deletion", d.queued)
+			}
+			if s.side.Code != 4005 || len(s.sent) != 3 || custodyReceipts(t, s.sent[3:]) != 0 {
+				t.Fatalf("close %v, events %q", s.side, s.sent)
+			}
+		})
 	}
 }
 

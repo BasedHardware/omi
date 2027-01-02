@@ -248,3 +248,37 @@ func TestMissingPartNeverStampsAShortFile(t *testing.T) {
 		t.Fatalf("complete build: stamped %d, spans %v", f.stamped, f.spans)
 	}
 }
+
+func TestCachedShortManifestIsRenderedAgain(t *testing.T) {
+	const eager = `{"schema_version":2,"uid":"u","conversation_id":"c"}`
+	for _, lost := range []bool{false, true} {
+		second := "also"
+		if lost {
+			second = "lost"
+		}
+		f := &fake{owner: doc{"id": "c", "started_at": time.Unix(100, 0).UTC(), "audio_files": []any{
+			doc{"id": "kept", "chunk_timestamps": []any{101.0}}, doc{"id": second, "chunk_timestamps": []any{301.0}}}}}
+		j, err := parse(task(t, eager, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := &build{job: j, snapshot: f.snapshot}
+		if err = b.prepare(false); err != nil {
+			t.Fatal(err)
+		}
+		f.key, f.spans = b.key(), []pb.Span{{File: "kept", Wall: 1, Length: 2}}
+		w := f.worker()
+		w.sources = partialSources{f}
+		if lost {
+			run(t, w, task(t, eager, 0), 200, "dropped")
+			if f.stamped != 0 || f.published != 0 {
+				t.Fatal("stamped a cached file without every part")
+			}
+			continue
+		}
+		run(t, w, task(t, eager, 0), 200, "done")
+		if f.encoded != 1 || f.published != 1 || f.stamped != 1 || len(f.spans) != 2 {
+			t.Fatalf("encoded %d, published %d, stamped %d, spans %v", f.encoded, f.published, f.stamped, f.spans)
+		}
+	}
+}

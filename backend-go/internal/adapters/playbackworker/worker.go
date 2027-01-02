@@ -265,7 +265,7 @@ func (w *Worker) run(ctx context.Context, c apix.Call, b *build) (int, api.Outco
 	if err != nil || b.destination == "" {
 		return disposition(err)
 	}
-	spans, found, err := w.blobs.cached(ctx, b)
+	spans, found, err := w.reusable(ctx, b)
 	if err != nil {
 		return disposition(err)
 	}

@@ -14,6 +14,8 @@ const (
 	// Join drops a gap of up to 1 ms between two chunks, so a file can come out this much shorter per join
 	// than the length its windows were cut from.
 	joinSamples = 16
+	// Any shorter slice has a length that rounds to zero milliseconds.
+	minSamples = 8
 )
 
 // Span maps a dense artifact interval to the released clients' wall clock.
@@ -105,18 +107,41 @@ func (t *Timeline) add(p Part, left float64, b []byte) error {
 	if len(b) == 0 {
 		return nil
 	}
-	if len(t.PCM)+len(b) > Limit {
-		return ErrInvalid
-	}
 	// Fewer than 8 samples round to a zero length, which no manifest reader
 	// accepts. Skip the inaudible slice so that it cannot fail the whole file.
 	length := Round(float64(len(b)) / 32000)
 	if length <= 0 {
 		return nil
 	}
+	if len(t.PCM)+len(b) > Limit {
+		return ErrInvalid
+	}
 	t.Spans = append(t.Spans, Span{Text(p.File["id"]), Round(p.Wall + left), Round(float64(len(t.PCM)) / 32000), length})
 	t.PCM = append(t.PCM, b...)
 	return nil
+}
+
+// Covers reports whether spans hold every part and every window of the plan.
+// It may refuse a complete manifest whose slice was too short for a span, which
+// only costs the caller another render.
+func (p *Plan) Covers(spans []Span) bool {
+	for _, part := range p.Parts {
+		windows := part.Windows
+		if windows == nil {
+			windows = []Interval{{0, float64(Limit) / 32000}}
+		}
+		for _, w := range windows {
+			if int(w.Right*Rate)-int(w.Left*Rate) < minSamples {
+				continue
+			}
+			if !slices.ContainsFunc(spans, func(s Span) bool {
+				return s.File == Text(part.File["id"]) && math.Abs(s.Wall-Round(part.Wall+w.Left)) < 0.0015
+			}) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // Join fills intra-part gaps and trims overlaps only for authoritative span clocks.

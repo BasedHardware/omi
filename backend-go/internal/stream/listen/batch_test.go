@@ -186,6 +186,18 @@ type receiptProbe struct {
 	atSeal  bool
 	refuse  int // Receipt sends to refuse, after the first one.
 	tries   int
+	recheck []error // Producer checks made while a receipt is queued. The last repeats.
+}
+
+func (p *receiptProbe) Check(ctx context.Context, s Session, renew bool) error {
+	if len(p.pending) == 0 || len(p.recheck) == 0 {
+		return p.batchProbe.Check(ctx, s, renew)
+	}
+	err := p.recheck[0]
+	if len(p.recheck) > 1 {
+		p.recheck = p.recheck[1:]
+	}
+	return err
 }
 
 func (p *receiptProbe) queue() { p.pending = [][]byte{[]byte("r1"), []byte("r2")} }
@@ -222,7 +234,16 @@ func TestBatchReceiptDelivery(t *testing.T) {
 		refuse       int
 		sent, left   []string
 		code         uint16
+		recheck      []error
 	}{
+		{name: "deleted_before_send", left: []string{"r1", "r2"}, code: 4005, recheck: []error{ErrOwnerDeleting, nil}},
+		{name: "deleted_between_sends", sent: []string{"r1"}, left: []string{"r2"}, code: 4005, recheck: []error{nil, ErrOwnerDeleting}},
+		{name: "deleted_after_accept_failure", accept: failure, left: []string{"r1", "r2"}, code: 4005, recheck: []error{ErrOwnerDeleting}},
+		{name: "deleted_after_seal", atSeal: true, big: true, left: []string{"r1", "r2"}, code: 4005, recheck: []error{ErrOwnerDeleting, nil}},
+		{name: "deleted_after_seal_failure", seal: failure, atSeal: true, big: true, left: []string{"r1", "r2"}, code: 4005, recheck: []error{ErrOwnerDeleting}},
+		{name: "unknown_owner", left: []string{"r1", "r2"}, code: 1013, recheck: []error{context.DeadlineExceeded}},
+		{name: "unknown_owner_after_failure", accept: failure, left: []string{"r1", "r2"}, code: 1013, recheck: []error{context.DeadlineExceeded}},
+		{name: "owner_known_again", sent: []string{"r1", "r2"}, code: 1013, recheck: []error{context.DeadlineExceeded, nil}},
 		{name: "accept_failure", accept: failure, sent: []string{"r1", "r2"}, code: 1013},
 		{name: "accept_deleting", accept: ErrOwnerDeleting, left: []string{"r1", "r2"}, code: 4005},
 		{name: "seal_failure", seal: failure, atSeal: true, big: true, sent: []string{"r1", "r2"}, code: 1013},
@@ -233,14 +254,14 @@ func TestBatchReceiptDelivery(t *testing.T) {
 		{name: "send_failure", refuse: 9, sent: []string{"r1"}, left: []string{"r2"}, code: 1013},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := &receiptProbe{batchProbe: &batchProbe{in: make(chan incoming, 3), watermark: 1, acceptErr: tc.accept, sealErr: tc.seal}, atSeal: tc.atSeal, refuse: tc.refuse}
+			p := &receiptProbe{batchProbe: &batchProbe{in: make(chan incoming, 3), watermark: 1, acceptErr: tc.accept, sealErr: tc.seal}, atSeal: tc.atSeal, refuse: tc.refuse, recheck: tc.recheck}
 			p.message("abcd", false)
 			if tc.big {
 				p.message(strings.Repeat("x", rules.MaxFrameBytes+1), false)
 			}
 			p.close()
 			b := p.batch()
-			b.Sink = p
+			b.Sink, b.Producer = p, p
 			b.Run(t.Context(), clock.System{}, p)
 			var left []string
 			for _, data := range p.pending {
@@ -248,6 +269,9 @@ func TestBatchReceiptDelivery(t *testing.T) {
 			}
 			if sent := p.sent[min(3, len(p.sent)):]; !slices.Equal(sent, tc.sent) || !slices.Equal(left, tc.left) || p.side.Code != tc.code {
 				t.Fatalf("sent %q, left %q, close %+v", sent, left, p.side)
+			}
+			if tc.code == 4005 && slices.Contains(p.events, "disconnect") {
+				t.Fatal("claimed a drain during account deletion")
 			}
 		})
 	}

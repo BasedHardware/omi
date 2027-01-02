@@ -198,8 +198,8 @@ func (a *archive) flush(ctx context.Context, session listen.Session) error {
 }
 
 // The pack is durable here. Retire it and queue its receipt before the relay,
-// or the phone uploads the same audio again. Only account deletion withholds
-// the receipt. Any other error still ends the socket after the receipt is sent.
+// or the phone uploads the same audio again. Only account deletion keeps it out
+// of the queue. The session checks the owner again before it sends the receipt.
 func (a *archive) settle(ctx context.Context, session listen.Session, w pack, receipt row) error {
 	a.active = pack{}
 	if w.mapped {
