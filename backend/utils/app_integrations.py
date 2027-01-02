@@ -1010,6 +1010,7 @@ async def _async_trigger_realtime_integrations(
             return
 
         payload = {"session_id": uid, "segments": [transcript_segment_for_client(s) for s in segments]}
+        effect_begun = False
         try:
             headers = dict(pin_kwargs['headers'])
             async with get_webhook_semaphore():
@@ -1020,6 +1021,7 @@ async def _async_trigger_realtime_integrations(
                     await ownership.check()
                     if not await ownership.begin(webhook_effect):
                         return
+                    effect_begun = True
                 await check_delivery(uid, event_type='app_transcript', fresh=False)
                 response = await send_bounded(
                     client,
@@ -1034,6 +1036,7 @@ async def _async_trigger_realtime_integrations(
             if response.status_code < 200 or response.status_code >= 300:
                 if ownership is not None:
                     await ownership.finish(webhook_effect)
+                    effect_begun = False
                     await ownership.check()
                 journey_attempt.fail('upstream_rejected')
                 cb.record_failure()
@@ -1049,6 +1052,7 @@ async def _async_trigger_realtime_integrations(
 
             journey_attempt.succeed()
             if ownership is not None:
+                effect_begun = False
                 if not await ownership.finish(webhook_effect):
                     raise AppIntegrationOwnershipLost('app integration request token was lost')
                 await ownership.check()
@@ -1124,6 +1128,7 @@ async def _async_trigger_realtime_integrations(
                 journey_attempt.fail('dependency_unavailable')
             if ownership is not None:
                 await ownership.finish(webhook_effect)
+                effect_begun = False
             return
         except (AppIntegrationAccountBlocked, AppIntegrationOwnershipLost):
             raise
@@ -1132,6 +1137,9 @@ async def _async_trigger_realtime_integrations(
             cb.record_failure()
             error_str = type(e).__name__
             if ownership is not None:
+                if effect_begun:
+                    await ownership.finish(webhook_effect)
+                    effect_begun = False
                 try:
                     await ownership.check()
                 except (AppIntegrationAccountBlocked, AppIntegrationOwnershipLost):

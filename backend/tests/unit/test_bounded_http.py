@@ -41,6 +41,11 @@ async def test_async_limit():
         await http.read_bounded(httpx.Response(200, stream=stream), 4)
     assert stream.closed
 
+    declared_oversize = Chunks(b'x', expect_abort=True)
+    with pytest.raises(http.ResponseTooLarge):
+        await http.read_bounded(httpx.Response(200, headers={'content-length': '5'}, stream=declared_oversize), 4)
+    assert declared_oversize.closed
+
 
 def test_sync_limit():
     assert http.read_bounded_sync(httpx.Response(200, stream=Chunks(b'ab', b'cd')), 4) == b'abcd'
@@ -48,6 +53,60 @@ def test_sync_limit():
     with pytest.raises(http.ResponseTooLarge):
         http.read_bounded_sync(httpx.Response(200, stream=stream), 4)
     assert stream.closed
+
+    declared_oversize = Chunks(b'x', expect_abort=True)
+    with pytest.raises(http.ResponseTooLarge):
+        http.read_bounded_sync(httpx.Response(200, headers={'content-length': '5'}, stream=declared_oversize), 4)
+    assert declared_oversize.closed
+
+
+@pytest.mark.asyncio
+async def test_realtime_oversize_finishes_ownership_effect(monkeypatch):
+    from models.app import App, ExternalIntegration
+    from models.transcript_segment import TranscriptSegment
+    from utils import app_integrations
+
+    events = []
+
+    class Ownership:
+        async def check(self):
+            events.append('check')
+
+        async def begin(self, effect):
+            events.append(('begin', effect))
+            return True
+
+        async def finish(self, effect):
+            events.append(('finish', effect))
+            return True
+
+    app = App(
+        id='app-1',
+        name='OversizeApp',
+        uid='owner-1',
+        author='A',
+        description='d',
+        image='',
+        category='other',
+        capabilities=['external_integration'],
+        external_integration=ExternalIntegration(
+            triggers_on='transcript_processed',
+            webhook_url='https://plugin.example/hook',
+        ),
+        enabled=True,
+    )
+    monkeypatch.setattr(app_integrations, 'get_available_apps', lambda uid, enabled_only=True: [app])
+    monkeypatch.setattr(app_integrations, 'safe_request_target', lambda url: http.pin_to_resolved_ip(url, '8.8.8.8'))
+    monkeypatch.setattr(app_integrations, 'plugin_transport', lambda app_id: None)
+    monkeypatch.setattr(app_integrations, 'check_delivery', AsyncMock())
+    monkeypatch.setattr(app_integrations, 'send_bounded', AsyncMock(side_effect=http.ResponseTooLarge()))
+    monkeypatch.setattr(app_integrations, 'record_app_webhook_failure', lambda *a, **k: None)
+    monkeypatch.setattr(app_integrations, '_handle_webhook_health_action', lambda *a, **k: None)
+
+    seg = TranscriptSegment(text='hi', speaker='SPEAKER_00', is_user=True, start=0.0, end=1.0)
+    await app_integrations._async_trigger_realtime_integrations('user-1', [seg], ownership=Ownership())
+    assert ('begin', 'app:app-1:webhook') in events
+    assert ('finish', 'app:app-1:webhook') in events
 
 
 @pytest.mark.asyncio

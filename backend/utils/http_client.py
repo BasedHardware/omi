@@ -29,15 +29,33 @@ logger = logging.getLogger(__name__)
 
 WEBHOOK_BODY_CAP = 64 * 1024
 TOOL_BODY_CAP = 512 * 1024
+_BOUNDED_CHUNK_SIZE = 16 * 1024
 
 
 class ResponseTooLarge(Exception):
     """The decoded response exceeded the caller's byte budget."""
 
 
+def _exceeds_declared_length(response: httpx.Response, limit: int) -> bool:
+    encoding = (response.headers.get('content-encoding') or '').strip().lower()
+    if encoding and encoding != 'identity':
+        return False
+    raw_length = response.headers.get('content-length')
+    if not raw_length:
+        return False
+    try:
+        return int(raw_length) > limit
+    except ValueError:
+        return False
+
+
 async def read_bounded(response: httpx.Response, limit: int) -> bytes:
+    if _exceeds_declared_length(response, limit):
+        await response.aclose()
+        raise ResponseTooLarge()
+    chunk_size = min(_BOUNDED_CHUNK_SIZE, max(limit, 1))
     body = bytearray()
-    async for chunk in response.aiter_bytes():
+    async for chunk in response.aiter_bytes(chunk_size=chunk_size):
         if len(body) + len(chunk) > limit:
             await response.aclose()
             raise ResponseTooLarge()
@@ -46,8 +64,12 @@ async def read_bounded(response: httpx.Response, limit: int) -> bytes:
 
 
 def read_bounded_sync(response: httpx.Response, limit: int) -> bytes:
+    if _exceeds_declared_length(response, limit):
+        response.close()
+        raise ResponseTooLarge()
+    chunk_size = min(_BOUNDED_CHUNK_SIZE, max(limit, 1))
     body = bytearray()
-    for chunk in response.iter_bytes():
+    for chunk in response.iter_bytes(chunk_size=chunk_size):
         if len(body) + len(chunk) > limit:
             response.close()
             raise ResponseTooLarge()
