@@ -6,6 +6,7 @@ Covers:
 - ONNX session singleton wiring
 """
 
+import asyncio
 import io
 import os
 import struct
@@ -19,6 +20,7 @@ import numpy as np
 import pytest
 import requests
 
+from utils.http_client import get_stt_semaphore
 from utils.stt import vad, local_vad
 from utils.stt.local_vad import (
     _get_ort_session,
@@ -292,6 +294,39 @@ class TestVadIsEmptyFallback:
         assert timeout.write == 30.0
         assert timeout.pool == 3.0
         mock_local.assert_called_once_with(wav_path)
+
+    @pytest.mark.asyncio
+    @patch.dict(os.environ, {'HOSTED_VAD_API_URL': 'http://vad.test/v1/vad', 'STT_GPU_FLEET_OFF': 'false'}, clear=False)
+    async def test_async_hosted_post_waits_for_an_stt_permit(self, tmp_wav_dir):
+        wav_path = str(tmp_wav_dir / 'test.wav')
+        _write_wav_file(wav_path, 1.0)
+        posted = asyncio.Event()
+
+        async def post(url, **kwargs):
+            posted.set()
+            return MagicMock(json=MagicMock(return_value=[]))
+
+        semaphore = get_stt_semaphore()
+        for _ in range(8):
+            await semaphore.acquire()
+        assert semaphore.locked()
+        held = 8
+        try:
+            with (
+                patch.object(vad, 'get_stt_client', return_value=MagicMock(post=post)),
+                patch.object(vad, '_run_file_vad') as mock_local,
+            ):
+                task = asyncio.create_task(vad.async_vad_is_empty(wav_path))
+                with pytest.raises(asyncio.TimeoutError):
+                    await asyncio.wait_for(posted.wait(), timeout=0.1)
+                semaphore.release()
+                held -= 1
+                assert await asyncio.wait_for(task, timeout=5) is True
+        finally:
+            for _ in range(held):
+                semaphore.release()
+        assert posted.is_set()
+        mock_local.assert_not_called()
 
     @pytest.mark.parametrize(
         'invalid_value',

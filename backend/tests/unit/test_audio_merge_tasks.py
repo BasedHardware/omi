@@ -10,10 +10,11 @@ playback/; request paths are pure metadata reads.
 
 import os
 import sys
+import threading
 import unittest
 from datetime import datetime
 from contextlib import ExitStack
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
@@ -174,9 +175,10 @@ class TestEnqueueAudioMergeJob:
         ct = _load_cloud_tasks()
         merge_url = BACKFILL_CLONE_ENV['AUDIO_MERGE_HANDLER_URL']
         claims = {'email': BACKFILL_CLONE_ENV['SYNC_TASKS_INVOKER_SA'], 'email_verified': True}
-        with patch.dict(os.environ, BACKFILL_CLONE_ENV), patch.object(
-            ct.id_token, 'verify_oauth2_token', return_value=claims
-        ) as verify:
+        with (
+            patch.dict(os.environ, BACKFILL_CLONE_ENV),
+            patch.object(ct.id_token, 'verify_oauth2_token', return_value=claims) as verify,
+        ):
             assert ct.verify_audio_merge_cloud_tasks_oidc(_request_with({'authorization': 'Bearer t'})) == 0
         assert verify.call_args.kwargs['audience'] == merge_url
         assert verify.call_args.kwargs['audience'] != BACKFILL_CLONE_ENV['SYNC_TASKS_OIDC_AUDIENCE']
@@ -195,9 +197,11 @@ class TestEnqueueAudioMergeJob:
             'SYNC_TASKS_OIDC_AUDIENCE': base,
         }
         payload = {'conversation_id': 'conv1', 'audio_file_id': 'file1', 'uid': 'owner'}
-        with patch.dict(os.environ, env), patch.object(ct, 'enqueue_named_task') as enqueue, patch.object(
-            ct, 'verify_configured_cloud_tasks_oidc'
-        ) as verify:
+        with (
+            patch.dict(os.environ, env),
+            patch.object(ct, 'enqueue_named_task') as enqueue,
+            patch.object(ct, 'verify_configured_cloud_tasks_oidc') as verify,
+        ):
             ct.enqueue_audio_merge_job(payload)
             ct.enqueue_audio_merge_job_deferred(payload, 10)
             ct.verify_audio_merge_cloud_tasks_oidc(_request_with({'authorization': 'Bearer t'}))
@@ -226,9 +230,11 @@ class TestEnqueueAudioMergeJob:
             'AUDIO_ARCHIVE_PERCENT': '100',
         }
         claims = {'email': AUDIO_ENV['SYNC_TASKS_INVOKER_SA'], 'email_verified': True}
-        with patch.dict(os.environ, retired_env), patch.object(ct, 'enqueue_named_task') as enqueue, patch.object(
-            ct.id_token, 'verify_oauth2_token', return_value=claims
-        ) as verify:
+        with (
+            patch.dict(os.environ, retired_env),
+            patch.object(ct, 'enqueue_named_task') as enqueue,
+            patch.object(ct.id_token, 'verify_oauth2_token', return_value=claims) as verify,
+        ):
             assert audio_archive.admitted('owner', 'SEPARATE_MERGE') is False
             assert ct._audio_merge_handler_url() == merge_url
             ct.enqueue_audio_merge_job({'conversation_id': 'conv1', 'audio_file_id': 'file1', 'uid': 'owner'})
@@ -257,8 +263,9 @@ class TestEnqueueAudioMergeJob:
                 raise ValueError("Audience doesn't match")
             return {'email': AUDIO_ENV['SYNC_TASKS_INVOKER_SA'], 'email_verified': True}
 
-        with patch.dict(os.environ, {**AUDIO_ENV, 'AUDIO_MERGE_WORKER_URL': worker_url}), patch.object(
-            ct.id_token, 'verify_oauth2_token', side_effect=verify_stub
+        with (
+            patch.dict(os.environ, {**AUDIO_ENV, 'AUDIO_MERGE_WORKER_URL': worker_url}),
+            patch.object(ct.id_token, 'verify_oauth2_token', side_effect=verify_stub),
         ):
             accepted = ct.verify_audio_merge_cloud_tasks_oidc(_request_with({'authorization': 'Bearer handler-token'}))
             with pytest.raises(HTTPException) as refused:
@@ -508,6 +515,58 @@ class TestConversationMergeStampFailure:
         result, marker = await self._run(task_retry_count=0)
         assert result.status_code == 500
         marker.assert_not_called()
+
+
+class TestMergeCoordinatorsRunOnPostprocessExecutor:
+    """Artifact builds block on storage_executor children for a long time, so they
+    must not occupy the sync_executor slots that uploads and transcription need."""
+
+    async def test_schema_1_build_runs_on_postprocess_executor(self):
+        threads = []
+
+        def build(uid, conversation_id, timestamps):
+            threads.append(threading.current_thread().name)
+            return b'mp3'
+
+        payload = {'uid': 'u1', 'conversation_id': 'c1', 'audio_file_id': 'af1', 'timestamps': [100.0]}
+        request = MagicMock()
+        request.json = AsyncMock(return_value=payload)
+        with (
+            patch.object(routers_sync, 'account_deletion_blocks_user_work', return_value=False),
+            patch.object(routers_sync, 'playback_on_demand', return_value=False),
+            patch.object(routers_sync, 'try_acquire_job_run_lock', return_value='tok'),
+            patch.object(routers_sync, 'release_job_run_lock'),
+            patch.object(routers_sync, 'should_skip_background_account_mutation', return_value=False),
+            patch.object(routers_sync.conversations_db, 'get_conversation', return_value={'audio_files': []}),
+            patch.object(routers_sync, 'get_playback_artifact_signed_url', return_value=None),
+            patch.object(routers_sync.sync_playback, 'build_playback_artifact', side_effect=build),
+            patch.object(routers_sync, 'upload_playback_artifact') as upload,
+        ):
+            response = await routers_sync._handle_audio_merge_job(request, 0)
+
+        assert response.status_code == 200
+        upload.assert_called_once_with('u1', 'c1', 'af1', b'mp3')
+        assert [name.startswith('postproc') for name in threads] == [True], threads
+
+    async def test_schema_2_build_runs_on_postprocess_executor(self):
+        threads = []
+
+        def build(uid, conversation_id, audio_files, started_at_ts, *, strict_sources=False):
+            threads.append(threading.current_thread().name)
+            return b'mp3', [{'len': 1.0, 'wall_offset': 0.0}]
+
+        conversation = {
+            'started_at': '2026-01-01T00:00:00+00:00',
+            'audio_files': [{'id': 'af1', 'chunk_timestamps': [100.0, 101.0]}],
+        }
+        payload = {'uid': 'u1', 'conversation_id': 'c1', 'fingerprint': 'fp1'}
+        with ExitStack() as stack:
+            for patcher in TestConversationMergeStartedAtCoercion._patched(conversation, build):
+                stack.enter_context(patcher)
+            response = await routers_sync._run_conversation_merge_job(payload, task_retry_count=0)
+
+        assert response.status_code == 200
+        assert [name.startswith('postproc') for name in threads] == [True], threads
 
 
 if __name__ == '__main__':

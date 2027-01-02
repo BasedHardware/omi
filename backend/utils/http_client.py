@@ -15,6 +15,7 @@ import contextlib
 import ipaddress
 import logging
 import socket
+import threading
 import time
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
@@ -685,14 +686,52 @@ def get_auth_client() -> httpx.AsyncClient:
 
 
 def get_stt_client() -> httpx.AsyncClient:
-    """Return a shared async HTTP client for STT/ML services (long timeout)."""
+    """Return a shared async HTTP client for STT/ML services.
+
+    Every phase is bounded so a stalled service cannot hold one of the eight
+    connections for minutes. Callers wrap the request in `get_stt_semaphore()`,
+    whose limit matches the pool, so the wait for capacity happens there rather
+    than against the short ``pool`` timeout.
+    """
     return _get_client(
         'stt',
         lambda: httpx.AsyncClient(
-            timeout=httpx.Timeout(300.0, connect=5.0),
+            timeout=httpx.Timeout(connect=5.0, read=60.0, write=30.0, pool=5.0),
             limits=_connection_limits(max_connections=8, max_keepalive_connections=4),
         ),
     )
+
+
+_stt_sync_client: httpx.Client | None = None
+_stt_sync_client_lock = threading.Lock()
+
+
+def get_stt_sync_client() -> httpx.Client:
+    """Return the process-wide sync client for STT/ML calls made on worker threads.
+
+    `httpx.Client` is thread-safe and not bound to an event loop, so one pool
+    serves every executor thread. Never use it from async code. A ``timeout``
+    passed to a request replaces all four phases, including the pool wait.
+    """
+    global _stt_sync_client
+    with _stt_sync_client_lock:
+        if _stt_sync_client is None:
+            _stt_sync_client = httpx.Client(
+                timeout=httpx.Timeout(connect=5.0, read=60.0, write=30.0, pool=5.0),
+                limits=_connection_limits(max_connections=4, max_keepalive_connections=4),
+            )
+        return _stt_sync_client
+
+
+def _close_stt_sync_client() -> None:
+    global _stt_sync_client
+    with _stt_sync_client_lock:
+        client, _stt_sync_client = _stt_sync_client, None
+    if client is not None:
+        try:
+            client.close()
+        except Exception as e:
+            logger.warning(f"Error closing sync HTTP client: {e}")
 
 
 def get_batch_vendor_client() -> httpx.AsyncClient:
@@ -716,7 +755,7 @@ def get_stt_proxy_client() -> httpx.AsyncClient:
     Isolated from `get_stt_client()` on purpose: proxy uploads can hold a
     connection for minutes each, and the listen pipeline's latency-sensitive
     internal callers (VAD, speaker embedding, speech profile) share that pool
-    without a semaphore — bulk user traffic must never starve them.
+    and its semaphore — bulk user traffic must never starve them.
 
     Keep-alive is disabled for the same reason as `get_auth_client()` /
     `get_tts_client()`: volume is low and idle gaps are long, so a silently
@@ -829,6 +868,7 @@ async def close_all_clients():
             logger.warning(f"Error closing HTTP client: {e}")
     _clients.clear()
     _loopless_clients.clear()
+    _close_stt_sync_client()
     # Reset stateful registries
     _semaphores.clear()
     _webhook_circuit_breakers.clear()

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -105,6 +106,13 @@ type wsTranscriber struct {
 	done      chan struct{} // closed when the read loop returns
 	readErr   error         // why the read loop returned; read only after done is closed
 	drainWait time.Duration
+
+	// writeMu serializes writes and Close: gorilla/websocket allows only one
+	// concurrent writer. Stop never holds it while draining.
+	writeMu sync.Mutex
+	stopped bool  // Stop has begun; no audio may follow the finalize frame
+	closed  bool  // conn.Close was called
+	stopErr error // result of the Stop that closed conn
 }
 
 func (t *wsTranscriber) AppendPCM(pcm []byte) error {
@@ -113,6 +121,11 @@ func (t *wsTranscriber) AppendPCM(pcm []byte) error {
 	}
 	if !t.ready.Load() {
 		return t.closedBeforeReady()
+	}
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
+	if t.stopped {
+		return fmt.Errorf("transcriber stopped")
 	}
 	return t.conn.WriteMessage(websocket.BinaryMessage, pcm)
 }
@@ -138,9 +151,7 @@ func (t *wsTranscriber) Stop() error {
 	if t.conn == nil {
 		return nil
 	}
-	if t.finalize != nil {
-		_ = t.conn.WriteMessage(websocket.TextMessage, t.finalize)
-	}
+	t.beginStop()
 	// Closing right after finalize drops the trailing results the server
 	// emits in response; wait for the read loop to see the server close, or
 	// for the bounded drain deadline, before tearing the socket down.
@@ -152,12 +163,31 @@ func (t *wsTranscriber) Stop() error {
 	case <-t.done:
 	case <-time.After(wait):
 	}
-	// Check before Close: closing also ends a read loop still awaiting ready.
-	refused := t.closedBeforeReady()
-	if err := t.conn.Close(); err != nil {
-		return err
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
+	if t.closed {
+		return t.stopErr
 	}
-	return refused
+	t.closed = true
+	// Check before Close: closing also ends a read loop still awaiting ready.
+	t.stopErr = t.closedBeforeReady()
+	if err := t.conn.Close(); err != nil {
+		t.stopErr = err
+	}
+	return t.stopErr
+}
+
+// beginStop refuses further audio and sends the finalize frame once.
+func (t *wsTranscriber) beginStop() {
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
+	if t.stopped {
+		return
+	}
+	t.stopped = true
+	if t.finalize != nil {
+		_ = t.conn.WriteMessage(websocket.TextMessage, t.finalize)
+	}
 }
 
 func NewDeepgram(apiKey string, sampleRate int, onTranscript Handler) (StreamingTranscriber, error) {
@@ -273,12 +303,26 @@ func NewWhisper(runner func(pcm []byte) (string, error), onTranscript Handler) (
 type whisperBatch struct {
 	runner       func(pcm []byte) (string, error)
 	onTranscript Handler
-	buf          []byte
 	batch        int
-	stopped      bool
+
+	mu         sync.Mutex // guards the fields below; held while runner runs, never during onTranscript
+	buf        []byte
+	stopped    bool
+	pending    []string // transcripts awaiting delivery, oldest first
+	delivering bool     // one caller at a time drains pending, keeping order
 }
 
 func (w *whisperBatch) AppendPCM(pcm []byte) error {
+	if err := w.appendAndRun(pcm); err != nil {
+		return err
+	}
+	w.deliver()
+	return nil
+}
+
+func (w *whisperBatch) appendAndRun(pcm []byte) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	// Audio that arrives after Stop belongs to no session. Buffering it would
 	// run the model and deliver transcripts after Stop had returned.
 	if w.stopped {
@@ -288,32 +332,58 @@ func (w *whisperBatch) AppendPCM(pcm []byte) error {
 	if len(w.buf) < w.batch {
 		return nil
 	}
-	chunk := w.buf
-	text, err := w.runner(chunk)
-	if err != nil {
-		// Keep the buffered audio so the next call retries the same samples
-		// instead of silently dropping them.
-		return err
-	}
-	w.buf = nil
-	if text != "" && w.onTranscript != nil {
-		w.onTranscript(text)
-	}
-	return nil
+	return w.runLocked()
 }
 
 func (w *whisperBatch) Stop() error {
+	if err := w.stopAndRun(); err != nil {
+		return err
+	}
+	w.deliver()
+	return nil
+}
+
+func (w *whisperBatch) stopAndRun() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	w.stopped = true
 	if len(w.buf) == 0 {
 		return nil
 	}
+	return w.runLocked()
+}
+
+// runLocked transcribes the whole buffer. On error the buffered audio is kept
+// so the next call retries the same samples instead of silently dropping them.
+func (w *whisperBatch) runLocked() error {
 	text, err := w.runner(w.buf)
 	if err != nil {
 		return err
 	}
 	w.buf = nil
 	if text != "" && w.onTranscript != nil {
-		w.onTranscript(text)
+		w.pending = append(w.pending, text)
 	}
 	return nil
+}
+
+// deliver hands pending transcripts to onTranscript in order, without holding
+// mu, so the handler may itself call AppendPCM or Stop.
+func (w *whisperBatch) deliver() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.delivering {
+		return
+	}
+	w.delivering = true
+	defer func() { w.delivering = false }()
+	for len(w.pending) > 0 {
+		text := w.pending[0]
+		w.pending = w.pending[1:]
+		func() {
+			w.mu.Unlock()
+			defer w.mu.Lock()
+			w.onTranscript(text)
+		}()
+	}
 }

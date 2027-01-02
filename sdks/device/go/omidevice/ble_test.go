@@ -27,3 +27,50 @@ func TestScanListenDisabledWithoutBLETag(t *testing.T) {
 		t.Fatalf("ReadCodec: want ErrBLEDisabled, got %v", err)
 	}
 }
+
+func TestConnectDecision(t *testing.T) {
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, tc := range []struct {
+		name         string
+		ctx          context.Context
+		found        bool
+		wantFallback bool
+		wantErr      error
+	}{
+		{"cancelled and found", cancelled, true, false, context.Canceled},
+		{"cancelled and not found", cancelled, false, false, context.Canceled},
+		{"live and not found", context.Background(), false, true, nil},
+		{"live and found", context.Background(), true, false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fallback, err := connectDecision(tc.ctx, tc.found)
+			if fallback != tc.wantFallback || !errors.Is(err, tc.wantErr) {
+				t.Fatalf("connectDecision = (%v, %v), want (%v, %v)", fallback, err, tc.wantFallback, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestJoinScanRetriesStopUntilScanReturns(t *testing.T) {
+	done := make(chan error, 1)
+	stops := 0
+	// The first request is rejected, as when the scan has not started yet.
+	stop := func() {
+		if stops++; stops == 2 {
+			done <- nil
+		}
+	}
+	if !joinScan(stop, done, 5*time.Second) {
+		t.Fatal("joinScan gave up on a scan that stopped")
+	}
+	if stops < 2 {
+		t.Fatalf("stop called %d times, want a retry", stops)
+	}
+}
+
+func TestJoinScanReportsStuckScan(t *testing.T) {
+	if joinScan(func() {}, make(chan error), 20*time.Millisecond) {
+		t.Fatal("joinScan reported a running scan as stopped")
+	}
+}

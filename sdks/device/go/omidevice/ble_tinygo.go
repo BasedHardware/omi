@@ -4,6 +4,7 @@ package omidevice
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -98,6 +99,9 @@ func listen(ctx context.Context, deviceID string, onData func([]byte), strip boo
 		return fmt.Errorf("omidevice: parse audio uuid: %w", err)
 	}
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	svcs, err := dev.DiscoverServices([]bluetooth.UUID{svcUUID})
 	if err != nil {
 		return fmt.Errorf("omidevice: discover services: %w", err)
@@ -106,6 +110,9 @@ func listen(ctx context.Context, deviceID string, onData func([]byte), strip boo
 		return fmt.Errorf("omidevice: service %s not found", ServiceUUID)
 	}
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	chars, err := svcs[0].DiscoverCharacteristics([]bluetooth.UUID{charUUID})
 	if err != nil {
 		return fmt.Errorf("omidevice: discover characteristics: %w", err)
@@ -114,6 +121,9 @@ func listen(ctx context.Context, deviceID string, onData func([]byte), strip boo
 		return fmt.Errorf("omidevice: characteristic %s not found", AudioDataUUID)
 	}
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := chars[0].EnableNotifications(func(buf []byte) {
 		// copy: stack may reuse notification buffer
 		pkt := append([]byte(nil), buf...)
@@ -159,12 +169,18 @@ func readCodec(ctx context.Context, deviceID string) (CodecID, error) {
 		return 0, fmt.Errorf("omidevice: parse codec uuid: %w", err)
 	}
 
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	svcs, err := dev.DiscoverServices([]bluetooth.UUID{svcUUID})
 	if err != nil {
 		return 0, fmt.Errorf("omidevice: discover services: %w", err)
 	}
 	if len(svcs) == 0 {
 		return 0, fmt.Errorf("omidevice: service %s not found", ServiceUUID)
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
 	}
 	chars, err := svcs[0].DiscoverCharacteristics([]bluetooth.UUID{codecUUID})
 	if err != nil {
@@ -174,6 +190,9 @@ func readCodec(ctx context.Context, deviceID string) (CodecID, error) {
 		return 0, fmt.Errorf("omidevice: characteristic %s not found", AudioCodecUUID)
 	}
 
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	buf := make([]byte, 16)
 	n, err := chars[0].Read(buf)
 	if err != nil {
@@ -194,41 +213,69 @@ func connect(ctx context.Context, adapter *bluetooth.Adapter, deviceID string) (
 	scanCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
+	// The scan callback and this goroutine may both stop the scan. The stack's
+	// StopScan is not safe to call concurrently or again after it succeeds.
+	var stopMu sync.Mutex
+	stopped := false
+	stopScan := func() {
+		stopMu.Lock()
+		defer stopMu.Unlock()
+		if !stopped && adapter.StopScan() == nil {
+			stopped = true
+		}
+	}
+
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- adapter.Scan(func(a *bluetooth.Adapter, res bluetooth.ScanResult) {
+		errCh <- adapter.Scan(func(_ *bluetooth.Adapter, res bluetooth.ScanResult) {
 			id := strings.ToLower(res.Address.String())
 			if id == want || strings.EqualFold(res.LocalName(), deviceID) {
 				select {
 				case found <- res.Address:
 				default:
 				}
-				_ = a.StopScan()
+				stopScan()
 			}
 		})
 	}()
 
 	var addr bluetooth.Address
+	var scanErr error
+	matched, scanEnded := false, false
 	select {
 	case addr = <-found:
-		// drain scan exit
-		select {
-		case <-errCh:
-		case <-time.After(2 * time.Second):
-		}
+		matched = true
 	case <-scanCtx.Done():
-		_ = adapter.StopScan()
+	case scanErr = <-errCh:
+		scanEnded = true
+	}
+	// Connecting while a scan is still running is unsafe, so never go on
+	// without having seen it return.
+	if !scanEnded && !joinScan(stopScan, errCh, 2*time.Second) {
+		return bluetooth.Device{}, errors.Join(errors.New("omidevice: scan did not stop"), ctx.Err())
+	}
+	if !matched {
+		// The match may have landed together with the scan ending.
 		select {
-		case <-errCh:
-		case <-time.After(2 * time.Second):
+		case addr = <-found:
+			matched = true
+		default:
 		}
-		// last resort: try Address.Set (works when ID is a parseable address)
-		addr.Set(deviceID)
-	case err := <-errCh:
-		if err != nil {
-			return bluetooth.Device{}, fmt.Errorf("omidevice: scan for connect: %w", err)
+	}
+
+	allowFallback, err := connectDecision(ctx, matched)
+	if err != nil {
+		return bluetooth.Device{}, err
+	}
+	if scanEnded && !matched {
+		if scanErr != nil {
+			return bluetooth.Device{}, fmt.Errorf("omidevice: scan for connect: %w", scanErr)
 		}
 		return bluetooth.Device{}, fmt.Errorf("omidevice: device %q not found", deviceID)
+	}
+	if allowFallback {
+		// last resort: try Address.Set (works when ID is a parseable address)
+		addr.Set(deviceID)
 	}
 
 	dev, err := adapter.Connect(addr, bluetooth.ConnectionParams{})

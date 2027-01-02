@@ -12,6 +12,7 @@ import asyncio
 import sys
 import time
 import types
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -813,3 +814,46 @@ class TestCircuitBreakerAccessTracking:
         cb.allow_request()
         assert cb._last_access_time > old_access
         _webhook_circuit_breakers.clear()
+
+
+class TestSttClients:
+    """STT pools are small, so no request may hold a connection for minutes."""
+
+    @staticmethod
+    def _assert_bounded(client):
+        timeout = client.timeout
+        assert (timeout.connect, timeout.read, timeout.write, timeout.pool) == (5.0, 60.0, 30.0, 5.0)
+
+    def test_async_client_timeouts_and_pool(self):
+        import utils.http_client as hc
+
+        async def _check():
+            try:
+                client = hc.get_stt_client()
+                self._assert_bounded(client)
+                pool = client._transport._pool
+                assert (pool._max_connections, pool._max_keepalive_connections) == (8, 4)
+            finally:
+                await hc.close_all_clients()
+
+        asyncio.run(_check())
+
+    def test_sync_client_is_shared_and_closed_with_the_others(self):
+        import utils.http_client as hc
+
+        asyncio.run(hc.close_all_clients())
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            clients = list(pool.map(lambda _: hc.get_stt_sync_client(), range(32)))
+        client = clients[0]
+        assert all(other is client for other in clients)
+        self._assert_bounded(client)
+        connections = client._transport._pool
+        assert (connections._max_connections, connections._max_keepalive_connections) == (4, 4)
+
+        asyncio.run(hc.close_all_clients())
+        assert client.is_closed
+        replacement = hc.get_stt_sync_client()
+        try:
+            assert replacement is not client and not replacement.is_closed
+        finally:
+            asyncio.run(hc.close_all_clients())

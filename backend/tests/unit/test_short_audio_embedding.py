@@ -4,13 +4,17 @@ Verifies that audio clips shorter than MIN_EMBEDDING_AUDIO_DURATION are rejected
 with a clear error instead of crashing the pyannote wespeaker fbank model.
 """
 
+import asyncio
 import io
 import wave
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import httpx
 import pytest
 
+from utils import http_client
+from utils.stt import speaker_embedding
 from utils.stt.speaker_embedding import (
     MIN_EMBEDDING_AUDIO_DURATION,
     _get_wav_duration,
@@ -84,7 +88,9 @@ class TestExtractEmbeddingFromBytesValidation:
         mock_response.json.return_value = [0.1] * 512
         mock_response.raise_for_status = MagicMock()
 
-        monkeypatch.setattr(httpx, "post", MagicMock(return_value=mock_response))
+        shared = MagicMock()
+        shared.post.return_value = mock_response
+        monkeypatch.setattr(speaker_embedding, 'get_stt_sync_client', lambda: shared)
 
         # Should not raise ValueError - duration check passes
         result = extract_embedding_from_bytes(wav, "test.wav")
@@ -142,3 +148,90 @@ class TestSpeakerEmbeddingConfiguration:
     def test_set_url_is_configured(self, monkeypatch):
         monkeypatch.setenv('HOSTED_SPEAKER_EMBEDDING_API_URL', 'http://diarizer.example:80')
         assert speaker_embedding_configured() is True
+
+
+class TestEmbeddingTransport:
+    """Embedding calls share bounded pools instead of opening a connection each."""
+
+    @pytest.fixture(autouse=True)
+    def _configured(self, monkeypatch):
+        monkeypatch.setenv('HOSTED_SPEAKER_EMBEDDING_API_URL', 'http://embedding.invalid')
+        monkeypatch.setenv('SPEAKER_EVIDENCE_MODE', 'off')
+
+    @pytest.fixture
+    def sync_posts(self, monkeypatch):
+        posts = []
+
+        def post(url, **kwargs):
+            posts.append((url, kwargs))
+            return SimpleNamespace(raise_for_status=lambda: None, json=lambda: [0.1, 0.2])
+
+        monkeypatch.setattr(speaker_embedding, 'get_stt_sync_client', lambda: SimpleNamespace(post=post))
+        return posts
+
+    def test_caller_deadline_is_forwarded(self, sync_posts):
+        extract_embedding_from_bytes(_make_wav_bytes(1.0), timeout=0.5)
+        extract_embedding_from_bytes(_make_wav_bytes(1.0))
+        assert [kwargs['timeout'] for _, kwargs in sync_posts] == [0.5, 60.0]
+
+    def test_explicit_client_bypasses_the_shared_one(self, sync_posts):
+        own = MagicMock()
+        own.post.return_value.json.return_value = [0.1, 0.2]
+        extract_embedding_from_bytes(_make_wav_bytes(1.0), client=own, timeout=0.5)
+        assert own.post.call_args.kwargs['timeout'] == 0.5
+        assert sync_posts == []
+
+    def test_sync_extractors_reuse_one_client(self, monkeypatch, tmp_path):
+        opened = []
+        real_client = httpx.Client
+
+        def open_client(**kwargs):
+            transport = httpx.MockTransport(lambda request: httpx.Response(200, json=[0.1, 0.2]))
+            opened.append(real_client(transport=transport, **kwargs))
+            return opened[-1]
+
+        path = tmp_path / 'clip.wav'
+        path.write_bytes(_make_wav_bytes(1.0))
+        asyncio.run(http_client.close_all_clients())
+        monkeypatch.setattr(http_client.httpx, 'Client', open_client)
+        try:
+            speaker_embedding.extract_embedding(str(path))
+            extract_embedding_from_bytes(_make_wav_bytes(1.0))
+            extract_embedding_from_bytes(_make_wav_bytes(1.0))
+            assert len(opened) == 1
+        finally:
+            asyncio.run(http_client.close_all_clients())
+        assert opened[0].is_closed
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize('source', ['path', 'bytes'])
+    async def test_async_post_waits_for_an_stt_permit(self, monkeypatch, tmp_path, source):
+        posted = asyncio.Event()
+
+        async def post(url, **kwargs):
+            assert semaphore.locked()
+            posted.set()
+            return SimpleNamespace(raise_for_status=lambda: None, json=lambda: [0.1, 0.2])
+
+        monkeypatch.setattr(speaker_embedding, 'get_stt_client', lambda: SimpleNamespace(post=post))
+        semaphore = http_client.get_stt_semaphore()
+        for _ in range(8):
+            await semaphore.acquire()
+        assert semaphore.locked()
+        held = 8
+        try:
+            if source == 'path':
+                path = tmp_path / 'clip.wav'
+                path.write_bytes(_make_wav_bytes(1.0))
+                task = asyncio.create_task(speaker_embedding.async_extract_embedding(str(path)))
+            else:
+                task = asyncio.create_task(speaker_embedding.async_extract_embedding_from_bytes(_make_wav_bytes(1.0)))
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(posted.wait(), timeout=0.1)
+            semaphore.release()
+            held -= 1
+            result = await asyncio.wait_for(task, timeout=5)
+        finally:
+            for _ in range(held):
+                semaphore.release()
+        assert posted.is_set() and result.shape == (1, 2)

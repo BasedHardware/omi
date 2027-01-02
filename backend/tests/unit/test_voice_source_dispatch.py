@@ -1,5 +1,6 @@
 """Provider workers check the current voice source before each request."""
 
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import httpx
@@ -59,7 +60,7 @@ def test_provider_uses_current_source(monkeypatch, clip, phase, field):  # noqa:
 def test_teaching_worker_checks_before_embedding(world, monkeypatch, field):  # noqa: F811
     pool.set_conversation(world, pool.conversation([pool.seg('s1', 0, 12)]))
     post = Mock()
-    monkeypatch.setattr(speaker_embedding.httpx, 'post', post)
+    monkeypatch.setattr(speaker_embedding, 'get_stt_sync_client', lambda: SimpleNamespace(post=post))
     monkeypatch.setattr(speaker_embedding, '_get_api_url', lambda: 'https://example.invalid')
     monkeypatch.setattr(pool.teaching, 'extract_embedding_from_bytes', speaker_embedding.extract_embedding_from_bytes)
     run = pool.teaching.run_blocking
