@@ -16,12 +16,12 @@ GOALS = {
 }
 
 
-def test_chat_prompt_lists_every_active_goal(monkeypatch):
+def test_chat_context_lists_every_active_goal(monkeypatch):
     monkeypatch.setattr(goals_db, '_get_db', lambda firestore_client=None: _Client(GOALS))
     monkeypatch.setattr(llm_chat, 'get_user_name', MagicMock(return_value='Tester'))
     monkeypatch.setattr(llm_chat.notification_db, 'get_user_time_zone', MagicMock(return_value='UTC'))
 
-    prompt = llm_chat._get_agentic_qa_prompt('u1')
+    block = llm_chat.load_untrusted_context_block('u1', None, [])
 
     for goal in GOALS.values():
-        assert goal['title'] in prompt
+        assert goal['title'] in block

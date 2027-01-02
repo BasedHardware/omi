@@ -196,7 +196,7 @@ def world(monkeypatch):
 
         # The real one also clears memories, tasks, photos and vectors, before the row as here.
         monkeypatch.setattr(merge, '_delete_conversation_and_related_data', remove_source)
-        monkeypatch.setattr(conversations_db, 'get_conversation_photos', lambda *a: [])
+        monkeypatch.setattr(conversations_db, 'get_conversation_photos', lambda *a, include_pixels=True: [])
         for name in ('get_conversation', 'get_conversation_raw_snapshot'):
             monkeypatch.setattr(conversations_db, name, lambda uid, cid, **_: copy.deepcopy(db.rows.get(row_of(cid))))
         monkeypatch.setattr(

@@ -196,6 +196,7 @@ def function(path, name, namespace: dict[str, Any]) -> Callable[..., Any]:
         namespace.setdefault('deferred_batch_purges', lambda uid: nullcontext())
         namespace.setdefault('_legal_hold_defers_delete', lambda uid: False)
         namespace.setdefault('db_client_module', SimpleNamespace(db=None))
+        namespace.setdefault('redis_db', SimpleNamespace(clear_conversation_share_keys=lambda *args, **kwargs: None))
         namespace.setdefault('os', os)
         namespace.setdefault('sanitize', sanitize)
         namespace.setdefault('DestructiveGateTakeover', DestructiveGateTakeover)
@@ -803,7 +804,7 @@ def test_developer_delete_purges_prompt_evidence_audio_screen_frames_and_vectors
     reminders.assert_called_once_with('u', 'c')
     frame_evidence.delete_conversation_and_frame_evidence.assert_called_once_with('u', 'c')
     vector_db.delete_vector.assert_called_once_with('u', 'c')
-    vector_db.delete_transcript_chunk_vectors.assert_called_once_with('u', 'c')
+    vector_db.delete_transcript_chunk_vectors.assert_called_once_with('u', 'c', raise_on_failure=True)
 
 
 def test_developer_delete_commits_tombstone_before_cleanup_failure(store, monkeypatch):

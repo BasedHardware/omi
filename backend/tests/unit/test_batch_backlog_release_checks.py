@@ -788,6 +788,7 @@ def test_a_later_upload_passes_a_part_whose_earlier_part_stays_held(world):
     world.store.rows['jobs', 'part-2']['projection_binding'].update(own)
     gpu(world, 'later', capture=2000, enqueued_at=NOW + 1, ready_at=NOW - 3600)
     assert release(world)['segment_id'] == 'later'
+    assert world.store.rows['jobs', 'part-1']['merge_pending'] is True
     assert release(world) is None and world.store.rows['jobs', 'part-2']['merge_pending'] is True
 
 

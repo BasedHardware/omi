@@ -18,6 +18,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from urllib3.exceptions import ProtocolError
 
 from database import vector_db
 from database.legal_holds import DestructiveOperationInProgress
@@ -53,6 +54,42 @@ def test_upsert_action_item_vectors_batch_degrades_to_zero(embeddings_down):
         {'action_item_id': 'task-2', 'description': 'Write the test'},
     ]
     assert vector_db.upsert_action_item_vectors_batch('uid-1', items) == 0
+
+
+@pytest.mark.parametrize('batch', [False, True])
+@pytest.mark.parametrize('outcome', ['recovered', 'exhausted', 'permanent', 'throttled', 'transport'])
+def test_task_upsert_retries_only_the_provider_write(monkeypatch, batch, outcome):
+    scoped = MagicMock()
+    scoped.upsert.side_effect = {
+        'recovered': [TimeoutError(), {}],
+        'throttled': [vector_db.pinecone.PineconeApiException(status=429), {}],
+        'transport': [ProtocolError(), {}],
+        'exhausted': [TimeoutError(), TimeoutError()],
+        'permanent': [ValueError('invalid payload')],
+    }[outcome]
+    embeddings = MagicMock()
+    embeddings.embed_query.return_value = [0.1]
+    embeddings.embed_documents.return_value = [[0.1]]
+    monkeypatch.setattr(vector_db, 'index', MagicMock())
+    monkeypatch.setattr(vector_db, 'owner_index', lambda *a, **k: scoped)
+    monkeypatch.setattr(vector_db, 'embeddings', embeddings)
+    monkeypatch.setattr(vector_db, 'external_write_fence', lambda *a, **k: nullcontext())
+
+    recovered = outcome in ('recovered', 'throttled', 'transport')
+    if batch:
+        result = vector_db.upsert_action_item_vectors_batch('u', [{'action_item_id': 'a', 'description': 'task'}])
+        assert result == (1 if recovered else 0)
+        embeddings.embed_documents.assert_called_once_with(['task'])
+    else:
+        result = vector_db.upsert_action_item_vector('u', 'a', 'task')
+        assert result == ([0.1] if recovered else None)
+        embeddings.embed_query.assert_called_once_with('task')
+
+    calls = scoped.upsert.call_args_list
+    assert len(calls) == (1 if outcome == 'permanent' else 2)
+    assert calls[0] == calls[-1]
+    assert calls[0].kwargs['namespace'] == 'ns4'
+    assert calls[0].kwargs['vectors'][0]['id'] == 'u-ai-a'
 
 
 @pytest.fixture

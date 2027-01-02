@@ -9,12 +9,13 @@ import math
 import time
 from typing import Any
 
+import stripe
 from google.cloud import firestore
 from database import processing_backlog as store, conversations as conversations_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from models.conversation import Conversation
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
-from utils import backlog_release, funded_processing
+from utils import backlog_release, billing_reads, funded_processing
 from utils.processing_backlog import choose, is_active, rolls
 from utils.conversations import speaker_budget
 from utils.conversations.process_conversation import process_conversation
@@ -611,15 +612,16 @@ def _stripe_status(subscription_id, *, attempts: int = 3) -> str | None:
         return None
     for attempt in range(attempts):
         try:
-            import stripe
-
-            return (stripe.Subscription.retrieve(subscription_id).to_dict() or {}).get('status')
+            client = billing_reads.recovery_stripe_client()
+            return (client.subscriptions.retrieve(subscription_id).to_dict() or {}).get('status')
         except Exception as error:
             logger.warning(
                 'event=processing_backlog outcome=conversion_status_unavailable attempt=%d exception_type=%s',
                 attempt + 1,
                 type(error).__name__,
             )
+            if isinstance(error, (stripe.InvalidRequestError, stripe.AuthenticationError, stripe.PermissionError)):
+                break
             if attempt + 1 < attempts:
                 time.sleep(0.5 * (attempt + 1))
     record_backlog_choice('conversion', BacklogChoiceOutcome.ERROR)

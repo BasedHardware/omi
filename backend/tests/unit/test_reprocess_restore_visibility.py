@@ -114,9 +114,19 @@ def _count_restore_registrations(monkeypatch):
 
 def test_successful_reprocess_restores_with_exactly_one_obligation(reprocess, monkeypatch):
     registrations = _count_restore_registrations(monkeypatch)
+    visibility = []
+    original_submit = processor.submit_with_context
 
+    def submit(pool, fn, *args, **kwargs):
+        if fn is processor.save_structured_vector:
+            visibility.append(reprocess.rows[ROW_PATH]['discarded'])
+            return
+        return original_submit(pool, fn, *args, **kwargs)
+
+    monkeypatch.setattr(processor, 'submit_with_context', submit)
     processed = _call()
 
+    assert visibility == [False]
     assert registrations == [True]
     assert reprocess.rows[ROW_PATH]['discarded'] is False
     assert processed.discarded is False

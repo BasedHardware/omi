@@ -119,7 +119,7 @@ def backdate_stock(client: firestore.Client, *, span: float, newest_age: float) 
     The seed commits its whole stock in the minutes before a run, so every old row would carry a commit
     stamp of the same quarter hour. In production the unfinished rows are spread over days, and that is
     what the follow-up scan's cursor (ordered by commit stamp, each process starting at its own point
-    of the range) and its read of recent commits both go by. Only ``committed_at`` is rewritten, in the
+    of the range) uses. Only ``committed_at`` is rewritten, in the
     order the rows were committed in; the newest ends ``newest_age`` seconds ago. Returns rows changed."""
     results = client.collection(f'{NAMESPACE}_results')
     rows = sorted(

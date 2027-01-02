@@ -1,6 +1,9 @@
 import sys
 from datetime import datetime, timezone
 from types import ModuleType, SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
 
 from models.conversation import DeleteActionItemRequest
 from routers import conversations as conversations_router
@@ -69,3 +72,26 @@ def test_tasks_without_an_armed_reminder_send_nothing(monkeypatch):
     assert deleted == ['no-due', 'done']
     assert vectors == ['no-due', 'done']
     assert cancelled == []
+
+
+def test_vector_failure_keeps_both_task_copies(monkeypatch):
+    item = _Item('Send the budget')
+    conversation = SimpleNamespace(structured=SimpleNamespace(action_items=[item]))
+    monkeypatch.setattr(conversations_router, '_get_valid_conversation_by_id', lambda *a: conversation)
+    monkeypatch.setattr(conversations_router, 'deserialize_conversation', lambda row: row)
+    monkeypatch.setattr(
+        conversations_router.action_items_db,
+        'get_action_items_by_conversation',
+        lambda *a: [{'id': 'a', 'description': item.description}],
+    )
+    update, delete, vector = Mock(), Mock(), Mock(side_effect=TimeoutError)
+    monkeypatch.setattr(conversations_router.conversations_db, 'update_conversation_action_items', update)
+    monkeypatch.setattr(conversations_router.action_items_db, 'delete_action_item', delete)
+    monkeypatch.setattr(conversations_router, 'delete_action_item_vector', vector)
+    with pytest.raises(TimeoutError):
+        conversations_router.delete_action_item(
+            DeleteActionItemRequest(description=item.description, completed=False), 'conv-1', uid=UID
+        )
+    vector.assert_called_once_with(UID, 'a')
+    update.assert_not_called()
+    delete.assert_not_called()

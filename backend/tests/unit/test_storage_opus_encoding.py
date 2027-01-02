@@ -105,6 +105,43 @@ class TestOpusEncodeDecode:
 class TestOpusDecodeErrorHandling:
     """Tests for decode_opus_to_pcm error handling with malformed data."""
 
+    def test_zero_length_packet_expansion_is_rejected_before_decode(self):
+        blob = struct.pack('<II', 100_000, 640) + struct.pack('<H', 0) * 100_000
+        with patch.object(audio_opus, '_get_opuslib') as opuslib:
+            with pytest.raises(ValueError):
+                storage_mod.decode_opus_to_pcm(blob)
+        opuslib.assert_not_called()
+
+    def test_packet_count_above_the_unit_ceiling_is_rejected(self):
+        count = audio_opus.MAX_OPUS_DECODE_PACKETS + 1
+        blob = struct.pack('<II', count, count * 640) + struct.pack('<H', 0) * count
+        with pytest.raises(ValueError, match='exceeds'):
+            storage_mod.decode_opus_to_pcm(blob)
+
+    def test_packet_count_that_cannot_fit_the_blob_is_rejected(self):
+        with pytest.raises(ValueError, match='cannot fit'):
+            storage_mod.decode_opus_to_pcm(struct.pack('<II', 1000, 640_000) + b'\x00\x00')
+
+    @requires_native_opus
+    @pytest.mark.parametrize('claimed', [2, 640, 1279, 1282])
+    def test_lying_pcm_length_is_rejected(self, claimed):
+        '''Two frames: a shorter claim would drop a whole frame, and odd or longer claims are impossible.'''
+        blob = bytearray(storage_mod.encode_pcm_to_opus(b'\x00' * 1280))
+        struct.pack_into('<I', blob, 4, claimed)
+        with pytest.raises(ValueError):
+            storage_mod.decode_opus_to_pcm(bytes(blob))
+
+    @requires_native_opus
+    def test_overstated_length_within_the_last_frame_is_rejected(self):
+        blob = bytearray(storage_mod.encode_pcm_to_opus(b'\x00' * 640))
+        struct.pack_into('<I', blob, 4, 642)
+        with pytest.raises(ValueError):
+            storage_mod.decode_opus_to_pcm(bytes(blob))
+
+    @requires_native_opus
+    def test_shortest_partial_frame_still_decodes(self):
+        assert len(storage_mod.decode_opus_to_pcm(storage_mod.encode_pcm_to_opus(b'\x00' * 642))) == 642
+
     def test_truncated_header_raises(self):
         """Data shorter than 8 bytes raises ValueError."""
         with pytest.raises(ValueError, match="too short"):

@@ -60,6 +60,7 @@ from config.pusher_creator_filter import creator_filter_first_enabled
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversations import get_conversations
 from database._client import db as firestore_db
+from utils.async_tasks import gather_safe
 from utils.memory.memory_service import MemoryService
 from database.redis_db import (
     get_app_cache_by_id,
@@ -1003,7 +1004,14 @@ def get_app_money_made(app_id: str) -> dict[str, int | float]:
 
 
 def upsert_app_payment_link(
-    app_id: str, is_paid_app: bool, price: Any, payment_plan: str, uid: str, previous_price: float | None = None
+    app_id: str,
+    is_paid_app: bool,
+    price: Any,
+    payment_plan: str,
+    uid: str,
+    previous_price: float | None = None,
+    *,
+    pending_patch: dict | None = None,
 ):
     if not is_paid_app:
         logger.info(f"App is not a paid app, app_id: {app_id}")
@@ -1015,55 +1023,67 @@ def upsert_app_payment_link(
 
     app_data = get_app_by_id_db(app_id)
     if not app_data:
+        if pending_patch is not None:
+            raise HTTPException(404, "App not found")
         logger.warning(f"App is not found, app_id: {app_id}")
         return None
 
-    projection = resolve_marketplace_app(app_data, app_data.get('uid') == uid and not app_data.get('approved'))
+    projection = resolve_marketplace_app(
+        app_data, app_data.get('uid') == uid and (not app_data.get('approved') or bool(app_data.get('private')))
+    )
     app = _safe_build_app(projection) if projection else None
     if not app:
+        if pending_patch is not None:
+            raise HTTPException(422, "Invalid paid app")
         logger.warning(f"Cannot upsert payment link for malformed app, app_id: {app_id}")
         return None
 
-    if previous_price and previous_price == price:
+    if previous_price == price and app.payment_link:
         logger.info(f"App price is existing, app_id: {app_id}")
         return app
 
-    # A paid app needs a positive numeric price before we can build a Stripe link. update_app passes the
-    # raw request price straight through, so a null price (is_paid toggled on without a price) or a
-    # non-numeric value would reach int(price * 100) below and raise, 500ing the update. Treat any
-    # non-positive or non-numeric price like the existing price==0 case: skip link creation, no crash.
+    # Reject invalid edits before writing. Standalone repair skips malformed legacy prices.
     if not isinstance(price, (int, float)) or isinstance(price, bool) or price <= 0:
+        if pending_patch is not None:
+            raise HTTPException(422, "Paid apps require a positive price")
         logger.error(f"App price is missing or not a positive number, app_id: {app_id}")
         return app
 
-    # create recurring payment link
-    if payment_plan == 'monthly_recurring':
-        stripe_acc_id: str = get_stripe_connect_account_id(uid) or ''
+    stripe_acc_id = get_stripe_connect_account_id(uid)
+    if not stripe_acc_id:
+        if pending_patch is not None:
+            raise HTTPException(409, 'Connect a Stripe account before changing paid app pricing')
+        logger.error("Missing Connect account for paid app app_id=%s", app_id)
+        return app
 
-        # product
-        if not app.payment_product_id:
-            payment_product = stripe.create_product(f"{app.name} Monthly Plan", app.description, app.image)
-            app.payment_product_id = payment_product.id
-
-        # price
-        payment_price = stripe.create_app_monthly_recurring_price(app.payment_product_id, int(round(price * 100)))
-        app.payment_price_id = payment_price.id
-
-        # payment link
-        payment_link = stripe.create_app_payment_link(app.payment_price_id, app.id, stripe_acc_id)
-        app.payment_link_id = payment_link.id
-        app.payment_link = payment_link.url
-
-    update_app_in_db(
-        {
-            'id': app_id,
-            'payment_product_id': app.payment_product_id,
-            'payment_price_id': app.payment_price_id,
-            'payment_link_id': app.payment_link_id,
-            'payment_link': app.payment_link,
-        }
-    )
+    old_link_id = app.payment_link_id
+    if not app.payment_product_id:
+        app.payment_product_id = stripe.create_product(f"{app.name} Monthly Plan", app.description, app.image).id
+    app.payment_price_id = stripe.create_app_monthly_recurring_price(app.payment_product_id, int(round(price * 100))).id
+    payment_link = stripe.create_app_payment_link(app.payment_price_id, app.id, stripe_acc_id)
+    app.payment_link_id = payment_link.id
+    app.payment_link = payment_link.url
+    fields = {
+        'payment_product_id': app.payment_product_id,
+        'payment_price_id': app.payment_price_id,
+        'payment_link_id': app.payment_link_id,
+        'payment_link': app.payment_link,
+    }
+    if pending_patch is not None:
+        # PATCH saves the price and link together, then retires the old link.
+        pending_patch.update(fields)
+    else:
+        update_app_in_db({'id': app_id, **fields})
+        retire_app_payment_link(old_link_id)
     return app
+
+
+def retire_app_payment_link(link_id: str | None) -> None:
+    if link_id:
+        try:
+            stripe.deactivate_app_payment_link(link_id)
+        except Exception as error:
+            logger.warning("Could not retire replaced payment link %s: %s", link_id, type(error).__name__)
 
 
 def get_is_user_paid_app(app_id: str, uid: str):
@@ -1322,7 +1342,6 @@ def update_personas_async(uid: str):
     if not can_update_persona(uid):
         logger.info(f"[PERSONAS] Rate limited - uid={uid} already updated today")
         return
-
     logger.info(f"[PERSONAS] Starting persona updates in background thread for uid={uid}")
     personas = get_omi_personas_by_uid_db(uid)
     if personas:
@@ -1333,17 +1352,15 @@ def update_personas_async(uid: str):
 
         async def _batch():
             # Read once, before anything is generated: a failed read then costs no generation and not the day.
-            private = any(
-                persona.get('private_sources') != 'public_only' and _prompt_is_refreshed(persona)
-                for persona in personas
-            )
+            private = any(p.get('private_sources') != 'public_only' and _prompt_is_refreshed(p) for p in personas)
             try:
                 recent = await _recent_conversations(uid) if private else None
             except ConversationMarkersUnavailable:
                 await run_blocking(db_executor, clear_persona_update_timestamp, uid, mark)
                 logger.warning(f"[PERSONAS] Conversations could not be read for uid={uid}")
                 return
-            await asyncio.gather(*[update_persona_prompt(persona, recent=recent) for persona in personas])
+            updates = (update_persona_prompt(p, recent=recent) for p in personas)
+            await gather_safe(*updates, label='persona_refresh', max_concurrency=4)
 
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)

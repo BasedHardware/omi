@@ -202,7 +202,7 @@ func quietEligible(row document) bool {
 		return false
 	}
 	source := field[string](row, "source")
-	return (source == "omi" || source == "phone") && field[string](row, "status") == string(rules.InProgress) &&
+	return (source == "omi" || source == "phone" || source == "desktop") && field[string](row, "status") == string(rules.InProgress) &&
 		!field[bool](row, "deleted") && !field[bool](row, "is_deleted") && !field[bool](row, "discarded") &&
 		!field[bool](row, "is_locked") && field[string](row, "data_protection_level") != "private" &&
 		field[string](row, "sync_merged_into") == "" && field[string](row, "finalization_job_id") == ""

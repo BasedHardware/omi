@@ -10,6 +10,8 @@ this store owns documents only -- list-shaping policy lives at the callers
 from __future__ import annotations
 
 from copy import deepcopy
+from config.action_item_reminder_policy import task_day_bounds
+from config.action_item_reminder_policy import effective_due_at
 from time import time_ns
 from config.action_item_identity import action_item_refresh_preserve_enabled
 from database import action_item_refresh_policy as policy
@@ -29,7 +31,7 @@ from database.ports.action_items import (
 from database.ports.base import Page
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import logging
 import os
 from typing import Any, Dict, Iterable, List, Optional, Protocol, Tuple, cast, overload
@@ -38,6 +40,7 @@ from database.dream_dirty import after_write
 from google.api_core.exceptions import (
     DeadlineExceeded as FirestoreDeadlineExceeded,
     GoogleAPICallError,
+    FailedPrecondition,
     InvalidArgument,
     NotFound,
 )
@@ -442,6 +445,7 @@ ACTION_ITEMS_LIST_SELECT_FIELDS = (
     'workstream_id',
     'owner',
     'due_at',
+    'due',
     'due_confidence',
     'source',
     'priority',
@@ -498,11 +502,12 @@ def _coerce_item_datetime(val: Any, default: Optional[datetime]) -> Optional[dat
 
 def _action_item_list_sort_key(item: Dict[str, Any]) -> tuple:
     """Active-first product order (see get_action_items)."""
-    due = _coerce_item_datetime(item.get('due_at'), datetime.max.replace(tzinfo=timezone.utc))
+    instant = effective_due_at(item.get('due_at'), item.get('due'))
+    due = _coerce_item_datetime(instant, datetime.max.replace(tzinfo=timezone.utc))
     created = _coerce_item_datetime(item.get('created_at'), datetime.min.replace(tzinfo=timezone.utc))
     return (
         bool(item.get('completed')),
-        item.get('due_at') is None,
+        instant is None,
         due,
         -(created.timestamp()),
     )
@@ -874,6 +879,48 @@ def get_action_items(
             done = [item for item in done if item['id'] not in seen]
             action_items = active + done
 
+    if due_ordered and not _out_of_budget():
+        # Equality-only filters use Firestore index merging. Rank both precisions before slicing.
+        dates = db.collection('users').document(uid).collection(action_items_collection)
+        dates = dates.where(filter=FieldFilter('due.kind', '==', 'date'))
+        if conversation_id is not None:
+            dates = dates.where(filter=FieldFilter('conversation_id', '==', conversation_id))
+        if completed is not None:
+            dates = dates.where(filter=FieldFilter('completed', '==', completed))
+        rows, docs = _stream_action_items_bounded(
+            dates,
+            max_docs=_ACTION_ITEMS_LIST_HARD_MAX,
+            budget=budget,
+            extra_fields=extra_fields,
+            preserve_missing_owner=preserve_missing_owner,
+        )
+        total_docs += docs
+        lower = _coerce_item_datetime(due_start_date, None)
+        upper = _coerce_item_datetime(due_end_date, None)
+        created_lower = _coerce_item_datetime(start_date, None)
+        created_upper = _coerce_item_datetime(end_date, None)
+        seen_ids = {row.get('id') for row in action_items if row.get('id') is not None}
+        for row in rows:
+            row_id = row.get('id')
+            if row_id is not None and row_id in seen_ids:
+                continue
+            bounds = task_day_bounds(row.get('due'))
+            if not bounds or (completed is None and not fill_with_completed and row.get('completed')):
+                continue
+            if created_lower is not None or created_upper is not None:
+                created_at = _coerce_item_datetime(row.get('created_at'), None)
+                if created_at is None:
+                    continue
+                if created_lower is not None and created_at < created_lower:
+                    continue
+                if created_upper is not None and created_at > created_upper:
+                    continue
+            if (lower is None or bounds[1] > lower) and (upper is None or bounds[0] <= upper):
+                action_items.append(row)
+                if row_id is not None:
+                    seen_ids.add(row_id)
+        action_items.sort(key=_action_item_list_sort_key)
+
     record_firestore_read(
         FirestoreReadFamily.ACTION_ITEMS_LIST,
         FirestoreReadMode.BOUNDED,
@@ -1043,6 +1090,48 @@ def _unchanged_action_item_patch(current: Dict[str, Any], patch: Dict[str, Any])
     )
 
 
+EXPORT_CLAIM_TTL = timedelta(minutes=15)
+
+
+def claim_action_item_export(uid: str, item_id: str) -> str:
+    """Reserve a direct cloud create before contacting the provider.
+
+    Claims carry a bounded lease (``EXPORT_CLAIM_TTL``) so concurrent retries do
+    not double-create while a crashed worker or transient 5xx cannot wedge an
+    action item permanently.
+    """
+    ref = db.collection('users').document(uid).collection(action_items_collection).document(item_id)
+
+    def claim(transaction: firestore.Transaction) -> str:
+        snapshot = ref.get(transaction=transaction)
+        if not snapshot.exists:
+            return 'missing'
+        data = typed_doc(snapshot)
+        if data.get('exported') is True:
+            return 'already_exported'
+        now = datetime.now(timezone.utc)
+        if data.get('export_claim') == 'creating':
+            claimed_at = data.get('export_claim_at')
+            if isinstance(claimed_at, datetime):
+                if claimed_at.tzinfo is None:
+                    claimed_at = claimed_at.replace(tzinfo=timezone.utc)
+                if now - claimed_at < EXPORT_CLAIM_TTL:
+                    return 'in_progress'
+        transaction.update(ref, {'export_claim': 'creating', 'export_claim_at': now})
+        return 'claimed'
+
+    return run_in_transaction(db, claim)
+
+
+def release_action_item_export_claim(uid: str, item_id: str) -> None:
+    """Allow retry only after a known non-create. Never recreate a deleted item."""
+    ref = db.collection('users').document(uid).collection(action_items_collection).document(item_id)
+    try:
+        ref.update({'export_claim': firestore.DELETE_FIELD, 'export_claim_at': firestore.DELETE_FIELD})
+    except NotFound:
+        pass
+
+
 @after_write('action_items')
 def update_action_item(
     uid: str, action_item_id: str, update_data: Dict[str, Any], *, expected_chat_state: Optional[Dict[str, Any]] = None
@@ -1166,7 +1255,7 @@ def _remove(uid: str, ids: list[str]) -> int:
 
     count = 0
 
-    def write(tx):
+    def write(tx, *, side_receipts=False):
         nonlocal count
         rows = {snap.id: typed_doc(snap) for snap in db.get_all(refs, transaction=tx) if snap.exists}
         # A commit whose reply was lost can leave a retry with no rows.
@@ -1183,6 +1272,17 @@ def _remove(uid: str, ids: list[str]) -> int:
         )
         control = user.collection(TASK_INTELLIGENCE_CONTROL_COLLECTION).document(TASK_INTELLIGENCE_CONTROL_DOCUMENT)
         generation = typed_doc(control.get(transaction=tx)).get('account_generation', 0) if snapshots else 0
+        if side_receipts:
+            for task_id, row in rows.items():
+                tx.set(
+                    user.collection('action_item_deletions').document(task_id),
+                    {
+                        'description_key': policy.key(row.get('description')),
+                        'conversation_id': row.get('conversation_id'),
+                        'generation': row.get('account_generation', 0),
+                    },
+                )
+            snapshots = []
         for snap in snapshots:
             if not snap.exists or typed_doc(snap).get('deleted'):
                 continue
@@ -1215,12 +1315,16 @@ def _remove(uid: str, ids: list[str]) -> int:
         record_fallback(
             component='conversation_notes',
             from_mode='task_delete_with_receipt',
-            to_mode='task_delete_only',
+            to_mode='task_delete_side_receipt',
             reason='other',
             outcome='degraded',
         )
-        FirestoreActionItems(uid, firestore_client=db).delete_documents(ids)
-        return count
+        try:
+            with fenced_action_item_commit(uid):
+                run_in_transaction(db, lambda tx: write(tx, side_receipts=True))
+        except Exception as exc:
+            logger.warning('action_item_delete_receipt_failed type=%s', type(exc).__name__)
+            return 0
     for i in ids:
         _purge_proactivity_source(uid, i)
     if count:
@@ -1874,20 +1978,34 @@ class FirestoreActionItems:
         now = datetime.now(timezone.utc)
         for entry in updates:
             doc_ref = action_items_ref.document(entry['id'])
+            existing = self._read(doc_ref)
+            if not existing.exists:
+                result.missing_ids.append(entry['id'])
+                continue
+            existing_data = typed_doc(existing)
+            base = entry.get('base_updated_at')
             update_data = _prepare_action_item_for_write(entry['data'], partial=True)
-            update_data['updated_at'] = now
             if update_data.get('exported') is True:
                 update_data['sync_requested'] = False
-            if update_data.get('completed') is True:
-                existing = self._read(doc_ref)
-                if not existing.exists:
-                    result.missing_ids.append(entry['id'])
-                    continue
-                existing_data = typed_doc(existing)
-                if existing_data.get('completed') is True:
-                    update_data['completed_at'] = existing_data.get('completed_at')
+            if update_data.get('completed') is True and existing_data.get('completed') is True:
+                update_data['completed_at'] = existing_data.get('completed_at')
+            if (base is not None and base != existing_data.get('updated_at')) or _unchanged_action_item_patch(
+                existing_data, update_data
+            ):
+                result.noop_ids.append(entry['id'])
+                continue
+            update_data['updated_at'] = now
+            # Close the race between comparing the application timestamp and committing the patch.
+            options = (
+                {'option': self.client.write_option(last_update_time=existing.update_time)} if base is not None else {}
+            )
             try:
-                self._document_write(doc_ref, 'update', update_data)
+                self._document_write(doc_ref, 'update', update_data, **options)
+            except FailedPrecondition:
+                if base is None:
+                    raise
+                result.noop_ids.append(entry['id'])
+                continue
             except NotFound:
                 result.missing_ids.append(entry['id'])
                 continue

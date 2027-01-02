@@ -453,7 +453,7 @@ def test_a_merge_source_stays_until_its_owners_tasks_have_moved():
     delete_source.assert_not_called()
 
 
-@pytest.mark.parametrize('fails', ['nothing', 'choice', 'tasks', 'row'])
+@pytest.mark.parametrize('fails', ['nothing', 'choice', 'tasks', 'row', 'summary', 'chunks'])
 def test_a_rollback_is_not_complete_while_a_task_or_the_row_of_the_target_is_left(fails):
     from utils.conversations import merge_conversations as merge_mod
 
@@ -468,7 +468,8 @@ def test_a_rollback_is_not_complete_while_a_task_or_the_row_of_the_target_is_lef
         patch.object(sys.modules['database'], 'action_items', tasks, create=True),
         patch.object(merge_mod, 'MemoryService', return_value=MagicMock()),
         patch.object(merge_mod, 'delete_conversation_audio_files'),
-        patch.object(merge_mod, 'delete_vector'),
+        patch.object(merge_mod, 'delete_vector', side_effect=broken('summary')),
+        patch.object(merge_mod, 'delete_transcript_chunk_vectors', side_effect=broken('chunks')),
         patch.object(merge_mod, 'delete_action_item_vectors_batch') as task_vectors,
         patch.object(merge_mod, '_sync_source_task_reminder') as reminder,
         patch.object(merge_mod.conversations_db, 'delete_conversation', side_effect=broken('row')) as delete_row,
@@ -535,3 +536,40 @@ def test_an_owner_delete_retries_a_source_when_its_tasks_fail():
         pytest.raises(RuntimeError, match='tasks'),
     ):
         _delete_conversation_and_related_data('owner', 'source', purge_sync_sources=False)
+
+
+@pytest.mark.parametrize('failure', ['delete_vector', 'delete_transcript_chunk_vectors'])
+@pytest.mark.parametrize('retain', [True, False])
+def test_merge_requires_both_search_deletes_before_finishing_source(failure, retain):
+    from utils.conversations import merge_conversations as merge
+
+    with (
+        patch.object(merge, 'MemoryService'),
+        patch.object(merge, '_delete_conversation_tasks'),
+        patch.object(merge, 'delete_vector') as summary,
+        patch.object(merge, 'delete_transcript_chunk_vectors') as chunks,
+        patch.object(merge, 'delete_conversation_with_sync_sources') as delete,
+    ):
+        getattr(merge, failure).side_effect = TimeoutError()
+        with pytest.raises(TimeoutError):
+            merge._delete_conversation_and_related_data('uid', 'cid', retain_capture=retain)
+    summary.assert_called_once_with('uid', 'cid')
+    if failure != 'delete_vector':
+        chunks.assert_called_once_with('uid', 'cid', raise_on_failure=True)
+    delete.assert_not_called()
+
+
+def test_merge_cleanup_keeps_task_ids_for_retry_on_vector_failure():
+    from utils.conversations import merge_conversations as merge
+
+    tasks = sys.modules['database.action_items']
+    with (
+        patch.object(merge, 'MemoryService'),
+        patch.object(tasks, 'get_action_items_by_conversation', return_value=[{'id': 'a'}, {'id': 'b'}]),
+        patch.object(tasks, 'delete_action_items_for_conversation') as delete,
+        patch.object(merge, 'delete_action_item_vectors_batch', side_effect=TimeoutError) as vectors,
+        pytest.raises(TimeoutError),
+    ):
+        merge._delete_conversation_and_related_data('uid', 'cid')
+    vectors.assert_called_once_with('uid', ['a', 'b'])
+    delete.assert_not_called()

@@ -85,6 +85,7 @@ def real_sync(world, monkeypatch, source_documents):
         lambda uid, tid, patch: world.store.rows[task_path(tid)].update(patch),
     )
     monkeypatch.setattr(task_sync.action_items_db, 'batch_set_sync_requested', request_sync)
+    monkeypatch.setattr(task_sync.action_items_db, 'claim_action_item_export', lambda *_: 'claimed')
     monkeypatch.setattr(task_sync, 'create_task_internal', create)
     monkeypatch.setattr(task_sync, 'send_apple_reminders_sync_push_async', apple)
     monkeypatch.setattr(flow, 'auto_sync_action_items_batch', task_sync.auto_sync_action_items_batch)

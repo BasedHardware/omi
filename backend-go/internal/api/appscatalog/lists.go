@@ -33,6 +33,7 @@ type (
 type appList struct {
 	views     []view
 	hideLinks bool
+	viewer    string
 }
 
 // catalogGroup is one group of a grouped catalog response.
@@ -61,7 +62,7 @@ type catalogMeta struct {
 // approved serves GET /v1/approved-apps: the public catalog as a flat list.
 func (s *Service) approved(ctx context.Context, call apix.Call, request listRequest) (appList, error) {
 	views, err := s.publicViews(ctx, call, request.reviews)
-	return appList{views: views, hideLinks: s.hidesLinks(request.client)}, refused(err)
+	return appList{views: views, viewer: call.AudienceUID(), hideLinks: s.hidesLinks(request.client)}, refused(err)
 }
 
 // popular serves GET /v1/apps/popular: the approved popular apps, most installed first.
@@ -88,7 +89,7 @@ func (s *Service) popular(ctx context.Context, call apix.Call, request listReque
 		}
 	}
 	views = pick(views, rules.ByInstalls(items(views)))
-	return appList{views: views, hideLinks: s.hidesLinks(request.client)}, nil
+	return appList{views: views, viewer: call.Tenant(), hideLinks: s.hidesLinks(request.client)}, nil
 }
 
 // mine serves GET /v1/apps: the public catalog plus the viewer's own private and
@@ -131,7 +132,7 @@ func (s *Service) mine(ctx context.Context, call apix.Call, request listRequest)
 	if request.reviews {
 		views = pick(views, rules.ByWeightedRating(items(views)))
 	}
-	return appList{views: views, hideLinks: s.hidesLinks(request.client)}, nil
+	return appList{views: views, viewer: call.Tenant(), hideLinks: s.hidesLinks(request.client)}, nil
 }
 
 // viewerSlice is what the viewer holds beyond the public catalog.

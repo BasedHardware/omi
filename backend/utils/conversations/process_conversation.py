@@ -3751,9 +3751,9 @@ def _process_conversation_steps(
                     return
                 if insights_gained > 0:
                     record_usage(uid, insights_gained=insights_gained)
-            # Durable finalization owns indexing for deferred work and replays.
-            if not defer_derived_effects and not is_reprocess and not is_server_minimum(conversation):
-                submit_with_context(postprocess_executor, save_structured_vector, uid, conversation)
+            # Deferred finalization and smart-merge survivor refresh each own their indexing checkpoint.
+            if not defer_derived_effects and smart_merge_refresh is None and not is_server_minimum(conversation):
+                submit_when_permanent(save_structured_vector, uid, conversation)
             effects_transcript = (
                 derived_effects_transcript_digest(conversation.transcript_segments) if is_reprocess else None
             )

@@ -85,6 +85,9 @@ def _preserve_registered_audio(conversation: Mapping[str, Any]) -> bool:
     return bool(
         conversation.get('audio_files')
         or conversation.get(GO_SESSION_BINDING)
+        or conversation.get('listen_audio_writers')
+        or 'listen_audio_revision' in conversation
+        or conversation.get('listen_audio_revisions')
         or conversation.get('mobile_batch_archived')
         or any(str(k).startswith('custody:') for k in conversation.get('record_upload_sessions') or {})
         or mobile_batch_guard.waiting(conversation, _now())

@@ -433,6 +433,10 @@ _EXACT_FETCH_DECODE_REASONS: dict[str, FetchDecodeFailureReason] = {
 _PREFIX_FETCH_DECODE_REASONS: tuple[tuple[str, FetchDecodeFailureReason], ...] = (
     ('Opus data too short:', FetchDecodeFailureReason.OPUS_STREAM_TRUNCATED),
     ('Truncated Opus data:', FetchDecodeFailureReason.OPUS_STREAM_TRUNCATED),
+    ('Opus packet count ', FetchDecodeFailureReason.OPUS_PACKET_INVALID),
+    ('Invalid PCM16 length in Opus header:', FetchDecodeFailureReason.OPUS_PACKET_INVALID),
+    ('Opus header length ', FetchDecodeFailureReason.RETAINED_PCM_LENGTH_MISMATCH),
+    ('Opus header claims ', FetchDecodeFailureReason.RETAINED_PCM_LENGTH_MISMATCH),
 )
 
 

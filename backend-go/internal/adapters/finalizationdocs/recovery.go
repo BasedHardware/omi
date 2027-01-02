@@ -34,7 +34,9 @@ func prepareRecovery(tx *docstore.Tx, req finalization.AdmissionRequest, row doc
 	deadline := quietDeadline(row, rules.QuietTimeout(quietSeconds(row, "listen_quiet_timeout_seconds")))
 	facts.QuietDeadlinePassed = !deadline.IsZero() && !deadline.After(now)
 	facts.LastSpeech = speechTime(row)
-	facts.RecoverySource = quietEligible(row)
+	// Only a quiet check stamps the timeout, so desktop rows older than it stay out of recovery.
+	_, armed := row["listen_quiet_timeout_seconds"]
+	facts.RecoverySource = quietEligible(row) && (armed || field[string](row, "source") != "desktop")
 	facts.RecoveryContentBounded = boundedAudio(row)
 	facts.LocalPending = field[string](row, "processing_state") == "local_pending"
 	facts.TerminalNoDerived = field[bool](row, "terminal_no_derived_effects")

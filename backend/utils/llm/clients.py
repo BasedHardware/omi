@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
@@ -388,28 +389,33 @@ class _OpenAIEmbeddingsProxy:
 
     @staticmethod
     def _is_key_failure(e: Exception) -> bool:
-        # A user's BYOK OpenAI key being out of quota / invalid / rate-limited must not
-        # silently break memory search (it would return empty). Detect those and fall
-        # back to Omi's key instead. Heuristic on the error text — embeddings have no
-        # typed error here, and a false positive only means one extra default-key call.
-        s = str(e).lower()
-        return any(
-            k in s
-            for k in (
-                'insufficient_quota',
-                'exceeded your current quota',
-                'invalid_api_key',
-                'incorrect api key',
-                'invalid api key',
-                'model_not_found',
-                'does not have access to model',
-                'permissiondeniederror',
-                'permission denied',
-                '403 forbidden',
-                'error code: 403',
-                'rate_limit',
-                ' 429',
-                ' 401',
+        # A quota refusal must never transfer the charge to the platform, even
+        # when the provider also mentions key permissions in its explanation.
+        status = getattr(e, 'status_code', None)
+        message = f"{getattr(e, 'code', '')} {e}".lower()
+        if isinstance(e, httpx.HTTPStatusError):
+            status = e.response.status_code
+            # raise_for_status omits the provider's error code from str(e).
+            if isinstance(e.response, httpx.Response) and e.response.is_stream_consumed:
+                message += ' ' + e.response.text.lower()
+        if status == 429 or re.search(
+            r'\b429\b|rate[_ ]?limit|insufficient_quota|exceeded your current quota', message
+        ):
+            return False
+        return (
+            status in (401, 403)
+            or bool(re.search(r'\b(?:401|403)\b', message))
+            or any(
+                marker in message
+                for marker in (
+                    'invalid_api_key',
+                    'incorrect api key',
+                    'invalid api key',
+                    'model_not_found',
+                    'does not have access to model',
+                    'permissiondeniederror',
+                    'permission denied',
+                )
             )
         )
 
@@ -424,11 +430,6 @@ class _OpenAIEmbeddingsProxy:
             return should_route_features_through_gateway()
         except RuntimeError:
             return False
-
-    def _is_gateway_key_failure(self, error: Exception) -> bool:
-        if isinstance(error, httpx.HTTPStatusError) and error.response.status_code in {401, 403, 429}:
-            return True
-        return self._is_key_failure(error)
 
     def _reraise_unless_route_absent(self, error: Exception, operation: str) -> None:
         """Swallow only "this gateway has no embeddings route" so the caller
@@ -453,7 +454,7 @@ class _OpenAIEmbeddingsProxy:
         except Exception as e:
             if byok:
                 handle_llm_error(e, 'openai', feature='embeddings', model=self._model, operation='embed_documents')
-                if self._is_gateway_key_failure(e):
+                if self._is_key_failure(e):
                     logger.warning(
                         "BYOK gateway OpenAI embeddings failed (%s); falling back to Omi key", type(e).__name__
                     )
@@ -470,7 +471,7 @@ class _OpenAIEmbeddingsProxy:
                 await handle_llm_error_async(
                     e, 'openai', feature='embeddings', model=self._model, operation='aembed_documents'
                 )
-                if self._is_gateway_key_failure(e):
+                if self._is_key_failure(e):
                     logger.warning(
                         "BYOK gateway OpenAI embeddings failed (%s); falling back to Omi key", type(e).__name__
                     )
@@ -766,6 +767,18 @@ def _get_or_create_openrouter_llm(
     return get_or_create_openai_compatible_llm('openrouter', model_name, streaming, options)
 
 
+_OPENAI_COMPLETION_LIMITS = {
+    'conv_structure': 1500,
+    'conv_action_items': 2000,
+    'conv_app_result': 2000,
+    'memories': 1500,
+    'memory_l1': 1500,
+    'knowledge_graph': 1500,
+    'external_structure': 1500,
+    'chat_extraction': 800,
+}
+
+
 def get_llm(
     feature: str,
     streaming: bool = False,
@@ -939,20 +952,28 @@ def get_llm(
     # Preserve the final route identity per invocation without mutating a cached
     # SDK client. Gateway model_name is only an auto-lane ID; prompt callers need
     # the post-profile, post-key-fallback model to decide content compatibility.
+    request_params: Dict[str, Any] = {}
+    cap = _OPENAI_COMPLETION_LIMITS.get(feature) if provider == 'openai' else None
     if isinstance(result, BaseChatModel):
-        result = result.model_copy(update={'metadata': {**(result.metadata or {}), 'omi_resolved_model': model}})
-
-    cache_params: Dict[str, Any] = {}
+        updates: Dict[str, Any] = {'metadata': {**(result.metadata or {}), 'omi_resolved_model': model}}
+        if feature == 'conv_structure' and cap is not None:
+            # Notes eligibility and loop-local transport require the concrete SDK
+            # class. ChatOpenAI serializes max_tokens as max_completion_tokens.
+            updates['max_tokens'] = cap
+            cap = None
+        result = result.model_copy(update=updates)
+    if cap is not None:
+        request_params['max_completion_tokens'] = cap
     if cache_key and supports_prompt_cache(model):
-        cache_params['prompt_cache_key'] = cache_key
+        request_params['prompt_cache_key'] = cache_key
     if prompt_cache_options and uses_explicit_cache_and_chat_sanitizer(model):
         # This is a provider request field, not a ChatOpenAI constructor field.
         # extra_body lets the OpenAI client merge it into the wire payload. It
         # must be sent even without a cache key: explicit mode with no
         # breakpoint is how unique prompts opt out of billable cache writes.
-        cache_params['extra_body'] = {'prompt_cache_options': prompt_cache_options}
-    if cache_params:
-        return result.bind(**cache_params)
+        request_params['extra_body'] = {'prompt_cache_options': prompt_cache_options}
+    if request_params:
+        return result.bind(**request_params)
     return result
 
 

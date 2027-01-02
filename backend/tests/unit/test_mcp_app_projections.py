@@ -270,9 +270,10 @@ def test_owner_price_change_updates_payment_fields_and_preserves_integration(mar
     )
     monkeypatch.setattr(apps_utils, 'stripe', stripe)
     monkeypatch.setattr(apps_utils, 'get_stripe_connect_account_id', lambda uid: 'acct_calendar')
+    write_app = Mock(side_effect=app_doc.update)
     write_payment = Mock(side_effect=app_doc.update)
     monkeypatch.setattr(apps_utils, 'update_app_in_db', write_payment)
-    monkeypatch.setattr(apps_router, 'update_app_in_db', app_doc.update)
+    monkeypatch.setattr(apps_router, 'update_app_in_db', write_app)
     monkeypatch.setattr(apps_router, 'invalidate_approved_apps_cache', lambda: None)
     monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', lambda app_id: None)
 
@@ -285,7 +286,10 @@ def test_owner_price_change_updates_payment_fields_and_preserves_integration(mar
     assert app_doc['price'] == 8
     assert app_doc['external_integration'] == original_integration
     assert {field: app_doc[field] for field in payment_fields} == payment_fields
-    write_payment.assert_called_once_with({'id': 'app-1', **payment_fields})
+    write_payment.assert_not_called()
+    write_app.assert_called_once()
+    saved_update = write_app.call_args.args[0]
+    assert {field: saved_update[field] for field in payment_fields} == payment_fields
     stripe.create_app_monthly_recurring_price.assert_called_once_with('prod_calendar', 800)
 
 

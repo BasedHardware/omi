@@ -2274,7 +2274,14 @@ _add(
     )
 )
 _add(DriverEntry('database.conversations.get_conversation_ids', base={'uid': UID}))
-_add(DriverEntry('database.conversations.get_conversation_photos', base={'uid': UID, 'conversation_id': 'conv-1'}))
+_add(
+    DriverEntry(
+        'database.conversations.get_conversation_photos',
+        base={'uid': UID, 'conversation_id': 'conv-1'},
+        domains={'include_pixels': [False, True]},
+        neutrals={'limit': _LIMIT_OPT},
+    )
+)
 _add(
     DriverEntry(
         'database.conversations.get_conversation_transcripts_by_model', base={'uid': UID, 'conversation_id': 'conv-1'}
@@ -2327,6 +2334,7 @@ _add(
         ),
         profiles=WITHOUT_PHOTOS_PROFILES,
         neutrals={
+            'fields': (None, 'select projection only; no filter or order effect'),
             'include_recordings': (False, 'post-read visibility only; same query'),
             'hide_home': (False, 'post-read visibility only; same query'),
             'capture_only': (False, 'post-read visibility only; same query'),
@@ -2496,9 +2504,21 @@ _add(
 )
 _add(
     CoveredByEntry(
+        'database.daily_summaries._date_candidates',
+        covered_by=(
+            'database.daily_summaries.get_daily_summary_by_date',
+            'database.daily_summaries.create_daily_summary',
+        ),
+        reason='Both legacy date scans page by document name, with and without a transaction.',
+    )
+)
+_add(
+    DriverEntry(
         'database.daily_summaries.create_daily_summary_if_absent',
-        covered_by=('database.daily_summaries.create_daily_summary',),
-        reason='The UUID-returning wrapper exercises the transactional date lookup with no existing marker.',
+        base={'uid': UID, 'summary_data': {'id': 'summary-1', 'date': '2026-01-01'}},
+        patchers=(
+            lambda client: unittest.mock.patch('database.daily_summaries.get_firestore_client', return_value=client),
+        ),
     )
 )
 _add(
