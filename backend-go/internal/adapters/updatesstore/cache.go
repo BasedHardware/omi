@@ -30,11 +30,17 @@ func (c cache) key(path string) string {
 
 // get reads a path. ok is false when the key is absent.
 func (c cache) get(ctx context.Context, path string) (payload string, ok bool, err error) {
+	if c.redis == nil {
+		return "", false, nil
+	}
 	return c.redis.Get(ctx, c.key(path))
 }
 
 // set writes a path with a lifetime, replacing any value.
 func (c cache) set(ctx context.Context, path, payload string, ttl time.Duration) error {
+	if c.redis == nil {
+		return nil
+	}
 	_, err := c.redis.Do(ctx, "SET", c.key(path), payload, "EX", redisx.Itoa(int64(ttl/time.Second)))
 	return err
 }
