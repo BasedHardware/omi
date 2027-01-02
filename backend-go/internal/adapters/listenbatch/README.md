@@ -62,7 +62,11 @@ New direct sessions use a 20-second message deadline, including up to
 when readiness drops, leaving a separate 24-second seal budget.
 The pusher stream must negotiate timeline v2 before conversation ID (103)
 and timestamped PCM (101). Its ACK cannot release the phone WAL. Only mapped
-original packets produce an audio receipt, after the final producer check.
+original packets produce an audio receipt. Queue it once the pack is durable and
+the producer check has run, before the relay. A relay failure or any check
+failure except account deletion still sends the receipt, then ends the socket
+without a drain. The repair debt owns the missing projection. A receipt leaves
+the queue only after its send succeeds.
 After a peer restart the next pack opens and binds a new timeline.
 An ambiguous send is never replayed. On an unsealed exit, expire only this
 producer's lease clocks. After a transient error or three-second timeout,
@@ -118,7 +122,10 @@ reversal of an existing producer token is required.
 | Overlapping writers release only their own pending token, including after cancellation. | `TestBatchEpochOverlapCancellationAndFailure` |
 | Deletion, migration, privacy generation, tombstone, device or ownership changes and missing recovery jobs refuse the claim. | `TestBatchProducerRefusesStaleAndPrivateRows` |
 | Original Opus, encrypted manifest, projection and Python wire validation agree. | `TestBatchMobileOriginalReceiptAndProjection` |
-| No ACK on incomplete objects, tombstone, privacy revocation, stale producer or pusher failure. | `TestBatchMobileNeverAcknowledgesPartialCustody` |
+| No ACK on incomplete objects or on a tombstone, privacy revocation or stale producer before the pack is durable. | `TestBatchMobileNeverAcknowledgesPartialCustody` |
+| A relay failure after the commit keeps the receipt and never stores the pack twice. | `TestReceiptSurvivesRelayFailureAfterCommit`, `TestBatchMobileDeliversReceiptWhenPusherFails` |
+| Of all check failures after the commit, only account deletion withholds the receipt. | `TestReceiptAfterCommitWithholdsOnlyForAccountDeletion` |
+| A receipt stays queued until its send succeeds. | `TestEventsStayQueuedUntilDelivered` |
 | Retry obeys the reserved destination and published generations. | `TestBatchMobileRouteRetryPinsOriginalDestinationAndGenerations` |
 | Account deletion that starts during an upload erases the generation just created, keeps an earlier one and leaves an unreadable authority to the purge. | `TestAccountDeletionDuringUploadErasesOnlyTheNewGeneration` |
 | Only an active destructive operation blocks a well-formed owner gate. | `TestBatchMobileDeletionGateHistory` |

@@ -209,3 +209,39 @@ func TestRecordingCutBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestTinyWindowNeverFailsTheFile(t *testing.T) {
+	file := Doc{"id": "f", "chunk_timestamps": []any{1.0}}
+	second := make([]byte, 32000)
+	for size := 2; size <= 16; size += 2 {
+		for name, part := range map[string]Part{
+			"window": {File: file, Windows: []Interval{{0, 0.25}, {0.5, 0.5 + (float64(size)+1)/32000}, {0.75, 1}}},
+			"file":   {File: file},
+		} {
+			var out Timeline
+			if name == "window" {
+				if err := out.Append(part, second); err != nil {
+					t.Fatal(size, err)
+				}
+			} else {
+				for _, data := range [][]byte{second[:8000], second[:size], second[:8000]} {
+					if err := out.Append(part, data); err != nil {
+						t.Fatal(size, err)
+					}
+				}
+			}
+			spans, bytes := 2, 16000
+			if size == 16 { // The shortest slice with a representable length.
+				spans, bytes = 3, 16016
+			}
+			if len(out.Spans) != spans || len(out.PCM) != bytes {
+				t.Fatalf("%s %d: %d spans, %d bytes", name, size, len(out.Spans), len(out.PCM))
+			}
+			for _, s := range out.Spans {
+				if s.Length <= 0 {
+					t.Fatal("span that no manifest reader accepts", s)
+				}
+			}
+		}
+	}
+}

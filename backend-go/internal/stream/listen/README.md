@@ -43,6 +43,7 @@ phone requires a separate immutable receipt to release original bytes.
 | Original bytes, one-shot claim, VAD, sample cursor and text barriers stay ordered through close. | `TestBatchOriginalsAndControlsPrecedeDisconnect` |
 | Long text claims pair with the next binary frame. | `TestBatchLongClaimPairsBeyondBinaryLimit` |
 | Never release an unsealed tail or persist after fence refusal. | `TestBatchNeverReleasesAnUncommittedOrFencedTail` |
+| Send receipts for stored audio even when a later step fails or the server closes, never during account deletion, and keep an unsent one queued. | `TestBatchReceiptDelivery` |
 | Keepalive, lease renewal and restart flush use the same session. | `TestBatchKeepaliveRenewAndRestart` |
 
 `TestEdgeClaimOrderMatchesPython` replays the text effects recorded by

@@ -173,10 +173,14 @@ func (a *archive) emit(event row) error {
 	return err
 }
 
-func (a *archive) Events(listen.Session) [][]byte {
-	out := a.events
-	a.events = nil
-	return out
+// Events returns receipts in order. Each stays queued until Delivered.
+func (a *archive) Events(listen.Session) [][]byte { return a.events }
+
+// Delivered retires the oldest receipt after its send succeeded.
+func (a *archive) Delivered(listen.Session) {
+	if len(a.events) != 0 {
+		a.events = a.events[1:]
+	}
 }
 
 func (a *archive) flush(ctx context.Context, session listen.Session) error {
@@ -190,33 +194,49 @@ func (a *archive) flush(ctx context.Context, session listen.Session) error {
 	if err != nil {
 		return err
 	}
-	if len(w.pcm) != 0 {
-		projection, stopProjection := context.WithTimeout(ctx, 4*time.Second)
-		defer stopProjection()
-		if !a.relay.connected() {
-			if err = a.relay.connect(projection, a.svc, a.p.binding); err != nil {
-				return err
-			}
-			if err = a.p.Check(projection, session, false); err != nil {
-				return err
-			}
-			if err = a.relay.bind(projection, a.p.binding); err != nil {
-				return err
-			}
+	return a.settle(ctx, session, w, receipt)
+}
+
+// The pack is durable here. Retire it and queue its receipt before the relay,
+// or the phone uploads the same audio again. Only account deletion withholds
+// the receipt. Any other error still ends the socket after the receipt is sent.
+func (a *archive) settle(ctx context.Context, session listen.Session, w pack, receipt row) error {
+	a.active = pack{}
+	if w.mapped {
+		checked := a.p.Check(ctx, session, false)
+		if errors.Is(checked, listen.ErrOwnerDeleting) {
+			return checked
 		}
-		if err = a.relay.forward(projection, w.start, w.pcm); err != nil {
+		if err := a.emit(row{"type": "audio_custody", "capture_root": a.root, "channel": "0", "recording_session_id": a.p.binding.Recording,
+			"client_session_id": a.p.binding.Origin, "frames": w.frames, "receipt": receipt}); err != nil {
+			return err
+		}
+		if checked != nil {
+			return checked
+		}
+	}
+	if len(w.pcm) == 0 {
+		return nil
+	}
+	return a.project(ctx, session, w)
+}
+
+// A failed projection is repaired from the debt that commit recorded.
+func (a *archive) project(ctx context.Context, session listen.Session, w pack) error {
+	projection, stop := context.WithTimeout(ctx, 4*time.Second)
+	defer stop()
+	if !a.relay.connected() {
+		if err := a.relay.connect(projection, a.svc, a.p.binding); err != nil {
+			return err
+		}
+		if err := a.p.Check(projection, session, false); err != nil {
+			return err
+		}
+		if err := a.relay.bind(projection, a.p.binding); err != nil {
 			return err
 		}
 	}
-	a.active = pack{}
-	if !w.mapped {
-		return nil
-	}
-	if err = a.p.Check(ctx, session, false); err != nil {
-		return err
-	}
-	return a.emit(row{"type": "audio_custody", "capture_root": a.root, "channel": "0", "recording_session_id": a.p.binding.Recording,
-		"client_session_id": a.p.binding.Origin, "frames": w.frames, "receipt": receipt})
+	return a.relay.forward(projection, w.start, w.pcm)
 }
 
 func (a *archive) Seal(ctx context.Context, session listen.Session) (listen.BatchSeal, error) {

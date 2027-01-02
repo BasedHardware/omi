@@ -214,3 +214,37 @@ func TestEncoder(t *testing.T) {
 		t.Fatalf("decoded %d bytes, want 32000: %v", len(decoded), err)
 	}
 }
+
+type partialSources struct{ *fake }
+
+func (partialSources) PCM(_ context.Context, _ string, p pb.Part) ([]byte, error) {
+	if p.File["id"] == "lost" {
+		return nil, pb.ErrMissing
+	}
+	return make([]byte, 64000), nil
+}
+
+func TestMissingPartNeverStampsAShortFile(t *testing.T) {
+	// Eager and unstamped: the only build that used to skip a missing part.
+	const eager = `{"schema_version":2,"uid":"u","conversation_id":"c"}`
+	owner := func(second string) doc {
+		return doc{"id": "c", "started_at": time.Unix(100, 0).UTC(), "audio_files": []any{
+			doc{"id": "kept", "chunk_timestamps": []any{101.0}}, doc{"id": second, "chunk_timestamps": []any{301.0}}}}
+	}
+	for _, payload := range []string{eager, v2} {
+		f := &fake{snapshot: snapshot{owner: owner("lost")}}
+		w := f.worker()
+		w.sources = partialSources{f}
+		run(t, w, task(t, payload, 0), 200, "dropped")
+		if f.encoded != 0 || f.published != 0 || f.stamped != 0 || f.marker != "chunks_missing" {
+			t.Fatalf("encoded %d, published %d, stamped %d, marker %q", f.encoded, f.published, f.stamped, f.marker)
+		}
+	}
+	f := &fake{snapshot: snapshot{owner: owner("also")}}
+	w := f.worker()
+	w.sources = partialSources{f}
+	run(t, w, task(t, eager, 0), 200, "done")
+	if f.stamped != 1 || len(f.spans) != 2 {
+		t.Fatalf("complete build: stamped %d, spans %v", f.stamped, f.spans)
+	}
+}

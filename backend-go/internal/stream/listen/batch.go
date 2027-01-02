@@ -55,8 +55,12 @@ type BatchSink interface {
 	Accept(context.Context, Session, BatchFrame) error
 	Control(context.Context, Session, []byte) error
 	Seal(context.Context, Session) (BatchSeal, error)
-	// Events transfers verified receipts to the session's sole client writer.
+	// Events lists verified receipts for the session's sole client writer, oldest
+	// first. A receipt stays listed until Delivered confirms its send. An Accept,
+	// Control or Seal error can follow a durable write, so it can leave receipts.
 	Events(Session) [][]byte
+	// Delivered retires the oldest listed receipt.
+	Delivered(Session)
 	Abort(Session)
 }
 
@@ -79,6 +83,7 @@ type batchRun struct {
 	stop                  chan struct{}
 	wg                    sync.WaitGroup
 	terminal, claimed     bool
+	gone                  bool // The peer closed and can no longer receive.
 	lastActivity, renewed time.Time
 }
 
@@ -186,6 +191,7 @@ func (r *batchRun) pump(ctx context.Context, input <-chan incoming) rules.Side {
 
 func (r *batchRun) receive(ctx context.Context, msg incoming) (rules.Side, bool) {
 	if msg.peer != nil {
+		r.gone = true
 		side := rules.PlanClose(rules.Event{Cause: rules.CauseClientClosed, Peer: *msg.peer}).Client
 		return r.finish(ctx, side), true
 	}
@@ -193,7 +199,7 @@ func (r *batchRun) receive(ctx context.Context, msg incoming) (rules.Side, bool)
 		return r.finish(ctx, rules.Side{Act: rules.ActClose, Code: 1009, Reason: "frame too large"}), true
 	}
 	if err := r.accept(ctx, msg); err != nil {
-		return batchFailure(err), true
+		return r.fail(err), true
 	}
 	if !r.publish() {
 		return r.finish(ctx, retryBatch()), true
@@ -266,8 +272,18 @@ func (r *batchRun) publish() bool {
 		if err := r.client.Send(r.session, Message{Text: true, Data: event}); err != nil {
 			return false
 		}
+		r.Sink.Delivered(r.session)
 	}
 	return true
+}
+
+// Audio stored before the failure still gets its receipt, except while the
+// account is being deleted.
+func (r *batchRun) fail(err error) rules.Side {
+	if !r.gone && !errors.Is(err, ErrOwnerDeleting) {
+		r.publish()
+	}
+	return batchFailure(err)
 }
 
 func (r *batchRun) finish(ctx context.Context, side rules.Side) rules.Side {
@@ -279,14 +295,14 @@ func (r *batchRun) finish(ctx context.Context, side rules.Side) rules.Side {
 	}
 	through, err := r.Sink.Seal(tail, r.session)
 	if err != nil {
-		return batchFailure(err)
+		return r.fail(err)
 	}
 	if through.ProducerToken == "" || through.ProducerToken != r.Producer.Token(r.session) || through.Frames != r.frames || through.Samples != r.samples {
 		return retryBatch()
 	}
 	// A peer that already closed cannot receive a final event. Its WAL remains
-	// recoverable. A server restart can still send a verified tail before 1012.
-	if side.Code == 1012 {
+	// recoverable. Any close this server starts can still send a verified tail.
+	if !r.gone {
 		r.publish()
 	}
 	if err := r.Producer.Disconnect(tail, r.session, dropped, r.terminal); err != nil {

@@ -108,9 +108,11 @@ func (t *Timeline) add(p Part, left float64, b []byte) error {
 	if len(t.PCM)+len(b) > Limit {
 		return ErrInvalid
 	}
+	// Fewer than 8 samples round to a zero length, which no manifest reader
+	// accepts. Skip the inaudible slice so that it cannot fail the whole file.
 	length := Round(float64(len(b)) / 32000)
 	if length <= 0 {
-		return ErrInvalid
+		return nil
 	}
 	t.Spans = append(t.Spans, Span{Text(p.File["id"]), Round(p.Wall + left), Round(float64(len(t.PCM)) / 32000), length})
 	t.PCM = append(t.PCM, b...)

@@ -44,6 +44,7 @@ The absent case removes the claim. The pending case removes chunk timestamps.
 | Interruption | Recovery | Test |
 | --- | --- | --- |
 | Late metadata or bytes | Replace only after queue acceptance, retaining scope and both counters | `TestReadiness` |
+| Any part has no audio | Publish and stamp nothing. Python skips the part in an eager unstamped build | `TestMissingPartNeverStampsAShortFile` |
 | Stamp failed after upload | Reuse the immutable sidecar and MP3 | `TestStampRecovery` |
 | Account or source changed | Refuse publication, record terminal markers only through the write gate | `TestFileAndFailures` |
 | Stale chunk identity | Reject a replaced generation | `TestPinnedSources` |
