@@ -577,6 +577,26 @@ async def day_summary_webhook(uid, summary: str, summary_json: Optional[dict] = 
         cb = get_webhook_circuit_breaker(webhook_url)
         if not cb.allow_request():
             logger.info(f'day_summary_webhook: circuit breaker open for {_redact_webhook_url(webhook_url)[:80]}')
+            summary_id = summary_json.get('id') if isinstance(summary_json, dict) else None
+            try:
+                await _authorize_unsent_dispatch()
+                await _check_before_queueing(uid, 'dev_day_summary')
+            except Exception as e:
+                if not _is_privacy_blocked(e):
+                    raise
+                logger.info(f'day_summary_webhook: skipped by privacy authority ({type(e).__name__})')
+                return
+            await run_blocking(
+                db_executor,
+                enqueue_dev_webhook_dlq,
+                webhook_name='day_summary_webhook',
+                webhook_url=webhook_url,
+                status_code=0,
+                error='circuit_open',
+                idempotency_key=str(uuid.uuid4()),
+                uid=uid,
+                payload={'id': summary_id} if summary_id else None,
+            )
             return
         try:
             response = await _post_dev_webhook(

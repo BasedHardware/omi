@@ -151,10 +151,9 @@ def test_embedding_endpoint_success():
     upload = SimpleNamespace(filename="test.wav", file=io.BytesIO(b"data"))
 
     with patch("builtins.open", mock_open()):
-        with patch.object(mod.shutil, "copyfileobj"):
-            with patch.object(mod.os.path, "exists", return_value=True):
-                with patch.object(mod.os, "remove"):
-                    result = mod.embedding_endpoint(upload)
+        with patch.object(mod.os.path, "exists", return_value=True):
+            with patch.object(mod.os, "remove"):
+                result = mod.embedding_endpoint(upload)
 
     np.testing.assert_allclose(result, [1.1, 2.2], rtol=1e-5)
     mod.embedding_inference.assert_called_once_with({"waveform": "wf", "sample_rate": 16000})
@@ -169,11 +168,10 @@ def test_embedding_endpoint_v2_success():
     upload = SimpleNamespace(filename="test_v2.wav", file=io.BytesIO(b"data"))
 
     with patch("builtins.open", mock_open()):
-        with patch.object(mod.shutil, "copyfileobj"):
-            with patch.object(mod.os.path, "exists", return_value=True):
-                with patch.object(mod.os, "remove") as mock_remove:
-                    result = mod.embedding_endpoint_v2(upload)
-                    mock_remove.assert_called_once()
+        with patch.object(mod.os.path, "exists", return_value=True):
+            with patch.object(mod.os, "remove") as mock_remove:
+                result = mod.embedding_endpoint_v2(upload)
+                mock_remove.assert_called_once()
 
     np.testing.assert_allclose(result, [3.3, 4.4], rtol=1e-5)
     mod.embedding_inference_v2.assert_called_once_with({"waveform": "wf", "sample_rate": 16000})
