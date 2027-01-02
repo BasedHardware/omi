@@ -15698,15 +15698,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pairingConnected => '연결됨';
 
   @override
-  String get pairingEmptyWake => '불이 들어오지 않나요? Omi 버튼을 한 번 눌러 보세요. 여전히 꺼져 있나요? 충전해 주세요.';
-
-  @override
-  String get pairingEmptyBlue => '파란색 불이 들어오나요? 다른 휴대전화에서 Omi의 연결을 해제하세요.';
-
-  @override
-  String get pairingEmptyRed => '빨간색 불이 계속 켜져 있거나 깜빡이나요? Omi를 iPhone 가까이에 두세요.';
-
-  @override
   String get pairingClosedCheckLight => '불이 꺼져 있나요? 버튼을 한 번 눌러 켜세요.';
 
   @override
@@ -18360,22 +18351,77 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String get trialReminderManageTitle => 'Manage your trial';
+
+  @override
+  String get trialReminderLoading => 'Loading your plan…';
+
+  @override
+  String get trialReminderLoadFailure =>
+      'We couldn’t load your current plan. Refresh to check whether the trial has changed.';
+
+  @override
+  String trialReminderHeadline(String dateTime) {
+    return 'Your Omi Pro trial ends $dateTime.';
+  }
+
+  @override
+  String get trialReminderAnnualLabel => 'Annual';
+
+  @override
+  String trialReminderAnnualTerms(String firstCharge, String date, String renewalTerms) {
+    return 'You pay $firstCharge on $date, then $renewalTerms.';
+  }
+
+  @override
+  String get trialReminderAnnualTermsUnavailable =>
+      'Your annual price couldn’t be confirmed. Refresh to check your trial terms.';
+
+  @override
+  String trialReminderMonthlyTerms(String firstCharge, String date, String renewalTerms) {
+    return 'You pay $firstCharge on $date, then $renewalTerms.';
+  }
+
+  @override
+  String trialReminderMonthlyRecurringTerms(String date, String renewalTerms) {
+    return 'Your monthly plan starts $date. Future charges are $renewalTerms.';
+  }
+
+  @override
+  String get trialReminderMonthlyTermsUnavailable =>
+      'Your monthly price couldn’t be confirmed. Refresh to check your trial terms.';
+
+  @override
+  String trialReminderNoChargeToday(String dateTime) {
+    return 'No charge today. Your current Omi Pro trial access continues through $dateTime.';
+  }
+
+  @override
+  String trialReminderActionFailed(String date) {
+    return 'We couldn’t confirm the change. Check your plan status or try again; the next charge may still be scheduled for $date.';
+  }
+
+  @override
+  String trialReminderSwitched(String dateTime) {
+    return 'Your plan will switch to Monthly at the end of your trial. No charge today. Your trial access continues through $dateTime.';
+  }
+
+  @override
+  String trialReminderCancelled(String dateTime) {
+    return 'Your trial is canceled. You won’t be charged when it ends, and your Omi Pro access continues through $dateTime.';
+  }
+
+  @override
+  String get trialReminderCancelTrial => 'Cancel Trial';
+
+  @override
+  String get trialReminderNotificationTitle => 'Trial ends in 3 days';
+
+  @override
   String get batteryAfterFirstCharge => '첫 충전 후 배터리가 표시됩니다 (약 20–30분)';
 
   @override
   String get batteryChargingFirstReading => '배터리 충전 중 · 약 20–30분 후 표시';
-
-  @override
-  String get batteryFirstChargeSheetTitle => '배터리 측정값';
-
-  @override
-  String get batteryFirstChargeSheetBody => 'Omi의 배터리 백분율은 첫 충전 후에 신뢰할 수 있게 됩니다. 그 전까지는 부정확한 숫자가 보이지 않도록 숨겨 드립니다.';
-
-  @override
-  String get batteryFirstChargeReliableLabel => '신뢰할 수 있는 측정값';
-
-  @override
-  String get batteryFirstChargeReliableValue => '충전기에서 약 20–30분';
 
   @override
   String get batteryFirstChargeFullLabel => '완충';
@@ -18384,7 +18430,28 @@ class AppLocalizationsKo extends AppLocalizations {
   String get batteryFirstChargeFullValue => '약 45–60분';
 
   @override
+  String get batteryFirstChargeReliableLabel => '신뢰할 수 있는 측정값';
+
+  @override
+  String get batteryFirstChargeReliableValue => '충전기에서 약 20–30분';
+
+  @override
+  String get batteryFirstChargeSheetBody => 'Omi의 배터리 백분율은 첫 충전 후에 신뢰할 수 있게 됩니다. 그 전까지는 부정확한 숫자가 보이지 않도록 숨겨 드립니다.';
+
+  @override
+  String get batteryFirstChargeSheetTitle => '배터리 측정값';
+
+  @override
   String get batteryFirstChargeUnplugTip => '충전 중에는 Omi를 충전기에서 잠시 분리하기 전까지 측정값이 숨겨진 상태로 유지될 수 있습니다.';
+
+  @override
+  String get pairingEmptyBlue => '파란색 불이 들어오나요? 다른 휴대전화에서 Omi의 연결을 해제하세요.';
+
+  @override
+  String get pairingEmptyRed => '빨간색 불이 계속 켜져 있거나 깜빡이나요? Omi를 iPhone 가까이에 두세요.';
+
+  @override
+  String get pairingEmptyWake => '불이 들어오지 않나요? Omi 버튼을 한 번 눌러 보세요. 여전히 꺼져 있나요? 충전해 주세요.';
 
   @override
   String get useLocationInChat => '채팅에서 위치 사용';

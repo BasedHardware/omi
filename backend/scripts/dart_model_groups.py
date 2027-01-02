@@ -596,6 +596,7 @@ SCHEMA_GROUPS = {
             'PaymentStatusMessageResponse',
             'PaymentCheckoutSessionResponse',
             'PaymentUpgradeSubscriptionResponse',
+            'TrialEndingReminderPreviewResponse',
             'CustomerPortalSessionResponse',
             'RetentionOfferResponse',
             'CancelFlowOfferResponse',

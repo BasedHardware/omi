@@ -15931,15 +15931,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get pairingConnected => 'Đã kết nối';
 
   @override
-  String get pairingEmptyWake => 'Không thấy đèn? Nhấn nút trên Omi một lần. Vẫn không sáng? Hãy sạc pin.';
-
-  @override
-  String get pairingEmptyBlue => 'Đèn xanh dương? Hãy ngắt kết nối Omi khỏi điện thoại khác của bạn.';
-
-  @override
-  String get pairingEmptyRed => 'Đèn đỏ sáng đều hoặc nhấp nháy? Giữ Omi gần iPhone của bạn.';
-
-  @override
   String get pairingClosedCheckLight => 'Không có đèn? Nhấn nút một lần để bật.';
 
   @override
@@ -18641,23 +18632,77 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String get trialReminderManageTitle => 'Manage your trial';
+
+  @override
+  String get trialReminderLoading => 'Loading your plan…';
+
+  @override
+  String get trialReminderLoadFailure =>
+      'We couldn’t load your current plan. Refresh to check whether the trial has changed.';
+
+  @override
+  String trialReminderHeadline(String dateTime) {
+    return 'Your Omi Pro trial ends $dateTime.';
+  }
+
+  @override
+  String get trialReminderAnnualLabel => 'Annual';
+
+  @override
+  String trialReminderAnnualTerms(String firstCharge, String date, String renewalTerms) {
+    return 'You pay $firstCharge on $date, then $renewalTerms.';
+  }
+
+  @override
+  String get trialReminderAnnualTermsUnavailable =>
+      'Your annual price couldn’t be confirmed. Refresh to check your trial terms.';
+
+  @override
+  String trialReminderMonthlyTerms(String firstCharge, String date, String renewalTerms) {
+    return 'You pay $firstCharge on $date, then $renewalTerms.';
+  }
+
+  @override
+  String trialReminderMonthlyRecurringTerms(String date, String renewalTerms) {
+    return 'Your monthly plan starts $date. Future charges are $renewalTerms.';
+  }
+
+  @override
+  String get trialReminderMonthlyTermsUnavailable =>
+      'Your monthly price couldn’t be confirmed. Refresh to check your trial terms.';
+
+  @override
+  String trialReminderNoChargeToday(String dateTime) {
+    return 'No charge today. Your current Omi Pro trial access continues through $dateTime.';
+  }
+
+  @override
+  String trialReminderActionFailed(String date) {
+    return 'We couldn’t confirm the change. Check your plan status or try again; the next charge may still be scheduled for $date.';
+  }
+
+  @override
+  String trialReminderSwitched(String dateTime) {
+    return 'Your plan will switch to Monthly at the end of your trial. No charge today. Your trial access continues through $dateTime.';
+  }
+
+  @override
+  String trialReminderCancelled(String dateTime) {
+    return 'Your trial is canceled. You won’t be charged when it ends, and your Omi Pro access continues through $dateTime.';
+  }
+
+  @override
+  String get trialReminderCancelTrial => 'Cancel Trial';
+
+  @override
+  String get trialReminderNotificationTitle => 'Trial ends in 3 days';
+
+  @override
   String get batteryAfterFirstCharge => 'Pin sẽ hiển thị sau lần sạc đầu tiên (~20–30 phút)';
 
   @override
   String get batteryChargingFirstReading => 'Đang sạc pin · có chỉ số trong ~20–30 phút';
-
-  @override
-  String get batteryFirstChargeSheetTitle => 'Chỉ số pin';
-
-  @override
-  String get batteryFirstChargeSheetBody =>
-      'Phần trăm pin trên Omi của bạn sẽ đáng tin cậy sau lần sạc đầu tiên. Trước đó, chúng tôi tạm ẩn để bạn không thấy con số không chính xác.';
-
-  @override
-  String get batteryFirstChargeReliableLabel => 'Chỉ số đáng tin cậy';
-
-  @override
-  String get batteryFirstChargeReliableValue => 'Khoảng 20–30 phút trên bộ sạc';
 
   @override
   String get batteryFirstChargeFullLabel => 'Sạc đầy';
@@ -18666,8 +18711,30 @@ class AppLocalizationsVi extends AppLocalizations {
   String get batteryFirstChargeFullValue => 'Khoảng 45–60 phút';
 
   @override
+  String get batteryFirstChargeReliableLabel => 'Chỉ số đáng tin cậy';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Khoảng 20–30 phút trên bộ sạc';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Phần trăm pin trên Omi của bạn sẽ đáng tin cậy sau lần sạc đầu tiên. Trước đó, chúng tôi tạm ẩn để bạn không thấy con số không chính xác.';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Chỉ số pin';
+
+  @override
   String get batteryFirstChargeUnplugTip =>
       'Trong khi sạc, chỉ số có thể vẫn bị ẩn cho đến khi bạn tạm thời tháo Omi khỏi bộ sạc.';
+
+  @override
+  String get pairingEmptyBlue => 'Đèn xanh dương? Hãy ngắt kết nối Omi khỏi điện thoại khác của bạn.';
+
+  @override
+  String get pairingEmptyRed => 'Đèn đỏ sáng đều hoặc nhấp nháy? Giữ Omi gần iPhone của bạn.';
+
+  @override
+  String get pairingEmptyWake => 'Không thấy đèn? Nhấn nút trên Omi một lần. Vẫn không sáng? Hãy sạc pin.';
 
   @override
   String get useLocationInChat => 'Sử dụng vị trí trong trò chuyện';

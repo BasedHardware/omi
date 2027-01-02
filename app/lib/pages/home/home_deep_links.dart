@@ -32,6 +32,7 @@ import 'package:omi/pages/settings/daily_summary_detail_page.dart';
 import 'package:omi/pages/settings/data_privacy_page.dart';
 import 'package:omi/pages/settings/device_settings.dart';
 import 'package:omi/pages/settings/integrations_page.dart';
+import 'package:omi/pages/settings/trial_ending_reminder_page.dart';
 import 'package:omi/pages/settings/wrapped_2025_page.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/memories_provider.dart';
@@ -288,8 +289,17 @@ Future<bool> openHomeDeepLink(
       await _prepareChat(context, id);
       if (!context.mounted || (canOpen != null && !canOpen())) return false;
       unawaited(openChatSheet(context, ChatPage(isPivotBottom: false, initialDraft: link.query['draft'])));
+    case 'trial-ending':
+      final trialEnd = int.tryParse(link.query['trial_end'] ?? '');
+      if (trialEnd == null || trialEnd <= 0) return false;
+      unawaited(routeToPage(context, TrialEndingReminderPage(expectedTrialEnd: trialEnd)));
     case 'settings':
-      // The sheet is pushed synchronously, so a page pushed next lands on top of it.
+      if (id == 'trial-ending') {
+        final trialEnd = int.tryParse(link.query['trial_end'] ?? '');
+        if (trialEnd == null || trialEnd <= 0) return false;
+        unawaited(routeToPage(context, TrialEndingReminderPage(expectedTrialEnd: trialEnd)));
+        return true;
+      }
       unawaited(openSettings());
       final page =
           switch (id) { 'data-privacy' => const DataPrivacyPage(), 'device' => const DeviceSettings(), _ => null };

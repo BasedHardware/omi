@@ -15852,15 +15852,6 @@ class AppLocalizationsTh extends AppLocalizations {
   String get pairingConnected => 'เชื่อมต่อแล้ว';
 
   @override
-  String get pairingEmptyWake => 'ไม่มีไฟ? กดปุ่มของ Omi หนึ่งครั้ง ยังไม่ติดอีก? ให้ชาร์จไฟ';
-
-  @override
-  String get pairingEmptyBlue => 'ไฟสีน้ำเงิน? ตัดการเชื่อมต่อ Omi ออกจากโทรศัพท์อีกเครื่องของคุณ';
-
-  @override
-  String get pairingEmptyRed => 'ไฟสีแดงค้างหรือกะพริบ? ถือ Omi ให้อยู่ใกล้ iPhone ของคุณ';
-
-  @override
   String get pairingClosedCheckLight => 'ไม่มีไฟใช่ไหม กดปุ่มหนึ่งครั้งเพื่อเปิดเครื่อง';
 
   @override
@@ -18541,23 +18532,77 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
+  String get trialReminderManageTitle => 'Manage your trial';
+
+  @override
+  String get trialReminderLoading => 'Loading your plan…';
+
+  @override
+  String get trialReminderLoadFailure =>
+      'We couldn’t load your current plan. Refresh to check whether the trial has changed.';
+
+  @override
+  String trialReminderHeadline(String dateTime) {
+    return 'Your Omi Pro trial ends $dateTime.';
+  }
+
+  @override
+  String get trialReminderAnnualLabel => 'Annual';
+
+  @override
+  String trialReminderAnnualTerms(String firstCharge, String date, String renewalTerms) {
+    return 'You pay $firstCharge on $date, then $renewalTerms.';
+  }
+
+  @override
+  String get trialReminderAnnualTermsUnavailable =>
+      'Your annual price couldn’t be confirmed. Refresh to check your trial terms.';
+
+  @override
+  String trialReminderMonthlyTerms(String firstCharge, String date, String renewalTerms) {
+    return 'You pay $firstCharge on $date, then $renewalTerms.';
+  }
+
+  @override
+  String trialReminderMonthlyRecurringTerms(String date, String renewalTerms) {
+    return 'Your monthly plan starts $date. Future charges are $renewalTerms.';
+  }
+
+  @override
+  String get trialReminderMonthlyTermsUnavailable =>
+      'Your monthly price couldn’t be confirmed. Refresh to check your trial terms.';
+
+  @override
+  String trialReminderNoChargeToday(String dateTime) {
+    return 'No charge today. Your current Omi Pro trial access continues through $dateTime.';
+  }
+
+  @override
+  String trialReminderActionFailed(String date) {
+    return 'We couldn’t confirm the change. Check your plan status or try again; the next charge may still be scheduled for $date.';
+  }
+
+  @override
+  String trialReminderSwitched(String dateTime) {
+    return 'Your plan will switch to Monthly at the end of your trial. No charge today. Your trial access continues through $dateTime.';
+  }
+
+  @override
+  String trialReminderCancelled(String dateTime) {
+    return 'Your trial is canceled. You won’t be charged when it ends, and your Omi Pro access continues through $dateTime.';
+  }
+
+  @override
+  String get trialReminderCancelTrial => 'Cancel Trial';
+
+  @override
+  String get trialReminderNotificationTitle => 'Trial ends in 3 days';
+
+  @override
   String get batteryAfterFirstCharge => 'แบตเตอรี่จะแสดงหลังชาร์จครั้งแรก (~20–30 นาที)';
 
   @override
   String get batteryChargingFirstReading => 'กำลังชาร์จแบตเตอรี่ · อ่านค่าได้ใน ~20–30 นาที';
-
-  @override
-  String get batteryFirstChargeSheetTitle => 'การอ่านค่าแบตเตอรี่';
-
-  @override
-  String get batteryFirstChargeSheetBody =>
-      'เปอร์เซ็นต์แบตเตอรี่ของ Omi จะน่าเชื่อถือหลังชาร์จครั้งแรก ก่อนหน้านั้นเราจะซ่อนไว้เพื่อไม่ให้คุณเห็นตัวเลขที่ไม่แม่นยำ';
-
-  @override
-  String get batteryFirstChargeReliableLabel => 'การอ่านค่าที่น่าเชื่อถือ';
-
-  @override
-  String get batteryFirstChargeReliableValue => 'ชาร์จประมาณ 20–30 นาที';
 
   @override
   String get batteryFirstChargeFullLabel => 'ชาร์จเต็ม';
@@ -18566,8 +18611,30 @@ class AppLocalizationsTh extends AppLocalizations {
   String get batteryFirstChargeFullValue => 'ประมาณ 45–60 นาที';
 
   @override
+  String get batteryFirstChargeReliableLabel => 'การอ่านค่าที่น่าเชื่อถือ';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'ชาร์จประมาณ 20–30 นาที';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'เปอร์เซ็นต์แบตเตอรี่ของ Omi จะน่าเชื่อถือหลังชาร์จครั้งแรก ก่อนหน้านั้นเราจะซ่อนไว้เพื่อไม่ให้คุณเห็นตัวเลขที่ไม่แม่นยำ';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'การอ่านค่าแบตเตอรี่';
+
+  @override
   String get batteryFirstChargeUnplugTip =>
       'ระหว่างชาร์จ การอ่านค่าอาจยังซ่อนอยู่จนกว่าคุณจะหยิบ Omi ออกจากที่ชาร์จชั่วครู่';
+
+  @override
+  String get pairingEmptyBlue => 'ไฟสีน้ำเงิน? ตัดการเชื่อมต่อ Omi ออกจากโทรศัพท์อีกเครื่องของคุณ';
+
+  @override
+  String get pairingEmptyRed => 'ไฟสีแดงค้างหรือกะพริบ? ถือ Omi ให้อยู่ใกล้ iPhone ของคุณ';
+
+  @override
+  String get pairingEmptyWake => 'ไม่มีไฟ? กดปุ่มของ Omi หนึ่งครั้ง ยังไม่ติดอีก? ให้ชาร์จไฟ';
 
   @override
   String get useLocationInChat => 'ใช้ตำแหน่งในแชท';

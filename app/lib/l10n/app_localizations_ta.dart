@@ -16044,17 +16044,6 @@ class AppLocalizationsTa extends AppLocalizations {
   String get pairingConnected => 'இணைக்கப்பட்டது';
 
   @override
-  String get pairingEmptyWake =>
-      'விளக்கு இல்லையா? Omi இன் பொத்தானை ஒரு முறை அழுத்தவும். இன்னும் இயங்கவில்லையா? பதக்கத்தை சார்ஜ் செய்யவும்.';
-
-  @override
-  String get pairingEmptyBlue => 'நீல நிற விளக்கா? Omi ஐ உங்கள் மற்ற தொலைபேசியிலிருந்து துண்டிக்கவும்.';
-
-  @override
-  String get pairingEmptyRed =>
-      'சிவப்பு விளக்கு தொடர்ச்சியாக அல்லது மின்னிக் கொண்டிருக்கிறதா? Omi ஐ உங்கள் iPhone அருகில் வைக்கவும்.';
-
-  @override
   String get pairingClosedCheckLight => 'விளக்கு இல்லையா? இயக்க பொத்தானை ஒருமுறை அழுத்துங்கள்.';
 
   @override
@@ -18796,23 +18785,77 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
+  String get trialReminderManageTitle => 'Manage your trial';
+
+  @override
+  String get trialReminderLoading => 'Loading your plan…';
+
+  @override
+  String get trialReminderLoadFailure =>
+      'We couldn’t load your current plan. Refresh to check whether the trial has changed.';
+
+  @override
+  String trialReminderHeadline(String dateTime) {
+    return 'Your Omi Pro trial ends $dateTime.';
+  }
+
+  @override
+  String get trialReminderAnnualLabel => 'Annual';
+
+  @override
+  String trialReminderAnnualTerms(String firstCharge, String date, String renewalTerms) {
+    return 'You pay $firstCharge on $date, then $renewalTerms.';
+  }
+
+  @override
+  String get trialReminderAnnualTermsUnavailable =>
+      'Your annual price couldn’t be confirmed. Refresh to check your trial terms.';
+
+  @override
+  String trialReminderMonthlyTerms(String firstCharge, String date, String renewalTerms) {
+    return 'You pay $firstCharge on $date, then $renewalTerms.';
+  }
+
+  @override
+  String trialReminderMonthlyRecurringTerms(String date, String renewalTerms) {
+    return 'Your monthly plan starts $date. Future charges are $renewalTerms.';
+  }
+
+  @override
+  String get trialReminderMonthlyTermsUnavailable =>
+      'Your monthly price couldn’t be confirmed. Refresh to check your trial terms.';
+
+  @override
+  String trialReminderNoChargeToday(String dateTime) {
+    return 'No charge today. Your current Omi Pro trial access continues through $dateTime.';
+  }
+
+  @override
+  String trialReminderActionFailed(String date) {
+    return 'We couldn’t confirm the change. Check your plan status or try again; the next charge may still be scheduled for $date.';
+  }
+
+  @override
+  String trialReminderSwitched(String dateTime) {
+    return 'Your plan will switch to Monthly at the end of your trial. No charge today. Your trial access continues through $dateTime.';
+  }
+
+  @override
+  String trialReminderCancelled(String dateTime) {
+    return 'Your trial is canceled. You won’t be charged when it ends, and your Omi Pro access continues through $dateTime.';
+  }
+
+  @override
+  String get trialReminderCancelTrial => 'Cancel Trial';
+
+  @override
+  String get trialReminderNotificationTitle => 'Trial ends in 3 days';
+
+  @override
   String get batteryAfterFirstCharge => 'முதல் சார்ஜிற்குப் பிறகு பேட்டரி காட்டப்படும் (~20–30 நிமிடங்கள்)';
 
   @override
   String get batteryChargingFirstReading => 'பேட்டரி சார்ஜாகிறது · அளவீடு ~20–30 நிமிடங்களில்';
-
-  @override
-  String get batteryFirstChargeSheetTitle => 'பேட்டரி அளவீடு';
-
-  @override
-  String get batteryFirstChargeSheetBody =>
-      'முதல் சார்ஜிற்குப் பிறகுதான் உங்கள் Omi இன் பேட்டரி சதவீதம் நம்பகமானதாக மாறும். அதற்கு முன்பு, தவறான எண்ணைக் காட்டுவதைத் தவிர்க்க நாங்கள் அதை மறைத்து வைக்கிறோம்.';
-
-  @override
-  String get batteryFirstChargeReliableLabel => 'நம்பகமான அளவீடு';
-
-  @override
-  String get batteryFirstChargeReliableValue => 'சார்ஜரில் சுமார் 20–30 நிமிடங்கள்';
 
   @override
   String get batteryFirstChargeFullLabel => 'முழு சார்ஜ்';
@@ -18821,8 +18864,32 @@ class AppLocalizationsTa extends AppLocalizations {
   String get batteryFirstChargeFullValue => 'சுமார் 45–60 நிமிடங்கள்';
 
   @override
+  String get batteryFirstChargeReliableLabel => 'நம்பகமான அளவீடு';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'சார்ஜரில் சுமார் 20–30 நிமிடங்கள்';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'முதல் சார்ஜிற்குப் பிறகுதான் உங்கள் Omi இன் பேட்டரி சதவீதம் நம்பகமானதாக மாறும். அதற்கு முன்பு, தவறான எண்ணைக் காட்டுவதைத் தவிர்க்க நாங்கள் அதை மறைத்து வைக்கிறோம்.';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'பேட்டரி அளவீடு';
+
+  @override
   String get batteryFirstChargeUnplugTip =>
       'சார்ஜ் செய்யும் போது, நீங்கள் சிறிது நேரம் Omi ஐ சார்ஜரிலிருந்து எடுக்கும் வரை அளவீடு மறைக்கப்பட்டிருக்கலாம்.';
+
+  @override
+  String get pairingEmptyBlue => 'நீல நிற விளக்கா? Omi ஐ உங்கள் மற்ற தொலைபேசியிலிருந்து துண்டிக்கவும்.';
+
+  @override
+  String get pairingEmptyRed =>
+      'சிவப்பு விளக்கு தொடர்ச்சியாக அல்லது மின்னிக் கொண்டிருக்கிறதா? Omi ஐ உங்கள் iPhone அருகில் வைக்கவும்.';
+
+  @override
+  String get pairingEmptyWake =>
+      'விளக்கு இல்லையா? Omi இன் பொத்தானை ஒரு முறை அழுத்தவும். இன்னும் இயங்கவில்லையா? பதக்கத்தை சார்ஜ் செய்யவும்.';
 
   @override
   String get useLocationInChat => 'அரட்டையில் இருப்பிடத்தைப் பயன்படுத்தவும்';

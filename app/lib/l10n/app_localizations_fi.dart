@@ -15933,15 +15933,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get pairingConnected => 'Yhdistetty';
 
   @override
-  String get pairingEmptyWake => 'Ei valoa? Paina Omin painiketta kerran. Eikö vieläkään syty? Lataa laite.';
-
-  @override
-  String get pairingEmptyBlue => 'Sininen valo? Irrota Omi toisesta puhelimestasi.';
-
-  @override
-  String get pairingEmptyRed => 'Pysyvä tai vilkkuva punainen valo? Pidä Omi lähellä iPhoneasi.';
-
-  @override
   String get pairingClosedCheckLight => 'Ei valoa? Paina painiketta kerran, niin se käynnistyy.';
 
   @override
@@ -18648,23 +18639,77 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
+  String get trialReminderManageTitle => 'Manage your trial';
+
+  @override
+  String get trialReminderLoading => 'Loading your plan…';
+
+  @override
+  String get trialReminderLoadFailure =>
+      'We couldn’t load your current plan. Refresh to check whether the trial has changed.';
+
+  @override
+  String trialReminderHeadline(String dateTime) {
+    return 'Your Omi Pro trial ends $dateTime.';
+  }
+
+  @override
+  String get trialReminderAnnualLabel => 'Annual';
+
+  @override
+  String trialReminderAnnualTerms(String firstCharge, String date, String renewalTerms) {
+    return 'You pay $firstCharge on $date, then $renewalTerms.';
+  }
+
+  @override
+  String get trialReminderAnnualTermsUnavailable =>
+      'Your annual price couldn’t be confirmed. Refresh to check your trial terms.';
+
+  @override
+  String trialReminderMonthlyTerms(String firstCharge, String date, String renewalTerms) {
+    return 'You pay $firstCharge on $date, then $renewalTerms.';
+  }
+
+  @override
+  String trialReminderMonthlyRecurringTerms(String date, String renewalTerms) {
+    return 'Your monthly plan starts $date. Future charges are $renewalTerms.';
+  }
+
+  @override
+  String get trialReminderMonthlyTermsUnavailable =>
+      'Your monthly price couldn’t be confirmed. Refresh to check your trial terms.';
+
+  @override
+  String trialReminderNoChargeToday(String dateTime) {
+    return 'No charge today. Your current Omi Pro trial access continues through $dateTime.';
+  }
+
+  @override
+  String trialReminderActionFailed(String date) {
+    return 'We couldn’t confirm the change. Check your plan status or try again; the next charge may still be scheduled for $date.';
+  }
+
+  @override
+  String trialReminderSwitched(String dateTime) {
+    return 'Your plan will switch to Monthly at the end of your trial. No charge today. Your trial access continues through $dateTime.';
+  }
+
+  @override
+  String trialReminderCancelled(String dateTime) {
+    return 'Your trial is canceled. You won’t be charged when it ends, and your Omi Pro access continues through $dateTime.';
+  }
+
+  @override
+  String get trialReminderCancelTrial => 'Cancel Trial';
+
+  @override
+  String get trialReminderNotificationTitle => 'Trial ends in 3 days';
+
+  @override
   String get batteryAfterFirstCharge => 'Akun varaustila näkyy ensimmäisen latauksen jälkeen (~20–30 min)';
 
   @override
   String get batteryChargingFirstReading => 'Akku latautuu · lukema noin 20–30 min kuluttua';
-
-  @override
-  String get batteryFirstChargeSheetTitle => 'Akun lukema';
-
-  @override
-  String get batteryFirstChargeSheetBody =>
-      'Omin akun prosenttilukema muuttuu luotettavaksi ensimmäisen latauksen jälkeen. Sitä ennen piilotamme sen, ettet näkisi epätarkkaa lukua.';
-
-  @override
-  String get batteryFirstChargeReliableLabel => 'Luotettava lukema';
-
-  @override
-  String get batteryFirstChargeReliableValue => 'Noin 20–30 minuuttia laturissa';
 
   @override
   String get batteryFirstChargeFullLabel => 'Täysi lataus';
@@ -18673,8 +18718,30 @@ class AppLocalizationsFi extends AppLocalizations {
   String get batteryFirstChargeFullValue => 'Noin 45–60 minuuttia';
 
   @override
+  String get batteryFirstChargeReliableLabel => 'Luotettava lukema';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Noin 20–30 minuuttia laturissa';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Omin akun prosenttilukema muuttuu luotettavaksi ensimmäisen latauksen jälkeen. Sitä ennen piilotamme sen, ettet näkisi epätarkkaa lukua.';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Akun lukema';
+
+  @override
   String get batteryFirstChargeUnplugTip =>
       'Latauksen aikana lukema voi pysyä piilotettuna, kunnes irrotat Omin hetkeksi laturista.';
+
+  @override
+  String get pairingEmptyBlue => 'Sininen valo? Irrota Omi toisesta puhelimestasi.';
+
+  @override
+  String get pairingEmptyRed => 'Pysyvä tai vilkkuva punainen valo? Pidä Omi lähellä iPhoneasi.';
+
+  @override
+  String get pairingEmptyWake => 'Ei valoa? Paina Omin painiketta kerran. Eikö vieläkään syty? Lataa laite.';
 
   @override
   String get useLocationInChat => 'Käytä sijaintia chatissa';

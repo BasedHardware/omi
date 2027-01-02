@@ -15997,15 +15997,6 @@ class AppLocalizationsRo extends AppLocalizations {
   String get pairingConnected => 'Conectat';
 
   @override
-  String get pairingEmptyWake => 'Nicio lumină? Apasă o dată butonul lui Omi. Încă stins? Încarcă pandantivul.';
-
-  @override
-  String get pairingEmptyBlue => 'Lumină albastră? Deconectează Omi de la celălalt telefon.';
-
-  @override
-  String get pairingEmptyRed => 'Lumină roșie fixă sau intermitentă? Ține Omi aproape de iPhone-ul tău.';
-
-  @override
   String get pairingClosedCheckLight => 'Nicio lumină? Apasă butonul o dată ca să-l pornești.';
 
   @override
@@ -18715,23 +18706,77 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
+  String get trialReminderManageTitle => 'Manage your trial';
+
+  @override
+  String get trialReminderLoading => 'Loading your plan…';
+
+  @override
+  String get trialReminderLoadFailure =>
+      'We couldn’t load your current plan. Refresh to check whether the trial has changed.';
+
+  @override
+  String trialReminderHeadline(String dateTime) {
+    return 'Your Omi Pro trial ends $dateTime.';
+  }
+
+  @override
+  String get trialReminderAnnualLabel => 'Annual';
+
+  @override
+  String trialReminderAnnualTerms(String firstCharge, String date, String renewalTerms) {
+    return 'You pay $firstCharge on $date, then $renewalTerms.';
+  }
+
+  @override
+  String get trialReminderAnnualTermsUnavailable =>
+      'Your annual price couldn’t be confirmed. Refresh to check your trial terms.';
+
+  @override
+  String trialReminderMonthlyTerms(String firstCharge, String date, String renewalTerms) {
+    return 'You pay $firstCharge on $date, then $renewalTerms.';
+  }
+
+  @override
+  String trialReminderMonthlyRecurringTerms(String date, String renewalTerms) {
+    return 'Your monthly plan starts $date. Future charges are $renewalTerms.';
+  }
+
+  @override
+  String get trialReminderMonthlyTermsUnavailable =>
+      'Your monthly price couldn’t be confirmed. Refresh to check your trial terms.';
+
+  @override
+  String trialReminderNoChargeToday(String dateTime) {
+    return 'No charge today. Your current Omi Pro trial access continues through $dateTime.';
+  }
+
+  @override
+  String trialReminderActionFailed(String date) {
+    return 'We couldn’t confirm the change. Check your plan status or try again; the next charge may still be scheduled for $date.';
+  }
+
+  @override
+  String trialReminderSwitched(String dateTime) {
+    return 'Your plan will switch to Monthly at the end of your trial. No charge today. Your trial access continues through $dateTime.';
+  }
+
+  @override
+  String trialReminderCancelled(String dateTime) {
+    return 'Your trial is canceled. You won’t be charged when it ends, and your Omi Pro access continues through $dateTime.';
+  }
+
+  @override
+  String get trialReminderCancelTrial => 'Cancel Trial';
+
+  @override
+  String get trialReminderNotificationTitle => 'Trial ends in 3 days';
+
+  @override
   String get batteryAfterFirstCharge => 'Bateria apare după prima încărcare (~20–30 min)';
 
   @override
   String get batteryChargingFirstReading => 'Bateria se încarcă · citire în ~20–30 min';
-
-  @override
-  String get batteryFirstChargeSheetTitle => 'Citirea bateriei';
-
-  @override
-  String get batteryFirstChargeSheetBody =>
-      'Procentul bateriei Omi devine fiabil după prima încărcare. Până atunci, îl ascundem ca să nu vezi un număr inexact.';
-
-  @override
-  String get batteryFirstChargeReliableLabel => 'Citire fiabilă';
-
-  @override
-  String get batteryFirstChargeReliableValue => 'Aproximativ 20–30 minute în încărcător';
 
   @override
   String get batteryFirstChargeFullLabel => 'Încărcare completă';
@@ -18740,8 +18785,30 @@ class AppLocalizationsRo extends AppLocalizations {
   String get batteryFirstChargeFullValue => 'Aproximativ 45–60 minute';
 
   @override
+  String get batteryFirstChargeReliableLabel => 'Citire fiabilă';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Aproximativ 20–30 minute în încărcător';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Procentul bateriei Omi devine fiabil după prima încărcare. Până atunci, îl ascundem ca să nu vezi un număr inexact.';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Citirea bateriei';
+
+  @override
   String get batteryFirstChargeUnplugTip =>
       'În timpul încărcării, citirea poate rămâne ascunsă până când scoți Omi pentru scurt timp din încărcător.';
+
+  @override
+  String get pairingEmptyBlue => 'Lumină albastră? Deconectează Omi de la celălalt telefon.';
+
+  @override
+  String get pairingEmptyRed => 'Lumină roșie fixă sau intermitentă? Ține Omi aproape de iPhone-ul tău.';
+
+  @override
+  String get pairingEmptyWake => 'Nicio lumină? Apasă o dată butonul lui Omi. Încă stins? Încarcă pandantivul.';
 
   @override
   String get useLocationInChat => 'Folosește locația în chat';

@@ -15665,15 +15665,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingConnected => '已连接';
 
   @override
-  String get pairingEmptyWake => '没有亮灯？按一下 Omi 的按钮。仍然不亮？请充电。';
-
-  @override
-  String get pairingEmptyBlue => '亮蓝灯？请将 Omi 与您的另一部手机断开连接。';
-
-  @override
-  String get pairingEmptyRed => '红灯常亮或闪烁？请将 Omi 靠近您的 iPhone。';
-
-  @override
   String get pairingClosedCheckLight => '没有灯？按一下按钮开机。';
 
   @override
@@ -18310,22 +18301,77 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get trialReminderManageTitle => 'Manage your trial';
+
+  @override
+  String get trialReminderLoading => 'Loading your plan…';
+
+  @override
+  String get trialReminderLoadFailure =>
+      'We couldn’t load your current plan. Refresh to check whether the trial has changed.';
+
+  @override
+  String trialReminderHeadline(String dateTime) {
+    return 'Your Omi Pro trial ends $dateTime.';
+  }
+
+  @override
+  String get trialReminderAnnualLabel => 'Annual';
+
+  @override
+  String trialReminderAnnualTerms(String firstCharge, String date, String renewalTerms) {
+    return 'You pay $firstCharge on $date, then $renewalTerms.';
+  }
+
+  @override
+  String get trialReminderAnnualTermsUnavailable =>
+      'Your annual price couldn’t be confirmed. Refresh to check your trial terms.';
+
+  @override
+  String trialReminderMonthlyTerms(String firstCharge, String date, String renewalTerms) {
+    return 'You pay $firstCharge on $date, then $renewalTerms.';
+  }
+
+  @override
+  String trialReminderMonthlyRecurringTerms(String date, String renewalTerms) {
+    return 'Your monthly plan starts $date. Future charges are $renewalTerms.';
+  }
+
+  @override
+  String get trialReminderMonthlyTermsUnavailable =>
+      'Your monthly price couldn’t be confirmed. Refresh to check your trial terms.';
+
+  @override
+  String trialReminderNoChargeToday(String dateTime) {
+    return 'No charge today. Your current Omi Pro trial access continues through $dateTime.';
+  }
+
+  @override
+  String trialReminderActionFailed(String date) {
+    return 'We couldn’t confirm the change. Check your plan status or try again; the next charge may still be scheduled for $date.';
+  }
+
+  @override
+  String trialReminderSwitched(String dateTime) {
+    return 'Your plan will switch to Monthly at the end of your trial. No charge today. Your trial access continues through $dateTime.';
+  }
+
+  @override
+  String trialReminderCancelled(String dateTime) {
+    return 'Your trial is canceled. You won’t be charged when it ends, and your Omi Pro access continues through $dateTime.';
+  }
+
+  @override
+  String get trialReminderCancelTrial => 'Cancel Trial';
+
+  @override
+  String get trialReminderNotificationTitle => 'Trial ends in 3 days';
+
+  @override
   String get batteryAfterFirstCharge => '首次充电后显示电池电量（约20–30分钟）';
 
   @override
   String get batteryChargingFirstReading => '正在充电 · 约20–30分钟后显示电量';
-
-  @override
-  String get batteryFirstChargeSheetTitle => '电池电量';
-
-  @override
-  String get batteryFirstChargeSheetBody => '您的 Omi 电池电量在首次充电后才会变得可靠。在此之前，我们会将其隐藏，以免您看到不准确的数字。';
-
-  @override
-  String get batteryFirstChargeReliableLabel => '可靠读数';
-
-  @override
-  String get batteryFirstChargeReliableValue => '在充电器上约20–30分钟';
 
   @override
   String get batteryFirstChargeFullLabel => '充满电';
@@ -18334,7 +18380,28 @@ class AppLocalizationsZh extends AppLocalizations {
   String get batteryFirstChargeFullValue => '约45–60分钟';
 
   @override
+  String get batteryFirstChargeReliableLabel => '可靠读数';
+
+  @override
+  String get batteryFirstChargeReliableValue => '在充电器上约20–30分钟';
+
+  @override
+  String get batteryFirstChargeSheetBody => '您的 Omi 电池电量在首次充电后才会变得可靠。在此之前，我们会将其隐藏，以免您看到不准确的数字。';
+
+  @override
+  String get batteryFirstChargeSheetTitle => '电池电量';
+
+  @override
   String get batteryFirstChargeUnplugTip => '充电期间，电量读数可能会保持隐藏，直到您将 Omi 短暂取离充电器。';
+
+  @override
+  String get pairingEmptyBlue => '亮蓝灯？请将 Omi 与您的另一部手机断开连接。';
+
+  @override
+  String get pairingEmptyRed => '红灯常亮或闪烁？请将 Omi 靠近您的 iPhone。';
+
+  @override
+  String get pairingEmptyWake => '没有亮灯？按一下 Omi 的按钮。仍然不亮？请充电。';
 
   @override
   String get useLocationInChat => '在聊天中使用位置';

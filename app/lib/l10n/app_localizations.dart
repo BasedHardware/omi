@@ -28071,24 +28071,6 @@ abstract class AppLocalizations {
   /// **'Connected'**
   String get pairingConnected;
 
-  /// First check after the iPhone pairing sheet showed no devices. Omi is the pendant.
-  ///
-  /// In en, this message translates to:
-  /// **'No light? Press Omi\'s button once. Still off? Charge it.'**
-  String get pairingEmptyWake;
-
-  /// A blue light means the Omi pendant is already connected.
-  ///
-  /// In en, this message translates to:
-  /// **'Blue light? Disconnect Omi from your other phone.'**
-  String get pairingEmptyBlue;
-
-  /// Both red light patterns mean the Omi pendant is ready to pair.
-  ///
-  /// In en, this message translates to:
-  /// **'Steady or blinking red? Hold Omi close to your iPhone.'**
-  String get pairingEmptyRed;
-
   /// Checklist line 1 under 'The pairing window was closed.' Only for a pendant showing no light (off): one short press turns it on. Never tell people to hold the button: a 3-second hold powers Omi off.
   ///
   /// In en, this message translates to:
@@ -32475,6 +32457,102 @@ abstract class AppLocalizations {
   /// **'Last updated {time}'**
   String homeLastUpdated(String time);
 
+  /// App bar title for the trial reminder screen.
+  ///
+  /// In en, this message translates to:
+  /// **'Manage your trial'**
+  String get trialReminderManageTitle;
+
+  /// Loading status while the app checks live trial terms.
+  ///
+  /// In en, this message translates to:
+  /// **'Loading your plan…'**
+  String get trialReminderLoading;
+
+  /// Error when the read-only trial preview cannot load or the trial is no longer eligible.
+  ///
+  /// In en, this message translates to:
+  /// **'We couldn’t load your current plan. Refresh to check whether the trial has changed.'**
+  String get trialReminderLoadFailure;
+
+  /// Trial end time in the account timezone.
+  ///
+  /// In en, this message translates to:
+  /// **'Your Omi Pro trial ends {dateTime}.'**
+  String trialReminderHeadline(String dateTime);
+
+  /// Annual plan terms card label.
+  ///
+  /// In en, this message translates to:
+  /// **'Annual'**
+  String get trialReminderAnnualLabel;
+
+  /// Actual first annual charge and recurring annual amount, with the trial-end date.
+  ///
+  /// In en, this message translates to:
+  /// **'You pay {firstCharge} on {date}, then {renewalTerms}.'**
+  String trialReminderAnnualTerms(String firstCharge, String date, String renewalTerms);
+
+  /// Shown when the first annual trial charge cannot be read safely.
+  ///
+  /// In en, this message translates to:
+  /// **'Your annual price couldn’t be confirmed. Refresh to check your trial terms.'**
+  String get trialReminderAnnualTermsUnavailable;
+
+  /// Actual first monthly charge and recurring monthly amount, with the trial-end date.
+  ///
+  /// In en, this message translates to:
+  /// **'You pay {firstCharge} on {date}, then {renewalTerms}.'**
+  String trialReminderMonthlyTerms(String firstCharge, String date, String renewalTerms);
+
+  /// Recurring monthly amount and its start date when the first charge cannot be verified.
+  ///
+  /// In en, this message translates to:
+  /// **'Your monthly plan starts {date}. Future charges are {renewalTerms}.'**
+  String trialReminderMonthlyRecurringTerms(String date, String renewalTerms);
+
+  /// Shown when the monthly trial price cannot be read safely.
+  ///
+  /// In en, this message translates to:
+  /// **'Your monthly price couldn’t be confirmed. Refresh to check your trial terms.'**
+  String get trialReminderMonthlyTermsUnavailable;
+
+  /// Reassurance that the trial remains active through its end time.
+  ///
+  /// In en, this message translates to:
+  /// **'No charge today. Your current Omi Pro trial access continues through {dateTime}.'**
+  String trialReminderNoChargeToday(String dateTime);
+
+  /// Failure after a trial plan action; the next charge may still be scheduled.
+  ///
+  /// In en, this message translates to:
+  /// **'We couldn’t confirm the change. Check your plan status or try again; the next charge may still be scheduled for {date}.'**
+  String trialReminderActionFailed(String date);
+
+  /// Success after switching an annual trial to monthly.
+  ///
+  /// In en, this message translates to:
+  /// **'Your plan will switch to Monthly at the end of your trial. No charge today. Your trial access continues through {dateTime}.'**
+  String trialReminderSwitched(String dateTime);
+
+  /// Success after canceling a trial; access remains through its end.
+  ///
+  /// In en, this message translates to:
+  /// **'Your trial is canceled. You won’t be charged when it ends, and your Omi Pro access continues through {dateTime}.'**
+  String trialReminderCancelled(String dateTime);
+
+  /// Button that cancels the current trial before it converts to a paid plan.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel Trial'**
+  String get trialReminderCancelTrial;
+
+  /// Title of the existing Stripe trial-ending reminder notification.
+  ///
+  /// In en, this message translates to:
+  /// **'Trial ends in 3 days'**
+  String get trialReminderNotificationTitle;
+
   /// Single-sentence status line in Device Settings when a newly paired Omi pendant has not yet produced a reliable battery reading and is not currently charging.
   ///
   /// In en, this message translates to:
@@ -32486,30 +32564,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Battery charging · reading in ~20–30 min'**
   String get batteryChargingFirstReading;
-
-  /// Title of the bottom sheet explaining why a newly paired Omi pendant's battery reading is hidden until its first charge.
-  ///
-  /// In en, this message translates to:
-  /// **'Battery reading'**
-  String get batteryFirstChargeSheetTitle;
-
-  /// Main explanation paragraph in the bottom sheet opened when tapping the hidden Battery stat for a newly paired Omi pendant.
-  ///
-  /// In en, this message translates to:
-  /// **'Your Omi\'s battery percentage becomes reliable after its first charge. Before then, we hide it so you don\'t see an inaccurate number.'**
-  String get batteryFirstChargeSheetBody;
-
-  /// Label for the estimated time on the charger before a newly paired Omi pendant shows a reliable battery percentage.
-  ///
-  /// In en, this message translates to:
-  /// **'Reliable reading'**
-  String get batteryFirstChargeReliableLabel;
-
-  /// Value showing the typical charging duration before a newly paired Omi pendant reports a reliable battery percentage.
-  ///
-  /// In en, this message translates to:
-  /// **'About 20–30 minutes on the charger'**
-  String get batteryFirstChargeReliableValue;
 
   /// Label for the estimated full-charge duration of an Omi pendant.
   ///
@@ -32523,11 +32577,53 @@ abstract class AppLocalizations {
   /// **'About 45–60 minutes'**
   String get batteryFirstChargeFullValue;
 
+  /// Label for the estimated time on the charger before a newly paired Omi pendant shows a reliable battery percentage.
+  ///
+  /// In en, this message translates to:
+  /// **'Reliable reading'**
+  String get batteryFirstChargeReliableLabel;
+
+  /// Value showing the typical charging duration before a newly paired Omi pendant reports a reliable battery percentage.
+  ///
+  /// In en, this message translates to:
+  /// **'About 20–30 minutes on the charger'**
+  String get batteryFirstChargeReliableValue;
+
+  /// Main explanation paragraph in the bottom sheet opened when tapping the hidden Battery stat for a newly paired Omi pendant.
+  ///
+  /// In en, this message translates to:
+  /// **'Your Omi\'s battery percentage becomes reliable after its first charge. Before then, we hide it so you don\'t see an inaccurate number.'**
+  String get batteryFirstChargeSheetBody;
+
+  /// Title of the bottom sheet explaining why a newly paired Omi pendant's battery reading is hidden until its first charge.
+  ///
+  /// In en, this message translates to:
+  /// **'Battery reading'**
+  String get batteryFirstChargeSheetTitle;
+
   /// Additional tip shown in the first-charge battery sheet for firmware versions (3.0.24 and 3.0.26) that freeze a low battery percentage while docked.
   ///
   /// In en, this message translates to:
   /// **'While charging, the reading may stay hidden until you briefly take Omi off the charger.'**
   String get batteryFirstChargeUnplugTip;
+
+  /// A blue light means the Omi pendant is already connected.
+  ///
+  /// In en, this message translates to:
+  /// **'Blue light? Disconnect Omi from your other phone.'**
+  String get pairingEmptyBlue;
+
+  /// Both red light patterns mean the Omi pendant is ready to pair.
+  ///
+  /// In en, this message translates to:
+  /// **'Steady or blinking red? Hold Omi close to your iPhone.'**
+  String get pairingEmptyRed;
+
+  /// First check after the iPhone pairing sheet showed no devices. Omi is the pendant.
+  ///
+  /// In en, this message translates to:
+  /// **'No light? Press Omi\'s button once. Still off? Charge it.'**
+  String get pairingEmptyWake;
 
   /// Settings toggle label enabling device location in Omi chat.
   ///

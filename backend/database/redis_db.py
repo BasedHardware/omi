@@ -1,6 +1,7 @@
 import ast
 import base64
 import json
+import secrets
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Callable, Dict, Iterator, List, Optional, TypeVar, Union, cast
@@ -1257,17 +1258,83 @@ def payment_recovery_notification_claimed(uid: str, invoice_id: str) -> bool:
 
 
 TRIAL_ENDING_NOTIFICATION_TTL_SECONDS = 60 * 24 * 60 * 60
+TRIAL_ENDING_NOTIFICATION_PENDING_TTL_SECONDS = 5 * 60
+_CLAIM_TRIAL_ENDING_NOTIFICATION = """
+if redis.call('EXISTS', KEYS[1]) == 1 then return 2 end
+local current = redis.call('GET', KEYS[2])
+if current == ARGV[1] then return 1 end
+if current then return 0 end
+redis.call('SET', KEYS[2], ARGV[1], 'EX', ARGV[2])
+return 1
+"""
 
 
-def claim_trial_ending_notification(uid: str, subscription_id: str, trial_end: int) -> bool:
+def _trial_ending_notification_key(uid: str, subscription_id: str, trial_end: int) -> str:
+    return f'users:{uid}:trial_ending_notification:{subscription_id}:{trial_end}'
+
+
+def claim_trial_ending_notification(uid: str, subscription_id: str, trial_end: int) -> tuple[str, Optional[str]]:
     """Atomically claim one trial-ending reminder per subscription and trial end.
 
-    Stripe retries and replays of the same `trial_will_end` event send nothing twice; an
-    extended trial (new `trial_end`) earns its own reminder. Redis errors propagate so the
-    webhook stays retryable and never sends without a confirmed claim.
+    Returns ``('claimed', token)``, ``('pending', None)`` for another in-flight send, or
+    ``('sent', None)`` for a completed/legacy claim. The short pending TTL recovers even
+    when a failed delivery cannot release its lock; successful delivery gets the longer
+    sent TTL. An extended trial earns its own key. Retrying the same atomic claim with the
+    same token makes a lost Redis reply distinguishable from another worker's claim.
     """
-    key = f'users:{uid}:trial_ending_notification:{subscription_id}:{trial_end}'
-    return claim_key(r, key, TRIAL_ENDING_NOTIFICATION_TTL_SECONDS)
+    key = _trial_ending_notification_key(uid, subscription_id, trial_end)
+    token = secrets.token_hex(16)
+    args = (
+        _CLAIM_TRIAL_ENDING_NOTIFICATION,
+        2,
+        key,
+        f'{key}:pending',
+        token,
+        TRIAL_ENDING_NOTIFICATION_PENDING_TTL_SECONDS,
+    )
+    try:
+        outcome = r.eval(*args)
+    except Exception as error:
+        try:
+            outcome = r.eval(*args)
+        except Exception:
+            raise error from None
+    if outcome == 2:
+        return 'sent', None
+    if outcome == 1:
+        return 'claimed', token
+    return 'pending', None
+
+
+def release_trial_ending_notification_claim(uid: str, subscription_id: str, trial_end: int, token: str) -> bool:
+    """Release a failed delivery's claim without deleting another worker's claim."""
+    key = f'{_trial_ending_notification_key(uid, subscription_id, trial_end)}:pending'
+    return bool(
+        r.eval(
+            "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
+            1,
+            key,
+            token,
+        )
+    )
+
+
+def complete_trial_ending_notification_claim(uid: str, subscription_id: str, trial_end: int, token: str) -> bool:
+    """Replace this worker's pending claim with the durable sent marker atomically."""
+    pending_key = f'{_trial_ending_notification_key(uid, subscription_id, trial_end)}:pending'
+    sent_key = _trial_ending_notification_key(uid, subscription_id, trial_end)
+    return bool(
+        r.eval(
+            "if redis.call('GET', KEYS[1]) == ARGV[1] then "
+            "redis.call('SET', KEYS[2], '1', 'EX', ARGV[2]); "
+            "redis.call('DEL', KEYS[1]); return 1; else return 0; end",
+            2,
+            pending_key,
+            sent_key,
+            token,
+            TRIAL_ENDING_NOTIFICATION_TTL_SECONDS,
+        )
+    )
 
 
 # ******************************************************
