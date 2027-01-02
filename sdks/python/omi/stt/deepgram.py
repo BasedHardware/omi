@@ -32,6 +32,7 @@ class DeepgramTranscriber:
     ) -> None:
         try:
             import websockets
+            from websockets.exceptions import InvalidStatus
         except ImportError as exc:
             raise ImportError("Deepgram engine requires websockets package") from exc
 
@@ -101,5 +102,9 @@ class DeepgramTranscriber:
                             task.cancel()
                         await asyncio.gather(*tasks, return_exceptions=True)
             except Exception as exc:
+                if isinstance(exc, InvalidStatus):
+                    status = exc.response.status_code
+                    if 400 <= status < 500 and status not in (408, 429):
+                        raise
                 print(f"Deepgram error: {exc}")
                 await asyncio.sleep(1)
