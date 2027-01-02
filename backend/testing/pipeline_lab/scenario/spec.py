@@ -26,7 +26,8 @@ A scenario is one JSON object. Times are seconds from ``t0`` (a synthetic UTC in
       "end": {"at": 10,                                  # optional: the owner's End (POST /v1/conversations with
               "live_words": {"from": 1, "to": 9, "words": 20}},   # its End time), and the live words it carries
       "account": {"private_cloud_sync_enabled": true,    # optional; false = cloud audio off (live lane)
-                  "sync_off_at": 45},                    # optional: the owner turns sync off at this instant
+                  "sync_off_at": 45,                     # optional: the owner turns sync off at this instant
+                  "first_pairing_seen_at": -86400},      # optional: the owner paired a day before t0
       "seed": [{"kind": "visible", "count": 60}, {"kind": "below_word_minimum", "count": 80}],
                                                          # optional: Home history before t0, in this order
       "expect": [{"at": 60, "label": "finish_visible", "conversation_of": "@finish", "visible": true}],
@@ -137,6 +138,8 @@ the live lane: the recording rows carry no
 batch-lane fields, no batch record admission runs (so no manual-finish hook and no fast finish), and
 ``transcript_at`` is when the live transcript lands. ``sync_off_at`` turns sync off at that instant through
 the same writer (an ``account`` event); the lab's fast-finish privacy check reads the setting then.
+``first_pairing_seen_at`` seeds the owner's first pairing in seconds relative to ``t0`` (zero or earlier).
+Absent by default, it supplies pairing evidence without changing capture time trust.
 
 ``seed`` writes Home history before ``t0`` (not counted): ``[{"kind", "count"}]`` with kind ``visible`` (a
 finished v3 conversation with a title), ``below_word_minimum`` (a v3 window hidden under the word floor),
@@ -341,6 +344,7 @@ class End:
 class Account:
     private_cloud_sync_enabled: bool = True
     sync_off_at: Optional[float] = None
+    first_pairing_seen_at: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -1069,14 +1073,19 @@ def _account(raw: Any) -> Account:
         return Account()
     if not isinstance(raw, Mapping):
         raise ScenarioError('account: {"private_cloud_sync_enabled": true, "sync_off_at": 45}')
-    _keys(raw, ('private_cloud_sync_enabled', 'sync_off_at'), 'account')
+    _keys(raw, ('private_cloud_sync_enabled', 'sync_off_at', 'first_pairing_seen_at'), 'account')
     enabled = raw.get('private_cloud_sync_enabled', True)
     if not isinstance(enabled, bool):
         raise ScenarioError('account.private_cloud_sync_enabled: true or false')
     off = _number(raw['sync_off_at'], 'account.sync_off_at') if raw.get('sync_off_at') is not None else None
     if off is not None and not enabled:
         raise ScenarioError('account.sync_off_at: sync is already off')
-    return Account(private_cloud_sync_enabled=enabled, sync_off_at=off)
+    paired = raw.get('first_pairing_seen_at')
+    if paired is not None:
+        paired = _number(paired, 'account.first_pairing_seen_at')
+        if paired > 0:
+            raise ScenarioError('account.first_pairing_seen_at: pairing must precede or coincide with t0')
+    return Account(private_cloud_sync_enabled=enabled, sync_off_at=off, first_pairing_seen_at=paired)
 
 
 def _seed(raw: Any) -> tuple[SeedRows, ...]:

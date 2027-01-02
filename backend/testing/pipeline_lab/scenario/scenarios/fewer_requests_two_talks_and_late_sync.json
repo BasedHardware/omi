@@ -143,7 +143,7 @@
     }
   ],
   "budget": {
-    "reads": 445,
+    "reads": 546,
     "writes": 117,
     "deletes": 3,
     "noop_writes": 0,
@@ -151,6 +151,6 @@
       "stt": 0,
       "llm": 16
     },
-    "note": "Measured 2026-12-01 at the head that added it, experiments on (409 reads, 111 writes, 3 delete(s), 0 no-op, 0 STT, 16 LLM; reads and writes capped about +5%). The same story with the experiments off, before the lease bookkeeping became unconditional (2027-01-01): 460 reads, 122 writes, 11 no-op. `scenario compare --arms scenario/fixtures/arms/fewer_requests.json` shows both. A scenario has one budget for every arm and this one is the experiments-on cost, so that compare's off arm may fail budget_reads here: compare then reports an outcome difference for this scenario (exit 1) with no conversation differing. Read the two arms' counts as the saving; do not raise the caps to the off arm's counts, which would stop this scenario catching the extra requests coming back. Calibrated reads to 445 after leases.acquire/acquire_observed batched the transactional account_deletions/{uid} fence read (429 measured reads, keeping ~4% headroom while staying below the off arm)."
+    "note": "Both 2027-01-02 replays used 530 reads, including 35 account deletion checks and 72 deleted conversation marker reads. The live builder reuses the pending page and renews leases by age. With the default key outline policy, both arms of fewer_requests.json cost 530 reads and zero no-op writes. The outline_context_on_demand switch only affects the legacy policy."
   }
 }

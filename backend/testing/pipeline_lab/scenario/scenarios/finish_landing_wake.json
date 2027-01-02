@@ -39,7 +39,7 @@
     {"no_hidden_with": "A"}
   ],
   "budget": {
-    "reads": 318, "writes": 86, "deletes": 1, "noop_writes": 9, "vendor_calls": {"stt": 1, "llm": 8},
-    "note": "Measured 288 reads, 78 writes, 1 delete, 9 no-op writes, 1 STT and 7 LLM calls with the flag on. Every no-op was a builder lease renewal while the scenario clock was frozen."
+    "reads": 387, "writes": 86, "deletes": 1, "noop_writes": 0, "vendor_calls": {"stt": 1, "llm": 8},
+    "note": "Both 2027-01-02 replays used 354 reads, including 23 account deletion checks and 44 deleted conversation marker reads. The live builder reuses the pending page and renews leases by age."
   }
 }

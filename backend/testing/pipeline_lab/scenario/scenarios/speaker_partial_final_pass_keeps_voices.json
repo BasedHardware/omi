@@ -58,15 +58,15 @@
     }
   ],
   "budget": {
-    "reads": 175,
+    "reads": 206,
     "writes": 61,
     "deletes": 1,
-    "noop_writes": 4,
+    "noop_writes": 1,
     "vendor_calls": {
       "stt": 1,
       "llm": 6
     },
-    "note": "Measured 2026-11-26 on the lab host, --stt replay --speakers replay (159 reads, 55 writes, 1 delete(s), 4 no-op, 1 STT cassette play, 5 LLM; caps about +10%). Gallery enrollment runs before the first event and is not counted. noop_writes=4 is the current count, the same two sites as speaker_owner_and_person_finish: 2 database/conversations_v3_leases.py renew (lab-clock repeat), 2 database/dream_store.py:126 mark_dirty."
+    "note": "Both 2027-01-02 replays used 191 reads, including 9 account deletion checks and 26 deleted conversation marker reads. The live builder reuses the pending page and renews leases by age. The single no-op write comes from dream_store.mark_dirty. Gallery enrollment precedes counting. All voice and Home checks passed."
   },
   "env": {
     "BATCH_FINAL_PASS_ENABLED": "true",

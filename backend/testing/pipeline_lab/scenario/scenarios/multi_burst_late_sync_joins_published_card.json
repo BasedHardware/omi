@@ -162,14 +162,14 @@
     }
   ],
   "budget": {
-    "reads": 560,
+    "reads": 618,
     "writes": 126,
     "deletes": 4,
-    "noop_writes": 15,
+    "noop_writes": 0,
     "vendor_calls": {
       "stt": 0,
       "llm": 14
     },
-    "note": "Measured 2026-12-09 at the head that added it (511 reads, 114 writes, 3 deletes, 13 no-op, 0 STT, 13 LLM; caps about +10%). Without multi-burst absorption F2 and F3 become cards of their own."
+    "note": "Both 2027-01-02 replays used 618 reads, including 40 account deletion checks and 74 deleted conversation marker reads. The live builder reuses the pending page and renews leases by age. Keep reads exact so that the two extra conversation reads seen in a timed-out run still fail. Without multi-burst absorption F2 and F3 become separate cards."
   }
 }

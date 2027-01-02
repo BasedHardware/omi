@@ -32,7 +32,7 @@ from pathlib import Path
 import sys
 import time
 import traceback
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any, Callable, Mapping, Optional, Sequence
 from unittest.mock import patch
 
 from testing.pipeline_lab.scenario import budget as budgets
@@ -93,13 +93,17 @@ def queue_models(scenario: Scenario) -> dict[str, Any]:
     return {'queues': models, 'default': QueueModel()}
 
 
-def seed_account(uid: str, enabled: bool = True) -> str:
+def seed_account(client: Any, uid: str, scenario: Scenario) -> str:
     """The account document production always has (the reset removes it): sync on (or the scenario's
     ``account`` setting), through the product's own settings writer. The batch privacy fence refuses a
     missing account (``account_missing``)."""
     from database import users as users_db
 
+    enabled = scenario.account.private_cloud_sync_enabled
     users_db.set_user_private_cloud_sync_enabled(uid, enabled)
+    paired = scenario.account.first_pairing_seen_at
+    if paired is not None:
+        client.collection('users').document(uid).set({'first_pairing_seen_at': scenario.at(paired)}, merge=True)
     return 'private_cloud_sync_enabled' if enabled else 'private_cloud_sync_disabled'
 
 
@@ -205,6 +209,19 @@ def run_profile_refresh_at_trigger(stack: ExitStack) -> None:
     stack.enter_context(patch.object(ai_profile_refresh, 'submit_with_context', refresh_at_trigger))
 
 
+def install_memory_read_clock(stack: ExitStack, now: Callable[[], float]) -> None:
+    """Refill the shared memory read allowance between scripted events.
+
+    The product singleton captures time.monotonic at import. On a fast host two summaries
+    minutes apart can then share one second's allowance and lose the second memory lookup.
+    Keep the real burst and in-flight limits, and leave RPC deadlines on the host clock.
+    """
+    from utils.memory import read_resilience
+
+    allowance = read_resilience.RetryAllowance(clock=now)
+    stack.enter_context(patch.object(read_resilience, '_retry_allowance', allowance))
+
+
 async def run_scenario(
     scenario: Scenario,
     out_dir: Path,
@@ -271,6 +288,8 @@ async def run_scenario(
         barrier = ExecutorBarrier()
         barrier.instrument_product(stack)
         run_profile_refresh_at_trigger(stack)
+        if not tick:
+            install_memory_read_clock(stack, clock.timestamp)
         _record_processing_failures(stack, out_dir / 'processing_errors.log')
         tasks = LoopbackTasks(
             clock.now, log=lambda row: append_jsonl(out_dir / 'v3_tasks.jsonl', row), **queue_models(scenario)
@@ -320,7 +339,7 @@ async def run_scenario(
         }
         clock.set(start)
         reset_lab_state(env.firestore, env.redis, config.uid, redis_lease=redis_lease)
-        result['account'] = seed_account(config.uid, scenario.account.private_cloud_sync_enabled)
+        result['account'] = seed_account(env.firestore, config.uid, scenario)
         if speakers is not None:  # the enrolled gallery, through product writers (not counted)
             speakers.seed_gallery(config.uid, clock.now())
         seeded = seed_history(env.firestore, config.uid, scenario) if scenario.seed else None

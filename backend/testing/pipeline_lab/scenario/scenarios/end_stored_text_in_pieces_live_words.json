@@ -180,14 +180,14 @@
     }
   ],
   "budget": {
-    "reads": 487,
+    "reads": 607,
     "writes": 139,
     "deletes": 5,
-    "noop_writes": 7,
+    "noop_writes": 0,
     "vendor_calls": {
       "stt": 0,
       "llm": 17
     },
-    "note": "Measured 2026-12-02 at the head that added the final notes pass (443 reads, 126 writes, 4 deletes, 7 no-op, 0 STT, 15 LLM; caps about +10%). All 7 no-op writes are renewals of the v3 lease at the same frozen lab-clock instant. The third piece brings the stored text up to the End's last live word and owes one more summary and memory pass on the whole transcript (end_record.caught_up): 73 reads, 16 writes and 3 model calls more than the head before it (370, 110, 12), where the notes rested on the first two pieces. Before the first fix the same story cost a second conversation (its summary and memory passes included)."
+    "note": "Both 2027-01-02 replays used 557 reads, including 30 account deletion checks and 65 deleted conversation marker reads. The live builder reuses the pending page and renews leases by age."
   }
 }

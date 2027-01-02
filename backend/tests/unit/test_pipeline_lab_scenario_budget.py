@@ -5,8 +5,10 @@ Pure: the GAPIC API is a fake with the same request and response shapes the Fire
 
 import copy
 from contextlib import ExitStack
+from pathlib import Path
 import threading
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from google.cloud.firestore_v1.types import firestore as firestore_types, write as write_types, document
@@ -14,9 +16,10 @@ from google.protobuf import timestamp_pb2
 
 from testing.pipeline_lab.scenario import budget, home
 from testing.pipeline_lab.scenario.checks import evaluate, finish_tap_row, outcome
-from testing.pipeline_lab.scenario.run import run_profile_refresh_at_trigger
-from testing.pipeline_lab.scenario.spec import ScenarioError, parse_scenario, plan_events, seed_plan
+from testing.pipeline_lab.scenario.run import install_memory_read_clock, run_profile_refresh_at_trigger, seed_account
+from testing.pipeline_lab.scenario.spec import ScenarioError, load_scenario, parse_scenario, plan_events, seed_plan
 from testing.pipeline_lab.scenario.verdict import scenario_verdict
+from testing.pipeline_lab.stack.clock import LabClock
 from utils import ai_profile_refresh
 
 ROOT = 'projects/demo-lab/databases/(default)/documents'
@@ -281,6 +284,38 @@ def test_finish_taps_account_and_live_lane_plan():
         scenario(account={'private_cloud_sync_enabled': False, 'sync_off_at': 3})
 
 
+def test_receipt_pairing_evidence_preserves_untrusted_capture(monkeypatch):
+    from database import sync_capture_clock, users
+    from utils.conversations import media_disclosure
+
+    monkeypatch.setattr(users, 'set_user_private_cloud_sync_enabled', lambda uid, enabled: None)
+    monkeypatch.setattr(sync_capture_clock, 'account_created_at', lambda uid: None)
+    fixture = Path(__file__).parents[2] / 'testing/pipeline_lab/scenario/scenarios/late_receipt_sibling.json'
+    receipt = load_scenario(fixture)
+    first = next(r for r in receipt.recordings if r.label == 'First')
+    row = {
+        'v3_derived': True,
+        'capture_time_trust': 'untrusted',
+        'started_at': receipt.at(first.audio[0]),
+        'finished_at': receipt.at(first.audio[1]),
+    }
+    client = Mock()
+    account = {}
+    doc = client.collection('users').document('owner')
+    doc.set.side_effect = lambda fields, *, merge: account.update(fields)
+    doc.get.return_value.to_dict.return_value = account
+
+    seed_account(client, 'owner', scenario())
+    doc.set.assert_not_called()
+    assert not media_disclosure.pairing_allows('owner', row, firestore_client=client)
+    seed_account(client, 'owner', receipt)
+    assert account['first_pairing_seen_at'] < row['started_at']
+    assert media_disclosure.pairing_allows('owner', row, firestore_client=client)
+    assert row['capture_time_trust'] == 'untrusted'
+    with pytest.raises(ScenarioError, match='first_pairing_seen_at'):
+        scenario(account={'first_pairing_seen_at': 1})
+
+
 def test_new_check_targets_validate():
     parsed = scenario(
         expect=[
@@ -448,6 +483,33 @@ def test_account_document_ops_of_a_racy_caller_are_kept_apart():
     assert summary['writes'] == 1
     assert summary['racy_ops'] == {'utils/ai_profile_refresh.py': {'writes': 1}}
     assert 'racy_ops' in WALL_CLOCK_FIELDS
+
+
+def test_memory_read_allowance_refills_on_scenario_time(monkeypatch):
+    from utils.memory import read_resilience
+
+    monkeypatch.setenv('OMI_MEMORY_READ_RETRY_BURST', '8')
+    host = read_resilience.RetryAllowance(clock=lambda: 0.0)
+    monkeypatch.setattr(read_resilience, '_retry_allowance', host)
+    clock = LabClock(tick=False)
+    search = read_resilience.MemoryReadResilience()
+    listing = read_resilience.MemoryReadResilience()
+    with ExitStack() as stack:
+        install_memory_read_clock(stack, clock.timestamp)
+        # Two summaries and a profile refresh share one bucket, even across different operations.
+        for _ in range(3):
+            search.call('search', lambda: [])
+        listing.call('read', lambda: [])
+        listing.call('read', lambda: [])
+        for _ in range(3):
+            search.call('search', lambda: [])
+        with pytest.raises(read_resilience.MemoryReadAdmissionDenied):
+            listing.call('read', lambda: [])
+        clock.advance(1)
+        assert listing.call('read', lambda: ['loaded']) == ['loaded']
+        with pytest.raises(read_resilience.MemoryReadAdmissionDenied):
+            search.call('search', lambda: [])
+    assert read_resilience._retry_allowance is host
 
 
 def test_scenario_runs_profile_refresh_at_its_trigger_not_detached(monkeypatch):

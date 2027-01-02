@@ -194,14 +194,14 @@
     }
   ],
   "budget": {
-    "reads": 405,
+    "reads": 608,
     "writes": 107,
     "deletes": 3,
-    "noop_writes": 9,
+    "noop_writes": 0,
     "vendor_calls": {
       "stt": 0,
       "llm": 13
     },
-    "note": "Measured 2026-12-02 at the head that added it (368 reads, 97 writes, 2 deletes, 9 no-op, 0 STT, 11 LLM; caps about +10%). All 9 no-op writes are renewals of the v3 lease at the same frozen lab-clock instant."
+    "note": "Both 2027-01-02 replays used 557 reads, including 31 account deletion checks and 60 deleted conversation marker reads. The live builder reuses the pending page and renews leases by age."
   }
 }

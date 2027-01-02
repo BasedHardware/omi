@@ -85,14 +85,14 @@
     }
   ],
   "budget": {
-    "reads": 340,
+    "reads": 405,
     "writes": 87,
     "deletes": 2,
-    "noop_writes": 8,
+    "noop_writes": 0,
     "vendor_calls": {
       "stt": 0,
       "llm": 13
     },
-    "note": "Measured 2026-11-29 at the head that added it (309 reads, 79 writes, 2 deletes, 7 no-op, 0 STT, 12 LLM; caps about +10%). Absorption off splits F into its own card: 323 reads, 85 writes, 13 LLM."
+    "note": "Both 2027-01-02 replays used 369 reads, including 24 account deletion checks and 46 deleted conversation marker reads. The live builder reuses the pending page and renews leases by age. Without absorption F splits into its own card."
   }
 }
