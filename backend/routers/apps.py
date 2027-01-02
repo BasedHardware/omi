@@ -2311,7 +2311,7 @@ def get_twitter_initial_message(
 ):
     require_generated_compute(uid, 'persona_clone')
     persona = get_persona_for_viewer(username, uid)
-    if persona:
+    if persona and (persona.get('uid') == uid or (persona.get('approved') is True and persona.get('private') is False)):
         with track_usage(uid, Features.PERSONA):
             message = generate_persona_intro_message(persona['persona_prompt'], persona['name'])
         return {'message': message}
