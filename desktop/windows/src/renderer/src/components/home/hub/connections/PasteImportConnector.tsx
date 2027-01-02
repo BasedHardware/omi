@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { toast } from '../../../../lib/toast'
 import { toastImportTally } from '../../../../lib/importToast'
 import { useMemories } from '../../../../hooks/useMemories'
+import { useOwnFields } from '../../../../hooks/useOwnFields'
 import type { MemorySource } from '../../../../lib/memoryExtract'
 import {
   extractPasteMemories,
@@ -30,9 +31,17 @@ export function PasteImportConnector({ source }: { source: MemorySource }): Reac
   const [profile, setProfile] = useState('')
   const [extracting, setExtracting] = useState(false)
   const [importing, setImporting] = useState(false)
+  const clear = (): void => {
+    setDump('')
+    setParsed(null)
+    setProfile('')
+  }
+  const ownFields = useOwnFields(clear)
 
   const extract = async (): Promise<void> => {
     if (!dump.trim() || extracting || importing) return
+    const sameOwner = ownFields()
+    if (!sameOwner) return
     setExtracting(true)
     setProfile('')
     try {
@@ -41,10 +50,12 @@ export function PasteImportConnector({ source }: { source: MemorySource }): Reac
         source,
         memories.map((m) => m.content)
       )
+      if (!sameOwner()) return
       setParsed(r.memories)
       setProfile(r.profile)
       toastForExtractResult(r)
     } catch (e) {
+      if (!sameOwner()) return
       toast('Could not extract memories', { tone: 'error', body: (e as Error).message })
     } finally {
       setExtracting(false)
@@ -53,15 +64,16 @@ export function PasteImportConnector({ source }: { source: MemorySource }): Reac
 
   const runImport = async (): Promise<void> => {
     if (!parsed || parsed.length === 0 || importing) return
+    const sameOwner = ownFields()
+    if (!sameOwner) return
     setImporting(true)
-    const tally = await importPasteMemories(parsed)
+    const tally = await importPasteMemories(parsed, sameOwner)
     setImporting(false)
+    if (!sameOwner()) return
     toastImportTally(tally)
-    if (tally.ok > 0) await refresh()
-    if (!tally.failed) {
-      setDump('')
-      setParsed(null)
-      setProfile('')
+    if (tally.ok > 0) await refresh(sameOwner)
+    if (!tally.failed && sameOwner()) {
+      clear()
       setOpen(false)
     }
   }
@@ -85,6 +97,7 @@ export function PasteImportConnector({ source }: { source: MemorySource }): Reac
           <textarea
             value={dump}
             onChange={(e) => {
+              if (!ownFields()) return
               setDump(e.target.value)
               setParsed(null)
               setProfile('')

@@ -1,7 +1,7 @@
 // Work that outlives one request (timers, paced loops, multi-step jobs) belongs to the
 // account that started it. It captures the owner first and asks again after every wait.
-import { auth } from './firebase'
-import { LAST_UID_KEY } from './authTeardown'
+import { auth, onAuthStateChanged } from './firebase'
+import { accountReady, LAST_UID_KEY } from './authTeardown'
 
 /**
  * A check that stays true while the account signed in now is still signed in. It is
@@ -23,5 +23,77 @@ export function mountedOwner(): () => boolean {
   return () => {
     uid ??= auth.currentUser?.uid
     return auth.currentUser?.uid === uid
+  }
+}
+
+// Every sign-out and sign-in of another account, counted from the first use on.
+let accountChanges = 0
+let watching = false
+const changeListeners = new Set<() => void>()
+function watchAccount(): void {
+  if (watching) return
+  watching = true
+  let last = auth.currentUser?.uid ?? null
+  onAuthStateChanged(auth, (user) => {
+    const uid = user?.uid ?? null
+    if (uid === last) return
+    last = uid
+    accountChanged()
+  })
+}
+function accountChanged(): void {
+  accountChanges++
+  for (const fn of changeListeners) {
+    try {
+      fn()
+    } catch (e) {
+      console.warn('[owner-guard] an account listener failed:', (e as Error).message)
+    }
+  }
+}
+
+// Above zero from the moment the person signs out until that is over. Firebase still reports
+// the account during most of it.
+let signingOut = 0
+
+/** Ends every session now, before the local wipe. Returns what to call when it is over. */
+export function endSessions(): () => void {
+  signingOut++
+  accountChanged()
+  let over = false
+  return () => {
+    if (over) return
+    over = true
+    signingOut--
+    accountChanged() // if the sign-out failed, what was cleared for it loads again
+  }
+}
+
+/**
+ * For something a person chose on screen, such as a selection to delete, and for lists that
+ * are stored under their account. True only while Firebase, the stored uid and the prepared
+ * local data all name the account it started with. A sign-out or another account ends it for
+ * good, also when the same person signs in again.
+ */
+export function captureSession(): () => boolean {
+  watchAccount()
+  const uid = auth.currentUser?.uid
+  const start = accountChanges
+  const holds = (): boolean =>
+    !!uid &&
+    !signingOut &&
+    accountChanges === start &&
+    auth.currentUser?.uid === uid &&
+    localStorage.getItem(LAST_UID_KEY) === uid &&
+    accountReady(uid)
+  return holds() ? holds : () => false
+}
+
+/** Calls `fn` when a sign-out starts, and after each sign-out or sign-in of another account. */
+export function onAccountChange(fn: () => void): () => void {
+  watchAccount()
+  changeListeners.add(fn)
+  return () => {
+    changeListeners.delete(fn)
   }
 }

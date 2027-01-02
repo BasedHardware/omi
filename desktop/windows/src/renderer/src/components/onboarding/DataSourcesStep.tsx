@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { StepScaffold } from './StepScaffold'
 import { ConnectorBrandMark } from '../home/hub/connections/ConnectorBrandMark'
 import { useMemories } from '../../hooks/useMemories'
+import { useOwnFields } from '../../hooks/useOwnFields'
 import { auth } from '../../lib/firebase'
 import { toast } from '../../lib/toast'
 import { toastImportTally } from '../../lib/importToast'
@@ -286,6 +287,7 @@ function MemoryLogRow({ source }: { source: MemorySource }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const [dump, setDump] = useState('')
   const [importing, setImporting] = useState(false)
+  const ownFields = useOwnFields(() => setDump(''))
 
   const title = SOURCE_TITLE[source]
   const connected = importedCount > 0
@@ -309,6 +311,8 @@ function MemoryLogRow({ source }: { source: MemorySource }): React.JSX.Element {
 
   const runImport = async (): Promise<void> => {
     if (!dump.trim() || importing) return
+    const sameOwner = ownFields()
+    if (!sameOwner) return
     setImporting(true)
     try {
       const r = await extractPasteMemories(
@@ -316,18 +320,22 @@ function MemoryLogRow({ source }: { source: MemorySource }): React.JSX.Element {
         source,
         memories.map((m) => m.content)
       )
+      if (!sameOwner()) return
       toastForExtractResult(r)
       if (r.memories.length === 0) return
-      const tally = await importPasteMemories(r.memories)
+      const tally = await importPasteMemories(r.memories, sameOwner)
+      if (!sameOwner()) return
       toastImportTally(tally)
       if (tally.ok > 0) {
         setImportedCount(uid, source, tally.ok)
         setImportedCountState(tally.ok)
-        await refresh()
+        await refresh(sameOwner)
+        if (!sameOwner()) return
         setDump('')
         setOpen(false)
       }
     } catch (e) {
+      if (!sameOwner()) return
       toast('Could not import memories', { tone: 'error', body: (e as Error).message })
     } finally {
       setImporting(false)
@@ -363,7 +371,7 @@ function MemoryLogRow({ source }: { source: MemorySource }): React.JSX.Element {
           </Pill>
           <textarea
             value={dump}
-            onChange={(e) => setDump(e.target.value)}
+            onChange={(e) => ownFields() && setDump(e.target.value)}
             rows={4}
             placeholder={`Paste ${title}’s full response here…`}
             className="w-full resize-none rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2.5 text-[13px] text-white/85 placeholder:text-white/30 focus:border-white/20 focus:outline-none"

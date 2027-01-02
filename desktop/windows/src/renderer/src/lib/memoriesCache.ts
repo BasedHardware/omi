@@ -9,6 +9,7 @@
 // hook creates no runtime cycle (localAgentMemoryCache.ts does the same).
 import type { Memory } from '../hooks/useMemories'
 import {
+  getCacheUid,
   readPersistedCache,
   writePersistedCache,
 } from './persistentCache'
@@ -49,14 +50,17 @@ export function publish(list: Memory[]): void {
 // cache from the per-uid persisted snapshot so the Memories page renders the
 // last-known memories immediately instead of a spinner. `loaded` stays false, so
 // the revalidating fetch still runs and overwrites with fresh data. Runs at
-// hook-mount time (not module load) so the signed-in uid is already set.
+// hook-mount time (not module load) so the signed-in uid is already set. The caller asks first
+// whether this device is ready for the account: until then the stored uid is the last one's.
 let hydratedSurface: string | null = null
 export function hydrateFromDisk(): void {
   if (hydratedSurface === CACHE_SURFACE) return
   hydratedSurface = CACHE_SURFACE
   if (cache.list !== null) return
   const persisted = readPersistedCache<Memory>(CACHE_SURFACE)
-  if (persisted && persisted.length > 0) cache.list = persisted
+  // Earlier versions could store the list of one account under another.
+  const uid = getCacheUid()
+  if (persisted?.length && persisted.every((m) => m.uid && m.uid === uid)) cache.list = persisted
 }
 
 // Reset the in-memory cache on sign-out / account switch so a second account on
