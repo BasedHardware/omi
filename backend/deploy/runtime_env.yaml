@@ -5152,6 +5152,9 @@ environments:
               category: service_discovery
             OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
             MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD: {value: '1683', category: rollout}
+            BUCKET_MEMORIES_RECORDINGS:
+              value: memories-recordings
+              category: storage_retention
             BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
             AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
             AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
@@ -5686,7 +5689,7 @@ environments:
               value: 39o4cj6tj7rcgcoy_chat_files
             BUCKET_MEMORIES_RECORDINGS:
               category: storage_retention
-              value: ''
+              value: memories-recordings
             BUCKET_OMIGLASS:
               category: storage_retention
               value: omi_glass_images

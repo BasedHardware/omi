@@ -27,6 +27,7 @@ from fastapi import HTTPException, Request
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 from starlette.websockets import WebSocket
+from config.deployment_identity import is_production_deployment
 from utils.executors import critical_executor, run_blocking
 
 logger = logging.getLogger('byok')
@@ -59,6 +60,17 @@ def peppered_fingerprint(client_fingerprint: str) -> str:
             _warned_no_pepper = True
         return client_fingerprint
     return hmac.new(_BYOK_PEPPER.encode(), client_fingerprint.encode(), hashlib.sha256).hexdigest()
+
+
+def check_byok_fingerprint_config() -> bool:
+    """Startup check: report a production deployment without the pepper as an error, before first use.
+
+    It does not stop the process: validation accepts plain fingerprints, so serving stays correct.
+    """
+    if _BYOK_PEPPER or not is_production_deployment():
+        return True
+    logger.error('event=byok_fingerprint_config_missing setting=BYOK_FINGERPRINT_PEPPER')
+    return False
 
 
 # ---------------------------------------------------------------------------

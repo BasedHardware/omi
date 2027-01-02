@@ -166,3 +166,28 @@ def test_no_byok_headers_skips_validation_without_touching_state(monkeypatch):
     byok.set_byok_keys({})
 
     assert byok._check_byok_validity('uid-1') is None
+
+
+# ---------------------------------------------------------------------------
+# startup check
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    'pepper, stage, deployment, ok',
+    [
+        (None, 'prod', '', False),
+        ('', 'prod', 'prod', False),
+        ('pepper-a', 'prod', '', True),
+        (None, 'prod', 'staging', True),
+        (None, 'dev', '', True),
+        (None, '', '', True),
+    ],
+)
+def test_startup_reports_a_missing_pepper_only_in_production(monkeypatch, caplog, pepper, stage, deployment, ok):
+    monkeypatch.setenv('OMI_ENV_STAGE', stage)
+    monkeypatch.setenv('OMI_DEPLOYMENT', deployment)
+    byok = _load_byok(monkeypatch, pepper)
+    with caplog.at_level('ERROR', logger='byok'):
+        assert byok.check_byok_fingerprint_config() is ok
+    assert ('byok_fingerprint_config_missing' in caplog.text) is not ok

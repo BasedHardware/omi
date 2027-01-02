@@ -228,6 +228,7 @@ def test_erasure_deletes_every_stored_generation_not_only_the_live_copy(monkeypa
 def test_account_storage_purge_covers_held_orphans_and_preserves_neighbour(monkeypatch):
     # Exercise cloud-prefix selection with an injected bucket, never a cloud client.
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setenv('OMI_DEPLOYMENT', 'staging')  # production would also require every other bucket
     monkeypatch.delenv('PROVIDER_MODE', raising=False)
     for name in ('BUCKET_CANONICAL_AUDIO', 'BUCKET_AUDIO_DERIVED'):
         monkeypatch.delenv(name, raising=False)
