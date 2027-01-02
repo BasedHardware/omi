@@ -166,6 +166,45 @@ class TestOpenFoodFacts(unittest.TestCase):
             self.assertIn("may include: peanuts", resp.message)
             self.assertEqual(resp.data["matches"], ["peanuts"])
 
+    def _matches(self, avoid, allergens=(), traces=(), ingredients=""):
+        product = {
+            "name": "Snack",
+            "allergens": list(allergens),
+            "traces": list(traces),
+            "ingredients": ingredients,
+        }
+        with patch.object(main, "_lookup_barcode", new_callable=AsyncMock, return_value={"product": product}):
+            resp = asyncio.run(main.tool_check_allergens(main.Request({"barcode": "123456", "avoid": avoid})))
+        return resp.data["matches"]
+
+    def test_check_allergens_matches_singular_plural_and_common_names(self):
+        cases = [
+            (["soy"], ["soybeans"]),
+            (["Soya"], ["soybeans"]),
+            (["soybean"], ["soybeans"]),
+            (["peanut"], ["peanuts"]),
+            (["egg"], ["eggs"]),
+            (["tree nuts"], ["nuts"]),
+            (["tree nut"], ["nuts"]),
+            (["dairy"], ["milk"]),
+            (["sesame"], ["sesame seeds"]),
+            (["shellfish"], ["crustaceans"]),
+            (["sulfites"], ["sulphur dioxide and sulphites"]),
+        ]
+        for avoid, tags in cases:
+            with self.subTest(avoid=avoid):
+                expected = [avoid[0].lower()]
+                self.assertEqual(self._matches(avoid, allergens=tags), expected)
+                self.assertEqual(self._matches(avoid, traces=tags), expected)
+        text = "Sugar, palm oil, HAZELNUTS 13%, dried cherries, skimmed milk powder"
+        self.assertEqual(self._matches(["hazelnut", "cherry", "almond"], ingredients=text), ["cherry", "hazelnut"])
+
+    def test_check_allergens_does_not_match_other_foods(self):
+        self.assertEqual(self._matches(["tree nuts", "nut"], allergens=["peanuts"]), [])
+        self.assertEqual(self._matches(["fish"], allergens=["crustaceans"]), [])
+        self.assertEqual(self._matches(["dairy"], ingredients="Water, coconut milk"), [])
+        self.assertEqual(self._matches(["peanut"], ingredients="Contains no peanuts"), [])
+
     def test_check_allergens_invalid_avoid(self):
         fake_req = main.Request({"barcode": "123456", "avoid": []})
         resp = asyncio.run(main.tool_check_allergens(fake_req))

@@ -304,6 +304,33 @@ async def _collect_foods_from_body(body: Dict[str, Any]) -> Dict[str, Any]:
     return {"products": products, "errors": errors}
 
 
+ALLERGEN_TAG_NAMES = {
+    "soy": {"soybeans"},
+    "soya": {"soybeans"},
+    "tree nut": {"nuts"},
+    "dairy": {"milk"},
+    "sesame": {"sesame seeds"},
+    "shellfish": {"crustaceans", "molluscs"},
+    "mollusk": {"molluscs"},
+    "lupine": {"lupin"},
+    "sulfite": {"sulphur dioxide and sulphites"},
+    "sulphite": {"sulphur dioxide and sulphites"},
+}
+
+
+def _word_forms(term: str) -> set:
+    forms = {term, f"{term}s", f"{term}es"}
+    if term.endswith("y"):
+        forms.add(f"{term[:-1]}ies")
+    if term.endswith("ies"):
+        forms.add(f"{term[:-3]}y")
+    if term.endswith("es"):
+        forms.add(term[:-2])
+    if term.endswith("s") and not term.endswith("ss"):
+        forms.add(term[:-1])
+    return forms
+
+
 def _ingredient_mentions_term(ingredients: str, term: str) -> bool:
     term = str(term or "").lower().strip()
     if not term:
@@ -529,13 +556,12 @@ async def tool_check_allergens(request: Request):
     traces = {item.lower() for item in (product.get("traces") or []) if isinstance(item, str)}
     ingredients = str(product.get("ingredients") or "").lower()
 
-    matches = sorted(
-        term
-        for term in avoid_terms
-        if term in known_allergens
-        or term in traces
-        or _ingredient_mentions_term(ingredients, term)
-    )
+    matches = []
+    for term in sorted(avoid_terms):
+        forms = _word_forms(term)
+        tags = forms.union(*(ALLERGEN_TAG_NAMES.get(form, ()) for form in forms))
+        if tags & (known_allergens | traces) or any(_ingredient_mentions_term(ingredients, form) for form in forms):
+            matches.append(term)
 
     data = {
         "product": product,
