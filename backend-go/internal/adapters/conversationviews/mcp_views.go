@@ -27,7 +27,7 @@ func (s *Store) prepareMCPDetail(tx docstore.TenantReadTx, uid string, q mcpoaut
 	if err != nil {
 		return storedDetail{}, nil, err
 	}
-	if row.ID != "" && row.ID != q.ID || !mcpVisibleRow(row, q.Now) || playback.Quarantined(r.Fields) {
+	if row.ID != "" && row.ID != q.ID || !mcpVisibleRow(row, q.Now) || playback.Quarantined(r.Fields) || playback.Withdrawn(r.Fields) {
 		return storedDetail{}, nil, ErrMissing
 	}
 	if row.Locked {
@@ -260,7 +260,7 @@ func (s *Store) batchDetails(tx docstore.TenantReadTx, uid string, q mcpoauth.Re
 
 func batchVisible(r docstore.ScanRow, id string, q mcpoauth.ReadQuery) bool {
 	row, err := storedProjection(r.Fields)
-	return err == nil && (row.ID == "" || row.ID == id) && !playback.Quarantined(r.Fields) && mcpVisibleRow(row, q.Now)
+	return err == nil && (row.ID == "" || row.ID == id) && !playback.Quarantined(r.Fields) && !playback.Withdrawn(r.Fields) && mcpVisibleRow(row, q.Now)
 }
 
 func (s *Store) batchDetail(tx docstore.TenantReadTx, uid string, q mcpoauth.ReadQuery, r docstore.ScanRow, budget *viewBudget) (mcpDoc, error) {

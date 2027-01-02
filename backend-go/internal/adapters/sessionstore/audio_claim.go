@@ -38,7 +38,7 @@ const (
 )
 
 // acquire serializes ClaimAudio walks per workerd replica so concurrent saver
-// pods do not redundantly scan the same cold session_audio_age prefix in parallel.
+// pods do not redundantly scan the same cold age-index prefix in parallel.
 func (w *audioWalk) acquire(ctx context.Context) error {
 	w.mu.Lock()
 	for w.claiming != nil {
@@ -261,7 +261,7 @@ SELECT max(written),count(*)<$2,
 	ARRAY(SELECT written FROM waiting WHERE audio_retry_at>$3 AND written IS NOT NULL ORDER BY written,uid,session_id LIMIT 128)
 FROM pieces`
 
-// Fallback when session_audio_age_cover is not yet installed: session_audio_age
+// Fallback when session_audio_age_cover is missing or not valid: session_audio_age
 // includes purged and phone-retry-blocked rows, so filter them *after* LIMIT so
 // even a page made entirely of them advances p.from.
 const audioPageSQL = `WITH pieces AS MATERIALIZED (

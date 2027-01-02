@@ -62,10 +62,11 @@ func pageScan(scan docstore.GroupScan) docstore.GroupScan {
 		"record_projection_revision", "record_upload_failed", "finalization_status", "record_audio_closed",
 		"server_batch_audio_closed", "record_admitted_at", "home_transcription_queue_observed_at",
 		"summary_completed_at", "summary_output_present", "summary_retryable", "capture_evidence", "capture_coverage", "client_processing",
-		"client_device_id", "client_platform", "call_id", "uses_custom_stt", "private_cloud_sync_enabled", "external_data", "merge_target_job_id", "deleted_spans", "send_blocked_spans", "claims", "v3_audio_erased", "v3_audio_purge_pending", "capture_time_trust", "capture_device_key", "device_key", "early_recording_opened", "manual_end",
+		"client_device_id", "client_platform", "call_id", "uses_custom_stt", "private_cloud_sync_enabled", "external_data", "merge_target_job_id", "deleted_spans", "send_blocked_spans", "claims", "capture_time_trust", "capture_device_key", "device_key", "early_recording_opened", "manual_end",
 		"has_content", "record_audio_partial", "record_upload_sessions", "summary_due_at", "sync_content_revision",
 		"server_batch_audio_start", "server_batch_audio_end", "server_batch_audio_received",
 	}
+	scan.Fields = append(scan.Fields, playback.WithdrawalReadFields()...)
 	return scan
 }
 
@@ -166,6 +167,9 @@ func (s *Store) consumeWindow(ctx context.Context, tx docstore.TenantReadTx, own
 	if err := prepareWindow(opts.cards, rows); err != nil {
 		return false, err
 	}
+	if err := opts.folder.checkSources(opts.cards, rows); err != nil {
+		return false, err
+	}
 	visibleOffset := opts.archive || opts.folder != nil
 	for _, candidate := range rows {
 		if !visibleOffset && *skip > 0 {
@@ -223,7 +227,7 @@ func (opts pageOptions) hidden(fields map[string]any) bool {
 func visibleCandidate(candidate docstore.ScanRow, opts pageOptions, markers pageMarkers) error {
 	fields := candidate.Fields
 	merged, ok := fields["sync_merged_into"].(string)
-	if playback.Quarantined(fields) || fields["deleted"] == true || opts.folder == nil && ok && merged != "" {
+	if playback.Quarantined(fields) || opts.folder == nil && playback.Withdrawn(fields) || fields["deleted"] == true || opts.folder == nil && ok && merged != "" {
 		return ErrMissing
 	}
 	if opts.folder != nil {

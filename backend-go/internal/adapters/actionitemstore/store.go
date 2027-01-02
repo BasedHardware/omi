@@ -23,7 +23,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
-	"github.com/BasedHardware/omi/backend-go/internal/playback"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
@@ -191,7 +190,7 @@ func (s *Store) Conversation(ctx context.Context, call apix.Call, id string) (Co
 	var state ConversationState
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		var err error
-		state, err = conversationState(tx.Get, id)
+		state, err = conversationState(tx.Get, id, true)
 		if err == nil && state.Visible {
 			removed, e := tx.DeletedConversations([]string{id})
 			if e != nil {
@@ -204,20 +203,6 @@ func (s *Store) Conversation(ctx context.Context, call apix.Call, id string) (Co
 		return err
 	})
 	return state, err
-}
-
-func conversationState(get tenantGet, id string) (ConversationState, error) {
-	var fields map[string]any
-	found, err := get([]string{conversationsCollection, id}, &fields)
-	if errors.Is(err, docstore.ErrPath) {
-		return ConversationState{}, nil
-	}
-	if err != nil || !found {
-		return ConversationState{}, err
-	}
-	row := rules.Fields(fields)
-	visible := !rules.Truthy(row["deleted"]) && !rules.Truthy(row["recording"]) && !playback.Quarantined(fields)
-	return ConversationState{Visible: visible, Locked: visible && row.Locked()}, nil
 }
 
 // TenantReadTx has no CountChildren. Keep counts and scans in one owner-fenced snapshot.

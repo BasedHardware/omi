@@ -24,8 +24,13 @@ type mcpList struct {
 	unreadable bool
 }
 
+// newMCPList bounds an MCP page to 500 documents.
 func (s *Store) newMCPList(tx docstore.TenantReadTx, uid string, b *viewBudget) *mcpList {
 	b.MaxDocuments = min(b.MaxDocuments, 500)
+	return s.newCardList(tx, uid, b)
+}
+
+func (s *Store) newCardList(tx docstore.TenantReadTx, uid string, b *viewBudget) *mcpList {
 	reader := speechReader{tx, b, pageMarkers{}}
 	return &mcpList{speechReader: reader, store: s, uid: uid, cards: disclosure.OwnerPage(reader, uid)}
 }

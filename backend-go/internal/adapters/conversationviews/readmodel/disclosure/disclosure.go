@@ -20,6 +20,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 var (
@@ -40,13 +41,13 @@ const (
 
 // sourceFields is media_disclosure._SOURCE_FIELDS: a recording's transcript is never read here.
 func sourceFields() []string {
-	return []string{
-		"id", "recording", "owner_uid", "deleted", "v3_pending", "v3_recording_ids", "send_blocked_spans", "v3_audio_erased", "v3_audio_purge_pending",
+	return append(playback.WithdrawalReadFields(),
+		"id", "recording", "owner_uid", "deleted", "v3_pending", "v3_recording_ids", "send_blocked_spans",
 		"v3_claims_transferred_to", "sync_merged_into", "sync_merged_from", "is_locked", "claims", "deleted_spans",
 		"pre_pairing_quarantined", "home_hidden_reason", "capture_time_trust", "v3_derived", "manual_end",
 		"client_device_id", "device_key", "capture_device_key", "started_at", "finished_at",
 		"early_recording_opened",
-	}
+	)
 }
 
 // Reader is the owner's request snapshot; docstore.TenantReadTx implements it. The recordings
@@ -102,10 +103,10 @@ func OwnerPage(read Reader, owner string) *Cards {
 }
 
 // Allowed is media_disclosure.is_visible without the deletion marker, which the detail read
-// checks with the row: audio being erased, or a capture from before the owner's pairing, hides
+// checks with the row: a withdrawn conversation, or a capture from before the owner's pairing, hides
 // the row.
 func (c *Cards) Allowed(fields map[string]any) (bool, error) {
-	if truthy(fields["deleted"]) || truthy(fields["v3_audio_erased"]) || truthy(fields["v3_audio_purge_pending"]) {
+	if truthy(fields["deleted"]) || playback.Withdrawn(fields) {
 		return false, nil
 	}
 	return c.PairingAllows(fields)
@@ -134,6 +135,9 @@ func (c *Cards) ProjectListed(row readmodel.Row, load func() ([]any, error)) (re
 }
 
 func (c *Cards) project(row readmodel.Row, owner bool, load func() ([]any, error)) (readmodel.Row, bool, error) {
+	if playback.Withdrawn(row) {
+		return nil, false, ErrHidden
+	}
 	raw := row["v3_recording_ids"]
 	list, isList := raw.([]any)
 	if raw == nil || isList && len(list) == 0 {
@@ -335,7 +339,7 @@ func (c *Cards) recording(id string) (fields map[string]any, blocked bool, err e
 	if src.fields == nil || field(src.fields, "id", id) != any(id) || field(src.fields, "owner_uid", c.owner) != any(c.owner) {
 		return nil, false, ErrHidden
 	}
-	if src.marked || truthy(src.fields["v3_audio_erased"]) || truthy(src.fields["v3_audio_purge_pending"]) || !c.ownerPage && truthy(src.fields["is_locked"]) {
+	if src.marked || playback.Withdrawn(src.fields) || !c.ownerPage && truthy(src.fields["is_locked"]) {
 		return src.fields, true, nil
 	}
 	allowed, err := c.PairingAllows(src.fields)

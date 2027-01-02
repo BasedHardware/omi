@@ -66,14 +66,14 @@ func sourceGone(tx docstore.TenantReadTx, ids []string) (bool, error) {
 
 // mergedInto lists the conversations that now hold the words of these, or reports that one is gone.
 func mergedInto(tx docstore.TenantReadTx, ids []string) (merged []string, gone bool, err error) {
-	rows, err := tx.GetMasked("conversations", ids, []string{"deleted", "sync_merged_into", "pre_pairing_quarantined", "home_hidden_reason"})
+	rows, err := tx.GetMasked("conversations", ids, append(playback.WithdrawalReadFields(), "deleted", "sync_merged_into", "pre_pairing_quarantined", "home_hidden_reason"))
 	if err != nil {
 		return nil, false, err
 	}
 	for _, row := range rows {
 		if into, ok := row.Fields["sync_merged_into"].(string); ok && into != "" {
 			merged = append(merged, into)
-		} else if !row.Exists || row.Fields["deleted"] == true || playback.Quarantined(row.Fields) {
+		} else if !row.Exists || row.Fields["deleted"] == true || playback.Quarantined(row.Fields) || playback.Withdrawn(row.Fields) {
 			return nil, true, nil
 		}
 	}
