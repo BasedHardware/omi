@@ -551,7 +551,7 @@ _add(
             'client': CLIENT,
         },
         neutrals={
-            'budget': (None, 'Only limits elapsed time and charges the same documents'),
+            'budget': (None, 'Memory reads adjust projection and page limits with the same filters and ordering'),
             'cards': (False, 'Input selection only, same queries for recording references'),
             'search_cards': (False, 'Input selection only, same queries for recording references'),
             'isolate_windows': (False, 'Localize unreadable results after querying the same ranges'),
