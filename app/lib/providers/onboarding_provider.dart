@@ -44,7 +44,13 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
   BluetoothAdapterState? pairingAdapterState;
   bool get _isAndroid => Platform.isAndroid || _osAndroidSdk > 0;
 
+  bool _locationServicesOff = false;
+
+  /// The location block is the phone's Location switch, not Omi's permission (Android 11 and older).
+  bool get locationServicesOff => _locationServicesOff && _isLocationPermissionBlock(pairingFailureReason);
+
   void dismissPairingFailure() {
+    _locationServicesOff = false;
     pairingFailureReason = null;
     pairingAdapterState = null;
     notifyListeners();
@@ -59,6 +65,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
 
   /// The pairing card leads with Open Settings: Try Again alone would hit the same block at once.
   bool get pairingBlockNeedsSettings =>
+      locationServicesOff ||
       _bluetoothPermissionNeedsSettings && _isBluetoothPermissionBlock(pairingFailureReason) ||
       _locationPermissionNeedsSettings && _isLocationPermissionBlock(pairingFailureReason);
 
@@ -89,6 +96,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       if (!await readBluetoothPermission() || (_searchNeedsLocation && !await Permission.locationWhenInUse.isGranted)) {
         return false;
       }
+      if (locationServicesOff && await Permission.location.serviceStatus.isDisabled) return false;
     } else {
       return false;
     }
@@ -163,7 +171,10 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
   bool get foundNothing => deviceList.isEmpty && enableInstructions && pairingFailureReason == null;
   Map<String, BtDevice> foundDevicesMap = {};
 
-  OnboardingProvider() {
+  @visibleForTesting
+  final Future<int> Function()? debugReadAndroidSdk;
+
+  OnboardingProvider({this.debugReadAndroidSdk}) {
     _syncSavedDevices();
     _removeScanBlockedListener = BleBridge.instance.addScanBlockedListener(_onNativeScanBlocked);
     unawaited(_ensureOsFacts());
@@ -502,6 +513,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       if (isClicked) return;
       pairingFailureReason = null;
       pairingAdapterState = null;
+      _locationServicesOff = false;
       isClicked = true;
 
       connectingToDeviceId = device.id;
@@ -518,6 +530,8 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       final firstOmiPairing = resolvedDeviceType == DeviceType.omi &&
           !SharedPreferencesUtil().btDevices.any((saved) => saved.id.toUpperCase() == device.id.toUpperCase());
       if (firstOmiPairing) finishFirstChargePreparation = deviceProvider?.prepareFirstChargeCheck(device.id);
+      // A tap on a row is the person's own retry after a stale bond.
+      ServiceManager.instance().device.clearStaleBondRecoveryRequirement();
       final connection = await linkTapped(device, cancelled: cancelled, android: Platform.isAndroid);
       if (cancelled()) return _logConnectStep(device.id, 'cancelled');
       if (connection == null || connection.status != DeviceConnectionState.connected) {
@@ -674,7 +688,8 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     return connection?.device;
   }
 
-  Future<void> scanDevices({required VoidCallback onShowDialog}) async {
+  /// [userRetry] is a tap on Scan Again or Try Again, which also retries after a stale bond.
+  Future<void> scanDevices({required VoidCallback onShowDialog, bool userRetry = false}) async {
     _cancelScanTimers();
     final epoch = ++_scanEpoch;
     _reportNativeScanBlocks = false;
@@ -719,6 +734,15 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
         }
         return;
       }
+      if (_searchNeedsLocation) {
+        final servicesOff = await Permission.location.serviceStatus.isDisabled;
+        if (_isDisposed || epoch != _scanEpoch) return;
+        if (servicesOff) {
+          _emitPairingBlocked(DevicePairingBlockedReason.locationPermissionMissing, locationServicesOff: true);
+          _armInstructionsTimer(epoch, scanStarted: false);
+          return;
+        }
+      }
     } else if (!hasBluetoothPermission) {
       await askForBluetoothPermissions();
       if (_isDisposed || epoch != _scanEpoch) return;
@@ -745,6 +769,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     } else {
       _armInstructionsTimer(epoch, scanStarted: true);
     }
+    if (userRetry) ServiceManager.instance().device.clearStaleBondRecoveryRequirement();
     await _requestDiscovery();
   }
 
@@ -888,15 +913,17 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
   Future<void> _ensureOsFacts() async {
     if (_osFactsLoaded) return;
     try {
-      if (Platform.isAndroid) {
+      if (debugReadAndroidSdk != null) {
+        _osAndroidSdk = await debugReadAndroidSdk!();
+      } else if (Platform.isAndroid) {
         _osAndroidSdk = (await DeviceInfoPlugin().androidInfo).version.sdkInt;
       } else if (Platform.isIOS) {
         _osIosVersion = iosMajorVersion((await DeviceInfoPlugin().iosInfo).systemVersion);
       }
+      _osFactsLoaded = true;
     } catch (error) {
       Logger.debug('pairing OS facts unavailable: $error');
     }
-    _osFactsLoaded = true;
   }
 
   void _onNativeScanBlocked(String reason) {
@@ -907,6 +934,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     deviceProvider?.stopDiscoveryScanning();
     _armInstructionsTimer(_scanEpoch, scanStarted: false);
     _emitPairingBlocked(block,
+        locationServicesOff: reason == 'location_services_off',
         adapterState: switch (block) {
           DevicePairingBlockedReason.bluetoothOff => BluetoothAdapterState.off,
           DevicePairingBlockedReason.noAdapter => BluetoothAdapterState.unsupported,
@@ -940,11 +968,13 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     };
   }
 
-  void _emitPairingBlocked(DevicePairingBlockedReason? reason, {BluetoothAdapterState? adapterState}) {
+  void _emitPairingBlocked(DevicePairingBlockedReason? reason,
+      {BluetoothAdapterState? adapterState, bool locationServicesOff = false}) {
     if (reason == null) return;
     final key = '$_scanEpoch|${reason.wireName}';
     if (_lastPairingBlockKey == key) return;
     _lastPairingBlockKey = key;
+    _locationServicesOff = locationServicesOff;
     pairingFailureVersion++;
     pairingAdapterState = _isAndroid && adapterState != BluetoothAdapterState.unauthorized ? adapterState : null;
     pairingFailureReason = blockedFailureReason(reason, adapterState: adapterState);
@@ -961,6 +991,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     pairingPermissionPrompt = null;
     pairingAdapterState = null;
     pairingFailureReason = null;
+    _locationServicesOff = false;
     _scanEpoch++;
     _cancelScanTimers();
     deviceProvider?.stopDiscoveryScanning();

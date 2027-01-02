@@ -14,8 +14,10 @@ void main() {
   late bool rationale;
   late List<List<int>> requests;
   late int settingsOpened;
+  late int serviceStatus;
 
   setUp(() {
+    serviceStatus = 1; // Location services are on.
     rationale = false;
     requests = [];
     settingsOpened = 0;
@@ -28,7 +30,7 @@ void main() {
         case 'shouldShowRequestPermissionRationale':
           return rationale;
         case 'checkServiceStatus':
-          return 1; // Location services are on.
+          return serviceStatus;
         case 'openAppSettings':
           settingsOpened++;
           return true;
@@ -68,6 +70,22 @@ void main() {
   });
 
   final l = AppLocalizationsEn();
+
+  testWidgets("Location switched off opens the phone's Location settings, not the app's", (tester) async {
+    const geolocator = MethodChannel('flutter.baseflow.com/geolocator');
+    final calls = <String>[];
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(geolocator, (call) async {
+      calls.add(call.method);
+      return true;
+    });
+    addTearDown(() => binding.defaultBinaryMessenger.setMockMethodCallHandler(geolocator, null));
+    serviceStatus = 0;
+    await tapRow(tester, l.location);
+    expect(calls, ['openLocationSettings']);
+    expect(settingsOpened, 0);
+    expect(requests, isEmpty);
+  });
+
   for (final (title, permission) in [
     (l.notifications, Permission.notification),
     (l.microphone, Permission.microphone),

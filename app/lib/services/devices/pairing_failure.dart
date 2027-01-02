@@ -9,6 +9,8 @@ import 'package:omi/utils/analytics/registry/events.g.dart';
 DevicePairingBlockedReason? pairingBlockFromNativeScan(String reason) {
   return switch (reason) {
     'nearby_devices_denied' => DevicePairingBlockedReason.nearbyDevicesDenied,
+    // Android 11 and older. OnboardingProvider.locationServicesOff tells it apart from a denied permission.
+    'location_services_off' => DevicePairingBlockedReason.locationPermissionMissing,
     'bluetooth_off' => DevicePairingBlockedReason.bluetoothOff,
     'no_adapter' => DevicePairingBlockedReason.noAdapter,
     'scanner_unavailable' => DevicePairingBlockedReason.scannerUnavailable,

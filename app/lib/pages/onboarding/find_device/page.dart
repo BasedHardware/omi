@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
+import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -71,8 +72,9 @@ class _FindDevicesPageState extends State<FindDevicesPage> {
   /// On iOS a missing Bluetooth permission goes through the one global recovery prompt,
   /// [BluetoothGuidanceListener]: "Permissions required" with Open Settings. This page never draws its
   /// own Bluetooth dialog. Android shows the next step directly on Connect.
-  Future<void> _scanDevices() async {
+  Future<void> _scanDevices({bool userRetry = false}) async {
     await _provider?.scanDevices(
+      userRetry: userRetry,
       onShowDialog: () {
         if (!mounted || defaultTargetPlatform == TargetPlatform.android) return;
         unawaited(BluetoothReadiness.instance.ensureReady(BluetoothUse.discovery));
@@ -80,12 +82,12 @@ class _FindDevicesPageState extends State<FindDevicesPage> {
     );
   }
 
-  Future<void> _scanAgain() async {
+  Future<void> _scanAgain({bool userRetry = true}) async {
     OmiHaptics.selection();
     _provider?.cancelActiveScan();
     _provider?.enableInstructions = false;
     setState(() {});
-    await _scanDevices();
+    await _scanDevices(userRetry: userRetry);
   }
 
   void _showConnectionGuide() {
@@ -143,20 +145,27 @@ class _FindDevicesPageState extends State<FindDevicesPage> {
                 onDismiss: provider.dismissPairingFailure,
                 onEnableBluetooth: provider.pairingAdapterState == BluetoothAdapterState.off ? _enableBluetooth : null,
                 onRetry: provider.canRequestPairingPermission ? _allowPermission : _scanAgain,
-                onOpenSettings: provider.pairingBlockNeedsSettings ? openAppSettings : null,
+                onOpenSettings: !provider.pairingBlockNeedsSettings
+                    ? null
+                    : provider.locationServicesOff
+                        ? Geolocator.openLocationSettings
+                        : openAppSettings,
                 onGuide: () => ConnectionGuideSheet.show(context),
               );
         final l10n = context.l10n;
         final PairingRecovery? recovery = title == null
             ? null
             : (
-                title: title,
-                body: reason != null
-                    ? pairingFailureCopy(l10n, reason,
-                        needsSettings: provider.pairingBlockNeedsSettings, adapterState: provider.pairingAdapterState)
-                    : provider.pairingPermissionPrompt == PairingPermission.location
-                        ? l10n.pairingLocationReason
-                        : l10n.pairingNearbyReason,
+                title: provider.locationServicesOff ? l10n.freshLocationOffTitle : title,
+                body: provider.locationServicesOff
+                    ? l10n.locationServiceDisabledDesc
+                    : reason != null
+                        ? pairingFailureCopy(l10n, reason,
+                            needsSettings: provider.pairingBlockNeedsSettings,
+                            adapterState: provider.pairingAdapterState)
+                        : provider.pairingPermissionPrompt == PairingPermission.location
+                            ? l10n.pairingLocationReason
+                            : l10n.pairingNearbyReason,
                 actions: failure ??
                     OmiButton(
                       key: const Key('omi_permission_allow'),
@@ -201,7 +210,8 @@ class _FindDevicesPageState extends State<FindDevicesPage> {
         FoundDevices(
           goNext: widget.goNext,
           isFromOnboarding: widget.isFromOnboarding,
-          onRescan: _scanAgain,
+          // Resume and adapter changes rescan on their own: not a retry the person asked for.
+          onRescan: () => _scanAgain(userRetry: false),
           showStatus: !cantFind && failure == null && !recovering,
           failure: failure,
         ),

@@ -384,7 +384,7 @@ class _NoDevicesOnboardingProvider extends OnboardingProvider {
     enableInstructions = true;
   }
   @override
-  Future<void> scanDevices({required VoidCallback onShowDialog}) async {}
+  Future<void> scanDevices({required VoidCallback onShowDialog, bool userRetry = false}) async {}
 }
 
 /// The page asks HomeProvider for the speaker profile, which reports to analytics through an

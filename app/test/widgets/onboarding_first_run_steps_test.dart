@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/backend/preferences.dart';
@@ -101,6 +102,36 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(source.requested, [OnboardingPermission.notifications]);
+      expect(next, 1);
+    });
+
+    testWidgets("Location switched off opens the phone's Location settings and stays until it is on", (tester) async {
+      const geolocator = MethodChannel('flutter.baseflow.com/geolocator');
+      final calls = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(geolocator, (call) async {
+        calls.add(call.method);
+        return true;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(geolocator, null));
+      var next = 0;
+      final source = _Source(OmiPermissionStatus.serviceOff);
+      await tester.pumpWidget(_app(PermissionPrimingStep(
+        permission: OnboardingPermission.location,
+        source: source,
+        goNext: () => next++,
+      )));
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('permission_priming_allow_location')));
+      await tester.pump();
+      expect(calls, ['openLocationSettings']);
+      expect(source.requested, isEmpty);
+      expect(next, 0);
+
+      source.state = OmiPermissionStatus.granted;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
       expect(next, 1);
     });
 

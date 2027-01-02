@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart' show openAppSettings;
 
 import 'package:omi/pages/onboarding/permissions/onboarding_permissions_source.dart';
@@ -32,7 +33,7 @@ class PermissionPrimingStep extends StatefulWidget {
   State<PermissionPrimingStep> createState() => _PermissionPrimingStepState();
 }
 
-class _PermissionPrimingStepState extends State<PermissionPrimingStep> {
+class _PermissionPrimingStepState extends State<PermissionPrimingStep> with WidgetsBindingObserver {
   late final OnboardingPermissionsSource _source = resolveOnboardingPermissionsSource(context, widget.source);
   OmiPermissionStatus? _status;
   bool _asking = false;
@@ -41,7 +42,20 @@ class _PermissionPrimingStepState extends State<PermissionPrimingStep> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_read());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// Back from the phone's Location switch: read again.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _status == OmiPermissionStatus.serviceOff) unawaited(_read());
   }
 
   Future<void> _read() async {
@@ -66,6 +80,15 @@ class _PermissionPrimingStepState extends State<PermissionPrimingStep> {
   Future<void> _allow() async {
     if (_asking) return;
     if (_status == OmiPermissionStatus.granted) return _next();
+    if (_status == OmiPermissionStatus.serviceOff) {
+      // The phone's Location switch, not Omi's settings page. The reader stays to turn it on.
+      try {
+        await Geolocator.openLocationSettings();
+      } catch (e) {
+        Logger.debug('Opening location settings failed: $e');
+      }
+      return;
+    }
     final askingPermission = _status == OmiPermissionStatus.askable;
     setState(() => _asking = true);
     final ask = askingPermission ? _source.request(widget.permission) : openAppSettings();

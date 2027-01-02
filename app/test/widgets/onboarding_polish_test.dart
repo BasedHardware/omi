@@ -96,7 +96,7 @@ class PairingProvider extends BaseProvider with MessageNotifierMixin implements 
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 
   @override
-  Future<void> scanDevices({required VoidCallback onShowDialog}) async {}
+  Future<void> scanDevices({required VoidCallback onShowDialog, bool userRetry = false}) async {}
   @override
   void cancelActiveScan() {}
   @override

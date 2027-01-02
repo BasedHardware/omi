@@ -215,7 +215,7 @@ class PipelineActivationCapture
   final bool standalone;
 
   /// Whether this dictation's audio is kept for the voice profile.
-  bool get _learnsVoice => standalone || !SharedPreferencesUtil().hasSpeakerProfile;
+  bool get _learnsVoice => standalone || !_home.speakerProfileKnown || !SharedPreferencesUtil().hasSpeakerProfile;
 
   final CaptureProvider _capture;
   final ConversationProvider _conversations;
