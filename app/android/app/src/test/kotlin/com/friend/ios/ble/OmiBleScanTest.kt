@@ -8,6 +8,7 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.location.LocationManager
+import android.os.Build
 import android.os.Looper
 import com.friend.ios.BleFlutterApi
 import com.friend.ios.FlutterError
@@ -33,6 +34,7 @@ import org.robolectric.util.ReflectionHelpers
 @Config(application = Application::class, sdk = [35])
 class OmiBleScanTest {
     private val ADDRESS = "AA:BB:CC:DD:EE:FF"
+    private val originalSdk = Build.VERSION.SDK_INT
     private lateinit var manager: OmiBleManager
     private val failures = mutableListOf<Long>()
     private val callback: ScanCallback? get() = ReflectionHelpers.getField(manager, "scanCallback")
@@ -57,6 +59,7 @@ class OmiBleScanTest {
     }
 
     @After fun tearDown() {
+        ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", originalSdk)
         manager.stopScan()
         OmiBleManager.isFlutterAlive = false
         ReflectionHelpers.setStaticField(OmiBleManager::class.java, "_instance", null)
@@ -90,7 +93,10 @@ class OmiBleScanTest {
         shadowOf(app.getSystemService(LocationManager::class.java)).setLocationEnabled(enabled)
     }
 
-    @Test @Config(sdk = [30]) fun locationOffBlocksAScanOnAndroid11() {
+    private fun setSdk(sdk: Int) = ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", sdk)
+
+    @Test fun locationOffBlocksAScanOnAndroid11() {
+        setSdk(30)
         setLocation(false)
         val error = assertThrows(FlutterError::class.java) { manager.startScan(5, emptyList()) }
         assertEquals("location_services_off", error.message)
@@ -100,7 +106,8 @@ class OmiBleScanTest {
         assertNotNull(callback)
     }
 
-    @Test @Config(sdk = [31]) fun locationOffDoesNotBlockAScanFromAndroid12() {
+    @Test fun locationOffDoesNotBlockAScanFromAndroid12() {
+        setSdk(31)
         setLocation(false)
         manager.startScan(5, emptyList())
         assertNotNull(callback)
