@@ -214,16 +214,13 @@ extension AppState {
       }
       // For BLE device, BleAudioService will be used in startAudioCapture
 
-      // Streaming mode: start transcription service first, then audio on connect.
-      // Local (Parakeet) mode has no WebSocket — start capture immediately instead.
-      if sttSession.useLocalSTT {
-        RecordingOwnerScope.task { [weak self] in
-          guard RecordingOwnerScope.isCurrent else { return }
-          await self?.startAudioCapture(source: effectiveSource, userInitiated: userInitiated)
-        }
-      } else {
+      // Capture never waits for the network. The cloud service holds admitted audio and opens its
+      // socket for the first of it, so an offline start keeps its opening words and a start that
+      // never hears anything creates no backend recording.
+      if !sttSession.useLocalSTT {
         let owner = RecordingOwnerScope.binding
         transcriptionService?.start(
+          connectOnFirstAudio: true,
           onSegments: { [weak self] segments in
             Task { @MainActor in
               RecordingOwnerScope.resume(owner) { self?.handleBackendSegments(segments) }
@@ -248,21 +245,17 @@ extension AppState {
               RecordingOwnerScope.resume(owner) { self?.handleCloudSTTReconnectFailure() }
             }
           },
-          onConnected: { [weak self] in
-            Task { @MainActor in
-              log("Transcription: Connected to Python backend")
-              // Start audio capture once connected
-              RecordingOwnerScope.resume(owner) {
-                RecordingOwnerScope.task {
-                  await self?.startAudioCapture(source: effectiveSource, userInitiated: userInitiated)
-                }
-              }
-            }
+          onConnected: {
+            log("Transcription: Connected to Python backend")
           },
           onDisconnected: {
             log("Transcription: Disconnected from Python backend")
           }
         )
+      }
+      RecordingOwnerScope.task { [weak self] in
+        guard RecordingOwnerScope.isCurrent else { return }
+        await self?.startAudioCapture(source: effectiveSource, userInitiated: userInitiated)
       }
 
       isTranscribing = true
@@ -396,7 +389,9 @@ extension AppState {
     source: AudioSource = .microphone,
     userInitiated: Bool = false
   ) async {
-    if source == .bleDevice {
+    if let start = audioCaptureStartOverrideForTesting {
+      await start()
+    } else if source == .bleDevice {
       // Use BLE device audio
       await startBleAudioCapture()
     } else {
@@ -1433,6 +1428,7 @@ extension AppState {
       }
       let owner = RecordingOwnerScope.binding
       transcriptionService?.start(
+        connectOnFirstAudio: true,
         onSegments: { [weak self] segments in
           Task { @MainActor in
             RecordingOwnerScope.resume(owner) { self?.handleBackendSegments(segments) }

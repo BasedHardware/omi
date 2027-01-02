@@ -68,6 +68,8 @@ final class RecordingRotationAccountTests: XCTestCase {
     states = []
     CaptureLaunchContext.hasStartedCapture = hadStartedCapture
     AssistantSettings.shared.audioRecordingMode = previousRecordingMode
+    // As a sign-out does: a token refresh still running must not save this account into the next test.
+    AuthService.shared.beginSessionAttempt()
     AuthService.shared.clearTokens()
     if let previousStorageHooks { AuthService.shared.tokenStorageHooks = previousStorageHooks }
     if let previousRefreshHooks { AuthService.shared.tokenRefreshHooks = previousRefreshHooks }
@@ -264,6 +266,28 @@ final class RecordingRotationAccountTests: XCTestCase {
   }
 
   #if DEBUG
+    func testCaptureStartsWithoutAConnectionAndTheFirstSoundConnects() async throws {
+      let state = makeState()
+      var captureStarts = 0
+      state.audioCaptureStartOverrideForTesting = { captureStarts += 1 }
+      state.startTranscription(userInitiated: false)
+      let service = try XCTUnwrap(state.transcriptionService)
+      let connected = expectation(description: "the first sound opens the socket")
+      service.connectHookForTesting = { connected.fulfill() }
+
+      await wait { captureStarts == 1 }
+      XCTAssertFalse(service.connected)
+      XCTAssertNil(service.connectTask, "nothing was heard, so nothing connects")
+
+      state.startCloudMixer()
+      mix(1, into: try XCTUnwrap(state.audioMixer))
+      await fulfillment(of: [connected], timeout: 5)
+      service.isConnected = true
+      service.handleDisconnection()
+      XCTAssertEqual(captureStarts, 1, "a reconnect leaves the running capture alone")
+      XCTAssertEqual(service.stop(), Data(repeating: 1, count: 3200))
+    }
+
     func testPartialAudioBeforeMeetingGoesOnlyToTheOldSocket() async throws {
       let state = makeState()
       let account = try XCTUnwrap(RecordingOwnerScope.session)
@@ -354,12 +378,12 @@ final class RecordingRotationAccountTests: XCTestCase {
     state.servicesCoordinator.removeLifecycleObservers()
     state.notificationHealthTimer?.invalidate()
     state.microphoneAuthorizationForTesting = .authorized
+    state.audioCaptureStartOverrideForTesting = {}
     states.append(state)
     return state
   }
 
-  /// A cloud recording that is still connecting, with its row written. The microphone opens only
-  /// once the connection does, so it stays closed.
+  /// A cloud recording that has heard nothing yet, with its row written. No microphone opens.
   private func startRecording() async throws -> AppState {
     // Asking for a sign-in during an account change clears the previous account's token.
     try AuthService.shared.saveTokens(idToken: token, refreshToken: "refresh", expiresIn: 0, userId: alice)

@@ -411,7 +411,7 @@ final class ListenProtocolTests: XCTestCase {
     )
 
     // Set attempts to max
-    service.reconnectAttempts = service.maxReconnectAttempts
+    service.reconnectAttempts = TranscriptionService.maxReconnectAttempts
     service.isConnected = true
     service.shouldReconnect = true
 
@@ -431,7 +431,7 @@ final class ListenProtocolTests: XCTestCase {
       onDisconnected: nil
     )
 
-    service.reconnectAttempts = service.maxReconnectAttempts
+    service.reconnectAttempts = TranscriptionService.maxReconnectAttempts
     service.shouldReconnect = true
 
     service.cleanupAndReconnect()

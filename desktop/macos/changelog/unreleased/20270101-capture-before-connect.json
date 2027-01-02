@@ -1,0 +1,3 @@
+{
+  "change": "Fixed recordings losing their opening words when started offline, and losing audio during connection outages of two to five minutes"
+}
