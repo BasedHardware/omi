@@ -37,3 +37,13 @@ def test_paid_app_dispatch(monkeypatch, fanout, entitled):
         asyncio.run(integrations._async_trigger_realtime_integrations('buyer', [], 'conversation'))
     check.assert_called_once_with('app', 'buyer')
     assert len(dispatched) == int(entitled)
+
+
+def test_paid_lookup_failure_keeps_free_sibling(monkeypatch):
+    free, paid = Mock(is_paid=False), Mock(is_paid=True)
+
+    def unavailable(app_id, uid):
+        raise ConnectionError()
+
+    monkeypatch.setattr(integrations.apps_utils, 'get_is_user_paid_app', unavailable)
+    assert asyncio.run(integrations._entitled_apps('buyer', [paid, free])) == [free]

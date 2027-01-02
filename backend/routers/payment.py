@@ -2195,6 +2195,30 @@ class _GraceUntouched(Exception):
         self.response = response or {"status": "success"}
 
 
+async def _revoke_app_subscription(uid: str, app_id: str, subscription_id: str) -> None:
+    """Revoke the shared app key only after ruling out other purchases."""
+    try:
+        receipts = await run_blocking(db_executor, apps_db.get_paid_app_subscription_ids, uid, app_id)
+        discovered = await run_blocking(stripe_executor, stripe_utils.find_app_subscription_ids, app_id, uid)
+        for candidate_id in set(receipts).union(discovered) - {subscription_id}:
+            try:
+                candidate = await run_blocking(stripe_executor, stripe.Subscription.retrieve, candidate_id)
+            except stripe.error.InvalidRequestError as error:
+                if error.code == 'resource_missing':
+                    continue
+                raise
+            metadata = candidate.get('metadata') or {}
+            if (
+                candidate.get('status') in ('active', 'trialing')
+                and metadata.get('uid') == uid
+                and metadata.get('app_id') == app_id
+            ):
+                return
+        await run_blocking(db_executor, delete_user_paid_app, app_id, uid, raise_on_error=True)
+    except Exception as error:
+        raise HTTPException(503, 'App subscription revocation unavailable') from error
+
+
 async def _stored_cancel_grace(
     invoice_id: str | None,
     subscription_id: str | None,
@@ -2221,8 +2245,8 @@ async def _stored_cancel_grace(
         raise
     metadata = subscription_obj.get('metadata') or {}
     if metadata.get('app_id'):
-        if full_refund and metadata.get('uid'):
-            await run_blocking(db_executor, delete_user_paid_app, metadata['app_id'], metadata['uid'])
+        if full_refund and metadata.get('uid') and _latest_invoice_id(subscription_obj) == invoice_id:
+            await _revoke_app_subscription(metadata['uid'], metadata['app_id'], subscription_id)
         raise _GraceUntouched()
     if subscription_obj.get('status') not in statuses or _latest_invoice_id(subscription_obj) != invoice_id:
         raise _GraceUntouched()
@@ -2365,7 +2389,7 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
         await _schedule_trial_ending_notification(background_tasks, event['data']['object'])
         return {"status": "success", "message": "Trial ending reminder handled."}
 
-    if event['type'] == 'checkout.session.completed':
+    if event['type'] in ('checkout.session.completed', 'checkout.session.async_payment_succeeded'):
         session = event['data']['object']
         client_reference_id = session.get('client_reference_id')
 
@@ -2419,7 +2443,9 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
             await run_blocking(db_executor, paid_app, app_id, uid, current_period_end)
 
         # Regular user subscription - check for sub_type metadata or client_reference_id
-        elif client_reference_id or session_metadata.get('sub_type'):
+        elif event['type'] == 'checkout.session.completed' and (
+            client_reference_id or session_metadata.get('sub_type')
+        ):
             # Get uid from client_reference_id or fallback to metadata
             uid = client_reference_id or session_metadata.get('uid')
 
@@ -2577,7 +2603,7 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
         metadata = subscription_obj.get('metadata') or {}
         if creator_app_subscription_isolation_enabled() and metadata.get('app_id'):
             if event['type'] == 'customer.subscription.deleted' and metadata.get('uid'):
-                await run_blocking(db_executor, delete_user_paid_app, metadata['app_id'], metadata['uid'])
+                await _revoke_app_subscription(metadata['uid'], metadata['app_id'], subscription_obj['id'])
             return {"status": "success"}
         uid = metadata.get('uid')
 

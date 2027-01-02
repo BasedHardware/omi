@@ -79,40 +79,112 @@ def test_checkout_grants_through_tagged_subscription_period(checkout):
     payment.paid_app.assert_called_once_with('app', 'buyer', 123)
 
 
-@pytest.mark.parametrize('kind', ['customer.subscription.deleted', 'customer.subscription.updated'])
-def test_only_deletion_revokes(monkeypatch, kind):
+def test_delayed_checkout_grants_only_after_payment(checkout):
+    assert event('checkout.session.completed', {**checkout, 'payment_status': 'unpaid'}) == {'status': 'success'}
+    payment.paid_app.assert_not_called()
+    apps_db.record_paid_app_subscription_id.assert_not_called()
+    assert event('checkout.session.async_payment_succeeded', checkout) == {'status': 'success'}
+    apps_db.record_paid_app_subscription_id.assert_called_once_with('buyer', 'app', 'sub_1')
+    payment.stripe_utils.modify_subscription.assert_called_once_with(
+        'sub_1', metadata={'uid': 'buyer', 'app_id': 'app'}
+    )
+    payment.paid_app.assert_called_once_with('app', 'buyer', 123)
+
+
+@pytest.fixture
+def revocation(monkeypatch):
     monkeypatch.setattr(payment, 'creator_app_subscription_isolation_enabled', lambda: True)
-    monkeypatch.setattr(payment, 'delete_user_paid_app', Mock())
+    monkeypatch.setattr(apps_db, 'get_paid_app_subscription_ids', Mock(return_value=['sub_1']))
+    monkeypatch.setattr(payment.stripe_utils, 'find_app_subscription_ids', Mock(return_value=[]))
+    monkeypatch.setattr(
+        payment.stripe.Invoice, 'retrieve', Mock(return_value={'subscription': 'sub_1', 'amount_paid': 100})
+    )
+    sub = {
+        'id': 'sub_1',
+        'latest_invoice': {'id': 'in_new'},
+        'metadata': {'uid': 'buyer', 'app_id': 'app'},
+        'status': 'active',
+    }
+    monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', Mock(return_value=sub))
+    monkeypatch.setattr(redis_db, 'r', Mock())
+
+    def deliver(kind, invoice='in_new'):
+        if kind == 'charge.refunded':
+            return event(kind, {'invoice': invoice, 'amount': 100, 'amount_refunded': 100})
+        return event(kind, {**sub, 'status': 'canceled'})
+
+    return deliver
+
+
+@pytest.mark.parametrize('kind', ['customer.subscription.deleted', 'charge.refunded'])
+def test_redis_outage_retries_revocation(revocation, kind):
+    redis_db.r.delete.side_effect = ConnectionError()
+    with pytest.raises(HTTPException) as exc:
+        revocation(kind)
+    assert exc.value.status_code == 503
+    redis_db.r.delete.assert_called_once_with('users:buyer:paid_apps:app')
+
+
+def test_refund_only_revokes_latest_invoice(revocation):
+    revocation('charge.refunded', 'in_old')
+    redis_db.r.delete.assert_not_called()
+    revocation('charge.refunded')
+    redis_db.r.delete.assert_called_once_with('users:buyer:paid_apps:app')
+
+
+@pytest.mark.parametrize('kind', ['customer.subscription.deleted', 'charge.refunded'])
+@pytest.mark.parametrize('status', ['active', 'trialing', 'canceled'])
+def test_other_purchase_preserves_entitlement(revocation, kind, status):
+    first = payment.stripe.Subscription.retrieve.return_value
+    second = {**first, 'id': 'sub_2', 'status': status}
+    payment.stripe.Subscription.retrieve.side_effect = {'sub_1': first, 'sub_2': second}.__getitem__
+    if kind == 'charge.refunded':
+        apps_db.get_paid_app_subscription_ids.return_value = ['sub_1', 'sub_2']
+    else:
+        payment.stripe_utils.find_app_subscription_ids.return_value = ['sub_2']
+    revocation(kind)
+    if status == 'canceled':
+        redis_db.r.delete.assert_called_once_with('users:buyer:paid_apps:app')
+    else:
+        redis_db.r.delete.assert_not_called()
+
+
+@pytest.mark.parametrize('discovery', [True, False])
+def test_transient_stripe_error_retries_revocation(revocation, discovery):
+    payment.stripe_utils.find_app_subscription_ids.return_value = ['sub_2']
+    lookup = payment.stripe_utils.find_app_subscription_ids if discovery else payment.stripe.Subscription.retrieve
+    lookup.side_effect = stripe.error.APIError('retry')
+    with pytest.raises(HTTPException) as exc:
+        revocation('customer.subscription.deleted')
+    assert exc.value.status_code == 503
+    redis_db.r.delete.assert_not_called()
+
+
+@pytest.mark.parametrize('kind', ['customer.subscription.deleted', 'customer.subscription.updated'])
+def test_only_deletion_revokes(revocation, kind):
     assert event(
         kind, {'id': 'sub_1', 'metadata': {'uid': 'buyer', 'app_id': 'app'}, 'cancel_at_period_end': True}
     ) == {'status': 'success'}
     if kind.endswith('deleted'):
-        payment.delete_user_paid_app.assert_called_once_with('app', 'buyer')
+        redis_db.r.delete.assert_called_once_with('users:buyer:paid_apps:app')
     else:
-        payment.delete_user_paid_app.assert_not_called()
+        redis_db.r.delete.assert_not_called()
 
 
 @pytest.mark.parametrize('kind', ['charge.refunded', 'credit_note.created'])
 @pytest.mark.parametrize('amount', [99, 100])
-def test_only_full_refund_revokes(monkeypatch, kind, amount):
-    monkeypatch.setattr(payment, 'delete_user_paid_app', Mock())
-    monkeypatch.setattr(
-        payment.stripe.Invoice, 'retrieve', Mock(return_value={'subscription': 'sub_1', 'amount_paid': 100})
-    )
-    monkeypatch.setattr(
-        payment.stripe.Subscription,
-        'retrieve',
-        Mock(return_value={'status': 'active', 'metadata': {'app_id': 'app', 'uid': 'buyer'}}),
-    )
+def test_only_full_refund_revokes(revocation, kind, amount):
+    payment.stripe.Subscription.retrieve.return_value['latest_invoice'] = 'in_1'
     refund = {'amount': 100, 'amount_refunded': amount} if kind == 'charge.refunded' else {'amount': amount}
     assert event(kind, {'invoice': 'in_1', **refund}) == {'status': 'success'}
     if amount == 100:
-        payment.delete_user_paid_app.assert_called_once_with('app', 'buyer')
+        redis_db.r.delete.assert_called_once_with('users:buyer:paid_apps:app')
     else:
-        payment.delete_user_paid_app.assert_not_called()
+        redis_db.r.delete.assert_not_called()
 
 
 def test_payment_links_preserve_queries_and_anonymous_access(monkeypatch):
+    assert apps._project_payment_links([{'payment_link': 'https://[invalid'}], None, 'buyer')[0]['payment_link'] is None
     link = 'https://buy.example/x?promo=1#top'
     items = [{'payment_link': link}]
     assert apps._project_payment_links(items, None, None)[0]['payment_link'] == link

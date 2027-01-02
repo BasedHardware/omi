@@ -160,6 +160,7 @@ from utils.apps import (
     add_app_access_for_tester,
     remove_app_access_for_tester,
     upsert_app_payment_link,
+    retire_app_payment_link,
     get_is_user_paid_app,
     is_permit_payment_plan_get,
     generate_persona_prompt,
@@ -743,7 +744,11 @@ def _project_payment_links(items: list[dict], http_request: Optional[Request], u
         if hidden:
             item['payment_link'] = None
         elif uid:
-            parsed = urlparse(link)
+            try:
+                parsed = urlparse(link)
+            except ValueError:
+                item['payment_link'] = None
+                continue
             if 'client_reference_id' not in parse_qs(parsed.query, keep_blank_values=True):
                 reference = urlencode({'client_reference_id': f'uid_{uid}'})
                 item['payment_link'] = parsed._replace(query='&'.join(filter(None, (parsed.query, reference)))).geturl()
@@ -1540,6 +1545,15 @@ def update_app(
 
     _prepare_catalog_tool_review(app, update_dict)
     _unlist_private_popular(app, update_dict)
+    upsert_app_payment_link(
+        app_id,
+        update_dict.get('is_paid', app.get('is_paid', False)),
+        update_dict.get('price', app.get('price')),
+        update_dict.get('payment_plan', app.get('payment_plan')),
+        uid,
+        previous_price=app.get('price') if app.get('is_paid') else None,
+        pending_patch=update_dict,
+    )
     if is_persona(app):
         saved = _save_owner_edit(app_id, uid, update_dict, requested=requested_sources, asked_at=asked_at)
         if saved is None:
@@ -1552,14 +1566,8 @@ def update_app(
     if new_logo and is_persona(app):
         _delete_replaced_logo(app.get('image'), new_logo)
     try:
-        upsert_app_payment_link(
-            app_id,
-            data.get('is_paid', app.get('is_paid', False)),
-            data.get('price', app.get('price')),
-            data.get('payment_plan', app.get('payment_plan')),
-            uid,
-            previous_price=app.get("price", 0),
-        )
+        if 'payment_link_id' in update_dict:
+            retire_app_payment_link(app.get('payment_link_id'))
     finally:
         _invalidate_catalog_update(app, update_dict)
 

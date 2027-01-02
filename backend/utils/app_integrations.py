@@ -250,11 +250,11 @@ def _delivery_payload(conversation: Conversation) -> dict:
 
 
 async def _entitled_apps(uid: str, apps: List[App]) -> List[App]:
+    check_paid = redis_db.try_catch_decorator(apps_utils.get_is_user_paid_app)
     return [
         app
         for app in apps
-        if getattr(app, 'is_paid', False) is not True
-        or await run_blocking(db_executor, apps_utils.get_is_user_paid_app, app.id, uid)
+        if getattr(app, 'is_paid', False) is not True or await run_blocking(db_executor, check_paid, app.id, uid)
     ]
 
 

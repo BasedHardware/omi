@@ -1003,7 +1003,14 @@ def get_app_money_made(app_id: str) -> dict[str, int | float]:
 
 
 def upsert_app_payment_link(
-    app_id: str, is_paid_app: bool, price: Any, payment_plan: str, uid: str, previous_price: float | None = None
+    app_id: str,
+    is_paid_app: bool,
+    price: Any,
+    payment_plan: str,
+    uid: str,
+    previous_price: float | None = None,
+    *,
+    pending_patch: dict | None = None,
 ):
     if not is_paid_app:
         logger.info(f"App is not a paid app, app_id: {app_id}")
@@ -1015,12 +1022,18 @@ def upsert_app_payment_link(
 
     app_data = get_app_by_id_db(app_id)
     if not app_data:
+        if pending_patch is not None:
+            raise HTTPException(404, "App not found")
         logger.warning(f"App is not found, app_id: {app_id}")
         return None
 
-    projection = resolve_marketplace_app(app_data, app_data.get('uid') == uid and not app_data.get('approved'))
+    projection = resolve_marketplace_app(
+        app_data, app_data.get('uid') == uid and (not app_data.get('approved') or bool(app_data.get('private')))
+    )
     app = _safe_build_app(projection) if projection else None
     if not app:
+        if pending_patch is not None:
+            raise HTTPException(422, "Invalid paid app")
         logger.warning(f"Cannot upsert payment link for malformed app, app_id: {app_id}")
         return None
 
@@ -1028,46 +1041,48 @@ def upsert_app_payment_link(
         logger.info(f"App price is existing, app_id: {app_id}")
         return app
 
-    # A paid app needs a positive numeric price before we can build a Stripe link. update_app passes the
-    # raw request price straight through, so a null price (is_paid toggled on without a price) or a
-    # non-numeric value would reach int(price * 100) below and raise, 500ing the update. Treat any
-    # non-positive or non-numeric price like the existing price==0 case: skip link creation, no crash.
+    # Reject invalid edits before writing. Standalone repair skips malformed legacy prices.
     if not isinstance(price, (int, float)) or isinstance(price, bool) or price <= 0:
+        if pending_patch is not None:
+            raise HTTPException(422, "Paid apps require a positive price")
         logger.error(f"App price is missing or not a positive number, app_id: {app_id}")
         return app
 
-    # create recurring payment link
-    if payment_plan == 'monthly_recurring':
-        stripe_acc_id = get_stripe_connect_account_id(uid)
-        if not stripe_acc_id:
-            logger.error("Missing Connect account for paid app app_id=%s", app_id)
-            return app
+    stripe_acc_id = get_stripe_connect_account_id(uid)
+    if not stripe_acc_id:
+        if pending_patch is not None:
+            raise HTTPException(409, 'Connect a Stripe account before changing paid app pricing')
+        logger.error("Missing Connect account for paid app app_id=%s", app_id)
+        return app
 
-        # product
-        if not app.payment_product_id:
-            payment_product = stripe.create_product(f"{app.name} Monthly Plan", app.description, app.image)
-            app.payment_product_id = payment_product.id
-
-        # price
-        payment_price = stripe.create_app_monthly_recurring_price(app.payment_product_id, int(round(price * 100)))
-        app.payment_price_id = payment_price.id
-
-        if app.payment_link_id:
-            stripe.deactivate_app_payment_link(app.payment_link_id)
-        payment_link = stripe.create_app_payment_link(app.payment_price_id, app.id, stripe_acc_id)
-        app.payment_link_id = payment_link.id
-        app.payment_link = payment_link.url
-
-    update_app_in_db(
-        {
-            'id': app_id,
-            'payment_product_id': app.payment_product_id,
-            'payment_price_id': app.payment_price_id,
-            'payment_link_id': app.payment_link_id,
-            'payment_link': app.payment_link,
-        }
-    )
+    old_link_id = app.payment_link_id
+    if not app.payment_product_id:
+        app.payment_product_id = stripe.create_product(f"{app.name} Monthly Plan", app.description, app.image).id
+    app.payment_price_id = stripe.create_app_monthly_recurring_price(app.payment_product_id, int(round(price * 100))).id
+    payment_link = stripe.create_app_payment_link(app.payment_price_id, app.id, stripe_acc_id)
+    app.payment_link_id = payment_link.id
+    app.payment_link = payment_link.url
+    fields = {
+        'payment_product_id': app.payment_product_id,
+        'payment_price_id': app.payment_price_id,
+        'payment_link_id': app.payment_link_id,
+        'payment_link': app.payment_link,
+    }
+    if pending_patch is not None:
+        # PATCH saves the price and link together, then retires the old link.
+        pending_patch.update(fields)
+    else:
+        update_app_in_db({'id': app_id, **fields})
+        retire_app_payment_link(old_link_id)
     return app
+
+
+def retire_app_payment_link(link_id: str | None) -> None:
+    if link_id:
+        try:
+            stripe.deactivate_app_payment_link(link_id)
+        except Exception as error:
+            logger.warning("Could not retire replaced payment link %s: %s", link_id, type(error).__name__)
 
 
 def get_is_user_paid_app(app_id: str, uid: str):
