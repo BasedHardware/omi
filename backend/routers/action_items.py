@@ -1218,11 +1218,13 @@ def accept_shared_action_items(request: AcceptSharedTasksRequest, uid: str = Dep
             if original.get('is_locked', False):
                 continue
 
+            due = original.get('due')
+            is_date_due = isinstance(due, dict) and due.get('kind') == 'date'
             new_item = {
                 'description': original.get('description', ''),
                 'completed': False,
-                'due_at': original.get('due_at'),
-                'due': original.get('due'),
+                'due_at': None if is_date_due else original.get('due_at'),
+                'due': due,
                 'shared_from': {
                     'token': request.token,
                     'sender_uid': sender_uid,

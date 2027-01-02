@@ -1035,12 +1035,27 @@ def test_partial_push_retries_only_unavailable_device(monkeypatch):
         notif._send_summary_notification(user)
     mark.assert_not_called()
     assert created[0]['notification_delivered_hashes'] == [notif._token_hash('a')]
+    from models.daily_summary import DailySummaryResponse
+
+    assert 'notification_delivered_hashes' not in DailySummaryResponse.model_validate(created[0]).model_dump()
     assert released and not webhooks
     monkeypatch.setattr(notif.daily_summaries_db, 'get_daily_summary_by_date', lambda *args: created[0])
     notif._send_summary_notification((*user, True, True))
     assert batches == [['a', 'b'], ['b']]
     assert len(generated) == len(webhooks) == 1
     mark.assert_called_once()
+
+
+def test_partial_push_receipt_write_error_does_not_retry_acknowledged_device(monkeypatch):
+    monkeypatch.setattr(notif, 'send_notification_detailed', lambda *args, **kwargs: (['a'], [], ['b']))
+    monkeypatch.setattr(
+        notif.daily_summaries_db,
+        'record_daily_summary_pushes',
+        MagicMock(side_effect=RuntimeError('firestore unavailable')),
+    )
+    notif._deliver_current_day_summary(
+        'u', '2026-10-02', {'id': 'sum1', 'date': '2026-10-02', 'headline': 'H', 'overview': 'O'}, ['a', 'b']
+    )
 
 
 def test_sixth_same_date_summary_reused_by_both_guards(monkeypatch):

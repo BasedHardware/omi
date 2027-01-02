@@ -208,18 +208,19 @@ def test_date_due_overlaps_and_sorts_without_materializing_an_instant(monkeypatc
         return {'id': day, 'due_at': None, 'created_at': BASE, 'due': {'kind': 'date', 'date': day, 'timezone': 'UTC'}}
 
     today = row('2026-01-01')
+    dual = {**row('2026-01-01'), 'id': 'both', 'due_at': BASE + timedelta(hours=1)}
     instant = {'id': 'later', 'due_at': BASE + timedelta(hours=15), 'created_at': BASE}
 
     def scan(q, **kwargs):
         if ('where', 'due.kind', '==') in q.queries[-1]:
-            return [today, row('2025-12-31'), row('2026-01-02')], 3
-        return [instant], 1
+            return [today, dual, row('2025-12-31'), row('2026-01-02')], 4
+        return [dual, instant], 2
 
     monkeypatch.setattr(action_items, '_stream_action_items_bounded', scan)
     results = action_items.get_action_items(
         'u', completed=False, due_start_date=BASE, due_end_date=BASE + timedelta(hours=16), check_recording=False
     )
-    assert results == [today, instant]
+    assert [r['id'] for r in results] == ['2026-01-01', 'both', 'later']
     assert today['due_at'] is None
     assert action_items._action_item_list_sort_key(today) < action_items._action_item_list_sort_key(
         {'created_at': BASE}

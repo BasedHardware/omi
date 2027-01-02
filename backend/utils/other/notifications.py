@@ -886,7 +886,16 @@ def _deliver_current_day_summary(uid, date_str: str, summary_data: dict, tokens)
         )
         if transient:
             if succeeded:
-                daily_summaries_db.record_daily_summary_pushes(uid, summary_id, [_token_hash(t) for t in succeeded])
+                try:
+                    daily_summaries_db.record_daily_summary_pushes(uid, summary_id, [_token_hash(t) for t in succeeded])
+                except Exception as exc:
+                    logger.warning(
+                        'daily summary push receipt write failed uid=%s summary_id=%s error_type=%s; skipping retry to avoid duplicate notification',
+                        uid,
+                        summary_id,
+                        type(exc).__name__,
+                    )
+                    return
             raise DailySummaryDeliveryError('daily summary push has unacknowledged devices')
     else:
         logger.info(f"Skipping daily summary push for uid={uid}: no FCM tokens")
