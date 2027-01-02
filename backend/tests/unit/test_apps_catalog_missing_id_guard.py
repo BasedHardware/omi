@@ -154,6 +154,7 @@ def test_available_apps_deduplicates_tester_and_owner_unapproved_app(monkeypatch
     unapproved_owned = {**_valid_app('unapproved-1'), 'approved': False, 'private': False, 'uid': 'uid-1'}
     monkeypatch.setattr(apps_utils, 'current_app_records', lambda ids: [_valid_app('public-1'), unapproved_owned])
     monkeypatch.setattr(apps_utils, 'is_tester', lambda uid: True)
+    monkeypatch.setattr(apps_utils, 'get_tester_allowed_app_ids', lambda uid: {'unapproved-1'})
     monkeypatch.setattr(apps_utils, 'get_private_apps', lambda uid: [])
     monkeypatch.setattr(apps_utils, 'get_public_unapproved_apps', lambda uid: [dict(unapproved_owned)])
     monkeypatch.setattr(apps_utils, 'get_apps_for_tester_db', lambda uid: [dict(unapproved_owned)])

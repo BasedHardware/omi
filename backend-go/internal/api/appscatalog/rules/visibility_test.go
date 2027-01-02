@@ -66,6 +66,10 @@ func TestDecideListsByTheSurfaceRule(t *testing.T) {
 		{"installed search shows the viewer's own enabled MCP connection", rules.SurfaceSearchInstalled, mcp(privateApp()), rules.Viewer{UID: owner, Enabled: true}, rules.Listed},
 		{"installed search above the id limit shows only public or own apps", rules.SurfaceSearchInstalledMany, privateApp(), rules.Viewer{UID: other, Enabled: true}, rules.Hidden},
 		{"installed search above the id limit shows an enabled public app", rules.SurfaceSearchInstalledMany, publicApp(), rules.Viewer{UID: other, Enabled: true}, rules.Listed},
+		{"installed search hides a restricted app for an unlisted tester", rules.SurfaceSearchInstalled, privateApp(), rules.Viewer{UID: other, Tester: true, Enabled: true}, rules.Hidden},
+		{"installed search shows a restricted app for a granted tester", rules.SurfaceSearchInstalled, privateApp(), rules.Viewer{UID: other, Tester: true, Granted: true, Enabled: true}, rules.Listed},
+		{"installed search above the id limit hides a restricted app for an unlisted tester", rules.SurfaceSearchInstalledMany, privateApp(), rules.Viewer{UID: other, Tester: true, Enabled: true}, rules.Hidden},
+		{"installed search above the id limit shows a restricted app for a granted tester", rules.SurfaceSearchInstalledMany, privateApp(), rules.Viewer{UID: other, Tester: true, Granted: true, Enabled: true}, rules.Listed},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
