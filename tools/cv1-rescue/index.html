@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'"
+  />
+  <title>CV1 recording rescue</title>
+  <link rel="stylesheet" href="style.css" />
+  <main>
+    <header>OMI &nbsp; / &nbsp; LAB ONLY &nbsp; • &nbsp; CV1 3.0.21</header>
+    <h1>Copy pendant recordings</h1>
+    <p>
+      Desktop Chrome saves raw recordings directly to a folder on this laptop. No uploads or analytics.
+      Choose a private folder outside cloud sync.
+    </p>
+    <aside>
+      <strong>Irreplaceable audio? Choose wired mail-in recovery.</strong>
+      <p>
+        Each unexpected Bluetooth drop risks about 2 seconds of audio. This is an estimate, not a limit.
+        A delayed stop or early finish can also skip recordings. The last part may need wired recovery.
+      </p>
+    </aside>
+    <p>
+      Keep the phone app closed, the pendant nearby, this tab visible and the laptop awake. Do not rely
+      on live capture during recovery.
+    </p>
+    <label><input type="checkbox" id="consent" /> I understand the risk and am using a lab spare.</label>
+    <div>
+      <button id="folder" disabled>1 · Choose folder</button>
+      <button id="start" disabled>2 · Connect and copy</button>
+      <button id="stop" disabled>Stop</button>
+    </div>
+    <button id="check" hidden>Reconnect to check position only</button>
+    <output aria-live="polite" id="status">Waiting for a local folder.</output>
+    <small id="progress"></small>
+  </main>
+  <script type="module" src="page.mjs"></script>
+</html>

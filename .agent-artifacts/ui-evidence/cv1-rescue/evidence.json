@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-web-rescue-start.png",
+      "platform": "web",
+      "description": "Lab rescue warning and local folder selection in desktop Chrome",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    }
+  ]
+}
