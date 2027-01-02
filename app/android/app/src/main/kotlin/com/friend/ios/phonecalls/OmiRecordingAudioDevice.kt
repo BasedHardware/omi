@@ -38,6 +38,9 @@ class OmiRecordingAudioDevice : AudioDevice {
     // channel: 1 = mic (local), 2 = speaker (remote)
     var onAudioData: ((ByteArray, Int) -> Unit)? = null
 
+    @Volatile
+    var onPumpFault: ((String) -> Unit)? = null
+
     // When true, mic audio is not streamed to Flutter
     var isMicStreamMuted: Boolean = false
 
@@ -146,6 +149,7 @@ class OmiRecordingAudioDevice : AudioDevice {
     private val captureRunnable = object : Runnable {
         override fun run() {
             val record = audioRecord ?: return
+            val fault = onPumpFault
             val buffer = captureBuffer ?: return
             val ctx = capturingContext ?: return
 
@@ -175,7 +179,7 @@ class OmiRecordingAudioDevice : AudioDevice {
             }
 
             // A failed read returns at once; reposting it would spin a core until the call ends.
-            val delay = AudioPumpPolicy.nextDelayMs(bytesRead)
+            val delay = AudioPumpPolicy.handlePumpResult(bytesRead, "capture", fault)
             if (delay == null) {
                 Log.e(TAG, "captureRunnable: AudioRecord.read returned $bytesRead; capture stopped")
                 return
@@ -290,6 +294,7 @@ class OmiRecordingAudioDevice : AudioDevice {
     private val renderRunnable = object : Runnable {
         override fun run() {
             val track = audioTrack ?: return
+            val fault = onPumpFault
             val buffer = renderBuffer ?: return
             val ctx = renderingContext ?: return
 
@@ -317,7 +322,7 @@ class OmiRecordingAudioDevice : AudioDevice {
             }
 
             // A failed write returns at once; reposting it would spin a core until the call ends.
-            val delay = AudioPumpPolicy.nextDelayMs(result)
+            val delay = AudioPumpPolicy.handlePumpResult(result, "render", fault)
             if (delay == null) {
                 Log.e(TAG, "renderRunnable: render returned $result; rendering stopped")
                 return
@@ -343,6 +348,19 @@ class OmiRecordingAudioDevice : AudioDevice {
 internal object AudioPumpPolicy {
     /** Backoff when a pump moved no bytes, so an idle loop sleeps instead of spinning. */
     const val IDLE_BACKOFF_MS = 10L
+
+    fun handlePumpResult(result: Int, side: String, onFault: ((String) -> Unit)?): Long? {
+        val delay = nextDelayMs(result)
+        if (delay == null) onFault?.invoke(side)
+        return delay
+    }
+
+    /** EventChannel payload matching Dart's PhoneCallError.fromEvent contract. */
+    fun faultEvent(side: String): Map<String, String> = mapOf(
+        "type" to "error",
+        "code" to "audio_device_fault",
+        "message" to "Audio $side failed",
+    )
 
     /** Delay before the next pass, or null when [result] is an error code and the loop must stop. */
     fun nextDelayMs(result: Int): Long? = when {

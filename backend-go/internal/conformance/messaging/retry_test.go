@@ -19,8 +19,9 @@ import (
 type failAfterProofPage struct{ messagingstore.Store }
 
 func (s failAfterProofPage) Candidates(ctx context.Context, g queue.Guarded, q messagingmaint.Query) ([]messagingmaint.Candidate, error) {
-	// The first page kept a and committed the deletion of b. On retry the
-	// remaining removal budget is one, so the next cursor must be a.
+	// The first page kept a and committed the deletion of b. The retry resumes at
+	// their shared expiry with a removal budget of one, steps over a without
+	// counting it again, and so next asks for the rows after a.
 	if q.Pass == messagingmaint.PassProofs && q.After.Path == "channel_link_proofs/b" {
 		return nil, queue.Classify(errors.New("interrupted page read"), queue.Retry(messagingstore.CauseUnavailable, 0))
 	}
@@ -64,7 +65,7 @@ func TestRetryAfterProofPageAtTiedExpiry(t *testing.T) {
 	receipt, ok := messagingmaint.Stored(done.Checkpoint)
 	tally := receipt.Passes[messagingmaint.PassProofs]
 	if !ok || done.Outcome == nil || *done.Outcome != queue.TerminalSuccess || receipt.Attempts != 2 ||
-		tally.Removed != 2 || tally.Examined != 4 || tally.Kept[messagingmaint.KeptMalformed] != 2 {
+		tally.Removed != 2 || tally.Examined != 3 || tally.Kept[messagingmaint.KeptMalformed] != 1 {
 		t.Fatalf("step %s reason %v receipt %+v", done.Step, done.Reason, receipt)
 	}
 	replay, err := service.Admit(ctx, tick)

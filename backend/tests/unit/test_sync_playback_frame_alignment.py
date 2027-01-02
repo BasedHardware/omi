@@ -38,6 +38,11 @@ def _blob_factory(ext_data_map):
 @pytest.fixture(autouse=True)
 def _mock_storage_client(monkeypatch):
     monkeypatch.setattr(storage_mod, "storage_client", MagicMock())
+    monkeypatch.setattr(
+        storage_mod,
+        'list_audio_chunks',
+        lambda *a, **kw: [{'timestamp': ts, 'path': f'chunks/uid/conv/{ts:.3f}.bin'} for ts in (1000.0, 1000.02)],
+    )
 
 
 def test_pydub_rejects_odd_length_pcm_control():

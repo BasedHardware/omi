@@ -81,7 +81,7 @@ from config.batch_pipeline import (
     RECORD_DEAD_LETTER_SECONDS,
 )
 from database.conversations import claim_record_lane_owner, is_soft_deleted
-from utils.batch_pipeline import go_native_record, live_receipt_overlap
+from utils.batch_pipeline import go_native_record, go_session, live_receipt_overlap, record_parity_shadow
 from utils.batch_pipeline.record_provider import admit_record_units, native_finish_route, paid_vendor_language
 from utils.batch_pipeline.route_selection import vendor_tier
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -972,12 +972,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             current,
             None,
             None,
-            retained_tail={
-                'inventory': go_native_record.inventory_digest(chunks, private_cloud_sync_bucket),
-                'strict_overlap': not overlap_trim_enabled(),
-                'snapshot': finishes[0].timestamp() if finishes[0] is not None else 0,
-                'current': finishes[1].timestamp() if finishes[1] is not None else 0,
-            },
+            retained_tail=go_session.retained_tail(chunks, private_cloud_sync_bucket, finishes),
             untrusted_pin=untrusted_pin,
             now=now,
             provider_finish=finish_route is not None,
@@ -1051,6 +1046,9 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             raise record_raw_gaps.refusal(raw_gaps, code=refused)
         record_raw_gaps.admitted(raw_gaps)
         return {'outcome': 'partial'}
+    record_parity_shadow.offer(
+        store, pending, current, chunks, units, finishes, artifacts, protection, untrusted_pin, retained_record_units
+    )
     if not direct and handback is None and await _native_record_cohort_contains(uid, go_owns=bool(go_terminal)):
         allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
         owner_key_bytes = artifacts.key_for_owner(uid)

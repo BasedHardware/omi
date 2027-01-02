@@ -55,6 +55,7 @@ class PhoneCallProvider extends ChangeNotifier {
   // Call duration
   DateTime? _callStartTime;
   Timer? _durationTimer;
+  Timer? _endResetTimer;
   Duration _callDuration = Duration.zero;
   Duration get callDuration => _callDuration;
 
@@ -150,6 +151,9 @@ class PhoneCallProvider extends ChangeNotifier {
 
   Future<void>? _initialLoad;
   Future<void> get initialLoad => _initialLoad ?? Future.value();
+  @visibleForTesting
+  int get sessionGenerationForTesting => _sessionGeneration;
+
   int _sessionGeneration = 0;
   bool _sessionEnabled = true;
   bool _disposed = false;
@@ -374,8 +378,10 @@ class PhoneCallProvider extends ChangeNotifier {
   }
 
   Future<void> endCall() async {
+    final generation = _sessionGeneration;
+    final callId = _currentCallId;
     await _nativeService.endCall();
-    _onCallEnded();
+    if (generation == _sessionGeneration && callId == _currentCallId) _onCallEnded();
   }
 
   void toggleMute() {
@@ -541,6 +547,8 @@ class PhoneCallProvider extends ChangeNotifier {
     // The native SDK reports one hang-up more than once, and [endCall] adds its own.
     final callId = _currentCallId;
     if (callId != null && callId == _endedCallId) return;
+    _endResetTimer?.cancel();
+    final generation = _sessionGeneration;
     _endedCallId = callId;
     _noAudioWatchdog?.cancel();
     _noAudioWatchdog = null;
@@ -556,8 +564,14 @@ class PhoneCallProvider extends ChangeNotifier {
     notifyListeners();
 
     // Reset state after a short delay so UI can show "Call Ended"
-    Future.delayed(const Duration(seconds: 2), () {
-      if (_disposed || _currentCallId != callId) return;
+    _endResetTimer = Timer(const Duration(seconds: 2), () {
+      _endResetTimer = null;
+      if (_disposed ||
+          generation != _sessionGeneration ||
+          (_callState != PhoneCallState.ended && _callState != PhoneCallState.failed) ||
+          _currentCallId != callId) {
+        return;
+      }
       _setCallState(PhoneCallState.idle);
       _currentCallId = null;
       _remoteNumber = null;
@@ -836,6 +850,9 @@ class PhoneCallProvider extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _sessionGeneration++;
+    _endResetTimer?.cancel();
+    _endResetTimer = null;
     _setCallState(PhoneCallState.idle);
     _noAudioWatchdog?.cancel();
     _noAudioWatchdog = null;
@@ -849,6 +866,9 @@ class PhoneCallProvider extends ChangeNotifier {
   void clearUserData() {
     _sessionGeneration++;
     _sessionEnabled = false;
+    _endResetTimer?.cancel();
+    _endResetTimer = null;
+    _endedCallId = null;
     if (_callState != PhoneCallState.idle) unawaited(_nativeService.endCall());
     _stopDurationTimer();
     _disconnectTranscriptionSocket();

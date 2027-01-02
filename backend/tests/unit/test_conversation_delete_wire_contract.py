@@ -164,6 +164,31 @@ def test_conversation_delete_erases_oversized_source_and_retry_is_already_delete
     conversations.delete_conversation_and_frame_evidence.assert_called_once_with(uid, cid)
 
 
+def test_cascade_keeps_tasks_on_vector_failure_and_retries_before_deleting_rows(monkeypatch):
+    with _delete_client(monkeypatch) as client:
+        monkeypatch.setattr(
+            conversations.action_items_db, 'get_action_items_by_conversation', lambda *a: [{'id': 'a'}, {'id': 'b'}]
+        )
+        conversations.delete_action_item_vectors_batch.side_effect = [TimeoutError(), None]
+        url = '/v1/conversations/conversation-1?cascade=true'
+        assert client.delete(url).status_code == 503
+        conversations.delete_action_item_vectors_batch.assert_called_once_with('uid-delete-contract', ['a', 'b'])
+        conversations.action_items_db.delete_action_items_for_conversation.assert_not_called()
+        conversations.delete_conversation_and_frame_evidence.assert_not_called()
+        assert client.delete(url).status_code == 204
+        conversations.action_items_db.delete_action_items_for_conversation.assert_called_once()
+
+
+@pytest.mark.parametrize('failure', ['delete_vector', 'delete_transcript_chunk_vectors'])
+def test_search_cleanup_failure_leaves_parent_for_retry(monkeypatch, failure):
+    with _delete_client(monkeypatch) as client:
+        getattr(conversations, failure).side_effect = TimeoutError()
+        with pytest.raises(TimeoutError):
+            client.delete('/v1/conversations/conversation-1?cascade=true')
+        conversations.conversation_tombstones.record_deletion.assert_called_once()
+        conversations.delete_conversation_and_frame_evidence.assert_not_called()
+
+
 def test_busy_delete_leaves_no_tombstone_or_cleanup_and_remains_retryable(monkeypatch):
     with _delete_client(monkeypatch) as client:
         monkeypatch.setattr(conversations, 'retraction_can_be_skipped', lambda *args, **kwargs: False)
@@ -266,7 +291,8 @@ def test_cascade_delete_nested_fenced_writes_do_not_hit_their_own_gate(monkeypat
             with legal_holds.external_write_fence(uid, firestore_client=gate_docs, transaction=gate_docs.transaction()):
                 pass
 
-        def transcript_chunk_delete(uid, conversation_id):
+        def transcript_chunk_delete(uid, conversation_id, *, raise_on_failure):
+            assert raise_on_failure
             with legal_holds.external_write_fence(uid, firestore_client=gate_docs):
                 pass
 
@@ -300,7 +326,11 @@ def test_lake_failure_answers_retryable_503_with_intent_and_documents_intact(mon
                 uid, cid, delete_conversation=deleted
             ),
         )
-        monkeypatch.setattr(conversation_frame_evidence.conversations_db, 'get_conversation_photos', lambda *args: [])
+        monkeypatch.setattr(
+            conversation_frame_evidence.conversations_db,
+            'get_conversation_photos',
+            lambda *args, include_pixels=True: [],
+        )
         monkeypatch.setattr(
             conversation_frame_evidence.frame_requests_db,
             'list_all_frame_request_storage_ids',
@@ -432,7 +462,9 @@ def _real_lake_delete(monkeypatch, tmp_path):
     monkeypatch.setattr(space_keys, '_cache', None)
     monkeypatch.setattr(object_lake, '_lake_bucket', lambda: bucket)
     monkeypatch.setattr(object_lake, 'create_storage_client', lambda: bucket.client)
-    monkeypatch.setattr(conversation_frame_evidence.conversations_db, 'get_conversation_photos', lambda *args: [])
+    monkeypatch.setattr(
+        conversation_frame_evidence.conversations_db, 'get_conversation_photos', lambda *args, include_pixels=True: []
+    )
     monkeypatch.setattr(
         conversation_frame_evidence.frame_requests_db, 'list_all_frame_request_storage_ids', lambda *args, **kw: []
     )

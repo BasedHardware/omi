@@ -234,7 +234,7 @@ def test_missing_window_download_count_base_vs_head(memory_bucket):
     memory_bucket.reads.clear()
     assert speaker_audio.legacy_speaker_clip_pcm('synthetic-user', 'synthetic', ORIGIN + 800, ORIGIN + 810) is None
     head_count = len(memory_bucket.reads)
-    assert (base_count, head_count) == (4, 1)  # main probes opus.enc, enc, opus, bin
+    assert (base_count, head_count) == (1, 1)  # main lists chunks and skips absent extensions
 
 
 def test_failure_reason_and_caller_labels(memory_bucket):

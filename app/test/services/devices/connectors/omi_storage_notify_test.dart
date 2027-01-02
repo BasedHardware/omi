@@ -11,6 +11,8 @@ import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
 import 'package:omi/services/devices/transports/native_ble_transport.dart';
 
+import '../../../helpers/fake_time.dart';
+
 /// Replays [replies] on the storage data characteristic after each write.
 class _StorageTransport extends DeviceTransport {
   final _data = StreamController<List<int>>.broadcast();
@@ -141,7 +143,7 @@ void main() {
     expect(await connection.performDeleteStorageFile(3), isTrue);
   });
 
-  test('one failed storage subscribe is retried, so stored recordings answer without a reconnect', () async {
+  testFakeTime('one failed storage subscribe is retried, so stored recordings answer without a reconnect', () async {
     final host = _StorageHost()..failures = 1;
     final native = NativeBleTransport('omi', hostApi: host);
     addTearDown(native.dispose);

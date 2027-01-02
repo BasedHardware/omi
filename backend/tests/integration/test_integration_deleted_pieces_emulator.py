@@ -78,6 +78,7 @@ def user():
 def app(user, monkeypatch):
     external = dict(actions=[{'action': 'read_conversations'}])
     monkeypatch.setattr(integration, 'verify_api_key', lambda app_id, key: True)
+    monkeypatch.setattr(integration, 'check_rate_limit_inline', lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         integration.apps_utils,
         'get_app_by_id_db',

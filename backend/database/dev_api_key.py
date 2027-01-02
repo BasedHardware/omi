@@ -285,11 +285,14 @@ def _get_api_key_auth_result(hashed_key: str, *, cache_available: bool = True) -
     key_id = key_doc.id if isinstance(key_doc.id, str) and key_doc.id else None
     if user_id is None or key_id is None:
         return ApiKeyAuthLookupResult(context=None, repairs=frozenset(repairs))
+    patch: dict[str, Any] = {}
     if key_data.get("id") != key_id:
         repairs.add(ApiKeyAuthRepair.DOCUMENT_ID)
+        patch["id"] = key_id
     app_id = DEV_API_KEY_APP_ID
     if key_data.get("app_id") != app_id:
         repairs.add(ApiKeyAuthRepair.APP_ID)
+        patch["app_id"] = app_id
     scopes = _normalize_dev_scopes(key_data.get("scopes"))
     if api_key_scopes_need_repair(
         key_data.get("scopes"),
@@ -298,6 +301,7 @@ def _get_api_key_auth_result(hashed_key: str, *, cache_available: bool = True) -
         missing_is_valid=True,
     ):
         repairs.add(ApiKeyAuthRepair.SCOPES)
+        patch["scopes"] = scopes
 
     if cache_available:
         cache_written = redis_db.cache_dev_api_key(
@@ -308,23 +312,18 @@ def _get_api_key_auth_result(hashed_key: str, *, cache_available: bool = True) -
             app_id=app_id,
             auth_context_version=DEV_API_KEY_AUTH_CONTEXT_VERSION,
         )
-        if cache_written is not True:
+        if cache_written is True:
+            # Only a successful fill has a TTL to bound the stamp rate.
+            patch.update(id=key_id, last_used_at=datetime.now(timezone.utc), app_id=app_id, scopes=scopes)
+        else:
             repairs.add(ApiKeyAuthRepair.CACHE_WRITE)
-    key_ref = key_doc.reference
-    try:
-        key_ref.update(
-            {
-                "id": key_id,
-                "last_used_at": datetime.now(timezone.utc),
-                "app_id": app_id,
-                "scopes": scopes,
-            }
-        )
-    except NotFound:
-        return ApiKeyAuthLookupResult(context=None, repairs=frozenset(repairs))
+    if patch:
+        try:
+            key_doc.reference.update(patch)
+        except NotFound:
+            return ApiKeyAuthLookupResult(context=None, repairs=frozenset(repairs))
 
-    # Final deny-side fence after the durable write: a revoke that landed
-    # while this authentication was in flight still denies.
+    # Check for a concurrent revoke even when the document needed no write.
     revoked = api_key_cache.is_revoked("dev", hashed_key)
     if revoked is True:
         return ApiKeyAuthLookupResult(context=None, repairs=frozenset(repairs))

@@ -301,6 +301,9 @@ async def test_periodic_pass_drains_pending_followup_queued_while_targeted_slots
     try:
         await projector.start_followups(['targeted-unit'], discover=False)
         assert list(runner.tasks) == ['targeted-unit']
+        # An in-flight task alone leaves no queued work for the next periodic pass.
+        await service.reconcile_async(periodic=True)
+        assert not projector.owes_followups
         assert runner.relaunch('retry-unit') is True
         assert list(runner.pending) == ['retry-unit']
         release.set()

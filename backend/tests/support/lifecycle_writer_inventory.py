@@ -2090,6 +2090,7 @@ FIELD_SITES = {
         ('_evaluate_quiet_check.evaluate', 'status', "'done'", ('reason', 'status')),
         ('_evaluate_quiet_check.evaluate', 'status', "'done'", ('reason', 'status')),
         ('_evaluate_quiet_check.evaluate', 'status', "'done'", ('status',)),
+        ('_evaluate_quiet_check.evaluate', 'status', "'repair'", ('exit', 'reason', 'status')),
         ('_evaluate_quiet_check.evaluate', 'status', "'stale'", ('status',)),
         ('_evaluate_quiet_check.evaluate', 'status', "'stale'", ('status',)),
         (
@@ -3272,6 +3273,23 @@ FIELD_SITES = {
     ],
     'database/wrapped.py': [
         (
+            'claim_wrapped_generation.claim',
+            'status',
+            'WrappedStatus.PROCESSING',
+            (
+                'completed_at',
+                'error',
+                'generation_id',
+                'progress',
+                'result',
+                'schema_version',
+                'started_at',
+                'status',
+                'updated_at',
+                'year',
+            ),
+        ),
+        (
             'create_wrapped',
             'status',
             'WrappedStatus.PROCESSING',
@@ -4308,6 +4326,7 @@ FIELD_SITES = {
         ('extract_and_update_goal_progress', 'status', "'error'", ('message', 'status')),
         ('extract_and_update_goal_progress', 'status', "'no_update'", ('message', 'status')),
         ('extract_and_update_goal_progress', 'status', "'no_update'", ('message', 'status')),
+        ('extract_and_update_goal_progress', 'status', "'partial'", ('message', 'status', 'updates')),
         ('extract_and_update_goal_progress', 'status', "'updated'", ('status', 'updates')),
     ],
     'utils/llm/notes_agent.py': [
@@ -4858,7 +4877,6 @@ FIELD_SITES = {
         ('score_recording', 'status', "'NOT_EVALUATED'", ('reference_words', 'status')),
     ],
     'utils/stt/streaming.py': [('ProviderAccountRejection.__init__', 'status', 'status', ('status',))],
-    'utils/subscription.py': [('reconcile_basic_plan_with_stripe', 'status', 'SubscriptionStatus.active', ('status',))],
     'utils/subscription_schedule_discounts.py': [
         (
             'schedule_to_dict',

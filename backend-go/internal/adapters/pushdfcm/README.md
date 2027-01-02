@@ -13,11 +13,11 @@ firebase_admin's urllib3 retry policy; tokens whose final code is in
 `PERMANENT_FAILURE_CODES` are deleted except for fresh registrations as described below.
 
 `testdata/generate.py` writes `testdata/golden.json` from Python's real functions: 4050
-`to_plain_text` inputs, and sixteen notification batches sent through the real
+`to_plain_text` inputs, and 21 notification batches sent through the real
 firebase_admin 6.5.0 `send_each` to a scripted local FCM or suppressed before send.
 Run the command at the top of the generator with the Firestore emulator. Both
 runtimes read device lists, legacy tokens and account markers and check the
-remaining tokens. The suite compares 58 requests, including retries and failed
+remaining tokens. The suite compares 59 requests, including retries and failed
 responses. It covers empty message IDs, invalid response shapes, missing and
 malformed retry delays, registration ages of 599 and 600 seconds, pending deletion
 and restored accounts.
@@ -33,7 +33,7 @@ and restored accounts.
 | Dial failures and disconnects before headers get one retry each. A truncated response body is `UNKNOWN` without retry. a request past its timeout is `DEADLINE_EXCEEDED`; a cancelled caller stops. | `TestATransportFailureIsRetriedOnceAndClassified`, `TestASlowFCMIsADeadlineAndACancelledCallerStops` |
 | Error bodies are classified as firebase_admin's parser does, including the shapes it raises on. | `TestClassifyMirrorsFirebaseAdminsErrorParser` |
 | Tokens are read in Python's order with the legacy token last and not repeated; a deletion marker refuses the read. | `TestTokensReadsLikeGetAllTokens`, `TestTokensStopsPastTheSendEachLimit` |
-| Removal deletes only the owner's documents holding a listed token, and is fenced. | `TestRemoveDeletesOnlyTheOwnersListedTokens` |
+| Fenced cleanup removes listed device tokens and only the matching legacy field on the owner. | `TestRemoveDeletesOnlyTheOwnersListedTokens` |
 | A token created in the last 10 minutes survives "not registered", and no other refusal. | `TestRemoveKeepsAFreshTokenOnlyWhenNotRegistered`, `TestNotifyKeepsUnknownTokenUntilTenMinutes` |
 | The collapse tag is MD5, checked against `crypto/md5`. | `TestMD5MatchesTheStandardLibrary` |
 

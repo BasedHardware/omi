@@ -76,6 +76,24 @@ def test_opt_in_page_is_bounded_and_cursor_is_uid_bound(monkeypatch):
         )
 
 
+@pytest.mark.parametrize('configured, expected', [('10', 3.0), ('2', 2.0)])
+def test_detail_deadline_is_capped_independently_of_live_batches(monkeypatch, configured, expected):
+    configure(monkeypatch)
+    monkeypatch.setenv('TRANSLATION_ONDEMAND_DEADLINE_SECONDS', configured)
+    reserved = []
+
+    def reserve(*args, provider_deadline_seconds):
+        reserved.append(provider_deadline_seconds)
+        return object(), 'admitted'
+
+    monkeypatch.setattr(onopen_translation, 'reserve_translation', reserve)
+    service = FakeService()
+    onopen_translation.translate_open_page('u', conversation(), service=service, clock=lambda: 0.0)
+    assert reserved == [expected]
+    assert service.calls[0][3].deadline_seconds == expected
+    assert onopen_translation.resolve_ondemand_config().deadline_seconds == float(configured)
+
+
 def test_oversized_segment_is_deferred_without_truncation(monkeypatch):
     configure(monkeypatch)
     detail = conversation(1)

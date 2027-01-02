@@ -215,6 +215,17 @@ def reconcile(
         refs = task_refs(user, conversation_id, transaction)
         snapshots = [ref.get(transaction=transaction) for ref in refs]
         rows = {snap.id: typed_doc(snap) for snap in snapshots}
+        deleted_keys = set()
+        if donor_id is None and items:
+            deletions = (
+                user.collection('action_item_deletions')
+                .where(filter=FieldFilter('conversation_id', '==', conversation_id))
+                .where(filter=FieldFilter('generation', '==', generation))
+            )
+            side_docs = list(deletions.limit(LIMIT + 1).stream(transaction=transaction))
+            if len(side_docs) > LIMIT:
+                raise RefreshBudgetExceeded('refresh deletion budget exceeded')
+            deleted_keys = {typed_doc(doc)['description_key'] for doc in side_docs}
         donor_rows, donor_receipt = None, None
         if donor_id is not None:
             donor = typed_doc(user.collection('conversations').document(donor_id).get(transaction=transaction))
@@ -232,7 +243,7 @@ def reconcile(
             donor_receipt = donor.get(RECEIPT) or {}
             if donor_receipt and donor_receipt.get('generation') != generation:
                 raise ValueError('refresh donor generation changed')
-        elif not rows and not conversation.get(RECEIPT) and not (merged and items):
+        elif not rows and not deleted_keys and not conversation.get(RECEIPT) and not (merged and items):
             return None  # First processing: original writer and delivery order, unchanged.
         all_rows = {**rows, **(donor_rows or {})}
         if donor_id is not None and not all_rows and not conversation.get(RECEIPT) and not donor_receipt:
@@ -250,6 +261,7 @@ def reconcile(
             items,
             receipt,
             generation,
+            deleted_keys=deleted_keys,
             donor_rows=donor_rows,
             donor_receipt=donor_receipt,
             merged=merged,

@@ -209,3 +209,65 @@ func TestRecordingCutBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestTinyWindowNeverFailsTheFile(t *testing.T) {
+	file := Doc{"id": "f", "chunk_timestamps": []any{1.0}}
+	second := make([]byte, 32000)
+	for size := 2; size <= 16; size += 2 {
+		for name, part := range map[string]Part{
+			"window": {File: file, Windows: []Interval{{0, 0.25}, {0.5, 0.5 + (float64(size)+1)/32000}, {0.75, 1}}},
+			"file":   {File: file},
+		} {
+			var out Timeline
+			if name == "window" {
+				if err := out.Append(part, second); err != nil {
+					t.Fatal(size, err)
+				}
+			} else {
+				for _, data := range [][]byte{second[:8000], second[:size], second[:8000]} {
+					if err := out.Append(part, data); err != nil {
+						t.Fatal(size, err)
+					}
+				}
+			}
+			spans, bytes := 2, 16000
+			if size == 16 { // The shortest slice with a representable length.
+				spans, bytes = 3, 16016
+			}
+			if len(out.Spans) != spans || len(out.PCM) != bytes {
+				t.Fatalf("%s %d: %d spans, %d bytes", name, size, len(out.Spans), len(out.PCM))
+			}
+			for _, s := range out.Spans {
+				if s.Length <= 0 {
+					t.Fatal("span that no manifest reader accepts", s)
+				}
+			}
+		}
+	}
+}
+
+func TestTinySliceAfterAFullTimeline(t *testing.T) {
+	part := Part{File: Doc{"id": "f", "chunk_timestamps": []any{1.0}}}
+	out := Timeline{PCM: make([]byte, Limit)}
+	for size := 2; size <= 14; size += 2 {
+		if err := out.Append(part, make([]byte, size)); err != nil || len(out.PCM) != Limit || len(out.Spans) != 0 {
+			t.Fatal(size, len(out.PCM), out.Spans, err)
+		}
+	}
+	if err := out.Append(part, make([]byte, 16)); !errors.Is(err, ErrInvalid) {
+		t.Fatal("limit no longer bounds retained audio", err)
+	}
+}
+
+func TestCoversEveryPartAndWindow(t *testing.T) {
+	plan := Plan{Parts: []Part{{File: Doc{"id": "a"}, Wall: 1}, {File: Doc{"id": "b"}, Wall: 10, Windows: []Interval{{0, 1}, {2, 2.0003}, {3, 4}}}}}
+	full := []Span{{File: "a", Wall: 1, Length: 1}, {File: "b", Wall: 10, Length: 1}, {File: "b", Wall: 13, Length: 1}}
+	if !plan.Covers(full) {
+		t.Fatal("complete manifest refused")
+	}
+	for i := range full {
+		if plan.Covers(slices.Delete(slices.Clone(full), i, i+1)) {
+			t.Fatal("accepted a manifest without", full[i])
+		}
+	}
+}

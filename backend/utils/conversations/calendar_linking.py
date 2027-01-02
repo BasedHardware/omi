@@ -8,6 +8,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
+import database.conversations as conversations_db
 import database.users as users_db
 from models.conversation import CalendarEventLink
 from utils.conversations import calendar_specificity
@@ -342,51 +343,127 @@ async def write_conversation_link_to_calendar_event(
     Silently no-ops on any error — linking the conversation to the event is the primary
     action; failing to write the description link should not block the caller.
     """
-    integration_raw = await run_blocking(db_executor, users_db.get_integration, uid, 'google_calendar')
-    integration: Optional[Dict[str, Any]] = integration_raw
-    if not integration or not integration.get('connected'):
+    try:
+        conversation = await run_blocking(
+            db_executor,
+            conversations_db.get_conversation_raw_snapshot,
+            uid,
+            conversation_id,
+            field_paths=['visibility', 'deleted'],
+        )
+        if (
+            not conversation
+            or conversation.get('deleted')
+            or conversation.get('visibility') not in ('shared', 'public')
+        ):
+            return
+        integration = await run_blocking(db_executor, users_db.get_integration, uid, 'google_calendar')
+        await _edit_calendar_link(uid, event_id, conversation_id, integration, remove=False)
+    except Exception as error:
+        logger.warning('Calendar link write failed (%s)', type(error).__name__)
+
+
+async def remove_conversation_link_from_calendar_event(uid: str, event_id: str, conversation_id: str) -> None:
+    """Remove a previously appended link even if the conversation is now private."""
+    try:
+        integration = await run_blocking(db_executor, users_db.get_integration, uid, 'google_calendar')
+        await _edit_calendar_link(uid, event_id, conversation_id, integration, remove=True)
+    except Exception as error:
+        logger.warning('Calendar link removal failed (%s)', type(error).__name__)
+
+
+def _strip_calendar_link(description: str, link: str) -> Optional[str]:
+    """Remove standalone occurrences of ``link`` while preserving surrounding paragraphs."""
+    lines = description.splitlines(keepends=True)
+    matches = [i for i, line in enumerate(lines) if line.strip() == link]
+    if not matches:
+        return None
+
+    for i in reversed(matches):
+        del lines[i]
+        # Collapse blank lines directly adjacent to the removed link line.
+        before = i
+        while before > 0 and not lines[before - 1].strip():
+            before -= 1
+        after = i
+        while after < len(lines) and not lines[after].strip():
+            after += 1
+
+        has_prev = before > 0
+        has_next = after < len(lines)
+        if has_prev and has_next:
+            # Keep a single blank line separating the two surrounding paragraphs.
+            lines[before:after] = ['\n']
+        elif has_prev:
+            # Link was at the end: remove the separator blank lines we added and the preceding line break.
+            del lines[before:after]
+            if lines and before < after:
+                lines[-1] = lines[-1].rstrip('\r\n')
+        else:
+            # Link was at the start (or alone): drop leading blank lines after it.
+            del lines[before:after]
+
+    return ''.join(lines)
+
+
+def _is_precondition_failed(error: Exception) -> bool:
+    if getattr(error, 'status_code', None) == 412:
+        return True
+    message = str(error).lower()
+    return '412' in message or 'precondition' in message
+
+
+async def _edit_calendar_link(
+    uid: str, event_id: str, conversation_id: str, integration: Optional[Dict[str, Any]], *, remove: bool
+) -> None:
+    if not integration or not integration.get('connected') or not integration.get('access_token'):
         return
 
-    access_token = integration.get('access_token')
-    if not access_token:
-        return
-
-    conversation_link = build_share_url(f'/conversations/{conversation_id}')
-    telemetry_context = IntegrationTelemetryContext(
+    link = build_share_url(f'/conversations/{conversation_id}')
+    context = IntegrationTelemetryContext(
         integration_name=GOOGLE_CALENDAR,
-        operation='write_conversation_link',
+        operation='remove_conversation_link' if remove else 'write_conversation_link',
         uid=uid,
     )
 
-    async def _write(token: str) -> None:
-        existing = await get_google_calendar_event(token, event_id)
-        current_description = str(existing.get('description', '') or '')
-        if conversation_link in current_description:
-            return
-        new_description = f"{current_description}\n\n{conversation_link}" if current_description else conversation_link
-        await update_google_calendar_event(access_token=token, event_id=event_id, description=new_description)
-
-    try:
-        emit_sync_attempted(telemetry_context)
-        await _write(access_token)
-        emit_sync_succeeded(telemetry_context, item_count=1)
-    except Exception as e:
-        error_msg = str(e)
-        if "error 401" in error_msg.lower() or "authentication failed" in error_msg.lower():
-            new_token: Optional[str] = await refresh_google_token(uid, integration)
-            if new_token:
-                try:
-                    await _write(new_token)
-                    emit_sync_succeeded(telemetry_context, item_count=1)
-                except Exception as retry_error:
-                    logger.warning(
-                        f"write_conversation_link_to_calendar_event failed after token refresh: {retry_error}"
-                    )
-                    emit_sync_failed(telemetry_context, retry_error)
+    async def edit(token: str) -> None:
+        for attempt in range(2):
+            existing = await get_google_calendar_event(token, event_id)
+            description = str(existing.get('description') or '')
+            if remove:
+                updated = _strip_calendar_link(description, link)
+                if updated is None:
+                    return
             else:
-                emit_sync_failed(telemetry_context, e)
-        else:
-            logger.warning(
-                f"write_conversation_link_to_calendar_event failed for conversation {conversation_id}: {error_msg}"
-            )
-            emit_sync_failed(telemetry_context, e)
+                if link in description:
+                    return
+                updated = f"{description}\n\n{link}" if description else link
+
+            etag = existing.get('etag')
+            kwargs: Dict[str, Any] = {'access_token': token, 'event_id': event_id, 'description': updated}
+            if isinstance(etag, str) and etag:
+                kwargs['if_match'] = etag
+            try:
+                await update_google_calendar_event(**kwargs)
+                return
+            except Exception as error:
+                if attempt == 0 and isinstance(etag, str) and etag and _is_precondition_failed(error):
+                    continue
+                raise
+
+    emit_sync_attempted(context)
+    try:
+        try:
+            await edit(integration['access_token'])
+        except Exception as error:
+            message = str(error).lower()
+            if 'error 401' not in message and 'authentication failed' not in message:
+                raise
+            token = await refresh_google_token(uid, integration)
+            if not token:
+                raise
+            await edit(token)
+    except Exception as error:
+        emit_sync_failed(context, error)
+        raise
+    emit_sync_succeeded(context, item_count=1)

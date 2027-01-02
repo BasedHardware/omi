@@ -32,6 +32,12 @@ class ClickUpListsTest(TestCase):
         ):
             return client.get('/v1/task-integrations/clickup/lists/s')
 
+    def test_second_page(self):
+        items = [{'id': str(i)} for i in range(101)]
+        result = self.pick({'lists': items[:100]}, {'lists': items[100:]}, {'folders': []})
+        self.assertEqual(result.json(), {'lists': items})
+        self.assertTrue(self.urls[1][1].endswith('/list?archived=false&page=1'))
+
     def test_empty(self):
         self.assertEqual(self.pick({'lists': []}, {'folders': []}).json(), {'lists': []})
         self.assertEqual(len(self.urls), 2)
@@ -48,7 +54,14 @@ class ClickUpListsTest(TestCase):
         result = self.pick({'lists': [first]}, {'folders': folders}, {'lists': [{'id': '2'}, {'id': '3'}]})
         self.assertEqual(result.json(), {'lists': [first, {'id': '2'}, {'id': '3'}]})
         paths = ['space/s/list', 'space/s/folder', 'folder/b/list']
-        expected = [('GET', f'https://api.clickup.com/api/v2/{p}?archived=false', 'fixture') for p in paths]
+        expected = [
+            (
+                'GET',
+                f'https://api.clickup.com/api/v2/{p}?archived=false' + ('&page=0' if p.endswith('/list') else ''),
+                'fixture',
+            )
+            for p in paths
+        ]
         self.assertEqual(self.urls, expected)
 
     def test_partial_failure(self):

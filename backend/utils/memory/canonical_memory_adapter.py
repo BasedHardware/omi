@@ -429,11 +429,12 @@ def search_result_to_memorydb(uid: str, item: Dict[str, Any], *, owner_summary: 
         uid=uid,
         content=item.get("content") or "",
         category=(item.get("category") or MemoryCategory.interesting) if owner_summary else MemoryCategory.interesting,
-        tags=[],
+        tags=list(item.get("tags") or []) if owner_summary else [],
         created_at=updated_at,
         updated_at=updated_at,
-        manually_added=False,
-        reviewed=False,
+        manually_added=bool(item.get("manually_added", False)) if owner_summary else False,
+        reviewed=bool(item.get("reviewed", False)) if owner_summary else False,
+        user_review=item.get("user_review") if owner_summary else None,
         is_locked=bool(item.get("is_locked", False)),
         visibility=item.get("visibility") or "private",
         memory_tier=tier,
@@ -1368,6 +1369,10 @@ def search_canonical_memories(
                 **(
                     {
                         "category": (item.promotion or {}).get('category') or 'interesting',
+                        "tags": list((item.promotion or {}).get('tags') or []),
+                        "manually_added": bool(item.user_asserted),
+                        "reviewed": bool((item.promotion or {}).get('reviewed', False)),
+                        "user_review": (item.promotion or {}).get('user_review'),
                         "kind": item.kind.value if 'kind' in item.model_fields_set else None,
                         "subject_scope": item.subject_scope.value if 'subject_scope' in item.model_fields_set else None,
                         "subject_attribution": ((item.promotion or {}).get('source_attribution') or {}).get(

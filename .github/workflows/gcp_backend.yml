@@ -364,7 +364,7 @@ jobs:
       id-token: write
     steps:
       - name: Authenticate with the existing production deploy identity
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
@@ -372,7 +372,7 @@ jobs:
           token_format: access_token
         id: auth
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v3
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
       - name: Enable and verify the production pipeline ledger TTL
         env:
           CLOUDSDK_AUTH_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
@@ -419,12 +419,12 @@ jobs:
           epoch="$(date -u -d "$START" +%s 2>/dev/null)"
           (( $(date +%s) >= epoch + 1080 ))
       - name: Authenticate existing production workflow identity
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
       - name: Get GKE credentials
-        uses: google-github-actions/get-gke-credentials@v3
+        uses: google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395 # v3
         with:
           cluster_name: ${{ vars.GKE_CLUSTER }}
           location: ${{ env.REGION }}
@@ -507,7 +507,7 @@ jobs:
               | all(. == "" or . == null)) and
             (.requested_by | test("[^[:space:]]"))' "$GITHUB_EVENT_PATH" >/dev/null
       - name: Authenticate with the existing production deploy identity
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
@@ -515,7 +515,7 @@ jobs:
           token_format: access_token
         id: auth
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v3
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
       - name: Patch the prod-jobs tier
         env:
           CLOUDSDK_AUTH_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
@@ -808,7 +808,7 @@ jobs:
           fi
 
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # Traffic repair changes no source-derived runtime state. It stays a
           # separate recovery path and does not consume a release proof.
@@ -820,7 +820,7 @@ jobs:
       - name: Google Auth (prod WIF)
         id: auth-wif
         if: github.event.inputs.environment == 'prod' && (github.event.inputs.cloud_run_service == '' || github.event.inputs.cloud_run_service == 'all')
-        uses: 'google-github-actions/auth@v3'
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
@@ -828,14 +828,14 @@ jobs:
       - name: Google Auth
         id: auth
         if: github.event.inputs.environment != 'prod'
-        uses: 'google-github-actions/auth@v3'
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           # Development: GitHub WIF as the dev deployer, no JSON key (credential hygiene WS-D).
           workload_identity_provider: projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github
           service_account: omi-ci-deployer-dev@based-hardware-dev.iam.gserviceaccount.com
 
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v3
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
 
       - name: Restore Cloud Run traffic spec to currently serving revisions
         run: |
@@ -910,7 +910,7 @@ jobs:
             exit 1
           fi
       - name: Checkout current main for source admission
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: main
           # Ancestry needs every commit but only the admission scripts. Full contents took 134 s p50.
@@ -1008,13 +1008,13 @@ jobs:
           printf 'admitted_sha=%s\n' "$DEPLOY_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Checkout admitted Firestore source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ steps.admitted_source.outputs.admitted_sha }}
           sparse-checkout: .github/scripts
 
       - name: Checkout immutable Firestore gate controls
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
           path: .github/firestore-workflow
@@ -1122,7 +1122,7 @@ jobs:
           fi
 
       - name: Checkout admitted runtime source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         id: checkout
         continue-on-error: true
         timeout-minutes: 10
@@ -1200,7 +1200,7 @@ jobs:
           exit 1
 
       - name: Checkout immutable image-contract controls
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
           path: .deploy-control
@@ -1211,19 +1211,19 @@ jobs:
             backend
 
       - name: Google Auth (WIF)
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           workload_identity_provider: ${{ github.event.inputs.environment == 'prod' && 'projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github' || 'projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github' }}
           service_account: ${{ github.event.inputs.environment == 'prod' && 'omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com' || 'omi-ci-deployer-dev@based-hardware-dev.iam.gserviceaccount.com' }}
 
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v3
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
 
       - name: Login to GCR
         run: gcloud auth configure-docker
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
         with:
           driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
@@ -1278,10 +1278,12 @@ jobs:
 
       - name: Build runtime image
         if: steps.image-tag.outputs.exists == 'false'
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           file: ./backend/Dockerfile
+          build-args: |
+            PYTHON_BASE_IMAGE=gcr.io/based-hardware-dev/python:3.11-slim-forky@sha256:c03d17c563e917ae01d419ee176cafcd15768b5b2c08f114707018401d8f97c7
           push: false
           load: true
           tags: |
@@ -1364,7 +1366,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout admitted listend source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         id: checkout
         continue-on-error: true
         timeout-minutes: 10
@@ -1382,13 +1384,13 @@ jobs:
         run: *recover-shallow
 
       - name: Google Auth (WIF)
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
 
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v3
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
         with:
           project_id: ${{ vars.GCP_PROJECT_ID }}
 
@@ -1417,7 +1419,7 @@ jobs:
           printf 'image=%s@%s\n' "$repository" "$digest" >> "$GITHUB_OUTPUT"
 
       - name: Checkout pinned image verifier
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
           path: .github/listend-control
@@ -1448,7 +1450,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout admitted workerd source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         id: checkout
         continue-on-error: true
         timeout-minutes: 10
@@ -1466,13 +1468,13 @@ jobs:
         run: *recover-shallow
 
       - name: Google Auth (WIF)
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
 
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v3
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
         with:
           project_id: ${{ vars.GCP_PROJECT_ID }}
 
@@ -1607,7 +1609,7 @@ jobs:
         $serving
     steps:
       - name: Checkout admitted workerd source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         id: checkout
         continue-on-error: true
         timeout-minutes: 10
@@ -1672,19 +1674,19 @@ jobs:
           echo "### Release \`$RELEASE\` ($ACTION), chart \`$CHART\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Install Helm
-        uses: azure/setup-helm@v5
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
         with:
           # The release identity binds the helm version; change it only with a new identity.
           version: v4.2.4
 
       - name: Google Auth (WIF)
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
 
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v3
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
         with:
           project_id: ${{ vars.GCP_PROJECT_ID }}
 
@@ -1692,7 +1694,7 @@ jobs:
         run: gcloud auth configure-docker --quiet
 
       - name: Get GKE credentials
-        uses: google-github-actions/get-gke-credentials@v3
+        uses: google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395 # v3
         with:
           cluster_name: ${{ vars.GKE_CLUSTER }}
           location: ${{ env.REGION }}
@@ -1773,7 +1775,7 @@ jobs:
       # even when the admitted release predates the floor or restore planner.
       - name: Checkout ledger reader
         if: env.ACTION != 'rollback' || env.RELEASE != 'prod-omi-batchshadow' || inputs.workerd_helm_revision != '0'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
           path: ledger-control
@@ -2205,7 +2207,7 @@ jobs:
       SOURCE: ${{ needs.firestore_readiness.outputs.admitted_sha }}
     steps:
       - name: Checkout admitted pushd chart
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         id: checkout
         continue-on-error: true
         timeout-minutes: 10
@@ -2224,7 +2226,7 @@ jobs:
 
       - name: Install Helm
         if: inputs.mode != 'pushd-python'
-        uses: azure/setup-helm@v5
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
         with:
           version: v4.2.4
 
@@ -2233,13 +2235,13 @@ jobs:
         run: bash "$CHART/test-render.sh"
 
       - name: Google Auth (WIF)
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
 
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v3
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
         with:
           project_id: ${{ vars.GCP_PROJECT_ID }}
 
@@ -2264,7 +2266,7 @@ jobs:
           echo "Verified $image at $SOURCE (backend-go $tree)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Get GKE credentials
-        uses: google-github-actions/get-gke-credentials@v3
+        uses: google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395 # v3
         with:
           cluster_name: ${{ vars.GKE_CLUSTER }}
           location: ${{ env.REGION }}
@@ -2422,7 +2424,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout admitted apid source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         id: checkout
         continue-on-error: true
         timeout-minutes: 10
@@ -2440,13 +2442,13 @@ jobs:
         run: *recover-shallow
 
       - name: Google Auth (WIF)
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
 
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v3
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
         with:
           project_id: ${{ vars.GCP_PROJECT_ID }}
 
@@ -2577,7 +2579,7 @@ jobs:
           fi
 
       - name: Checkout admitted apid source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         id: checkout
         continue-on-error: true
         timeout-minutes: 10
@@ -2595,7 +2597,7 @@ jobs:
         run: *recover-shallow
 
       - name: Install Helm
-        uses: azure/setup-helm@v5
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
         with:
           version: v4.2.4
 
@@ -2632,13 +2634,13 @@ jobs:
           enable-cache: false
 
       - name: Google Auth (WIF)
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
 
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v3
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
         with:
           project_id: ${{ vars.GCP_PROJECT_ID }}
 
@@ -2664,7 +2666,7 @@ jobs:
           { echo "### Apid image"; echo "- \`$REPOSITORY@$APID_DIGEST\` revision \`$revision\`, tree \`$image_tree\`"; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Get GKE credentials
-        uses: google-github-actions/get-gke-credentials@v3
+        uses: google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395 # v3
         with:
           cluster_name: ${{ vars.GKE_CLUSTER }}
           location: ${{ env.REGION }}
@@ -2860,7 +2862,7 @@ jobs:
           fi
 
       - name: Checkout admitted runtime source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         id: checkout
         continue-on-error: true
         timeout-minutes: 10
@@ -2877,7 +2879,7 @@ jobs:
         run: *recover-shallow
 
       - name: Checkout immutable image-contract controls
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
           path: .deploy-control
@@ -2888,19 +2890,19 @@ jobs:
             backend
 
       - name: Google Auth (WIF)
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           workload_identity_provider: ${{ github.event.inputs.environment == 'prod' && 'projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github' || 'projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github' }}
           service_account: ${{ github.event.inputs.environment == 'prod' && 'omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com' || 'omi-ci-deployer-dev@based-hardware-dev.iam.gserviceaccount.com' }}
 
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v3
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
 
       - name: Login to GCR
         run: gcloud auth configure-docker
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
         with:
           driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
@@ -2914,7 +2916,8 @@ jobs:
           # measured-only build of it cost ~3 min on the release path (SCA-9154). role_images.yml keeps
           # the size comparison on its main pushes.
           python3 .deploy-control/backend/scripts/role_images.py build \
-            --sha "$ADMITTED_SHA" --registry "gcr.io/${PROJECT_ID}" --context . --manifest "$MANIFEST"
+            --sha "$ADMITTED_SHA" --registry "gcr.io/${PROJECT_ID}" --context . --manifest "$MANIFEST" \
+            --base gcr.io/based-hardware-dev/python:3.11-slim-forky@sha256:c03d17c563e917ae01d419ee176cafcd15768b5b2c08f114707018401d8f97c7
 
       - name: Smoke role images before publish
         # runtime_image_contracts.py smoke --dockerfile backend/Dockerfile.roles --target <t>
@@ -2936,7 +2939,7 @@ jobs:
 
       - name: Upload role-image release vector
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: role-images-${{ github.event.inputs.environment }}
           path: role-images.json
@@ -2959,7 +2962,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout workflow dispatch surface for composite action
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
 
@@ -3124,7 +3127,7 @@ jobs:
     timeout-minutes: 12
     steps:
       - name: Checkout immutable recovery controls and release-floor history
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
           fetch-depth: 0
@@ -3158,12 +3161,12 @@ jobs:
           esac
           printf 'SPLIT_RECOVERY_EVIDENCE=%s\n' "$evidence" >> "$GITHUB_ENV"
       - name: Authenticate existing production workflow identity
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
       - name: Set up existing gcloud client
-        uses: google-github-actions/setup-gcloud@v3
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
       - name: Fetch the release-floor history from current main
         env:
           GH_TOKEN: ${{ github.token }}
@@ -3214,17 +3217,17 @@ jobs:
       - name: Require the original attempt
         run: test "$GITHUB_RUN_ATTEMPT" = 1
       - name: Checkout immutable workflow controls
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
       - name: Authenticate existing production workflow identity
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
       - name: Set up existing gcloud client
-        uses: google-github-actions/setup-gcloud@v3
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
       - name: Verify candidate identity and require containment from one synthetic icon request
         shell: bash
         env:
@@ -3261,17 +3264,17 @@ jobs:
       - name: Require the original attempt
         run: test "$GITHUB_RUN_ATTEMPT" = 1
       - name: Checkout immutable workflow controls
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
       - name: Authenticate existing production workflow identity
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
       - name: Set up existing gcloud client
-        uses: google-github-actions/setup-gcloud@v3
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
       - name: Execute protected owner operation using the serving Sync revision
         env:
           STEP0_MODE: ${{ inputs.mode }}
@@ -3297,7 +3300,7 @@ jobs:
       id-token: write
     steps:
       - name: Checkout immutable workflow controls
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
           fetch-depth: 0
@@ -3335,12 +3338,12 @@ jobs:
         run: |
           python3 backend/scripts/jobstore_operator/qualify_operator.py --contract backend/scripts/jobstore_operator/artifact-contract.json --directory "$RUNNER_TEMP/operator-input" --output "$RUNNER_TEMP/operator-native-qualification.json"
       - name: Google Auth only after native qualification (existing WIF)
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
       - name: Set up existing gcloud client
-        uses: google-github-actions/setup-gcloud@v3
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
       - name: Preserve and verify the dedicated operator digest
         env:
           GH_TOKEN: ${{ github.token }}
@@ -3349,7 +3352,7 @@ jobs:
           python3 backend/scripts/jobstore_operator/publish_operator.py --contract backend/scripts/jobstore_operator/artifact-contract.json --directory "$RUNNER_TEMP/operator-input" --qualification "$RUNNER_TEMP/operator-native-qualification.json" --output "$RUNNER_TEMP/operator-publication.json"
       - name: Retain only bounded qualification and publication receipts
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: jobstore-operator-evidence-${{ github.run_id }}
           if-no-files-found: warn
@@ -3372,7 +3375,7 @@ jobs:
       actions: read
       id-token: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false

@@ -2002,6 +2002,34 @@
               "count"
             ],
             "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "const": "WAL Custody Audit"
+              },
+              "outcome": {
+                "enum": [
+                  "agree",
+                  "disagree",
+                  "digest_mismatch",
+                  "unknown",
+                  "released"
+                ]
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000
+              }
+            },
+            "required": [
+              "event",
+              "outcome",
+              "count"
+            ],
+            "additionalProperties": false
           }
         ]
       },

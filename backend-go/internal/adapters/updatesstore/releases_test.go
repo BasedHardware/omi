@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/updatesstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/updates"
 	"github.com/BasedHardware/omi/backend-go/internal/api/updates/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
@@ -308,4 +310,118 @@ func TestAReleaseReadByTagIsCachedWhetherOrNotGitHubHasIt(t *testing.T) {
 	cancel()
 	b.lists.ByTag(ended, nil, "v0.12.602+12602-macos")
 	b.wantAbsent("github_release_by_tag:v0.12.602+12602-macos")
+}
+
+// Keep the refresh open long enough for the second reader to see a cold live key.
+type slowLister struct{ *lister }
+
+func (l slowLister) List(ctx context.Context, active interface{ Err() error }, keep func(string) bool) rules.Refresh {
+	refresh := l.lister.List(ctx, active, keep)
+	<-clock.System{}.After(100 * time.Millisecond)
+	return refresh
+}
+
+func TestConcurrentMissAsksGitHubOnce(t *testing.T) {
+	b := newBench(t)
+	const tag = "Omi_CV1_v3.0.21"
+	b.github.refresh = rules.Refresh{Outcome: rules.FetchComplete, Raw: []json.RawMessage{release(tag)}}
+	start := make(chan struct{})
+	var readers sync.WaitGroup
+	for range 2 {
+		store, err := updatesstore.NewReleaseLists(b.redis, slowLister{b.github}, clock.System{}, b.namespace, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		readers.Go(func() {
+			<-start
+			got, err := store.Read(t.Context(), live{}, updates.FeedFirmware)
+			if err != nil || got.Source != rules.ListFresh || !sameTags(got.Releases, tag) {
+				t.Errorf("Read = %+v, %v", got, err)
+			}
+		})
+	}
+	close(start)
+	readers.Wait()
+	b.wantAbsent("github_releases_omi:fill")
+	if _, err := b.load(updates.FeedFirmware); err != nil || b.github.asks() != 1 {
+		t.Fatalf("follow-up read: err %v, GitHub asked %d times", err, b.github.asks())
+	}
+}
+
+func TestFillWaiterServesLastGoodWithoutPublishingIt(t *testing.T) {
+	b := newBench(t)
+	b.seed("github_releases_desktop:fill", "other")
+	b.seed("github_releases_desktop:lkg", "["+string(release("v0.11.299+11299-macos"))+"]")
+	b.seed("github_releases_desktop:lkg:at", `"2026-12-10T18:30:00Z"`)
+	got, err := b.load(updates.FeedDesktop)
+	if err != nil || got.Source != rules.ListLastGood || !sameTags(got.Releases, "v0.11.299+11299-macos") {
+		t.Fatalf("Read = %+v, %v", got, err)
+	}
+	if !got.AgeKnown || got.LastGoodAge != 150*time.Minute || b.events.count(updatesstore.EventLastGoodServed) != 1 || b.github.asks() != 0 {
+		t.Fatalf("age %v known %t, events %d, GitHub asks %d", got.LastGoodAge, got.AgeKnown, b.events.count(updatesstore.EventLastGoodServed), b.github.asks())
+	}
+	b.wantAbsent("github_releases_desktop")
+	if owner, _ := b.value("github_releases_desktop:fill"); owner != "other" {
+		t.Fatalf("waiter changed claim to %q", owner)
+	}
+}
+
+func TestFillWaiterWithoutLastGoodRefreshesOnce(t *testing.T) {
+	b := newBench(t)
+	b.seed("github_releases_omi:fill", "other")
+	b.seed("github_releases_omi:lkg", "[]")
+	b.github.refresh = rules.Refresh{Outcome: rules.FetchComplete, Raw: []json.RawMessage{release("Omi_CV1_v3.0.21")}}
+	got, err := b.load(updates.FeedFirmware)
+	if err != nil || got.Source != rules.ListFresh || b.github.asks() != 1 {
+		t.Fatalf("Read = %+v, %v after %d asks", got, err, b.github.asks())
+	}
+}
+
+func TestFillClaimUnavailableStillAsksGitHubOnce(t *testing.T) {
+	b := newBenchWithRedisDown(t)
+	b.github.refresh = rules.Refresh{Outcome: rules.FetchComplete, Raw: []json.RawMessage{release("Omi_CV1_v3.0.21")}}
+	for _, client := range []*redisx.Client{b.redis, nil} {
+		lists, err := updatesstore.NewReleaseLists(client, b.github, fixed, b.namespace, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := b.github.asks()
+		got, err := lists.Read(t.Context(), live{}, updates.FeedFirmware)
+		if err != nil || got.Source != rules.ListFresh || b.github.asks() != before+1 {
+			t.Fatalf("Read = %+v, %v after %d asks", got, err, b.github.asks()-before)
+		}
+	}
+}
+
+type cancelOnTick struct {
+	clock.Fixed
+	cancel context.CancelFunc
+}
+
+func (c cancelOnTick) After(d time.Duration) <-chan time.Time {
+	c.cancel()
+	return c.Fixed.After(d)
+}
+
+func TestFillWaiterStopsWhenRequestEnds(t *testing.T) {
+	b := newBench(t)
+	b.seed("github_releases_omi:fill", "other")
+	b.seed("github_releases_omi:lkg", "["+string(release("Omi_CV1_v3.0.21"))+"]")
+	for _, endCall := range []bool{false, true} {
+		ended, cancel := context.WithCancel(t.Context())
+		ctx, call := ended, t.Context()
+		if endCall {
+			ctx, call = call, ctx
+		}
+		lists, err := updatesstore.NewReleaseLists(b.redis, b.github, cancelOnTick{fixed, cancel}, b.namespace, nil)
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		_, err = lists.Read(ctx, call, updates.FeedFirmware)
+		cancel()
+		if !errors.Is(err, context.Canceled) || b.github.asks() != 0 {
+			t.Fatalf("Read error %v, GitHub asked %d times", err, b.github.asks())
+		}
+	}
 }

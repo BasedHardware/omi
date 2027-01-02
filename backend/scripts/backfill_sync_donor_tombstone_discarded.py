@@ -29,6 +29,9 @@ sys.path.insert(0, str(BACKEND_DIR))
 
 from google.cloud.firestore_v1 import FieldFilter
 
+from database._client import get_firestore_client
+from utils.conversations.typesense_index import delete_conversation_index_doc
+
 _BATCH_LIMIT = 400
 _DEFAULT_PAGE_SIZE = 200
 _CONVERSATIONS = 'conversations'
@@ -69,8 +72,8 @@ def run_backfill(
     """Page users and stamp discarded=True on donor redirect tombstones.
 
     ``client`` is a Firestore-like object. Writes happen only when ``apply``
-    is true. Typesense deletes are best-effort and skipped when the index
-    helpers cannot be imported.
+    is true. Index entries are deleted only after their batch commits; a delete
+    that fails is counted in ``index_errors``.
     """
     page_size = min(max(int(page_size), 1), _DEFAULT_PAGE_SIZE)
     remaining = None if limit is None or limit <= 0 else int(limit)
@@ -82,16 +85,23 @@ def run_backfill(
     last_uid: str | None = None
     cursor: Any = {'__name__': start_after} if start_after else None
 
-    delete_index = None
-    try:
-        from utils.conversations.typesense_index import delete_conversation_index_doc
-
-        delete_index = delete_conversation_index_doc
-    except Exception:
-        delete_index = None
-
+    index_errors = 0
     batch = client.batch() if apply else None
-    pending = 0
+    pending: list[tuple[str, str]] = []
+
+    def flush() -> None:
+        nonlocal batch, index_errors
+        batch.commit()
+        for uid, conversation_id in pending:
+            try:
+                # The real helper reports failure by returning False.
+                if delete_conversation_index_doc(uid, conversation_id, reason="repair") is False:
+                    index_errors += 1
+            except Exception as exc:  # noqa: BLE001 - counted; the run exits 1
+                index_errors += 1
+                print(f'index delete failed error={type(exc).__name__}', file=sys.stderr)
+        pending.clear()
+        batch = client.batch()
 
     while remaining is None or remaining > 0:
         take = page_size if remaining is None else min(page_size, remaining)
@@ -122,17 +132,9 @@ def run_backfill(
                 written += 1
                 if apply and batch is not None:
                     batch.update(snapshot.reference, {'discarded': True})
-                    pending += 1
-                    if pending >= _BATCH_LIMIT:
-                        batch.commit()
-                        batch = client.batch()
-                        pending = 0
-                    if delete_index is not None:
-                        uid = _uid_from_snapshot(snapshot) or last_uid
-                        try:
-                            delete_index(uid, _conversation_id(snapshot), reason="repair")
-                        except Exception:
-                            pass
+                    pending.append((_uid_from_snapshot(snapshot) or last_uid, _conversation_id(snapshot)))
+                    if len(pending) >= _BATCH_LIMIT:
+                        flush()
 
         if remaining is not None:
             remaining -= len(page)
@@ -140,8 +142,8 @@ def run_backfill(
         if len(page) < take:
             break
 
-    if apply and batch is not None and pending > 0:
-        batch.commit()
+    if pending:
+        flush()
 
     return {
         'scanned_users': scanned_users,
@@ -150,6 +152,7 @@ def run_backfill(
         'written': written,
         'last_uid': last_uid,
         'apply': apply,
+        'index_errors': index_errors,
     }
 
 
@@ -166,8 +169,6 @@ def main() -> None:
     parser.add_argument('--limit', type=int, default=None, help='Optional max users to scan (smoke runs).')
     args = parser.parse_args()
 
-    from database._client import get_firestore_client
-
     summary = run_backfill(
         get_firestore_client(),
         apply=args.apply,
@@ -176,6 +177,8 @@ def main() -> None:
         limit=args.limit,
     )
     print(json.dumps(summary))
+    if summary['index_errors']:
+        sys.exit(1)
 
 
 if __name__ == '__main__':

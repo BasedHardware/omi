@@ -4,6 +4,7 @@ import hashlib
 import math
 import os
 import secrets
+import time
 from collections import defaultdict
 from datetime import datetime, timezone
 from functools import partial
@@ -13,6 +14,9 @@ import httpx
 from fastapi import HTTPException
 from pydantic import ValidationError
 from database import redis_db as app_state
+from database.redis_claims import claim_key
+from utils.observability.fallback import record_fallback
+from utils.other.request_deadline import request_deadline_remaining_seconds
 from models.app_access import permitted_app
 from database.cache import get_memory_cache, get_pubsub_manager
 from database.redis_db import delete_generic_cache
@@ -37,6 +41,7 @@ from database.apps import (
     remove_tester_db,
     is_tester_db,
     can_tester_access_app_db,
+    get_tester_allowed_app_ids_db,
     get_apps_for_tester_db,
     update_app_in_db,
     get_audio_apps_count,
@@ -55,6 +60,7 @@ from config.pusher_creator_filter import creator_filter_first_enabled
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversations import get_conversations
 from database._client import db as firestore_db
+from utils.async_tasks import gather_safe
 from utils.memory.memory_service import MemoryService
 from database.redis_db import (
     get_app_cache_by_id,
@@ -99,7 +105,13 @@ from utils import stripe
 from utils.llm.persona import condense_conversations, condense_memories, generate_persona_description, condense_tweets
 from utils.llm.usage_tracker import track_usage, Features
 from utils.plugin_transport import plugin_transport
-from utils.http_client import UnsafeWebhookURLError, safe_request_targets
+from utils.http_client import (
+    WEBHOOK_BODY_CAP,
+    ResponseTooLarge,
+    UnsafeWebhookURLError,
+    safe_request_targets,
+    send_bounded_sync,
+)
 from utils.executors import run_blocking, db_executor, llm_executor
 from utils.social import get_twitter_timeline
 from utils.marketplace_reviewers import parse_marketplace_reviewers, is_marketplace_reviewer
@@ -197,6 +209,7 @@ def _pinned_request(
     headers: Optional[Dict[str, str]] = None,
     timeout: float = 10.0,
     follow_redirects: bool = False,
+    max_bytes: int | None = WEBHOOK_BODY_CAP,
     **kwargs: Any,
 ) -> httpx.Response:
     """Send one request to a developer-controlled URL through the public-address guard.
@@ -210,13 +223,10 @@ def _pinned_request(
     with httpx.Client(timeout=timeout, follow_redirects=False) as client:
         for pinned_url, pin in safe_request_targets(url):
             try:
-                return client.request(
-                    method,
-                    pinned_url,
-                    headers={**(headers or {}), **pin['headers']},
-                    extensions=pin['extensions'],
-                    **kwargs,
-                )
+                options = dict(headers={**(headers or {}), **pin['headers']}, extensions=pin['extensions'], **kwargs)
+                if max_bytes is not None:
+                    return send_bounded_sync(client, method, pinned_url, max_bytes=max_bytes, **options)
+                return client.request(method, pinned_url, **options)
             except (httpx.ConnectError, httpx.ConnectTimeout) as e:
                 last_error = e
     assert last_error is not None  # safe_request_targets never returns an empty list
@@ -298,6 +308,11 @@ def validate_app_endpoints_for_reenable(app_dict: Dict[str, Any], update_dict: D
             raise HTTPException(
                 status_code=400, detail=f'Cannot connect to {label} endpoint. Fix it before re-enabling.'
             )
+        except ResponseTooLarge:
+            raise HTTPException(
+                status_code=400,
+                detail=f'{label.capitalize()} endpoint response exceeded the size limit. Fix it before re-enabling.',
+            )
         except UnsafeWebhookURLError:
             raise HTTPException(
                 status_code=400,
@@ -312,6 +327,24 @@ def validate_app_endpoints_for_reenable(app_dict: Dict[str, Any], update_dict: D
             )
 
 
+def disabled_app_install_detail(app: App, uid: str) -> str:
+    """Explain a blocked install truthfully.
+
+    The previous copy claimed a live connectivity problem and that the developer
+    had been notified. Neither is checked here: `disabled` is a stored flag set
+    up to months earlier, and the notification went out then. Owners chased
+    their own healthy servers looking for a request that is never sent.
+    """
+    when = f' on {app.disabled_at[:10]}' if app.disabled_at else ''
+    if app.uid == uid:
+        cause = f' Last error: {app.disabled_error}.' if app.disabled_error else ''
+        return (
+            f'This app was automatically disabled{when} after its webhook endpoint failed for 72 hours.'
+            f'{cause} Fix the endpoint, then press Re-enable on the app page.'
+        )
+    return f'This app was disabled{when} because its endpoint stopped responding. Its developer has to re-enable it.'
+
+
 # ********************************
 # ************ TESTER ************
 # ********************************
@@ -323,6 +356,10 @@ def is_tester(uid: str) -> bool:
 
 def can_tester_access_app(uid: str, app_id: str) -> bool:
     return can_tester_access_app_db(app_id, uid)
+
+
+def get_tester_allowed_app_ids(uid: str) -> Set[str]:
+    return get_tester_allowed_app_ids_db(uid)
 
 
 def _invalidate_tester_cache(uid: str) -> None:
@@ -544,6 +581,9 @@ def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only:
     if enabled_only:
         all_apps = [record for record in all_apps if record['id'] in user_enabled]
     apps: List[App] = []
+    allowed_tester_apps = (
+        get_tester_allowed_app_ids(uid) if tester and any(app.get('uid') != uid for app in all_apps) else set()
+    )
 
     app_ids = [app['id'] for app in all_apps]
     grants = app_state.get_app_grants(uid, app_ids) if enabled_only else {}
@@ -553,7 +593,8 @@ def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only:
     for app in all_apps:
         if app.get('disabled'):
             continue
-        app_dict = resolve_marketplace_app(app, tester or app.get('uid') == uid)
+        preview = app.get('uid') == uid or app['id'] in allowed_tester_apps
+        app_dict = resolve_marketplace_app(app, preview)
         if not app_dict:
             continue
         if enabled_only:
@@ -608,7 +649,7 @@ def marketplace_record_for_viewer(app: dict, uid: str | None) -> dict | None:
     if is_app_creator_deletion_blocked(app, fresh=True):
         return None
     restricted = app.get('private') or app.get('approved') is not True or app.get('has_draft')
-    preview = bool(uid and (owner == uid or (restricted and is_tester(uid))))
+    preview = bool(uid and (owner == uid or (restricted and can_tester_access_app(uid, app.get('id') or ''))))
     return resolve_marketplace_app(app, preview)
 
 
@@ -815,10 +856,66 @@ def set_app_review(app_id: str, uid: str, review: Dict[str, Any]) -> Dict[str, s
 # Review reads. Redis holds a TTL'd copy of plugins_data/{app_id}/reviews; a missing key
 # is unknown, not empty, so it is rebuilt from Firestore. An app with no reviews is cached
 # as {} too, so catalog builds do not re-read every review-less app.
-def _load_app_reviews(app_id: str) -> Dict[str, Any]:
-    reviews: Dict[str, Any] = get_app_reviews_from_db(app_id)
-    fill_app_reviews_cache(app_id, reviews)
-    return reviews
+def _load_app_reviews(app_id: str, *, wait_budget: Optional[List[Optional[float]]] = None) -> Dict[str, Any]:
+    key = f'plugins:{app_id}:reviews:fill'
+    token = secrets.token_hex(16)
+    claimed = False
+    try:
+        try:
+            client = app_state.request_deadline_redis_client()
+            claimed = claim_key(client, key, 30, value=token)
+            # A previous holder may have filled and released since the caller's MGET.
+            owner = None if claimed else client.get(key)
+            deadline: Optional[float] = None
+            while True:
+                cached = get_app_reviews_or_none(app_id)
+                if cached is not None:
+                    return cached
+                if claimed or owner is None:
+                    break
+                now = time.monotonic()
+                if deadline is None:
+                    if wait_budget is not None:
+                        if wait_budget[0] is None:
+                            wait_budget[0] = now + 2.0
+                        deadline = wait_budget[0]
+                    else:
+                        deadline = now + 2.0
+                remaining = deadline - now
+                req_remaining = request_deadline_remaining_seconds()
+                if req_remaining is not None:
+                    remaining = min(remaining, req_remaining)
+                if remaining <= 0:
+                    break
+                time.sleep(min(0.05, remaining))
+                current_owner = client.get(key)
+                if current_owner is None or current_owner != owner:
+                    cached = get_app_reviews_or_none(app_id)
+                    if cached is not None:
+                        return cached
+                    break
+        except Exception:
+            record_fallback(
+                component='firestore_read',
+                from_mode='cached',
+                to_mode='uncached',
+                reason='unavailable',
+                outcome='degraded',
+                log=logger,
+            )
+
+        reviews: Dict[str, Any] = get_app_reviews_from_db(app_id)
+        try:
+            fill_app_reviews_cache(app_id, reviews)
+        except Exception:
+            logger.warning('Failed to cache app reviews', exc_info=True)
+        return reviews
+    finally:
+        if claimed:
+            try:
+                app_state.release_token_lock(key, token)
+            except Exception:
+                logger.warning('Failed to release app reviews fill claim', exc_info=True)
 
 
 def get_app_reviews(app_id: str) -> Dict[str, Any]:
@@ -828,7 +925,11 @@ def get_app_reviews(app_id: str) -> Dict[str, Any]:
 
 def get_apps_reviews(app_ids: List[str]) -> Dict[str, Any]:
     cached = get_apps_reviews_or_none(app_ids)
-    return {app_id: reviews if reviews is not None else _load_app_reviews(app_id) for app_id, reviews in cached.items()}
+    wait_budget: List[Optional[float]] = [None]
+    return {
+        app_id: reviews if reviews is not None else _load_app_reviews(app_id, wait_budget=wait_budget)
+        for app_id, reviews in cached.items()
+    }
 
 
 def get_specific_user_review(app_id: str, uid: str) -> Dict[str, Any]:
@@ -903,7 +1004,14 @@ def get_app_money_made(app_id: str) -> dict[str, int | float]:
 
 
 def upsert_app_payment_link(
-    app_id: str, is_paid_app: bool, price: Any, payment_plan: str, uid: str, previous_price: float | None = None
+    app_id: str,
+    is_paid_app: bool,
+    price: Any,
+    payment_plan: str,
+    uid: str,
+    previous_price: float | None = None,
+    *,
+    pending_patch: dict | None = None,
 ):
     if not is_paid_app:
         logger.info(f"App is not a paid app, app_id: {app_id}")
@@ -915,55 +1023,67 @@ def upsert_app_payment_link(
 
     app_data = get_app_by_id_db(app_id)
     if not app_data:
+        if pending_patch is not None:
+            raise HTTPException(404, "App not found")
         logger.warning(f"App is not found, app_id: {app_id}")
         return None
 
-    projection = resolve_marketplace_app(app_data, app_data.get('uid') == uid and not app_data.get('approved'))
+    projection = resolve_marketplace_app(
+        app_data, app_data.get('uid') == uid and (not app_data.get('approved') or bool(app_data.get('private')))
+    )
     app = _safe_build_app(projection) if projection else None
     if not app:
+        if pending_patch is not None:
+            raise HTTPException(422, "Invalid paid app")
         logger.warning(f"Cannot upsert payment link for malformed app, app_id: {app_id}")
         return None
 
-    if previous_price and previous_price == price:
+    if previous_price == price and app.payment_link:
         logger.info(f"App price is existing, app_id: {app_id}")
         return app
 
-    # A paid app needs a positive numeric price before we can build a Stripe link. update_app passes the
-    # raw request price straight through, so a null price (is_paid toggled on without a price) or a
-    # non-numeric value would reach int(price * 100) below and raise, 500ing the update. Treat any
-    # non-positive or non-numeric price like the existing price==0 case: skip link creation, no crash.
+    # Reject invalid edits before writing. Standalone repair skips malformed legacy prices.
     if not isinstance(price, (int, float)) or isinstance(price, bool) or price <= 0:
+        if pending_patch is not None:
+            raise HTTPException(422, "Paid apps require a positive price")
         logger.error(f"App price is missing or not a positive number, app_id: {app_id}")
         return app
 
-    # create recurring payment link
-    if payment_plan == 'monthly_recurring':
-        stripe_acc_id: str = get_stripe_connect_account_id(uid) or ''
+    stripe_acc_id = get_stripe_connect_account_id(uid)
+    if not stripe_acc_id:
+        if pending_patch is not None:
+            raise HTTPException(409, 'Connect a Stripe account before changing paid app pricing')
+        logger.error("Missing Connect account for paid app app_id=%s", app_id)
+        return app
 
-        # product
-        if not app.payment_product_id:
-            payment_product = stripe.create_product(f"{app.name} Monthly Plan", app.description, app.image)
-            app.payment_product_id = payment_product.id
-
-        # price
-        payment_price = stripe.create_app_monthly_recurring_price(app.payment_product_id, int(round(price * 100)))
-        app.payment_price_id = payment_price.id
-
-        # payment link
-        payment_link = stripe.create_app_payment_link(app.payment_price_id, app.id, stripe_acc_id)
-        app.payment_link_id = payment_link.id
-        app.payment_link = payment_link.url
-
-    update_app_in_db(
-        {
-            'id': app_id,
-            'payment_product_id': app.payment_product_id,
-            'payment_price_id': app.payment_price_id,
-            'payment_link_id': app.payment_link_id,
-            'payment_link': app.payment_link,
-        }
-    )
+    old_link_id = app.payment_link_id
+    if not app.payment_product_id:
+        app.payment_product_id = stripe.create_product(f"{app.name} Monthly Plan", app.description, app.image).id
+    app.payment_price_id = stripe.create_app_monthly_recurring_price(app.payment_product_id, int(round(price * 100))).id
+    payment_link = stripe.create_app_payment_link(app.payment_price_id, app.id, stripe_acc_id)
+    app.payment_link_id = payment_link.id
+    app.payment_link = payment_link.url
+    fields = {
+        'payment_product_id': app.payment_product_id,
+        'payment_price_id': app.payment_price_id,
+        'payment_link_id': app.payment_link_id,
+        'payment_link': app.payment_link,
+    }
+    if pending_patch is not None:
+        # PATCH saves the price and link together, then retires the old link.
+        pending_patch.update(fields)
+    else:
+        update_app_in_db({'id': app_id, **fields})
+        retire_app_payment_link(old_link_id)
     return app
+
+
+def retire_app_payment_link(link_id: str | None) -> None:
+    if link_id:
+        try:
+            stripe.deactivate_app_payment_link(link_id)
+        except Exception as error:
+            logger.warning("Could not retire replaced payment link %s: %s", link_id, type(error).__name__)
 
 
 def get_is_user_paid_app(app_id: str, uid: str):
@@ -1222,7 +1342,6 @@ def update_personas_async(uid: str):
     if not can_update_persona(uid):
         logger.info(f"[PERSONAS] Rate limited - uid={uid} already updated today")
         return
-
     logger.info(f"[PERSONAS] Starting persona updates in background thread for uid={uid}")
     personas = get_omi_personas_by_uid_db(uid)
     if personas:
@@ -1233,17 +1352,15 @@ def update_personas_async(uid: str):
 
         async def _batch():
             # Read once, before anything is generated: a failed read then costs no generation and not the day.
-            private = any(
-                persona.get('private_sources') != 'public_only' and _prompt_is_refreshed(persona)
-                for persona in personas
-            )
+            private = any(p.get('private_sources') != 'public_only' and _prompt_is_refreshed(p) for p in personas)
             try:
                 recent = await _recent_conversations(uid) if private else None
             except ConversationMarkersUnavailable:
                 await run_blocking(db_executor, clear_persona_update_timestamp, uid, mark)
                 logger.warning(f"[PERSONAS] Conversations could not be read for uid={uid}")
                 return
-            await asyncio.gather(*[update_persona_prompt(persona, recent=recent) for persona in personas])
+            updates = (update_persona_prompt(p, recent=recent) for p in personas)
+            await gather_safe(*updates, label='persona_refresh', max_concurrency=4)
 
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
@@ -1929,6 +2046,7 @@ def fetch_app_chat_tools_from_manifest(
         response = _pinned_request(
             'GET',
             manifest_url,
+            max_bytes=WEBHOOK_BODY_CAP,
             timeout=float(timeout),
             headers={'Accept': 'application/json', 'User-Agent': 'Omi-App-Store/1.0'},
         )
@@ -1995,6 +2113,9 @@ def fetch_app_chat_tools_from_manifest(
 
         return result
 
+    except ResponseTooLarge:
+        logger.warning("Manifest response exceeded the size limit")
+        return None
     except UnsafeWebhookURLError as e:
         logger.warning(f"⚠️ Manifest URL rejected (not a public address): {e}")
         return None

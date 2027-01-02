@@ -289,7 +289,8 @@ BODY_DIGEST = {
     'database.batch_pipeline_projection_release.release_page_settled': 'd863e83874910f88595eb18925f58f8129e1665d7b14dbde81179c443a75c632',
     'database.batch_pipeline_projection_release.release_scan_pass': '92308c42482933a9adde1ca3fc20dff803d3c7c3be88d134d608e532061a1d22',
     'database.batch_pipeline_projection_release.release_scan_pass_settled': '0b064975a7115e66ee082bdf546b2b9bcfc75cbdf14bf08e67ccb595027c4de2',
-    'database.monthly_usage_totals._rebuild': 'ecd0bcbd7572ede667257feb6c7905df3e510baf0dd999b2536c50d81a9ad0aa',
+    # Re-reviewed 2027-01-02: swapped @firestore.transactional to per-call @transactional; query body unchanged.
+    'database.monthly_usage_totals._rebuild': '2392df8414c1eaeefb0bf4c0648857b41b5110c1f832ccfbff27888478b1aa54',
     # Re-reviewed 2026-11-01: intake-outcome evidence kwarg only; no query or read added.
     'database.batch_ramp.ramp_admission_policy': '2d702e87308e65426820bbe9b4b89f492a966a01bc056fa39d63ed3a8545d649',
     # Re-reviewed 2026-11-05: forward presentation visibility only; cursor/query/budget bounds unchanged.
@@ -336,7 +337,7 @@ BODY_DIGEST = {
     # Re-reviewed 2026-12-28: forwards extra_fields, which widens the select projection only; query shape unchanged.
     'database.action_items._harvest_legacy_docs': 'bd675660b1345dfba7fd8562342a91af774b1c7b303fa6cfd1192931a3baf28d',
     'database.action_items._probe_legacy_completion_rows': '57a375ed6e56cdd9c6156ef4cee5944dbfb089a2477844c5b9c52de9a3214a30',
-    'database.apps._fetch_public_approved_apps': 'dc2bc8f17ce102a65e8ab8a5f70e52914019e6bbd5528329c6a879aa85776ffd',
+    'database.apps._fetch_public_approved_apps': 'ecd8306970c51ad7b9fb25c42ba8f6abbef57ebf64c169fd7c164280ec936dd8',
     # Re-reviewed: quiet admission uses the shared speech clock; query/read shapes are unchanged.
     # Re-reviewed 2026-11-04: atomic blocked_byok_at metadata only; query ownership is unchanged.
     # Re-reviewed: the early user-finish admission judges the snapshot already held; no collection query
@@ -2273,7 +2274,14 @@ _add(
     )
 )
 _add(DriverEntry('database.conversations.get_conversation_ids', base={'uid': UID}))
-_add(DriverEntry('database.conversations.get_conversation_photos', base={'uid': UID, 'conversation_id': 'conv-1'}))
+_add(
+    DriverEntry(
+        'database.conversations.get_conversation_photos',
+        base={'uid': UID, 'conversation_id': 'conv-1'},
+        domains={'include_pixels': [False, True]},
+        neutrals={'limit': _LIMIT_OPT},
+    )
+)
 _add(
     DriverEntry(
         'database.conversations.get_conversation_transcripts_by_model', base={'uid': UID, 'conversation_id': 'conv-1'}
@@ -2326,6 +2334,7 @@ _add(
         ),
         profiles=WITHOUT_PHOTOS_PROFILES,
         neutrals={
+            'fields': (None, 'select projection only; no filter or order effect'),
             'include_recordings': (False, 'post-read visibility only; same query'),
             'hide_home': (False, 'post-read visibility only; same query'),
             'capture_only': (False, 'post-read visibility only; same query'),
@@ -2482,6 +2491,34 @@ _add(
             'record_filter': (bool, 'post-stream response validation; no server filter/order or index effect'),
             'read_budget': _BUDGET,
         },
+    )
+)
+_add(
+    DriverEntry(
+        'database.daily_summaries.create_daily_summary',
+        base={'uid': UID, 'summary_data': {'id': 'summary-1', 'date': '2026-01-01'}},
+        patchers=(
+            lambda client: unittest.mock.patch('database.daily_summaries.get_firestore_client', return_value=client),
+        ),
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.daily_summaries._date_candidates',
+        covered_by=(
+            'database.daily_summaries.get_daily_summary_by_date',
+            'database.daily_summaries.create_daily_summary',
+        ),
+        reason='Both legacy date scans page by document name, with and without a transaction.',
+    )
+)
+_add(
+    DriverEntry(
+        'database.daily_summaries.create_daily_summary_if_absent',
+        base={'uid': UID, 'summary_data': {'id': 'summary-1', 'date': '2026-01-01'}},
+        patchers=(
+            lambda client: unittest.mock.patch('database.daily_summaries.get_firestore_client', return_value=client),
+        ),
     )
 )
 _add(
@@ -5298,6 +5335,7 @@ _add(
         'database.chat_context.ChatContextStore.source_page',
         base={'self': _context_store, 'uid': UID, 'session_id': 'session', 'before_id': 'boundary'},
         domains={'limit': [1, 40], 'cursor': [None, {'id': 'previous', 'at': T0.isoformat()}]},
+        neutrals={'timeout': (None, 'RPC deadline only; the foreground access check reads by document path')},
         setup=_context_boundary,
     )
 )

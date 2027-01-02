@@ -64,6 +64,10 @@ PROD_COLDLINE_SIZE_RULE = {
     **PROD_COLDLINE_RULE,
     "condition": {**PROD_COLDLINE_RULE["condition"], "sizeAboveBytes": PROD_SIZE_FLOOR},
 }
+PROD_DIAGNOSTICS_DELETE_RULE: dict[str, Any] = {
+    "action": {"type": "Delete"},
+    "condition": {"daysSinceCustomTime": 0, "matchesPrefix": ["diagnostics/"]},
+}
 LEGACY_DELETE_RULES: tuple[dict[str, Any], ...] = (
     {"action": {"type": "Delete"}, "condition": {"age": 3, "matchesPrefix": ["merged/"]}},
     {"action": {"type": "Delete"}, "condition": {"age": 30, "matchesPrefix": ["playback/"]}},
@@ -241,14 +245,19 @@ def validate_against_live(
         }
         live_rules = [PROD_COLDLINE_SIZE_RULE if rule == string_size_rule else rule for rule in live_rules]
 
-        # Check both directions so a stale declaration cannot introduce a
-        # Delete or remove a live rule during apply or rollback.
-        def without_size_floor(rules):
-            return [PROD_COLDLINE_RULE if rule == PROD_COLDLINE_SIZE_RULE else rule for rule in rules]
+        # Check both directions so a stale declaration cannot introduce an
+        # unreviewed Delete or remove a live rule during apply or rollback.
+        def without_reviewed_changes(rules):
+            return [
+                PROD_COLDLINE_RULE if rule == PROD_COLDLINE_SIZE_RULE else rule
+                for rule in rules
+                if rule != PROD_DIAGNOSTICS_DELETE_RULE
+            ]
 
-        if without_size_floor(live_rules) != without_size_floor(desired_rules):
+        if without_reviewed_changes(live_rules) != without_reviewed_changes(desired_rules):
             errors.append(
-                "prod lifecycle may only change the reviewed Coldline size floor against the live ordered rules"
+                "prod lifecycle may only change the reviewed Coldline size floor or diagnostics customTime Delete "
+                "against the live ordered rules"
             )
     if allow_rule_removal_of is not None or (bucket != PROD_BUCKET and not allow_rule_removal):
         # Scoped removal (rollback): only rules the apply variant declared may

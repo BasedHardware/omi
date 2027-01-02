@@ -112,7 +112,9 @@ DUE_RANGE_CALLS = [
 
 
 def test_due_range_read_filters_completed_and_orders_due_at_ascending(monkeypatch):
-    (recorded,) = _record_due_range_queries(monkeypatch, completed=False)
+    recorded, dates = _record_due_range_queries(monkeypatch, completed=False)
+    assert ('where', 'due.kind', '==') in dates
+    assert ('where', 'completed', '==') in dates
     assert ('where', 'completed', '==') in recorded
     assert ('order_by', 'due_at', action_items.firestore.Query.ASCENDING) in recorded
 
@@ -128,6 +130,9 @@ def test_conversation_due_range_read_keeps_the_conversation_equality(monkeypatch
 def test_due_range_composites_are_declared_in_the_firestore_index_manifest(monkeypatch, filters):
     declared = _declared_action_item_signatures()
     for query in _record_due_range_queries(monkeypatch, **filters):
+        if ('where', 'due.kind', '==') in query:
+            assert all(kind == 'where' and op == '==' for kind, _, op in query)
+            continue  # Automatic equality index merging.
         signature = _index_signature(query)
         if not signature[0]:
             # No equality filter: Firestore's automatic single-field index serves it.
@@ -193,3 +198,30 @@ def test_scores_weekly_count_composite_is_declared_ascending():
         for index in firebase_index_manifest()['indexes']
     }
     assert requirement.signature in declared
+
+
+def test_date_due_overlaps_and_sorts_without_materializing_an_instant(monkeypatch):
+    recorder = _RecordingQuery()
+    monkeypatch.setattr(action_items, 'db', recorder)
+
+    def row(day):
+        return {'id': day, 'due_at': None, 'created_at': BASE, 'due': {'kind': 'date', 'date': day, 'timezone': 'UTC'}}
+
+    today = row('2026-01-01')
+    dual = {**row('2026-01-01'), 'id': 'both', 'due_at': BASE + timedelta(hours=1)}
+    instant = {'id': 'later', 'due_at': BASE + timedelta(hours=15), 'created_at': BASE}
+
+    def scan(q, **kwargs):
+        if ('where', 'due.kind', '==') in q.queries[-1]:
+            return [today, dual, row('2025-12-31'), row('2026-01-02')], 4
+        return [dual, instant], 2
+
+    monkeypatch.setattr(action_items, '_stream_action_items_bounded', scan)
+    results = action_items.get_action_items(
+        'u', completed=False, due_start_date=BASE, due_end_date=BASE + timedelta(hours=16), check_recording=False
+    )
+    assert [r['id'] for r in results] == ['2026-01-01', 'both', 'later']
+    assert today['due_at'] is None
+    assert action_items._action_item_list_sort_key(today) < action_items._action_item_list_sort_key(
+        {'created_at': BASE}
+    )

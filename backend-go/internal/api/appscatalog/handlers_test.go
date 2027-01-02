@@ -183,7 +183,17 @@ func TestListsHideThePaymentLinkFromAGooglePlayBuild(t *testing.T) {
 	}
 	_, body, err = b.do(request{pattern: "/v1/approved-apps", config: play})
 	if err != nil || !strings.Contains(body, `"payment_link":"https://buy.example.test/x"`) {
-		t.Fatalf("every other client gets the stored link: %s, %v", body, err)
+		t.Fatalf("an anonymous client gets the stored link: %s, %v", body, err)
+	}
+}
+
+func TestSignedInListAttributesPaymentLink(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	b.public = []map[string]any{stored("paid", func(f map[string]any) { f["payment_link"] = "https://buy.example.test/x?promo=1" })}
+	_, body, err := b.do(request{pattern: "/v1/apps", as: viewer})
+	if err != nil || !strings.Contains(body, "client_reference_id=uid_"+viewer) || !strings.Contains(body, "promo=1") {
+		t.Fatalf("signed-in list link = %s, %v", body, err)
 	}
 }
 

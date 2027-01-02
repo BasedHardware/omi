@@ -72,7 +72,7 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
   ServerConversation? _finishRow;
   String? _finishRecordingId;
   String? _finishLiveId;
-  // Reliability experiment end_open_conversation: the End time of a finish the server stored before its
+  // Default-on flag end_open_conversation: the End time of a finish the server stored before its
   // conversation existed. No id names that conversation; it will carry this instant.
   DateTime? _finishCutAt;
   // An accepted finish that reached its deadline: Home reads the list once.
@@ -114,7 +114,7 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
       _finishCaptureId == captureId &&
       !ReliabilityExperiments.enabled('live_words_cascade');
 
-  // --- Reliability experiment instant_live_text: the Listening row returns on speech after the End ---
+  // --- Default-on flag instant_live_text: the Listening row returns on speech after the End ---
 
   DateTime? _finishStartedAt;
   bool _listeningResumed = false;
@@ -374,7 +374,7 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
   /// a run started: false when the experiment is off, this account is not on v3, the id is unknown,
   /// or a run for this conversation is already open.
   ///
-  /// Reliability experiment early_title_icon: an answer that carries the conversation with its title
+  /// Default-on flag early_title_icon: an answer that carries the conversation with its title
   /// and emoji fixed, summary still to come ([titledBeforeSummary]), is also handed to [showRow], so
   /// Home lists it at once in place of its Processing row, whatever a bounded row re-read covers.
   bool awaitSummaryAfterEnd(String? conversationId,

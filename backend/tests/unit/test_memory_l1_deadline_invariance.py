@@ -170,11 +170,12 @@ def test_byok_gateway_construction_carries_the_foreground_deadline(monkeypatch):
 
     def fake_byok_gateway(lane_id, *, provider, api_key, streaming, options, feature):
         captured.update(lane_id=lane_id, provider=provider, api_key=api_key, options=dict(options or {}))
-        return object()
+        return RunnableLambda(lambda _messages, **options: options)
 
     monkeypatch.setattr(clients, "get_or_create_omi_gateway_llm_for_byok", fake_byok_gateway)
 
-    clients.get_llm("memory_l1")
+    model = clients.get_llm("memory_l1")
+    assert model.invoke([])["max_completion_tokens"] == 1500
 
     assert captured["options"]["request_timeout"] == model_config.FOREGROUND_REQUEST_TIMEOUT_SECONDS
 
@@ -194,10 +195,12 @@ def test_byok_direct_construction_never_drops_below_the_foreground_deadline(monk
     monkeypatch.setattr(
         clients,
         "_cached_openai_chat",
-        lambda model, key, kwargs: captured.update(model=model, kwargs=dict(kwargs)) or object(),
+        lambda model, key, kwargs: captured.update(model=model, kwargs=dict(kwargs))
+        or RunnableLambda(lambda _messages, **options: options),
     )
 
-    clients.get_llm("memory_l1")
+    model = clients.get_llm("memory_l1")
+    assert model.invoke([])["max_completion_tokens"] == 1500
 
     assert captured["model"], "the BYOK branch did not construct a client"
     assert captured["kwargs"]["request_timeout"] >= model_config.FOREGROUND_REQUEST_TIMEOUT_SECONDS
@@ -213,11 +216,12 @@ def test_managed_route_uses_gateway_with_foreground_deadline_even_when_optional_
 
     def fake_gateway(lane_id, streaming=False, options=None, *, feature=None):
         captured.update(lane_id=lane_id, options=dict(options or {}), feature=feature)
-        return object()
+        return RunnableLambda(lambda _messages, **options: options)
 
     monkeypatch.setattr(clients, "get_or_create_omi_gateway_llm", fake_gateway)
 
-    clients.get_llm("memory_l1")
+    model = clients.get_llm("memory_l1")
+    assert model.invoke([])["max_completion_tokens"] == 1500
 
     assert captured["options"]["request_timeout"] == model_config.FOREGROUND_REQUEST_TIMEOUT_SECONDS
     assert captured["feature"] == "memory_l1"

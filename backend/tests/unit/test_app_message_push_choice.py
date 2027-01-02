@@ -31,7 +31,7 @@ def _stored_settings(monkeypatch, manifest):
 def send(monkeypatch):
     pushes, chats, reserved = [], [], []
 
-    def _send(settings, *, allowed=True):
+    def _send(settings, *, allowed=True, failure=False):
         app = {
             'id': 'app1',
             'name': 'Planner',
@@ -57,8 +57,13 @@ def send(monkeypatch):
             reserved.append(args)
             return allowed, 9 if allowed else 0, 60
 
+        def deliver(*args):
+            if failure:
+                raise RuntimeError('offline')
+            pushes.append(args)
+
         dispatcher = nd.NotificationDispatcher(
-            reserve=reserve, sync_delivery=lambda *a: pushes.append(a), deletion_blocks=lambda uid: False
+            reserve=reserve, sync_delivery=deliver, deletion_blocks=lambda uid: False
         )
         monkeypatch.setattr(notifications, 'dispatch_notification', dispatcher.dispatch)
         monkeypatch.setattr(notifications, 'verify_api_key', lambda aid, key: True)
@@ -119,3 +124,15 @@ def test_a_manifest_without_chat_messages_still_pushes(monkeypatch, send):
 
     assert len(pushes) == 1
     assert chats == []
+
+
+def test_failed_push_does_not_duplicate_chat_on_retry(send, monkeypatch):
+    call, _, chats, reserved = send
+    refunds = []
+    monkeypatch.setattr(nd, '_refund_slot', refunds.append)
+    response = call({'chat_messages_enabled': True}, failure=True)
+    assert response.status_code == 503 and json.loads(response.body) == {'detail': 'Notification delivery failed'}
+    assert response.headers['X-RateLimit-Limit'] == str(nd.APP_NOTIFICATION_LIMIT)
+    assert not chats and refunds == [reserved[0][0]]
+    assert call({'chat_messages_enabled': True}).status_code == 200
+    assert chats == [('Hello', 'app1', 'u1')]

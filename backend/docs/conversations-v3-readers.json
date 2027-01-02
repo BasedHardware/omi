@@ -1079,6 +1079,11 @@
     "disclosure": "storage_metadata_only",
     "reason": "Marks a single owner-scoped recording in the same transaction that verifies the source sessions and reserves its private original."
   },
+  "backend/utils/batch_pipeline/recording_part_shadow.py:collection": {
+    "policy": "both",
+    "disclosure": "storage_metadata_only",
+    "reason": "Sampled custody count reads one owner-scoped field of the named recording, whether a phone original is already held. It returns no conversation content."
+  },
   "backend/utils/batch_pipeline/recording_parts.py:collection": {
     "policy": "both",
     "disclosure": "storage_metadata_only",
@@ -1103,6 +1108,11 @@
     "policy": "both",
     "disclosure": "shared_read_rule",
     "reason": "Owner-scoped masked recording metadata and claim checks before disclosing derived conversation intervals."
+  },
+  "backend/utils/conversations/calendar_linking.py:get_conversation_raw_snapshot": {
+    "policy": "conversations",
+    "disclosure": "storage_metadata_only",
+    "reason": "Calendar link gate: reads only visibility and deleted metadata on the owner-scoped conversation before deciding whether to append a share URL; returns no content."
   },
   "backend/utils/conversations/capture_group_meeting_context.py:get_conversation_raw_snapshot": {
     "policy": "both",
@@ -1480,9 +1490,9 @@
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
   },
   "backend/utils/speaker_auto_enroll.py:get_conversation": {
-    "policy": "conversations",
+    "policy": "both",
     "disclosure": "shared_read_rule",
-    "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
+    "reason": "Person teaching rejects quarantined rows and routes recordings to verified audio before reading cached vectors. Audio teaching checks surviving speech and deletion at publication."
   },
   "backend/utils/conversations/teaching_placement.py:get_conversation": {
     "policy": "both",
@@ -1884,11 +1894,6 @@
     "disclosure": "storage_metadata_only",
     "reason": "Owner-scoped state, counts or attribution only. No conversation content is returned."
   },
-  "backend/routers/users.py:get_conversations": {
-    "policy": "conversations",
-    "disclosure": "shared_read_rule",
-    "reason": "Owner-scoped conversation input. The consuming reader must apply shared disclosure before output."
-  },
   "backend/routers/users.py:get_conversations_to_migrate": {
     "policy": "conversations",
     "disclosure": "storage_metadata_only",
@@ -2108,11 +2113,6 @@
     "policy": "conversations",
     "disclosure": "storage_metadata_only",
     "reason": "Owner-scoped identifier, timing or activity metadata only."
-  },
-  "backend/utils/other/notifications.py:get_conversations": {
-    "policy": "conversations",
-    "disclosure": "shared_read_rule",
-    "reason": "Owner-scoped conversation input. The consuming reader must apply shared disclosure before output."
   },
   "backend/utils/other/recap_window.py:get_conversations": {
     "policy": "conversations",

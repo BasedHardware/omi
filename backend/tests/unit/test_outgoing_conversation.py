@@ -9,6 +9,8 @@ from unittest.mock import MagicMock, Mock
 
 import httpx
 import pytest
+
+from testing.bounded_http import mock_post
 from google.api_core.exceptions import ServiceUnavailable
 
 from database import conversations as conversations_db
@@ -390,7 +392,7 @@ def receiver(made, monkeypatch):
         'get_webhook_circuit_breaker': lambda _: state.breaker,
         'safe_request_target': lambda url: (url, {'headers': {}, 'extensions': {}}),
         'safe_request_targets': lambda url: [(url, {'headers': {}, 'extensions': {}})],
-        'get_webhook_client': lambda: SimpleNamespace(post=post),
+        'send_bounded': mock_post,
         'get_pinned_delivery_client': lambda: SimpleNamespace(post=post),
         'get_available_apps': lambda *_, **__: [app],
         'account_deletion_blocks_user_work': lambda _: False,

@@ -8,8 +8,8 @@ admitted. Each name is one rule in the Omi flag store (``kind: posthog`` rows in
 
     python scripts/omi_flags.py --project <project> set fast_end_feedback --active --allow <uid> --reason "..."
 
-No rule, an inactive rule, an unreadable store or no account id all read as off. So does an experiment
-whose registry row has reached ``expires_at``: it stops by itself, whatever its rule still says.
+No rule, an inactive rule, an unreadable store or no account id all read as off; only the ``DEFAULT_ON``
+names read as on with no rule or an unreadable store. Off too is an experiment whose registry row has reached ``expires_at``: it stops by itself, whatever its rule still says.
 
 ``OMI_RELIABILITY_EXPERIMENTS`` is a development override for a local stack, where there is no flag
 store: a comma list of names (or ``all``) that are on for every account. No deployed environment sets
@@ -40,8 +40,6 @@ END_BUTTON_BY_DEVICE_FLAG_KEY = 'end_button_by_device'
 INSTANT_LIVE_TEXT_FLAG_KEY = 'instant_live_text'
 BATCH_CLEANUP_PACE_FLAG_KEY = 'batch_cleanup_pace'
 BATCH_RESULT_ATTACH_RETIREMENT_FLAG_KEY = 'batch_result_attach_retirement'
-BATCH_FOLLOWUP_RECENT_READ_FLAG_KEY = 'batch_followup_recent_read'
-BATCH_FOLLOWUP_PUSH_FLAG_KEY = 'batch_followup_push'
 MANUAL_END_LANDING_WAKE_FLAG_KEY = 'manual_end_landing_wake'
 VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY = 'vendor_recognizer_on_opened_app'
 LIVE_WORDS_CASCADE_FLAG_KEY = 'live_words_cascade'
@@ -50,7 +48,6 @@ FRESH_CLASS_FOR_NEW_AUDIO_FLAG_KEY = 'fresh_class_for_new_audio'
 OUTLINE_KEEP_STORED_FLAG_KEY = 'outline_keep_stored'
 LATE_ROLLOVER_UPLOAD_FLAG_KEY = 'late_rollover_upload'
 OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY = 'outline_context_on_demand'
-GPU_PAST_HELD_HEAD_FLAG_KEY = 'gpu_past_held_head'
 HELD_BACKLOG_SUMMARIES_FLAG_KEY = 'held_backlog_summaries'
 ACCOUNT_ANALYTICS_ERASE_FLAG_KEY = 'account_analytics_erase'
 PARAKEET_PHRASE_BOOST_FLAG_KEY = 'batch_parakeet_phrase_boost'
@@ -122,36 +119,6 @@ EXPERIMENTS = {
         'app reports its transcript on screen until it reports otherwise, with no dwell '
         '(routers/listen/watched_stream.py); the lines are sent to the phone only and never stored, so the '
         'record stays what batch makes of the audio. Off, a batch-only session opens no provider stream.'
-    ),
-    BATCH_FOLLOWUP_RECENT_READ_FLAG_KEY: (
-        'Batch pipeline, the follow-up scan split by age: one switch for every account '
-        '(on only when the rule admits everyone). On: the serving maintenance leader, and '
-        'only a process that really holds that lease, also reads the unfinished rows committed between 90 s '
-        'and 15 minutes ago (two pages of 100 per pass, at most one read per 10 s, in commit order, starting '
-        'again at the old edge when it reaches the young one), offers each row once and hands it to the '
-        'ordinary follow-up attempt, ahead of the rows the cursor found and never ahead of a row a wake, a walk '
-        'or a retry of that process named. Only the periodic serving pass makes the read, and the lease is '
-        'checked again right before it. A row whose attempt answers incomplete or blocked is not offered again; one '
-        'whose attempt broke (retry, timeout), or met another process\'s claim (claim_busy, offered again '
-        '150 s later), is offered up to three times in all. A new leader starts at the old edge with an empty '
-        'memory. The cursor over the whole stock is unchanged and stays on every process, paced at 900 s or by '
-        'BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS; this read is what finds a lost follow-up within minutes while that '
-        'cursor is slow. The page is the cursor\'s own query (same states, order and index), started at a '
-        'commit time. With leases switched off or the lease store failing nobody runs the read. Nothing is '
-        'durable. Off, no process makes the read.'
-    ),
-    BATCH_FOLLOWUP_PUSH_FLAG_KEY: (
-        'Batch pipeline, two pushes of the follow-up step, per account. (1) A walk that stops on a duplicate '
-        'unit because its source row is not ready yet (alias_wait) asks at once for the follow-up of that '
-        'source row, as a targeted attempt in the same process: at most one request per source row per 30 s '
-        'and three per 10 minutes. (2) When the attempt for such an awaited source row leaves the row '
-        'ready, the process asks its owner drain for one walk of that owner, so the duplicate and every '
-        'unit behind it are written without waiting for a sweep pass; an attempt that finds the row claimed '
-        'by another process asks for the walk 3 s later instead. One walk request per awaited row, plus at '
-        'most three more when an upload of that owner closes while the duplicate still waits, so a walk and '
-        'a follow-up cannot keep calling each other. Both are hints held in memory (4,096 rows): a lost '
-        'one is found by the sweep as before, and every claim and fence of the walk and of the attempt is '
-        'unchanged. Off, the duplicate waits for the next sweep pass that walks its owner.'
     ),
     MANUAL_END_LANDING_WAKE_FLAG_KEY: (
         'When the v3 builder holds a manual End for batch transcripts, it remembers the awaited recordings '
@@ -255,15 +222,6 @@ EXPERIMENTS = {
         '(an earlier conversation renamed, the profile edited); off, that stretch is asked about again. Off, '
         'the background is read on every pass that has a stretch and outlines match by fingerprint only.'
     ),
-    GPU_PAST_HELD_HEAD_FLAG_KEY: (
-        'Batch merge (utils/batch_pipeline/merge.py). When an owner\'s merge head is a ready vendor-route result '
-        'held as provider backlog, a ready GPU result behind it that has been ready for the head wait (60 s) '
-        'commits past it. Every earlier pending row is read again in the commit transaction and must be dead or '
-        'held provider backlog, as for the dead-head bypass. Fresh work keeps its first turn, and the catch-up '
-        'depth hold, record siblings, the engine pin and the privacy fence still decide. The passed rows keep '
-        'their places and append later as late_capture. Off, GPU results wait behind a held head until the head '
-        'itself is released.'
-    ),
     HELD_BACKLOG_SUMMARIES_FLAG_KEY: (
         'Give new held legacy conversations of paid owners one bounded, first-party, summary-only summary past '
         'the 72 h age gate. Each attempt needs a privacy-fenced claim that commits a prepaid charge against the '
@@ -290,6 +248,11 @@ EXPERIMENTS = {
         'created and no allowance is used. Off, both paths return 404 and nothing is read or written.'
     ),
 }
+
+
+# Released for everyone and on by default in the app too (app/lib/services/experiments/default_on_flags.dart):
+# with no rule, or while the store cannot be read, these are on. A rule at 0 % or an inactive rule turns them off.
+DEFAULT_ON = frozenset({END_OPEN_CONVERSATION_FLAG_KEY, END_BUTTON_BY_DEVICE_FLAG_KEY, INSTANT_LIVE_TEXT_FLAG_KEY})
 
 
 _resolver: Callable[[str, str], bool] | None = None
@@ -342,7 +305,7 @@ def enabled(name: str, uid: str | None = None) -> bool:
     try:
         return _resolver(name, uid) is True
     except Exception:
-        return False  # A switch never fails the path it guards.
+        return name in DEFAULT_ON  # A switch never fails the path it guards.
 
 
 def enabled_for_everyone(name: str) -> bool:

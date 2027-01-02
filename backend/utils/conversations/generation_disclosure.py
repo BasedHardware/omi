@@ -7,9 +7,69 @@ from typing import Any, TypeVar
 from database import conversation_markers, conversation_sources
 from database.conversation_revisions import SnapshotRow, SyncConversationPersistenceFenced
 from utils.conversations import media_disclosure, merge_speech, recording_intervals, search_disclosure
+from utils.conversations.fragment_visibility import SETTLING_FIELDS
+from utils.conversations.home_titles import SUMMARY_DEBT_FIELDS
+from utils.conversations.recorded_time import SPAN_FIELDS
+from utils.conversations.v3.policy import END_RECORD
 from utils.other.list_budget import budgeted_get_all
 
 T = TypeVar('T')
+
+
+# Shared evidence for visibility, title preparation and generation_disclosure.context.
+CONTEXT_FIELDS = sorted(
+    {
+        *media_disclosure.LIVE_SOURCE_FIELDS,
+        *SETTLING_FIELDS,
+        *SUMMARY_DEBT_FIELDS,
+        *SPAN_FIELDS,
+        END_RECORD,
+        'data_protection_level',
+        'visibility',
+        'status',
+        'source',
+        'created_at',
+        'updated_at',
+        # Linked cards require decoded lines and their recording window for read_card.
+        'started_at',
+        'finished_at',
+        'transcript_segments',
+        'transcript_segments_compressed',
+        'structured',
+        'user_title',
+        'user_corrections',
+        'user_corrections_compressed',
+        'has_transcript_corrections',
+        'external_data',
+        'merge_target_job_id',
+        'processing_deferred',
+        'processing_admitted_at',
+        'discarded',
+        'dream_duplicate_of',
+        'sync_bridge_pending',
+        'sync_processing_hold',
+        'sync_batch_session_id',
+        'sync_relevance',
+        'sync_relevance_user_kept',
+        'relevance_decision',
+        'has_photos',
+        'starred',
+        'folder_user_set',
+        'has_content',
+        'finalization_status',
+        'summary_retryable',
+        'home_hidden',
+        'tile_state',
+        'home_step',
+        'has_sync_speech_revision',
+        'sync_recorded_end_at',
+        'last_speech_at',
+        'audio_timeline',
+        'capture_evidence',
+        '_v3_unreadable',
+        '_recovery_transcript_decoded',
+    }
+)
 
 
 def _eligible(row):

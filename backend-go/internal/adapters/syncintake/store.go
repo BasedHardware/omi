@@ -333,6 +333,9 @@ type Receipts interface {
 type Originals interface {
 	session.ObjectStore
 	StageCreated(context.Context, queue.Admitting, session.IdempotencyKey, []byte) (session.ObjectRef, bool, error)
+	// RetryReusable reports whether an already staged generation is at most maxAge
+	// old at now, or under a hold, so that the bucket will not soon delete it.
+	RetryReusable(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, ref session.ObjectRef, now time.Time, maxAge time.Duration) (bool, error)
 }
 
 type staging struct {

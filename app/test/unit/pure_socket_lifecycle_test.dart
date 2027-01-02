@@ -254,6 +254,14 @@ void main() {
     expect(socket.listenFrames, isNull);
   });
 
+  test('repeated close callbacks notify only once per connection', () async {
+    expect(await socket.connect(), isTrue);
+    socket.onClosed(1000);
+    socket.onClosed(1000);
+    await socket.disconnect();
+    expect(listener.closed, 1);
+  });
+
   test('synchronous stop from onConnected closes once and does not retain a channel', () async {
     listener.onConnect = () => unawaited(socket.stop());
     expect(await socket.connect(), isFalse);

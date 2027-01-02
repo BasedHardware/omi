@@ -200,7 +200,7 @@ jobs:
           echo "Reconciling Firestore indexes in $RESOLVED_ENVIRONMENT via $EVENT_NAME."
 
       - name: Checkout dispatched Firestore control plane
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
 
@@ -220,21 +220,21 @@ jobs:
       # document access; credential-hygiene WS-C). Development keeps JSON.
       - name: Google Auth for Firestore schema migration (prod WIF)
         if: ${{ github.event.inputs.environment == 'prod' }}
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-schema-prod@based-hardware.iam.gserviceaccount.com
 
       - name: Google Auth for Firestore schema migration
         if: ${{ github.event.inputs.environment != 'prod' }}
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           # Development: GitHub WIF as the dev deployer, no JSON key (credential hygiene WS-D).
           workload_identity_provider: projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github
           service_account: omi-ci-deployer-dev@based-hardware-dev.iam.gserviceaccount.com
 
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v3
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
 
       - name: Show create-only Firestore schema plan
         run: |
@@ -289,7 +289,7 @@ jobs:
     timeout-minutes: 240
     steps:
       - name: Checkout merged Firestore control plane
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
 
@@ -303,14 +303,14 @@ jobs:
           echo "Reconciling development Firestore indexes from merged commit $checked_sha."
 
       - name: Google Auth for development Firestore schema migration
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           # Development: GitHub WIF as the dev deployer, no JSON key (credential hygiene WS-D).
           workload_identity_provider: projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github
           service_account: omi-ci-deployer-dev@based-hardware-dev.iam.gserviceaccount.com
 
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v3
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
 
       - name: Show create-only development Firestore schema plan
         run: |
@@ -385,7 +385,7 @@ jobs:
           fi
 
       - name: Checkout dispatched Firestore control plane
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -403,13 +403,13 @@ jobs:
           echo "$receipt" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Google Auth for Firestore composite pruning
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-schema-prod@based-hardware.iam.gserviceaccount.com
 
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v3
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
 
       - name: Show unmanaged production composites
         if: ${{ !inputs.prune_apply }}
@@ -452,7 +452,7 @@ jobs:
           fi
 
       - name: Checkout dispatched Firestore control plane
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
 
@@ -469,14 +469,14 @@ jobs:
           echo "$receipt" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Google Auth for Firestore field exemptions
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           # Prod GitHub WIF (credential-hygiene WS-C); this job is prod-only.
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-schema-prod@based-hardware.iam.gserviceaccount.com
 
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v3
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
 
       - name: Show destructive Firestore field-exemption plan
         run: |

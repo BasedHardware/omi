@@ -1264,7 +1264,9 @@ async def test_app_delete_purges_a_stopped_attempt_prior(
         'get_conversation_raw_snapshot',
         lambda uid, cid: strict.rows.get(path(cid)),
     )
-    monkeypatch.setattr(conversation_frame_evidence.conversations_db, 'get_conversation_photos', lambda *a: [])
+    monkeypatch.setattr(
+        conversation_frame_evidence.conversations_db, 'get_conversation_photos', lambda *a, include_pixels=True: []
+    )
     for method in (
         'list_all_frame_request_storage_ids',
         'persist_conversation_frame_deletion_outbox',

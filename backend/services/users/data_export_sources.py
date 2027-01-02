@@ -5,6 +5,7 @@ import re
 from typing import Any, Collection, Iterable, Iterator, Mapping
 
 from database.conversation_disclosure import withdrawn
+from utils.speakers.person_pool import HELD_KEY
 
 Row = Mapping[str, Any]
 
@@ -30,6 +31,34 @@ _VOICE_SAMPLES = (
     'person_voice_base',
     'person_voice_confirmations',
 )
+
+
+def _attributed_voice(row: Row) -> bool:
+    """A legacy source names only the last clip. A pool must account for every parallel entry."""
+
+    def attributed(source: Any) -> bool:
+        cid = source.get('conversation_id') if isinstance(source, Mapping) else None
+        return isinstance(cid, str) and bool(cid.strip())
+
+    samples = row.get('speech_samples') or []
+    transcripts = row.get('speech_sample_transcripts') or []
+    base = row.get('person_voice_base') or {}
+    entries = row.get('person_voice_confirmations') or []
+    if not isinstance(base, Mapping) or not all(isinstance(v, list) for v in (entries, samples, transcripts)):
+        return False
+    if not base and not entries:
+        return max(len(samples), len(transcripts)) <= 1 and attributed(row.get('speech_sample_source'))
+    paths = base.get('samples') or []
+    texts = base.get('transcripts') or []
+    if not isinstance(paths, list) or not isinstance(texts, list):
+        return False
+    if base and (max(len(paths), len(texts)) > 1 or not attributed(base.get('source'))):
+        return False
+    if any(not isinstance(e, Mapping) or not attributed(e.get('source')) for e in entries):
+        return False
+    return (not samples or samples == paths + [e.get('sample_path') for e in entries]) and (
+        not transcripts or transcripts == texts + [e.get('transcript') for e in entries]
+    )
 
 
 def _names(value: Any) -> set[str]:
@@ -201,10 +230,23 @@ class ExportSources:
 
     def people(self, rows: Iterable[Row]) -> Iterator[Row]:
         """A voice sample and its transcript are the words of the conversation they were taken from."""
-        for row in rows:
+        private = ('speaker_embedding', 'speaker_embedding_model_version', HELD_KEY)
+        for person in rows:
+            row = {key: value for key, value in person.items() if key not in private}
             named = ids(row)
-            if any(not self._unquotable.isdisjoint(ids(row.get(field))) for field in _VOICE_SAMPLES):
-                row = {key: value for key, value in row.items() if key not in _VOICE_SAMPLES}
+            if not _attributed_voice(row) or any(
+                not self._unquotable.isdisjoint(ids(row.get(field))) for field in _VOICE_SAMPLES
+            ):
+                for field in _VOICE_SAMPLES:
+                    row.pop(field, None)
+            else:
+                # The pool also stores the individual vectors used to compute the aggregate.
+                if base := row.get('person_voice_base'):
+                    row['person_voice_base'] = {k: v for k, v in base.items() if k != 'embedding'}
+                if entries := row.get('person_voice_confirmations'):
+                    row['person_voice_confirmations'] = [
+                        {k: v for k, v in entry.items() if k != 'embedding'} for entry in entries
+                    ]
             self._whole.add(str(row.get('id')))
             yield self._cleaned(row, named)
 

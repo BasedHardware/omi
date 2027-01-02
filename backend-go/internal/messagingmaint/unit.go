@@ -83,6 +83,9 @@ func TickAt(now time.Time) Tick { return Tick{hour: now.UTC().Truncate(time.Hour
 
 const tickLayout = "2006-01-02T15Z"
 
+// before returns the tick n hours earlier.
+func (t Tick) before(n int) Tick { return Tick{hour: t.hour.Add(-time.Duration(n) * time.Hour)} }
+
 // String is the tick's name in job keys and subjects, for example 2026-12-10T21Z.
 func (t Tick) String() string { return t.hour.Format(tickLayout) }
 
@@ -242,8 +245,8 @@ type Tally struct {
 	Removed  int `json:"removed"`
 	// Kept counts the rows left in place, by why.
 	Kept map[Disposition]int `json:"kept,omitempty"`
-	// OldestKept is the retention time of the oldest row the latest attempt left in place;
-	// zero when it left none.
+	// OldestKept is the retention time of the oldest row this run left in place, zero when it
+	// left none. A run that continued an earlier tick's walk did not look at older rows.
 	OldestKept time.Time `json:"oldest_kept,omitzero"`
 	// Exhausted is true when the latest attempt reached the end of the pass's candidates.
 	Exhausted bool `json:"exhausted"`
@@ -264,6 +267,25 @@ func (t *Tally) count(d Disposition, at time.Time) {
 	}
 }
 
+// Position is where a pass stopped in its order: a time, and how many rows of exactly that
+// time it has already left in place. It stands in for the last row's path, which can name an
+// account and would outlive that account's erasure in this kind's job rows. The zero value
+// is the start of the order.
+type Position struct {
+	At   time.Time `json:"at,omitzero"`
+	Tied int       `json:"tied,omitempty"`
+}
+
+// advance moves the position past one handled row.
+func (p *Position) advance(d Disposition, at time.Time) {
+	if !at.Equal(p.At) {
+		*p = Position{At: at}
+	}
+	if d != Removed && d != Gone {
+		p.Tied++
+	}
+}
+
 // Receipt is the job's checkpoint: what the run did, per pass. It holds counts and times,
 // never a path, an account or a message.
 type Receipt struct {
@@ -274,6 +296,9 @@ type Receipt struct {
 	Attempts int            `json:"attempts"`
 	Now      time.Time      `json:"now"`
 	Passes   map[Pass]Tally `json:"passes"`
+	// Positions is where each pass continues, in a retry or in the next tick. A pass that
+	// reached the end of its candidates has none, and starts over.
+	Positions map[Pass]Position `json:"positions,omitempty"`
 }
 
 // begin fixes the first attempt's window and policy.
@@ -282,10 +307,22 @@ func (r *Receipt) begin(cfg Config, now time.Time) {
 	r.Attempts = 1
 	r.Now = now.UTC()
 	r.Passes = make(map[Pass]Tally)
+	r.Positions = make(map[Pass]Position)
 }
 
-// add folds one attempt's tally of a pass into the receipt: counts add up, and the
-// position facts are the latest attempt's.
+// stopped records where a pass stopped.
+func (r *Receipt) stopped(pass Pass, at Position) {
+	if at == (Position{}) {
+		delete(r.Positions, pass)
+		return
+	}
+	if r.Positions == nil {
+		r.Positions = make(map[Pass]Position)
+	}
+	r.Positions[pass] = at
+}
+
+// add folds one attempt's tally of a pass into the receipt.
 func (r *Receipt) add(pass Pass, attempt Tally) {
 	total := r.Passes[pass]
 	total.Examined += attempt.Examined
@@ -296,7 +333,11 @@ func (r *Receipt) add(pass Pass, attempt Tally) {
 		}
 		total.Kept[d] += n
 	}
-	total.OldestKept, total.Exhausted = attempt.OldestKept, attempt.Exhausted
+	if total.OldestKept.IsZero() {
+		// A retry continues after the earlier attempt, so the first kept row is the oldest.
+		total.OldestKept = attempt.OldestKept
+	}
+	total.Exhausted = attempt.Exhausted
 	r.Passes[pass] = total
 }
 
@@ -326,6 +367,11 @@ func (r *Receipt) valid() bool {
 	}
 	if _, err := rules.NewBudget(r.Limit, r.Examine); err != nil {
 		return false
+	}
+	for pass, position := range r.Positions {
+		if !slices.Contains(Passes(), pass) || position.Tied < 0 {
+			return false
+		}
 	}
 	for pass, row := range r.Passes {
 		if !slices.Contains(Passes(), pass) || row.Removed < 0 || row.Removed > r.Limit || row.Examined > r.Examine || row.Examined < row.Removed {

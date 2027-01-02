@@ -23,6 +23,7 @@ import pytest
 
 from database import batch_pipeline_privacy as privacy
 from database import batch_privacy_cert as cert
+from testing.bounded_http import mock_post
 from tests.unit.test_bpp_cert import EPOCH, UID, World, count
 from tests.unit.test_bpp_cert_dispatch import model_handler, openai_client, revoke, summarize, token_reads
 from utils import executor_marks, executors
@@ -623,6 +624,7 @@ def test_dev_webhook_privacy_refusal_never_retries_dlqs_or_records_failure(monke
         ],
     )
     monkeypatch.setattr(webhooks, 'get_pinned_delivery_client', lambda: FakeClient())
+    monkeypatch.setattr(webhooks, 'send_bounded', mock_post)
     monkeypatch.setattr(webhooks, 'enqueue_dev_webhook_dlq', lambda **kw: dlq_calls.append(kw))
     monkeypatch.setattr(webhooks, 'user_webhook_status_db', lambda _uid, _t: True)
     monkeypatch.setattr(webhooks, 'get_user_webhook_db', lambda _uid, _t: 'https://example.test/hook')

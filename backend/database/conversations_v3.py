@@ -2175,14 +2175,14 @@ def _live_cut(row, now):
 
 
 def _capture_landed(uid, cid, row, firestore_client):
-    """A closed batch capture can carry no more speech: proven silent, or every unit of its latest seal projected.
+    """A closed batch capture can carry no more speech: silent, without audio, or every unit of its seal projected.
 
-    Projection stamps the second durably, with the sibling completion (capture_end.units_landed). A seal completed
+    Projection stamps the last durably, with the sibling completion (capture_end.units_landed). A seal completed
     before that stamp existed can still show it through the capture ledger's best-effort transcribed transition
     (capture_end.seal_proof: one read with a short timeout, once per successor per load). A first projected unit
     proves nothing, nor does a unit held for recovery: it may still owe speech.
     """
-    if empty_transcription.terminal(row) or capture_end.units_landed(row):
+    if empty_transcription.terminal(row) or empty_transcription.no_audio(row) or capture_end.units_landed(row):
         return True
     if (
         row.get(capture_end.UNITS_LANDED_FIELD)  # the stamp of an older seal: this one's units are still owed
@@ -2233,7 +2233,7 @@ SUCCESSOR_FIELDS = [
     'v3_manual_end_requested',
     policy.FINISH_STAMP_FIELD,
     capture_end.UNITS_LANDED_FIELD,
-    # empty_transcription.terminal and capture_end.seal_proof
+    # empty_transcription.terminal, empty_transcription.no_audio and capture_end.seal_proof
     'record_transcription_empty',
     'episode_transcription_pending_at',
     'record_upload_sessions',

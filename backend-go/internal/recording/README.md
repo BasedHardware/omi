@@ -22,7 +22,9 @@ The worker takes up to 16 due Go rows for five minutes. For a stopped producer
 it checks the recording session lease, retained audio and owner deletion
 history again in Firestore. Unknown identity, incomplete history or a stale
 pod snapshot leave the obligation outstanding. A later frame reopens the
-recording. Purge and claims remain responsible for any erasure.
+recording. Saved words outrank an `open`, so a producer reports that reopen as a
+Go `words_saved`, and workerd seals any such row whose audio is open
+(`TestLateAudioAfterPublishedWordsIsSealedAgain`). Purge and claims remain responsible for any erasure.
 
 The event wake remains the fast path. A missed card gets a fresh task name
 per deadline until the source claims point to committed notes. An existing chase may retry

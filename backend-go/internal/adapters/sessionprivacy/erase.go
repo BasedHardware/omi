@@ -231,3 +231,12 @@ func (s Store) settle(ctx context.Context, cause error, sql string, args ...any)
 	}
 	return err == nil, errors.Join(cause, err)
 }
+
+// AccountErased checks session data and outstanding cleanup in one snapshot.
+func (s Store) AccountErased(ctx context.Context, uid string) (bool, error) {
+	var erased bool
+	err := s.pool.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM session_chunks WHERE uid=$1)
+		AND NOT EXISTS (SELECT 1 FROM sessions WHERE uid=$1)
+		AND NOT EXISTS (SELECT 1 FROM session_privacy_purges WHERE uid=$1 AND finished_at IS NULL)`, uid).Scan(&erased)
+	return erased, err
+}

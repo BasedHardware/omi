@@ -61,7 +61,7 @@ from utils.sync.resume_policy import ResumeCheck, may_resume
 from utils.sync.recovery_source import recovery_source_conversation
 from utils.sync.deleted_conversation import deleted_conversation_result, is_conversation_deleted
 from utils.sync import designed_refusal
-from utils.batch_pipeline import go_session_intake, late_rollover, record_wal_metrics
+from utils.batch_pipeline import go_session_intake, late_rollover, record_wal_metrics, recording_part_shadow
 from utils.batch_pipeline.go_engine import GO_STATUS_PREFIX as GO_BATCH_STATUS_PREFIX
 from utils.sync.go_batch_status import read_go_sync_job_status
 from database.account_deletion_marker import account_deletion_blocks_user_work
@@ -164,6 +164,7 @@ from utils.executors import (
     sync_executor,
     run_blocking,
     start_background_task,
+    submit_with_context,
 )
 from utils.fair_use import (
     FAIR_USE_ENABLED,
@@ -1318,6 +1319,17 @@ async def sync_local_files_v2(
     )
     if refusal is not None:
         record_wal_metrics.observe_phone_clock(measurement_clock)
+        await recording_part_shadow.observe_early(
+            files,
+            filenames,
+            refusal,
+            uid=uid,
+            cid=conversation_id,
+            sid=recording_session_id,
+            source=source.value,
+            device=client_device_context.client_device_id,
+            clock=measurement_clock,
+        )
         return pace_conflict(refusal)
 
     # Create job_id early so we have it for the directory
@@ -2601,6 +2613,24 @@ async def _record_demand_playback_outcome(request: Request, response) -> None:
     record_demand_playback_outcome(payload, None if response is None else response.body)
 
 
+async def _await_build_holding_lock(lock_key: str, lock_token: str, build_coro):
+    """Await a background audio build; if cancelled while running, release the lock when the build ends."""
+    build_task = asyncio.ensure_future(build_coro)
+    try:
+        return await asyncio.shield(build_task)
+    except asyncio.CancelledError:
+
+        def _release_when_done(finished_task) -> None:
+            try:
+                finished_task.exception()
+            except (asyncio.CancelledError, Exception):
+                pass
+            submit_with_context(db_executor, release_job_run_lock, lock_key, lock_token)
+
+        build_task.add_done_callback(_release_when_done)
+        raise
+
+
 async def _handle_audio_merge_job(request: Request, task_retry_count: int):
     from database.legal_holds import (
         DestructiveOperationInProgress,
@@ -2662,6 +2692,7 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
     if not lock_token:
         return JSONResponse(status_code=409, content={'status': 'locked'})
 
+    release_lock = True
     try:
         if await run_blocking(db_executor, should_skip_background_account_mutation, uid):
             return JSONResponse(status_code=200, content={'status': 'skipped', 'reason': 'account_cutover'})
@@ -2685,18 +2716,26 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
 
         try:
             with PLAYBACK_BUILD_SECONDS.labels('file').time() if playback_on_demand() else nullcontext():
-                mp3_data = await run_blocking(
-                    sync_executor,
-                    sync_playback.build_playback_artifact,
-                    uid,
-                    conversation_id,
-                    timestamps,
-                    **(
-                        {'source_fingerprint': payload.get('source_fingerprint')}
-                        if payload.get('source_fingerprint')
-                        else {}
-                    ),
-                )
+                try:
+                    mp3_data = await _await_build_holding_lock(
+                        lock_key,
+                        lock_token,
+                        run_blocking(
+                            postprocess_executor,
+                            sync_playback.build_playback_artifact,
+                            uid,
+                            conversation_id,
+                            timestamps,
+                            **(
+                                {'source_fingerprint': payload.get('source_fingerprint')}
+                                if payload.get('source_fingerprint')
+                                else {}
+                            ),
+                        ),
+                    )
+                except asyncio.CancelledError:
+                    release_lock = False
+                    raise
         except PlaybackSourceChanged:
             return await _refuse_changed_playback_source(payload)
         except FileNotFoundError:
@@ -2788,7 +2827,8 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
         logger.debug(f'audio_merge: built artifact conv={conversation_id} file={audio_file_id} size={len(mp3_data)}')
         return JSONResponse(status_code=200, content={'status': 'done'})
     finally:
-        await run_blocking(db_executor, release_job_run_lock, lock_key, lock_token)
+        if release_lock:
+            await run_blocking(db_executor, release_job_run_lock, lock_key, lock_token)
 
 
 async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
@@ -2818,6 +2858,7 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
             return JSONResponse(status_code=200, content={'status': 'superseded'})
         return JSONResponse(status_code=409, content={'status': 'locked'})
 
+    release_lock = True
     try:
         if await run_blocking(db_executor, should_skip_background_account_mutation, uid):
             return JSONResponse(status_code=200, content={'status': 'skipped', 'reason': 'account_cutover'})
@@ -2890,17 +2931,29 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
 
         try:
             with PLAYBACK_BUILD_SECONDS.labels('conversation').time() if demand else nullcontext():
-                mp3_size, spans = await run_blocking(
-                    sync_executor,
-                    playback_build.ensure_conversation_artifact,
-                    uid,
-                    conversation_id,
-                    audio_files,
-                    started_at_ts,
-                    artifact_fingerprint,
-                    strict_sources=demand,
-                    **({'conversation': conversation} if conversation.get('recording_pieces') is not None else {}),
-                )
+                try:
+                    mp3_size, spans = await _await_build_holding_lock(
+                        lock_key,
+                        lock_token,
+                        run_blocking(
+                            postprocess_executor,
+                            playback_build.ensure_conversation_artifact,
+                            uid,
+                            conversation_id,
+                            audio_files,
+                            started_at_ts,
+                            artifact_fingerprint,
+                            strict_sources=demand,
+                            **(
+                                {'conversation': conversation}
+                                if conversation.get('recording_pieces') is not None
+                                else {}
+                            ),
+                        ),
+                    )
+                except asyncio.CancelledError:
+                    release_lock = False
+                    raise
             captured_duration = round(sum(s['len'] for s in spans), 3)
             wall_duration = round(spans[-1]['wall_offset'] + spans[-1]['len'], 3)
             await run_blocking(
@@ -3039,7 +3092,8 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
         )
         return JSONResponse(status_code=200, content={'status': 'done'})
     finally:
-        await run_blocking(db_executor, release_job_run_lock, lock_key, lock_token)
+        if release_lock:
+            await run_blocking(db_executor, release_job_run_lock, lock_key, lock_token)
 
 
 @router.post('/v2/cap-hold-recovery/sweep', include_in_schema=False)

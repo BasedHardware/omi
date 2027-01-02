@@ -496,6 +496,17 @@ def test_dev_delete_default_keeps_derived_memories(monkeypatch, query):
     assert read_facts() == expected_visible
 
 
+@pytest.mark.parametrize('failure', ['delete_vector', 'delete_transcript_chunk_vectors'])
+def test_dev_delete_search_failure_keeps_the_tombstoned_parent(monkeypatch, failure):
+    db, *_ = _seed_two_conversations(monkeypatch)
+    _bind_attrs(monkeypatch, [('database.legal_holds.destructive_operation_gate', lambda *a, **k: nullcontext())])
+    getattr(dev_routes.vector_db, failure).side_effect = TimeoutError()
+    with _client() as client, pytest.raises(TimeoutError):
+        client.delete('/v1/dev/user/conversations/conv-a')
+    assert f'users/{UID}/deleted_conversations/conv-a' in db.docs
+    assert f'users/{UID}/conversations/conv-a' in db.docs
+
+
 def test_dev_delete_cascade_retracts_only_deleted_conversation_memory(monkeypatch):
     db, stored_active_facts, read_facts, rate_policies = _seed_two_conversations(monkeypatch)
     gate_events = []
@@ -687,7 +698,7 @@ def test_dev_delete_cascade_hold_between_gates_and_retry_after_release(monkeypat
     mock_frames.assert_called_once_with(UID, 'conv-a')
     mock_evidence.assert_called_once_with(UID, 'conv-a')
     mock_vector.assert_called_once_with(UID, 'conv-a')
-    mock_chunk_vector.assert_called_once_with(UID, 'conv-a')
+    mock_chunk_vector.assert_called_once_with(UID, 'conv-a', raise_on_failure=True)
 
 
 def test_dev_delete_cascade_conflict_returns_503_before_media_or_doc_delete(monkeypatch):

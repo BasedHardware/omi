@@ -86,10 +86,9 @@ def test_embedding_endpoint_passes_preloaded_audio_to_inference():
     upload = SimpleNamespace(filename="sample.wav", file=io.BytesIO(b"fake-wav"))
 
     with patch("builtins.open", mock_open()):
-        with patch.object(mod.shutil, "copyfileobj"):
-            with patch.object(mod.os.path, "exists", return_value=True):
-                with patch.object(mod.os, "remove"):
-                    result = mod.embedding_endpoint(upload)
+        with patch.object(mod.os.path, "exists", return_value=True):
+            with patch.object(mod.os, "remove"):
+                result = mod.embedding_endpoint(upload)
 
     mod._validate_audio_duration.assert_called_once()
     mod._load_audio_for_inference.assert_called_once()

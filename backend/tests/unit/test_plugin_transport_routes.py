@@ -8,6 +8,8 @@ from urllib.parse import parse_qs, urlsplit
 
 import fakeredis
 import pytest
+
+from testing.bounded_http import mock_post
 from redis.exceptions import ConnectionError
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -183,6 +185,7 @@ async def test_actual_finalized_fanout_signs_payload_and_retains_idempotency(con
     monkeypatch.setattr(integrations, 'record_app_webhook_success', lambda *args: None)
     monkeypatch.setattr(integrations, 'record_app_usage', lambda *args, **kwargs: None)
     client = SimpleNamespace(post=AsyncMock(return_value=SimpleNamespace(status_code=202, json=lambda: {})))
+    monkeypatch.setattr(integrations, 'send_bounded', mock_post)
     monkeypatch.setattr(integrations, 'get_pinned_delivery_client', lambda: client)
     delivery = integrations.trigger_external_integrations(
         'user-a', conversation, idempotency_key='durable-key', require_delivery=True

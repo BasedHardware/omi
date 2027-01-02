@@ -19,7 +19,7 @@ from functools import partial
 import httpx
 import jwt
 from typing import Annotated, Any, List, Literal, Mapping, Optional
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 from redis.exceptions import RedisError
 from pydantic import BaseModel as PydanticBaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from ulid import ULID
@@ -46,6 +46,9 @@ from utils.executors import (
 )
 from utils.webhook_delivery import DeliveryBlocked, DeliveryCheckUnavailable, check_delivery
 from utils.http_client import (
+    WEBHOOK_BODY_CAP,
+    ResponseTooLarge,
+    send_bounded,
     UnsafeWebhookURLError,
     get_pinned_delivery_client,
     get_webhook_semaphore,
@@ -67,6 +70,7 @@ from utils.mcp_client import (
     McpAuthenticationRequired,
     build_refreshed_oauth_payload,
     discover_oauth_metadata,
+    oauth_endpoint_hosts_match,
     register_oauth_client,
     build_authorization_url,
     exchange_oauth_code,
@@ -152,9 +156,12 @@ from utils.apps import (
     reviews_for_viewer,
     add_tester,
     is_tester,
+    can_tester_access_app,
+    disabled_app_install_detail,
     add_app_access_for_tester,
     remove_app_access_for_tester,
     upsert_app_payment_link,
+    retire_app_payment_link,
     get_is_user_paid_app,
     is_permit_payment_plan_get,
     generate_persona_prompt,
@@ -729,11 +736,23 @@ def _get_categories():
 
 
 def _project_payment_links(items: list[dict], http_request: Optional[Request], uid: Optional[str]) -> list[dict]:
-    """A Google Play build gets no Stripe payment link for any app; every other client gets today's bytes."""
-    if http_request and play_billing_config.hide_payment_links(http_request.headers, uid):
-        for item in items:
-            if item.get('payment_link'):
+    """Hide links for Play and attribute other signed-in purchases to their viewer."""
+    hidden = http_request and play_billing_config.hide_payment_links(http_request.headers, uid)
+    for item in items:
+        link = item.get('payment_link')
+        if not link:
+            continue
+        if hidden:
+            item['payment_link'] = None
+        elif uid:
+            try:
+                parsed = urlparse(link)
+            except ValueError:
                 item['payment_link'] = None
+                continue
+            if 'client_reference_id' not in parse_qs(parsed.query, keep_blank_values=True):
+                reference = urlencode({'client_reference_id': f'uid_{uid}'})
+                item['payment_link'] = parsed._replace(query='&'.join(filter(None, (parsed.query, reference)))).geturl()
     return items
 
 
@@ -1087,7 +1106,7 @@ def get_approved_apps(
     apps = get_approved_available_apps(include_reviews=include_reviews)
     # Always exclude persona type apps
     filtered_apps = [app for app in apps if not app.is_a_persona()]
-    return _project_payment_links([app_list_item(app, viewer_uid) for app in filtered_apps], http_request, None)
+    return _project_payment_links([app_list_item(app, viewer_uid) for app in filtered_apps], http_request, viewer_uid)
 
 
 @router.get('/v1/apps/popular', tags=['v1'], response_model=List[AppBaseModel])
@@ -1527,6 +1546,15 @@ def update_app(
 
     _prepare_catalog_tool_review(app, update_dict)
     _unlist_private_popular(app, update_dict)
+    upsert_app_payment_link(
+        app_id,
+        update_dict.get('is_paid', app.get('is_paid', False)),
+        update_dict.get('price', app.get('price')),
+        update_dict.get('payment_plan', app.get('payment_plan')),
+        uid,
+        previous_price=app.get('price') if app.get('is_paid') else None,
+        pending_patch=update_dict,
+    )
     if is_persona(app):
         saved = _save_owner_edit(app_id, uid, update_dict, requested=requested_sources, asked_at=asked_at)
         if saved is None:
@@ -1539,14 +1567,8 @@ def update_app(
     if new_logo and is_persona(app):
         _delete_replaced_logo(app.get('image'), new_logo)
     try:
-        upsert_app_payment_link(
-            app_id,
-            data.get('is_paid', False),
-            data.get('price'),
-            data.get('payment_plan'),
-            uid,
-            previous_price=app.get("price", 0),
-        )
+        if 'payment_link_id' in update_dict:
+            retire_app_payment_link(app.get('payment_link_id'))
     finally:
         _invalidate_catalog_update(app, update_dict)
 
@@ -2695,6 +2717,13 @@ async def mcp_oauth_callback(code: str, state: str):
     await run_blocking(db_executor, invalidate_approved_apps_cache)
     await run_blocking(db_executor, invalidate_popular_apps_cache)
 
+    latest_app = await run_blocking(db_executor, get_app_by_id_db, app_id) or app_data
+    disabled_record = latest_app if latest_app.get('disabled') else app_data
+    if disabled_record.get('disabled'):
+        app = _safe_app_from_dict(disabled_record)
+        detail = disabled_app_install_detail(app, uid) if app else 'This app is disabled.'
+        return HTMLResponse(f'<html><body><h1>App disabled</h1><p>{escape(detail)}</p></body></html>', status_code=400)
+
     # Auto-enable the app for the user
     await run_blocking(db_executor, enable_app, uid, app_id, access=requested_access(app_data))
 
@@ -2723,12 +2752,7 @@ async def mcp_oauth_callback(code: str, state: str):
 
 @router.post('/v1/apps/{app_id}/mcp/authorize', tags=['v1'], response_model=McpAuthorizeResponse)
 async def authorize_mcp_server(app_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    """Issue fresh OAuth authorization for an existing MCP server registration.
-
-    Authorization state is single-use and expires, so retrying a connection needs a new
-    state and PKCE pair for the same registration rather than the original URL. Only the
-    stored code verifier changes; an earlier URL then fails its token exchange.
-    """
+    """Retry with fresh single-use state and PKCE for the existing MCP registration."""
     app_data = await run_blocking(db_executor, get_app_by_id_db, app_id)
     if not app_data or await run_blocking(db_executor, is_app_creator_deletion_blocked, app_data):
         raise HTTPException(status_code=404, detail='App not found')
@@ -2749,6 +2773,11 @@ async def authorize_mcp_server(app_id: str, uid: str = Depends(auth.get_current_
     except (DeliveryBlocked, DeliveryCheckUnavailable):
         raise HTTPException(status_code=503, detail=_MCP_UNAVAILABLE) from None
     if not oauth_meta or not oauth_meta.get('authorization_endpoint'):
+        raise HTTPException(status_code=502, detail='MCP server authorization is unavailable')
+    stored_token_endpoint = tokens.get('token_endpoint')
+    if not isinstance(stored_token_endpoint, str) or not oauth_endpoint_hosts_match(
+        oauth_meta['authorization_endpoint'], stored_token_endpoint
+    ):
         raise HTTPException(status_code=502, detail='MCP server authorization is unavailable')
     try:
         state = await run_blocking(db_executor, create_mcp_oauth_state, app_id, uid)
@@ -2910,35 +2939,12 @@ async def refresh_mcp_tools(app_id: str, uid: str = Depends(auth.get_current_use
 
 
 def _setup_completed_from_response(res: httpx.Response) -> bool:
-    """Read `is_setup_completed` from a third-party setup_completed_url response.
-
-    The body is developer-controlled, so it may be non-JSON or a JSON scalar/array
-    rather than the documented object. Anything that is not an object carrying a
-    truthy `is_setup_completed` means setup is not completed.
-    """
+    """Only boolean `true` in the setup response object confirms completion."""
     try:
         payload: object = res.json()
     except ValueError:
         return False
-    return isinstance(payload, dict) and bool(payload.get('is_setup_completed', False))
-
-
-def _disabled_app_install_detail(app: App, uid: str) -> str:
-    """Explain a blocked install truthfully.
-
-    The previous copy claimed a live connectivity problem and that the developer
-    had been notified. Neither is checked here: `disabled` is a stored flag set
-    up to months earlier, and the notification went out then. Owners chased
-    their own healthy servers looking for a request that is never sent.
-    """
-    when = f' on {app.disabled_at[:10]}' if app.disabled_at else ''
-    if app.uid == uid:
-        cause = f' Last error: {app.disabled_error}.' if app.disabled_error else ''
-        return (
-            f'This app was automatically disabled{when} after its webhook endpoint failed for 72 hours.'
-            f'{cause} Fix the endpoint, then press Re-enable on the app page.'
-        )
-    return f'This app was disabled{when} because its endpoint stopped responding. Its developer has to re-enable it.'
+    return isinstance(payload, dict) and payload.get('is_setup_completed') is True
 
 
 @router.post('/v1/apps/enable', response_model=AppMutationResponse)
@@ -2950,9 +2956,9 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
         raise HTTPException(status_code=404, detail='App not found')
     if app.disabled:
         logger.warning('app_install_failure class=disabled')
-        raise HTTPException(status_code=400, detail=_disabled_app_install_detail(app, uid))
+        raise HTTPException(status_code=400, detail=disabled_app_install_detail(app, uid))
     if app.private is not None:
-        if app.private and app.uid != uid and not await run_blocking(db_executor, is_tester, uid):
+        if app.private and app.uid != uid and not await run_blocking(db_executor, can_tester_access_app, uid, app_id):
             logger.warning('app_install_failure class=private_access')
             raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
     # Check payment status
@@ -3003,8 +3009,11 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
                 try:
                     async with get_webhook_semaphore():
                         await check_delivery(uid, event_type='app_setup')
-                        res = await client.get(
+                        res = await send_bounded(
+                            client,
+                            'GET',
                             pinned_url,
+                            max_bytes=WEBHOOK_BODY_CAP,
                             headers=pin_kwargs['headers'],
                             extensions=pin_kwargs['extensions'],
                             follow_redirects=False,
@@ -3014,6 +3023,9 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
                     raise HTTPException(
                         status_code=503, detail='App setup is temporarily unavailable. Please try again shortly.'
                     ) from None
+                except ResponseTooLarge:
+                    # A response arrived, but cannot establish completed setup.
+                    break
                 except (UnsafeWebhookURLError, httpx.InvalidURL):
                     # InvalidURL: a malformed developer URL that survived pinning (e.g. illegal
                     # characters in the path) must not 500 — it is an app misconfiguration,
@@ -3032,21 +3044,20 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
                         f'app setup probe: pinned address unreachable reason={type(exc).__name__}; '
                         'trying next resolved address'
                     )
-                    res = None
                     continue
-            if res is None:
+            else:
                 logger.warning('app_install_failure class=setup_unavailable')
                 raise HTTPException(
                     status_code=503,
                     detail='Unable to verify app setup. Try again, or contact the app developer if this continues.',
                 )
-            if res.status_code != 200:
+            if res is not None and res.status_code != 200:
                 logger.warning(f'app_install_failure class=setup_unavailable status={res.status_code}')
                 raise HTTPException(
                     status_code=503,
                     detail='Unable to verify app setup. Try again, or contact the app developer if this continues.',
                 )
-            if not _setup_completed_from_response(res):
+            if res is None or not _setup_completed_from_response(res):
                 logger.warning('app_install_failure class=setup_incomplete')
                 integration = app.external_integration
                 has_setup_ui = bool(
@@ -3063,7 +3074,10 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
                 )
 
     counted = bool(
-        app.approved and not app.private and app.uid != uid and not await run_blocking(db_executor, is_tester, uid)
+        app.approved
+        and not app.private
+        and app.uid != uid
+        and not await run_blocking(db_executor, can_tester_access_app, uid, app_id)
     )
     access = requested_access(app.model_dump(mode='json'))
     review = request.headers.get('X-App-Access-Review')

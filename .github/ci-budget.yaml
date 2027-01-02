@@ -276,16 +276,38 @@
       "matrix_size": 1,
       "needs": [
         "port-task-tests",
-        "check"
+        "check",
+        "images"
       ],
       "owner": "CI maintainers",
-      "rationale": "SCA-8664: the always-reporting required-check surface for Backend Go Checks. A few seconds of shell with no checkout on ubuntu-slim (kill switch OMI_CI_SLIM_DISABLED): it reads the scope and make check results and fails closed, so a merge group that breaks make check is ejected instead of merging (47 groups in a row merged red on 2026-12-12). Forecast 207 pull-request runs per day, the sampled count of the other unfiltered gate (backend-hermetic-e2e.yml/merge-gate), and 185 merge groups per day, the port-task-tests forecast; one-minute p50 is the billing floor. Unmeasured until the first day of runs.",
+      "rationale": "SCA-8664: the always-reporting required-check surface for Backend Go Checks. A few seconds of shell with no checkout on ubuntu-slim (kill switch OMI_CI_SLIM_DISABLED): it reads the scope and make check results and fails closed, so a merge group that breaks make check is ejected instead of merging (47 groups in a row merged red on 2026-12-12). Forecast 207 pull-request runs per day, the sampled count of the other unfiltered gate (backend-hermetic-e2e.yml/merge-gate), and 185 merge groups per day, the port-task-tests forecast; one-minute p50 is the billing floor. Unmeasured until the first day of runs. The gate also requires the merge group's image builds; same runs and minutes.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
         "linux": 1
       },
       "runs_on": "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
+    },
+    "backend-go-checks.yml/images": {
+      "budget_p50_minutes": 10,
+      "display_name": "images",
+      "expected_merge_group_runs_per_day": 15,
+      "expected_runs_class": "merge-group-only",
+      "expected_runs_per_day": 0,
+      "if": "github.event_name == 'merge_group' && needs.port-task-tests.outputs.images != '[]'",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [
+        "port-task-tests"
+      ],
+      "owner": "CI maintainers",
+      "rationale": "Merge groups build, and never push, the Docker images their Go packages, Dockerfiles or .dockerignore change, so a COPY gap or a broken Dockerfile is ejected instead of failing the release build (#31317, #31616). Forecast 15 groups a day, the Go check's own in-scope forecast, at a provisional ten minutes for the four Go images on a cold runner; it runs beside the longer make check. Kill switch: repository variable MERGE_GROUP_IMAGE_BUILDS=off.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
     },
     "backend-go-checks.yml/port-task-tests": {
       "budget_p50_minutes": 1,

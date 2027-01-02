@@ -18,6 +18,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchfollow"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdrecord"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/speech"
@@ -30,6 +31,7 @@ import (
 
 type sessionRuntime struct {
 	sealer  *recordingSealer
+	pods    func(context.Context) (pushdrecord.PodProof, error) // Proves which producers stopped.
 	handler http.Handler
 	store   *sessionstore.Store
 	privacy sessionprivacy.Store
@@ -110,9 +112,9 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 			return sessionprivacy.OwnerPending(ctx, docs, uid)
 		},
 		nativeRecord: s.nativeRecord, cohere: gpu.cohere,
-		recordSlots: make(chan struct{}, recordReadSlots),
-		walkRecord:  s.recordReader(storage.Objects, docs, &codec),
-		saverKey:    []byte(s.saverKey), pullAudio: s.pullAudio,
+		recordSlots: make(chan struct{}, recordReadSlots), recordReadable: sessionprivacy.RecordReads(docs),
+		walkRecord: s.recordReader(storage.Objects, docs, &codec),
+		saverKey:   []byte(s.saverKey), pullAudio: s.pullAudio,
 		intake:         session.Intake{Queue: q, Store: store, Objects: objects},
 		observeInvalid: func(detail string) { invalid.WithLabelValues(detail).Inc() },
 		observeIntake:  func(outcome string) { intakes.WithLabelValues(outcome).Inc() },
@@ -144,7 +146,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	gpu.cohere.follow(flags)
 	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger, publicationSchedule: newPublicationSchedule(registry)}
-	return &sessionRuntime{sealer: newRecordingSealer(cfg, docs), chunkRecovery: s.chunkRecovery, chunkCounter: newChunkCounter(s.chunkRetention, store, cfg.databaseURL, registry, logger), handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, ages: ages, writer: writer, records: records,
+	return &sessionRuntime{sealer: newRecordingSealer(cfg, docs), pods: producerPods, chunkRecovery: s.chunkRecovery, chunkCounter: newChunkCounter(s.chunkRetention, store, cfg.databaseURL, registry, logger), handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, ages: ages, writer: writer, records: records,
 		finishCursor: initialFinishCursor(), nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, sonioxConcurrency: s.sonioxConcurrency, outbox: outbox, audio: openAudioTasks(s.saveAudio, s.pullAudio, registry, outbox, store), close: func() { closeWakes(); sampler.Close(ctx); closeRuntime() }}, nil
 }
 
@@ -222,7 +224,7 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 	}, []string{"detail"})
 	units := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_completed_units_total",
 		Help: "Go Batch units newly settled successfully or admitted as silent."}, []string{"outcome"})
-	for _, outcome := range []string{"ok", "error", "expired", "record_busy", "record_timeout"} {
+	for _, outcome := range []string{"ok", "error", "expired", "record_busy", "record_timeout", "record_inventory", "privacy_unavailable"} {
 		intakes.WithLabelValues(outcome)
 	}
 	for _, outcome := range []string{"complete", "silent"} {

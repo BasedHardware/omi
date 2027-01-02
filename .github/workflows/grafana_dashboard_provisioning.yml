@@ -243,7 +243,7 @@ jobs:
       matrix:
         environment: ["${{ github.event.inputs.environment || 'prod' }}"]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Refuse a scoped dispatch outside production
         # A scope is a reviewed production subset and must never be pointed at
         # the development instance, where it would prove nothing about prod.
@@ -331,7 +331,7 @@ jobs:
             --backup-file "$RUNNER_TEMP/grafana-alert-backup.json"
       - name: Preserve pre-apply Soniox alert state for rollback
         if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'soniox-alert' && inputs.alert_operation == 'apply'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: grafana-soniox-alert-backup-${{ github.run_id }}
           path: ${{ runner.temp }}/grafana-alert-backup.json
@@ -353,7 +353,7 @@ jobs:
             --backup-file "$RUNNER_TEMP/grafana-alert-backup.json"
       - name: Download the selected Soniox apply snapshot
         if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'soniox-alert' && inputs.alert_operation == 'restore'
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: grafana-soniox-alert-backup-${{ inputs.source_run_id }}
           repository: ${{ github.repository }}
@@ -384,7 +384,7 @@ jobs:
             --backup-file "$RUNNER_TEMP/sca-2116-page-alarms.json"
       - name: Preserve SCA-2116 preimage before any rule write
         if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'sca-2116-page-alarms' && inputs.alert_operation == 'apply'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: sca-2116-page-alarms-${{ github.run_id }}
           path: ${{ runner.temp }}/sca-2116-page-alarms.json
@@ -401,7 +401,7 @@ jobs:
             --backup-file "$RUNNER_TEMP/sca-2116-page-alarms.json"
       - name: Check out the pinned retry-cap alert definitions
         if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'capture-retry-cap-shadow' && inputs.alert_operation == 'apply'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.source_sha }}
           path: retry-cap-source
@@ -423,7 +423,7 @@ jobs:
             --backup-file "$RUNNER_TEMP/capture-retry-cap-shadow.json"
       - name: Preserve the retry-cap preimage before any rule write
         if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'capture-retry-cap-shadow' && inputs.alert_operation == 'apply'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: capture-retry-cap-shadow-${{ github.run_id }}
           path: ${{ runner.temp }}/capture-retry-cap-shadow.json
@@ -442,7 +442,7 @@ jobs:
             --backup-file "$RUNNER_TEMP/capture-retry-cap-shadow.json"
       - name: Check out the pinned idle-backlog alert definitions
         if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'batch-idle-backlog' && inputs.alert_operation == 'apply'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.source_sha }}
           path: batch-idle-source
@@ -464,7 +464,7 @@ jobs:
             --backup-file "$RUNNER_TEMP/batch-idle-backlog.json"
       - name: Preserve the idle-backlog preimages before any rule write
         if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'batch-idle-backlog' && inputs.alert_operation == 'apply'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: batch-idle-backlog-${{ github.run_id }}
           path: ${{ runner.temp }}/batch-idle-backlog.json
@@ -502,7 +502,7 @@ jobs:
             ' >/dev/null
       - name: Download the selected cleanup apply backup
         if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.scope == 'cleanup' && inputs.cleanup_operation == 'restore'
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: grafana-dashboard-backup-prod-${{ inputs.source_run_id }}
           repository: ${{ github.repository }}
@@ -521,7 +521,7 @@ jobs:
           python3 backend/scripts/cleanup_grafana_dashboards.py "$OPERATION"
       - name: Upload dashboard backup before cleanup or restore
         if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.scope == 'cleanup' && inputs.cleanup_operation != 'plan'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: grafana-dashboard-backup-prod-${{ github.run_id }}
           path: ${{ runner.temp }}/grafana-dashboard-backup.json
@@ -539,7 +539,7 @@ jobs:
           python3 backend/scripts/cleanup_grafana_dashboards.py "$OPERATION" --commit
       - name: Download the selected SCA-2116 apply backup
         if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'sca-2116-page-alarms' && inputs.alert_operation == 'restore'
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: sca-2116-page-alarms-${{ inputs.source_run_id }}
           repository: ${{ github.repository }}
@@ -559,7 +559,7 @@ jobs:
             --backup-file "$RUNNER_TEMP/sca-2116-restore/sca-2116-page-alarms.json"
       - name: Download the selected retry-cap apply backup
         if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'capture-retry-cap-shadow' && inputs.alert_operation == 'restore'
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: capture-retry-cap-shadow-${{ inputs.source_run_id }}
           repository: ${{ github.repository }}
@@ -579,7 +579,7 @@ jobs:
             --backup-file "$RUNNER_TEMP/capture-retry-cap-restore/capture-retry-cap-shadow.json"
       - name: Download the selected idle-backlog apply backup
         if: github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'batch-idle-backlog' && inputs.alert_operation == 'restore'
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: batch-idle-backlog-${{ inputs.source_run_id }}
           repository: ${{ github.repository }}
@@ -599,7 +599,7 @@ jobs:
             --backup-file "$RUNNER_TEMP/batch-idle-restore/batch-idle-backlog.json"
       - name: Preserve pre-apply dashboard definitions for reviewed rollback
         if: always() && inputs.scope != 'cleanup'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: grafana-dashboard-backup-${{ matrix.environment }}-${{ github.run_id }}
           path: ${{ runner.temp }}/grafana-dashboard-backup.json
@@ -607,7 +607,7 @@ jobs:
           retention-days: 15
       - name: Preserve pre-apply alert definitions for reviewed rollback
         if: always() && github.event_name == 'workflow_dispatch' && matrix.environment == 'prod' && inputs.alert_scope == 'all' && inputs.scope != 'cleanup'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: grafana-alert-backup-${{ github.run_id }}
           path: ${{ runner.temp }}/grafana-alert-backup.json
@@ -640,7 +640,7 @@ jobs:
       group: grafana-dashboard-provisioning-prod
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 2
       - name: Provision prod Ops dashboards (dashboard JSON only)
@@ -700,7 +700,7 @@ jobs:
             --folder-uid business
       - name: Preserve pre-apply dashboard definitions for reviewed rollback
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: grafana-dashboard-backup-prod-auto-${{ github.run_id }}
           path: ${{ runner.temp }}/grafana-dashboard-backup.json

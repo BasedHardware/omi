@@ -93,6 +93,15 @@ func TestCandidatesAreOldestFirstAndResumeFromACursor(t *testing.T) {
 	if got := paths(rest); !slices.Equal(got, []string{"channel_link_proofs/proof-test-c", "channel_link_proofs/proof-test-d"}) {
 		t.Fatalf("after the cursor = %v, want the two later expired proofs and never the live one", got)
 	}
+	// A later run resumes from a time alone, which includes every row of that time.
+	resumed := page(t, s, messagingmaint.PassProofs, messagingmaint.Cursor{At: last.At}, 10)
+	if got := paths(resumed); !slices.Equal(got, slices.Concat(paths(first), paths(rest))) {
+		t.Fatalf("from the tied time = %v, want both tied proofs and the later ones", got)
+	}
+	resumed = page(t, s, messagingmaint.PassProofs, messagingmaint.Cursor{At: last.At.Add(time.Microsecond)}, 10)
+	if got := paths(resumed); !slices.Equal(got, paths(rest)) {
+		t.Fatalf("from just after the tied time = %v, want the later proofs", got)
+	}
 }
 
 func TestEachPassScansOnlyWhatItsStoredFilterMatches(t *testing.T) {

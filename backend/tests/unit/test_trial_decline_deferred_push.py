@@ -38,6 +38,7 @@ class World:
         self.on_user_read: Optional[Callable[[], None]] = None
         self.on_send: Optional[Callable[[], None]] = None
         self.clock = {'at': 1000.0}
+        self.devices = 1
 
         async def run_blocking(_executor: Any, fn: Any, *args: Any) -> Any:
             return fn(*args)
@@ -53,6 +54,8 @@ class World:
             if self.on_send is not None:
                 self.on_send()
             if before_send is not None and not before_send():
+                return 0
+            if not self.devices:
                 return 0
             self.sent.append({'uid': uid, 'title': title, 'body': body, 'data': data})
             return 1
@@ -298,6 +301,8 @@ def test_a_send_that_reaches_fcm_after_the_cutoff_hands_nothing_over(world: Worl
     world.on_send = slow_token_read
     assert world.run()['past_cutoff'] == 1
     assert world.sent == []
+    assert not redis_db.payment_recovery_notification_claimed(UID, INVOICE)
+    assert world.pending() == [(UID, INVOICE)]
 
 
 def test_a_send_that_reaches_fcm_after_the_10_oclock_hour_hands_nothing_over(world: World):
@@ -309,6 +314,22 @@ def test_a_send_that_reaches_fcm_after_the_10_oclock_hour_hands_nothing_over(wor
     world.on_send = slow_token_read
     assert world.run(TEN_AM + timedelta(minutes=59, seconds=55))['past_cutoff'] == 1
     assert world.sent == []
+    assert not redis_db.payment_recovery_notification_claimed(UID, INVOICE)
+    assert world.pending() == [(UID, INVOICE)]
+
+
+def test_a_send_no_device_takes_is_retried_at_the_next_10_and_sends_once(world: World):
+    world.declined_at_night()
+    world.devices = 0
+    assert world.run()['not_delivered'] == 1
+    assert not redis_db.payment_recovery_notification_claimed(UID, INVOICE)
+    assert world.pending() == [(UID, INVOICE)]
+
+    world.devices = 1
+    world.run(TEN_AM + timedelta(days=1))
+    world.run(TEN_AM + timedelta(days=1, minutes=15))
+    assert world.sent == [TRIAL_PUSH]
+    assert world.pending() == []
 
 
 def test_the_pass_stops_at_its_budget_and_leaves_the_rest(world: World):

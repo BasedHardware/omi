@@ -9,7 +9,7 @@ import pytz
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
-from ._client import db, get_firestore_client
+from ._client import db, get_firestore_client, transactional
 from . import monthly_usage_totals
 from .firestore_document_probe import call_site
 from .firestore_read_origin import read_origin
@@ -171,6 +171,16 @@ def _accumulate_plan_data(row: Dict[str, Any], value: Dict[str, Any]) -> None:
             row[key] = row.get(key, 0) + int(child or 0)
 
 
+def migrated_chat_call_count(data: Dict[str, Any]) -> int:
+    """``chat.migrated.call_count`` of one llm_usage doc, stored flat or nested."""
+    value = data.get('chat.migrated.call_count')
+    if value is None:
+        chat = data.get('chat')
+        migrated = chat.get('migrated') if isinstance(chat, dict) else None
+        value = migrated.get('call_count') if isinstance(migrated, dict) else None
+    return int(value) if isinstance(value, (int, float)) else 0
+
+
 def get_monthly_chat_usage(
     uid: str, now: Optional[datetime] = None, *, firestore_client: Any | None = None
 ) -> Dict[str, Any]:
@@ -226,6 +236,9 @@ def get_monthly_chat_usage(
             or (key == 'backend_chat.quota_questions')
             for key, value in data.items()
         )
+        # Written by scripts/migrate_chat_usage.py as the shortfall on top of every
+        # other counter, so it counts even beside backend_chat.quota_questions.
+        questions += migrated_chat_call_count(data)
         for key, value in data.items():
             # The Rust desktop-backend commits desktop_chat usage via dotted Firestore
             # fieldPaths, which Firestore materializes as a NESTED map. Keep
@@ -256,7 +269,12 @@ def get_monthly_chat_usage(
                     cost_usd += float(value)
             elif key == 'backend_chat.quota_questions':
                 questions += int(value)
-            elif key.startswith('chat.') and key.endswith('.call_count') and not has_backend_quota_questions:
+            elif (
+                key.startswith('chat.')
+                and key.endswith('.call_count')
+                and key != 'chat.migrated.call_count'
+                and not has_backend_quota_questions
+            ):
                 # Legacy user-initiated backend chat (any model). New writes use
                 # backend_chat.quota_questions so LLM telemetry no longer drives quota.
                 questions += int(value)
@@ -436,7 +454,7 @@ def update_hourly_usage(
     monthly_usage_totals.commit_fenced(user_ref, write, firestore_client=client)
 
 
-@firestore.transactional
+@transactional
 def _update_hourly_usage_once_transaction(
     transaction: Any,
     marker_ref: Any,

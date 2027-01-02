@@ -366,7 +366,10 @@ def _legacy_backend_chat_call_count_would_count(data: Mapping[str, Any]) -> bool
     if _has_backend_quota_questions(data):
         return False
     return any(
-        isinstance(value, (int, float)) and key.startswith("chat.") and key.endswith(".call_count")
+        isinstance(value, (int, float))
+        and key.startswith("chat.")
+        and key.endswith(".call_count")
+        and key != "chat.migrated.call_count"
         for key, value in data.items()
     )
 
@@ -397,7 +400,8 @@ def build_chat_quota_reset_update(data: Mapping[str, Any]) -> dict[str, Any]:
     """Firestore ``set(..., merge=True)`` payload that zeros this doc's chat quota.
 
     Sets ``quota_questions`` to 0 (never deletes the key). Does not touch
-    ``call_count``, tokens, or ``cost_usd``. When legacy ``chat.*.call_count``
+    ``call_count`` (except the ``chat.migrated.call_count`` quota shortfall),
+    tokens, or ``cost_usd``. When legacy ``chat.*.call_count``
     would still count, introduces ``backend_chat.quota_questions = 0`` so
     telemetry stays and ``get_monthly_chat_usage`` reports 0. Same idea for
     ``desktop_chat_realtime`` fallback ``call_count``.
@@ -421,6 +425,14 @@ def build_chat_quota_reset_update(data: Mapping[str, Any]) -> dict[str, Any]:
                     update[key] = 0
 
     walk(data, ())
+
+    # ``scripts/migrate_chat_usage.py`` shortfall: counted even beside quota_questions, flat or nested.
+    if data.get("chat.migrated.call_count"):
+        update["chat.migrated.call_count"] = 0
+    chat = data.get("chat")
+    migrated = chat.get("migrated") if isinstance(chat, dict) else None
+    if isinstance(migrated, dict) and migrated.get("call_count"):
+        _set_nested(update, ("chat", "migrated", "call_count"), 0)
 
     if _legacy_backend_chat_call_count_would_count(data):
         _set_nested(update, ("backend_chat", "quota_questions"), 0)
@@ -461,7 +473,9 @@ def chat_questions_from_doc(data: Mapping[str, Any]) -> int:
     forking a second monthly aggregator. The live CLI still imports
     ``get_monthly_chat_usage`` for before/after totals.
     """
-    questions = 0
+    from database.user_usage import migrated_chat_call_count
+
+    questions = migrated_chat_call_count(dict(data))
     has_desktop_realtime_quota_questions = _has_desktop_realtime_quota_questions(data)
     has_backend_quota_questions = _has_backend_quota_questions(data)
     for key, value in data.items():
@@ -482,7 +496,12 @@ def chat_questions_from_doc(data: Mapping[str, Any]) -> int:
                 questions += int(value)
         elif key == "backend_chat.quota_questions":
             questions += int(value)
-        elif key.startswith("chat.") and key.endswith(".call_count") and not has_backend_quota_questions:
+        elif (
+            key.startswith("chat.")
+            and key.endswith(".call_count")
+            and key != "chat.migrated.call_count"
+            and not has_backend_quota_questions
+        ):
             questions += int(value)
     return questions
 

@@ -118,12 +118,18 @@ env:
     value: "false"
   - name: SYNC_PART_TRANSCRIBE
     value: "false"
+  - name: SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT
+    value: "1"
   - name: GO_RECORDING_STATE_READS
     value: "true"
   - name: GO_OWNER_RETRY
     value: "true"
   - name: GO_RECORD_SEAL
     value: "true"
+  - name: GO_RECORD_SEAL_OWNER_ENABLED
+    value: "false"
+  - name: GO_RECORD_SEAL_OWNER_PERCENT
+    value: "0"
   - name: GO_RECORDING_SHADOW
     value: "true"
   - name: LISTEN_DRAIN_JITTER_SECONDS
@@ -142,11 +148,12 @@ env:
   - name: LISTEN_EDGE_SHADOW_VAD
     value: "1"
   # Release only after verified private-cloud mirror readiness. Python remains primary.
-  # Stop at 0 and clear the URL before removing the Service.
+  # SCA-9925 / R-20261215-01: bounded 0.25% private-cloud shadow sample.
+  # Rollback: restore "0", verify rollout and drain, then clear the URL before removing the Service.
   - name: LISTEN_PUSHD_ROUTE_MODE
     value: "shadow"
   - name: LISTEN_PUSHD_MIRROR_PERCENT
-    value: "0"
+    value: "0.25"
   - name: HOSTED_PUSHD_API_URL
     value: "http://prod-omi-pushd.prod-omi-backend.svc.cluster.local:8080"
   # SCA-6184 cutover (matches the runtime_env overlay). Rollback: set "(default)", never delete.
@@ -846,7 +853,7 @@ env:
   - name: TRANSLATION_ONDEMAND_MAX_CHARS
     value: "12000"
   - name: TRANSLATION_ONDEMAND_DEADLINE_SECONDS
-    value: "3"
+    value: "10"
   - name: TRANSLATION_ONDEMAND_MAX_OUTPUT_TOKENS
     value: "4096"
   - name: TRANSLATION_ONDEMAND_UID_DAILY_CHARS

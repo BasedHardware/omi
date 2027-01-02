@@ -495,7 +495,12 @@ def _check_pair_wallclock(
 
 def _stronger_protection(*levels: Optional[str]) -> str:
     # Missing means the default, which is enhanced (database/helpers.py).
-    return 'enhanced' if any((level or 'enhanced') == 'enhanced' for level in levels) else 'standard'
+    # Preserve 'e2ee' above 'enhanced' above 'standard' so smart merge can never
+    # downgrade an e2ee conversation to plaintext 'standard' or weaken its exclusion.
+    resolved = [level or 'enhanced' for level in levels]
+    if 'e2ee' in resolved:
+        return 'e2ee'
+    return 'enhanced' if 'enhanced' in resolved else 'standard'
 
 
 def rebase_donor_segments(

@@ -149,7 +149,7 @@ sys.modules['firebase_admin.auth'].RevokedIdTokenError = type('RevokedIdTokenErr
 sys.modules['firebase_admin.auth'].CertificateFetchError = type('CertificateFetchError', (Exception,), {})
 sys.modules['firebase_admin.auth'].UserNotFoundError = type('UserNotFoundError', (Exception,), {})
 
-from routers.mcp import search_conversations, SimpleConversation
+from routers.mcp import mcp_conversation_handlers, search_conversations, SimpleConversation
 
 
 def _valid_conversation(conv_id='conv-good'):
@@ -225,3 +225,10 @@ class TestSearchConversationsPoisonPage:
 
         assert result == []
         mock_conversations_db.get_mcp_conversations_by_id.assert_not_called()
+
+
+@pytest.mark.parametrize('requested, bounded', [(-5, 1), (0, 1), (15, 15), (101, 100)])
+def test_rest_search_bounds_limit_before_hybrid_search(requested, bounded):
+    with patch.object(mcp_conversation_handlers, 'search_conversations_core', return_value=[]) as search:
+        assert search_conversations(query='standup', limit=requested, uid='user-1') == []
+    assert search.call_args.kwargs['limit'] == bounded

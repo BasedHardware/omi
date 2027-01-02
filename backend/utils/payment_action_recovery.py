@@ -22,7 +22,7 @@ from prometheus_client import Counter
 
 from database import redis_db, users
 from database.account_deletion_marker import account_deletion_blocks_user_work
-from utils import billing_recovery, payment_recovery_push as push
+from utils import billing_reads, billing_recovery, payment_recovery_push as push
 from utils.billing_flags import payment_recovery_notification_enabled, trial_decline_push_mode
 from utils.executors import db_executor, run_blocking, stripe_executor
 from utils.notification_dispatch import NotificationIntent, NotificationKind, dispatch_notification
@@ -75,9 +75,10 @@ def _record(outcome: str) -> None:
 
 
 def _read_invoice(invoice_id: str, expand: bool) -> dict[str, Any]:
+    client = billing_reads.recovery_stripe_client()
     if expand:
-        return stripe.Invoice.retrieve(invoice_id, expand=['payment_intent']).to_dict()
-    return stripe.Invoice.retrieve(invoice_id).to_dict()
+        return client.invoices.retrieve(invoice_id, params={'expand': ['payment_intent']}).to_dict()
+    return client.invoices.retrieve(invoice_id).to_dict()
 
 
 async def notification_invoice(latest: Any) -> tuple[str, Mapping[str, Any]]:
@@ -125,7 +126,7 @@ def _retrieve(invoice_id: str, explicit: bool) -> tuple[str, str, str] | str:
     sub_id = invoice.get('subscription') or details.get('subscription')
     if not isinstance(sub_id, str) or not sub_id:
         return 'ineligible'
-    sub = stripe.Subscription.retrieve(sub_id).to_dict()
+    sub = billing_reads.recovery_stripe_client().subscriptions.retrieve(sub_id).to_dict()
     metadata = sub.get('metadata') or {}
     uid = metadata.get('uid')
     customer = sub.get('customer')
@@ -253,7 +254,11 @@ async def drain() -> None:
     for invoice_id in await run_blocking(db_executor, _due):
         try:
             # The original event is stale by morning. Require a live challenge.
-            outcome = await _recover(invoice_id, explicit=False)
+            try:
+                outcome = await _recover(invoice_id, explicit=False)
+            except stripe.InvalidRequestError:
+                # Replaying the same invalid request cannot recover this invoice.
+                outcome = 'ineligible'
             _record(outcome)
             if outcome not in ('disabled', 'deferred'):
                 await run_blocking(db_executor, redis_db.r.zrem, _PENDING, invoice_id)

@@ -341,7 +341,11 @@ def test_workflow_stages_before_first_deploy_and_never_reclones_integration_afte
         return next(s for s in steps if s['name'] == name)
 
     prep = named('Capture ruled integration canary baseline and serving ops')
-    first_deploy = next(s for s in steps if s.get('uses') == 'google-github-actions/deploy-cloudrun@v3')
+    first_deploy = next(
+        s
+        for s in steps
+        if s.get('uses') == 'google-github-actions/deploy-cloudrun@2028e2d7d30a78c6910e0632e48dd561b064884d'
+    )
     assert steps.index(prep) < steps.index(first_deploy)
     candidate = named('Create ruled integration candidate by CAS from serving configuration')
     assert 'candidate' in candidate['run'] and 'runtime-state' in candidate['run']

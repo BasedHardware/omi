@@ -193,10 +193,12 @@ def _authenticate_mcp_token(token: str, request: Optional[Request] = None) -> Op
         _enforce_mcp_deletion_access(user_data["user_id"])
         _enforce_mcp_cutover_access(user_data["user_id"], request)
         schedule_mcp_key_first_used(user_data)
+        raw_scopes = user_data.get("scopes")
+        scopes = list(MCP_LEGACY_API_KEY_SCOPES) if raw_scopes is None else list(raw_scopes)
         return MCPAuthContext(
             uid=user_data["user_id"],
             auth_type="legacy_mcp_key",
-            scopes=list(user_data.get("scopes") or MCP_LEGACY_API_KEY_SCOPES),
+            scopes=scopes,
             app_id=user_data.get("app_id"),
             key_id=user_data.get("key_id"),
             memory_context=_mcp_memory_context_from_auth_data(user_data),
