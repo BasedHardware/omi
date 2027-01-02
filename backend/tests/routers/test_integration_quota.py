@@ -55,13 +55,11 @@ def api(monkeypatch):
     stores.tasks.return_value = []
     stores.process.return_value = MagicMock(id='conversation-1')
     monkeypatch.setattr(integration.conversations_db, 'get_conversations', stores.conversations)
-    monkeypatch.setattr(integration.media_disclosure, 'visible_cards', lambda uid, rows, **kw: rows)
     monkeypatch.setattr(integration, 'history_gate', MagicMock())
     integration.history_gate.HistoryGate.return_value.floor_timestamp.return_value = None
     monkeypatch.setattr(integration, 'search_conversations', stores.search)
     monkeypatch.setattr(integration, 'MemoryService', stores.memories)
     monkeypatch.setattr(integration.action_items_db, 'get_action_items', stores.tasks)
-    monkeypatch.setattr(integration, 'visible_action_items', lambda uid, rows: rows)
     monkeypatch.setattr(integration, 'process_conversation', stores.process)
     monkeypatch.setattr(integration, 'trigger_external_integrations', AsyncMock())
     monkeypatch.setattr(integration, 'process_external_integration_memory', stores.save_memory)
