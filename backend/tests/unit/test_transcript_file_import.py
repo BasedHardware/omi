@@ -402,6 +402,7 @@ _VTT_CUE = 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n'
         pytest.param('notes.txt', 'a' + ' ' * 200_000 + 'b', id='txt-header-whitespace-run'),
         pytest.param('notes.txt', 'Jane' + ' ' * 200_000 + '0:0', id='txt-header-almost-timestamp'),
         pytest.param('notes.txt', 'a:' + ' ' * 200_000, id='txt-label-whitespace-run'),
+        pytest.param('notes.txt', 'a' + ' ' * 200_000 + '：', id='txt-full-width-label-whitespace-run'),
         pytest.param('call.vtt', _VTT_CUE + '<' * 200_000, id='vtt-unclosed-tags'),
         pytest.param('call.vtt', _VTT_CUE + '<v a' * 50_000, id='vtt-unclosed-voices'),
         pytest.param('call.vtt', _VTT_CUE + '<v' + ' ' * 200_000 + 'x', id='vtt-voice-whitespace-run'),
@@ -820,6 +821,56 @@ def test_title_from_filename(filename, title):
 
 
 # --------------------------------------------------------------------------- segments
+
+
+@pytest.mark.parametrize(
+    ('filename', 'text'),
+    [
+        pytest.param(
+            'call.txt', '张三：大家好，我们开始吧。\n李四：合同已经准备好了。\n张三：今天发给客户。\n', id='txt'
+        ),
+        pytest.param(
+            'call.srt',
+            '1\n00:00:01,000 --> 00:00:02,000\n张三：大家好，我们开始吧。\n\n'
+            '2\n00:00:02,000 --> 00:00:03,000\n李四：合同已经准备好了。\n\n'
+            '3\n00:00:03,000 --> 00:00:04,000\n张三：今天发给客户。\n',
+            id='srt',
+        ),
+    ],
+)
+def test_names_before_a_full_width_colon_are_speakers(filename, text):
+    parsed = tf.parse_transcript_file(filename, text.encode('utf-8'))
+
+    assert parsed is not None
+    segments = tf.segments_from_cues(parsed.cues, owner_name='张三', people={'李四': 'person-li'})
+
+    assert [(s.speaker_id, s.is_user, s.person_id, s.text) for s in segments] == [
+        (0, True, None, '大家好，我们开始吧。'),
+        (1, False, 'person-li', '合同已经准备好了。'),
+        (0, True, None, '今天发给客户。'),
+    ]
+
+
+def test_a_one_off_full_width_colon_stays_text():
+    parsed = tf.parse_transcript_file(
+        'notes.txt', '今天讨论了预算。\n\n注意：明天带合同\n\n大家都同意。\n'.encode('utf-8')
+    )
+
+    assert parsed is not None
+    assert [(cue.speaker, cue.text) for cue in parsed.cues][1] == (None, '注意：明天带合同')
+
+
+@pytest.mark.parametrize(
+    ('lines', 'expected'),
+    [
+        (['上午10：30 开会', '下午2：15复盘'], [(None, '上午10：30 开会'), (None, '下午2：15复盘')]),
+        (['发言人1：3个问题', '发言人2：2026年再说'], [('发言人1', '3个问题'), ('发言人2', '2026年再说')]),
+    ],
+)
+def test_a_time_with_a_full_width_colon_is_not_a_speaker(lines, expected):
+    srt = '\n\n'.join(f'{i}\n00:00:0{i},000 --> 00:00:0{i + 1},000\n{line}' for i, line in enumerate(lines, 1))
+
+    assert [(cue.speaker, cue.text) for cue in tf.parse_srt(srt)] == expected
 
 
 def test_segments_number_speakers_and_match_owner_and_people():

@@ -134,7 +134,10 @@ class ParsedTranscript:
 _TIMESTAMP = r'(?:\d{1,3}:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?'
 _TIMESTAMP_RE = re.compile(r'(?:(\d{1,3}):)?(\d{1,2}):(\d{2})(?:[.,](\d{1,3}))?')
 _CUE_TIMING_RE = re.compile(rf'^\s*({_TIMESTAMP})\s*-->\s*({_TIMESTAMP})')
-_LABEL_RE = re.compile(r"^(?P<label>[^\W\d_][^:\n]{0,39}?)\s*:\s+(?P<rest>\S.*)$")
+# Chinese and Japanese write the full-width colon, with no space after it. "10：30" is a time.
+_LABEL_RE = re.compile(
+    r"^(?P<label>[^\W\d_][^:：\n]{0,39}?)\s*(?::\s+|(?:(?<!\d)：|：(?!\d\d(?!\d)))\s*)(?P<rest>\S.*)$"
+)
 # A whole label that is a generic placeholder, not a name: "Speaker 2", "SPEAKER_01",
 # "spk 3", "Participant 1", "Unknown Speaker". It is a speaker even as a one-off, and
 # it names no one, so it never stays in the text. "Speakers" or "Speaker of the House" is not one.
