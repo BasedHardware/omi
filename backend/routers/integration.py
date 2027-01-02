@@ -60,7 +60,7 @@ router = APIRouter()
 def _charge_read_quota(app_id: str, uid: str, policy_name: str) -> None:
     # Per-user first, so a caller already refused there does not spend the app-wide bucket.
     check_rate_limit_inline(f"app:{app_id}:uid:{uid}", policy_name, fail_closed=True)
-    check_rate_limit_inline(f"app:{app_id}", policy_name, fail_closed=True)
+    check_rate_limit_inline(f"app:{app_id}", f"{policy_name}_app", fail_closed=True)
 
 
 def _charge_write_quota(app_id: str, uid: str, policy_name: str) -> None:

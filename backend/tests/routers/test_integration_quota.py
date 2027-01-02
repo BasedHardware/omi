@@ -84,24 +84,28 @@ def api(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    'path,policy,limit',
+    'path,policy,per_user,app_wide',
     [
-        (CONVERSATIONS, 'integration:conversations_read', 60),
-        (SEARCH, 'integration:search', 60),
-        (MEMORIES, 'integration:memories_read', 120),
-        (TASKS, 'integration:tasks_read', 120),
+        (CONVERSATIONS, 'integration:conversations_read', 60, 600),
+        (SEARCH, 'integration:search', 60, 600),
+        (MEMORIES, 'integration:memories_read', 120, 1200),
+        (TASKS, 'integration:tasks_read', 120, 1200),
     ],
 )
-def test_read_quota_is_per_user_and_app_wide(api, path, policy, limit):
-    for _ in range(limit):
+def test_read_quota_is_per_user_and_app_wide(api, path, policy, per_user, app_wide):
+    for _ in range(per_user):
         assert api(path).status_code == 200
-    assert api.spent[('app:app-1:uid:uid-1', policy)] == limit
+    assert api.spent[('app:app-1:uid:uid-1', policy)] == per_user
     refused = api(path)
     assert refused.status_code == 429
     assert refused.headers['Retry-After'] == '3600'
-    # Another user of the same app meets the spent app-wide bucket.
-    assert api(path, uid='uid-2').status_code == 429
-    assert api.spent[('app:app-1', policy)] == limit + 1
+    # A second user succeeds under the 10x app-wide ceiling, until the app-wide ceiling is spent.
+    assert api(path, uid='uid-2').status_code == 200
+    api.spent[('app:app-1', f'{policy}_app')] = app_wide
+    app_refused = api(path, uid='fresh-uid')
+    assert app_refused.status_code == 429
+    assert app_refused.headers['Retry-After'] == '3600'
+    assert api.spent[('app:app-1', f'{policy}_app')] == app_wide + 1
 
 
 @pytest.mark.parametrize(
