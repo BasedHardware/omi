@@ -764,6 +764,14 @@ class _SyncPageState extends State<SyncPage> {
       return statusActionPill(label, color, onTap);
     }
 
+    Widget syncPill() => pill(l.sync, OmiColors.accent, () {
+          if (context.read<ConnectivityProvider>().isConnected) {
+            _handleSyncWals(context, syncProvider);
+          } else {
+            OmiFeedback.error(context, l.internetRequired);
+          }
+        });
+
     final pipeline =
         syncProvider.pipelineStatus(online: context.read<ConnectivityProvider?>()?.isConnected ?? true, rows: pending);
 
@@ -826,6 +834,10 @@ class _SyncPageState extends State<SyncPage> {
           ? '${l.syncSectionUploaded} · ${dur(audio.transcribingSeconds)}'
           : l.syncCardProcessing;
       subtitle = l.syncProcessingBackgroundHint;
+      // A server job that never finishes must not hide the audio still waiting on the phone (#27618).
+      if (audio.hasWaiting) {
+        action = syncPill();
+      }
     } else if (syncProvider.needsAttentionWalsCount > 0) {
       // Failed lists every grouped attention recording, so it is the one count (Pending lists them too).
       title = '${l.activityNeedsAttention} · ${l.captureRecordingsCount(_failed.count)}';
@@ -842,13 +854,7 @@ class _SyncPageState extends State<SyncPage> {
       // Recordings kept for the owner are not in the ready amount; name them once, apart.
       final heldSeconds = _held.unresolved ? null : _held.availableSeconds;
       if (heldSeconds != null) subtitle = heldOnPhoneTitle(heldSeconds, l);
-      action = pill(l.sync, OmiColors.accent, () {
-        if (context.read<ConnectivityProvider>().isConnected) {
-          _handleSyncWals(context, syncProvider);
-        } else {
-          OmiFeedback.error(context, l.internetRequired);
-        }
-      });
+      action = syncPill();
     } else if (heldOnly) {
       // Only after every action the user can take: held audio needs nothing from them here.
       title = audio.allowanceHeldSeconds > 0
