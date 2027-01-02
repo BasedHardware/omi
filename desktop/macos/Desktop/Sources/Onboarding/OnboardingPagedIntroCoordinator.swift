@@ -756,10 +756,7 @@ final class OnboardingPagedIntroCoordinator: ObservableObject {
             """)
 
         let indicatorProjects = projectIndicators.compactMap { row -> String? in
-          guard let path = row["path"] as? String else { return nil }
-          let directory = (path as NSString).deletingLastPathComponent
-          let projectName = (directory as NSString).lastPathComponent
-          return projectName.isEmpty ? nil : projectName
+          (row["path"] as? String).flatMap(OnboardingProjectName.ofBuildFile)
         }
 
         var projectScores: [String: Int] = [:]
@@ -770,7 +767,7 @@ final class OnboardingPagedIntroCoordinator: ObservableObject {
           guard
             let path = row["path"] as? String,
             let folder = row["folder"] as? String,
-            let project = Self.projectLabel(from: path, folder: folder)
+            let project = OnboardingProjectName.ofFile(at: path, in: folder)
           else { continue }
           projectScores[project, default: 0] += 1
         }
@@ -1795,16 +1792,6 @@ final class OnboardingPagedIntroCoordinator: ObservableObject {
     return drafts.filter { seen.insert($0).inserted }
   }
 
-  nonisolated private static func normalizedLocalFilePath(_ path: String) -> String {
-    if path.hasPrefix("~/") { return path }
-
-    let home = FileManager.default.homeDirectoryForCurrentUser.path
-    if path.hasPrefix(home + "/") {
-      return "~/" + path.dropFirst(home.count + 1)
-    }
-    return path
-  }
-
   private func heuristicGoalTitle(_ text: String) -> String {
     var cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
       .replacingOccurrences(of: "\n", with: " ")
@@ -1897,38 +1884,6 @@ final class OnboardingPagedIntroCoordinator: ObservableObject {
     default:
       return nil
     }
-  }
-
-  nonisolated private static func projectLabel(from path: String, folder: String) -> String? {
-    let normalized = normalizedLocalFilePath(path)
-    let components = normalized.split(separator: "/").map(String.init)
-
-    func component(after name: String) -> String? {
-      guard
-        let index = components.firstIndex(where: { $0.caseInsensitiveCompare(name) == .orderedSame }
-        ),
-        index + 1 < components.count
-      else {
-        return nil
-      }
-      return components[index + 1]
-    }
-
-    let candidate: String?
-    switch folder {
-    case "Projects":
-      candidate = component(after: "projects")
-    case "Documents":
-      candidate = component(after: "Documents")
-    default:
-      candidate = nil
-    }
-
-    guard let candidate else { return nil }
-    let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
-    let banned = Set(["Users", "nik", "Documents", "Projects", "Downloads", "Desktop", "Library"])
-    guard !trimmed.isEmpty, !banned.contains(trimmed) else { return nil }
-    return trimmed
   }
 
   private func slug(_ value: String) -> String { Self.nodeSlug(value) }

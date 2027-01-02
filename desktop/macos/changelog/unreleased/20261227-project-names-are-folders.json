@@ -1,0 +1,3 @@
+{
+  "change": "Fixed setup saving the name of a single file in Documents or Projects as if it were a project"
+}
