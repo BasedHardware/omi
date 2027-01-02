@@ -296,6 +296,12 @@ async def _list_earthquakes(params: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _found_message(count: int, params: Dict[str, Any], kind: str) -> str:
+    if count < params["limit"]:
+        return f"Found {count} {kind}(s)."
+    return f"Showing {count} {kind}(s), the limit for this search; more may match."
+
+
 @app.get("/health")
 async def health():
     return {"status": "ok", "service": "omi-usgs-earthquake-app"}
@@ -414,13 +420,14 @@ async def tool_recent_earthquakes(request: Request):
     body, error = await _read_json_body(request)
     if error:
         return error
-    result = await _list_earthquakes(_query_params(body, default_hours=24))
+    params = _query_params(body, default_hours=24)
+    result = await _list_earthquakes(params)
     if "error" in result:
         return ChatToolResponse(success=False, message=result["error"], data=result)
 
     count = result["count"]
     message = (
-        f"Found {count} earthquake event(s)."
+        _found_message(count, params, "earthquake event")
         if count
         else "No USGS earthquake events found for the requested filters."
     )
@@ -463,7 +470,7 @@ async def tool_nearby_earthquakes(request: Request):
 
     count = result["count"]
     message = (
-        f"Found {count} nearby earthquake event(s)."
+        _found_message(count, params, "nearby earthquake event")
         if count
         else "No nearby USGS earthquake events found for the requested filters."
     )
