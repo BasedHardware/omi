@@ -371,6 +371,15 @@ def test_drain_deadline_fits_inside_the_chart_termination_grace():
     assert runtime.DRAIN_DEADLINE_SECONDS + 60 <= 480
 
 
+def test_kubelet_probe_timeout_outlasts_the_supervisor_child_probe():
+    template = (
+        Path(__file__).resolve().parents[2] / 'charts/batch-pipeline-worker/templates/deployment.yaml'
+    ).read_text()
+    assert template.count('\n            timeoutSeconds: 6\n') == 3
+    assert runtime.CHILD_PROBE_SECONDS == 5
+    assert runtime.CHILD_PROBE_SECONDS < 6
+
+
 def test_queue_sampler_stays_fresh_while_pump_is_inside_a_long_batch(monkeypatch):
     monkeypatch.setattr(runtime, 'METRICS_SAMPLE_SECONDS', 0.01)
 
