@@ -19,6 +19,8 @@ source files.
 | Daily summary bounds | `daily_summary_budget.py` | Bounds the job uses: bounded conversation selection for the generator input (pure) and the resume checkpoint. The cursor helpers do synchronous Redis I/O and must be called through `run_blocking(db_executor, ...)`; every one of them is fail-soft, so losing the checkpoint costs a re-walk and never a summary. |
 | Bounded list reads | `list_budget.py` | Request-scoped time and document budget for list GET reads (`FC-bounded-read-exceeds-request-budget`). |
 | Request timeout | `timeout.py` | `TimeoutMiddleware`, the per-request wall-clock budget. |
+| Request deadline | `request_deadline.py` | The absolute deadline a route derives from the middleware's stamps and passes down; nested scopes only tighten it. |
+| Typed errors to HTTP | `account_gate_app.py` | `typed_answer`, the one map from gate, contention, marker, Firestore transport and spent-deadline errors to 409/503/504. Routes add their own mapping only for a different wire contract. |
 | Background execution primitives | `jobs.py`, `deferred_delete.py`, `backoff.py` | Job start helper, single-thread deferred deletion, jittered backoff. Small and dependency-free. |
 
 ## Rules that hold across the package
