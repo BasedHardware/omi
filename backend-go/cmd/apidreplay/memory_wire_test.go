@@ -55,7 +55,7 @@ func memoryCosts(t *testing.T, c parityCase, raw []byte) []docstore.Accounting {
 		if (support || appCase(id) || strings.HasPrefix(id, "convwrite-") || taskCase(id) || ownerCase(id) || chatCase(id) || taskIntegrationCase(id) || desktopCase(id)) && reads.Load() > budget {
 			t.Errorf("read budget exceeded on %s: %d > %d", id, reads.Load(), budget)
 		}
-		if err := meter.compare(c.Then); err != nil {
+		if err := meter.compare(c); err != nil {
 			if legacyCommitShape(c) {
 				t.Logf("COMMIT-PARITY GAP %s: %v", id, err)
 			} else {
