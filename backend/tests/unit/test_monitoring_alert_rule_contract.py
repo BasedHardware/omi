@@ -412,8 +412,8 @@ def test_pusher_degradation_uses_listener_emitter_metrics():
     assert 'job="pusher-metrics"' not in expr
 
     pusher_5xx = _rules(ALERT_SOURCES / "pusher.json")["aew926uoh6o00c"]
-    assert pusher_5xx["noDataState"] == "OK"
-    assert "or vector(0)" in pusher_5xx["data"][0]["model"]["expr"]
+    assert pusher_5xx["noDataState"] == "Alerting"
+    assert "or vector(0)" not in pusher_5xx["data"][0]["model"]["expr"]
 
 
 def test_llm_gateway_alerts_cover_client_black_holes_and_ready_endpoints():
