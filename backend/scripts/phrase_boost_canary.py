@@ -54,9 +54,9 @@ def deployment(name):
 
 
 def scale_plan(spec, reserve):
-    """Only the three qualified primary metrics. Reversible even when HPA status changes."""
+    """Only the two qualified primary metrics. Reversible even when HPA status changes."""
     require(spec['scaleTargetRef']['name'] == MAIN, 'wrong_hpa')
-    expected = (3, 12) if reserve else (2, 11)
+    expected = (4, 12) if reserve else (3, 11)
     require((spec['minReplicas'], spec['maxReplicas']) == expected, 'wrong_bounds')
     require(len(spec['metrics']) == len(CANARY_TARGETS), 'wrong_metrics')
     for metric, (original, target) in zip(spec['metrics'], CANARY_TARGETS):
@@ -258,7 +258,7 @@ def rollback():
 def execute(action, start, fleet):
     if action == 'reserve':
         require(not active_rule()['active'], 'admission_open')
-        require(3 <= fleet <= 12 and deployment(MAIN)['replicas'] == fleet == len(pods(MAIN)), 'fleet_changed')
+        require(4 <= fleet <= 12 and deployment(MAIN)['replicas'] == fleet == len(pods(MAIN)), 'fleet_changed')
         exchange(True)
         # The *old* recommendation may still be stabilized. At K=10 the
         # 10% tolerance by itself can keep all ten primaries indefinitely.
@@ -268,7 +268,7 @@ def execute(action, start, fleet):
     elif action == 'watch':
         require(0 <= time.time() - start < CAP, 'invalid_start')
         require(deployment(PB)['replicas'] == 0 and not pods(PB), 'arm_before_start')
-        require(2 <= len(pods(MAIN)) < fleet <= 12, 'slot_not_drained')
+        require(3 <= len(pods(MAIN)) < fleet <= 12, 'slot_not_drained')
         require(not active_rule()['active'], 'premature_admission')
         try:
             status = observe(start)
@@ -285,7 +285,7 @@ def execute(action, start, fleet):
         require(not pods(PB) and deployment(PB)['replicas'] == 0, 'slot_still_occupied')
         scale_plan(hpa()['spec'], True)
         controls = pods(MAIN)
-        require(len(controls) == deployment(MAIN)['replicas'] >= 3, 'primary_count')
+        require(len(controls) == deployment(MAIN)['replicas'] >= 4, 'primary_count')
         for pod in controls:
             require(ready(pod), 'primary_not_ready')
             (container,) = [c for c in pod['spec']['containers'] if c['name'] == 'worker']

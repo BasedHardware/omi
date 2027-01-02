@@ -46,7 +46,7 @@ Pending; the primary instance keeps queue sampling and the HPA. */}}
 {{- end -}}
 {{- if lt (int .Values.t4Fallback.replicas) 0 -}}{{- fail "t4Fallback.replicas must be >= 0" -}}{{- end -}}
 {{- if gt (int .Values.t4Fallback.processes) 2 -}}{{- fail "t4Fallback.processes must be in [1,2]: three model chains are not qualified on 16 GB of T4 VRAM" -}}{{- end -}}
-{{- $instances = append $instances (dict "name" (printf "%s-t4" .Release.Name) "nodeSelector" (mergeOverwrite (deepCopy .Values.nodeSelector) (dict "cloud.google.com/gke-nodepool" $t4)) "imageDigest" .Values.t4Fallback.imageDigest "fixedReplicas" (int .Values.t4Fallback.replicas) "processes" (int .Values.t4Fallback.processes) "pipelineDepth" (int .Values.t4Fallback.pipelineDepth) "preserveLiveEnv" (.Values.t4Fallback.preserveLiveEnv | default list)) -}}
+{{- $instances = append $instances (dict "name" (printf "%s-t4" .Release.Name) "nodeSelector" (mergeOverwrite (deepCopy .Values.nodeSelector) (dict "cloud.google.com/gke-nodepool" $t4)) "imageDigest" .Values.t4Fallback.imageDigest "fixedReplicas" (int .Values.t4Fallback.replicas) "processes" (int .Values.t4Fallback.processes) "pipelineDepth" (int .Values.t4Fallback.pipelineDepth) "ioConcurrency" .Values.t4Fallback.ioConcurrency "preserveLiveEnv" (.Values.t4Fallback.preserveLiveEnv | default list)) -}}
 {{- end -}}
 {{- with .Values.borrowedNodePools -}}
 {{- if .enabled -}}
@@ -122,8 +122,8 @@ replica count, an extra pod label and its selector (its own instance name). */ -
 {{- if or (not $a.enabled) $a.balancedPools.enabled .Values.cpuCanary.enabled .Values.borrowedNodePools.enabled (lt $min 2) (lt (int .Values.replicaCount) 2) -}}
 {{- fail "phraseBoostCanary needs a single primary HPA with a control and a reserved slot" -}}
 {{- end -}}
-{{- if not (and $a.useClaimableReady $a.claimableExcludesDeep $a.useGpuStageBusy $a.scheduledFloor (eq $readyTarget 41) (eq $chainTarget 0.56)) -}}
-{{- fail "phraseBoostCanary requires the reviewed foreground (41), GPU stage (0.56) and scheduled floor adapter rules" -}}
+{{- if not (and $a.useClaimableReady $a.claimableExcludesDeep $a.useGpuStageBusy (eq $readyTarget 41) (eq $chainTarget 0.72)) -}}
+{{- fail "phraseBoostCanary requires the reviewed foreground (41) and GPU stage (0.72) adapter rules" -}}
 {{- end -}}
 {{- if .Release.IsUpgrade -}}
 {{- fail "phraseBoostCanary requires an ordered reserve/drain/start, never a one-shot Helm upgrade" -}}

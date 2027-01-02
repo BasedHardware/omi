@@ -265,13 +265,13 @@ def test_environment_values_render_worker_identity_and_gpu_pool(
             'synthetic-worker',
             'synthetic-worker-t4',
         ]
-        assert deployment['spec']['replicas'] == 3  # Preserve the approved live floor for HPA.
+        assert deployment['spec']['replicas'] == 4  # Preserve the approved live floor for HPA.
         hpa = next(
             doc['spec']
             for doc in yaml.safe_load_all(result.stdout)
             if doc and doc['kind'] == 'HorizontalPodAutoscaler' and doc['metadata']['name'] == 'synthetic-worker'
         )
-        assert hpa['minReplicas'] == 3 and hpa['maxReplicas'] == 12
+        assert hpa['minReplicas'] == 4 and hpa['maxReplicas'] == 12
         assert 'omi.ai/required-companion-deployment' not in deployment['metadata'].get('annotations', {})
     else:
         assert len(deployments) == 1 and deployment['spec']['replicas'] == 1
@@ -558,50 +558,11 @@ def test_production_gmp_trims_stage_buckets_but_keeps_hpa_inputs():
         assert not drops('omi_batch_pipeline_metrics_refreshed_at_seconds')
 
 
-def test_production_hpa_reads_the_scheduled_floor_and_rolls_back_without_it():
-    """SCA-5987: prod adds the adapter's time-of-day floor as a third HPA signal at
-    target 1 (the value is the replica count); false is the HPA-only rollback."""
-    metrics = {}
-    for setting in ('true', 'false'):
-        result = render_prod('--set', f'autoscaling.scheduledFloor={setting}')
-        assert result.returncode == 0, result.stderr
-        hpa = by_name([doc for doc in yaml.safe_load_all(result.stdout) if doc], 'HorizontalPodAutoscaler')
-        metrics[setting] = hpa['synthetic-worker']['spec']['metrics']
-    assert metrics['true'][:2] == metrics['false'] and len(metrics['false']) == 2
-    floor = metrics['true'][2]['external']
-    assert floor['metric']['name'] == 'omi_batch_pipeline_scheduled_floor_replicas'
-    # Same release scope as the backlog signal, so the one fleet floor is read once.
-    assert floor['metric']['selector'] == metrics['true'][0]['external']['metric']['selector']
-    assert floor['target'] == {'type': 'AverageValue', 'averageValue': '1'}
-    borrow = by_name([d for d in yaml.safe_load_all(render_prod().stdout) if d], 'HorizontalPodAutoscaler')
-    assert len(borrow['synthetic-worker-borrow']['spec']['metrics']) == 2  # one fleet floor, read once
-    assert (
-        yaml.safe_load((CHART / 'prod_omi_batch-pipeline-worker_values.yaml').read_text())['autoscaling'][
-            'scheduledFloor'
-        ]
-        is True
-    )
-    assert yaml.safe_load((CHART / 'values.yaml').read_text())['autoscaling']['scheduledFloor'] is False
-
-
-def test_scheduled_floor_refuses_balanced_pools():
-    result = render(
-        *enabled_arguments(),
-        '--set',
-        'autoscaling.enabled=true,autoscaling.scheduledFloor=true,autoscaling.balancedPools.enabled=true,'
-        'autoscaling.minReplicas=2,autoscaling.maxReplicas=24',
-    )
-    assert result.returncode != 0 and 'scheduledFloor' in result.stderr
-
-
-def test_production_cutover_preserves_single_od_hpa_min3_max12():
-    # Production uses one HPA on the on-demand pool, with a floor of 3 (one L4 per zone) and ceiling of 12.
+def test_production_cutover_preserves_single_od_hpa_min4_max12():
     # The floor is config: replicaCount and minReplicas move together.
     # The stockout borrower (below) is extra and never part of this floor.
     values = yaml.safe_load((CHART / 'prod_omi_batch-pipeline-worker_values.yaml').read_text())
-    assert values['replicaCount'] == values['autoscaling']['minReplicas'] == 3
-    # The floor keeps one worker per zone (a/b/c) and alone carries the 7-day live /v2/embedding
-    # peak (16.05 req/s, ro-prod 2026-12-19) inside the 6 req/s per-L4 Bench B proof (SCA-5987).
+    assert values['replicaCount'] == values['autoscaling']['minReplicas'] == 4
     assert values['autoscaling']['minReplicas'] >= len(('us-central1-a', 'us-central1-b', 'us-central1-c'))
     assert values['liveEmbedding']['enabled'] is True
     assert 16.05 / values['autoscaling']['minReplicas'] <= 6.0
@@ -609,7 +570,12 @@ def test_production_cutover_preserves_single_od_hpa_min3_max12():
     assert result.returncode == 0, result.stderr
     docs = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
     hpas = by_name(docs, 'HorizontalPodAutoscaler')
-    assert hpas['synthetic-worker']['spec']['minReplicas'] == 3
+    primary = hpas['synthetic-worker']['spec']
+    assert len(primary['metrics']) == 2
+    assert primary['metrics'][1]['external']['target']['averageValue'] == '0.72'
+    assert primary['behavior']['scaleDown']['stabilizationWindowSeconds'] == 3600
+    assert primary['behavior']['scaleDown']['policies'] == [{'type': 'Pods', 'value': 1, 'periodSeconds': 600}]
+    assert primary['minReplicas'] == 4
     assert hpas['synthetic-worker']['spec']['maxReplicas'] == 12
     assert not [name for name in hpas if name.endswith('-spot')]
     pod = by_name(docs, 'Deployment')['synthetic-worker']['spec']['template']['spec']
@@ -619,13 +585,14 @@ def test_production_cutover_preserves_single_od_hpa_min3_max12():
     # The T4 stockout fallback ships at zero replicas with no HPA.
     assert by_name(docs, 'Deployment')['synthetic-worker-t4']['spec']['replicas'] == 0
     assert 'synthetic-worker-t4' not in hpas
-    # Prod L4 workers run two pump processes; the T4 sibling stays at one.
-    for name, processes in (('synthetic-worker', '2'), ('synthetic-worker-t4', '1')):
+    # Prod L4 workers run three pump processes; the T4 sibling stays at one.
+    for name, processes in (('synthetic-worker', '3'), ('synthetic-worker-t4', '1')):
         container = by_name(docs, 'Deployment')[name]['spec']['template']['spec']['containers'][0]
         env = {v['name']: v.get('value') for v in container['env']}
         assert env['BATCH_PIPELINE_WORKER_PROCESSES'] == processes
-        # Three pump lanes per process on L4; the slower T4 sibling keeps two.
-        assert env['BATCH_PIPELINE_WORKER_PIPELINE_DEPTH'] == ('3' if processes == '2' else '2')
+        assert env.get('BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT') == ('6G' if processes == '3' else None)
+        assert env['BATCH_PIPELINE_WORKER_IO_CONCURRENCY'] == ('5' if processes == '3' else '3')
+        assert env['BATCH_PIPELINE_WORKER_PIPELINE_DEPTH'] == ('4' if processes == '3' else '2')
 
 
 def worker_envs(result):
@@ -784,7 +751,6 @@ def test_prod_borrower_runs_only_on_parakeet_nodes_and_yields_fast():
     hpa = by_name(docs, 'HorizontalPodAutoscaler')['synthetic-worker-borrow']['spec']
     od_hpa = by_name(docs, 'HorizontalPodAutoscaler')['synthetic-worker']['spec']
     assert (hpa['minReplicas'], hpa['maxReplicas']) == (1, 3)
-    # Same demand signals as OD; the scheduled floor stays on the OD HPA only.
     assert hpa['metrics'] == od_hpa['metrics'][:2]
     assert 'synthetic-worker-borrow' in by_name(docs, 'PodMonitoring')
     # Parakeet itself never gets a class, so it keeps priority 0 over borrowers.
@@ -978,9 +944,9 @@ def test_production_worker_policy_binding_matches_accepted_identity():
     assert env['BATCH_PIPELINE_ENABLED'] == 'false'
     assert env['BATCH_PIPELINE_API_URL'] == config['worker']['apiUrl'] == config['worker']['audience']
     assert env['BATCH_PIPELINE_WORKER_AUDIENCE'] == config['worker']['audience']
-    assert docs['Deployment']['spec']['replicas'] == 3  # Keep the HPA floor through Helm upgrades.
+    assert docs['Deployment']['spec']['replicas'] == 4  # Keep the HPA floor through Helm upgrades.
     hpa = docs['HorizontalPodAutoscaler']['spec']
-    assert hpa['minReplicas'] == 3 and hpa['maxReplicas'] == 12
+    assert hpa['minReplicas'] == 4 and hpa['maxReplicas'] == 12
 
 
 @pytest.mark.parametrize('enabled', [False, True])
@@ -1532,7 +1498,7 @@ def test_t4_fallback_refuses_three_processes():
 
 
 # SCA-6800: one fixed-size 3-core sibling of the primary GPU worker, default off.
-CPU_CANARY_ON = ('--set', 'cpuCanary.enabled=true,cpuCanary.mainReplicasWhenEnabled=2')
+CPU_CANARY_ON = ('--set', 'cpuCanary.enabled=true,cpuCanary.mainReplicasWhenEnabled=3')
 PROD_PRESERVED = yaml.safe_load((CHART / 'prod_omi_batch-pipeline-worker_values.yaml').read_text())['worker'][
     'preserveLiveEnv'
 ]
@@ -1782,11 +1748,11 @@ def test_cpu_canary_takes_one_worker_from_the_primary_and_nothing_else(tmp_path)
     assert off.returncode == 0 and on.returncode == 0, on.stderr
     primary_off = document_text(off, 'Deployment', 'synthetic-worker')
     primary_on = document_text(on, 'Deployment', 'synthetic-worker')
-    assert primary_on == primary_off.replace('  replicas: 3\n', '  replicas: 2\n', 1)
+    assert primary_on == primary_off.replace('  replicas: 4\n', '  replicas: 3\n', 1)
     assert primary_on != primary_off
     hpa_off = yaml.safe_load(document_text(off, 'HorizontalPodAutoscaler', 'synthetic-worker'))
     hpa_on = yaml.safe_load(document_text(on, 'HorizontalPodAutoscaler', 'synthetic-worker'))
-    assert hpa_on['spec']['minReplicas'] == 2
+    assert hpa_on['spec']['minReplicas'] == 3
     hpa_on['spec']['minReplicas'] = hpa_off['spec']['minReplicas']
     assert hpa_on == hpa_off
     # Every other workload renders byte for byte as before.
@@ -1938,7 +1904,7 @@ def test_prod_claimable_and_chain_switches_are_independent(excludes_deep, gpu_st
 def test_prod_sizes_chain_on_gpu_stage_and_rollback_changes_only_chain_names():
     # SCA-5987 (David, 2026-12-17): prod sizes the chain metric on GPU leaf stage
     # time. Rollback (useGpuStageBusy=false) is HPA-only: it restores the
-    # worker_flight metric name and changes nothing else, target 0.56 included.
+    # worker_flight metric name and changes nothing else, target 0.72 included.
     def rendered(*args):
         result = render_prod(*args)
         assert result.returncode == 0, result.stderr
@@ -1951,7 +1917,7 @@ def test_prod_sizes_chain_on_gpu_stage_and_rollback_changes_only_chain_names():
         metric = chain['external']['metric']
         assert metric['name'] == 'omi_batch_pipeline_gpu_stage_busy_seconds'
         assert metric['selector']['matchLabels'] == {'namespace': 'prod-omi-backend'}
-        assert chain['external']['target'] == {'type': 'AverageValue', 'averageValue': '0.56'}
+        assert chain['external']['target'] == {'type': 'AverageValue', 'averageValue': '0.72'}
         metric['name'] = 'omi_batch_pipeline_gpu_chain_busy_seconds'
     assert rendered('--set', 'autoscaling.useGpuStageBusy=false') == expected
     # A string "false" is truthy; the chart must refuse it rather than keep the new signal.

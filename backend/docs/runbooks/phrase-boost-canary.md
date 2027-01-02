@@ -25,7 +25,7 @@ proxy, flag deactivation and rollout operations before starting.
 2. Generate the adapter overlay in a private directory. Pass it last to the
    normal adapter render, use `scripts/diff_prod_adapter.py --phrase-boost`
    with the usual live captures and review the diff before the adapter update.
-   Verify all three new external API reads and fresh kube-state-metrics.
+   Verify both new external API reads and fresh kube-state-metrics.
    Leave the original rules installed.
 
    ```sh
@@ -38,9 +38,9 @@ proxy, flag deactivation and rollout operations before starting.
    target T this yields max(0, ceil(D/T) − 1). Inside the original 10% HPA
    tolerance it returns the existing control count. Outside, the same
    absolute gap also exceeds the smaller control pool's tolerance. Verify
-   this tolerance on the controller. The three recommendations compete by
-   maximum, with 2–11 controls plus one canary replacing 3–12 primaries.
-   The scheduled 6/10 floors become 5/9. Sampling still caps at 984 units.
+   this tolerance on the controller. The two recommendations compete by
+   maximum, with 3–11 controls plus one canary replacing 4–12 primaries.
+   Sampling still caps at 984 units.
    Missing demand or stale scale yields no recommendation.
 3. Use the reviewed worker release overrides and pinned image digest with
    `helm template --dry-run=server` to preserve live bindings. Add
@@ -52,9 +52,9 @@ proxy, flag deactivation and rollout operations before starting.
    the entire render could start the canary before a slot has drained.
 4. Record FLEET from the settled primary replica count. Run
    `python -m scripts.phrase_boost_canary reserve --fleet "$FLEET" --execute`.
-   This exchanges HPA bounds and all three metrics under resourceVersion
+   This exchanges HPA bounds and both metrics under resourceVersion
    and relinquishes one existing slot if the HPA has not done so yet.
-   Verify all three HPA readings and wait for the removed pod to disappear,
+   Verify both HPA readings and wait for the removed pod to disappear,
    including termination. If demand rebounded or capacity did not drain,
    keep the sibling at zero and restore the saved HPA under a fresh check.
    Never start it on top of the previous count.
@@ -128,6 +128,6 @@ python -m scripts.phrase_boost_canary cleanup --since "$FULL_SINCE" --execute
 
 Verify the parked Deployment and PodMonitoring are gone. Remove the temporary
 adapter overlay with the normal reviewed adapter rollback after checking
-`--rollback-target` against live HPAs. Verify the three original reads and
+`--rollback-target` against live HPAs. Verify the two original reads and
 unchanged normal scaling. Retire the temporary chart and controller code in
 the cleanup change. Ship owns the parent verification.

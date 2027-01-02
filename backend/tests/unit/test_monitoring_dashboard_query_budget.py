@@ -236,3 +236,13 @@ def test_incident_boards_default_to_manual_refresh():
     for path in INCIDENT_MANUAL_REFRESH:
         doc = json.loads(path.read_text())
         assert doc.get("refresh") == "", f"{path.name} should default to manual refresh"
+
+
+def test_weekly_gpu_yield_includes_completed_cohere_audio():
+    doc = json.loads(WEEKLY.read_text())
+    targets = [target for panel in _iter_panels(doc["panels"]) for target in panel.get("targets", [])]
+    [yield_query] = [t["expr"] for t in targets if t.get("legendFormat") == "Audio h per GPU h"]
+    assert 'stage="primary"' in yield_query
+    assert 'omi_go_batch_cohere_audio_seconds_total{' in yield_query
+    assert 'outcome="completed"' in yield_query and "or vector(0)" in yield_query
+    assert "DCGM_FI_DEV_GPU_UTIL" in yield_query

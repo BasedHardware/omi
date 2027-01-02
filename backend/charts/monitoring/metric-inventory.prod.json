@@ -2263,7 +2263,6 @@
   "declared_metrics": [
     "llm_gateway_spoken_task_dates_attempts_total",
     "llm_gateway_spoken_task_dates_cost_micro_usd_total",
-    "omi:batch_gpu_auto_floor_peak",
     "omi_listen_audio_hold_after_close_oldest_seconds",
     "omi_listen_session_audio_seconds_total",
     "omi_listen_background_stt_custody_faults_total",
