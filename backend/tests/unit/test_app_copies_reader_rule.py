@@ -247,8 +247,8 @@ def test_a_persona_whose_prompt_is_made_too_reads_them(condensed, unreadable, mo
 
 
 @pytest.mark.parametrize('error', [RuntimeError(), ConversationMarkersUnavailable()])
-def test_a_refresh_that_failed_after_the_read_releases_its_mark(condensed, monkeypatch, error):
-    assert _refresh(monkeypatch, FIRST, update=error) == ['set', 'failed', 'clear']
+def test_a_refresh_that_failed_after_the_read_waits_for_tomorrow(condensed, monkeypatch, error):
+    assert _refresh(monkeypatch, FIRST, update=error) == ['set', 'failed']
 
 
 def test_only_one_of_two_refreshes_that_start_together_goes_on(condensed, monkeypatch):

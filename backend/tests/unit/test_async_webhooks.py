@@ -707,3 +707,25 @@ async def test_only_non_live_transient_failures_back_off(monkeypatch, kind, stat
     retries = kind == 'button' and status == 503
     assert client.post.await_count == (3 if retries else 1)
     assert [c.args[0] for c in sleep.await_args_list] == ([1, 5] if retries else [])
+
+
+@pytest.mark.asyncio
+async def test_audio_webhook_transient_chunk_failure_continues_remaining_chunks(monkeypatch):
+    client, sleep = AsyncMock(), AsyncMock()
+    client.post.side_effect = [MagicMock(status_code=503), MagicMock(status_code=200)]
+    breaker = MagicMock()
+    breaker.allow_request.return_value = True
+    monkeypatch.setattr(webhooks_module, 'get_pinned_delivery_client', lambda: client)
+    monkeypatch.setattr(webhooks_module, 'get_webhook_circuit_breaker', lambda url: breaker)
+    monkeypatch.setattr(webhooks_module, '_get_dev_webhook_retry_delays', lambda: (1, 5))
+    monkeypatch.setattr(asyncio, 'sleep', sleep)
+
+    sample_rate = 8000
+    chunk_size = sample_rate * 2
+    payload = bytearray(b'\x11' * chunk_size + b'\x22' * 100)
+    await send_audio_bytes_developer_webhook('owner', sample_rate, payload)
+
+    assert client.post.await_count == 2
+    assert sleep.await_count == 0
+    assert breaker.record_failure.call_count == 1
+    assert breaker.record_success.call_count == 1

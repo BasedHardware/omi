@@ -94,7 +94,7 @@ def test_a_refresh_that_failed_frees_only_the_gate_it_closed(monkeypatch):
 
 
 @pytest.mark.parametrize('failure', [None, 'exception', 'unsaved'])
-def test_persona_batch_limits_parallelism_and_releases_failed_mark(monkeypatch, failure):
+def test_persona_batch_limits_parallelism_and_keeps_daily_mark_after_read(monkeypatch, failure):
     active = peak = completed = 0
     personas = [{'id': index, 'private_sources': 'public_only'} for index in range(8)]
 
@@ -119,10 +119,17 @@ def test_persona_batch_limits_parallelism_and_releases_failed_mark(monkeypatch, 
     monkeypatch.setattr(apps, 'set_persona_update_timestamp', Mock(return_value='mark'))
     monkeypatch.setattr(apps, 'clear_persona_update_timestamp', clear)
     monkeypatch.setattr(apps, 'update_persona_prompt', update)
-    apps.update_personas_async('owner')
+    try:
+        previous_loop = asyncio.get_event_loop()
+    except RuntimeError:
+        previous_loop = None
+    try:
+        apps.update_personas_async('owner')
+    finally:
+        asyncio.set_event_loop(previous_loop)
     assert completed == 8
     assert peak == 4
-    if failure:
-        clear.assert_called_once_with('owner', 'mark')
-    else:
-        clear.assert_not_called()
+    # A failed persona refresh after the conversation read must not reopen the
+    # once-a-day gate, or a persistently failing persona re-runs sibling LLM work
+    # on every subsequent memory write.
+    clear.assert_not_called()

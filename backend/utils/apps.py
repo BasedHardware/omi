@@ -56,7 +56,7 @@ from config.pusher_creator_filter import creator_filter_first_enabled
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversations import get_conversations
 from database._client import db as firestore_db
-from utils.persona_refresh import prompt_is_refreshed, refresh_all
+from utils.async_tasks import gather_safe
 from utils.memory.memory_service import MemoryService
 from database.redis_db import (
     get_app_cache_by_id,
@@ -1248,13 +1248,17 @@ def _persona_gate_zone(uid: str):
         return None
 
 
+def _prompt_is_refreshed(persona: Dict[str, Any]) -> bool:
+    """Only the description waits when the owner typed the prompt or it came from posts."""
+    return omi_writes_prompt(persona) or 'description' not in (persona.get('persona_rebuild') or [])
+
+
 def update_personas_async(uid: str):
     if not generated_compute_allowed(uid, 'persona_clone', allow_byok=False):
         return
     if not can_update_persona(uid):
         logger.info(f"[PERSONAS] Rate limited - uid={uid} already updated today")
         return
-
     logger.info(f"[PERSONAS] Starting persona updates in background thread for uid={uid}")
     personas = get_omi_personas_by_uid_db(uid)
     if personas:
@@ -1264,21 +1268,16 @@ def update_personas_async(uid: str):
             return
 
         async def _batch():
-            private = any(
-                persona.get('private_sources') != 'public_only' and prompt_is_refreshed(persona) for persona in personas
-            )
+            # Read once, before anything is generated: a failed read then costs no generation and not the day.
+            private = any(p.get('private_sources') != 'public_only' and _prompt_is_refreshed(p) for p in personas)
             try:
                 recent = await _recent_conversations(uid) if private else None
             except ConversationMarkersUnavailable:
                 await run_blocking(db_executor, clear_persona_update_timestamp, uid, mark)
                 logger.warning(f"[PERSONAS] Conversations could not be read for uid={uid}")
                 return
-            saved = False
-            try:
-                saved = await refresh_all(update_persona_prompt(persona, recent=recent) for persona in personas)
-            finally:
-                if not saved:
-                    await run_blocking(db_executor, clear_persona_update_timestamp, uid, mark)
+            updates = (update_persona_prompt(p, recent=recent) for p in personas)
+            await gather_safe(*updates, label='persona_refresh', max_concurrency=4)
 
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
@@ -1393,7 +1392,7 @@ async def update_persona_prompt(persona: Dict[str, Any], *, recent: Optional[Lis
     describe = 'description' in (persona.get('persona_rebuild') or [])
     fields: Dict[str, Any] = {'updated_at': datetime.now(timezone.utc)}
     posts_missing = False
-    if prompt_is_refreshed(persona):
+    if _prompt_is_refreshed(persona):
         fields['persona_prompt'], posts_missing = await _refreshed_prompt(persona, recent)
     if describe:
         fields['description'] = await run_blocking(

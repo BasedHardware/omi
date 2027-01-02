@@ -783,7 +783,15 @@ async def send_audio_bytes_developer_webhook(uid: str, sample_rate: int, data: b
     lock = await _get_audio_bytes_send_lock(uid)
     async with lock:
         try:
-            for chunk in _iter_audio_bytes_chunks(data, sample_rate):
+            had_failure = False
+            any_succeeded = False
+            for idx, chunk in enumerate(_iter_audio_bytes_chunks(data, sample_rate)):
+                if idx > 0 and not cb.allow_request():
+                    logger.info(
+                        f'send_audio_bytes_developer_webhook: circuit breaker open for {_redact_webhook_url(webhook_url)[:80]}'
+                    )
+                    had_failure = True
+                    break
                 response = await _post_dev_webhook(
                     'send_audio_bytes_developer_webhook',
                     webhook_url,
@@ -793,6 +801,7 @@ async def send_audio_bytes_developer_webhook(uid: str, sample_rate: int, data: b
                     live=True,
                 )
                 if not (200 <= response.status_code < 300):
+                    had_failure = True
                     cb.record_failure()
                     should_disable = await run_blocking(
                         db_executor,
@@ -803,9 +812,14 @@ async def send_audio_bytes_developer_webhook(uid: str, sample_rate: int, data: b
                         f'HTTP {response.status_code}',
                     )
                     await _handle_dev_webhook_disable(uid, WebhookType.audio_bytes, should_disable)
-                    return
-            cb.record_success()
-            await run_blocking(db_executor, record_dev_webhook_success, uid, WebhookType.audio_bytes)
+                    if should_disable:
+                        return
+                    continue
+                any_succeeded = True
+            if any_succeeded:
+                cb.record_success()
+            if not had_failure:
+                await run_blocking(db_executor, record_dev_webhook_success, uid, WebhookType.audio_bytes)
         except Exception as e:
             if _is_privacy_blocked(e) or isinstance(e, DeliveryCheckUnavailable):
                 cb.release_unused_probe()

@@ -217,6 +217,7 @@ class Pump:
         # so a shutdown deadline can refund work it will not finish.
         self._held: dict[str, tuple[Any, LeasedWork]] = {}
         self._maintenance = asyncio.Lock()
+        self._renew_semaphore = asyncio.Semaphore(4)
         self._normal_flights = 0
         self.timings = timings or StageTimings()
 
@@ -326,11 +327,9 @@ class Pump:
             except asyncio.TimeoutError:
                 pass
 
-            sem = asyncio.Semaphore(4)
-
             async def renew_one(lease: LeasedWork):
                 try:
-                    async with sem:
+                    async with self._renew_semaphore:
                         valid = await asyncio.wait_for(
                             self._run_blocking(
                                 'renew',

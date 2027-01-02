@@ -620,7 +620,7 @@ def _stripe_status(subscription_id, *, attempts: int = 3) -> str | None:
                 attempt + 1,
                 type(error).__name__,
             )
-            if isinstance(error, (stripe.InvalidRequestError, stripe.AuthenticationError)):
+            if isinstance(error, (stripe.InvalidRequestError, stripe.AuthenticationError, stripe.PermissionError)):
                 break
             if attempt + 1 < attempts:
                 time.sleep(0.5 * (attempt + 1))
