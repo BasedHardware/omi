@@ -1,6 +1,6 @@
 package rowvisible
 
-// Ports of utils/conversations/home_titles.py (untitled_pending, notes_pending) and
+// Ports of utils/conversations/home_titles.py (notes_pending) and
 // utils/summary_quality.py (valid_title, safe_body and their patterns), with the Python
 // string semantics they rely on.
 
@@ -9,14 +9,6 @@ import (
 	"strings"
 	"unicode/utf8"
 )
-
-func untitledPending(structured any) bool {
-	var title any
-	if m, ok := structured.(map[string]any); ok {
-		title = m["title"]
-	}
-	return !strNonBlank(title) || notesPending(structured)
-}
 
 func notesPending(structured any) bool {
 	m, ok := structured.(map[string]any)

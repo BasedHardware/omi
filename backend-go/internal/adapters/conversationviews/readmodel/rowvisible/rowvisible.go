@@ -52,7 +52,7 @@ func Visible(fields map[string]any, o readmodel.Visibility) (bool, error) {
 	if truthy(fields["dream_duplicate_of"]) || bridgeHidden(fields, now) {
 		return false, nil
 	}
-	if o.Presentation && hiddenLegacyRecording(fields) {
+	if o.Presentation && HiddenLegacyRecording(fields) {
 		return false, nil
 	}
 	hidden, err := settlingFragment(fields, now, o.ShowHeld)
@@ -230,17 +230,13 @@ func settlingFragment(d map[string]any, now float64, showHeld bool) (bool, error
 
 // --- home_titles.hidden_legacy_recording ---
 
-// hiddenLegacyRecording reports a completed batch recording from before Go checkpoints
-// that has no title, notes, projection or words. Nothing will ever fill it in.
-func hiddenLegacyRecording(row map[string]any) bool {
+// HiddenLegacyRecording reports a completed batch recording from before Go checkpoints
+// that has no words or notes and nothing its owner kept. Nothing will ever fill it in.
+func HiddenLegacyRecording(row map[string]any) bool {
 	owner := row["record_lane_owner"]
 	if truthy(row["go_recording_state"]) || row["status"] != "completed" ||
 		(owner != any("batch_live_v1") && owner != any("batch_sync_v1")) ||
-		strNonBlank(row["user_title"]) || truthy(row["record_projection_revision"]) {
-		return false
-	}
-	if structured, ok := row["structured"].(map[string]any); ok &&
-		(strNonBlank(structured["title"]) || strNonBlank(structured["overview"])) {
+		truthy(row["record_projection_revision"]) || userCurated(row) || !notesPending(row["structured"]) {
 		return false
 	}
 	segments, _ := row["transcript_segments"].([]any)

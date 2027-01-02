@@ -544,6 +544,11 @@ def test_a_blocked_row_level_stand_in_stays_noise(monkeypatch, blocked, empty_no
         ({"structured": {"title": "Meeting"}}, False),
         ({"user_title": "My recording"}, False),
         ({"go_recording_state": "transcribing"}, False),
+        ({"structured": {"title": "Discussion notes"}}, True),
+        ({"structured": {"action_items": [{"description": "Call Ana"}]}}, False),
+        ({"starred": True}, False),
+        ({"has_photos": True}, False),
+        ({"folder_user_set": True}, False),
     ],
 )
 def test_legacy_recording_visibility(fields, hidden):

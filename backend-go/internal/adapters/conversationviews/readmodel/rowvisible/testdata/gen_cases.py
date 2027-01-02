@@ -245,6 +245,28 @@ EXTRAS['raise-provenance-dict'] = {**SETTLING_MINIMUM, 'structured': {'title_pro
 EXTRAS['raise-provenance-list'] = {**SETTLING_MINIMUM, 'structured': {'title_provenance': ['server_minimum']}}
 EXTRAS['raise-owner-batch'] = {**SETTLING_BATCH, 'record_lane_owner': UNHASHABLE}
 EXTRAS['raise-owner-beside-minimum'] = {**SETTLING_MINIMUM, 'record_lane_owner': UNHASHABLE}
+# home_titles.hidden_legacy_recording: batch rows from before Go checkpoints, long past settling.
+for name, overlay in {
+    'empty': {'structured': {}},
+    'placeholder-title': {'structured': {'title': 'Discussion notes'}},
+    'real-title': {'structured': {'title': 'Garden plans'}},
+    'overview': {'structured': {'overview': 'We planned the garden.'}},
+    'tasks-only': {'structured': {'action_items': [{'description': 'Buy seeds'}]}},
+    'blank-words': {'structured': {}, 'transcript_segments': [{'text': ' '}]},
+    'words': {'structured': {}, 'transcript_segments': [{'text': 'hello'}]},
+    'projected': {'structured': {}, 'record_projection_revision': 1},
+    'checkpoint': {'structured': {}, 'go_recording_state': 'transcribing'},
+    'starred': {'structured': {}, 'starred': True},
+    'photos': {'structured': {}, 'has_photos': True},
+    'folder': {'structured': {}, 'folder_user_set': True},
+    'in-progress': {'structured': {}, 'status': 'in_progress'},
+}.items():
+    EXTRAS[f'legacy-recording-{name}'] = {
+        'record_lane_owner': 'batch_live_v1',
+        'started_at': ago(days=3, minutes=5),
+        'finished_at': ago(days=3),
+        **overlay,
+    }
 EXTRAS['raise-owner-in-hold'] = {
     **SETTLING_MINIMUM,
     'started_at': None,
