@@ -498,7 +498,6 @@
   "sync-backlog-fleet-snapshot": "config_switch",
   "sync_upload_tail_gpu_priority": "rollout",
   "synced_audio_retention_existing_off": "config_switch",
-  "tombstone_check_written_rows": "rollout",
   "vendor_recognizer_on_opened_app": "rollout",
   "wal_index_journal": "rollout",
   "watch_copy_dedupe_off": "config_switch",

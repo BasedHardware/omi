@@ -1,10 +1,10 @@
 """The live builder pass with fewer database requests, against the baseline pass, on a real database.
 
-Experiments outline_context_on_demand and tombstone_check_written_rows change how the live builder reads
-documents. Here two synthetic accounts get the same recordings, the same late speech and the same model. One
-runs the baseline pass, the other the pass with the two experiments on. After every step the two accounts
-must hold the same documents, the model must have been asked the same questions, and the new pass must have
-used no more reads, writes or round trips than the baseline (one step writes the lease once more). The two differences in outcome the experiments declare each have their own test.
+Experiment outline_context_on_demand changes how the live builder reads documents. Here two synthetic
+accounts get the same recordings, the same late speech and the same model. One runs the baseline pass, the
+other the pass with the experiment on. After every step the two accounts must hold the same documents, the
+model must have been asked the same questions, and the new pass must have used no more reads, writes or round
+trips than the baseline (one step writes the lease once more). The outline background change has its own test.
 
 Only the model, Cloud Tasks and the summary stage are stubbed. Every Firestore read, transaction and write
 is real. Set V3_FEWER_REQUESTS_REPORT to a file path to save the per-step numbers as JSON lines.
@@ -33,7 +33,7 @@ from utils.encryption import decrypt, encrypt
 from utils.home_feed.projection import DISPLAY, VERSION, reveal_display
 from tests.unit.fixtures.card_cut import cut_card
 
-NEW = 'outline_context_on_demand,tombstone_check_written_rows'
+NEW = 'outline_context_on_demand'
 RPCS = ('begin_transaction', 'commit', 'rollback', 'batch_get_documents', 'run_query', 'run_aggregation_query')
 STARTED = datetime.now(timezone.utc).replace(microsecond=0)
 # Finished speech sits on one UTC day two days back, so "earlier titles of the day" is the same set in every run.
@@ -431,8 +431,8 @@ async def test_a_deleted_conversation_is_handled_the_same_once_the_delete_releas
 
 
 @pytest.mark.asyncio
-async def test_an_unchanged_conversation_with_a_tombstone_no_longer_parks_the_account(pair):
-    """The one difference tombstone_check_written_rows declares.
+async def test_an_unchanged_conversation_with_a_tombstone_blocks_both_passes(pair):
+    """A half-deleted neighbour must block the pass even when its write would be skipped.
 
     The state is a delete caught half way: the tombstone exists, the claims are not released yet and the
     conversation document is still there, equal to what the pass plans for it."""
@@ -447,24 +447,20 @@ async def test_an_unchanged_conversation_with_a_tombstone_no_longer_parks_the_ac
     revisions = {arm: arm.coll.document(deleted[arm]).get().update_time for arm in pair.arms}
 
     pair.patch('second', lambda doc: more_speech(doc, 4))
-    old, new = await pair.step('late speech next to a half-deleted conversation', same=False)
-    # Baseline: the whole pass is refused and the account is parked, so the neighbour's speech waits.
-    assert old['result'] == 'blocked'
-    assert pair.old.state()['lease']['v3_blocked_reason'] == 'target_deleted'
-    # New: the neighbour's speech is committed. The tombstoned conversation is not touched in either account.
-    assert new['result'] == 'committed'
-    assert not pair.new.state()['lease'].get('v3_blocked_reason')
+    old, new = await pair.step('late speech next to a half-deleted conversation')
+    assert old['result'] == new['result'] == 'blocked'
     spoken = lambda arm: sum(
         len(row['transcript_segments']) for row in conversations(arm).values() if row['v3_recording_ids'] == ['second']
     )
-    assert (spoken(pair.old), spoken(pair.new)) == (20, 24)
+    assert (spoken(pair.old), spoken(pair.new)) == (20, 20)
     for arm in pair.arms:
+        assert arm.state()['lease']['v3_blocked_reason'] == 'target_deleted'
         assert arm.coll.document(deleted[arm]).get().update_time == revisions[arm]
 
 
 @pytest.mark.asyncio
 async def test_a_tombstoned_conversation_is_never_written(pair):
-    """The guarantee tombstone_check_written_rows keeps: a tombstoned conversation is never rewritten,
+    """A tombstoned conversation is never rewritten,
     and confirmed-deleted targets fed by pending recordings are omitted cleanly so the owner stops retrying."""
     pair.put(recording('live', live_start(), 4))
     await pair.step('first speech of a running capture')

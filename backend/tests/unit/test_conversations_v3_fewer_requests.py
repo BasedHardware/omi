@@ -1,5 +1,5 @@
-"""The live builder pass with fewer database requests: its lease bookkeeping and batched reads, and experiments
-outline_context_on_demand and tombstone_check_written_rows.
+"""The live builder pass with fewer database requests: its lease bookkeeping and batched reads, and experiment
+outline_context_on_demand.
 
 These tests pin, piece by piece,
 that the new path asks for the same documents and reaches the same answers, and that the old path is what
@@ -27,10 +27,7 @@ from tests.unit.test_conversations_v3_transactions import (
     strict,
 )
 
-ON_DEMAND, WRITTEN_ONLY = (
-    experiments.OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY,
-    experiments.TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY,
-)
+ON_DEMAND = experiments.OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY
 NOW = datetime.now(timezone.utc)
 
 
@@ -453,27 +450,18 @@ def commit_again(strict, token, recordings, existing, row):
     return store.commit_projection('synthetic', token, recordings, existing, [planned], [], firestore_client=strict)
 
 
-@pytest.mark.parametrize('written_only', [False, True])
-def test_an_unchanged_row_with_a_tombstone_parks_the_baseline_and_is_left_alone_by_the_experiment(
-    strict, monkeypatch, written_only
-):
+def test_an_unchanged_row_with_a_tombstone_is_refused(strict, monkeypatch):
     monkeypatch.setenv('CONVERSATIONS_V3_SKIP_UNCHANGED_WRITES', 'on')
-    switch(monkeypatch, *([WRITTEN_ONLY] if written_only else []))
     token, row, card, existing, recordings = stored_card(strict)
     strict.rows[('users', 'synthetic', 'deleted_conversations', 'c')] = {'deleted': True}
     before = dict(strict.rows[card])
-    if written_only:
-        assert commit_again(strict, token, recordings, existing, row) == set()
-    else:
-        with pytest.raises(store.Conflict, match='^target_deleted$'):
-            commit_again(strict, token, recordings, existing, row)
+    with pytest.raises(store.Conflict, match='^target_deleted$'):
+        commit_again(strict, token, recordings, existing, row)
     assert strict.rows[card] == before
 
 
-@pytest.mark.parametrize('written_only', [False, True])
-def test_a_tombstoned_row_that_would_change_is_never_written(strict, monkeypatch, written_only):
+def test_a_tombstoned_row_that_would_change_is_never_written(strict, monkeypatch):
     monkeypatch.setenv('CONVERSATIONS_V3_SKIP_UNCHANGED_WRITES', 'on')
-    switch(monkeypatch, *([WRITTEN_ONLY] if written_only else []))
     token, row, card, existing, recordings = stored_card(strict)
     strict.rows[('users', 'synthetic', 'deleted_conversations', 'c')] = {'deleted': True}
     before = dict(strict.rows[card])
@@ -482,9 +470,7 @@ def test_a_tombstoned_row_that_would_change_is_never_written(strict, monkeypatch
     assert strict.rows[card] == before
 
 
-@pytest.mark.parametrize('written_only', [False, True])
-def test_a_new_row_is_always_looked_up(strict, monkeypatch, written_only):
-    switch(monkeypatch, *([WRITTEN_ONLY] if written_only else []))
+def test_a_new_row_is_always_looked_up(strict):
     strict.rows[R] = {'recording': True, 'v3_pending': True}
     strict.rows[('users', 'synthetic', 'deleted_conversations', 'c')] = {'deleted': True}
     token = leases.acquire('synthetic', 'builder', firestore_client=strict)
@@ -526,7 +512,6 @@ def test_an_unchanged_row_whose_transcript_parts_are_written_is_still_looked_up(
     existing['c'][store.transcript_multipart.PRIOR_FIELD] = strict.rows[card]['transcript_segments']
     strict.rows[('users', 'synthetic', 'deleted_conversations', 'c')] = {'deleted': True}
     before = {path: dict(value) for path, value in strict.rows.items()}
-    switch(monkeypatch, WRITTEN_ONLY)
     # The row itself equals what is stored, but the batch would write its part documents again.
     with pytest.raises(store.Conflict, match='^target_deleted$'):
         commit_again(strict, token, recordings, existing, row)
@@ -535,7 +520,6 @@ def test_an_unchanged_row_whose_transcript_parts_are_written_is_still_looked_up(
 
 def test_without_unchanged_write_skipping_every_planned_row_is_written_and_so_looked_up(strict, monkeypatch):
     monkeypatch.setenv('CONVERSATIONS_V3_SKIP_UNCHANGED_WRITES', 'off')
-    switch(monkeypatch, WRITTEN_ONLY)
     token, row, card, existing, recordings = stored_card(strict)
     strict.rows[('users', 'synthetic', 'deleted_conversations', 'c')] = {'deleted': True}
     with pytest.raises(store.Conflict, match='^target_deleted$'):

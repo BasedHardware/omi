@@ -50,7 +50,6 @@ FRESH_CLASS_FOR_NEW_AUDIO_FLAG_KEY = 'fresh_class_for_new_audio'
 OUTLINE_KEEP_STORED_FLAG_KEY = 'outline_keep_stored'
 LATE_ROLLOVER_UPLOAD_FLAG_KEY = 'late_rollover_upload'
 OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY = 'outline_context_on_demand'
-TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY = 'tombstone_check_written_rows'
 GPU_PAST_HELD_HEAD_FLAG_KEY = 'gpu_past_held_head'
 HELD_BACKLOG_SUMMARIES_FLAG_KEY = 'held_backlog_summaries'
 ACCOUNT_ANALYTICS_ERASE_FLAG_KEY = 'account_analytics_erase'
@@ -255,14 +254,6 @@ EXPERIMENTS = {
         'difference in outcome: an outline whose lines are unchanged is kept when only the background changed '
         '(an earlier conversation renamed, the profile edited); off, that stretch is asked about again. Off, '
         'the background is read on every pass that has a stretch and outlines match by fingerprint only.'
-    ),
-    TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY: (
-        'The live builder\'s commit looks up a deletion tombstone only for conversations it is about to write '
-        '(and for absorbed, retired and settled ones, as before), not for planned conversations it leaves '
-        'unwritten because they equal what is stored. No tombstoned conversation is ever written, as before. '
-        'One difference in outcome: a pass that planned an unchanged conversation whose tombstone already '
-        'exists commits its other rows instead of parking the owner on target_deleted. Off, every planned '
-        'conversation is looked up.'
     ),
     GPU_PAST_HELD_HEAD_FLAG_KEY: (
         'Batch merge (utils/batch_pipeline/merge.py). When an owner\'s merge head is a ready vendor-route result '
