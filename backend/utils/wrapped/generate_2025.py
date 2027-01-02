@@ -29,9 +29,11 @@ import logging
 logger = logging.getLogger(__name__)
 
 
-# Default UTC bounds for 2025 (kept for callers/tests referencing these constants).
-YEAR_2025_START = datetime(2025, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
-YEAR_2025_END = datetime(2026, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+# Default UTC bounds for 2025 (kept for callers/tests referencing or patching these constants).
+_DEFAULT_YEAR_2025_START = datetime(2025, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+_DEFAULT_YEAR_2025_END = datetime(2026, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+YEAR_2025_START = _DEFAULT_YEAR_2025_START
+YEAR_2025_END = _DEFAULT_YEAR_2025_END
 
 # Prompt budgets for the conversation list. The decision style section has the smallest.
 DECISION_STYLE_CONTEXT_CHARS = 300000
@@ -733,8 +735,16 @@ def generate_wrapped_2025(uid: str, year: int = 2025, generation_id: Optional[st
     try:
         logger.info(f"[Wrapped] ========== Starting Wrapped 2025 generation for user {uid} ==========")
         user_tz = _user_timezone(uid)
-        year_start = datetime(year, 1, 1, tzinfo=user_tz).astimezone(timezone.utc)
-        year_end = datetime(year + 1, 1, 1, tzinfo=user_tz).astimezone(timezone.utc)
+        year_start = (
+            YEAR_2025_START
+            if year == 2025 and YEAR_2025_START != _DEFAULT_YEAR_2025_START
+            else datetime(year, 1, 1, tzinfo=user_tz).astimezone(timezone.utc)
+        )
+        year_end = (
+            YEAR_2025_END
+            if year == 2025 and YEAR_2025_END != _DEFAULT_YEAR_2025_END
+            else datetime(year + 1, 1, 1, tzinfo=user_tz).astimezone(timezone.utc)
+        )
         logger.info(f"[Wrapped] Date range: {year_start} to {year_end}")
 
         # Step 1: Fetch conversations
