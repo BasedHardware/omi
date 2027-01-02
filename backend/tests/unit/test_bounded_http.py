@@ -94,13 +94,16 @@ async def test_realtime_oversize_finishes_ownership_effect(monkeypatch):
         ),
         enabled=True,
     )
-    monkeypatch.setattr(app_integrations, 'get_available_apps', lambda uid, enabled_only=True: [app])
-    monkeypatch.setattr(app_integrations, 'safe_request_target', lambda url: http.pin_to_resolved_ip(url, '8.8.8.8'))
-    monkeypatch.setattr(app_integrations, 'plugin_transport', lambda app_id: None)
-    monkeypatch.setattr(app_integrations, 'check_delivery', AsyncMock())
-    monkeypatch.setattr(app_integrations, 'send_bounded', AsyncMock(side_effect=http.ResponseTooLarge()))
-    monkeypatch.setattr(app_integrations, 'record_app_webhook_failure', lambda *a, **k: None)
-    monkeypatch.setattr(app_integrations, '_handle_webhook_health_action', lambda *a, **k: None)
+    for name, value in (
+        ('get_available_apps', lambda uid, enabled_only=True: [app]),
+        ('safe_request_target', lambda url: http.pin_to_resolved_ip(url, '8.8.8.8')),
+        ('plugin_transport', lambda app_id: None),
+        ('check_delivery', AsyncMock()),
+        ('send_bounded', AsyncMock(side_effect=http.ResponseTooLarge())),
+        ('record_app_webhook_failure', lambda *a, **k: None),
+        ('_handle_webhook_health_action', lambda *a, **k: None),
+    ):
+        monkeypatch.setattr(app_integrations, name, value)
 
     seg = {'text': 'hi', 'speaker': 'SPEAKER_00', 'is_user': True, 'start': 0.0, 'end': 1.0}
     await app_integrations._async_trigger_realtime_integrations('user-1', [seg], None, ownership=Ownership())
