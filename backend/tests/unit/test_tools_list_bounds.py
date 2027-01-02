@@ -23,8 +23,8 @@ def client(monkeypatch):
 @pytest.mark.parametrize(
     'url,reader',
     [
-        ('/v1/tools/conversations?limit=5000&offset=999', 'get_conversations_text'),
-        ('/v1/tools/memories?limit=5000&offset=999', 'get_memories_text'),
+        ('/v1/tools/conversations?limit=999999&offset=999', 'get_conversations_text'),
+        ('/v1/tools/memories?limit=999999&offset=999', 'get_memories_text'),
     ],
 )
 def test_oversized_page_is_clamped_for_released_desktop_clients(client, monkeypatch, url, reader):

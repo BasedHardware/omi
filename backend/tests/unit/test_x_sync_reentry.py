@@ -127,6 +127,31 @@ async def test_sync_fails_closed_when_lock_redis_is_unavailable(connection):
     extract.assert_not_called()
 
 
+async def test_long_running_sync_renews_redis_lease_and_sync_started_at(connection):
+    row, writes, token, fetch, _, fake_redis = connection
+    row.clear()
+    row.update({'connected': True, 'syncing': False, 'x_user_id': 'x1', 'handle': 'alice'})
+    token.return_value = 'tok'
+    original_interval = x_connector._SYNC_LOCK_RENEW_INTERVAL_SECONDS
+    x_connector._SYNC_LOCK_RENEW_INTERVAL_SECONDS = 0.01
+
+    async def slow_fetch(tok, x_user_id, since_id):
+        await asyncio.sleep(0.035)
+        return []
+
+    fetch.side_effect = slow_fetch
+    try:
+        result = await x_connector.sync_x_for_user('uid1')
+    finally:
+        x_connector._SYNC_LOCK_RENEW_INTERVAL_SECONDS = original_interval
+
+    assert result['success'] is True
+    # Heartbeat refreshed sync_started_at while running and cleaned up the Redis lease on exit.
+    refreshes = [w for w in writes if list(w.keys()) == ['sync_started_at']]
+    assert len(refreshes) >= 1
+    assert fake_redis.get('x_sync_lock:uid1') is None
+
+
 async def test_scheduled_sweep_counts_a_running_sync_as_skipped(monkeypatch, sync_runtime):
     registry = Mock()
     registry.collection.return_value.stream.return_value = [Mock(id='uid1')]

@@ -83,6 +83,10 @@ _SYNC_JOB_USER_SPACING_SEC = 1.5  # gap between users to stay gentle on X limits
 _SYNC_STALE_AFTER = timedelta(hours=1)  # a `syncing` flag older than this is abandoned
 _SYNC_LOCK_PREFIX = 'x_sync_lock:'
 _SYNC_LOCK_TTL_SECONDS = int(_SYNC_STALE_AFTER.total_seconds())
+_SYNC_LOCK_RENEW_INTERVAL_SECONDS = 300.0
+_RENEW_SYNC_LOCK_LUA = (
+    "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('expire', KEYS[1], ARGV[2]) else return 0 end"
+)
 _RELEASE_SYNC_LOCK_LUA = (
     "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
 )
@@ -486,6 +490,37 @@ def _acquire_sync_lock(uid: str) -> Optional[str]:
         return None
 
 
+def _renew_sync_lock(uid: str, token: str) -> bool:
+    try:
+        return bool(
+            redis_db.r.eval(_RENEW_SYNC_LOCK_LUA, 1, f'{_SYNC_LOCK_PREFIX}{uid}', token, _SYNC_LOCK_TTL_SECONDS)
+        )
+    except Exception as exc:
+        logger.warning(
+            'x_connector: failed to renew sync lock for uid=%s (error_type=%s)',
+            uid,
+            type(exc).__name__,
+        )
+        return False
+
+
+async def _keep_sync_lock_alive(uid: str, token: str) -> None:
+    """Keep the Redis lease and Firestore sync_started_at fresh while this sync runs."""
+    while True:
+        await asyncio.sleep(_SYNC_LOCK_RENEW_INTERVAL_SECONDS)
+        renewed = await run_blocking(db_executor, _renew_sync_lock, uid, token)
+        if not renewed:
+            return
+        try:
+            await run_blocking(db_executor, _save_sync_state, uid, {'sync_started_at': datetime.now(timezone.utc)})
+        except Exception as exc:
+            logger.warning(
+                'x_connector: failed to refresh sync_started_at for uid=%s (error_type=%s)',
+                uid,
+                type(exc).__name__,
+            )
+
+
 def _release_sync_lock(uid: str, token: str) -> None:
     if not token:
         return
@@ -508,6 +543,7 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
     lock_token = await run_blocking(db_executor, _acquire_sync_lock, uid)
     if lock_token is None:
         return {'success': False, 'skipped': 'in_progress', 'new_posts': 0, 'memories_created': 0}
+    renew_task = asyncio.create_task(_keep_sync_lock_alive(uid, lock_token))
     try:
         integ = await run_blocking(db_executor, users_db.get_integration, uid, INTEGRATION_KEY) or {}
         # A process that dies mid-sync leaves the flag set; measure staleness from
@@ -712,6 +748,11 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
             'memories_created': memories_created,
         }
     finally:
+        renew_task.cancel()
+        try:
+            await renew_task
+        except asyncio.CancelledError:
+            pass
         await run_blocking(db_executor, _release_sync_lock, uid, lock_token)
 
 
