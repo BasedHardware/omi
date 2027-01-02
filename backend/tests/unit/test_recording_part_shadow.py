@@ -1,7 +1,7 @@
 """The parts custody shadow counts refusals without changing an answer, storing anything or naming anyone."""
 
 import asyncio
-from contextlib import nullcontext
+from copy import deepcopy
 import logging
 import struct
 import threading
@@ -15,6 +15,7 @@ import pytest
 from config.batch_pipeline_record_wal_handoff import part_shadow_percent
 from database import legal_holds
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.batch_pipeline import go_session, live_upload, recording_part_shadow as shadow, recording_parts
 from utils.batch_pipeline.recording_coverage import Unclear
 from utils.other import storage
@@ -52,48 +53,44 @@ def counts():
 @pytest.fixture
 def world(monkeypatch):
     """One closed conversation over the whole file, no unit near it, and a recogniser that hears everything."""
+    rows = {('users', UPLOAD['uid'], 'conversations', UPLOAD['cid']): {'record_wal_handoff_present': False}}
     state = SimpleNamespace(
         authority=lambda *args: dict(windows=[dict(id=UPLOAD['cid'], start=START - 1, end=START + 3600)], deleted=[]),
         reply=None,
         spans=lambda *args: [],
         speech=lambda pcm: [dict(start=0.0, end=len(pcm) / 32000)],
         packs=[],
-        handoff=False,
+        rows=rows,
         offers=[],
     )
-    row = SimpleNamespace(to_dict=lambda: {'record_wal_handoff_present': state.handoff})
-    document = SimpleNamespace(get=lambda **_: row)
-    document.collection = lambda name: SimpleNamespace(document=lambda name: document)
-    store = SimpleNamespace(
-        client=SimpleNamespace(collection=document.collection),
-        run_read_only=lambda body, deadline: body(SimpleNamespace(transaction=None)),
-    )
+
+    def open_store(namespace):
+        client = StrictFirestore(state.rows)
+        return SimpleNamespace(client=client, run_read_only=lambda body, deadline: read_only(client, body))
+
+    def read_only(client, body):
+        before = deepcopy(client.rows)
+        try:
+            return body(SimpleNamespace(transaction=client.transaction()))
+        finally:
+            assert client.rows == before
 
     def offer(uid, body):
         state.offers.append(body)
         return state.reply or dict(version=1, cuts=[dict(id=UPLOAD['cid'], first=0, limit=len(body['edges']) - 1)])
 
-    def forbidden(*args, **kwargs):
-        raise AssertionError('the shadow must not write')
-
     monkeypatch.setenv('SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT', '100')
     monkeypatch.setenv('SYNC_PART_CUSTODY', 'false')
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
-    monkeypatch.setattr(shadow, 'FirestoreStore', lambda namespace: store)
+    monkeypatch.setattr(shadow, 'FirestoreStore', open_store)
     monkeypatch.setattr(shadow, 'submit_with_context', run_now)
     monkeypatch.setattr(shadow, 'offline_pcm_speech_segments', lambda pcm: state.speech(pcm))
-    monkeypatch.setattr(legal_holds, 'assert_legal_hold_inactive_transaction', lambda *args, **_: None)
-    monkeypatch.setattr(legal_holds, 'external_write_fence', lambda uid, **_: nullcontext())
     monkeypatch.setattr(recording_parts, '_authority', lambda *args: state.authority(*args))
     monkeypatch.setattr(recording_parts, 'held_spans', lambda *args: state.spans(*args))
-    for writer in ('take', 'persist', 'remove'):
-        monkeypatch.setattr(recording_parts, writer, forbidden)
     monkeypatch.setattr(go_session, 'recording_offer_shadow', offer)
-    monkeypatch.setattr(go_session, 'recording_offer', forbidden)
+    # It can only list: any write to storage is an AttributeError, which would count as ``error``.
     bucket = SimpleNamespace(list_blobs=lambda **_: state.packs)
     monkeypatch.setattr(storage, 'get_private_cloud_sync_bucket', lambda: bucket)
-    monkeypatch.setattr(shadow, 'regional_objects', lambda *args, **_: [])
-    monkeypatch.setattr(shadow, 'decrypt_audio_chunk', forbidden)
     for counter in (shadow.uploads, shadow.gaps):
         counter.clear()
     yield state
@@ -141,9 +138,9 @@ def test_only_a_percentage_turns_it_on(monkeypatch, world, value):
 
 def test_the_sample_follows_the_percentage(monkeypatch, world):
     monkeypatch.setenv('SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT', '0.5')
-    monkeypatch.setattr(shadow.random, 'random', lambda: 0.0051)
+    draws = iter([0.0051, 0.0049])
+    monkeypatch.setattr(shadow.random, 'random', lambda: next(draws))
     assert observe() == {}
-    monkeypatch.setattr(shadow.random, 'random', lambda: 0.0049)
     assert observe() == {('session_mismatch', 'would_receipt'): 1, ('session_mismatch', 'none'): 1}
 
 
@@ -171,7 +168,7 @@ def test_uploads_custody_would_not_take_are_ineligible(world, changes):
 
 
 def test_an_upload_with_a_handoff_is_ineligible(world):
-    world.handoff = True
+    next(iter(world.rows.values()))['record_wal_handoff_present'] = True
     assert observe() == {('session_mismatch', 'ineligible'): 1}
 
 
@@ -192,8 +189,6 @@ def raises(error):
     [
         (recording_parts.CloudSyncOff('cloud sync unavailable'), 'privacy_refused'),
         (BatchPrivacyBlocked('conversation_deleted'), 'privacy_refused'),
-        (legal_holds.LegalHoldActive('held'), 'privacy_refused'),
-        (legal_holds.DestructiveOperationInProgress('gate'), 'privacy_refused'),
         (recording_parts._RecordingChanged('recording erased'), 'privacy_refused'),
         (recording_parts._RecordingChanged('recording changed'), 'boundary_ambiguous'),
         (KeyError('finished_at'), 'boundary_ambiguous'),
@@ -206,6 +201,22 @@ def test_refusals_by_the_ownership_check(world, error, outcome, caplog):
     with caplog.at_level(logging.DEBUG):
         assert observe() == {('session_mismatch', outcome): 1}
     assert not world.offers and 'secret' not in caplog.text
+
+
+@pytest.mark.parametrize(
+    'path,row',
+    [
+        ('account_deletions', {'wipe_status': 'running'}),
+        (
+            legal_holds.LEGAL_HOLDS_COLLECTION,
+            dict(schema_version=legal_holds.LEGAL_HOLD_SCHEMA_VERSION, issuer='admin', active=True),
+        ),
+    ],
+)
+def test_a_held_or_deleted_account_is_refused_before_its_recording_is_read(world, path, row):
+    world.rows[(path, UPLOAD['uid'])] = row
+    world.authority = raises(AssertionError('read anyway'))
+    assert observe() == {('session_mismatch', 'privacy_refused'): 1}
 
 
 def test_an_upload_outside_its_own_conversation_is_ambiguous(world):
@@ -271,18 +282,10 @@ def test_unclear_coverage_is_an_unknown_gap(world, spans):
     assert observe() == {('session_mismatch', 'would_receipt'): 1, ('session_mismatch', 'unknown'): 1}
 
 
-def test_limits_drop_the_upload(world, monkeypatch):
-    skipped = {('session_mismatch', 'budget_skipped'): 1}
-    monkeypatch.setattr(shadow, 'MAX_BYTES', len(wal()) - 1)
-    assert observe() == skipped
-    monkeypatch.setattr(shadow, 'MAX_BYTES', len(wal()))
-    monkeypatch.setattr(shadow, 'MAX_SECONDS', 0.5)
-    shadow.uploads.clear()
-    assert observe() == skipped
-    monkeypatch.setattr(shadow, 'MAX_SECONDS', 600)
-    monkeypatch.setattr(shadow, 'WORK_SECONDS', -1)
-    shadow.uploads.clear()
-    assert observe() == skipped
+@pytest.mark.parametrize('limit,value', [('MAX_BYTES', len(wal()) - 1), ('MAX_SECONDS', 0.5), ('WORK_SECONDS', -1)])
+def test_limits_drop_the_upload(world, monkeypatch, limit, value):
+    monkeypatch.setattr(shadow, limit, value)
+    assert observe() == {('session_mismatch', 'budget_skipped'): 1}
     assert not world.offers
 
 

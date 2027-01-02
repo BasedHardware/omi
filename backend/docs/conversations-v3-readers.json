@@ -1079,6 +1079,11 @@
     "disclosure": "storage_metadata_only",
     "reason": "Marks a single owner-scoped recording in the same transaction that verifies the source sessions and reserves its private original."
   },
+  "backend/utils/batch_pipeline/recording_part_shadow.py:collection": {
+    "policy": "both",
+    "disclosure": "storage_metadata_only",
+    "reason": "Sampled custody count reads one owner-scoped field of the named recording, whether a phone original is already held. It returns no conversation content."
+  },
   "backend/utils/batch_pipeline/recording_parts.py:collection": {
     "policy": "both",
     "disclosure": "storage_metadata_only",
