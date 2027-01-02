@@ -185,8 +185,12 @@ func TestClassifyNoteActionErrorMarksInvalidPermanent(t *testing.T) {
 		t.Fatalf("outcome = %+v, want %+v", got.Outcome(), want)
 	}
 	for _, keep := range []error{ErrSourceChanged, queue.ErrLease, context.Canceled} {
-		if gotErr := classifyNoteActionError(keep); gotErr != keep {
-			t.Fatalf("classifyNoteActionError(%v) = %v, want unchanged", keep, gotErr)
+		gotErr := classifyNoteActionError(keep)
+		if !errors.Is(gotErr, keep) {
+			t.Fatalf("classifyNoteActionError(%v) = %v, want %v", keep, gotErr, keep)
+		}
+		if _, isClassified := errors.AsType[queue.Classified](gotErr); isClassified {
+			t.Fatalf("classifyNoteActionError(%v) unexpectedly classified", keep)
 		}
 	}
 }
