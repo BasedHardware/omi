@@ -66,8 +66,10 @@ overlay:
         GO_RECORDING_STATE_READS: {value: 'true', category: ops_kill}
         GO_OWNER_RETRY: {value: 'true', category: ops_kill}
         GO_RECORD_SEAL: {value: 'true', category: ops_kill}
-        GO_RECORD_SEAL_OWNER_ENABLED: {value: 'false', category: rollout}
-        GO_RECORD_SEAL_OWNER_PERCENT: {value: '0', category: rollout}
+        # SCA-11601: Go seals new recordings of 10% of owners. Keep in sync with the prod backend-listen chart.
+        # Rollback: 'false' / '0' here and in Helm. Keep GO_RECORD_SEAL and GO_RECORDING_SHADOW on until marked rows drain.
+        GO_RECORD_SEAL_OWNER_ENABLED: {value: 'true', category: rollout}
+        GO_RECORD_SEAL_OWNER_PERCENT: {value: '10', category: rollout}
         GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
         SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
         SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
