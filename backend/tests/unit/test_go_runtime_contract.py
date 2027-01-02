@@ -74,14 +74,14 @@ def _without_gsa_binding(repo: contract.Sources) -> str:
 
 def test_tonights_gaps_are_detected_and_tracked(repo):
     violations = contract.evaluate(repo)
-    assert {key for key in violations if not key.startswith('go-kill-switch-unmounted|pushd|')} == set()
+    assert all(key.startswith('go-kill-switch-unmounted|pushd|') for key in violations), violations
     assert SONIOX_OPTIONAL not in violations and MODULATE_OPTIONAL not in violations  # resolved by PR #27925
     assert COMPUTE_URL not in violations  # resolved by PR #27841
     assert GSA_KEY not in violations  # resolved by PR #27811
     assert ERASE_URL not in violations  # resolved by SCA-3883 Arm overlay
     gaps, errors = contract.load_gaps(_read(repo, contract.KNOWN_GAPS))
     assert not errors
-    assert not gaps
+    assert {(gap.key, gap.issue) for gap in gaps} == {(key, 'SCA-8182') for key in violations}
 
 
 # Invariant 1: workerd Workload Identity.
