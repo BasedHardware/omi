@@ -4,12 +4,13 @@ from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 
 from database import conversations_v3_leases as leases
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreSnapshot
 from tests.unit.test_historical_summary_open import Gates, _refusal, _row
-from tests.unit.test_recording_retry import CARD, CUTS, ROW, builder, client, cut, settings  # noqa: F401
+from tests.unit.test_recording_retry import CARD, CUTS, NOW, ROW, builder, client, cut, settings  # noqa: F401
 from utils.conversations import historical_summary, lifecycle, media_disclosure
 from utils.conversations.v3 import summary
 
@@ -141,6 +142,50 @@ async def test_a_live_recap_never_closes_the_card(opened, monkeypatch, during):
     assert_no_notes(opened, await opened.frames(live=True))
     assert len(opened.model) == during and opened.completed == []
     assert opened.client.rows[CARD] == before
+
+
+def photos_only(opened, **change):
+    opened.client.rows[CARD].update(
+        transcript_segments=[], photos=[{'id': 'p', 'description': 'A whiteboard', 'created_at': NOW}], **change
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('change', [{'manual_end': True}, {'v3_derived': False}])
+async def test_open_writes_the_notes_of_a_card_without_lines(opened, change):
+    photos_only(opened, **change)
+    assert (await opened.frames())[-1].startswith('done:')
+    assert opened.model == [[]] and opened.reads == [0, 1]
+    assert opened.client.rows[CARD]['structured']['overview'] == 'Notes'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('during', [False, True])
+@pytest.mark.parametrize('how', CUTS)
+async def test_open_settles_a_card_without_lines_the_ordinary_pass_settles(opened, how, during):
+    photos_only(opened, manual_end=True, v3_process_pending=True)
+    if during:
+        opened.during = lambda: cut(opened.client, how)
+    else:
+        cut(opened.client, how)
+    assert_no_notes(opened, await opened.frames())
+    assert len(opened.model) == during and opened.completed == ['card']
+
+
+@pytest.mark.parametrize('how', [None, *CUTS])
+def test_historical_open_of_a_card_without_lines(opened, monkeypatch, how):
+    photos_only(opened, processing_tier='historical', v3_derived=False, structured={'title': '', 'overview': ''})
+    if how:
+        cut(opened.client, how)
+    gates = Gates(monkeypatch, deepcopy(opened.client.rows[CARD]))
+    if how:
+        with pytest.raises(HTTPException) as caught:
+            historical_summary.open_summary('u', 'card')
+        assert caught.value.status_code == 502
+        gates.process.assert_not_called()
+    else:
+        assert historical_summary.open_summary('u', 'card')[1] == 'generated'
+        assert opened.reads == [0]
 
 
 @pytest.fixture
