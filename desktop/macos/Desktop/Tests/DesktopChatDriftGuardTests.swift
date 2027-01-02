@@ -161,16 +161,14 @@ final class DesktopChatDriftGuardTests: XCTestCase {
     XCTAssertFalse(snippet.contains("automationPermissionError = 0"))
   }
 
-  func testGoogleConnectorProbesUseExplicitUserInitiatedReads() throws {
-    let source = try sourceFile("DesktopAutomationBridge.swift")
-    for action in ["calendar_read_probe", "gmail_read_probe"] {
-      guard let start = source.range(of: "name: \"\(action)\"") else {
-        return XCTFail("missing \(action)")
-      }
-      let tail = source[start.lowerBound...]
-      let body = tail.range(of: "\n    register(").map { String(tail[..<$0.lowerBound]) } ?? String(tail)
-      XCTAssertTrue(body.contains("userInitiated: true"), "\(action) must declare explicit user intent")
-    }
+  func testCalendarReadsRequireGoogleConsentWithoutBrowserFallback() throws {
+    // omi-test-quality: source-inspection -- the shared reader must have no browser or shared-key path.
+    let reader = try sourceFile("CalendarReaderService.swift")
+    XCTAssertTrue(reader.contains("googleCalendarGrantStatus("))
+    XCTAssertTrue(reader.contains("googleCalendarGrantEvents("))
+    XCTAssertFalse(reader.contains("BrowserKeychainCache"))
+    XCTAssertFalse(reader.contains("fetchCalendarViaCookies"))
+    XCTAssertFalse(reader.contains("APIKeyService"))
   }
 
   func testScrollHandoffCannotBeRearmedByStaleBottomChecks() throws {

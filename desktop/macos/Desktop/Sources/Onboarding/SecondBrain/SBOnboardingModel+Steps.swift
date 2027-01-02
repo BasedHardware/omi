@@ -1129,7 +1129,7 @@ extension SBOnboardingModel {
   /// be substituted here.
   nonisolated static func contextConnectionRoute(for id: String) -> ContextConnectionRoute {
     switch id {
-    case "chatgpt", "claude":
+    case "chatgpt", "claude", "calendar":
       return .importConnector(id)
     default:
       return .direct
@@ -1148,7 +1148,15 @@ extension SBOnboardingModel {
     if connected {
       return GoogleContextResolution(state: "on", detail: nil, shouldOpenSignIn: false)
     }
-    let name = connectorID == "gmail" ? "Gmail" : "Google Calendar"
+    if connectorID == "calendar" {
+      return GoogleContextResolution(
+        state: needsSignIn ? "needsSignIn" : "error",
+        detail: needsSignIn
+          ? "Reconnect Google Calendar to let Omi read your events."
+          : "Couldn’t verify Google Calendar. Check your connection and try again.",
+        shouldOpenSignIn: false)
+    }
+    let name = "Gmail"
     let detail =
       needsSignIn
       ? "Open \(name) in Chrome, Arc, Brave, or Edge, sign in, then retry."
@@ -1160,7 +1168,7 @@ extension SBOnboardingModel {
     )
   }
 
-  /// Projects a cookie-based Google import/probe into bounded onboarding copy.
+  /// Projects a Google import/probe into bounded onboarding copy.
   /// Reconnect-required terminal imports open the browser separately; passive
   /// refreshes must only show an honest retry state, never steal focus.
   private func projectGoogleContext(_ id: String, connected: Bool, needsSignIn: Bool) {
@@ -1179,10 +1187,6 @@ extension SBOnboardingModel {
     // caller cannot accidentally route a memory import into the MCP exporter.
     guard Self.contextConnectionRoute(for: id) == .direct else { return }
     switch id {
-    case "calendar":
-      startGoogleContextImport("calendar") { progress in
-        await ConnectorImportOperations.importCalendar(progress: progress)
-      }
     case "gmail":
       startGoogleContextImport("gmail") { progress in
         await ConnectorImportOperations.importGmail(progress: progress)
@@ -1235,7 +1239,7 @@ extension SBOnboardingModel {
     }
   }
 
-  /// Starts Gmail/Calendar through the exact shared importer that Apps uses.
+  /// Starts Gmail through the exact shared importer that Apps uses.
   /// Success is deliberately a three-part predicate: the browser auth worked
   /// for a real data read, that read/import completed, and the account-scoped
   /// connector status persisted for the surface shown after onboarding.
@@ -1274,7 +1278,7 @@ extension SBOnboardingModel {
       if case .failure(_, let metrics) = terminal,
         let failureClass = metrics.failureClass,
         IntegrationConnectTelemetry.failureRequiresReconnect(failureClass),
-        let url = URL(string: contextID == "gmail" ? "https://mail.google.com" : "https://calendar.google.com")
+        contextID == "gmail", let url = URL(string: "https://mail.google.com")
       {
         NSWorkspace.shared.open(url)
       }

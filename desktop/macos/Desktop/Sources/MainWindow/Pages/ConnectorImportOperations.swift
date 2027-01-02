@@ -300,99 +300,51 @@ enum ConnectorImportOperations {
     }
   }
 
-  /// Maps the connector-native Calendar error to the closed telemetry class.
-  /// Includes the `configuration` class (invalid/missing API key) that is
-  /// otherwise invisible to telemetry — a real cold-launch ops blind spot.
-  private static func failureClass(for error: CalendarReaderError) -> IntegrationConnectTelemetry.ErrorClass {
-    switch error {
-    case .noBrowserFound: return .noBrowser
-    case .notSignedIn, .savedSelectionNeedsGrant: return .notSignedIn
-    case .sessionExpired: return .sessionExpired
-    case .cookieDecryptionFailed: return .decryptFailed
-    case .configurationError: return .configuration
-    case .networkError: return .network
-    case .pythonNotFound: return .unknown
+  static func importCalendar(progress: ConnectorImportRunner.ProgressSink, requestConsent: Bool) async -> Outcome {
+    guard let owner = RuntimeOwnerIdentity.captureAuthorizationSnapshot() else {
+      return .failure(message: "Sign in to Omi to connect Google Calendar.", failureClass: .authentication)
     }
-  }
-
-  @MainActor
-  static func importCalendar(progress: ConnectorImportRunner.ProgressSink) async -> Outcome {
     do {
-      let events = try await CalendarReaderService.shared.readEvents(
-        daysBack: 365,
-        daysForward: 30,
-        maxResults: 500,
-        userInitiated: true
-      )
-      return await saveCalendarEvents(events, progress: progress)
-    } catch let error as CalendarReaderError {
-      // These failures have no usable authorized read route. An explicit saved
-      // selection also forbids browser fallback after grant disconnection.
-      // Reconnecting is the recovery path, rather than repeating the same read.
-      // Google's own consent screen is the one path that does not depend on
-      // which browser is installed or whether its cookies can be decrypted.
-      return await connectCalendarViaOAuth(progress: progress, cookieFailure: error)
+      if requestConsent {
+        let url = try await APIClient.shared.googleCalendarOAuthURL(authorizationSnapshot: owner)
+        guard RuntimeOwnerIdentity.isAuthorizationCurrent(owner) else { throw APIError.unauthorized }
+        guard NSWorkspace.shared.open(url) else {
+          return .failure(
+            message: "Couldn't open Google sign-in. Check your default browser.", failureClass: .noBrowser)
+        }
+        progress.update(
+          title: "Waiting for Google sign-in",
+          detail: "Approve read access in your browser. Omi will start importing automatically.")
+      }
+
+      // A previous grant may still be marked connected after revocation. A
+      // successful event read, including an empty list, confirms authorization.
+      for _ in 0..<(requestConsent ? 60 : 1) {
+        if requestConsent { try await Task.sleep(for: .seconds(2)) }
+        guard RuntimeOwnerIdentity.isAuthorizationCurrent(owner) else { throw APIError.unauthorized }
+        do {
+          let events = try await CalendarReaderService.shared.readEvents(
+            daysBack: 365, daysForward: 30, maxResults: 500, authorizationSnapshot: owner)
+          try Task.checkCancellation()
+          guard RuntimeOwnerIdentity.isAuthorizationCurrent(owner) else { throw APIError.unauthorized }
+          return await saveCalendarEvents(events, progress: progress)
+        } catch let error as CalendarReaderError {
+          if !requestConsent {
+            return .failure(
+              message: error.localizedDescription,
+              failureClass: error == .sessionExpired ? .sessionExpired : .notSignedIn)
+          }
+        }
+      }
+      return .failure(
+        message: "Google Calendar access wasn’t confirmed. Try connecting again.", failureClass: .notSignedIn)
+    } catch is CancellationError {
+      return .failure(message: "Calendar import cancelled.", failureClass: .cancelled)
     } catch {
       return .failure(
-        message: error.localizedDescription,
+        message: "Couldn’t connect to Google Calendar. Check your connection and try again.",
         failureClass: IntegrationConnectTelemetry.ErrorClass.fromMessage(error.localizedDescription))
     }
-  }
-
-  /// Backend-mediated Google OAuth, same shape as `connectX`: open the consent
-  /// URL, poll until the grant lands, then read through it.
-  @MainActor
-  private static func connectCalendarViaOAuth(
-    progress: ConnectorImportRunner.ProgressSink,
-    cookieFailure: CalendarReaderError
-  ) async -> Outcome {
-    let authURL: URL
-    do {
-      authURL = try await APIClient.shared.googleCalendarOAuthURL()
-    } catch {
-      // Server-side OAuth is unavailable, so the cookie reader's own diagnosis
-      // is still the most actionable thing the user can be told.
-      return .failure(
-        message: cookieFailure.localizedDescription,
-        failureClass: Self.failureClass(for: cookieFailure))
-    }
-
-    guard NSWorkspace.shared.open(authURL) else {
-      return .failure(
-        message: "Couldn't open the Google sign-in page. Check your default browser, then try again.",
-        failureClass: .noBrowser)
-    }
-
-    progress.update(
-      title: "Waiting for Google sign-in",
-      detail: "Approve calendar access in your browser. This window updates automatically."
-    )
-
-    for _ in 0..<60 {
-      try? await Task.sleep(for: .seconds(2))
-      guard await CalendarReaderService.shared.hasGoogleGrant() else { continue }
-      progress.update(
-        title: "Importing calendar events",
-        detail: "Reading past events and upcoming commitments for memory extraction."
-      )
-      do {
-        let events =
-          try await CalendarReaderService.shared.readEventsViaGrant(
-            daysBack: 365,
-            daysForward: 30,
-            maxResults: 500
-          ) ?? []
-        return await saveCalendarEvents(events, progress: progress)
-      } catch {
-        return .failure(
-          message: "Connected to Google, but reading your calendar failed. Try Sync now.",
-          failureClass: IntegrationConnectTelemetry.ErrorClass.fromMessage(error.localizedDescription))
-      }
-    }
-
-    return .failure(
-      message: "Didn't hear back from Google. If you approved access, try again.",
-      failureClass: .notSignedIn)
   }
 
   @MainActor

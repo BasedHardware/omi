@@ -133,6 +133,12 @@ def test_api_keys_never_return_retired_server_key_even_when_set(monkeypatch):
 
     assert response.status_code == 200
     assert response.json() == {"firebase_api_key": "firebase-key", "google_calendar_api_key": "calendar-key"}
+
+    client = TestClient(app)
+    assert client.get("/v1/config/api-keys?legacy_calendar=false").json() == {"firebase_api_key": "firebase-key"}
+    monkeypatch.delenv("GOOGLE_CALENDAR_API_KEY")
+    for query in ("", "?legacy_calendar=true", "?legacy_calendar=false"):
+        assert client.get("/v1/config/api-keys" + query).json() == {"firebase_api_key": "firebase-key"}
     assert "anthropic_api_key" not in response.json()
     assert "server-only-value" not in response.text
 

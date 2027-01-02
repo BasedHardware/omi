@@ -144,7 +144,7 @@ final class PiMonoWiringTests: XCTestCase {
       """.data(using: .utf8)!
     let response = try JSONDecoder().decode(APIClient.ApiKeysResponse.self, from: json)
     XCTAssertEqual(response.firebaseApiKey, "AIza-test")
-    XCTAssertEqual(response.googleCalendarApiKey, "cal-key")
+    XCTAssertFalse(Mirror(reflecting: response).children.contains { $0.label == "googleCalendarApiKey" })
   }
 
   func testApiKeysResponseIgnoresUnknownAnthropicField() throws {

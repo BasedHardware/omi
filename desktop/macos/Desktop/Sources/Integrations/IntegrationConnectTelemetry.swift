@@ -18,7 +18,7 @@ import Foundation
 /// content, account IDs, URL query strings, raw exception text, local file
 /// paths, or browser profile names. `error_class` is always a closed-enum value
 /// derived from the connector-native failure enum
-/// (`GmailFailureClass`/`CalendarFailureClass`/`AppleNotesReaderError.reasonCode`)
+/// (`GmailFailureClass`/`CalendarReaderError`/`AppleNotesReaderError.reasonCode`)
 /// or `PostHogManager.diagnosticErrorClass` — never a raw `message`/
 /// `errorDescription`/`localizedDescription`.
 ///
@@ -56,7 +56,7 @@ enum IntegrationConnectTelemetry {
 
   /// Bounded failure classification. Closed set: the union of the
   /// connector-native failure enums (`GmailFailureClass` /
-  /// `CalendarFailureClass` raw values, `AppleNotesReaderError.reasonCode`) and
+  /// `CalendarReaderError` raw values, `AppleNotesReaderError.reasonCode`) and
   /// `PostHogManager.diagnosticErrorClass` outputs, so one `error_class`
   /// dimension serves every connector. Do not add cases that cannot occur.
   enum ErrorClass: String, CaseIterable {
@@ -95,9 +95,6 @@ enum IntegrationConnectTelemetry {
       self = ErrorClass(rawValue: gmail.rawValue) ?? .unknown
     }
 
-    init(_ calendar: CalendarFailureClass) {
-      self = ErrorClass(rawValue: calendar.rawValue) ?? .unknown
-    }
   }
 
   /// Keys permitted in any emitted payload. Anything else is dropped by the

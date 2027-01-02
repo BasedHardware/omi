@@ -69,9 +69,8 @@ enum BundleEnvironment {
         guard parts.count == 2 else { continue }
         guard let key = normalizedKey(from: String(parts[0])) else { continue }
         guard !key.hasPrefix("#") else { continue }
-        let backendServedKeys = ["GEMINI_API_KEY", "GOOGLE_CALENDAR_API_KEY"]
-        if backendServedKeys.contains(key) {
-          log("  Skipped \(key) (fetched from backend via APIKeyService)")
+        // Ignore retired Calendar entries in old local .env files.
+        if key == "GEMINI_API_KEY" || key == "GOOGLE_CALENDAR_API_KEY" {
           continue
         }
         guard shouldApplyBundledValue(for: key) else {

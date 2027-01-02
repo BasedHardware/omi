@@ -7,14 +7,16 @@ app: non-prod
 # and Project team calendars. Never change calendars or sign out on a production
 # bundle. This definition is coverage, not evidence of a completed run.
 covers:
+  - desktop/macos/Desktop/Sources/MainWindow/Pages/GoogleCalendarConsentView.swift
+  - desktop/macos/Desktop/Sources/MainWindow/Pages/Settings/Sections/SettingsContentView+Integrations.swift
   - desktop/macos/Desktop/Sources/MainWindow/Pages/GoogleCalendarSelectionEditor.swift
 preconditions:
   - auth_ready
   - automation_bridge_ready
 steps:
   - id: S0
-    name: Authorize from the legacy browser-only state
-    do: "Start with a disposable Google account that has no Omi Calendar grant. Open Apps, Imports, then Calendar. Activate Connect Google Calendar in the calendar selection area. Complete the browser consent, return to the same app, and activate Reload Calendars. This must reach the picker without requiring a browser-cookie read to fail or importing any events first."
+    name: Review read-only access and authorize the import
+    do: "Start with no Calendar grant. Open Settings, Advanced, Google Calendar, Manage access. Choose Not now and verify no browser opens. Reopen from Apps, Imports, Calendar. Choose Continue with Google and approve only event and calendar list reads. Verify the import completes and the picker opens."
     expect:
       text_visible:
         - Personal
@@ -36,10 +38,10 @@ steps:
         - Calendar selection saved
   - id: S3
     name: Reload verifies persistence
-    do: "Activate Reload Calendars. Verify both Personal and Project team remain checked and the help text still says new events use Personal."
+    do: "Activate Reload Calendars. Verify both Personal and Project team remain checked and the help text identifies Personal as primary."
     expect:
       text_visible:
-        - Read selected calendars. New events use Personal.
+        - Choose calendars for Omi to read. Your primary calendar is Personal.
   - id: S4
     name: Cancel restores the saved choices
     do: "Uncheck Project team, then activate Cancel. Verify Project team is checked again. Reload and verify the saved choices were not changed."
@@ -47,10 +49,10 @@ steps:
       interactive_count: { min: 3 }
   - id: S5
     name: Exclude primary without changing the write destination
-    do: "Uncheck Personal, leave Project team checked, and Save. Reload and verify only Project team is checked, while the help text still names Personal for new events. Verify selected secondary events appear on the next Calendar import/read and unselected primary events are absent."
+    do: "Uncheck Personal, leave Project team checked, and Save. Reload and verify only Project team is checked, while the help text still identifies Personal as primary. Verify selected secondary events appear on the next Calendar import/read and unselected primary events are absent."
     expect:
       text_visible:
-        - Read selected calendars. New events use Personal.
+        - Choose calendars for Omi to read. Your primary calendar is Personal.
   - id: S6
     name: Lost access is visible and removable
     do: "Using only the disposable test account, revoke access to Project team outside Omi. Reload the picker. Verify its saved choice is labeled No longer available, can be unchecked, and cannot be newly checked after removal. Select Personal, Save and Reload. Verify Personal is now the sole selection."
@@ -62,3 +64,9 @@ steps:
     do: "With a saved secondary-only selection on the disposable account, simulate a backend or existing-grant read failure. Verify the picker/read shows an error with a retry path and does not import a browser account's primary calendar. Restore the provider and reload before ending the run."
     expect:
       interactive_count: { min: 1 }
+  - id: S8
+    name: Revocation requires consent again
+    do: "Revoke Google access using the disposable account. Reopen Calendar via Settings and verify Omi stays signed in, offers consent again and does not import from a browser. Reconnect, then Disconnect via Manage access. Verify the picker closes and previously imported memories remain."
+    expect:
+      text_visible:
+        - Continue with Google

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-desktop-macos-calendar-consent.png",
+      "platform": "desktop-macos",
+      "description": "Google Calendar read consent on Mac, rendered with the production SwiftUI view in an isolated harness",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

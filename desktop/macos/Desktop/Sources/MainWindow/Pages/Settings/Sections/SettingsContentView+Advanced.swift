@@ -24,6 +24,8 @@ extension SettingsContentView {
       aiSetupSubsection
       advancedCategoryHeader(title: "Connect an Agent", icon: "point.3.connected.trianglepath.dotted")
       connectAgentSubsection
+      advancedCategoryHeader(title: "Google Calendar", icon: "calendar")
+      calendarSyncSubsection
       // HIDDEN DELIBERATELY (Nik, 2026-08-25): the Task/Insight/Memory Assistant panes are
       // intentionally not rendered. This is product direction, not dead code — do NOT re-wire
       // them the way 73c7f85fbc ("give the three proactive assistants a pane you can reach")

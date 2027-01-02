@@ -2,8 +2,8 @@
 
 A short, mechanical checklist for fixing (or adding) a browser-cookie / agent /
 config-file connector. It operationalizes `integrations-philosophy.md`. The
-calendar fix (`CalendarReaderService.swift`) is the worked reference — copy its
-shape.
+Gmail reader is the browser-based reference. Calendar uses the account's
+Google OAuth grant and never falls back to a browser profile.
 
 Work top to bottom. Don't skip the probe or the fixture test.
 

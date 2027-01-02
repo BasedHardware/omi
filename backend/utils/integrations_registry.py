@@ -3,6 +3,12 @@
 from typing import Any, Dict, Optional, Tuple
 
 GOOGLE_CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar'
+# The macOS import uses the same account and callback, without requesting
+# event writes or unrelated Google capabilities. The picker needs CalendarList.
+CALENDAR_READ_SCOPES = (
+    'https://www.googleapis.com/auth/calendar.events.readonly',
+    'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
+)
 GOOGLE_CONTACTS_SCOPES = (
     'https://www.googleapis.com/auth/contacts.readonly',
     'https://www.googleapis.com/auth/contacts.other.readonly',

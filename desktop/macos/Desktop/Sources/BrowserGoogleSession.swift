@@ -171,7 +171,7 @@ struct BrowserGoogleSession: Equatable {
   ///
   /// Browser Safe Storage is another app's Keychain item. Background work must
   /// never turn a missing ACL into a macOS password sheet, so callers must
-  /// explicitly opt in when the user just requested a Gmail/Calendar read.
+  /// explicitly opt in when the user just requested a Gmail read.
   static func configsForPython(
     logPrefix: String,
     userInitiated: Bool = false
@@ -417,7 +417,7 @@ final class BrowserKeychainCache: @unchecked Sendable {
   ) -> String? {
     // A previous explicit grant is not consent for a later background browser
     // scrape. Keep the purpose boundary at the cache itself so every caller,
-    // including Gmail and Calendar verification, fails closed consistently.
+    // including Gmail verification, fails closed consistently.
     guard userInitiated else { return nil }
 
     loop: while true {
