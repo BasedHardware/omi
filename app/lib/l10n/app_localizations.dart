@@ -3387,16 +3387,16 @@ abstract class AppLocalizations {
   /// **'Searching for devices'**
   String get searchingForDevices;
 
-  /// No description provided for @devicesFoundNearby.
+  /// Number of nearby devices found during pairing
   ///
   /// In en, this message translates to:
-  /// **'{count} {count, plural, =1{DEVICE} other{DEVICES}} FOUND NEARBY'**
+  /// **'{count} {count, plural, =1{device} other{devices}} nearby'**
   String devicesFoundNearby(int count);
 
-  /// No description provided for @pairingSuccessful.
+  /// Pairing success message
   ///
   /// In en, this message translates to:
-  /// **'PAIRING SUCCESSFUL'**
+  /// **'You\'re connected!'**
   String get pairingSuccessful;
 
   /// No description provided for @errorConnectingAppleWatch.
@@ -3453,10 +3453,10 @@ abstract class AppLocalizations {
   /// **'Background activity'**
   String get backgroundActivity;
 
-  /// Description for background activity permission
+  /// Background recording permission explanation
   ///
   /// In en, this message translates to:
-  /// **'So Omi keeps capturing when the screen is off or you switch apps.'**
+  /// **'Omi can keep recording when your screen is off or you use another app.'**
   String get backgroundActivityDesc;
 
   /// Title for location access permission
@@ -3657,10 +3657,10 @@ abstract class AppLocalizations {
   /// **'What\'s your name?'**
   String get whatsYourName;
 
-  /// Tagline or slogan on the welcome/auth screen
+  /// Sign-in headline
   ///
   /// In en, this message translates to:
-  /// **'Speak. Transcribe. Summarize.'**
+  /// **'You talk. Omi takes notes.'**
   String get speakTranscribeSummarize;
 
   /// Button text for Apple Sign In
@@ -3705,34 +3705,34 @@ abstract class AppLocalizations {
   /// **'Apple Watch Setup'**
   String get appleWatchSetup;
 
-  /// Title when permission has been requested
+  /// Title after requesting microphone access
   ///
   /// In en, this message translates to:
-  /// **'Permission Requested!'**
+  /// **'Back to your Apple Watch'**
   String get permissionRequestedExclaim;
 
-  /// Title for microphone permission section
+  /// Apple Watch setup microphone permission title
   ///
   /// In en, this message translates to:
-  /// **'Microphone Permission'**
+  /// **'Let Omi hear you'**
   String get microphonePermission;
 
-  /// Instructions after permission is granted
+  /// Return to the watch after the iPhone permission prompt
   ///
   /// In en, this message translates to:
-  /// **'Permission granted! Now:\n\nOpen the Omi app on your watch and tap \"Continue\" below'**
+  /// **'Open Omi on your Apple Watch, then tap Continue here.'**
   String get permissionGrantedNow;
 
-  /// Instructions for granting microphone permission
+  /// Apple Watch microphone prompt instructions. Match the Continue button label.
   ///
   /// In en, this message translates to:
-  /// **'We need microphone permission.\n\n1. Tap \"Grant Permission\"\n2. Allow on your iPhone\n3. Watch app will close\n4. Reopen and tap \"Continue\"'**
+  /// **'Omi needs microphone access to record conversations. Tap Continue, then choose whether to allow access on your iPhone. If Omi closes on your watch, open it again.'**
   String get needMicrophonePermission;
 
-  /// Button to request permission
+  /// Button before requesting microphone access during Apple Watch setup
   ///
   /// In en, this message translates to:
-  /// **'Grant Permission'**
+  /// **'Continue'**
   String get grantPermissionButton;
 
   /// Link to help dialog
@@ -3741,10 +3741,10 @@ abstract class AppLocalizations {
   /// **'Need Help?'**
   String get needHelp;
 
-  /// Troubleshooting instructions for watch setup
+  /// Apple Watch setup help dialog
   ///
   /// In en, this message translates to:
-  /// **'Troubleshooting:\n\n1. Ensure Omi is installed on your watch\n2. Open the Omi app on your watch\n3. Look for the permission popup\n4. Tap \"Allow\" when prompted\n5. App on your watch will close - reopen it\n6. Come back and tap \"Continue\" on your iPhone'**
+  /// **'Install and open Omi on your watch. Allow microphone access if you want to record. If the app closes, reopen it. Then tap Continue on your iPhone.'**
   String get troubleshootingSteps;
 
   /// Success message
@@ -3753,23 +3753,23 @@ abstract class AppLocalizations {
   /// **'Recording started successfully!'**
   String get recordingStartedSuccessfully;
 
-  /// Error message when permission is missing
+  /// Microphone access still missing during Apple Watch setup
   ///
   /// In en, this message translates to:
-  /// **'Permission not granted yet. Please make sure you allowed microphone access and reopened the app on your watch.'**
+  /// **'Omi still needs microphone access. Check your settings, then reopen Omi on your watch.'**
   String get permissionNotGrantedYet;
 
-  /// Error message for permission request failure
+  /// Apple Watch setup failed to request microphone access
   ///
   /// In en, this message translates to:
-  /// **'Error requesting permission: {error}'**
-  String errorRequestingPermission(String error);
+  /// **'We couldn\'t ask for microphone access. Try again.'**
+  String get errorRequestingPermission;
 
-  /// Error message for recording start failure
+  /// Apple Watch permission and connectivity check failed
   ///
   /// In en, this message translates to:
-  /// **'Error starting recording: {error}'**
-  String errorStartingRecording(String error);
+  /// **'We couldn\'t check your Apple Watch connection. Try again.'**
+  String get errorStartingRecording;
 
   /// Title for language selection dialog
   ///
@@ -3777,10 +3777,10 @@ abstract class AppLocalizations {
   /// **'Select your primary language'**
   String get selectPrimaryLanguage;
 
-  /// Explanation of why language selection matters
+  /// Primary language selection explanation
   ///
   /// In en, this message translates to:
-  /// **'Omi uses this language for transcription, summaries, and memories.'**
+  /// **'Omi will write down what you say and create summaries and memories in this language.'**
   String get languageBenefits;
 
   /// Question asking for primary language
@@ -9537,10 +9537,10 @@ abstract class AppLocalizations {
   /// **'I\'ve Installed & Opened the App'**
   String get iveInstalledAndOpenedTheApp;
 
-  /// Error message when Watch app cannot be opened automatically
+  /// Manual installation instructions when the iPhone Watch app cannot open
   ///
   /// In en, this message translates to:
-  /// **'Unable to open Apple Watch app. Please manually open the Watch app on your Apple Watch and install Omi from the \"Available Apps\" section.'**
+  /// **'Open the Watch app on your iPhone. Find Omi under Available Apps and tap Install.'**
   String get unableToOpenWatchApp;
 
   /// Success message when Apple Watch connects
@@ -9549,10 +9549,10 @@ abstract class AppLocalizations {
   /// **'Apple Watch connected successfully!'**
   String get appleWatchConnectedSuccessfully;
 
-  /// Error message when Apple Watch is not reachable
+  /// Apple Watch connection failure
   ///
   /// In en, this message translates to:
-  /// **'Apple Watch still not reachable. Please make sure the Omi app is open on your watch.'**
+  /// **'We couldn\'t connect to your Apple Watch. Open Omi on your watch and try again.'**
   String get appleWatchNotReachable;
 
   /// Error message with error details when connection check fails
@@ -17373,10 +17373,10 @@ abstract class AppLocalizations {
   /// **'Press the button once, speak your question, then press again when done'**
   String get deviceOnboardingAskQuestionSubtitle;
 
-  /// Tutorial step 2 status while the spoken question is processed by the AI
+  /// Progress while Omi answers the tutorial question
   ///
   /// In en, this message translates to:
-  /// **'Processing your question…'**
+  /// **'Thinking…'**
   String get deviceOnboardingProcessingQuestion;
 
   /// Tutorial step 2 status chip while Omi is actively listening to the question
@@ -17457,10 +17457,10 @@ abstract class AppLocalizations {
   /// **'Omi records automatically.'**
   String get deviceRecordingAutomaticHint;
 
-  /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
+  /// Recording choice confirmation failed during setup
   ///
   /// In en, this message translates to:
-  /// **'Couldn’t confirm the recording state. Check your connection and try again.'**
+  /// **'We couldn\'t confirm whether Omi is recording. Check your connection and try again.'**
   String get deviceRecordingChoiceFailed;
 
   /// Omi pendant tutorial, recording choice. Double tap means two presses of the physical button.
@@ -21783,10 +21783,10 @@ abstract class AppLocalizations {
   /// **'{duration} of this voice'**
   String speakerLabelTalkTime(String duration);
 
-  /// Title of the find-device screen after a scan ended with nothing found (Title Case).
+  /// Empty device search title
   ///
   /// In en, this message translates to:
-  /// **'No Omi Found'**
+  /// **'We couldn\'t find your Omi'**
   String get findDeviceNoneTitle;
 
   /// One-line hint under 'No Omi Found' on the find-device screen.
@@ -23679,10 +23679,10 @@ abstract class AppLocalizations {
   /// **'Allow location access for Omi in Settings so this phone can find your device, then try again.'**
   String get pairingLocationPermission;
 
-  /// No description provided for @pairingNotFoundOrDropped.
+  /// Device pairing recovery instructions
   ///
   /// In en, this message translates to:
-  /// **'Couldn\'t reach your Omi. Make sure it\'s charged, close to your phone, and its light is blinking, then try again.'**
+  /// **'Check that your Omi is charged and its light is red. Hold it near your phone and try again.'**
   String get pairingNotFoundOrDropped;
 
   /// No description provided for @pairingBondRecovery.
@@ -25665,10 +25665,10 @@ abstract class AppLocalizations {
   /// **'Start your {days}-day free trial'**
   String settingsUpgradeTrialSubtitle(int days);
 
-  /// Pocket onboarding arm: pairingPowerOnTitle
+  /// Device pairing instruction title
   ///
   /// In en, this message translates to:
-  /// **'Power on your Omi'**
+  /// **'Turn on your Omi'**
   String get pairingPowerOnTitle;
 
   /// Pocket onboarding arm: pairingPowerOnSubtitle
@@ -28107,10 +28107,10 @@ abstract class AppLocalizations {
   /// **'Hold your device next to your phone, then try again.'**
   String get pairingClosedCheckNear;
 
-  /// Status on the pairing screen after the user closed the system accessory picker without choosing a device.
+  /// Device picker dismissed
   ///
   /// In en, this message translates to:
-  /// **'The pairing window was closed.'**
+  /// **'No device selected.'**
   String get pairingPickerClosed;
 
   /// Title on the pairing screen once the Omi device is connected.
@@ -28203,10 +28203,10 @@ abstract class AppLocalizations {
   /// **'Couldn\'t connect. Check that its light is red and it\'s next to your phone, or choose a different device.'**
   String get pairingConnectFailed;
 
-  /// Status line when Apple's accessory sheet (the system window for choosing a wearable to pair) could not be shown. A Try Again button follows.
+  /// Device picker could not open
   ///
   /// In en, this message translates to:
-  /// **'The pairing window couldn\'t open. Try again in a moment.'**
+  /// **'We couldn\'t start connecting. Try again in a moment.'**
   String get pairingPickerUnavailable;
 
   /// Status line when Apple's accessory sheet failed while setting up the chosen wearable. A Try Again button follows.
@@ -28575,10 +28575,10 @@ abstract class AppLocalizations {
   /// **'Still connecting… Check that its light is red and it\'s right next to your phone.'**
   String get pairingStillConnecting;
 
-  /// Status line on the pairing screen right after the user chose a different device while one was still connecting; the device picker opens next.
+  /// Progress while switching devices
   ///
   /// In en, this message translates to:
-  /// **'Stopping this device…'**
+  /// **'Ending this connection…'**
   String get pairingSwitchingDevice;
 
   /// Title of the troubleshooting sheet opened from 'Having trouble?' while pairing an Omi pendant.
@@ -28893,10 +28893,10 @@ abstract class AppLocalizations {
   /// **'Pair a New Device'**
   String get pairingPairNewDevice;
 
-  /// Pairing screens (Connect page and onboarding, iOS): hint under the 'Pair a New Device' button, shown while the 'Your devices' list is above it. Apple's pairing sheet hides devices already set up on this phone, so they must be picked from the list; any other device is turned on, held close, then paired.
+  /// Hint below the list of previously connected devices
   ///
   /// In en, this message translates to:
-  /// **'Devices already set up on this phone are listed above and won\'t appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.'**
+  /// **'Already connected before? Choose it above. For a new device, turn it on and hold it near your phone.'**
   String get pairingNewDeviceHint;
 
   /// People page, top card 'Teach Omi to recognize voices': title shown while one of the three setup steps is still missing
@@ -31815,10 +31815,10 @@ abstract class AppLocalizations {
   /// **'Notifications are off'**
   String get freshNotificationsOffTitle;
 
-  /// Connect-first onboarding
+  /// Notification opt-out warning
   ///
   /// In en, this message translates to:
-  /// **'You won\'t know when a summary or a task is ready.'**
+  /// **'You won\'t get alerts when summaries or tasks are ready.'**
   String get freshNotificationsOffBody;
 
   /// Connect-first onboarding
@@ -31839,10 +31839,10 @@ abstract class AppLocalizations {
   /// **'Turn on in Settings'**
   String get freshTurnOnInSettings;
 
-  /// button: go on without the permission (Title Case in English)
+  /// Button to proceed without optional permissions
   ///
   /// In en, this message translates to:
-  /// **'Continue Without'**
+  /// **'Continue Anyway'**
   String get freshContinueWithout;
 
   /// Connect-first onboarding
@@ -31923,10 +31923,10 @@ abstract class AppLocalizations {
   /// **'Power'**
   String get freshKickerPower;
 
-  /// Connect-first onboarding
+  /// Power cycle tutorial first step
   ///
   /// In en, this message translates to:
-  /// **'Let\'s teach you how to turn off your Omi'**
+  /// **'Turn off your Omi'**
   String get freshTurnOffTitle;
 
   /// the pendant's light
@@ -31935,10 +31935,10 @@ abstract class AppLocalizations {
   /// **'The light goes off and Omi turns off'**
   String get freshTurnOffDetail;
 
-  /// Connect-first onboarding
+  /// Power cycle tutorial title after turning off
   ///
   /// In en, this message translates to:
-  /// **'Let\'s teach you how to turn on your Omi'**
+  /// **'Turn your Omi back on'**
   String get freshTurnOnTitle;
 
   /// Connect-first onboarding
@@ -32540,6 +32540,90 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Share your location with Omi chat and web search for local answers like weather and nearby places.'**
   String get useLocationInChatDesc;
+
+  /// Android pairing screen. Button opening the Android Bluetooth enable dialog.
+  ///
+  /// In en, this message translates to:
+  /// **'Turn Bluetooth On'**
+  String get pairingTurnBluetoothOn;
+
+  /// Android pairing screen. Shown when the phone radio is off.
+  ///
+  /// In en, this message translates to:
+  /// **'Bluetooth is off. Turn it on to find your Omi.'**
+  String get pairingAndroidBluetoothOff;
+
+  /// Android pairing screen. Shown during a Bluetooth power transition.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi will search as soon as Bluetooth is ready.'**
+  String get pairingBluetoothWaiting;
+
+  /// Android pairing screen. Shown if the Bluetooth scanner cannot be used.
+  ///
+  /// In en, this message translates to:
+  /// **'Check your phone’s Bluetooth settings and try again.'**
+  String get pairingBluetoothUnavailable;
+
+  /// Android pairing headline asking for the Android 12+ Nearby Devices permission.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow Nearby Devices'**
+  String get pairingNearbyDevices;
+
+  /// Android pairing screen. Why Android 12+ needs Nearby Devices permission, before the system dialog.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi needs this permission to find and connect to your wearable.'**
+  String get pairingNearbyReason;
+
+  /// Android pairing screen. Why Android 11 and older need Location permission for Bluetooth discovery.
+  ///
+  /// In en, this message translates to:
+  /// **'This version of Android needs Location access to find your Omi.'**
+  String get pairingLocationReason;
+
+  /// Android pairing screen. Recovery when Android no longer prompts for Nearby Devices.
+  ///
+  /// In en, this message translates to:
+  /// **'In Settings, tap Permissions and allow Nearby Devices for Omi.'**
+  String get pairingNearbySettings;
+
+  /// Android pairing screen. Recovery when Android no longer prompts for Location.
+  ///
+  /// In en, this message translates to:
+  /// **'In Settings, tap Permissions and allow Location for Omi while using the app.'**
+  String get pairingLocationSettings;
+
+  /// Android pairing screen headline about the phone’s Bluetooth state.
+  ///
+  /// In en, this message translates to:
+  /// **'Turn on Bluetooth'**
+  String get pairingBluetoothOffTitle;
+
+  /// Android pairing screen headline about the phone’s Bluetooth state.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for Bluetooth'**
+  String get pairingBluetoothWaitingTitle;
+
+  /// Android pairing screen headline about the phone’s Bluetooth state.
+  ///
+  /// In en, this message translates to:
+  /// **'Bluetooth unavailable'**
+  String get pairingBluetoothUnavailableTitle;
+
+  /// Button to shop for an Omi device during setup
+  ///
+  /// In en, this message translates to:
+  /// **'Get an Omi'**
+  String get setupGetOmiDevice;
+
+  /// Unknown device pairing failure
+  ///
+  /// In en, this message translates to:
+  /// **'We couldn\'t connect. Let\'s try again.'**
+  String get pairingErrorTryAgain;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
+import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/connectors/rayban_meta_connection.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/devices/transports/rayban_meta_transport.dart';
@@ -35,6 +37,60 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('RayBanMetaDeviceConnection audio capture start failure', () {
+    test('native interruptions resume, terminal loss disconnects only the current listener', () async {
+      final nativeCalls = <String>[];
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      for (final method in ['stopAudioCapture', 'stopCamera', 'disconnect']) {
+        final channel = 'dev.flutter.pigeon.omi_pigeon.RayBanMetaHostAPI.$method';
+        messenger.setMockMessageHandler(channel, (_) async {
+          nativeCalls.add(method);
+          return RayBanMetaHostAPI.pigeonChannelCodec.encodeMessage([null]);
+        });
+        addTearDown(() => messenger.setMockMessageHandler(channel, null));
+      }
+
+      final frames = StreamController<List<int>>.broadcast();
+      final transport = _MockRayBanMetaTransport('glasses', audioStream: frames.stream);
+      addTearDown(transport.dispose);
+      addTearDown(frames.close);
+      final connection = RayBanMetaDeviceConnection(
+        BtDevice(id: 'glasses', name: 'Meta', type: DeviceType.raybanMeta, rssi: -40, locator: DeviceLocator.metaDat()),
+        transport,
+      );
+      Future<void> native(String method, List<String> args) async {
+        await messenger.handlePlatformMessage(
+          'dev.flutter.pigeon.omi_pigeon.RayBanMetaFlutterAPI.$method',
+          RayBanMetaFlutterAPI.pigeonChannelCodec.encodeMessage(args),
+          (_) {},
+        );
+        await pumpEventQueue();
+      }
+
+      final received = <List<int>>[];
+      for (final code in ['audio_route_lost', 'audio_config_changed']) {
+        nativeCalls.clear();
+        await native('onConnectionStateChanged', ['glasses', 'connected']);
+        await connection.performGetBleAudioBytesListener(onAudioBytesReceived: received.add);
+        final stale = transport.onAudioCaptureLost!;
+        await connection.performGetBleAudioBytesListener(onAudioBytesReceived: received.add);
+        stale('audio_route_lost');
+        await native('onError', ['audio_interrupted', 'call']);
+        frames.add([1]);
+        await native('onError', ['audio_convert', 'transient']);
+        expect(received, [
+          [1]
+        ]);
+        received.clear();
+        expect(connection.status, DeviceConnectionState.connected);
+        expect(nativeCalls, isEmpty);
+        await native('onError', [code, 'lost']);
+        expect(connection.status, DeviceConnectionState.disconnected);
+        expect(nativeCalls, ['stopAudioCapture', 'stopCamera', 'disconnect']);
+        expect(frames.hasListener, isFalse);
+        expect(transport.onAudioCaptureLost, isNull);
+      }
+    });
+
     test('cancels subscription and rethrows when startAudioCapture fails', () async {
       final audioController = StreamController<List<int>>.broadcast();
       addTearDown(audioController.close);

@@ -22,6 +22,7 @@ import (
 )
 
 type sessionGPU struct {
+	onVendorIdle func()
 	observeQuiet func(session.Route)
 	observeEmpty func(session.Route, float64, bool)
 
@@ -37,17 +38,24 @@ type sessionGPU struct {
 	routes      *routeCollector
 	// shutdownCall replaces defaultShutdownCall in tests.
 	shutdownCall time.Duration
+	// cohere is nil until its migration is installed.
+	cohere *cohereLane
 }
 
 const serverTextCheckTimeout = 5 * time.Second
 
 func (s sessionGPU) Pull(ctx context.Context, request batch.PullRequest) ([]batchLeaseWire, error) {
-	packed, err := s.store.ClaimGPU(ctx, request.Limit, request.BackfillSlots, request.MaxItemSeconds+0.5/16000, s.lease, s.attemptCap())
-	if err != nil || len(packed) == 0 {
+	packed, err := s.claimCompute(ctx, request)
+	if err != nil {
 		return nil, err
 	}
-	if waiting, checkErr := s.waitsForServerText(ctx, packed); waiting || checkErr != nil {
+	if len(packed) == 0 {
+		return []batchLeaseWire{}, nil
+	}
+	if waiting, checkErr := s.waitsForServerText(ctx, packed); checkErr != nil {
 		return nil, checkErr
+	} else if waiting {
+		return []batchLeaseWire{}, nil
 	}
 	leases, unreadable, err := deliverSessionLeases(packed)
 	if err != nil {
@@ -111,12 +119,16 @@ func sessionUnit(c session.Chunk, key batch.UnitKey, m session.Metadata) batch.U
 	if m.Fresh {
 		priority = rules.Fresh
 	}
+	route, recognizer := rules.Parakeet, "nvidia/parakeet-tdt-0.6b-v3"
+	if c.Route == session.Cohere {
+		route, recognizer = rules.Cohere, "CohereLabs/cohere-transcribe-2.0"
+	}
 	return batch.Unit{
 		Key: key, Position: rules.Position{CaptureAt: c.CaptureStart, SegmentID: string(c.Key)},
 		DurationSeconds: c.CaptureEnd - c.CaptureStart, Kind: rules.CaptureSpan, Priority: priority,
 		FreshCapture: m.Fresh, Audio: batch.ObjectRef(c.Object), CustodyDeadline: c.ReceivedAt.Add(24 * time.Hour),
-		PrivacyGeneration: m.PrivacyGeneration, RequiresAdmission: true, Route: rules.Parakeet, Funding: unitFunding(m.Funding),
-		TargetConversationID: c.SessionID, Recognizer: "nvidia/parakeet-tdt-0.6b-v3", Language: m.Language, UntrustedCapture: m.UntrustedCapture,
+		PrivacyGeneration: m.PrivacyGeneration, RequiresAdmission: true, Route: route, Funding: unitFunding(m.Funding),
+		TargetConversationID: c.SessionID, Recognizer: recognizer, Language: m.Language, UntrustedCapture: m.UntrustedCapture,
 	}
 }
 
@@ -187,6 +199,9 @@ func (s sessionGPU) Settle(ctx context.Context, report batch.Settlement) (batch.
 }
 
 func (s sessionGPU) fail(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, quarantine bool, speech *float64, receipt *batch.SettlementReceipt) error {
+	if moved, err := s.leaveCohere(ctx, a, key, token, sessionstore.CohereWorkerFailed, receipt); moved || err != nil {
+		return err
+	}
 	if done, err := s.handover(ctx, a, key, token, quarantine, speech, receipt); done || err != nil {
 		return err
 	}
@@ -204,6 +219,14 @@ func (s sessionGPU) fail(ctx context.Context, a queue.Admitting, key session.Ide
 
 func (s sessionGPU) release(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, report batch.Settlement, receipt *batch.SettlementReceipt) error {
 	changed, err := s.store.Release(ctx, a, key, token, report.RetryAfter)
+	if err == nil && !changed {
+		if moved, moveErr := s.leaveCohere(ctx, a, key, token, sessionstore.CohereReleased, receipt); moved || moveErr != nil {
+			if moved && report.Action == rules.ComputeDefer {
+				receipt.Disposition = rules.ComputeWait
+			}
+			return moveErr
+		}
+	}
 	if err == nil && !changed && report.Action == rules.ComputeDefer {
 		changed, err = s.store.DeferAuthorizedGPU(ctx, a, key, token, report.RetryAfter)
 	}
@@ -363,6 +386,9 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 		return session.ErrInvalid
 	}
 	ref := session.ObjectRef(wire.Object)
+	if chunk.Route == session.Cohere && !transcript {
+		return s.emptyCohere(ctx, a, key, token, ref)
+	}
 	raw, err := s.objects.OpenResult(ctx, a, key, ref)
 	if err != nil {
 		// A concurrent completion might have committed and deleted the result.
@@ -386,6 +412,7 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 	}
 	if receipt.Changed {
 		receipt.Disposition = rules.ComputeReady
+		s.cohere.served(ctx, chunk)
 	}
 	s.reportCleanup(errors.Join(s.releaseStaged(ctx, a, chunk), s.objects.DeleteResult(ctx, a, key, ref)))
 	return nil

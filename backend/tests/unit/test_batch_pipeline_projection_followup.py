@@ -12,7 +12,7 @@ import logging
 import pytest
 
 from database.batch_pipeline_projection import ProjectionBlocked, ProjectionReplay, ProjectionStore
-from utils.batch_pipeline import projection, projection_followup
+from utils.batch_pipeline import projection, projection_followup, push_pace
 from utils.batch_pipeline.contracts import WorkItem, Priority, ProjectionBinding
 from utils.batch_pipeline.serving import Serving
 from utils.batch_pipeline.scheduler import owner_key as binding_owner_key
@@ -121,6 +121,10 @@ def test_owner_claim_covers_assignment_but_not_slow_followup_when_enabled(monkey
 
 @pytest.fixture
 def followup(monkeypatch, owner_claim):
+    monkeypatch.delenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', raising=False)
+    monkeypatch.setattr(
+        push_pace, 'SCAN_PACE_SECONDS', 0.0
+    )  # every schedule() here is a pass whose discovery read is due
     projector = projection.Projector(Mock(namespace='synthetic'), Mock())
     binding = ProjectionBinding('owner', 'job', 'content', ('head', 'later'), native_record=True)
     jobs = {
@@ -984,6 +988,8 @@ async def test_tail_handoff_waits_behind_discovery_and_reaches_complete_content(
     monkeypatch.setattr(projection_followup, 'MAX_FOLLOWUPS', 1)
     for receipt in f.receipts.values():
         receipt['state'] = 'ready'
+    # Count the ordinary cursor page without the two one-row startup probes.
+    f.runner.seeded = f.runner.discovery.seeded = True
     f.projector.followups = f.runner
     f.projector.store.store.projection_pending.return_value = ['head']
     f.projector.owe_followups(['later'])
@@ -993,6 +999,7 @@ async def test_tail_handoff_waits_behind_discovery_and_reaches_complete_content(
     while f.runner.tasks:
         await asyncio.wait_for(asyncio.gather(*list(f.runner.tasks.values())), 2)
     assert [call.args[0] for call in f.projector.complete_content.call_args_list] == ['head', 'later']
+    f.projector.store.store.projection_pending.assert_called_once()
     assert not f.runner.owed and not f.projector.chain_followups
 
 

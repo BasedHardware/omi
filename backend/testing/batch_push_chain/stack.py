@@ -128,11 +128,9 @@ class World:
     dir: Path = field(default_factory=Path)
     instances: list[Instance] = field(default_factory=list)
     workers: list[Worker] = field(default_factory=list)
-    # Rule batch_scan_pace: on for every account or off, and the pace an instance of this world uses.
+    # Whether this world's scans are paced, and at what interval (None: the product's own).
     pace: bool = False
     pace_seconds: float | None = None
-    # Rule batch_followup_recent_read: on for every account or off.
-    recent: bool = False
     transaction_lock: str | None = None
 
     @property
@@ -144,7 +142,6 @@ class World:
             'rules': list(self.rules),
             'pace': self.pace,
             'pace_seconds': self.pace_seconds,
-            'recent': self.recent,
             'settings': self.settings,
             'transaction_lock': self.transaction_lock,
         }
@@ -168,8 +165,7 @@ class World:
                 **{
                     key: value
                     for key, value in (faults or {}).items()
-                    if key
-                    in ('wake_settle', 'backoff_base', 'discover_first_close', 'lease_ttl', 'time_scale', 'claim_lease')
+                    if key in ('wake_settle', 'backoff_base', 'discover_first_close', 'lease_ttl', 'claim_lease')
                 },
             },
         }
@@ -424,13 +420,10 @@ class Stack:
         rules=(),
         pace: bool = False,
         pace_seconds: float | None = None,
-        recent: bool = False,
         settings: dict | None = None,
         tick: float | None = None,
     ) -> World:
-        made = World(
-            self, name, tuple(rules), dict(settings or {}), tick, pace=pace, pace_seconds=pace_seconds, recent=recent
-        )
+        made = World(self, name, tuple(rules), dict(settings or {}), tick, pace=pace, pace_seconds=pace_seconds)
         made.project = f'demo-push-{name}-{self.run}'
         made.dir = self.root / name
         made.dir.mkdir(parents=True, exist_ok=True)

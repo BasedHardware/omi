@@ -605,6 +605,10 @@ def _wire_sync_store(monkeypatch, store):
         return pipeline.conversations_db.prepare_conversation_for_read(deepcopy(plain), uid)
 
     monkeypatch.setattr(pipeline.conversations_db, 'get_conversation', _get)
+    monkeypatch.setattr(pipeline.conversations_db, 'get_conversation_raw_snapshot', _get)
+    from utils.conversations import recording_intervals
+
+    monkeypatch.setattr(recording_intervals, 'evidence', lambda *a, **kw: {})
     monkeypatch.setattr(pipeline.lifecycle_service, 'rule_discard_outcome', lambda *args, **kwargs: 'discarded')
     return lifecycle, pipeline
 
@@ -758,6 +762,7 @@ def _stub_desktop_terminal(monkeypatch):
 
 def _stub_completed_reprocess(monkeypatch):
     """Skip the model and derived writes so a USER_REPROCESS can finish."""
+    monkeypatch.setattr(process_conversation_mod.conversations_db, 'get_conversation_raw_snapshot', lambda *a, **kw: {})
 
     def _structured(*args, **kwargs):
         return build_deterministic_minimum_structured(args[2]), False

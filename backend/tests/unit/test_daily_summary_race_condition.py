@@ -141,7 +141,7 @@ def notification_harness() -> Iterator[SimpleNamespace]:
     daily_summaries_db = _module(
         'database.daily_summaries',
         get_daily_summary_by_date=MagicMock(return_value=None),
-        create_daily_summary=MagicMock(return_value='summary-123'),
+        create_daily_summary_if_absent=MagicMock(return_value=('summary-123', True, {})),
         mark_daily_summary_delivery_completed=MagicMock(),
     )
     redis_db = _module(
@@ -167,12 +167,12 @@ def notification_harness() -> Iterator[SimpleNamespace]:
         'utils.llm.external_integrations',
         generate_comprehensive_daily_summary=generate_summary,
     )
-    send_notification = MagicMock()
+    send_notification = MagicMock(return_value=(["tok1"], [], []))
     notifications = _module(
         'utils.notifications',
         send_bulk_notification=MagicMock(),
         send_notification=send_notification,
-        send_notification_result=send_notification,
+        send_notification_detailed=send_notification,
     )
     notification_message = MagicMock()
     notification_message.get_message_as_dict = MagicMock(return_value={})
@@ -359,7 +359,7 @@ class TestSendSummaryNotificationLockIntegration:
 
         daily_db = notification_harness.daily_summaries_db
         daily_db.get_daily_summary_by_date = MagicMock(return_value=None)
-        daily_db.create_daily_summary = MagicMock(return_value='summary-123')
+        daily_db.create_daily_summary_if_absent = MagicMock(return_value=('summary-123', True, {}))
 
         send_mock = notification_harness.send_notification
         send_mock.reset_mock()
@@ -373,7 +373,7 @@ class TestSendSummaryNotificationLockIntegration:
         mock_lock.assert_called()
         convos_db.get_conversations.assert_called_once()
         gen_mock.assert_called_once()
-        daily_db.create_daily_summary.assert_called_once()
+        daily_db.create_daily_summary_if_absent.assert_called_once()
         send_mock.assert_called_once()
 
     def test_a_lost_lock_reply_still_writes_and_sends_the_recap(self, notification_harness, monkeypatch):
@@ -386,7 +386,7 @@ class TestSendSummaryNotificationLockIntegration:
         with lose_reply(client, 'execute_command', error=redis.TimeoutError('no reply')):
             notification_harness.send_summary(('uid1', ['token1'], 'America/New_York'))
 
-        daily_db.create_daily_summary.assert_called_once()
+        daily_db.create_daily_summary_if_absent.assert_called_once()
         notification_harness.send_notification.assert_called_once()
 
     def test_skips_when_summary_already_exists(self, notification_harness):
@@ -401,7 +401,7 @@ class TestSendSummaryNotificationLockIntegration:
 
         daily_db = notification_harness.daily_summaries_db
         daily_db.get_daily_summary_by_date = MagicMock(return_value={'id': 'existing-1'})
-        daily_db.create_daily_summary = MagicMock()
+        daily_db.create_daily_summary_if_absent = MagicMock()
 
         send_mock = notification_harness.send_notification
         send_mock.reset_mock()
@@ -417,7 +417,7 @@ class TestSendSummaryNotificationLockIntegration:
         # An existing summary short-circuits everything: no fetch, no LLM, no create, no send.
         convos_db.get_conversations.assert_not_called()
         gen_mock.assert_not_called()
-        daily_db.create_daily_summary.assert_not_called()
+        daily_db.create_daily_summary_if_absent.assert_not_called()
         send_mock.assert_not_called()
 
     def test_summary_lookup_error_propagates_no_duplicate(self, notification_harness):
@@ -425,7 +425,7 @@ class TestSendSummaryNotificationLockIntegration:
         tick, retry next) rather than being swallowed into a duplicate-creating path."""
         daily_db = notification_harness.daily_summaries_db
         daily_db.get_daily_summary_by_date = MagicMock(side_effect=Exception("Firestore unavailable"))
-        daily_db.create_daily_summary = MagicMock()
+        daily_db.create_daily_summary_if_absent = MagicMock()
 
         convos_db = notification_harness.conversations_db
         convos_db.get_conversations = MagicMock()
@@ -444,7 +444,7 @@ class TestSendSummaryNotificationLockIntegration:
         mock_lock.assert_called_once()
 
         # Error surfaced (logged + retried next tick by the outer gather), no duplicate created.
-        daily_db.create_daily_summary.assert_not_called()
+        daily_db.create_daily_summary_if_absent.assert_not_called()
         gen_mock.assert_not_called()
         convos_db.get_conversations.assert_not_called()
 
@@ -524,7 +524,7 @@ class TestDailyRecapNotDesktopPaywalled:
 
         daily_db = notification_harness.daily_summaries_db
         daily_db.get_daily_summary_by_date = MagicMock(return_value=None)
-        daily_db.create_daily_summary = MagicMock(return_value='summary-123')
+        daily_db.create_daily_summary_if_absent = MagicMock(return_value=('summary-123', True, {}))
 
         send_mock = notification_harness.send_notification
         send_mock.reset_mock()
@@ -535,5 +535,5 @@ class TestDailyRecapNotDesktopPaywalled:
             notification_harness.send_summary(user_data)
 
         gen_mock.assert_called_once()
-        daily_db.create_daily_summary.assert_called_once()
+        daily_db.create_daily_summary_if_absent.assert_called_once()
         send_mock.assert_called_once()

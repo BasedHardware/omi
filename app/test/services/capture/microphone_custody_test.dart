@@ -62,6 +62,30 @@ class _Vad implements MobileBatchVad {
 void main() {
   const phone = CustomSttConfig(provider: SttProvider.onDeviceWhisper, sendRawAudioToOmi: false);
 
+  test('a live phone microphone recycles a silent Listen connection', () async {
+    final directory = await Directory.systemTemp.createTemp('mic-listen-stall-');
+    final input = _Input();
+    final world =
+        await CaptureReplayWorld.boot(tempDir: directory, initialPrefs: {'uid': 'owner'}, microphoneInput: () => input);
+    addTearDown(() async {
+      await world.dispose();
+      await directory.delete(recursive: true);
+    });
+    world.socketStopReportsClose = true;
+    await world.controller.startPhoneMic();
+    await world.settle();
+    final socket = world.socket!;
+    socket.emitHeartbeat();
+    for (var i = 0; i < 75; i++) {
+      input.frame(i * 160);
+      await world.elapse(const Duration(seconds: 1));
+    }
+    expect(socket.sentBinary, isNotEmpty);
+    expect(socket.closeCalls, greaterThan(0));
+    expect(world.socket, isNot(same(socket)));
+    expect(input.stopped, isFalse);
+  });
+
   test('offline mic protects the first frame and separates local audio across rapid switches', () async {
     final directory = await Directory.systemTemp.createTemp('mic-offline-route-');
     final input = _Input();

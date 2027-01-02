@@ -118,7 +118,7 @@ void main() {
       await flush(tester);
       expect(find.text('Your meeting is at two.'), findsOneWidget);
       expect(find.text('What is next?'), findsOneWidget);
-      expect(find.textContaining('Processing your question'), findsNothing);
+      expect(find.text('Thinking…'), findsNothing);
       await tester.tap(find.text('Continue'));
       expect(continued, isTrue);
       if (target != 'main') expect(m.messages, isEmpty, reason: 'Tutorial must preserve chat isolation');
@@ -150,7 +150,7 @@ void main() {
       await flush(tester);
       expect(h.tutorial.questionFailed, isTrue);
       expect(h.tutorial.questionSent, isFalse);
-      expect(find.textContaining('Processing your question'), findsNothing);
+      expect(find.text('Thinking…'), findsNothing);
       if (failure == 'no_speech') expect(find.text("Didn't catch that — try again"), findsOneWidget);
       if (failure == 'quota_exceeded') {
         expect(find.text('Chat limit reached. Upgrade for more messages.'), findsOneWidget);
@@ -175,7 +175,7 @@ void main() {
     h.submit();
     await flush(tester);
     expect(h.tutorial.questionFailure, VoiceQuestionFailure.unavailable);
-    expect(find.textContaining('Processing your question'), findsNothing);
+    expect(find.text('Thinking…'), findsNothing);
     h.submit();
     await flush(tester);
     expect(find.text('Your meeting is at two.'), findsOneWidget);
@@ -252,7 +252,7 @@ void main() {
       h.submit();
       await flush(tester);
       expect(h.tutorial.questionFailed, isTrue);
-      expect(find.textContaining('Processing your question'), findsNothing);
+      expect(find.text('Thinking…'), findsNothing);
       m.sendingMessage = false;
       m.applyChatAtCap(null);
       failSave = false;
@@ -321,7 +321,7 @@ void main() {
     expect(output.isCompleted, isFalse);
     expect(h.tutorial.questionFailed, isTrue);
     expect(h.tutorial.questionSent, isFalse);
-    expect(find.textContaining('Processing your question'), findsNothing);
+    expect(find.text('Thinking…'), findsNothing);
     h.submit();
     await flush(tester);
     expect(find.text('Your meeting is at two.'), findsOneWidget);
@@ -368,7 +368,7 @@ void main() {
     expect(stops, greaterThan(1));
     expect(cleanup.isCompleted, isFalse);
     expect(h.tutorial.questionFailure, VoiceQuestionFailure.noSpeech);
-    expect(find.textContaining('Processing your question'), findsNothing);
+    expect(find.text('Thinking…'), findsNothing);
     holdStop = false;
     h.submit();
     await flush(tester);

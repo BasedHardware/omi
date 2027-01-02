@@ -1,9 +1,5 @@
 """The ordered merge's head wait: a retry when it ends, and counters for the two parts that shorten it.
 
-Both parts are switched for an owner by rule ``commit_wake`` (``timer_on``, ``skip_on``): the same
-rule that makes the worker send the commit wake, so an owner is on the push path as a whole or not
-at all.
-
 Head-wait timer. A ready result behind an earlier unit with no result commits once it has
 been ready for the head wait, but nothing used to try again at that moment: the commit waited for
 another unit of the owner to finish or for a discovery pass to reach the owner. ``WaitTimers`` holds
@@ -27,22 +23,10 @@ from collections.abc import Awaitable, Callable
 
 from prometheus_client import Counter
 
-from config import reliability_experiments
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from utils.executors import start_background_task
 
 logger = logging.getLogger(__name__)
-
-
-def timer_on(owner_id: str) -> bool:
-    """The head-wait timer is on for this owner (rule commit_wake)."""
-    return reliability_experiments.enabled(reliability_experiments.COMMIT_WAKE_FLAG_KEY, owner_id)
-
-
-def skip_on(owner_id: str) -> bool:
-    """The gone-head skip is on for this owner (rule commit_wake). Named apart from ``timer_on`` so
-    each part is tested alone; in a deployed process the two always answer the same."""
-    return reliability_experiments.enabled(reliability_experiments.COMMIT_WAKE_FLAG_KEY, owner_id)
 
 
 def retryable(error: BaseException) -> bool:
@@ -71,12 +55,12 @@ SOURCES = frozenset({'gpu_pump', 'ordered_merge'})
 
 TIMERS = Counter(
     'omi_batch_pipeline_merge_wait_timer_total',
-    'Ordered-merge head-wait timers by outcome (head-wait timer, rule commit_wake)',
+    'Ordered-merge head-wait timers by outcome',
     ['outcome'],
 )
 GONE_SKIPS = Counter(
     'omi_batch_pipeline_merge_gone_head_skips_total',
-    'Commits that skipped the head wait behind units that cannot arrive within it (gone-head skip, rule commit_wake)',
+    'Commits that skipped the head wait behind units that cannot arrive within it (gone-head skip)',
     ['reason', 'source'],
 )
 COLLECTORS = (TIMERS, GONE_SKIPS)

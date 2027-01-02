@@ -89,7 +89,7 @@ func (c *connection) scheduleScan(ctx context.Context) {
 	if c.protocol != nil && !slices.ContainsFunc(d.closeRequests, c.protocol.Terminal) {
 		return
 	}
-	c.closeScan = time.AfterFunc(time.Second, func() { c.scanCloses(ctx) })
+	c.closeScan = time.AfterFunc(c.srv.consumerInterval(), func() { c.scanCloses(ctx) })
 }
 
 func (c *connection) scanCloses(ctx context.Context) {

@@ -202,7 +202,14 @@ def give(uid: str, conversation: Any, tasks: Tasks) -> dict[str, datetime]:
             return {}
         kept = _save(uid, conversation.id, [task for task, _ in candidates], {})
         asked = [(task, cited) for task, cited in candidates if task['id'] in kept]
-        if not asked or not default_on(KILL_SWITCH_ENV):
+        from utils.conversations import generation_disclosure
+
+        if (
+            not asked
+            or not default_on(KILL_SWITCH_ENV)
+            or not generation_disclosure.conversation_allowed(uid, conversation)
+            or not generation_disclosure.current(uid, conversation)
+        ):
             return {}
         rows = conversation.transcript_segments
         with track_usage(uid, 'spoken_task_dates'):

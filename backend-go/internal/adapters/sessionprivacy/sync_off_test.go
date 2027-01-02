@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"google.golang.org/grpc/codes"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
@@ -232,11 +233,14 @@ func TestRefreshWithoutAnAccountAnswer(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := openTestStore(t)
+			// Refuse only the account lookup. Waiting for cancellation after opening
+			// the stream can race a successful empty result from the emulator.
+			if host := docstoretest.Host(); host != "" {
+				t.Setenv(docstoretest.HostEnv, docstoretest.RefusingEndpoint(t, host, codes.PermissionDenied, "/users/owner"))
+			}
 			var reads atomic.Int32
-			docs := docstoretest.OpenAccounted(t, docstore.Accounting{Enabled: func(ctx context.Context) bool {
-				if reads.Add(1) == 2 { // The projection is read first, then the account.
-					<-ctx.Done()
-				}
+			docs := docstoretest.OpenAccounted(t, docstore.Accounting{Enabled: func(context.Context) bool {
+				reads.Add(1)
 				return false
 			}})
 			key := fmt.Sprintf("%x", sha256.Sum256([]byte("owner")))

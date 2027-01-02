@@ -201,6 +201,7 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
+    'database.chat.unlink_session_files': '4ca2186bfefb386a94951157d61b334a6dbbf00bf0894a88e406c9af95bd7808',
     'database.action_item_refresh._membership': 'dec819c81c4d33403d2e63a699665a52d2f56d6df793b8b7ad05984279820fc0',
     'database.sync_capture_clock._anchor_probe': '7c792e031505a86736b52aabb9e918326e269fd11d48d0a77e4981f5f3415108',
     'database.conversation_batch_purge_jobs.owner_batch': 'bda70df9bc1a88e5f02ef92e8c43da2cf56bb2f6431b894e9a433595c6a063c9',
@@ -235,7 +236,7 @@ BODY_DIGEST = {
     'database.merged_sources.claim': 'f06d37186368b34b923ce20a9b2ae8b682e22121d934f4742eef4293e4dbca31',
     'database.conversations_v3.record_blocked': 'd99325118b52cffd73a2165e1e8fb720e5df15bf26de631b07896ce02003177a',
     # Re-reviewed 2026-12-30 (SCA-11601): passes already-loaded observed.get(cid) to recording_facts.project for dedupe. Reads and partition limits are unchanged.
-    'database.conversations_v3.commit_projection': '58edb8f9e5184896eb18a715117c493eb8180f74211303263abff0d56688935d',
+    'database.conversations_v3.commit_projection': '74eea187ebb7bd5376be8e17cb6c3fd2b90d93fb144eb828ffbfb6512fe3ec8b',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'dd9e9c02dcb51e2ec4f2d29ef0bc5193ec2b9b23e02a27250894773035fd62e2',
     'database.delete_leftovers.publish_delete_leftovers': 'de5af8ef164efa350e6da577ca2f8bb72286260bb18e48a4fa1a5085ec1a0942',
@@ -288,7 +289,8 @@ BODY_DIGEST = {
     'database.batch_pipeline_projection_release.release_page_settled': 'd863e83874910f88595eb18925f58f8129e1665d7b14dbde81179c443a75c632',
     'database.batch_pipeline_projection_release.release_scan_pass': '92308c42482933a9adde1ca3fc20dff803d3c7c3be88d134d608e532061a1d22',
     'database.batch_pipeline_projection_release.release_scan_pass_settled': '0b064975a7115e66ee082bdf546b2b9bcfc75cbdf14bf08e67ccb595027c4de2',
-    'database.monthly_usage_totals._rebuild': 'ecd0bcbd7572ede667257feb6c7905df3e510baf0dd999b2536c50d81a9ad0aa',
+    # Re-reviewed 2027-01-02: swapped @firestore.transactional to per-call @transactional; query body unchanged.
+    'database.monthly_usage_totals._rebuild': '2392df8414c1eaeefb0bf4c0648857b41b5110c1f832ccfbff27888478b1aa54',
     # Re-reviewed 2026-11-01: intake-outcome evidence kwarg only; no query or read added.
     'database.batch_ramp.ramp_admission_policy': '2d702e87308e65426820bbe9b4b89f492a966a01bc056fa39d63ed3a8545d649',
     # Re-reviewed 2026-11-05: forward presentation visibility only; cursor/query/budget bounds unchanged.
@@ -335,7 +337,7 @@ BODY_DIGEST = {
     # Re-reviewed 2026-12-28: forwards extra_fields, which widens the select projection only; query shape unchanged.
     'database.action_items._harvest_legacy_docs': 'bd675660b1345dfba7fd8562342a91af774b1c7b303fa6cfd1192931a3baf28d',
     'database.action_items._probe_legacy_completion_rows': '57a375ed6e56cdd9c6156ef4cee5944dbfb089a2477844c5b9c52de9a3214a30',
-    'database.apps._fetch_public_approved_apps': 'dc2bc8f17ce102a65e8ab8a5f70e52914019e6bbd5528329c6a879aa85776ffd',
+    'database.apps._fetch_public_approved_apps': 'ecd8306970c51ad7b9fb25c42ba8f6abbef57ebf64c169fd7c164280ec936dd8',
     # Re-reviewed: quiet admission uses the shared speech clock; query/read shapes are unchanged.
     # Re-reviewed 2026-11-04: atomic blocked_byok_at metadata only; query ownership is unchanged.
     # Re-reviewed: the early user-finish admission judges the snapshot already held; no collection query
@@ -370,7 +372,7 @@ BODY_DIGEST = {
     # Re-reviewed 2026-11-06: C2 preload runner and deleted-blob refusals; serving query shapes unchanged.
     # Re-reviewed 2026-12-23: the saved-phone-audio refusal (SCA-9435) reads only the two rows already loaded.
     # Re-reviewed 2026-12-26: taking the quiet mark off reads only the survivor row already loaded.
-    'database.smart_merge.absorb_conversation': 'e76efb5c414706be56a137a4b769b643091d9d094da0fe002a315f28c9228589',
+    'database.smart_merge.absorb_conversation': '67aa67e6ac9c805260241374b7006f21cdb57c05e55d5af82a1d51292f248db7',
     'database.omi_flags.read_all': '58b65fc434cd3253a55aa54c6defc2a4cfc40dc33b565326b6c688eb8ed374d3',
     'database.omi_flags.read_audit': '12ee243338e5fc080b8e2f81223586837bb454f8d8e14d711f3805c74e258cfa',
     'database.client_telemetry.recent_owner_ids': '65fe8200d7ad9418b793ccb0fa53a172b2576a80bba644caa3b36cdb53b74510',
@@ -513,9 +515,32 @@ def _range_page(client, combo, trial):
 
 _add(
     DriverEntry(
+        'database.generation_sources.clean_account',
+        base={'uid': UID, 'client': CLIENT},
+        neutrals={
+            'budget': _BUDGET,
+            'raise_on_unavailable': (False, 'error mode does not change Firestore query shapes'),
+        },
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.generation_sources.sparse_sources',
+        ('database.generation_sources.clean_account',),
+        'Cache eligibility uses the same sparse source checks without retaining any IDs.',
+    )
+)
+_add(
+    DriverEntry(
+        'database.generation_sources.flagged', base={'uid': UID, 'client': CLIENT}, domains={'tasks': [True, False]}
+    )
+)
+_add(
+    DriverEntry(
         'utils.conversations.recording_intervals.probe',
         base={'uid': UID, 'timeout': 2.0, 'client': CLIENT},
-        domains={'field': ['deleted_spans', 'send_blocked_spans']},
+        domains={'field': ['deleted_spans', 'send_blocked_spans'], 'limit': [1, 65]},
+        neutrals={'live': (True, 'A certified absence skips this same query')},
     )
 )
 _add(
@@ -527,8 +552,10 @@ _add(
             'client': CLIENT,
         },
         neutrals={
-            'budget': (None, 'Only limits elapsed time and charges the same documents'),
+            'budget': (None, 'Memory reads adjust projection and page limits with the same filters and ordering'),
             'cards': (False, 'Input selection only, same queries for recording references'),
+            'search_cards': (False, 'Input selection only, same queries for recording references'),
+            'isolate_windows': (False, 'Localize unreadable results after querying the same ranges'),
             'versions': (None, 'Builder records the selected query bounds and interval state'),
             'transaction': (None, 'Commit repeats the range queries or their bounded fallback'),
             'prefetched': (None, 'Reuses the same bounded cut probes when available'),
@@ -571,6 +598,20 @@ _add(
     )
 )
 
+_add(DriverEntry('database.recording_purge_queries.receipts', base={'client': CLIENT, 'slot': 'approved'}))
+_add(
+    DriverEntry(
+        'database.recording_purge_queries.pending',
+        base={'client': CLIENT, 'limit': 1000, 'tx': ref_transaction()},
+        domains={'cursor': [None, ref_document('users/u/conversations/c')]},
+    )
+)
+_add(
+    DriverEntry(
+        'database.recording_purge_queries.dependencies',
+        base={'client': CLIENT, 'tx': ref_transaction(), 'uid': UID, 'rid': 'recording'},
+    )
+)
 _add(DriverEntry('database.audio_purge.reconcile', base={'storage_client': None, 'buckets': []}))
 _add(
     CoveredByEntry(
@@ -692,6 +733,13 @@ _add(
     DriverEntry(
         'database.privacy_check_metrics.observe_session_audio_overdue',
         base={'collection': ref_collection('session_audio_purge_jobs'), 'now': T0},
+    )
+)
+_add(DriverEntry('database.privacy_check_metrics.observe_merge_cleanup', base={'now': T0}))
+_add(
+    DriverEntry(
+        'database.session_audio_purge_jobs.delayed_delete_exists',
+        base={'client': CLIENT, 'tx': ref_transaction(), 'uid': UID, 'cid': 'root'},
     )
 )
 _add(DriverEntry('database.session_audio_purge_jobs.shared_originals', base={'uid': UID}))
@@ -1492,7 +1540,7 @@ _add(
     DriverEntry(
         'database.chat.get_app_messages',
         base={'uid': UID, 'app_id': 'app-1'},
-        domains={'include_conversations': [False, True]},
+        domains={'include_conversations': [False, True], 'for_model': [False, True]},
         neutrals={'limit': _LIMIT},
     )
 )
@@ -1519,6 +1567,22 @@ _add(
     )
 )
 _add(DriverEntry('database.chat.get_chat_session', base={'uid': UID}, domains={'app_id': [None, 'app-1']}))
+_add(
+    DriverEntry(
+        'database.chat.get_shared_file_ids',
+        base={'uid': UID, 'exclude_session_id': 's1', 'file_ids': ['f1']},
+        domains={'transaction': [None, ref_transaction()]},
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.chat.unlink_session_files',
+        covered_by=('database.chat.get_shared_file_ids',),
+        reason='Only the shared-link lookup queries a collection. Session and file reads use document references.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.chat.unlink_session_files'],
+    )
+)
 _add(DriverEntry('database.chat.get_session_ids_with_files', base={'uid': UID}, domains={'app_id': [None, 'app-1']}))
 _add(
     DriverEntry(
@@ -1541,6 +1605,7 @@ _add(
         'database.chat.get_messages',
         base={'uid': UID},
         domains={
+            'for_model': [False, True],
             'include_conversations': [False, True],
             'app_id': [None, 'app-1'],
             'chat_session_id': [None, 'sess-1'],
@@ -1912,6 +1977,7 @@ _add(
         profiles=(RECIPE_PROFILES[1],),
         neutrals={
             'matches': (None, 'in-memory speaker predicate after hydration'),
+            'can_recover_locked': (None, 'in-memory lock eligibility predicate after hydration'),
             'budget': (
                 ListReadBudget(
                     deadline_monotonic=12.0,
@@ -1946,12 +2012,19 @@ _add(
 _add(
     DriverEntry(
         'database.conversation_markers.deleted_ids',
-        base={'uid': UID, 'ids': [f'card-{i}' for i in range(12)]},
-        domains={'compact': [False, True]},
+        base={'uid': UID},
+        domains={
+            'compact': [False, True],
+            'ids': [[f'card-{i}' for i in range(size)] for size in (12, 50)],
+        },
         setup=lambda client, combo, trial: client.queue_results(
             [client.snapshot(f'users/{UID}/deleted_conversations/card-1', {'id': 'card-1'})]
         ),
         neutrals={
+            'budget': (
+                ListReadBudget(route='daily_summaries', deadline_monotonic=12.0, clock=lambda: 0.0),
+                'fixed recap budget; ID count selects the single marker probe or bounded history window',
+            ),
             'merged': (None, 'only projects extra fields on the same document IDs'),
             'export_context': (None, 'export timeout and retry accounting only'),
             'reserve': (None, 'composer read allowance and timeout only'),
@@ -1959,7 +2032,6 @@ _add(
             'query_retry_timeout_limit': (None, 'only changes the timeout on a retried ID query'),
             'read_deadline': (None, 'bounds transcript RPCs only'),
             'batch_get': (False, 'point reads need no query index'),
-            'budget': (None, 'timeout and accounting only'),
             'client': (None, 'defaults to the shared Firestore client'),
         },
     )
@@ -2202,7 +2274,14 @@ _add(
     )
 )
 _add(DriverEntry('database.conversations.get_conversation_ids', base={'uid': UID}))
-_add(DriverEntry('database.conversations.get_conversation_photos', base={'uid': UID, 'conversation_id': 'conv-1'}))
+_add(
+    DriverEntry(
+        'database.conversations.get_conversation_photos',
+        base={'uid': UID, 'conversation_id': 'conv-1'},
+        domains={'include_pixels': [False, True]},
+        neutrals={'limit': _LIMIT_OPT},
+    )
+)
 _add(
     DriverEntry(
         'database.conversations.get_conversation_transcripts_by_model', base={'uid': UID, 'conversation_id': 'conv-1'}
@@ -2255,6 +2334,7 @@ _add(
         ),
         profiles=WITHOUT_PHOTOS_PROFILES,
         neutrals={
+            'fields': (None, 'select projection only; no filter or order effect'),
             'include_recordings': (False, 'post-read visibility only; same query'),
             'hide_home': (False, 'post-read visibility only; same query'),
             'capture_only': (False, 'post-read visibility only; same query'),
@@ -2415,6 +2495,34 @@ _add(
 )
 _add(
     DriverEntry(
+        'database.daily_summaries.create_daily_summary',
+        base={'uid': UID, 'summary_data': {'id': 'summary-1', 'date': '2026-01-01'}},
+        patchers=(
+            lambda client: unittest.mock.patch('database.daily_summaries.get_firestore_client', return_value=client),
+        ),
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.daily_summaries._date_candidates',
+        covered_by=(
+            'database.daily_summaries.get_daily_summary_by_date',
+            'database.daily_summaries.create_daily_summary',
+        ),
+        reason='Both legacy date scans page by document name, with and without a transaction.',
+    )
+)
+_add(
+    DriverEntry(
+        'database.daily_summaries.create_daily_summary_if_absent',
+        base={'uid': UID, 'summary_data': {'id': 'summary-1', 'date': '2026-01-01'}},
+        patchers=(
+            lambda client: unittest.mock.patch('database.daily_summaries.get_firestore_client', return_value=client),
+        ),
+    )
+)
+_add(
+    DriverEntry(
         'database.daily_summaries.get_daily_summary_by_date',
         base={'uid': UID, 'date': '2026-01-01'},
         neutrals={'read_budget': _BUDGET},
@@ -2565,10 +2673,21 @@ _add(
         'database.focus_sessions.get_focus_sessions',
         base={'uid': UID},
         domains={'date': [None, '2026-01-01']},
-        neutrals={'limit': _LIMIT, 'offset': _OFFSET},
+        neutrals={
+            'limit': _LIMIT,
+            'offset': _OFFSET,
+            'tz': (ZoneInfo('America/Los_Angeles'), 'user zone; shifts window bounds, not the query shape'),
+        },
     )
 )
-_add(DriverEntry('database.focus_sessions.get_focus_stats', base={'uid': UID}, domains={'date': [None, '2026-01-01']}))
+_add(
+    DriverEntry(
+        'database.focus_sessions.get_focus_stats',
+        base={'uid': UID},
+        domains={'date': [None, '2026-01-01']},
+        neutrals={'tz': (ZoneInfo('America/Los_Angeles'), 'user zone; shifts window bounds, not the query shape')},
+    )
+)
 
 _add(
     DriverEntry(
@@ -3810,6 +3929,7 @@ _add(
         covered_by=(
             'database.smart_merge.find_preceding_conversations',
             'database.smart_merge.has_intervening_discarded',
+            'utils.conversations.recording_intervals.evidence',
         ),
         reason='the discarded-barrier scan runs inside absorb_attempt through '
         'has_intervening_discarded/find_preceding_conversations, so the terminal '
@@ -3818,7 +3938,8 @@ _add(
         'passing the stored privacy state to the transcript codec adds no query. '
         'The WAL custody guard uses the donor, survivor and ancestor rows the transaction already read. '
         'The listen epoch bump around the commit (SCA-6366) is Redis only. '
-        'The deletion check reads two marker documents by id, with no query.',
+        'Pair and ancestor markers are read by document reference. '
+        'Sync copies reuse the bounded recording interval queries inside the transaction.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.smart_merge.absorb_conversation'],
     )
@@ -4603,11 +4724,8 @@ for entry in (
         'Re-reviewed 2026-11-30 (#26771): the stored settlement deadline uses the source snapshot '
         'already read by the commit fence, only for owners config.settle_older_enabled admits; a past-deadline '
         'settlement wake is rotated in preview_wakes before it meets the source\'s other wakes. No new query. '
-        'Re-reviewed 2026-12-01 (experiment tombstone_check_written_rows): the tombstone lookup is the same '
-        'transactional BatchGet of point documents, issued after the unchanged-row decision and only for the rows '
-        'the batch writes; no new query. The changes of those two days were re-read together when they met in one '
-        'body: the planned part-retirement field is dropped where the stored row is staged, before the '
-        'unchanged-row decision and the write. Re-reviewed 2026-12-02 (End request series): a staged row that '
+        'Re-reviewed 2027-01-02: the existing transactional point reads check every planned row before '
+        'unchanged writes are skipped. No new query. Re-reviewed 2026-12-02 (End request series): a staged row that '
         'gets its first valid title also gets the instant (v3_first_title_at), decided from the projection '
         'snapshot already read under the revision fence, in a row the batch writes anyway; no new query. '
         'SCA-6675 compares the planned landing and content revision with the same loaded source snapshot '
@@ -4632,7 +4750,7 @@ for entry in (
         'Re-reviewed 2026-12-25: a failed write is sorted by the shared size-limit text check; no new query. '
         'Re-reviewed 2026-12-26: a commit reads the tombstones of the recordings that join a conversation, by ID in one '
         'more BatchGet of its transaction; at most one per loaded recording, none if nothing joins, no new query. '
-        'Task removals use the conversation snapshot already read by the revision fence. '
+        'Task removal and unchanged privacy field checks reuse the revision fence snapshots. '
         'Sync inputs recheck the same bounded interval queries before writes. Each batch advances only its own staged claims.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
@@ -5217,6 +5335,7 @@ _add(
         'database.chat_context.ChatContextStore.source_page',
         base={'self': _context_store, 'uid': UID, 'session_id': 'session', 'before_id': 'boundary'},
         domains={'limit': [1, 40], 'cursor': [None, {'id': 'previous', 'at': T0.isoformat()}]},
+        neutrals={'timeout': (None, 'RPC deadline only; the foreground access check reads by document path')},
         setup=_context_boundary,
     )
 )
@@ -5306,26 +5425,6 @@ _add(
         neutrals={
             'now': (T0.timestamp(), 'timestamp operand only'),
             'limit': (100, 'per-query ceiling; the tick time budget bounds the pass'),
-        },
-    )
-)
-
-_add(
-    DriverEntry(
-        # SCA-4806 forced close: the same sparse index, bounded to uncounted
-        # first-week conversations whose window closes inside the reserve, and
-        # walked with a keyset bookmark so the page rotates.
-        'database.first_week_queries.approaching_first_week_conversations',
-        neutrals={
-            'now': (T0.timestamp(), 'timestamp operand only'),
-            'until': ((T0 + timedelta(hours=24)).timestamp(), 'bounded reserve end'),
-            'limit': (25, 'per-query ceiling; the per-tick admission cap bounds the pass'),
-        },
-        domains={
-            'after': [
-                None,
-                {'window_end': T0.timestamp(), 'path': 'users/synthetic/conversations/c'},
-            ],
         },
     )
 )
@@ -6037,6 +6136,7 @@ for _entry in (
     DriverEntry(
         'database.archive_links.open_paths',
         base={'uid': UID},
+        domains={'tx': [None, ref_transaction()], 'empty_only': [False, True]},
         patchers=(lambda client: unittest.mock.patch.dict(os.environ, {'OMI_ENV_STAGE': 'prod'}),),
     ),
     DriverEntry(
@@ -6054,6 +6154,26 @@ for _entry in (
         neutrals={'sure': (True, 'what an unclear answer means, after the same lookup')},
     ),
     DriverEntry(
+        'database.merge_bridge_retry.has_route',
+        base={'owner': ref_document(f'users/{UID}'), 'tx': ref_transaction(), 'cid': 'conv-1'},
+    ),
+    *(
+        DriverEntry(
+            f'database.merge_bridge_retry.{name}',
+            base={
+                'owner': ref_document(f'users/{UID}'),
+                'tx': ref_transaction(),
+                'client': CLIENT,
+                'missing': {'donor': ('conv-1', False)},
+                'sources': {'conv-1': {'private_cloud_sync_enabled': False}},
+                'verified': True,
+            },
+            setup=_seed(f'users/{UID}', {'private_cloud_sync_enabled': False}),
+            patchers=(lambda client: unittest.mock.patch.dict(os.environ, {'OMI_ENV_STAGE': 'prod'}),),
+        )
+        for name in ('plan', '_plan')
+    ),
+    DriverEntry(
         'database.conversation_merge_jobs.merged_away',
         base={'uid': UID, 'conversation_id': 'conv-1'},  # No source row: only then does it query the jobs.
     ),
@@ -6063,14 +6183,27 @@ for _entry in (
     ),
     DriverEntry(
         'database.merged_sources._open_merge',
-        base={'uid': UID, 'source': 'conv-1', 'tx': ref_transaction()},
+        base={'uid': UID, 'tx': ref_transaction()},
+        domains={'source': ['conv-1', ['conv-1', 'conv-2']], 'cleanup': [None, 'job-1']},
+    ),
+    DriverEntry(
+        'database.merged_sources.recording_in_merge',
+        base={'uid': UID, 'recording': 'conv-1'},
+        domains={'tx': [None, ref_transaction()]},
     ),
     DriverEntry(
         'database.merged_sources.listed_by_a_living',
-        base={'uid': UID, 'source': 'conv-1', 'besides': 'conv-2'},
-        neutrals={'charge': _BUDGET},
+        base={'uid': UID, 'besides': 'conv-2'},
+        neutrals={
+            'charge': _BUDGET,
+            'cleanup': (None, 'Point reads validate the lease. _open_merge drives both limits.'),
+            'former': ((), 'Filters returned rows only.'),
+            'released_by': (None, 'Restricts returned listing evidence only.'),
+            'first_pages': (None, 'Overlaps identical first-page reads within the transaction.'),
+        },
         domains={
             'tx': [None, ref_transaction()],
+            'source': ['conv-1', ['conv-1', 'conv-3']],
             'lists': [merged_sources.LISTS, merged_sources.NAMES],
             'into': [None, 'conv-3'],
         },

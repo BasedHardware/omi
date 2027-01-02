@@ -127,7 +127,6 @@ def test_duration_falls_back_to_the_documented_default(duration, expected):
 @pytest.mark.parametrize(
     'field,unusable',
     [
-        ('action_items', {'due_at': '2026-08-21T09:00:00+00:00'}),  # no description
         ('events', {'title': 'Standup'}),  # no start
         ('sections', {'heading': 'Decisions'}),  # no body_markdown
     ],
@@ -141,6 +140,14 @@ def test_an_unusable_element_is_dropped_and_the_conversation_survives(field, unu
     assert extraction.title == 'Kickoff With The Design Team'
     assert len(getattr(extraction, field)) == len(PROD_PAYLOAD.get(field, []))
     assert extraction.to_structured().title == 'Kickoff With The Design Team'
+
+
+def test_an_unusable_action_item_fails_closed_instead_of_truncating_tasks():
+    payload = dict(PROD_PAYLOAD)
+    payload['action_items'] = [{'due_at': '2026-08-21T09:00:00+00:00'}, *PROD_PAYLOAD.get('action_items', [])]
+
+    with pytest.raises(Exception, match='notes_action_items_rejected dropped=1'):
+        PydanticOutputParser(pydantic_object=StructuredExtraction).parse(json.dumps(payload))
 
 
 def test_explicit_nulls_fall_back_to_defaults_instead_of_failing():
@@ -183,19 +190,34 @@ def test_agent_notes_submission_without_an_emoji_uses_the_category_fallback():
 
 
 def test_action_items_extraction_shares_the_guard():
-    """The retired action-item-only parser used this model before notes v2."""
+    """The retired action-item-only parser shares the fail-closed action_items guard."""
     completion = json.dumps({'action_items': [{'due_at': None}, {'description': 'Send the deck'}]})
 
-    extraction = PydanticOutputParser(pydantic_object=ActionItemsExtraction).parse(completion)
-
-    assert [item.description for item in extraction.to_action_items()] == ['Send the deck']
+    with pytest.raises(Exception, match='notes_action_items_rejected dropped=1'):
+        PydanticOutputParser(pydantic_object=ActionItemsExtraction).parse(completion)
 
 
 def test_dropping_an_element_names_the_field_without_leaking_the_payload(caplog):
     with caplog.at_level('WARNING', logger='models.structured_extraction'):
         StructuredExtraction.model_validate(
-            {'title': 'Kickoff', 'action_items': [{'description': 'Call Dana about the invoice'}, {}]}
+            {
+                'title': 'Kickoff',
+                'events': [
+                    {'title': 'Call Dana about the invoice', 'start': '2026-08-20T15:00:00+00:00'},
+                    {'title': 'Dana secret'},
+                ],
+            }
         )
 
-    assert 'Dropping unusable action_items element' in caplog.text
+    assert 'Dropping unusable events element' in caplog.text
+    assert 'Call Dana' not in caplog.text
+    assert 'Dana secret' not in caplog.text
+
+    caplog.clear()
+    with caplog.at_level('WARNING', logger='models.structured_extraction'):
+        with pytest.raises(Exception, match='notes_action_items_rejected dropped=1'):
+            StructuredExtraction.model_validate(
+                {'title': 'Kickoff', 'action_items': [{'description': 'Call Dana about the invoice'}, {}]}
+            )
+    assert 'notes_action_items_rejected dropped=1' in caplog.text
     assert 'Call Dana' not in caplog.text

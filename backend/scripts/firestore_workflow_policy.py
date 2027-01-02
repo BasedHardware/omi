@@ -276,6 +276,10 @@ _KNOWN_NAME_BOUNDARY = r'(?<![A-Za-z0-9_-]){}(?![A-Za-z0-9_-])'
 # env.BACKEND_LISTEN_SOURCE_SHA != '' and rollback gains no new failure mode.
 LISTEN_WORKFLOW = 'gcp_backend_listen_helm.yml'
 _LISTEN_SOURCE_ATOM = ('env.BACKEND_LISTEN_SOURCE_SHA', '!=', '')
+# A development gateway branch is unreviewed and the gate imports its source's registry in a job that can
+# mint cloud identities, so that lane alone checks the workflow commit. Production checks what it deploys.
+GATEWAY_WORKFLOW = 'gcp_llm_gateway.yml'
+_GATEWAY_SOURCE = "${{ github.event.inputs.environment == 'prod' && env.CHECKED_OUT_SHA || github.workflow_sha }}"
 # Only the manual route stop may succeed without a healthy index. It ships no image.
 PUSHD_ROUTE_STOP_GUARD = "inputs.mode != 'pushd-python'"
 _PUSHD_FORWARD_ATOM = ('inputs.mode', '!=', 'pushd-python')
@@ -837,7 +841,9 @@ def _gate_errors(step: dict, expanded: list[dict], index: int, job: dict, job_id
         errors.append('listen readiness gate must be conditioned on env.BACKEND_LISTEN_SOURCE_SHA != \'\'')
     if not source_sha:
         errors.append('readiness gate requires a source_sha input')
-    elif 'github.workflow_sha' in source_sha:
+    elif 'github.workflow_sha' in source_sha and not (
+        pathlib.Path(name).name == GATEWAY_WORKFLOW and source_sha == _GATEWAY_SOURCE
+    ):
         errors.append('readiness gate source_sha must be the deployed source, not the workflow commit')
     elif not (
         re.fullmatch(r'[0-9a-f]{40}', source_sha)

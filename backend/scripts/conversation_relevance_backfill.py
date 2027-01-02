@@ -23,12 +23,15 @@ transaction and refuses deleted, hidden, or restored rows. Discard stays
 recoverable (Show discarded, restore).
 
 Dry-run is the default and reads only. ``--apply`` writes; it needs explicit
-approval before it is pointed at production.
+approval before it is pointed at production, a positive ``--limit`` and
+``--confirm-project`` naming the Firestore project. With ``--apply``,
+``--cursor-file`` records the last finished uid, to pass to ``--start-after``.
 
 Usage:
     python scripts/conversation_relevance_backfill.py --uid <uid>
     python scripts/conversation_relevance_backfill.py --limit 50
-    python scripts/conversation_relevance_backfill.py --apply --start-after <uid>
+    python scripts/conversation_relevance_backfill.py --apply --confirm-project <ID> --limit 50 \
+        --cursor-file <PATH> --start-after <uid>
 """
 
 from __future__ import annotations
@@ -44,6 +47,9 @@ from typing import Any, Callable, Iterable, Mapping, Optional
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND_DIR))
 
+from database import conversations as conversations_db
+from database._client import get_firestore_client
+from utils.conversations import lifecycle
 from utils.conversations.fragment_visibility import is_low_signal_sync_fragment, is_user_curated
 from utils.conversations.relevance_rules import RULES_VERSION, deterministic_relevance
 from utils.conversations.wake_word import find_wake_word_matches
@@ -195,18 +201,24 @@ def _user_ids(client: Any, *, page_size: int, start_after: Optional[str], limit:
         cursor = page[-1]
 
 
-def main() -> None:
+def main(argv: Optional[list[str]] = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--apply', action='store_true', help='Write discards. Default is a read-only dry run.')
     parser.add_argument('--uid', default=None, help='Run for one user only.')
     parser.add_argument('--page-size', type=int, default=_DEFAULT_PAGE_SIZE, help='Users per page.')
     parser.add_argument('--start-after', default=None, metavar='UID', help='Resume after this user id.')
     parser.add_argument('--limit', type=int, default=None, help='Max users to scan (smoke runs).')
-    args = parser.parse_args()
-
-    from database import conversations as conversations_db
-    from database._client import get_firestore_client
-    from utils.conversations import lifecycle
+    parser.add_argument('--confirm-project', default=None, help='Firestore project id; required with --apply.')
+    parser.add_argument(
+        '--cursor-file', type=Path, default=None, help='File to hold the last finished uid of an apply run.'
+    )
+    args = parser.parse_args(argv)
+    if args.apply:
+        if args.limit is None or args.limit <= 0:
+            parser.error('--apply requires a positive --limit')
+        project = get_firestore_client().project
+        if args.confirm_project != project:
+            parser.error(f'--apply requires --confirm-project {project}')
 
     summary = Summary(apply=args.apply)
     uids: Iterable[str] = (
@@ -222,6 +234,8 @@ def main() -> None:
             discard=lifecycle.discard_by_relevance,
             summary=summary,
         )
+        if args.apply and args.cursor_file:
+            args.cursor_file.write_text(uid)
     print(json.dumps(summary.as_dict()))
 
 

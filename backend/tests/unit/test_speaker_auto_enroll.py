@@ -729,6 +729,27 @@ def test_audio_fallback_rechecks_owner_retention_and_privacy_in_publication(stor
     assert bool(store.transactions[-1].updates) is (case == 'valid')
 
 
+@pytest.mark.parametrize(
+    'row,expected',
+    [
+        (None, 'conversation_missing'),
+        ({'recording': True, 'pre_pairing_quarantined': True}, 'conversation_missing'),
+        ({'recording': True, 'home_hidden_reason': 'pre_account_untrusted_capture'}, 'conversation_missing'),
+        ({'recording': True, 'private_cloud_sync_enabled': False}, 'disabled'),
+        ({'recording': True, 'private_cloud_sync_enabled': True}, None),
+    ],
+)
+def test_only_retained_recordings_reach_audio_without_reading_cached_vectors(store, monkeypatch, row, expected):
+    monkeypatch.setenv('SPEAKER_AUTO_ENROLL_ENABLED', 'true')
+    monkeypatch.setattr(workflow, 'get_firestore_client', lambda: store)
+    monkeypatch.setattr(workflow.users, 'get_person', lambda *args: store.rows[('users', UID, 'people', PID)])
+    monkeypatch.setattr(workflow.conversations, 'get_conversation', lambda *args: row)
+    download = MagicMock()
+    monkeypatch.setattr(workflow, 'download_owner_evidence_cache', download)
+    assert workflow.enroll(UID, PID, CID, ['s0']) == expected
+    download.assert_not_called()
+
+
 @pytest.mark.parametrize('case', ['valid', 'owner', 'missing_target', 'missing_owner', 'sync_off', 'source_off'])
 def test_vector_worker_distinguishes_missing_evidence_from_authority_rejection(store, monkeypatch, case):
     rows = evidence()

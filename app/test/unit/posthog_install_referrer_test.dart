@@ -39,6 +39,29 @@ void main() {
     messenger.setMockMethodCallHandler(posthog, null);
   });
 
+  test('one identify carries both email keys without mutating the input', () async {
+    await adapter.init();
+    const properties = {r'$email': 'a@example.org'};
+    adapter.identify(userId: 'u', userProperties: properties);
+    await adapter.deliver(eventName: 'Account Created', properties: {});
+    expect(identifies.single['userProperties'], {...properties, 'email': 'a@example.org'});
+  });
+
+  test('identify preserves explicit email and ignores unusable legacy values', () async {
+    await adapter.init();
+    const cases = <Map<String, Object>>[
+      {r'$email': 'old@example.org', 'email': 'new@example.org'},
+      {r'$email': ''},
+      {r'$email': '   '},
+      {r'$email': 123},
+    ];
+    for (final properties in cases) {
+      adapter.identify(userId: 'u', userProperties: properties);
+    }
+    await adapter.deliver(eventName: 'Account Created', properties: {});
+    expect(identifies.map((call) => call['userProperties']), cases);
+  });
+
   test('keeps anonymous attribution for first identify and Account Created only', () async {
     await adapter.init();
     await adapter.settleIdentity(null, reset: true);

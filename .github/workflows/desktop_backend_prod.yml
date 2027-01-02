@@ -73,7 +73,7 @@ jobs:
           fi
 
       - name: Checkout immutable deployment controls
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
           path: .workflow-source
@@ -100,7 +100,7 @@ jobs:
           echo "DESKTOP_BACKEND_CONTROLS=$controls" >> "$GITHUB_ENV"
 
       - name: Checkout fresh main for source admission
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: main
 
@@ -198,7 +198,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Checkout immutable Firestore gate controls
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
           path: .github/firestore-workflow
@@ -221,20 +221,20 @@ jobs:
 
       - name: Google Auth
         id: auth
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           # Prod GitHub WIF (credential-hygiene WS-C); no JSON key, no Owner.
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
 
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v3
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
 
       - name: Login to GCR
         run: gcloud auth configure-docker
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
         with:
           driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
@@ -315,10 +315,11 @@ jobs:
 
       - name: Build and push immutable Docker image
         id: build-image
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           file: ./backend/Dockerfile.desktop_backend
+          build-args: PYTHON_BASE_IMAGE=gcr.io/based-hardware-dev/python:3.11-slim-forky@sha256:c03d17c563e917ae01d419ee176cafcd15768b5b2c08f114707018401d8f97c7
           push: true
           # Keep the image local for smoke tests. Loading disables the action's default provenance.
           load: true
@@ -337,7 +338,7 @@ jobs:
         run: python3 -m pip install -q pyyaml
 
       - name: Get GKE credentials for the gateway serving gate
-        uses: google-github-actions/get-gke-credentials@v3
+        uses: google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395 # v3
         with:
           cluster_name: ${{ vars.GKE_CLUSTER }}
           location: ${{ env.REGION }}
@@ -380,7 +381,7 @@ jobs:
 
       - name: Deploy production candidate at zero traffic
         id: deploy-candidate
-        uses: google-github-actions/deploy-cloudrun@v3
+        uses: google-github-actions/deploy-cloudrun@2028e2d7d30a78c6910e0632e48dd561b064884d # v3
         with:
           service: ${{ env.SERVICE }}
           region: ${{ env.REGION }}
@@ -437,12 +438,13 @@ jobs:
             OMI_CUSTOMER_DATA_PROJECT=${{ vars.GCP_PROJECT_ID }}
             FIRESTORE_READ_LEDGER=1
             FIRESTORE_READ_LEDGER_SERVICE=desktop-backend
-            GO_RECORDING_STATE_READS=false
-            GO_OWNER_RETRY=false
-            GO_RECORDING_SHADOW=false
+            GO_RECORDING_STATE_READS=true
+            GO_OWNER_RETRY=true
+            GO_RECORDING_SHADOW=true
             SYNC_PART_CUSTODY=false
             SYNC_PART_TRANSCRIBE=false
-            GO_RECORD_SEAL=false
+            SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT=1
+            GO_RECORD_SEAL=true
             ${{ steps.desktop-expected-env.outputs.ladder_price_env_vars }}
             ${{ steps.desktop-expected-env.outputs.firestore_read_env_vars }}
             ${{ steps.desktop-expected-env.outputs.conversations_v3_env_vars }}
@@ -699,7 +701,7 @@ jobs:
 
       - name: Upload desktop backend acceptance evidence
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: desktop-backend-prod-${{ steps.admitted-source.outputs.image_tag }}-${{ github.run_attempt }}
           path: artifacts/desktop-backend-prod-*.json
@@ -740,20 +742,20 @@ jobs:
           fi
 
       - name: Checkout probe helper
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
 
       - name: Google Auth
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
 
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v3
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
 
       - name: Mint serving probe identity
         env:

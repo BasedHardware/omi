@@ -4,9 +4,11 @@ import asyncio
 import hashlib
 import json
 import math
+import os
 import time
 import uuid
 from datetime import datetime
+from urllib.parse import quote
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union, cast
 from config.action_item_reminder_policy import should_schedule_action_item_reminder
 from firebase_admin import messaging, auth
@@ -74,7 +76,7 @@ def _build_android_config(tag: str, priority: str = 'normal', is_data_only: bool
     }
     # Only add notification config if not data-only (Android shows empty notification otherwise)
     if not is_data_only:
-        config_kwargs['notification'] = messaging.AndroidNotification(tag=tag)
+        config_kwargs['notification'] = messaging.AndroidNotification(tag=tag, channel_id='channel')
     return messaging.AndroidConfig(**config_kwargs)
 
 
@@ -144,14 +146,22 @@ def _build_webpush_config(
             'Topic': tag,  # For deduplication
             'Urgency': 'high',
         },
-        'notification': messaging.WebpushNotification(
-            title=title,
-            body=body,
-            icon='/logo.png',
-        ),
+        'notification': messaging.WebpushNotification(title=title, body=body, icon='/logo.png'),
     }
 
-    # Only include fcm_options if link is a valid HTTPS URL
+    if link and link.startswith('/') and not link.startswith('//'):
+        # Firebase can open this link directly, bypassing the service worker's route translation.
+        route, _, tail = link[1:].partition('/')
+        if route in ('daily-summary', 'recaps'):
+            link = f'/conversations?recap={quote(tail, safe="")}' if tail else '/conversations'
+        elif route == 'tasks':
+            link = f'/tasks?highlight={quote(tail, safe="")}' if tail else '/tasks'
+        elif route == 'apps':
+            link = f'/apps?id={quote(tail, safe="")}' if tail else '/apps'
+        elif route == 'chat':
+            link = f'/home?chatApp={quote(tail, safe="")}' if tail else '/home'
+        origin = os.getenv('WEB_APP_ORIGIN', 'https://app.omi.me').rstrip('/')
+        link = f'{origin}{link}'
     if link and link.startswith('https://'):
         config_kwargs['fcm_options'] = messaging.WebpushFCMOptions(link=link)
 
@@ -267,6 +277,7 @@ def _send_to_user(
     display_title: Optional[str] = None,
     display_body: Optional[str] = None,
     before_send: Optional[Callable[[], bool]] = None,
+    raise_on_send_error: bool = False,
 ) -> int:
     """Send a message to all user's devices using batch send. Returns count of successful sends.
 
@@ -311,6 +322,8 @@ def _send_to_user(
         success_count, invalid_tokens = _collect_send_results(response, tokens)
     except Exception as e:
         logger.error('FCM batch send error_type=%s', type(e).__name__[:64])
+        if raise_on_send_error:
+            raise RuntimeError('FCM batch send failed') from None
         return 0
 
     # Token cleanup failure must not turn delivered messages into a reported failure.
@@ -322,6 +335,8 @@ def _send_to_user(
         except Exception as e:
             logger.error('FCM invalid token cleanup error_type=%s', type(e).__name__[:64])
 
+    if raise_on_send_error and not success_count and len(invalid_tokens) < len(tokens):
+        raise RuntimeError('FCM delivery failed')
     logger.info(f'FCM batch send: {success_count}/{len(tokens)} successful')
     return success_count
 
@@ -338,6 +353,7 @@ async def _send_to_user_async(
     client_displayed: bool = False,
     display_title: Optional[str] = None,
     display_body: Optional[str] = None,
+    raise_on_send_error: bool = False,
 ) -> int:
     """Async boundary for the synchronous token store and Firebase Admin SDK."""
     try:
@@ -373,6 +389,8 @@ async def _send_to_user_async(
         success_count, invalid_tokens = _collect_send_results(response, tokens)
     except Exception as e:
         logger.error('FCM batch send error_type=%s', type(e).__name__[:64])
+        if raise_on_send_error:
+            raise RuntimeError('FCM batch send failed') from None
         return 0
 
     # Token cleanup failure must not erase provider receipts already read.
@@ -384,6 +402,8 @@ async def _send_to_user_async(
         except Exception as e:
             logger.error('FCM invalid token cleanup error_type=%s', type(e).__name__[:64])
 
+    if raise_on_send_error and not success_count and len(invalid_tokens) < len(tokens):
+        raise RuntimeError('FCM delivery failed')
     logger.info(f'FCM batch send: {success_count}/{len(tokens)} successful')
     return success_count
 
@@ -406,6 +426,8 @@ def send_notification_result(
     data: Optional[Dict[str, Any]] = None,
     tokens: Optional[List[str]] = None,
     before_send: Optional[Callable[[], bool]] = None,
+    *,
+    raise_on_send_error: bool = False,
 ) -> int:
     """send_notification with the successful-send count returned.
 
@@ -417,18 +439,34 @@ def send_notification_result(
     body = to_plain_text(body)
     tag = _generate_notification_tag(user_id, title, body, data)
     notification = messaging.Notification(title=title, body=body)
-    return _send_to_user(user_id, tag, notification=notification, data=data, tokens=tokens, before_send=before_send)
+    return _send_to_user(
+        user_id,
+        tag,
+        notification=notification,
+        data=data,
+        tokens=tokens,
+        before_send=before_send,
+        raise_on_send_error=raise_on_send_error,
+    )
 
 
 async def send_notification_async(
-    user_id: str, title: str, body: str, data: Optional[Dict[str, Any]] = None, tokens: Optional[List[str]] = None
-) -> None:
+    user_id: str,
+    title: str,
+    body: str,
+    data: Optional[Dict[str, Any]] = None,
+    tokens: Optional[List[str]] = None,
+    *,
+    raise_on_send_error: bool = False,
+) -> int:
     """Async counterpart used by event-loop callers while preserving the sync public API."""
     logger.info(f'send_notification to user {user_id}')
     body = to_plain_text(body)
     tag = _generate_notification_tag(user_id, title, body, data)
     notification = messaging.Notification(title=title, body=body)
-    await _send_to_user_async(user_id, tag, notification=notification, data=data, tokens=tokens)
+    return await _send_to_user_async(
+        user_id, tag, notification=notification, data=data, tokens=tokens, raise_on_send_error=raise_on_send_error
+    )
 
 
 def send_client_displayed_notification(
@@ -544,7 +582,10 @@ async def send_credit_limit_notification(user_id: str) -> None:
     title, body = await generate_credit_limit_notification(user_id, name)
 
     # Send notification
-    await send_notification_async(user_id, title, body)
+    try:
+        await send_notification_async(user_id, title, body, raise_on_send_error=True)
+    except RuntimeError:
+        return
 
     # Cache that notification was sent (6 hours TTL). Offloaded: the Redis write is sync and blocks
     # the event loop in this async path.
@@ -576,7 +617,10 @@ async def send_silent_user_notification(user_id: str) -> None:
     title, body = generate_silent_user_notification(name)
 
     # Send notification
-    await send_notification_async(user_id, title, body)
+    try:
+        await send_notification_async(user_id, title, body, raise_on_send_error=True)
+    except RuntimeError:
+        return
 
     # Cache that notification was sent (24 hours TTL). Offloaded: the Redis write is sync and blocks
     # the event loop in this async path.
@@ -634,10 +678,18 @@ async def send_bulk_notification(user_tokens: List[str], title: str, body: str) 
             run_blocking(postprocess_executor, send_batch, user_tokens[i * batch_size : (i + 1) * batch_size])
             for i in range(num_batches)
         ]
-        results = await asyncio.gather(*tasks)
+        results = await asyncio.gather(*tasks, return_exceptions=True)
 
-        # Remove invalid tokens
-        invalid_tokens = {token: code for _, batch_invalid in results for token, code in batch_invalid.items()}
+        invalid_tokens: Dict[str, str] = {}
+        for index, result in enumerate(results):
+            if isinstance(result, Exception):
+                logger.error("Bulk notification batch %s failed (%s)", index, type(result).__name__)
+            elif isinstance(result, BaseException):
+                # In particular, propagate asyncio.CancelledError.
+                raise result
+            else:
+                _, batch_invalid = result
+                invalid_tokens.update(batch_invalid)
         if invalid_tokens:
             logger.error(f"Removing {len(invalid_tokens)} invalid tokens")
             await run_blocking(db_executor, notification_db.remove_bulk_tokens, invalid_tokens)
@@ -954,3 +1006,30 @@ def send_action_item_completed_notification(user_id: str, action_item_descriptio
 
     send_notification(user_id, title, body)
     logger.info(f"Action item completed notification sent to user {user_id}")
+
+
+def send_notification_detailed(
+    user_id: str, title: str, body: str, data: Dict[str, Any], *, tokens: List[str]
+) -> tuple[list[str], list[str], list[str]]:
+    """Return acknowledged, permanently rejected, and retryable devices for a recap."""
+    tokens = list(dict.fromkeys(tokens))
+    try:
+        if account_deletion_blocks_user_work(user_id):
+            return [], [], tokens
+        body = to_plain_text(body)
+        tag = _generate_notification_tag(user_id, title, body, data)
+        notification = messaging.Notification(title=title, body=body)
+        response = _send_messages([_build_message(token, tag, notification, data) for token in tokens])
+        _, invalid = _collect_send_results(response, tokens)
+        succeeded = [token for token, result in zip(tokens, response.responses) if result.success]
+    except Exception as exc:
+        logger.warning('recap_push_unacknowledged type=%s', type(exc).__name__)
+        return [], [], tokens
+    if invalid:
+        try:
+            removed = notification_db.remove_bulk_tokens(invalid)
+            if removed:
+                _emit_tokens_invalidated(user_id, removed)
+        except Exception as exc:
+            logger.warning('recap_push_cleanup_failed type=%s', type(exc).__name__)
+    return succeeded, list(invalid), [token for token in tokens if token not in succeeded and token not in invalid]

@@ -308,7 +308,7 @@ def extract_and_update_progress(
     if result is None:
         return {'updated': False, 'reason': 'No active goal'}
 
-    if result.get('status') == 'updated':
+    if result.get('status') in ('updated', 'partial'):
         updates = result.get('updates', [])
         return {
             'updated': True,

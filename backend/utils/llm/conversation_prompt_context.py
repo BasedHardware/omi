@@ -12,6 +12,7 @@ from typing import Any, Iterable, List, Optional
 
 from models.calendar_context import CalendarMeetingContext
 from models.conversation_photo import ConversationPhoto
+from utils.conversations.prompt_budget import LLM_TEXT_LIMIT, bound_llm_text, bounded_turns, render_turns
 from utils.conversations.meeting_participants import (
     MeetingRoster,
     is_silent_recorder,
@@ -75,7 +76,7 @@ class ConversationPromptPrefix:
         return has_cacheable_prefix(f'{SHARED_CONVERSATION_PREAMBLE}\n{self.context}')
 
     def messages(self, *, cache_enabled: bool) -> List[dict[str, Any]]:
-        context_block: dict[str, Any] = {'type': 'text', 'text': self.context}
+        context_block: dict[str, Any] = {'type': 'text', 'text': bound_llm_text(self.context)}
         if cache_enabled and self.cache_eligible:
             context_block['prompt_cache_breakpoint'] = EXPLICIT_CACHE_BREAKPOINT
         messages = [
@@ -241,6 +242,9 @@ def build_conversation_prompt_prefix(
     display_clock = DisplayClock.from_name(timezone_name)
     aware_started_at = started_at if started_at.tzinfo else started_at.replace(tzinfo=timezone.utc)
     started_at_local = format_instant(aware_started_at, display_clock)
+    # External audio and owner-safe memory renders can bypass the compact renderer.
+    if not speaker_map:
+        transcript = bound_llm_text(transcript)
     transcript, speaker_names = prompt_speaker_map(transcript, speaker_map or {})
     source_speaker_names = dict(speaker_names)
     authoritative_roles = getattr(speaker_map, 'role_evidence_authoritative', False)
@@ -255,7 +259,7 @@ def build_conversation_prompt_prefix(
             metadata_lines.extend(
                 [
                     f'- Platform: {calendar_context.platform or "Not specified"}',
-                    f'- Meeting notes: {calendar_context.notes or "Not specified"}',
+                    f'- Meeting notes: {bound_llm_text(calendar_context.notes or "Not specified")}',
                 ]
             )
         bind_speakers_with_roster(speaker_names, roster, desktop_meeting_capture)
@@ -293,7 +297,7 @@ def build_conversation_prompt_prefix(
                 f'- Meeting title: {calendar_context.title}',
                 f'- Participants: {participants or "Not specified"}',
                 f'- Platform: {calendar_context.platform or "Not specified"}',
-                f'- Meeting notes: {calendar_context.notes or "Not specified"}',
+                f'- Meeting notes: {bound_llm_text(calendar_context.notes or "Not specified")}',
             ]
         )
 
@@ -333,10 +337,34 @@ def build_conversation_prompt_prefix(
     photo_descriptions = (
         ConversationPhoto.photos_as_string(photos, include_timestamps=True, clock=display_clock) if photos else ''
     )
+    photo_descriptions = bound_llm_text(photo_descriptions)
     if photo_descriptions and photo_descriptions != 'None':
         context_parts.append(f'CAPTURED PHOTO DESCRIPTIONS\n{photo_descriptions}')
 
+    # Apps and memory extraction share one context block. Reserve space for
+    # the surrounding evidence before selecting turns, without parsing user text.
+    context = '\n\n'.join(context_parts)
+    raw_turns = getattr(speaker_map, 'compact_turns', None)
+    turns = list(raw_turns) if raw_turns else []
+    rendered_turns = render_turns(turns) if turns else ''
+    turns_match_transcript = bool(turns) and (
+        transcript == rendered_turns or transcript.startswith(rendered_turns + '\n')
+    )
+    trailing_transcript_suffix = transcript[len(rendered_turns) :] if turns_match_transcript else ''
+    context_selected_turns = None
+    if len(context) > LLM_TEXT_LIMIT and turns_match_transcript:
+        metadata = bound_llm_text(context_parts[0], LLM_TEXT_LIMIT // 4)
+        photos_block = bound_llm_text('\n\n'.join(context_parts[2:]), LLM_TEXT_LIMIT // 4)
+        before = metadata + '\n\nFULL TRANSCRIPT\n'
+        bounded_suffix = (
+            bound_llm_text(trailing_transcript_suffix, LLM_TEXT_LIMIT // 8) if trailing_transcript_suffix else ''
+        )
+        after = bounded_suffix + ('\n\n' + photos_block if photos_block else '')
+        context_selected_turns = bounded_turns(turns, LLM_TEXT_LIMIT - len(before) - len(after))
+        context = before + render_turns(context_selected_turns) + after
+
     shaped_context = None
+    shaped_selected_turns = None
     if uid is not None and route_for_uid(uid) != 'old':
         # Build from the original map, never the roster/calendar-bound copy above.
         # Calendar invitees are expected; screen listings are observed UI data.
@@ -370,12 +398,42 @@ def build_conversation_prompt_prefix(
                     if key == primary_key
                     else {}
                 )
+                if source_context.get('notes'):
+                    source_context['notes'] = bound_llm_text(source_context['notes'])
                 source_context['participants'] = [participant.model_dump(mode='json') for participant in participants]
                 evidence[key] = source_context
-        shaped_context = json.dumps(evidence, ensure_ascii=False) + f'\nFULL TRANSCRIPT\n{transcript.strip()}'
+        shaped_transcript = transcript.strip()
+        shaped_header = json.dumps(evidence, ensure_ascii=False) + '\nFULL TRANSCRIPT\n'
+        shaped_context = shaped_header + shaped_transcript
+        if len(shaped_context) > LLM_TEXT_LIMIT:
+            if evidence.get('photo_descriptions'):
+                evidence['photo_descriptions'] = bound_llm_text(evidence['photo_descriptions'], LLM_TEXT_LIMIT // 4)
+            for key in ('expected_calendar', 'observed_screen_listing'):
+                source_context = evidence.get(key)
+                if isinstance(source_context, dict) and source_context.get('notes'):
+                    source_context['notes'] = bound_llm_text(source_context['notes'], LLM_TEXT_LIMIT // 8)
+            shaped_header = json.dumps(evidence, ensure_ascii=False) + '\nFULL TRANSCRIPT\n'
+            bounded_suffix = (
+                bound_llm_text(trailing_transcript_suffix.rstrip(), LLM_TEXT_LIMIT // 8)
+                if trailing_transcript_suffix
+                else ''
+            )
+            transcript_budget = LLM_TEXT_LIMIT - len(shaped_header) - len(bounded_suffix)
+            if turns_match_transcript and transcript_budget > 0:
+                shaped_selected_turns = bounded_turns(turns, transcript_budget)
+                shaped_transcript = render_turns(shaped_selected_turns) + bounded_suffix
+                shaped_context = shaped_header + shaped_transcript
+            elif transcript_budget > 0:
+                shaped_context = shaped_header + bound_llm_text(shaped_transcript, transcript_budget)
+            else:
+                shaped_context = bound_llm_text(shaped_header + shaped_transcript, LLM_TEXT_LIMIT)
 
     source_ids = frozenset(segment_id for segment_id in (transcript_segment_ids or ()) if segment_id)
     rendered_ids = getattr(speaker_map, 'source_segment_ids', None)
+    if shaped_selected_turns is not None:
+        rendered_ids = frozenset(turn.source_id for turn in shaped_selected_turns)
+    elif context_selected_turns is not None:
+        rendered_ids = frozenset(turn.source_id for turn in context_selected_turns)
     if rendered_ids is not None:
         source_ids = source_ids & rendered_ids
     # Rich meeting notes name people through their roster rules instead.
@@ -433,7 +491,7 @@ def build_conversation_prompt_prefix(
     observed_tiles = calendar_context.participants_by_source().observed_call_tiles if calendar_context else None
     return ConversationPromptPrefix(
         conversation_id=conversation_id,
-        context='\n\n'.join(context_parts),
+        context=context,
         transcript_segment_ids=source_ids,
         has_usable_content=_transcript_has_source_content(transcript, source_ids)
         or bool(photo_descriptions and photo_descriptions != 'None'),

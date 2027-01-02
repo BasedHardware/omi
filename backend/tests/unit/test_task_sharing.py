@@ -703,7 +703,9 @@ def test_accept_uses_senders_live_markers(monkeypatch):
 
 
 @pytest.mark.parametrize('unavailable', [False, True])
-def test_share_rechecks_markers_after_accept_claim_and_undoes_empty_claim(monkeypatch, unavailable):
+def test_share_rechecks_markers_after_accept_claim_and_undoes_empty_claim(
+    monkeypatch, unavailable, intact_conversation_sources
+):
     store = MagicMock()
     share = MagicMock()
     share.get_task_share.return_value = {'uid': 'sender', 'task_ids': ['linked'], 'display_name': 'Sender'}

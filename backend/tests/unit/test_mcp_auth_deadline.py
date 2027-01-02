@@ -1,5 +1,6 @@
 """Exercise hosted auth through the Firestore SDK, including its implicit transaction RPCs."""
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 import threading
 from unittest.mock import Mock
@@ -12,11 +13,14 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import _helpers, types
 from google.cloud.firestore_v1.services.firestore.transports.grpc import FirestoreGrpcTransport
 import grpc
+import httpx
 import pytest
 
 from database import _client, fsr_read_cache, mcp_auth_read, mcp_oauth, redis_db, rpc_deadline
-from routers import mcp_sse
-from utils import db_preflight
+from database.outbox import Outcome
+from routers import batch_provider_stt, mcp_sse
+from utils import db_preflight, executors
+from utils.batch_pipeline.serving import Serving
 from utils.executors import MonitoredThreadPoolExecutor
 from utils.mcp_server import auth, transport
 
@@ -129,6 +133,73 @@ def rpcs(hosted, monkeypatch):
     monkeypatch.setattr(rpc_deadline, 'now', lambda: api.now)
     monkeypatch.setattr(mcp_auth_read, 'time', Mock(monotonic=lambda: api.now))
     return api
+
+
+def test_batch_workers_keep_existing_pool_outside_integration(monkeypatch):
+    monkeypatch.setenv('K_SERVICE', 'backend-sync')
+    assert executors.batch_serving_executor() is executors.sync_executor
+    assert executors.provider_stt_executor() is executors.sync_executor
+
+
+@pytest.mark.asyncio
+async def test_integration_mcp_answers_while_serving_and_provider_queues_are_full(hosted, rpcs, monkeypatch):
+    monkeypatch.setenv('K_SERVICE', 'backend-integration')
+    serving_pool = executors.batch_serving_executor()
+    provider_pool = executors.provider_stt_executor()
+    assert len({serving_pool, provider_pool, executors.sync_executor}) == 3
+    release = threading.Event()
+
+    def blocked(*args, **kwargs):
+        assert release.wait(5)
+        return Outcome.DONE
+
+    service = Serving(Mock())
+    monkeypatch.setattr(service, 'reconcile', blocked)
+    outbox = Mock(claim_key=blocked)
+    monkeypatch.setattr(batch_provider_stt, 'outbox_for', lambda kind: outbox)
+    hosted.include_router(batch_provider_stt.router)
+    hosted.dependency_overrides[batch_provider_stt.verify_provider_stt_task] = lambda: 0
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=hosted), base_url='http://test') as client:
+        # Fill both pools and queues, leaving one extra caller per pool waiting asynchronously.
+        passes = [
+            asyncio.create_task(service.reconcile_async(periodic=True))
+            for _ in range(serving_pool._max_workers + serving_pool.max_queue_size + 1)
+        ]
+        deliveries = [
+            asyncio.create_task(
+                client.post(
+                    batch_provider_stt.ROUTE,
+                    json={'kind': 'provider_stt', 'row_id': f'p{i}', 'wake_token': 'wake'},
+                )
+            )
+            for i in range(provider_pool._max_workers + provider_pool.max_queue_size + 1)
+        ]
+        try:
+            async with asyncio.timeout(2):
+                for pool in (serving_pool, provider_pool):
+                    while pool.active_count < pool._max_workers or pool._work_queue.qsize() < pool.max_queue_size:
+                        await asyncio.sleep(0.005)
+                response = await client.post(
+                    '/v1/mcp/sse',
+                    headers={'Authorization': OAUTH},
+                    json={
+                        'jsonrpc': '2.0',
+                        'method': 'initialize',
+                        'id': 1,
+                        'params': {'protocolVersion': '2025-06-18'},
+                    },
+                )
+                assert response.status_code == 200
+                assert 'serverInfo' in response.json()['result']
+                assert rpcs.calls[-2:] == ['account_deletions', 'account_cutover']
+                for pool in (executors.sync_executor, executors.db_executor):
+                    assert await executors.run_blocking(pool, lambda: True)
+                assert not any(task.done() for task in passes + deliveries)
+        finally:
+            release.set()
+            await asyncio.gather(*passes, *deliveries)
+        assert all(task.result().status_code == 200 for task in deliveries)
 
 
 @pytest.mark.parametrize(

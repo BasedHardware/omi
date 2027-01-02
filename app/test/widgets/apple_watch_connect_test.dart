@@ -54,6 +54,7 @@ class _Phone {
   bool installed = true;
   bool reachable = true;
   bool mic = true;
+  String? failingMethod;
   _Answer answer = _Answer.started;
 
   /// The saved Omi is on and in reach.
@@ -129,6 +130,7 @@ class _Phone {
       messenger.setMockMessageHandler(channel, (message) async {
         if (appGone) return codec.encodeMessage(<Object?>[null]);
         calls.add(method);
+        if (method == failingMethod) return codec.encodeMessage(<Object?>['failed', 'native error detail', null]);
         final args = codec.decodeMessage(message) as List<Object?>? ?? const [];
         if (latency > Duration.zero) await Future<void>.delayed(latency);
         if (method == 'getWatchInfo') await infoHeld?.future;
@@ -732,7 +734,7 @@ void main() {
       expect(phone.records, isFalse);
     });
 
-    watchTest('the microphone already refused: Grant and Continue lead to Settings', (tester) async {
+    watchTest('the microphone already refused: both Continue steps offer Settings', (tester) async {
       phone
         ..mic = false
         ..micRefused = true;
@@ -742,6 +744,8 @@ void main() {
       await tester.tap(find.text(_l10n.grantPermissionButton));
       await settleRenderFrames(tester);
       expect(phone.settingsOpened, 1);
+      expect(find.text(_l10n.permissionRequestedExclaim), findsOneWidget);
+      expect(find.text(_l10n.permissionGrantedNow), findsOneWidget);
       expect(phone.calls, isNot(contains('requestMainAppMicrophonePermission')));
       await tester.tap(find.text(_l10n.continueButton));
       await settleRenderFrames(tester);
@@ -1030,6 +1034,29 @@ void main() {
       await settleRenderFrames(tester, frames: 25);
       expectWatchStreamed(connected);
     });
+
+    for (final (method, message) in [
+      ('requestMainAppMicrophonePermission', _l10n.errorRequestingPermission),
+      ('checkMainAppMicrophonePermission', _l10n.errorStartingRecording),
+    ]) {
+      watchTest('$method failure shows recovery copy without native details', (tester) async {
+        phone.mic = false;
+        await pumpConnectPage(tester);
+        await tapWatch(tester);
+        await settleRenderFrames(tester, frames: 10);
+        if (method == 'checkMainAppMicrophonePermission') {
+          await tester.tap(find.text(_l10n.grantPermissionButton));
+          await settleRenderFrames(tester);
+        }
+        phone.failingMethod = method;
+        await tester.tap(find.text('Continue'));
+        await settleRenderFrames(tester);
+        expect(find.text(message), findsOneWidget);
+        expect(find.textContaining('native error detail'), findsNothing);
+        await tester.tap(find.byType(OmiBackButton).last);
+        await settleRenderFrames(tester, frames: 10);
+      });
+    }
 
     watchTest('without microphone access, asks for it before going on', (tester) async {
       phone.mic = false;

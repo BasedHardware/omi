@@ -59,7 +59,11 @@ type sessionHTTP struct {
 	// nativeRecord admits the native_record and wal kinds (GO_BATCH_SESSION_NATIVE_RECORD).
 	nativeRecord bool
 	walkRecord   recordaudio.Walk
-	recordSlots  chan struct{}
+	// recordReadable asks the privacy authority whether a prepare may still read a recording.
+	recordReadable func(ctx context.Context, uid, conversation string, generation int64) error
+	recordSlots    chan struct{}
+	// cohere is nil until its migration is installed.
+	cohere *cohereLane
 }
 
 // sessionOwnerProof is the signed edge claim. Funding is only present on an
@@ -135,14 +139,7 @@ func (s sessionHTTP) mount(mux interface{ Handle(string, http.Handler) }) {
 	mux.Handle("GET "+sessionWaitingPath, s.auth(s.waiting))
 	mux.Handle("POST "+sessionRepeatsPath, s.auth(s.repeats))
 	// An ordinary session-ready response does not prove Record admission is enabled.
-	mux.Handle("GET /internal/batch/session-native-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
-		writeBatchCompute(w, http.StatusOK, map[string]any{
-			"version":               1,
-			"native_record":         s.nativeRecord,
-			"declared_server_batch": s.nativeRecord,
-			"retained_record":       s.nativeRecord && s.walkRecord != nil,
-		})
-	}))
+	mux.Handle("GET /internal/batch/session-native-ready", s.auth(s.nativeReady))
 	mux.Handle("GET /internal/batch/session-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
 		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "ready": true})
 	}))
@@ -222,7 +219,7 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 	}
 	details.AcceptBy = proof.expires
 	details.Allowance = proof.allowance
-	input, spans, reason, detail := s.admissionChunks(uid, details.Kind, wire.Chunks, proof.funding)
+	input, spans, reason, detail := s.admissionChunks(r.Context(), uid, details.Kind, wire.Chunks, proof.funding)
 	if reason != "" {
 		s.rejectSession(w, r, http.StatusUnprocessableEntity, reason, detail)
 		return
@@ -308,7 +305,7 @@ func (s sessionHTTP) recordIntake(err error) {
 // admissionChunks stamps every chunk with the proof's funding. Funding in the
 // unsigned body is refused, so a caller cannot widen an exemption it was not
 // signed for. A retry of an admitted chunk keeps its first funding decision.
-func (s sessionHTTP) admissionChunks(uid string, kind session.Kind, chunks []sessionAudioWire, funding session.Funding) ([]session.Audio, []sessionprivacy.Capture, string, string) {
+func (s sessionHTTP) admissionChunks(ctx context.Context, uid string, kind session.Kind, chunks []sessionAudioWire, funding session.Funding) ([]session.Audio, []sessionprivacy.Capture, string, string) {
 	input := make([]session.Audio, len(chunks))
 	spans := make([]sessionprivacy.Capture, len(chunks))
 	for i, c := range chunks {
@@ -331,11 +328,10 @@ func (s sessionHTTP) admissionChunks(uid string, kind session.Kind, chunks []ses
 		}
 		c.Meta.Funding = funding
 		if c.Route != session.GPU {
-			measured, vadErr := session.SpeechLength(c.Meta.VendorSpans, duration)
-			if vadErr != nil || !c.Meta.VendorSkip && measured <= 0 {
+			var measured bool
+			if silent, measured = s.vendorChunk(ctx, uid, kind, &c, duration); !measured {
 				return nil, nil, "vendor_spans", ""
 			}
-			silent = c.Meta.VendorSkip
 		}
 		meta, err := json.Marshal(c.Meta)
 		if err != nil {

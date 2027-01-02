@@ -14,13 +14,16 @@ os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7
 import pytest  # noqa: E402
 
 from database import apps as apps_db  # noqa: E402
+from models.app_access import requested_access  # noqa: E402
 from utils import apps as apps_utils  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
 def confirmed_installs(monkeypatch):
-    access = {'capability:external_integration', 'trigger:transcript_processed'}
-    monkeypatch.setattr(apps_utils.app_state, 'get_app_grants', lambda uid, ids: {key: access for key in ids})
+    def grants(uid, ids):
+        return {key: requested_access(_record(key, 'creator')) for key in ids}
+
+    monkeypatch.setattr(apps_utils.app_state, 'get_app_grants', grants)
 
 
 class _PassThroughCache:
@@ -75,6 +78,7 @@ def _install(monkeypatch, seed, checked):
     monkeypatch.setattr(apps_utils, 'get_public_unapproved_apps', lambda uid: [dict(r) for r in unapproved])
     monkeypatch.setattr(apps_utils, 'get_apps_for_tester_db', lambda uid: [dict(r) for r in tester])
     records = {r['id']: r for r in tester + unapproved + private + public}
+    monkeypatch.setattr(apps_utils, 'get_tester_allowed_app_ids', lambda uid: set(records))
     monkeypatch.setattr(apps_utils, 'current_app_records', lambda ids: [records[k] for k in ids if k in records])
     monkeypatch.setattr(apps_utils, 'get_enabled_apps', lambda uid: list(enabled))
     monkeypatch.setattr(apps_utils, 'get_apps_installs_count', lambda ids: {i: len(i) for i in ids})

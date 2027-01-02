@@ -49,6 +49,7 @@ in-memory `Store`; the Firestore behaviour is tested in the adapter, on the emul
 | Each pass removes what its rule allows, never asks the store to remove a row the rule keeps, and counts what it keeps by reason | `TestEachPassRemovesWhatItsRuleAllowsAndCountsWhatItKeeps` |
 | Kept rows at the head of the order do not stop a pass; a pass that only keeps stops at the examine budget (MM-D4) | `TestKeptRowsAtTheHeadDoNotStarveThePass`, `TestAPassThatOnlyKeepsStopsAtTheExamineBudget` |
 | A retry resumes at the pass that failed, finished passes do not run again, and the receipt adds up (MM-D5) | `TestReceiptAddsUpAcrossARetryThatResumesAtTheFailedPass` |
+| A pass that stops before the end records its position (a time and a count of rows kept at it, never a path); a retry and the next ticks continue there, and a pass that reached the end starts over, so a kept prefix larger than `Examine` cannot starve later rows (MM-D4) | `TestAKeptPrefixPastTheExamineBudgetDoesNotStarveLaterTicks`, `TestPositionsSurviveAParkedAndAMissedTick`, `TestStoredRefusesACorruptPositionAndAcceptsAReceiptWithoutOne` |
 | A store failure parks the job with a declared cause, at the pass that failed, and nothing later is removed (MM-D7) | `TestStoreFailuresMapToDeclaredCauses` |
 | An unreadable job parks instead of looping, and removes nothing | `TestAnUnreadableJobParksInsteadOfLooping` |
 | Two runners of one tick admit one job; one runner works it; the next tick waits behind it; the store never sees two callers (MM-D6) | `TestTwoRunnersOneTickSweepOnce` |

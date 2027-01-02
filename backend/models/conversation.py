@@ -752,6 +752,15 @@ class Conversation(BaseModel):
     app_id: Optional[str] = None
     capture_group: Optional[CaptureGroup] = None
     # Server-only context. These values are never serialized into API responses or notes writes.
+    _speech_evidence: Optional[Dict[str, Any]] = PrivateAttr(default=None)
+    _pending_merge_check: Any = PrivateAttr(default=None)
+
+    def bind_speech_snapshot(self, raw) -> None:
+        from database.conversation_revisions import SnapshotRow
+
+        if self._speech_evidence is not None:
+            self._speech_evidence = SnapshotRow.projected(raw, self._speech_evidence)
+
     _pending_task_capture: Optional[str] = PrivateAttr(default=None)
     _capture_group_member_context: Optional[Dict[str, Any]] = PrivateAttr(default=None)
     _tasks_left_out: List[Any] = PrivateAttr(default_factory=list)  # Stored tasks that are not in these notes.
@@ -824,6 +833,50 @@ class Conversation(BaseModel):
             data['transcript_segments'] = normalized_segments
 
         super().__init__(**data)
+        # Keep the stored source clocks and scopes. Speaker resolution can rewrite them before notes.
+        self._speech_evidence = {
+            key: data[key]
+            for key in (
+                'id',
+                'owner_uid',
+                'is_deleted',
+                'v3_owner_deleted',
+                'sync_merged_into',
+                'device_key',
+                'capture_device_key',
+                'early_recording_opened',
+                'started_at',
+                'finished_at',
+                'recorded_start',
+                'transcript_segments',
+                'recording',
+                'claims',
+                'deleted',
+                'deleted_spans',
+                'send_blocked_spans',
+                'v3_audio_erased',
+                'v3_audio_purge_pending',
+                'v3_recording_text_erased',
+                'v3_text_erased',
+                'processing_deferred',
+                'v3_claims_transferred_to',
+                'v3_recording_ids',
+                'v3_derived',
+                'external_data',
+                'merge_target_job_id',
+                'sync_live_target',
+                'sync_content_revision',
+                'sync_merged_from',
+                'record_lane_owner',
+                'capture_time_trust',
+                'manual_end',
+                'client_device_id',
+                'pre_pairing_quarantined',
+                'home_hidden_reason',
+                '_recovery_transcript_decoded',
+            )
+            if key in data
+        }
         # Never merge a stale capture marker back into a processed conversation.
         pending = data.get('task_capture_pending_job_id')
         if isinstance(pending, str) and pending and pending == data.get('finalization_job_id'):
@@ -1203,7 +1256,7 @@ class SearchRequest(BaseModel):
     query: str = ''
     page: Optional[int] = 1
     per_page: Optional[int] = 10
-    include_discarded: Optional[bool] = True
+    include_discarded: Optional[bool] = False
     start_date: Optional[str] = None  # ISO format datetime string
     end_date: Optional[str] = None  # ISO format datetime string
     speaker_id: Optional[str] = None

@@ -103,9 +103,11 @@ def initial_message_util(uid: str, app_id: Optional[str] = None, chat_session_id
 
     # Load previous messages — session-scoped when session_id is provided, app-scoped otherwise
     if chat_session_id:
-        prev_messages = list(reversed(chat_db.get_messages(uid, limit=5, chat_session_id=chat_session_id)))
+        prev_messages = list(
+            reversed(chat_db.get_messages(uid, limit=5, for_model=True, chat_session_id=chat_session_id))
+        )
     else:
-        prev_messages = list(reversed(chat_db.get_messages(uid, limit=5, app_id=app_id)))
+        prev_messages = list(reversed(chat_db.get_messages(uid, limit=5, for_model=True, app_id=app_id)))
     logger.info(f'initial_message_util returned {len(prev_messages)} prev messages for {app_id}')
 
     # Skip malformed/legacy stored messages rather than 500 the whole initial-message call —
@@ -672,6 +674,7 @@ async def process_voice_message_segment_stream(
                     chat_db.get_messages,
                     uid,
                     limit=10,
+                    for_model=True,
                     chat_session_id=chat_session.id if chat_session else None,
                 ),
                 on_error=_log_skipped_message,

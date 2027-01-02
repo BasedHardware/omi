@@ -406,6 +406,13 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
         int? pendingMaxIndex;
 
         if (pageData != null) {
+          // The connector validates each range internally. A retry can replay
+          // earlier pages if the pendant did not receive the preceding ACK.
+          final first = pageData['first_index'] as int?;
+          if (first == null || (lastProcessedIndex == null ? first > startPage : first != lastProcessedIndex + 1)) {
+            break;
+          }
+          if (pageData['page_gap'] == true) syncComplete = true;
           emptyExtractions = 0;
 
           final opusFrames = pageData['opus_frames'] as List<List<int>>? ?? [];
@@ -478,10 +485,13 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
                 batchMinTimestamp = timestampMs;
               }
               accumulatedFrames.addAll(opusFrames);
-              if (maxIndex != null && (batchMaxIndex == null || maxIndex > batchMaxIndex)) {
-                batchMaxIndex = maxIndex;
-              }
+              batchMaxIndex = maxIndex;
             }
+          } else if (accumulatedFrames.isEmpty) {
+            // Diagnostic pages have no audio. Never advance past buffered audio.
+            lastDurablePageIndex = maxIndex;
+          } else {
+            batchMaxIndex = maxIndex;
           }
         } else {
           emptyExtractions++;
@@ -656,10 +666,7 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
         }
       }
 
-      final bool reachedEnd = lastProcessedIndex != null &&
-          lastProcessedIndex >= endPage &&
-          (lastDurablePageIndex == null ||
-              (lastAcknowledgedIndex != null && lastAcknowledgedIndex >= lastDurablePageIndex));
+      final bool reachedEnd = lastAcknowledgedIndex != null && lastAcknowledgedIndex >= endPage;
 
       // On a stall, classify it while still in batch mode (device-status
       // requests are answered in any mode — the RX handler parses them on
@@ -695,14 +702,10 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
         return true; // Fully drained — safe for the caller to mark this WAL synced
       }
 
-      // Stalled before the newest page. Advance the WAL to the first page we
-      // have NOT pulled and leave it 'miss' (mirrors the cancel path above), so
-      // the next sync resumes from here instead of marking the whole range
-      // synced after only a partial download. refreshWalsFromDevice() re-reads
-      // the device's advanced pointer on the next Sync.
-      if (lastDurablePageIndex != null) {
-        wal.storageOffset = lastDurablePageIndex + 1;
-        final remainingPages = endPage - lastDurablePageIndex;
+      // Keep the WAL resumable at the last successfully sent ACK.
+      if (lastAcknowledgedIndex != null) {
+        wal.storageOffset = lastAcknowledgedIndex + 1;
+        final remainingPages = endPage - lastAcknowledgedIndex;
         wal.seconds = (remainingPages * secondsPerFlashPage).round();
         Logger.debug(
           "FlashPageSync: Partial download — resume start page ${wal.storageOffset}, $remainingPages pages remaining",

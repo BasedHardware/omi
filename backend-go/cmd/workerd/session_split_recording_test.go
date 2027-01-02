@@ -17,6 +17,7 @@ import (
 )
 
 func TestSplitNativeRecording(t *testing.T) {
+	t.Parallel()
 	// The sustained-load case shares its expected capture order with the Python
 	// ordered-merge test. Go also verifies real settlement and publication.
 	var parity struct {
@@ -46,6 +47,7 @@ func TestSplitNativeRecording(t *testing.T) {
 		{"two_late_one_slot", 1, 2, 16, order},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := openRecordFixture(t, nil)
 			ctx := t.Context()
 			want := make([]string, len(tc.captureOrder))

@@ -132,6 +132,10 @@ PINNED: dict[str, dict[str, str]] = {
         'notes-18': '4a02112a81ce738e9a526a4e555086b6a324ddf5e42394bef6793b278044c4cc',
         # notes-19 adds the one-shot output-language script mismatch retry (CONVERSATION_NOTES_LANGUAGE_RETRY_ENABLED).
         'notes-19': '4d5ee19f10145b7e743725ac10d6897a7045556f2d71c343648a659be60a0abd',
+        'notes-20': '011927d0049c54b7e739ad5165e3be2c99f50dd0ce24c4eea3703929fa75602e',
+        'notes-21': 'fdefb319d4fed6d105e57f01aa75931c97e421ac5612b38a1ff0a175fbf9a906',
+        # notes-22 bounds long transcripts/photos/notes prompts at 24k chars while keeping <=24k inputs identical.
+        'notes-22': '2fa4aef1cc21ebb1de91b325f7a5109932a95732816bb311a3b628f7672f3e6b',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.
@@ -151,6 +155,8 @@ PINNED: dict[str, dict[str, str]] = {
         # l1-3 adds the unlabelled-owner prompt (MEMORY_L1_OWNER_INFERENCE_ENABLED, default on); the labelled prompt
         # is byte-identical, so l1-2 and l1-1 checkpoints remain reusable.
         'l1-3': 'de6ad27e977725c1899f9ce74a44929f0db9d0f86b6b80d7932dfe8b34912e0b',
+        # l1-4 bounds long L1 source text at 24k chars while keeping <=24k inputs identical.
+        'l1-4': '3b6a656793a09c38de77af8b692c2f4d0a54d2f13d7106fb9c6d1937a3b38665',
     },
 }
 

@@ -298,7 +298,8 @@ func departures(key string, route apix.Route, entry *manifestPolicy) []string {
 	// Python describes the HTTP entry point. Go verifies the unsubscribe
 	// token before admission and charges telemetry, the sync receipt wait
 	// (after its flag check, as Python does) and the sync status poll (after
-	// its handle check) by UID inside the unit.
+	// its handle check), and Spaces snapshots (after verifying the page token)
+	// by UID inside the unit.
 	// Require both representations on these routes, including the stricter
 	// Go auth class and the unit-owned limiter (no second shell charge).
 	switch key {
@@ -315,7 +316,7 @@ func departures(key string, route apix.Route, entry *manifestPolicy) []string {
 		}
 		entry.dataDomain = string(apix.DomainAuth)
 	case "POST /v1/telemetry/client/batches", "POST /v1/telemetry/fleet", "POST /v2/sync-local-files/receipts/wait",
-		"GET /v2/sync-local-files/{job_id}":
+		"GET /v2/sync-local-files/{job_id}", "GET /v1/spaces/{sid}/snapshot":
 		if entry.rateSubject != "uid" {
 			problems = append(problems, key+": expected UID accounting")
 		}

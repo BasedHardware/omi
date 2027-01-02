@@ -1,0 +1,20 @@
+{
+  "cases": [
+    {
+      "id": "wave11h-imports-list",
+      "sha256": "5b37240650fac5871da72ff56519f4f1afe7869f1d430eec872aadd9c8a2ad84"
+    }
+  ],
+  "python": {
+    "commit": "ab5ebd48baeed0812d4c86808371a1aee1f487c9",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/import_jobs.py": "2d6a773bde47e817d1acc36643368c677c35db7849b9fd3addb748daebfd65e3",
+    "backend/models/import_job.py": "2680a82dd305f643fb3f9327912637ab79a040015a7eaff68e4b9ce1ad8609a1",
+    "backend/routers/imports.py": "809852967415f0a1a2b4b40151d602928bb8c2a625a3921b495362bd79b870ce",
+    "backend/utils/other/endpoints.py": "69dc58744d3b53a67e6b38ededfe0a3b51354461629a825ccdb22cab27c0c46e"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave11h-imports"
+}

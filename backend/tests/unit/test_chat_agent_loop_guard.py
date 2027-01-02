@@ -149,7 +149,10 @@ async def test_parallel_tool_calls_in_one_turn_overlap():
     with patch.object(agentic_mod, '_execute_tool', new=fake_execute):
         results = await asyncio.wait_for(go(), timeout=1.0)
 
-    assert [item['content'] for item in results] == ['result-lookup_a', 'result-lookup_b']
+    assert [item['content'].split('content_quoted=')[1] for item in results] == [
+        '"result-lookup_a"',
+        '"result-lookup_b"',
+    ]
     assert set(started) == {'lookup_a', 'lookup_b'}
     assert safety_guard.tool_call_count == 2
     assert 'stuck' not in ''.join(full_response)

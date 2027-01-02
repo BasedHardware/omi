@@ -168,8 +168,9 @@ def test_authorized_integration_only_receives_surviving_card(store, monkeypatch)
     monkeypatch.setattr(integration.apps_utils, 'get_app_by_id_db', lambda app_id: app)
     monkeypatch.setattr(integration.apps_utils, 'get_available_app_by_id', lambda app_id, uid, *, fresh: app)
     monkeypatch.setattr(integration, 'search_conversations', _index)
+    monkeypatch.setattr(integration, 'check_rate_limit_inline', lambda *_args, **_kwargs: None)
     result = integration.search_conversations_via_integration(
-        None, 'app', UID, SearchRequest(query='speech'), max_transcript_segments=-1, authorization='Bearer synthetic'
+        None, 'app', UID, SearchRequest(query='speech'), max_transcript_segments=1000, authorization='Bearer synthetic'
     )
     assert [item['id'] for item in result['conversations']] == ['visible']
     assert result['conversations'][0]['transcript_segments'][0]['text'] == 'visible speech'
@@ -621,7 +622,9 @@ def test_shared_and_owner_views_require_live_reciprocal_sources(store, monkeypat
         with pytest.raises(HTTPException) as err:
             routes.get_shared_conversation_by_id('visible', Response())
         assert err.value.status_code == refused
-        with pytest.raises(shared_chat.SharedConversationUnavailable):
+        # An incomplete batch or a timeout is retryable in public chat too.
+        error = media_disclosure.CardUnreadable if refused == 503 else shared_chat.SharedConversationUnavailable
+        with pytest.raises(error):
             shared_chat.resolve_shared_public_conversation('visible')
     assert calls == [2, 2, 2]
 

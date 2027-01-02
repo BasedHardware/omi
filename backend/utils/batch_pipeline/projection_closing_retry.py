@@ -1,11 +1,12 @@
-"""A closing attempt that failed is tried again by the process that made it (rule ``commit_wake``).
+"""A closing attempt that failed is tried again by the process that made it.
 
 A row's follow-up attempt finishes its parts and then closes the upload (``complete``): that step
 publishes the End checkpoint's batch receipt and stamps the mark the conversation builder waits on.
 An attempt a walk asked for (``owed``, ``targeted``) that ends ``retry``, ``claim_busy`` or ``timeout``
-used to be left to a later follow-up discovery read, which rule batch_scan_pace makes rarer.
+used to be left to a later follow-up discovery read, which runs once per 900 s unless its
+setting says otherwise (``push_pace``).
 
-With the rule on for the row's owner the scheduler tries the row again itself: after each of
+The scheduler tries the row again itself: after each of
 ``RETRY_DELAYS`` (stretched by up to ``RETRY_JITTER``), through its ordinary queue, so every try takes
 the same slots, segment claim and receipt fences as any attempt. At most ``MAX_RETRY_ROWS`` rows wait
 at once. Nothing is durable: the row stays in the result log, so a retry lost to a restart, a full
@@ -16,9 +17,6 @@ A ``timeout`` gets one further try only, after the longest delay: the step the a
 still be running on its worker thread (the deadline cancels the wait, not the thread), and a
 dependency that stalled for the whole deadline rarely answers two seconds later. The receipt
 transactions fence the overlap, as they do when a discovery read repeats such a row.
-
-The rule is read by the retry's own timer before it sleeps, never by the attempt, so a failed attempt
-ends and frees its slot exactly as it did before, whatever the rule says.
 
 Not retried: ``blocked`` (a fence that refuses again until something else changes) and ``incomplete``
 (other units of the upload are outstanding; the last unit's own attempt closes it). A discovered
@@ -41,8 +39,6 @@ from typing import Any
 
 from prometheus_client import Counter
 
-from config import reliability_experiments
-
 logger = logging.getLogger(__name__)
 
 RETRIED = 'retried'
@@ -58,15 +54,12 @@ RETRY_JITTER = 0.5
 MAX_RETRY_ROWS = 256
 # Rows whose owner a walk has named and whose attempt has not ended yet. Oldest leave first.
 MAX_OWNER_HINTS = 4096
-# The rule read at the start of a retry's timer. A flag store slower than this reads as off, so no
-# timer waits on it for long.
-ADMIT_TIMEOUT_SECONDS = 2.0
 TASK_NAME = 'batch_projection_closing_retry'
 
-RETRY_EVENTS = frozenset({'scheduled', 'fired', 'superseded', 'exhausted', 'dropped_full', 'owner_unknown', 'rule_off'})
+RETRY_EVENTS = frozenset({'scheduled', 'fired', 'superseded', 'exhausted', 'dropped_full', 'owner_unknown'})
 RETRIES = Counter(
     'omi_batch_pipeline_projection_closing_retry_total',
-    'In-process retries of failed owed or targeted closing attempts (rule commit_wake), by what happened',
+    'In-process retries of failed owed or targeted closing attempts, by what happened',
     ['outcome'],
 )
 
@@ -76,13 +69,6 @@ def count(event: str) -> None:
         RETRIES.labels(event if event in RETRY_EVENTS else 'other').inc()
     except Exception:
         pass
-
-
-async def admitted(owner_id: str) -> bool:
-    """Rule commit_wake admits the owner. Learned off the loop first, so a first check is not a miss."""
-    key = reliability_experiments.COMMIT_WAKE_FLAG_KEY
-    await reliability_experiments.warm(owner_id, key)
-    return reliability_experiments.enabled(key, owner_id)
 
 
 class OwnerHints:
@@ -144,7 +130,6 @@ class ClosingRetries:
         max_rows: int = MAX_RETRY_ROWS,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         jitter: Callable[[], float] = lambda: random.uniform(0.0, RETRY_JITTER),
-        admits: Callable[[str], Awaitable[bool]] = admitted,
     ):
         self._relaunch = relaunch
         self._closed = closed
@@ -156,10 +141,9 @@ class ClosingRetries:
         self._max_rows = max_rows
         self._sleep = sleep
         self._jitter = jitter
-        self._admits = admits
         # Row -> its series. A row stays here from its first failure until an attempt settles it.
         self.rows: dict[str, Waiting] = {}
-        # Row -> its timer (reading the rule, then asleep); at most one per row.
+        # Row -> its timer (asleep); at most one per row.
         self.timers: dict[str, asyncio.Task] = {}
         self._closing = False
 
@@ -173,7 +157,7 @@ class ClosingRetries:
     def settle(self, segment: str, outcome: str, source: str, owner_id: str | None) -> bool:
         """An attempt for ``segment`` ended. True when a timer for another try is set or already waiting.
 
-        Never awaits: the attempt that calls this ends as it always did. The timer reads the rule."""
+        Never awaits: the attempt that calls this ends as it always did."""
         if outcome not in RETRY_OUTCOMES:
             self.forget(segment)
             return False
@@ -209,23 +193,11 @@ class ClosingRetries:
             return False
         delay = self._delays[made] * (1.0 + max(0.0, self._jitter()))
         self.rows[segment] = Waiting(owner, made + 1)
-        self.timers[segment] = self._spawn(self._wait(segment, owner, delay))
+        self.timers[segment] = self._spawn(self._wait(segment, delay))
         return True
 
-    async def _wait(self, segment: str, owner: str, delay: float) -> None:
+    async def _wait(self, segment: str, delay: float) -> None:
         try:
-            try:
-                # ``asyncio.timeout``, not ``wait_for``: on Python 3.11 ``wait_for`` can swallow a
-                # cancellation that lands as its inner call finishes, and this timer must end on one.
-                async with asyncio.timeout(ADMIT_TIMEOUT_SECONDS):
-                    on = await self._admits(owner)
-            except Exception:
-                on = False  # A switch never fails the path it guards; a slow one reads as off.
-            if not on:
-                count('rule_off')
-                self.timers.pop(segment, None)
-                self.forget(segment)
-                return
             count('scheduled')
             await self._sleep(delay)
         except asyncio.CancelledError:

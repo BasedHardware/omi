@@ -176,8 +176,10 @@ func TestReceiptRoundTripsAndHoldsOnlyCountsAndTimes(t *testing.T) {
 	oldest := instant(t, "2026-10-01T00:00:00Z")
 	receipt := messagingmaint.Receipt{
 		RetentionDays: 30, Limit: 100, Examine: 1000, Attempts: 2, Now: instant(t, "2026-12-10T21:17:00Z"),
-		Passes: make(map[messagingmaint.Pass]messagingmaint.Tally),
+		Passes:    make(map[messagingmaint.Pass]messagingmaint.Tally),
+		Positions: make(map[messagingmaint.Pass]messagingmaint.Position),
 	}
+	receipt.Positions[messagingmaint.PassWaitlist] = messagingmaint.Position{At: oldest, Tied: 3}
 	receipt.Passes[messagingmaint.PassProofs] = messagingmaint.Tally{Examined: 3, Removed: 2, Kept: kept(messagingmaint.KeptOwnerDeleting), OldestKept: oldest}
 	receipt.Passes[messagingmaint.PassInbox] = messagingmaint.Tally{Exhausted: true}
 	checkpoint, err := messagingmaint.Checkpoint(receipt)
@@ -198,6 +200,9 @@ func TestReceiptRoundTripsAndHoldsOnlyCountsAndTimes(t *testing.T) {
 		!proofs.OldestKept.Equal(oldest) || !back.Passes[messagingmaint.PassInbox].Exhausted {
 		t.Fatalf("round trip lost a field: %+v", back)
 	}
+	if at := back.Positions[messagingmaint.PassWaitlist]; !at.At.Equal(oldest) || at.Tied != 3 {
+		t.Fatalf("round trip lost the position: %+v", at)
+	}
 }
 
 func TestStoredOnlyAcceptsAReceiptOfAnAttemptAboveTheFloor(t *testing.T) {
@@ -212,6 +217,19 @@ func TestStoredOnlyAcceptsAReceiptOfAnAttemptAboveTheFloor(t *testing.T) {
 	}
 	if _, err := messagingmaint.Checkpoint(messagingmaint.Receipt{Attempts: 1, RetentionDays: 6}); err == nil {
 		t.Error("a receipt below the floor must not be saved")
+	}
+}
+
+func TestStoredRefusesACorruptPositionAndAcceptsAReceiptWithoutOne(t *testing.T) {
+	t.Parallel()
+	for positions, want := range map[string]bool{
+		``: true, `,"positions":{}`: true, `,"positions":{"proofs":{"tied":1}}`: true,
+		`,"positions":{"bogus":{}}`: false, `,"positions":{"proofs":{"tied":-1}}`: false,
+	} {
+		raw := `{"retention_days":30,"limit":1,"examine":2,"attempts":1,"now":"2026-12-10T21:17:00Z","passes":{}` + positions + `}`
+		if _, ok := messagingmaint.Stored(json.RawMessage(raw)); ok != want {
+			t.Errorf("Stored(%s) = %v, want %v", raw, ok, want)
+		}
 	}
 }
 

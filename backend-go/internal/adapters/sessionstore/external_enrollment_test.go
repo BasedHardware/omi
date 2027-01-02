@@ -85,6 +85,7 @@ func (f externalFixture) ramp(t *testing.T, percent any) {
 }
 
 func TestExternalEnrollmentSerializesFirstClaim(t *testing.T) {
+	t.Parallel()
 	f := newExternalFixture(t)
 	f.put(t, f.owner, externalRow{"keep": "unrelated", "batch_engine": "python", "batch_engine_epoch": 4})
 	f.put(t, f.privacy, externalRow{"generation": 7})
@@ -110,6 +111,7 @@ func TestExternalEnrollmentSerializesFirstClaim(t *testing.T) {
 }
 
 func TestExternalEnrollmentRefusesUnprovenAuthority(t *testing.T) {
+	t.Parallel()
 	f := newExternalFixture(t)
 	refuse := func(t *testing.T, candidate externalFixture) {
 		t.Helper()
@@ -166,6 +168,7 @@ func TestExternalEnrollmentRefusesUnprovenAuthority(t *testing.T) {
 }
 
 func TestExternalEnrollmentUsesBothBuckets(t *testing.T) {
+	t.Parallel()
 	f := newExternalFixture(t)
 	// Python cohort_bucket("external-test", "") = 4.1200567 and the
 	// go-batch-bucket-percent salt places the same tenant at 69.5475658.
@@ -190,6 +193,7 @@ func TestExternalEnrollmentUsesBothBuckets(t *testing.T) {
 }
 
 func TestPinCohort(t *testing.T) {
+	t.Parallel()
 	for _, pct := range []any{0.0, -1.0, 101.0, math.NaN(), math.Inf(1), "100", nil, 100.0} {
 		ramp := externalRow{"revision": int64(1), "schema_version": int64(1), "envs": externalRow{"prod": externalRow{
 			"legacy_sync": "dark", "percents": externalRow{rampKey: pct, "legacy-sync": 100.0, "batch-pipeline": 100.0}}}}
@@ -201,6 +205,7 @@ func TestPinCohort(t *testing.T) {
 }
 
 func TestExternalIntakeOpenIsClosedUnlessExplicit(t *testing.T) {
+	t.Parallel()
 	good := externalRow{"schema_version": int64(1), "environment": "prod", "open": true}
 	if !ExternalIntakeOpen(good) {
 		t.Fatal("an explicit open document must open intake")
@@ -223,6 +228,7 @@ func TestExternalIntakeOpenIsClosedUnlessExplicit(t *testing.T) {
 
 // The percentage decides only a first move; the pause alone stops an owner already in Go custody.
 func TestExternalEnrollmentPercentIsFirstMoveOnly(t *testing.T) {
+	t.Parallel()
 	f := newExternalFixture(t)
 	f.put(t, f.owner, externalRow{"batch_engine": "python", "batch_engine_epoch": 1})
 	f.put(t, f.privacy, externalRow{"generation": 1})

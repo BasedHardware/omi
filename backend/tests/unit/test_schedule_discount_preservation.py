@@ -121,6 +121,7 @@ def _build_env(
 
     fakes = [
         (payment.users_db, 'get_user_subscription', lambda uid: sub),
+        (payment.users_db, 'get_stripe_customer_id', lambda uid: obj.get('customer')),
         (payment.users_db, 'get_user_valid_subscription', lambda uid: sub),
         (payment.users_db, 'update_user_subscription', Mock()),
         (payment.users_db, 'set_stripe_renewal_state', Mock(return_value=True)),

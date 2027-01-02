@@ -75,8 +75,8 @@ WINDOWS_EVIDENCE = {
 }
 # The backend: an edit in the app chat, whose answer keeps no memories_id.
 EDIT_RECEIPT = edit_receipt_block('a' * 32, 'conversation', 'deleted', {}, {'structured': {'title': 'A talk'}})
-# References the owner's own chat keeps showing after the deletion.
-KEPT_FOR_OWNER = {
+# References that can close a public link. Owners keep the answer without deleted previews.
+LINKED_ANSWERS = {
     **{name: {'content_blocks': [block]} for name, block in MAC_BLOCKS.items()},
     **{
         f'{name}-in-metadata': {'metadata': json.dumps({'content_blocks': [block]})}
@@ -169,9 +169,9 @@ def test_a_share_without_a_deleted_source_is_unchanged(store, open_link):
         {'memories_id': ['live', 'deleted', 'also-live']},
         {'evidence': {'references': [{'conversation_id': 'live'}, {'conversation_id': 'deleted'}]}},
         {'content_blocks': [{'type': 'itemLink', 'kind': 'conversation', 'id': 'deleted', 'title': 'A talk'}]},
-        *KEPT_FOR_OWNER.values(),
+        *LINKED_ANSWERS.values(),
     ],
-    ids=['linked-conversations', 'evidence', 'item-link', *KEPT_FOR_OWNER],
+    ids=['linked-conversations', 'evidence', 'item-link', *LINKED_ANSWERS],
 )
 def test_one_deleted_source_answers_like_a_missing_link(store, open_link, references):
     store.message('answer', **references)
@@ -182,14 +182,24 @@ def test_one_deleted_source_answers_like_a_missing_link(store, open_link, refere
     assert (response.status_code, response.json()) == (404, MISSING)
 
 
-@pytest.mark.parametrize('references', KEPT_FOR_OWNER.values(), ids=KEPT_FOR_OWNER)
-def test_the_owner_keeps_the_cards_that_hide_the_link(store, references):
+@pytest.mark.parametrize('kind', LINKED_ANSWERS)
+def test_owner_keeps_answer_without_deleted_previews(store, kind):
+    references = LINKED_ANSWERS[kind]
     row = {'id': 'answer', **copy.deepcopy(references)}
     store.delete_conversation('deleted')
 
     filter_chat_sources(UID, [row], client=store)
 
-    assert row == {'id': 'answer', **references}
+    expected = references
+    if kind in ('capture-link', 'conversation-link', 'citation'):
+        expected = {'content_blocks': []}
+    elif kind in ('capture-link-in-metadata', 'conversation-link-in-metadata', 'citation-in-metadata'):
+        expected = {'metadata': json.dumps({'content_blocks': []})}
+    elif kind == 'attached-conversation':
+        expected = {'metadata': json.dumps({'resources': []})}
+    elif kind == 'windows-evidence':
+        expected = {'metadata': json.dumps({'evidence': {**WINDOWS_EVIDENCE, 'references': []}})}
+    assert row == {'id': 'answer', **expected}
 
 
 @pytest.mark.parametrize(
@@ -290,6 +300,8 @@ def test_the_owner_still_reads_the_hidden_answer(store, open_link):
     store.delete_conversation('deleted')
 
     assert open_link('answer').status_code == 404
-    message, _ = chat.chat_db.get_message(UID, 'answer')
+    result = chat.chat_db.get_message(UID, 'answer')
+    assert result is not None
+    message, _ = result
 
     assert (message.text, message.memories_id) == ('text of answer', ['live'])

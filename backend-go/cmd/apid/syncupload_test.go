@@ -45,6 +45,11 @@ type originalObjects struct {
 	afterOriginal  func()
 	// beforeChunk runs before each decoded chunk is staged.
 	beforeChunk func()
+	// failDelete keeps every staged object, like a crash before the cleanup.
+	failDelete bool
+	// stagedAt is when the newest copy was written. held keeps copies past their age.
+	stagedAt time.Time
+	held     bool
 }
 
 func (o *originalObjects) Stage(ctx context.Context, a queue.Admitting, k session.IdempotencyKey, b []byte) (session.ObjectRef, error) {
@@ -75,12 +80,18 @@ func (o *originalObjects) StageCreated(_ context.Context, a queue.Admitting, k s
 	}
 	_, exists := o.staged[k]
 	if !exists {
-		o.staged[k] = bytes.Clone(b)
+		o.staged[k], o.stagedAt = bytes.Clone(b), time.Now()
 	}
 	if bytes.HasPrefix(b, []byte("WAL1")) && o.afterOriginal != nil {
 		o.afterOriginal()
 	}
 	return session.ObjectRef{URI: "gs://fixture/" + string(k), Generation: 7}, !exists, nil
+}
+
+func (o *originalObjects) RetryReusable(_ context.Context, _ queue.Admitting, _ session.IdempotencyKey, r session.ObjectRef, now time.Time, maxAge time.Duration) (bool, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return r.Generation == 7 && (o.held || now.Sub(o.stagedAt) <= maxAge), nil
 }
 
 func (o *originalObjects) Open(_ context.Context, _ queue.Admitting, k session.IdempotencyKey, r session.ObjectRef) ([]byte, error) {
@@ -97,6 +108,9 @@ func (o *originalObjects) Delete(_ context.Context, _ queue.Admitting, k session
 	defer o.mu.Unlock()
 	if r.Generation != 7 {
 		return errors.New("wrong generation")
+	}
+	if o.failDelete {
+		return errors.New("delete interrupted")
 	}
 	delete(o.staged, k)
 	return nil
@@ -153,18 +167,12 @@ func openUploadOn(t *testing.T, db docstoretest.Bench) uploads {
 	t.Setenv("SYNC_BACKFILL_ENABLED", "true")
 	t.Setenv("SYNC_LEDGER_FENCE_MODE", "active")
 	t.Setenv("FAIR_USE_ENABLED", "false")
-	h := queuetest.Open(t, queuetest.Policy())
+	h := queuetest.OpenCopy(t, sessionSchema, queuetest.Policy())
 	pool, err := pgxpool.New(t.Context(), h.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if err = sessionstore.New(pool, h.Store).Migrate(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err = sessionprivacy.New(pool).Migrate(t.Context()); err != nil {
-		t.Fatal(err)
-	}
 	f := uploads{db: db, objects: &originalObjects{staged: make(map[session.IdempotencyKey][]byte)}}
 	f.b = &batch{uploadReady: true, jobs: h.Store, audioPool: pool, uploadPool: pool, docs: f.db.Store, uploadObjects: f.objects, secret: strings.Repeat("a", 32), redis: &redisx.Client{}}
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(uploadOwner)))

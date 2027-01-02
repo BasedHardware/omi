@@ -9,8 +9,9 @@ from utils.other import endpoints as auth
 
 
 class _Client:
-    def __init__(self, response):
+    def __init__(self, response, sent=None):
         self.response = response
+        self.sent = sent
 
     async def __aenter__(self):
         return self
@@ -18,17 +19,20 @@ class _Client:
     async def __aexit__(self, *_):
         return None
 
-    async def post(self, *_args, **_kwargs):
+    async def post(self, *_args, **kwargs):
+        if self.sent is not None:
+            self.sent.append(kwargs["json"])
         return self.response
 
 
 @pytest.mark.asyncio
 async def test_openai_mint_returns_ephemeral_token_and_persists_no_secret(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "platform-key")
+    sent = []
     monkeypatch.setattr(
         desktop_realtime.httpx,
         "AsyncClient",
-        lambda **_: _Client(httpx.Response(200, json={"value": "ek_secret", "expires_at": 123})),
+        lambda **_: _Client(httpx.Response(200, json={"value": "ek_secret", "expires_at": 123}), sent),
     )
     persisted = {}
 
@@ -48,6 +52,7 @@ async def test_openai_mint_returns_ephemeral_token_and_persists_no_secret(monkey
     assert response.status_code == 200
     assert json.loads(response.body) == {"provider": "openai", "token": "ek_secret", "expires_at": "123"}
     assert persisted["args"] == ("user-1", "ek_secret", "openai", "gpt-realtime-2", "123")
+    assert sent[0]["expires_after"] == {"anchor": "created_at", "seconds": 600}
 
 
 @pytest.mark.asyncio

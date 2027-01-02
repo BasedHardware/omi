@@ -3,6 +3,7 @@ GO_OWNER_RETRY: "false"
 GO_OWNER_RETRY_DAILY_HOURS: "1"
 GO_ALLOWANCE_COLDLINE_COPY_ENABLED: "false"
 GO_RECORD_SEAL: "false"
+keepProducerPodsRole: false
 GO_RECORDING_SHADOW: "false"
 SYNC_PART_CUSTODY: "false"
 SYNC_PART_TRANSCRIBE: "false"
@@ -73,6 +74,8 @@ intake:
   audioSaverSecret: ""
   # GO_BATCH_REPEAT_CHECK_ENABLED: check metered iPhone files against live recordings before counting their speech. "" or "on" is on; "off" counts new files at settlement.
   repeatCheck: ""
+  # GO_SESSION_CHUNKS_RETENTION_ENABLED: count settled session_chunks rows past retention. It deletes nothing. "" or "true" is on; "false" stops it.
+  chunkRetention: ""
   # GO_BATCH_CHUNK_RECOVERY (SCA-10393): "retry" enables one final try after two errors (10 hours per rolling day)
   # without running the startup table scan. "count" also counts older failures; a number limits their resends.
   chunkRecovery: "off"

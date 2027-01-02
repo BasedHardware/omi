@@ -59,6 +59,7 @@ from database import conversations as conversations_db
 from database import notifications as notification_db
 from database import smart_merge as smart_merge_db
 from database.conversation_markers import deleted_ids
+from database.conversation_effect_fence import ConversationEffectSourceChanged
 from database.firestore_read_metrics import FirestoreReadSite
 from database.legal_holds import DestructiveOperationInProgress, LegalHoldActive, LegalHoldAuthorityUnavailable
 from database.sync_bridges import mark_sync_bridge_cleaned
@@ -98,6 +99,7 @@ from utils.conversations.smart_merge_policy import (
 )
 from utils.conversations.smart_merge_state import QUESTION_NAME, QUESTIONS, build_state, state_sha256
 from utils.executors import lifecycle_executor, run_blocking
+from utils.conversations import generation_disclosure
 from utils.llm.jev_client import ask_jev
 from utils.sync.repeat_work_metrics import conversation_scope
 from utils.metrics_smart_merge import record_merge_processing_stage
@@ -180,6 +182,8 @@ def decide_and_apply(
                 return False
             plan.finalization_fence = finalization_fence
             plan.processing_owner = processing_owner
+    except ConversationEffectSourceChanged:
+        raise
     except Exception as error:
         # Never let the optional step change the finalization outcome.
         logger.warning(
@@ -486,7 +490,8 @@ def _decide(
         _skip(mode, SkipReason.V3_OWNED, uid, conversation_id)
         return None
     survivor_id = str(survivor_meta['id'])
-    if deleted_ids(uid, (survivor_id, conversation_id)):
+    removed = deleted_ids(uid, (survivor_id, conversation_id, *(r['id'] for r in rows)))
+    if survivor_id in removed or conversation_id in removed:
         # The user deleted one of them; its row may not say so yet. Before any refresh or model call.
         _skip(mode, SkipReason.CONVERSATION_NOT_ELIGIBLE, uid, conversation_id)
         return None
@@ -560,12 +565,47 @@ def _decide(
     reason, rows = _check_parts(
         uid,
         (survivor, new_row),
-        (row for row in rows if row['id'] != survivor_id),
+        (
+            row
+            for row in rows
+            if row['id'] != survivor_id
+            and row['id'] not in removed
+            and not any(
+                row.get(k)
+                for k in (
+                    'is_locked',
+                    'deleted',
+                    'v3_audio_erased',
+                    'v3_audio_purge_pending',
+                    'v3_recording_text_erased',
+                    'v3_owner_deleted',
+                    'v3_claims_transferred_to',
+                    'v3_derived',
+                    'v3_recording_ids',
+                    'claims',
+                    'has_sync_speech',
+                    'sync_content_revision',
+                )
+            )
+            and row.get('sync_live_target') is not False
+        ),
         recheck=(conversation_id,) if refreshing else (),
     )
     if reason:
         skip_parts(reason)
         return None
+    if not (
+        generation_disclosure.joinable(uid, new_row, new_segments)
+        and generation_disclosure.joinable(uid, survivor, survivor_segments)
+    ):
+        _skip(mode, SkipReason.CONVERSATION_NOT_ELIGIBLE, uid, conversation_id)
+        return None
+    if last_fragment_row:
+        if not smart_merge_db.is_own_tombstone(last_fragment_row, survivor):
+            return None
+        # Only this survivor owns the redirected fragment. Its removal marker was checked with the other parts.
+        if not generation_disclosure.redirected_speech(uid, last_fragment_row, _segments(last_fragment_row)):
+            return None
     stored = new_row.get(DECISION_FIELD)
     prior: Mapping[str, Any] = stored if isinstance(stored, Mapping) else {}
     reuse = prior.get('candidate_id') == survivor_id and prior.get('question_version') == QUESTION_VERSION
@@ -634,7 +674,8 @@ def _decide(
     if mode is SmartMergeMode.SHADOW or not same:
         decision = (SHADOW_WOULD_MERGE if same else SHADOW_KEEP) if mode is SmartMergeMode.SHADOW else KEPT
         if not reuse or prior.get('decision') != decision:
-            smart_merge_db.record_decision(uid, conversation_id, record(decision, reason))
+            if not smart_merge_db.record_decision(uid, conversation_id, record(decision, reason)) and before_processing:
+                raise ConversationEffectSourceChanged('donor changed')
         record_conversation_smart_merge(
             mode=mode.value,
             decision='merge' if same else 'keep',
@@ -658,6 +699,8 @@ def _decide(
         return None
     merge_record = record(MERGED, reason)
     if not reuse and not smart_merge_db.record_decision(uid, conversation_id, merge_record):
+        if before_processing:
+            raise ConversationEffectSourceChanged('donor changed')
         return None
     return _MergePlan(
         survivor_id,
@@ -716,6 +759,11 @@ def _absorb(uid: str, conversation_id: str, plan: _MergePlan, *, mode: SmartMerg
                 admission_path = 'wallclock' if check.same_recording else 'legacy'
         if reason is not None:
             return reason, None, None, {}
+        if not (
+            generation_disclosure.joinable(uid, survivor, survivor_segments)
+            and generation_disclosure.joinable(uid, donor, donor_segments)
+        ):
+            return SkipReason.CONVERSATION_NOT_ELIGIBLE, None, None, {}
         survivor_update, donor_update = absorb_payloads(
             survivor, survivor_segments, donor, donor_segments, merged_at=merged_at, decision=plan.record
         )
@@ -772,7 +820,13 @@ def _absorb(uid: str, conversation_id: str, plan: _MergePlan, *, mode: SmartMerg
     if outcome == 'rejected':
         kept = dict(plan.record, decision=KEPT, reason=reason)
         try:
-            smart_merge_db.record_decision(uid, conversation_id, kept)
+            if (
+                not smart_merge_db.record_decision(uid, conversation_id, kept)
+                and kept.get('processing_stage') == 'before_notes'
+            ):
+                raise ConversationEffectSourceChanged('donor changed')
+        except ConversationEffectSourceChanged:
+            raise
         except Exception:
             logger.warning('event=smart_merge outcome=record_failed uid=%s conversation=%s', uid, conversation_id)
         if reason == SmartMergeSkipReason.WRITE:

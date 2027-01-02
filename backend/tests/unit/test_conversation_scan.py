@@ -997,7 +997,7 @@ def _speaker_client(monkeypatch, docs, budget=None):
     monkeypatch.setattr(
         conversations_router.conversation_scan_db,
         'speaker_browse_scan',
-        lambda uid, matches=None, **kwargs: iter_conversations(
+        lambda uid, matches=None, can_recover_locked=None, **kwargs: iter_conversations(
             uid,
             limit=conversation_scan.SPEAKER_BROWSE_SCAN_CAP,
             batch=conversation_scan.SPEAKER_BROWSE_BATCH,

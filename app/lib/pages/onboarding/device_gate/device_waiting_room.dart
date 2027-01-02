@@ -95,7 +95,7 @@ class DeviceWaitingRoom extends StatelessWidget {
         ] else ...[
           OmiButton(
             key: const Key('waiting_room_get_omi'),
-            label: l10n.getOmiDevice,
+            label: l10n.setupGetOmiDevice,
             expand: true,
             maxLines: null,
             haptic: OmiHaptic.medium,

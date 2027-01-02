@@ -22,7 +22,7 @@ def read_conversation_frame(
     conversation = read_live_product(conversations_db.get_conversation, uid, conversation_id)
     if not conversation or conversations_db.is_soft_deleted(conversation):
         raise KeyError("conversation frame not found")
-    photos = conversations_db.get_conversation_photos(uid, conversation_id) or []
+    photos = conversations_db.get_conversation_photos(uid, conversation_id, include_pixels=False) or []
     photo = next(
         (item for item in photos if item.get("id") == photo_id and item.get("storage_id")),
         None,
@@ -59,7 +59,7 @@ def delete_conversation_and_frame_evidence(
 
     photo_storage_ids = [
         str(photo.get("storage_id"))
-        for photo in (conversations_db.get_conversation_photos(uid, conversation_id) or [])
+        for photo in (conversations_db.get_conversation_photos(uid, conversation_id, include_pixels=False) or [])
         if isinstance(photo, dict) and isinstance(photo.get("storage_id"), str) and photo.get("storage_id")
     ]
     request_storage_ids = frame_requests_db.list_all_frame_request_storage_ids(

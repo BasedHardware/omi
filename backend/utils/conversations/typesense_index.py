@@ -52,7 +52,9 @@ from typing import Any, Dict, Optional, cast
 
 from prometheus_client import Counter
 
+from database.mcp_read_queries import MCP_DELETION_RULE_FIELD_PATHS
 from models.conversation_enums import CategoryEnum
+from utils.conversations import search_disclosure
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.index_delete_reason import (
     IndexDeleteReason,
@@ -108,8 +110,6 @@ CONVERSATION_TYPESENSE_COLLECTION = "conversations"
 CONVERSATION_INDEX_WRITES_ENV = "TYPESENSE_CONVERSATION_INDEX_WRITES"
 _DISABLED_VALUES = frozenset({"0", "false", "off", "no"})
 
-# Firestore fields the projection carries. `userId` is derived from the document
-# path (as the extension derived it), not stored on the conversation document.
 _INDEXED_FIRESTORE_FIELDS = (
     "id",
     "structured",
@@ -123,6 +123,27 @@ _INDEXED_FIRESTORE_FIELDS = (
     "started_at",
     "finished_at",
     "geolocation",
+)
+
+# Masked recovery clients need the same disclosure evidence as live writes.
+# Only the indexed fields are retained once the snapshot has been verified.
+INDEX_SOURCE_FIELDS = _INDEXED_FIRESTORE_FIELDS + (
+    *MCP_DELETION_RULE_FIELD_PATHS,
+    'transcript_segments',
+    'transcript_segments_compressed',
+    'data_protection_level',
+    'processing_deferred',
+    'status',
+    'is_locked',
+    'owner_uid',
+    'recording_pieces',
+    'recorded_start',
+    'record_lane_owner',
+    'server_batch_only',
+    'server_batch_audio_start',
+    'v3_pending',
+    'v3_claims_transferred_to',
+    'sync_merged_into',
 )
 
 CONVERSATION_TYPESENSE_INDEX_EVENTS = Counter(
@@ -192,7 +213,7 @@ def _record_index_fallback(exc: BaseException) -> None:
 # Long enough for a brief index stall to pass before the first retry.
 _FIRST_RETRY_SECONDS = 60
 
-# The index refuses this document as written, so the retry worker does not send it again.
+# The index refuses this document as written; the retry row stays and backs off.
 _REFUSED_DOCUMENT_ERRORS = frozenset({"RequestMalformed", "ObjectUnprocessable", "InvalidParameter"})
 
 
@@ -378,25 +399,27 @@ def build_conversation_index_document(uid: str, conversation_data: Dict[str, Any
 def _fetch_index_projection(
     uid: str, conversation_id: str, *, firestore_client: Any = None
 ) -> Optional[Dict[str, Any]]:
-    """Read only the indexed fields of one conversation document.
-
-    The extension re-synced the whole Firestore document on every write; this
-    is the bounded equivalent. Returns None when the document is gone, which
-    routes the caller to an index delete (write-after-delete self-healing).
-    """
+    """Verify the source before projecting fields for the index."""
     client = firestore_client if firestore_client is not None else _resolve_firestore_client()
     snapshot = (
         client.collection("users")
         .document(uid)
         .collection(CONVERSATION_TYPESENSE_COLLECTION)
         .document(conversation_id)
-        .get(field_paths=list(_INDEXED_FIRESTORE_FIELDS))
+        .get(field_paths=list(INDEX_SOURCE_FIELDS))
     )
     if not getattr(snapshot, "exists", False):
         return None
     data = _payload_or_empty(snapshot.to_dict())
     data["id"] = conversation_id
-    return data
+    if _searchable(data)[0] is None:
+        return data
+    marker = client.collection('users').document(uid).collection('deleted_conversations').document(conversation_id)
+    if marker.get(field_paths=[]).exists:
+        return None
+    if not search_disclosure.whole_snapshot(uid, conversation_id, data, snapshot, client, allow_locked=True):
+        return None
+    return {key: data[key] for key in _INDEXED_FIRESTORE_FIELDS if key in data}
 
 
 def _searchable(data: dict[str, Any] | None) -> tuple[dict[str, Any] | None, str]:
@@ -573,8 +596,8 @@ def repair_conversation_index(
 
     An upsert is followed by a second read. Between the first read and the
     upsert the conversation can be edited or deleted and that change indexed,
-    and the upsert then overwrites it. A deletion is repeated here; an edit
-    raises ``ConversationChanged``.
+    and the upsert then overwrites it. The newer state is applied at once;
+    ``ConversationChanged`` is raised only if it changes again.
     """
 
     def indexable() -> tuple[dict[str, Any] | None, str]:
@@ -583,7 +606,9 @@ def repair_conversation_index(
         return _searchable(_fetch_index_projection(uid, conversation_id, firestore_client=firestore_client))
 
     data, reason = indexable()
-    if data is not None:
+    for _ in range(2):
+        if data is None:
+            break
         # The write flag stops upserts only; removals below still run.
         if not conversation_index_writes_enabled():
             count_index_event("skipped_disabled")
@@ -595,11 +620,13 @@ def repair_conversation_index(
                 raise
             count_index_event("retry_refused")
             logger.error("conversation Typesense document refused error=%s", type(exc).__name__)
+            raise IndexRepairDeferred from exc
         current, reason = indexable()
-        if current is not None:
-            if current != data:
-                raise ConversationChanged
+        if current == data:
             return
+        data = current
+    if data is not None:
+        raise ConversationChanged
     _delete_index_entry(uid, conversation_id, reason=reason)
 
 

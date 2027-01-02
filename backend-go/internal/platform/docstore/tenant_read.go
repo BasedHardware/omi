@@ -34,11 +34,40 @@ func (l tenantLive) AdmissionFenced() bool { return admittedAtGate(l.Live) }
 func (s *Store) ReadTenant(ctx context.Context, live Live, fn func(TenantReadTx) error) error {
 	owner := live.Tenant()
 	return s.FencedRead(ctx, tenantLive{Live: live, owner: owner}, owner, func(tx *Tx) error {
-		return fn(tx.tenantReader(ctx))
+		return fn(tx.TenantReader(ctx))
 	})
 }
 
-func (tx *Tx) tenantReader(ctx context.Context) TenantReadTx {
+// MarkerRead reads one owner's deletion marker: nil fields mean no marker, and an unreadable
+// marker is an error. Store.ReadDeletionMarker is one; a shell passes its gate's.
+type MarkerRead func(ctx context.Context, owner string) (map[string]any, error)
+
+// ReadTenantThenCheck runs fn in one read-only snapshot and reads the deletion marker after
+// it, through marker, instead of inside it. A marker written before the snapshot, or while
+// fn runs, refuses the result with ErrOwnerDeleting, and an unreadable one is an error.
+// Nothing fn read may escape before a successful return.
+//
+// The check is as strong as marker: with the gate's cached read, a marker written outside
+// the cache's writer fence can go unseen for the cache's TTL, as it can at the gate. Use it
+// only where the in-snapshot read of ReadTenant exceeds a route's read budget.
+func (s *Store) ReadTenantThenCheck(ctx context.Context, live Live, marker MarkerRead, fn func(TenantReadTx) error) error {
+	owner := live.Tenant()
+	if err := s.admittedRead(ctx, live, owner, func(tx *Tx) error { return fn(tx.TenantReader(ctx)) }); err != nil {
+		return err
+	}
+	fields, err := marker(ctx, owner)
+	if err != nil {
+		return err
+	}
+	if Blocks(fields != nil, fields[markerStatusField]) {
+		return ErrOwnerDeleting
+	}
+	return live.Err()
+}
+
+// TenantReader exposes owner-scoped reads inside an existing fenced transaction.
+// Like tx, the reader must not escape its callback.
+func (tx *Tx) TenantReader(ctx context.Context) TenantReadTx {
 	count := func(parent Ref, collection string, orders []ScanOrder, filters []Filter) (int64, error) {
 		return tx.countOrdered(ctx, parent, collection, orders, filters)
 	}
@@ -65,7 +94,7 @@ func (s *Store) ReadForOffer(ctx context.Context, live Live, project func(Tenant
 			checked = writeErr == nil
 			return writeErr
 		}
-		if projectErr := project(tx.tenantReader(ctx), write); projectErr != nil {
+		if projectErr := project(tx.TenantReader(ctx), write); projectErr != nil {
 			return projectErr
 		}
 		if !checked {

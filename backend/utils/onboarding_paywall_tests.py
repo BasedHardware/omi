@@ -257,7 +257,7 @@ def assign(
     play_client: bool,
     reader: Callable[[], new_owner_offer.Reader],
     stored: Callable[[], dict],
-    store: Callable[[str, dict], None],
+    store: Callable[[str, dict], Optional[str]],
     create: bool = True,
     paywall_plan: bool = True,
     paywall_after_connect: bool = False,
@@ -329,7 +329,7 @@ def _hard_position(
     resolve: Callable[[str, str], Optional[omi_flags.Resolved]],
     record: Callable[[], dict],
     facts: Callable[[], new_owner_offer.Reader],
-    store: Callable[[str, dict], None],
+    store: Callable[[str, dict], Optional[str]],
     create: bool,
     supports_after_connect: bool,
     now: Optional[datetime],
@@ -352,7 +352,9 @@ def _hard_position(
     if not create or not eligible(facts()):
         return None
     arm = paywall_arm_for(arms, uid)
-    store(HARD_POSITION_FIELD, {'arm': arm.name, 'assigned_at': now or datetime.now(timezone.utc)})
+    winner = store(HARD_POSITION_FIELD, {'arm': arm.name, 'assigned_at': now or datetime.now(timezone.utc)})
+    if winner is not None:
+        return next((candidate for candidate in arms if candidate.name == winner), None)
     return arm
 
 

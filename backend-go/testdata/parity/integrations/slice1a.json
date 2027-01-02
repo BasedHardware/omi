@@ -634,6 +634,7 @@
     "response": [
       {
         "job_id": "good",
+        "cancellation_pending": false,
         "status": "completed",
         "source_type": "limitless",
         "total_files": null,
@@ -669,6 +670,7 @@
     "response": [
       {
         "job_id": "good",
+        "cancellation_pending": false,
         "status": "completed",
         "source_type": null,
         "total_files": null,
@@ -698,6 +700,7 @@
     "status": 200,
     "response": {
       "job_id": "bad",
+      "cancellation_pending": false,
       "status": "failed",
       "source_type": null,
       "total_files": null,
@@ -804,7 +807,8 @@
       "query": " fixture ",
       "page": 2,
       "per_page": 1,
-      "end_date": "2026-12-01"
+      "end_date": "2026-12-01",
+      "include_discarded": true
     },
     "status": 200,
     "response": {

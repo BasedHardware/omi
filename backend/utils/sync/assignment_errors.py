@@ -3,6 +3,10 @@
 from enum import StrEnum
 
 
+class SyncAudioWriterUnavailable(ConnectionError):
+    """Keep the segment retryable when its audio writer cannot register or settle."""
+
+
 class SyncAssignmentConflictReason(StrEnum):
     """One bounded token per raise site; ``other`` is only the unlabeled fallback."""
 

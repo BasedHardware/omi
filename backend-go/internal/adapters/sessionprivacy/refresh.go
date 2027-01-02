@@ -15,7 +15,7 @@ import (
 
 const privacyCollection = "batch_pipeline_privacy"
 
-// refreshSlices spreads owners whose only remaining interest is retained audio.
+// refreshSlices spreads owners whose only remaining interest is stored transcripts or audio.
 // Each pass reads one slice, so a lost notice is found within four hours.
 const refreshSlices = 24
 
@@ -28,9 +28,18 @@ const copyWritten = `CASE WHEN c.object_generation>1000000000000000
 // between $2 and $3 (session.LockedUploads), also once a payment had them
 // transcribed. Audio that expired while it waited for minutes is looked for as
 // long. A copy replaced by a later upload is younger than received_at. A
-// scheduled purge needs no further notice. LATERAL keeps the owner's own key
-// range as the only way into session_chunks.
+// scheduled audio purge needs no further notice. Settled transcripts have no
+// bucket expiry, so look for them independently of the audio and tenant row.
+// Walk the leading uid key once per owner, skipping over all their chunks.
+// Only the current slice needs a lookup of the actual payload columns.
 const refreshOwnersSQL = `
+		WITH RECURSIVE owners(uid) AS (
+			(SELECT uid FROM session_chunks ORDER BY uid LIMIT 1)
+			UNION ALL
+			SELECT next_owner.uid FROM owners o CROSS JOIN LATERAL (
+				SELECT uid FROM session_chunks WHERE uid>o.uid ORDER BY uid LIMIT 1
+			) next_owner
+		)
 		SELECT uid FROM session_chunks WHERE state IN ('pending','reserved')
 		UNION
 		SELECT uid FROM session_chunks WHERE staging_purge_if_refused_at IS NOT NULL
@@ -38,15 +47,16 @@ const refreshOwnersSQL = `
 		SELECT uid FROM sessions WHERE deleted_at IS NULL AND
 		  (dirty_since IS NOT NULL OR conversation_id IS NULL)
 		UNION
-		SELECT q.uid COLLATE "C" FROM queue_tenants q CROSS JOIN LATERAL (
-			SELECT FROM session_chunks c WHERE c.uid=q.uid COLLATE "C" AND c.object_uri IS NOT NULL
-			  AND c.staging_purge_at IS NULL AND GREATEST(c.received_at,to_timestamp(c.object_generation/1000000.0))
-			    >clock_timestamp()-CASE WHEN c.state='failed' OR (` + copyWritten + `>=$2 AND ` + copyWritten + `<$3)
-			      THEN interval '62 days' ELSE interval '22 days' END LIMIT 1) retained
-		WHERE mod(hashtext(q.uid)::bigint+2147483648, 24)=$1`
+		SELECT o.uid FROM owners o CROSS JOIN LATERAL (
+		  SELECT FROM session_chunks c WHERE c.uid=o.uid AND (c.result IS NOT NULL OR (
+		    c.object_uri IS NOT NULL AND c.staging_purge_at IS NULL
+		    AND GREATEST(c.received_at,to_timestamp(c.object_generation/1000000.0))
+		      >statement_timestamp()-CASE WHEN c.state='failed' OR (` + copyWritten + `>=$2 AND ` + copyWritten + `<$3)
+		        THEN interval '62 days' ELSE interval '22 days' END)) LIMIT 1
+		) retained WHERE mod(hashtext(o.uid)::bigint+2147483648, 24)=$1`
 
 // Refresh reads one projection per owner with active work or deferred staging cleanup,
-// and per owner of retained audio in this interval's slice.
+// and per owner of stored transcripts or retained audio in this interval's slice.
 // The database gives one replica each interval even when several workerd pods are running.
 // Intervals start on a fixed ten-minute grid, so a late pass cannot step over a slice.
 func (s Store) Refresh(ctx context.Context, docs *docstore.Store) error {

@@ -239,27 +239,125 @@ func TestDeveloperCardsHideMarkedRows(t *testing.T) {
 	}
 }
 
+// The marker budget is Python's: the gate's one read, and none while Redis holds an absent
+// marker. The credential stamp and the check after the page share the gate's read. Before
+// that they read the marker themselves: 3, 1, 2, 2 and 3 marker reads for these cases.
 func TestDeveloperCardBudget(t *testing.T) {
 	c, _ := openCards(t, false)
-	// Six raw query hits after the lower date bound. Cold credentials add one query, the transaction's
-	// marker and an existing-only stamp. A cold shell marker adds one read.
+	// Six raw query hits after the lower date bound. A cold credential adds one query and an
+	// existing-only stamp outside any transaction. A restored account's marker is never cached.
 	for _, tc := range []struct {
-		coldKey, coldGate     bool
+		name                  string
+		coldKey, restored     bool
 		docs, markers, writes int
 	}{
-		{true, true, 7, 3, 1}, {false, false, 6, 1, 0}, {true, false, 7, 2, 1}, {false, true, 6, 2, 0},
+		{"cold credential, cold marker", true, false, 7, 1, 1},
+		{"warm credential, warm marker", false, false, 6, 0, 0},
+		{"cold credential, warm marker", true, false, 7, 0, 1},
+		{"warm credential, restored account", false, true, 6, 1, 0},
+		{"cold credential, restored account", true, true, 7, 1, 1},
 	} {
 		if tc.coldKey {
 			c.redisDo(t, "DEL", "dev_api_key:"+c.hash)
 		}
-		if tc.coldGate && !tc.coldKey {
+		if tc.restored {
 			deletionmarkercachetest.Mark(t, c.redis, c.fs, c.owner, map[string]any{"wipe_status": "cancelled"})
 		}
 		_, rpc := c.request(t, "?start_date=2026-01-02T00:00:02Z", c.token, 200)
-		t.Logf("cold credential=%v, cold marker=%v, RPC=%v", tc.coldKey, tc.coldGate, rpc)
-		if rpc["query documents"] != tc.docs || rpc["account_deletions"] != tc.markers || rpc["writes"] != tc.writes || rpc["unparsed"] != 0 {
+		t.Logf("%s: RPC=%v", tc.name, rpc)
+		if rpc["query documents"] != tc.docs || rpc["account_deletions"] != tc.markers || rpc["writes"] != tc.writes ||
+			rpc["BeginTransaction"] != 1 || rpc["unparsed"] != 0 {
 			t.Errorf("budget %+v: %v", tc, rpc)
 		}
+	}
+}
+
+// With no marker cache every check reads Firestore: three on a cold credential, never fewer
+// than the gate and the check after the page.
+func TestDeveloperCardsCheckFirestoreWithoutTheMarkerCache(t *testing.T) {
+	t.Setenv("APID_DELETION_MARKER_CACHE", "off")
+	c, _ := openCards(t, false)
+	for _, want := range []int{3, 2} {
+		if _, rpc := c.request(t, "", c.token, 200); rpc["account_deletions"] != want {
+			t.Errorf("%d marker reads, want %d: %v", rpc["account_deletions"], want, rpc)
+		}
+	}
+}
+
+// From ten rows the deletion marks cost Python's one probe, and with marks stored, a query
+// that bills the matches. A marked row is hidden either way.
+func TestDeveloperCardsProbeDeletionMarksOnALargePage(t *testing.T) {
+	c, _ := openCards(t, false)
+	source, err := c.fs.Raw.Doc("users/" + c.owner + "/conversations/z").Get(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 35 {
+		row, id := source.Data(), fmt.Sprintf("extra-%02d", i)
+		row["id"] = id
+		if _, err := c.fs.Raw.Doc("users/"+c.owner+"/conversations/"+id).Set(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w, rpc := c.request(t, "?limit=100", c.token, 200)
+	marks := "users/" + c.owner + "/deleted_conversations"
+	if !strings.Contains(w.Body.String(), "extra-34") || rpc[marks] != 0 || rpc["RunQuery"] != 3 {
+		t.Errorf("no marks: %v", rpc) // the credential, the page and the empty probe
+	}
+	unmarked := rpc["query documents"] - 1 // less the cold credential
+	if _, err := c.fs.Raw.Doc(marks+"/extra-34").Set(t.Context(), map[string]any{"deleted_at": time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	w, rpc = c.request(t, "?limit=100", c.token, 200)
+	if strings.Contains(w.Body.String(), "extra-34") || !strings.Contains(w.Body.String(), "extra-33") {
+		t.Error("the marked row was listed, or a live one was hidden")
+	}
+	if rpc[marks] != 0 || rpc["RunQuery"] != 4 || rpc["query documents"] != unmarked+2 {
+		t.Errorf("one mark: %v, want the page's %d rows, the probe's mark and its match", rpc, unmarked)
+	}
+}
+
+// A deletion that starts after the gate admitted the request refuses the page it raced.
+func TestDeveloperCardsRefuseADeletionDuringThePage(t *testing.T) {
+	c, _ := openCards(t, false)
+	c.request(t, "", c.token, 200)
+	reached, resume := make(chan struct{}), make(chan struct{})
+	c.tap.hold("RunQuery", func() { close(reached); <-resume })
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, developer.CardsPath, nil)
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	w, served := httptest.NewRecorder(), make(chan struct{})
+	go func() { defer close(served); c.handler.ServeHTTP(w, req) }()
+	<-reached
+	deletionmarkercachetest.Mark(t, c.redis, c.fs, c.owner, map[string]any{"wipe_status": "pending"})
+	close(resume)
+	<-served
+	if w.Code != 403 || !strings.Contains(w.Body.String(), "account_deletion_in_progress") || strings.Contains(w.Body.String(), "structured") {
+		t.Fatalf("got %d %.240s", w.Code, w.Body.String())
+	}
+}
+
+// A cold credential of a deleting account is refused, unstamped, for the gate's one read.
+func TestDeveloperCardsRefuseADeletingAccountOnAColdCredential(t *testing.T) {
+	for _, status := range []any{"pending", "pending_deletion", "running", "completed", "", nil, 7} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			c, _ := openCards(t, false)
+			c.request(t, "", c.token, 200)
+			ref := c.fs.Raw.Doc("dev_api_keys/" + c.keyID)
+			c.grant(t, []string{"conversations:read"}) // clears the first request's stamp
+			c.redisDo(t, "DEL", "dev_api_key:"+c.hash)
+			deletionmarkercachetest.Mark(t, c.redis, c.fs, c.owner, map[string]any{"wipe_status": status})
+			_, rpc := c.request(t, "", c.token, 403)
+			if rpc["account_deletions"] != 1 || rpc["writes"] != 0 || rpc["RunQuery"] != 1 {
+				t.Errorf("refusal cost %v, want the credential query and one marker read", rpc)
+			}
+			snap, err := ref.Get(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, stamped := snap.Data()["last_used_at"]; stamped {
+				t.Error("stamped a deleting account's credential")
+			}
+		})
 	}
 }
 
@@ -295,8 +393,6 @@ func TestDeveloperCardFences(t *testing.T) {
 		t.Fatal(rpc)
 	}
 	c.testBuckets(t)
-	c.fs.Mark(t, c.owner, map[string]any{"wipe_status": "pending"})
-	c.request(t, "", c.token, 503)
 	deletionmarkercachetest.Mark(t, c.redis, c.fs, c.owner, map[string]any{"wipe_status": "pending"})
 	c.request(t, "", c.token, 403)
 	c.redisDo(t, "SET", "api_key:revoked:dev:"+c.hash, "1", "EX", "60")
@@ -323,4 +419,48 @@ func (c *cardBench) testBuckets(t *testing.T) {
 	c.redisDo(t, "SET", route, "broken", "EX", "60")
 	c.request(t, "", c.token, 503)
 	c.redisDo(t, "DEL", route)
+}
+
+func TestDeveloperCardStandaloneRanges(t *testing.T) {
+	c, _ := openCards(t, false)
+	at := time.Unix(1000, 0).UTC()
+	for id, key := range map[string]string{"w": "send_blocked_spans", "u": "deleted_spans", "v": "send_blocked_spans"} {
+		ref := c.fs.Raw.Doc("users/" + c.owner + "/conversations/" + id)
+		snap, err := ref.Get(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := snap.Data()
+		row["started_at"] = at
+		row["structured"] = map[string]any{"title": "withheld"}
+		lines := []any{map[string]any{"start": 0., "end": 1., "text": "withheld"}}
+		if id == "u" {
+			row["dream_duplicate_of"] = "original"
+		}
+		if id == "v" || id == "u" {
+			lines = append(lines, map[string]any{"start": 1., "end": 2., "text": "kept line"})
+		}
+		row["transcript_segments"] = lines
+		row[key] = []any{map[string]any{"start": at, "end": at.Add(time.Second)}}
+		if _, err := ref.Set(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, _ := c.request(t, "", c.token, 200)
+	if strings.Contains(res.Body.String(), "withheld") || strings.Contains(res.Body.String(), "kept line") {
+		t.Fatal("developer card exposed stored content")
+	}
+	var rows []struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &rows); err != nil {
+		t.Fatal(err)
+	}
+	var ids string
+	for _, row := range rows {
+		ids += row.ID
+	}
+	if ids != "zvr" {
+		t.Fatalf("got %q", ids)
+	}
 }

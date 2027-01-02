@@ -92,9 +92,49 @@ func Withheld(d Doc) bool {
 	})
 }
 
-// Active rejects locked, deleted or quarantined owners.
+// WithdrawalReadFields is what Withdrawn reads, for queries that name their fields. It is
+// conversation_disclosure.WITHDRAWAL_FIELDS.
+func WithdrawalReadFields() []string {
+	return []string{
+		"is_deleted", "v3_owner_deleted", "v3_recording_text_erased", "v3_text_erased",
+		"v3_audio_erased", "v3_audio_purge_pending",
+	}
+}
+
+// Withdrawn matches conversation_disclosure.withdrawn: the owner deleted this conversation or
+// recording, or its text or audio is erased. A writer may store true or the time it happened,
+// so a field counts by Python's truth value.
+func Withdrawn(d Doc) bool {
+	return slices.ContainsFunc(WithdrawalReadFields(), func(name string) bool { return stored(d[name]) })
+}
+
+func stored(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return x
+	case string:
+		return x != ""
+	case []byte:
+		return len(x) > 0
+	case []any:
+		return len(x) > 0
+	case Doc:
+		return len(x) > 0
+	case int:
+		return x != 0
+	case int64:
+		return x != 0
+	case float64:
+		return x != 0
+	}
+	return true
+}
+
+// Active rejects locked, deleted, withdrawn or quarantined owners.
 func Active(d Doc) bool {
-	return d != nil && !Quarantined(d) && (d["deleted"] == nil || d["deleted"] == false) && (d["is_locked"] == nil || d["is_locked"] == false)
+	return d != nil && !Quarantined(d) && !Withdrawn(d) && (d["deleted"] == nil || d["deleted"] == false) && (d["is_locked"] == nil || d["is_locked"] == false)
 }
 
 // Resolve takes recordings from the owner's tenant snapshot only. Missing claims
@@ -111,6 +151,7 @@ func Resolve(id string, owner, alias Doc, recordings map[string]Doc) (Doc, Doc) 
 		return alias, owner
 	}
 	r := recordings[rid]
+	// A recording's audio flag that is not plainly unset holds its audio back.
 	if !Active(r) || (r["v3_audio_erased"] != nil && r["v3_audio_erased"] != false) ||
 		(r["v3_audio_purge_pending"] != nil && r["v3_audio_purge_pending"] != false) {
 		return nil, nil
@@ -209,23 +250,6 @@ func origin(file Doc, first float64) (time.Time, error) {
 	return time.Unix(int64(sec), int64(math.RoundToEven(frac*1e6))*1000).UTC(), nil
 }
 
-func cuts(recording Doc, base time.Time) ([]Interval, error) {
-	spans, err := Rows(recording["deleted_spans"])
-	if err != nil {
-		return nil, err
-	}
-	var out []Interval
-	for _, s := range spans {
-		a, ok := Instant(s["start"])
-		b, valid := Instant(s["end"])
-		if !ok || !valid || !b.After(a) {
-			return nil, ErrInvalid
-		}
-		out = append(out, Interval{a.Sub(base).Seconds(), b.Sub(base).Seconds()})
-	}
-	return out, nil
-}
-
 // Part holds one resolved file. Windows is used only on v3 plans.
 type Part struct {
 	Recording   string
@@ -252,7 +276,7 @@ func window(piece Doc) (float64, float64, error) {
 	return a, b, nil
 }
 
-func (p *Plan) add(piece, source, recording Doc, started time.Time) (Doc, error) {
+func (p *Plan) add(card string, piece, source, recording Doc, started time.Time, ordinary [][2]time.Time) (Doc, error) {
 	start, end, err := window(piece)
 	if err != nil {
 		return nil, err
@@ -274,11 +298,19 @@ func (p *Plan) add(piece, source, recording Doc, started time.Time) (Doc, error)
 	if err != nil {
 		return nil, err
 	}
-	deleted, err := cuts(recording, base)
-	if err != nil {
-		return nil, err
+	cuts, valid := RecordingCuts(recording, card)
+	if !valid {
+		// Python treats a malformed source clock as an absent piece.
+		return entry, nil
+	}
+	deleted := make([]Interval, 0, len(cuts))
+	for _, w := range cuts {
+		deleted = append(deleted, Interval{w[0].Sub(base).Seconds(), w[1].Sub(base).Seconds()})
 	}
 	intervals := SubtractSpans(start, end, deleted)
+	if ordinary != nil {
+		intervals = clipTarget(intervals, base, ordinary)
+	}
 	pairs := make([]any, 0, len(intervals))
 	for _, v := range intervals {
 		var left, right any = v.Left, v.Right
@@ -300,7 +332,7 @@ func (p *Plan) add(piece, source, recording Doc, started time.Time) (Doc, error)
 
 // Snapshot implements playback_snapshot and playback_piece_scope. A non-nil
 // empty recording_pieces list never falls back to whole-file playback.
-func Snapshot(id string, owner Doc, recordings map[string]Doc) (Plan, error) {
+func Snapshot(id string, owner Doc, recordings map[string]Doc, ordinary [][2]time.Time) (Plan, error) {
 	if !Active(owner) {
 		return Plan{}, ErrDeleted
 	}
@@ -317,15 +349,13 @@ func Snapshot(id string, owner Doc, recordings map[string]Doc) (Plan, error) {
 		return Plan{}, err
 	}
 	p := Plan{Scope: []any{owner["started_at"], owner["recording_pieces"]}}
+	mixed := Mixed(owner)
+	if mixed && ordinary == nil {
+		ordinary = [][2]time.Time{}
+	}
 	parts := make([]any, 0, len(pieces))
 	for _, piece := range pieces {
-		var alias Doc
-		for _, a := range aliases {
-			if cmp.Or(Text(a["recording_id"]), id) == piece["recording_id"] && sourceID(a) == piece["audio_file_id"] {
-				alias = a
-				break
-			}
-		}
+		alias := pieceAlias(aliases, id, piece)
 		source, r := Resolve(id, owner, alias, recordings)
 		_, badAlias := alias["chunk_spans"].(string)
 		_, badSource := source["chunk_spans"].(string)
@@ -333,7 +363,11 @@ func Snapshot(id string, owner Doc, recordings map[string]Doc) (Plan, error) {
 			parts = append(parts, Doc{"piece": piece, "damaged": true})
 			continue
 		}
-		entry, err := p.add(piece, source, r, started)
+		var grant [][2]time.Time
+		if mixed && piece["recording_id"] == id {
+			grant = ordinary
+		}
+		entry, err := p.add(id, piece, source, r, started, grant)
 		if err != nil {
 			return Plan{}, err
 		}
@@ -344,4 +378,49 @@ func Snapshot(id string, owner Doc, recordings map[string]Doc) (Plan, error) {
 		return cmp.Or(a.Base.Compare(b.Base), cmp.Compare(a.Start, b.Start), cmp.Compare(a.Recording, b.Recording))
 	})
 	return p, nil
+}
+
+// Mixed reports a typed manual merge which must prove every target-file window.
+func Mixed(owner Doc) bool {
+	ids, ok := owner["v3_recording_ids"].([]any)
+	if owner["v3_recording_ids"] == nil || ok && len(ids) == 0 {
+		return false
+	}
+	external, valid := owner["external_data"].(Doc)
+	if !valid {
+		return false
+	}
+	meta, valid := external["merge_metadata"].(Doc)
+	if !valid {
+		return false
+	}
+	details, valid := meta["source_details"].([]any)
+	return valid && slices.ContainsFunc(details, func(raw any) bool {
+		part, isPart := raw.(Doc)
+		_, typed := part["speech"]
+		return isPart && typed
+	})
+}
+
+func clipTarget(intervals []Interval, base time.Time, ordinary [][2]time.Time) []Interval {
+	var clipped []Interval
+	for _, v := range intervals {
+		for _, w := range ordinary {
+			left, right := w[0].Sub(base).Seconds(), w[1].Sub(base).Seconds()
+			if v.Left < right && v.Right > left {
+				clipped = append(clipped, Interval{max(v.Left, left), min(v.Right, right)})
+			}
+		}
+	}
+	return clipped
+}
+
+func pieceAlias(aliases []Doc, id string, piece Doc) Doc {
+
+	for _, a := range aliases {
+		if cmp.Or(Text(a["recording_id"]), id) == piece["recording_id"] && sourceID(a) == piece["audio_file_id"] {
+			return a
+		}
+	}
+	return nil
 }

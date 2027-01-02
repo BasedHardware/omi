@@ -50,7 +50,8 @@ def test_pending_sync(person, monkeypatch, bucket, sources, visible):
     assert len(client.get('/v1/action-items/pending-sync').json()[bucket]) == visible
 
 
-@CASES
+# Notes generation requires every cited source, even when the task itself remains listed.
+@pytest.mark.parametrize(('sources', 'visible'), [('a', False), ('ab', False), ('', True)])
 @pytest.mark.parametrize('path', ['vector', 'lexical', 'throttled'])
 def test_notes_context(person, monkeypatch, path, sources, visible):
     _, user, uid = person
@@ -249,7 +250,13 @@ def test_recommendations(person, suggested, monkeypatch, kind, sources, visible)
     remove(user, 'a')
     status, read, shown = suggested()
     assert (status, shown) == (200, [TEXT] * visible)
-    assert read == []
+    # A changed evidence set invalidates the old projection, just like evidence enrichment.
+    assert read == ([TEXT] if sources == 'ab' else [])
+    if sources == 'ab':
+        response = person[0].get('/v1/what-matters-now')
+        refs = response.json()['recommendations'][0]['evidence_refs']
+        assert [ref['id'] for ref in refs] == ['b']
+        assert suggested() == (200, [], [TEXT])
     if sources:
         unavailable(monkeypatch)
         assert suggested()[0] == 503

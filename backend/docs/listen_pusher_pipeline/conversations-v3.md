@@ -7,22 +7,24 @@
 Reconcile tasks inherit optional `origin: "sweep"` for summary and created delivery age checks.
 [Late first notes](changes/2026-12-29-v3-late-first-notes.md) stay quiet on retry.
 
+[CONVERSATIONS_V3_AUDIO_PURGE_CONTROLLED_RESUME](changes/2026-12-31-controlled-recording-purge.md) defaults on.
+
 ## Transcript cleanup
 
-The internal `POST /v1/conversations-v3/sweep-transcript-parts` takes the sweep's service OIDC
-token and no input. It returns `{"outcome":"finished"}` after one successful page or HTTP 500 if
+Internal `POST /v1/conversations-v3/sweep-transcript-parts` takes sweep OIDC and no body. It returns `{"outcome":"finished"}` after one successful page or HTTP 500 if
 setup or cleanup fails or reclamation is disabled. See the [change note](changes/2026-12-27-v3-parts-sweep.md).
 
 ## Day pagination and reconcile reads
 
 Python `FIRESTORE_READ_LEVERS` default to 100. Use 0 to revert. Only when `conversation_day_list_cursor` echoes `X-Omi-Day-Cursor: 1` can the client resume via `X-Omi-Next-Cursor`. Send cumulative offset for fallback. Off ignores cursors. Home unchanged.
-A commit reads the deletion marker of every recording that joins a conversation. [Rules](changes/2026-12-26-builder-reads-the-deletion-marker.md).
-`conversation_reconcile_snapshot_reuse` lets the first `lean_builder_pass` load reuse pending snapshots of linked sources. Retries read fresh. Commit checks lease, revisions and tombstones. [Checks](changes/2026-12-19-firestore-origin-reads.md).
+Commit checks each joining recording’s deletion marker. [Rules](changes/2026-12-26-builder-reads-the-deletion-marker.md).
+`conversation_reconcile_snapshot_reuse` lets the first live builder load reuse pending snapshots of linked sources. Retries read fresh. Commit checks lease, revisions and tombstones. [Checks](changes/2026-12-19-firestore-origin-reads.md).
 
 Exports omit deleted spans, require claims for pending sources and set `export_complete: false` for unknown bounds. [Rules](changes/2026-12-23-interval-disclosure.md).
-Installed apps read only what an owner kept of a recording. [Rules](changes/2026-12-24-app-reads-deleted-pieces.md).
-So do MCP and the developer API. [Rules](changes/2026-12-25-mcp-developer-deleted-pieces.md).
+[Apps](changes/2026-12-24-app-reads-deleted-pieces.md), [MCP and the developer API](changes/2026-12-25-mcp-developer-deleted-pieces.md) read only retained intervals.
 A card's delete mark commits with `deleted_spans` on its recordings, or with `send_blocked_spans` while its erasure waits. [Rules](changes/2026-12-24-card-delete-one-commit.md).
+
+[Partial task lists](changes/2027-01-01-unreadable-owner-sources.md) set `X-Omi-List-Truncated: true`.
 
 ## Correcting an early title from the first notes
 
@@ -36,7 +38,7 @@ A card's delete mark commits with `deleted_spans` on its recordings, or with `se
 
 ## Manual End and builder lock contention
 
-The per-account `end_lock_priority` rule defaults off and applies to manual End deliveries on the independent user lane. On its first pass, an admitted delivery that finds the builder lease held may make 8 more claim attempts at one-second intervals over an eight-second retry budget. An already-started Firestore claim can finish later. A two-second Redis marker identifies the waiting End. Before an outline model call, a background pass may yield the lease and schedule a next-minute wake. It retains previously completed outlines. The first yield opens a 60-second window per account. Up to four passes can yield in that window, and later yields do not extend it. Once capped, the next background pass ignores the marker for the rest of its run. A Redis fault leaves the ordinary builder lease authoritative. The task retry response remains the existing route contract.
+This applies to manual End deliveries on the independent user lane. On its first pass, a delivery that finds the builder lease held may make 8 more claim attempts at one-second intervals over an eight-second retry budget. An already-started Firestore claim can finish later. A two-second Redis marker identifies the waiting End. Before an outline model call, a background pass may yield the lease and schedule a next-minute wake. It retains previously completed outlines. The first yield opens a 60-second window per account. Up to four passes can yield in that window, and later yields do not extend it. Once capped, the next background pass ignores the marker for the rest of its run. A Redis fault leaves the ordinary builder lease authoritative. The task retry response remains the existing route contract.
 
 ## Recording-derived conversations v3
 
@@ -90,7 +92,7 @@ They must share a device clock, source and lock setting. Closed batch-live captu
 explicit producer origin. A manual End, another published interval or the two-hour cap bounds the extension.
 A qualifying burst can finish appending speech after the card's single late notes rewrite has been used.
 See the [change note](changes/2026-12-04-home-receipts-and-late-bursts.md).
-With `pending_audio_card` enabled, the phone's first default Home page shows one unstored `processing`
+The phone's first default Home page shows one unstored `processing`
 row (`tile_state: transcribing`) for queued, untranscribed audio captured in the last 2 hours. A stretch
 qualifies with at least 60 s of audio ending at least 120 s ago. Omit it if a conversation overlaps it
 or an open conversation's last speech falls within 5 minutes of it.
@@ -351,24 +353,21 @@ rewritable rows keep it:
   default.
 
 `CONVERSATIONS_V3_COMMIT_LEASE_RENEWAL` defaults to on: a multi-batch projection commit renews the pass's lease (`builder`, or
-`backfill-builder` for a derive pass) before each batch after the first; `off` restores the single renewal before the commit. See the
-[locked-closure allowance change note](./changes/2026-11-26-v3-locked-closure-allowance.md).
+`backfill-builder` for a derive pass) before each batch after the first; `off` restores the single renewal before the commit. [Lease renewal](./changes/2026-11-26-v3-locked-closure-allowance.md).
 
-`POST /v1/conversations-v3/reconcile` returns HTTP 409 with `{"status":"retry","reason":"dependency_warming"}` for exhausted Firestore
-contention, expiry, or retry deadlines; confirmed processing fences use `persistence_fenced`. `CONVERSATIONS_V3_RECONCILE_RETRY_RESPONSE`
-defaults to on; `off` on backend-sync restores the prior HTTP error mapping. See the [reconcile retry change
-note](./changes/2026-11-25-v3-reconcile-retry-contract.md).
+`POST /v1/conversations-v3/reconcile` returns 409 `dependency_warming` on exhausted Firestore retries and
+`persistence_fenced` on confirmed [races](changes/2026-11-25-v3-reconcile-retry-contract.md). It and `/memory` return
+409 `dependency_warming` for [unavailable markers](changes/2027-01-01-v3-marker-retries.md).
+`CONVERSATIONS_V3_RECONCILE_RETRY_RESPONSE=off` restores prior errors and refunds.
 
 An explicit detail open that finds the builder lease busy can queue a scoped outline recovery with `stage: outline_open` and the target
-conversation's `cid`. It answers 409 `locked` while the lease is held. See the [outline recovery
-follow-up](./changes/2026-12-10-v3-outline-recovery-retry.md). Its deliveries use `name_class="outline_open"` in the [delivery
+conversation's `cid`. It answers 409 `locked` while the lease is held. [Recovery](./changes/2026-12-10-v3-outline-recovery-retry.md). Its deliveries use `name_class="outline_open"` in the [delivery
 counter](./changes/2026-12-11-v3-outline-recovery-delivery-attribution.md).
 
 The `/v1/conversations-v3/reconcile`, `/v1/conversations-v3/memory` and `/v1/conversations-v3/backfill` Cloud Tasks routes answer retryable
 provider faults with HTTP 409 `dependency_warming`. Owner-busy on native manual-ready reconcile, memory (`lock`/`claim`) and backfill
 answers 409 `locked`; ordinary background reconcile acknowledges `busy` with HTTP 200.
 `CONVERSATION_PROCESSING_RETRYABLE_PROVIDER_FAILURE_ENABLED` defaults to on; off restores the generic 500 path. Synchronous mobile
-processing uses typed 503 + `Retry-After` while the switch is on. See the [provider retry change
-note](./changes/2026-11-23-v3-outline-retryable-503.md).
+processing uses typed 503 + `Retry-After` while the switch is on. [Provider retry](./changes/2026-11-23-v3-outline-retryable-503.md).
 
 Change notes: [longest unit first and two shadows](changes/2026-12-23-longest-unit-first-and-two-shadows.md), [tail bleed, capture hold, notes language](changes/2026-12-23-v3-tail-bleed-capture-hold-notes-language.md).

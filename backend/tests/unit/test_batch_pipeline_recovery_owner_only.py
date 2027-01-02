@@ -13,7 +13,7 @@ from tests.unit.test_batch_pipeline_merge_head_wait import admitted
 from tests.unit.test_batch_pipeline_recovered_release import recovered
 from tests.unit.test_batch_pipeline_owner_chain_projection import BURST, ResultLog, chain, projector_for
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
-from utils.batch_pipeline import projection, projection_followup
+from utils.batch_pipeline import projection, projection_followup, push_pace
 from database.batch_pipeline_recovery_discovery import RecoveryCaller
 from utils.batch_pipeline.serving import Serving
 
@@ -144,6 +144,8 @@ def test_periodic_retry_after_failure_between_owner_merge_commits(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('failure', ['before_assignment', 'after_assignment'])
 async def test_periodic_restart_finishes_durable_publication_after_request_failure(monkeypatch, failure):
+    monkeypatch.delenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', raising=False)
+    monkeypatch.setattr(push_pace, 'SCAN_PACE_SECONDS', 0.0)  # both periodic passes are due their reads
     monkeypatch.setattr(projection_followup, 'projection_followup_page_enabled', lambda: True)
     log = ResultLog()
     ids = chain(log, BURST, 'recovered-content', 3)
@@ -299,6 +301,9 @@ async def test_periodic_pass_drains_pending_followup_queued_while_targeted_slots
     try:
         await projector.start_followups(['targeted-unit'], discover=False)
         assert list(runner.tasks) == ['targeted-unit']
+        # An in-flight task alone leaves no queued work for the next periodic pass.
+        await service.reconcile_async(periodic=True)
+        assert not projector.owes_followups
         assert runner.relaunch('retry-unit') is True
         assert list(runner.pending) == ['retry-unit']
         release.set()

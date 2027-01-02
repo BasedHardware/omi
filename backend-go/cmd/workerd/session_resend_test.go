@@ -100,6 +100,7 @@ func (f *handoverFixture) wantExhausted(route session.Route, reason string) {
 }
 
 func TestVendorCallFinishesAndSettlesAfterShutdownStarts(t *testing.T) {
+	t.Parallel()
 	f := newHandoverFixture(t)
 	f.admitVendor(session.Modulate)
 	f.gpu.logger = slog.Default()
@@ -117,6 +118,7 @@ func TestVendorCallFinishesAndSettlesAfterShutdownStarts(t *testing.T) {
 }
 
 func TestShutdownClaimsNothingFromAFreedSlot(t *testing.T) {
+	t.Parallel()
 	f := newHandoverFixture(t)
 	f.admitVendor(session.Modulate)
 	stopped, stop := context.WithCancel(t.Context())
@@ -140,20 +142,21 @@ func onlyVendor(route session.Route, vendor sessionVendor) map[session.Route]ses
 }
 
 func TestFailedVendorSendGetsOneMoreFromTheOther(t *testing.T) {
+	t.Parallel()
 	for _, order := range [][2]session.Route{{session.Modulate, session.Soniox}, {session.Soniox, session.Modulate}} {
 		first, second := order[0], order[1]
-		for reason, tc := range map[string]struct {
-			vendor sessionVendor
-		}{
+		// Each parallel subtest makes its own vendor, because a countingVendor is not safe to share.
+		for reason, newVendor := range map[string]func() sessionVendor{
 			// A real client with an unusable input refuses before any send.
-			"refused":    {&speech.Modulate{}},
-			"unresolved": {refusingVendor{}},
-			"no_words":   {&countingVendor{}},
+			"refused":    func() sessionVendor { return &speech.Modulate{} },
+			"unresolved": func() sessionVendor { return refusingVendor{} },
+			"no_words":   func() sessionVendor { return &countingVendor{} },
 		} {
 			t.Run(string(first)+"/"+reason+"/recovers", func(t *testing.T) {
+				t.Parallel()
 				f := newHandoverFixture(t)
 				f.admitVendor(first)
-				f.fail(first, tc.vendor)
+				f.fail(first, newVendor())
 				f.want(session.Pending, second)
 				f.wantPaidCalls(0)
 				f.vendor(second, &countingVendor{words: heardWords()})
@@ -161,10 +164,12 @@ func TestFailedVendorSendGetsOneMoreFromTheOther(t *testing.T) {
 				f.wantPaidCalls(1)
 			})
 			t.Run(string(first)+"/"+reason+"/exhausted", func(t *testing.T) {
+				t.Parallel()
 				f := newHandoverFixture(t)
 				f.admitVendor(first)
-				f.fail(first, tc.vendor)
-				f.fail(second, tc.vendor)
+				vendor := newVendor()
+				f.fail(first, vendor)
+				f.fail(second, vendor)
 				f.wantExhausted(second, reason)
 				f.wantPaidCalls(0)
 			})
@@ -174,6 +179,7 @@ func TestFailedVendorSendGetsOneMoreFromTheOther(t *testing.T) {
 
 // A lost worker uses up the same single resend, whatever ended the first send.
 func TestLostVendorCallsStillSendAtMostTwice(t *testing.T) {
+	t.Parallel()
 	f := newHandoverFixture(t)
 	registry := prometheus.NewRegistry()
 	f.gpu.store.RegisterRouteEvents(registry)
@@ -211,6 +217,7 @@ func TestLostVendorCallsStillSendAtMostTwice(t *testing.T) {
 }
 
 func TestHandedOverChunkLostOnModulateStillGetsSoniox(t *testing.T) {
+	t.Parallel()
 	f := newHandoverFixture(t)
 	f.admit()
 	f.failGPU(new(6.0))
@@ -223,6 +230,7 @@ func TestHandedOverChunkLostOnModulateStillGetsSoniox(t *testing.T) {
 }
 
 func TestLostGPUWorkerRetriesWithBackoffThenGoesToAVendor(t *testing.T) {
+	t.Parallel()
 	f := newHandoverFixture(t)
 	f.admit()
 	for attempt, backoff := range []float64{5, 10} {
@@ -246,6 +254,7 @@ func TestLostGPUWorkerRetriesWithBackoffThenGoesToAVendor(t *testing.T) {
 }
 
 func TestLostGPUWorkerFailsWhenHandoverIsOff(t *testing.T) {
+	t.Parallel()
 	f := newHandoverFixture(t)
 	f.gpu.store.SecondTranscriber = false
 	f.admit()
@@ -257,6 +266,7 @@ func TestLostGPUWorkerFailsWhenHandoverIsOff(t *testing.T) {
 }
 
 func TestDeletedOrRefusedAudioIsNeverResent(t *testing.T) {
+	t.Parallel()
 	const purge = "INSERT INTO session_privacy_purges(uid,conversation_id) SELECT uid,session_id FROM sessions"
 	for name, refuse := range map[string]func(*handoverFixture){
 		"deleted":         func(f *handoverFixture) { f.exec("UPDATE sessions SET deleted_at=now()") },
@@ -270,6 +280,7 @@ func TestDeletedOrRefusedAudioIsNeverResent(t *testing.T) {
 	} {
 		for _, route := range []session.Route{session.Modulate, session.GPU} {
 			t.Run(name+"/lost on "+string(route), func(t *testing.T) {
+				t.Parallel()
 				f := newHandoverFixture(t)
 				if route == session.GPU {
 					f.admit()
@@ -284,6 +295,7 @@ func TestDeletedOrRefusedAudioIsNeverResent(t *testing.T) {
 			})
 		}
 		t.Run(name+"/after a failed send", func(t *testing.T) {
+			t.Parallel()
 			f := newHandoverFixture(t)
 			f.admitVendor(session.Modulate)
 			f.fail(session.Modulate, refusingVendor{})
@@ -325,6 +337,7 @@ func (v *stuckVendor) SendReserved(ctx context.Context, a queue.Admitting, in sp
 }
 
 func TestShutdownRecordsACallItCutsOff(t *testing.T) {
+	t.Parallel()
 	const job = "/transcriptions/6d644ac2-4406-4c0c-9216-f42c460f3138"
 	for name, tc := range map[string]struct {
 		route, next session.Route
@@ -334,6 +347,7 @@ func TestShutdownRecordsACallItCutsOff(t *testing.T) {
 		"saved Soniox job": {session.Soniox, session.Soniox, job},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newHandoverFixture(t)
 			f.admitVendor(tc.route)
 			f.gpu.logger, f.gpu.shutdownCall = slog.Default(), 50*time.Millisecond
@@ -368,6 +382,7 @@ func TestShutdownRecordsACallItCutsOff(t *testing.T) {
 }
 
 func TestLostWorkersSavedJobIsResumedThenResent(t *testing.T) {
+	t.Parallel()
 	f := newHandoverFixture(t)
 	f.admitVendor(session.Soniox)
 	f.exec(`UPDATE session_chunks SET metadata=metadata||'{"vendor_job":"/transcriptions/x"}'`)
@@ -386,6 +401,7 @@ func TestLostWorkersSavedJobIsResumedThenResent(t *testing.T) {
 
 // Shutdown can start after the claim commits. Nothing is sent, and the lease goes back.
 func TestShutdownBeforeDispatchReturnsTheLease(t *testing.T) {
+	t.Parallel()
 	f := newHandoverFixture(t)
 	f.admitVendor(session.Modulate)
 	leases, err := f.gpu.claimVendor(t.Context(), session.Modulate)
@@ -403,6 +419,7 @@ func TestShutdownBeforeDispatchReturnsTheLease(t *testing.T) {
 
 // An allowance hold placed between the two sends stops the second until it lifts.
 func TestAllowanceHoldStopsTheSecondSend(t *testing.T) {
+	t.Parallel()
 	f := newHandoverFixture(t)
 	f.admitVendor(session.Modulate)
 	f.fail(session.Modulate, refusingVendor{})

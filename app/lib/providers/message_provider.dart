@@ -27,6 +27,7 @@ import 'package:omi/backend/http/api/apps.dart';
 import 'package:omi/backend/http/api/messages.dart';
 import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/http/shared.dart' show ApiClient;
 import 'package:omi/backend/http/streaming_error.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/agent_connect/lead_agent_state.dart';
@@ -94,12 +95,14 @@ class _FailedReply {
 }
 
 class MessageProvider extends ChangeNotifier with ChatHistoryState, AgentHandoffState {
+  static const Duration voiceReplyBudget = ApiClient.streamTotalTimeout;
+
   MessageProvider({
     ChatFilesUploader? filesUploader,
     ChatSessionsApi? sessionsApi,
     VoiceReplyStreamer? voiceReplyStreamer,
     VoiceAudioFileSaver? voiceAudioFileSaver,
-    Duration voiceReplyTimeout = const Duration(seconds: 60),
+    Duration voiceReplyTimeout = voiceReplyBudget,
     ChatReplyReadAloud? readAloud,
   })  : chatSessionsApi = sessionsApi ?? ChatSessionsApi(),
         _filesUploader = filesUploader ?? uploadFilesServer,
@@ -1156,11 +1159,9 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState, AgentHandoff
     }
     if (!chatAttemptCompleted) {
       _logChatFailure(ChatStreamFailureClass.server, stage: 'eof');
-      if (message.text.isEmpty) {
-        _markReplyFailed(message,
-            _FailedReply(text: text, context: context, fileIds: fileIds, failure: ChatStreamFailureClass.server));
-        notifyListeners();
-      }
+      _markReplyFailed(message,
+          _FailedReply(text: text, context: context, fileIds: fileIds, failure: ChatStreamFailureClass.server));
+      notifyListeners();
       completeChat(ProductOutcome.failure, failure: ProductFailure.incomplete);
     }
   }

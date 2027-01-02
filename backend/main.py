@@ -65,7 +65,7 @@ from utils.observability import log_langsmith_status
 from services.monthly_usage_shadow import install_month_shadow
 from utils.http_client import close_all_clients
 from utils.cpu_sampler import start_cpu_sampler
-from utils.observability.sync_loop import start_sync_loop_lag_probe
+from utils.observability.sync_loop import start_worker_loop_lag_probe
 from utils.device_signal_metrics import register_device_signal_metrics
 from utils.metrics import start_metrics_sidecar_server, stop_metrics_sidecar_server
 from utils.observability.sync_phases import shutdown_sync_metrics
@@ -319,7 +319,7 @@ async def startup_event():
     install_month_shadow()
     start_metrics_sidecar_server()
     start_cpu_sampler(app)
-    start_sync_loop_lag_probe(app)
+    start_worker_loop_lag_probe(app)
     if listen_rollout.ENABLED:
         start_background_task(listen_rollout.refresh_forever(), name='listen_rollout_accounting')
     start_background_task(refresh_stt_cap_cohort_forever(), name='stt_cap_cohort_refresh')

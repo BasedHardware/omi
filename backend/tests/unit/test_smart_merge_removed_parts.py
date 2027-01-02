@@ -165,6 +165,15 @@ def test_individual_notes(world, monkeypatch, stage, cid):
         mark()
     else:
         world.on_ask = mark
+    if cid == 'n':
+        # An unreadable interval at admission must stay retryable. A donor change during the join
+        # still invalidates the original effect source.
+        refusal = pc.ConversationMarkersUnavailable if stage == 'offer' else pc.ConversationEffectSourceChanged
+        with pytest.raises(refusal):
+            pc._get_structured(UID, 'en', deserialize_conversation(world.get(UID, 'n')))
+        notes.assert_not_called()
+        assert len(world.jev_calls) == int(stage == 'write')
+        return
     structured, discarded = pc._get_structured(UID, 'en', deserialize_conversation(world.get(UID, 'n')))
     assert not discarded and structured.overview == 'Own notes'
     notes.assert_called_once()
@@ -263,9 +272,10 @@ def test_part_lookup_is_batched(monkeypatch):
     read = Mock(wraps=group.store.get_all)
     monkeypatch.setattr(group.store, 'get_all', read)
     assert group.finish('n')
-    read.assert_called_once()
+    assert read.call_count == 2
+    assert {ref.parent.id for ref in read.call_args_list[0].args[0]} == {'conversations', 'deleted_conversations'}
     assert {ref.id for ref in read.call_args.args[0]} == {'g1', 'g2'}
-    assert read.call_args.kwargs['field_paths'] == list(FIELDS)
+    assert read.call_args.kwargs['field_paths'] == list(smart_merge.PART_FIELDS)
 
 
 @pytest.mark.parametrize('flatten', ['on', 'off'])

@@ -1,0 +1,4 @@
+{
+  "change": "Recording is more reliable when the connection drops, and Android can now remind you to reconnect your device after an app update.",
+  "platforms": ["ios", "android"]
+}

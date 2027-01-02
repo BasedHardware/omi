@@ -1592,6 +1592,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'errorCopied',
     'errorLoadingAudio',
     'errorProcessingConversation',
+    'errorRequestingPermission',
+    'errorStartingRecording',
     'errorUpdatingAppStatus',
     'errorUpdatingConversationTitle',
     'errorUpdatingStripeDetails',
@@ -2845,8 +2847,14 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'pairedToAnotherPhone',
     'pairingAddDevice',
     'pairingAddDeviceHint',
+    'pairingAndroidBluetoothOff',
     'pairingBluetoothOff',
+    'pairingBluetoothOffTitle',
     'pairingBluetoothPermission',
+    'pairingBluetoothUnavailable',
+    'pairingBluetoothUnavailableTitle',
+    'pairingBluetoothWaiting',
+    'pairingBluetoothWaitingTitle',
     'pairingBondRecovery',
     'pairingChooseDifferentDevice',
     'pairingClosedCheckCharge',
@@ -2876,6 +2884,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'pairingEmptyBlue',
     'pairingEmptyRed',
     'pairingEmptyWake',
+    'pairingErrorTryAgain',
     'pairingHavingTrouble',
     'pairingHelpKeepClose',
     'pairingHelpLightBlinking',
@@ -2894,9 +2903,14 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'pairingHoldCloseTitle',
     'pairingHowTo',
     'pairingLocationPermission',
+    'pairingLocationReason',
+    'pairingLocationSettings',
     'pairingLookingForDevice',
     'pairingLookingForOmi',
+    'pairingNearbyDevices',
     'pairingNearbyPermission',
+    'pairingNearbyReason',
+    'pairingNearbySettings',
     'pairingNewDeviceHint',
     'pairingNotFoundOrDropped',
     'pairingPairNewDevice',
@@ -2922,6 +2936,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'pairingTitleOmiDevkit',
     'pairingTitleOmiGlass',
     'pairingTitlePlaudNote',
+    'pairingTurnBluetoothOn',
     'pairingWakeStepClose',
     'pairingWakeStepLight',
     'pairingWakeStepPress',
@@ -3722,6 +3737,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'setupAnswerAllQuestions',
     'setupCompleted',
     'setupCompletedUrl',
+    'setupGetOmiDevice',
     'setupInstructions',
     'setupOnDevice',
     'setupQuestionAge',
@@ -4965,9 +4981,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'errorConnectingRayBanMeta': ['error'],
     'errorInstallingApp': ['appName', 'error'],
     'errorLabel': ['error'],
-    'errorRequestingPermission': ['error'],
     'errorSaving': ['error'],
-    'errorStartingRecording': ['error'],
     'errorSwitchingAudioDevice': ['error'],
     'errorWithMessage': ['error'],
     'estimatedHours': ['count'],
@@ -12110,17 +12124,16 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('errorProcessingConversation', localeName) ?? super.errorProcessingConversation;
 
   @override
-  String errorRequestingPermission(String error) =>
-      RemoteCopy.active?.format('errorRequestingPermission', localeName, [error]) ??
-      super.errorRequestingPermission(error);
+  String get errorRequestingPermission =>
+      RemoteCopy.active?.text('errorRequestingPermission', localeName) ?? super.errorRequestingPermission;
 
   @override
   String errorSaving(String error) =>
       RemoteCopy.active?.format('errorSaving', localeName, [error]) ?? super.errorSaving(error);
 
   @override
-  String errorStartingRecording(String error) =>
-      RemoteCopy.active?.format('errorStartingRecording', localeName, [error]) ?? super.errorStartingRecording(error);
+  String get errorStartingRecording =>
+      RemoteCopy.active?.text('errorStartingRecording', localeName) ?? super.errorStartingRecording;
 
   @override
   String errorSwitchingAudioDevice(String error) =>
@@ -17307,12 +17320,36 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('pairingAddDeviceHint', localeName) ?? super.pairingAddDeviceHint;
 
   @override
+  String get pairingAndroidBluetoothOff =>
+      RemoteCopy.active?.text('pairingAndroidBluetoothOff', localeName) ?? super.pairingAndroidBluetoothOff;
+
+  @override
   String get pairingBluetoothOff =>
       RemoteCopy.active?.text('pairingBluetoothOff', localeName) ?? super.pairingBluetoothOff;
 
   @override
+  String get pairingBluetoothOffTitle =>
+      RemoteCopy.active?.text('pairingBluetoothOffTitle', localeName) ?? super.pairingBluetoothOffTitle;
+
+  @override
   String get pairingBluetoothPermission =>
       RemoteCopy.active?.text('pairingBluetoothPermission', localeName) ?? super.pairingBluetoothPermission;
+
+  @override
+  String get pairingBluetoothUnavailable =>
+      RemoteCopy.active?.text('pairingBluetoothUnavailable', localeName) ?? super.pairingBluetoothUnavailable;
+
+  @override
+  String get pairingBluetoothUnavailableTitle =>
+      RemoteCopy.active?.text('pairingBluetoothUnavailableTitle', localeName) ?? super.pairingBluetoothUnavailableTitle;
+
+  @override
+  String get pairingBluetoothWaiting =>
+      RemoteCopy.active?.text('pairingBluetoothWaiting', localeName) ?? super.pairingBluetoothWaiting;
+
+  @override
+  String get pairingBluetoothWaitingTitle =>
+      RemoteCopy.active?.text('pairingBluetoothWaitingTitle', localeName) ?? super.pairingBluetoothWaitingTitle;
 
   @override
   String get pairingBondRecovery =>
@@ -17422,6 +17459,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get pairingEmptyWake => RemoteCopy.active?.text('pairingEmptyWake', localeName) ?? super.pairingEmptyWake;
 
   @override
+  String get pairingErrorTryAgain =>
+      RemoteCopy.active?.text('pairingErrorTryAgain', localeName) ?? super.pairingErrorTryAgain;
+
+  @override
   String get pairingHavingTrouble =>
       RemoteCopy.active?.text('pairingHavingTrouble', localeName) ?? super.pairingHavingTrouble;
 
@@ -17491,6 +17532,14 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('pairingLocationPermission', localeName) ?? super.pairingLocationPermission;
 
   @override
+  String get pairingLocationReason =>
+      RemoteCopy.active?.text('pairingLocationReason', localeName) ?? super.pairingLocationReason;
+
+  @override
+  String get pairingLocationSettings =>
+      RemoteCopy.active?.text('pairingLocationSettings', localeName) ?? super.pairingLocationSettings;
+
+  @override
   String get pairingLookingForDevice =>
       RemoteCopy.active?.text('pairingLookingForDevice', localeName) ?? super.pairingLookingForDevice;
 
@@ -17499,8 +17548,20 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('pairingLookingForOmi', localeName) ?? super.pairingLookingForOmi;
 
   @override
+  String get pairingNearbyDevices =>
+      RemoteCopy.active?.text('pairingNearbyDevices', localeName) ?? super.pairingNearbyDevices;
+
+  @override
   String get pairingNearbyPermission =>
       RemoteCopy.active?.text('pairingNearbyPermission', localeName) ?? super.pairingNearbyPermission;
+
+  @override
+  String get pairingNearbyReason =>
+      RemoteCopy.active?.text('pairingNearbyReason', localeName) ?? super.pairingNearbyReason;
+
+  @override
+  String get pairingNearbySettings =>
+      RemoteCopy.active?.text('pairingNearbySettings', localeName) ?? super.pairingNearbySettings;
 
   @override
   String get pairingNewDeviceHint =>
@@ -17601,6 +17662,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get pairingTitlePlaudNote =>
       RemoteCopy.active?.text('pairingTitlePlaudNote', localeName) ?? super.pairingTitlePlaudNote;
+
+  @override
+  String get pairingTurnBluetoothOn =>
+      RemoteCopy.active?.text('pairingTurnBluetoothOn', localeName) ?? super.pairingTurnBluetoothOn;
 
   @override
   String get pairingWakeStepClose =>
@@ -20904,6 +20969,9 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get setupCompletedUrl => RemoteCopy.active?.text('setupCompletedUrl', localeName) ?? super.setupCompletedUrl;
+
+  @override
+  String get setupGetOmiDevice => RemoteCopy.active?.text('setupGetOmiDevice', localeName) ?? super.setupGetOmiDevice;
 
   @override
   String get setupInstructions => RemoteCopy.active?.text('setupInstructions', localeName) ?? super.setupInstructions;

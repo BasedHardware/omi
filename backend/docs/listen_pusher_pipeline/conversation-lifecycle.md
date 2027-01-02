@@ -4,16 +4,17 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
 ## Manual merge and live audio
 
-`MANUAL_CONVERSATION_MERGE_ENABLED` defaults to true. Set it to false on the API to
-reject new authenticated `POST /v1/conversations/merge` requests with HTTP 409 and
-`manual_merge_unavailable` before the merge quota or any source lookup. This is a
-definitive refusal without `Retry-After`. The client can leave both cards in place.
-Already admitted jobs, recovery and automatic merges continue. Restore true
-to reopen admission. The audio purge pause is independent.
+`MANUAL_CONVERSATION_MERGE_ENABLED=false` rejects authenticated `POST /v1/conversations/merge`
+before quota or source lookup with 409 `manual_merge_unavailable` and no `Retry-After`.
+Keep both cards. True (default) reopens admission. Existing jobs, recovery, automatic merges,
+privacy deletion and the audio purge pause are independent.
 
-Listen registers writers before intake. Manual merges keep their existing behavior until
-[Release verifies writer exits and settled uploads](changes/2026-12-23-listen-merge-writers.md).
-Privacy deletion remains independent.
+Admission and transfer check [bridge receipts](changes/2027-01-01-bridge-audio-before-merge.md)
+and [missing destinations](changes/2027-01-01-retry-bridge-audio.md).
+Listen and Pusher register writers before buffering linked originals. Merge waits for them only after
+[Release verifies the drain](changes/2026-12-23-listen-merge-writers.md).
+[Speech checks](changes/2026-12-31-manual-merge-speech.md) run at admission, fetch and correction transfer.
+Mixed cards extend recording claims only with verified ordinary windows.
 
 ## Conditional owner deletion
 
@@ -1100,12 +1101,11 @@ unmarked historical rows or change record-projection completion semantics.
 
 ### Manual merge completion observation
 
-Manual merge admission (`POST /v1/conversations/merge`) returns `job_id` and the preallocated, optional `merged_conversation_id` and always uses the durable lifecycle merge job,
-including when the wider lifecycle mode is off/shadow. A mobile client can observe source 404s and the completed target without a completion
-push; legacy clients ignore the additive field. The merge worker/job owns source cleanup, notification dispatch, audio custody and cleanup
-retries. Previously consumed source receipts are refused rather than merged again. See `app/docs/conversation-merge-recovery.md` for
-restart, cache and
-release verification.
+Manual merge always uses a durable job, even in off/shadow mode. Admission returns `job_id` and
+the optional preallocated `merged_conversation_id`. Mobile can observe source 404s and target
+completion without a push. Legacy clients ignore the extra field. The job owns cleanup, retries,
+notification and audio custody. It refuses consumed receipts. See `app/docs/conversation-merge-recovery.md`
+for restart, cache and release verification.
 
 The owner can poll `GET /v1/conversations/merge/{job_id}` even if the source or target rows disappear.
 The response includes `job_id`, `source_conversation_ids`, `merged_conversation_id`, nullable `failure_code`
@@ -1249,22 +1249,15 @@ When a deletion hides a reopened upload, and when it does not: [deletion rule an
 
 ## Recording shadow
 
-Production workerd pins `GO_RECORDING_SHADOW=true` for the reader (#31644).
-Session migration 028 and the seven-day `recording_facts.expires_at` TTL have been applied.
-The reader pin does not enable producers. Release uses
-`scripts/batch_pipeline_ttl.py` with `--policy deploy/batch-pipeline/recording-facts-retention.json`.
-Only the expiry field is exempt from indexing. Producers create immutable
-`users/{uid}/recording_facts/{fact_id}` siblings in the conversation transaction. Each carries
-the conversation ID, optional origin, engine, state and expiry. The drain commits the tenant receipt and
+`GO_RECORDING_SHADOW` defaults on in code; dev pins `false`, while prod enables the `workerd` reader (`#31644`) then producers after migration 028 and `ACTIVE` 7-day `recording_facts.expires_at` TTL (`scripts/batch_pipeline_ttl.py --policy deploy/batch-pipeline/recording-facts-retention.json`, expiry-only index exemption; see [recording owner note](changes/2026-12-29-recording-owner.md)). Producers create immutable
+`users/{uid}/recording_facts/{fact_id}` siblings in the conversation transaction (conversation ID, optional origin, engine, state, expiry). The drain commits the tenant receipt and
 projection before deleting that document version. Go publication
 observes the session revision after commit. Replay reads the projection and computes the
 Home step without affecting serving. V3 backfills do not emit facts. When a builder batch
-exceeds the spare Firestore writes, only the open capture emits a fact. Closed windows
-still get their ordinary notes and batch observations. The shadow never splits a commit.
-Stop producers first on rollback, then the drain.
+exceeds spare Firestore writes, only the open capture emits a fact; closed windows
+keep ordinary notes and batch observations, and the shadow never splits a commit.
+Stop prod producers first on rollback, then the drain; erasure stays enabled.
 
-Keep the workerd reader running while producers are enabled. Reads, DSAR exports and gated erasure
-cover `session-held/owners/{owner_hash}/{chunk_key}/audio` even with the shadow off.
-Keep this read-only image for rollback before enabling held copies.
+Keep the reader running while producers are enabled; reads, DSAR exports and gated erasure cover `session-held/owners/{owner_hash}/{chunk_key}/audio` even with shadow off (keep this read-only image for rollback before held copies).
 
 [Activity and retry settings](changes/2026-12-30-recording-activity.md)

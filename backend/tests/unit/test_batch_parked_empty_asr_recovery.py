@@ -684,7 +684,6 @@ def test_parked_empty_asr_candidates_projects_and_paginates():
 def test_over_cap_basic_with_speech_at_or_above_floor_holds_without_unpark_or_writes(parked, monkeypatch):
     # Stage 1 canary regression: over-cap basic owner with >= 1.0s VAD stays parked with 0 writes.
     monkeypatch.setenv('BATCH_PIPELINE_EMPTY_ASR_DISPOSITION_ENABLED', 'true')
-    monkeypatch.setenv('OMI_RELIABILITY_EXPERIMENTS', 'speech_first_lid')
     template = deepcopy(row(parked.client))
     del parked.client.rows[('batch_pipeline_prod_jobs', 'bad')]
     funded_owner = 'funded-owner'
@@ -731,10 +730,7 @@ def test_over_cap_basic_with_speech_at_or_above_floor_holds_without_unpark_or_wr
 
 @pytest.mark.parametrize('disposition_mode', ['disposition_flag', 'safety_net_transcribe'])
 @pytest.mark.parametrize('measured_prior', [None, 0.4])
-def test_over_cap_basic_with_subfloor_vad_and_speech_first_lid_unparks_for_free_close(
-    parked, monkeypatch, disposition_mode, measured_prior
-):
-    monkeypatch.setenv('OMI_RELIABILITY_EXPERIMENTS', 'speech_first_lid')
+def test_over_cap_basic_with_subfloor_vad_unparks_for_free_close(parked, monkeypatch, disposition_mode, measured_prior):
     if disposition_mode == 'disposition_flag':
         monkeypatch.setenv('BATCH_PIPELINE_EMPTY_ASR_DISPOSITION_ENABLED', 'true')
         recovery = parked.recovery
@@ -766,7 +762,6 @@ def test_over_cap_basic_with_subfloor_vad_and_speech_first_lid_unparks_for_free_
 @pytest.mark.parametrize('bad_measured', [1.0, 1.5, -0.1, float('nan'), float('inf'), True, '0.4'])
 def test_over_cap_basic_with_subfloor_worker_vad_but_high_or_invalid_measured_holds(parked, monkeypatch, bad_measured):
     monkeypatch.setenv('BATCH_PIPELINE_EMPTY_ASR_DISPOSITION_ENABLED', 'true')
-    monkeypatch.setenv('OMI_RELIABILITY_EXPERIMENTS', 'speech_first_lid')
     job = parked_empty_job(row(parked.client), vad_seconds=0.4)
     job['measured_held_vad_speech_seconds'] = bad_measured
     before = deepcopy(job)
@@ -784,13 +779,12 @@ def test_over_cap_basic_with_subfloor_worker_vad_but_high_or_invalid_measured_ho
     parked.recovery.dispatch.assert_not_called()
 
 
-@pytest.mark.parametrize('blocker', ['flag_off', 'missing_receipt', 'subframe_receipt', 'disposition_off'])
-def test_over_cap_basic_subfloor_vad_fails_closed_without_flag_receipt_or_disposition(parked, monkeypatch, blocker):
+@pytest.mark.parametrize('blocker', ['missing_receipt', 'subframe_receipt', 'disposition_off'])
+def test_over_cap_basic_subfloor_vad_fails_closed_without_receipt_or_disposition(parked, monkeypatch, blocker):
     monkeypatch.setenv(
         'BATCH_PIPELINE_EMPTY_ASR_DISPOSITION_ENABLED', 'false' if blocker == 'disposition_off' else 'true'
     )
     monkeypatch.setenv('BATCH_PIPELINE_EMPTY_ASR_SAFETY_NET_ENABLED', 'false')
-    monkeypatch.setenv('OMI_RELIABILITY_EXPERIMENTS', '' if blocker == 'flag_off' else 'speech_first_lid')
     vad = None if blocker == 'missing_receipt' else (0.01 if blocker == 'subframe_receipt' else 0.4)
     job = parked_empty_job(row(parked.client), vad_seconds=vad)
     before = deepcopy(job)

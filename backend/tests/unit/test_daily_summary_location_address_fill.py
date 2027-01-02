@@ -114,7 +114,7 @@ def _configure(ext, geocoder):
     ext.conversations_to_string = MagicMock(return_value="history")
     ext.get_google_maps_location = geocoder
     mock_llm = MagicMock()
-    mock_llm.invoke.return_value.content = "not json at all"  # -> _basic_daily_summary carries locations
+    mock_llm.invoke.return_value.content = '{"headline":"Test Day","overview":"Summary.","day_emoji":"📅"}'
     ext.get_llm = MagicMock(return_value=mock_llm)
 
 

@@ -62,10 +62,12 @@ func legacyCommitShape(c parityCase) bool {
 // Exercise the same successful-commit observer used in replayOne. Drop and
 // duplicate each operation independently, including an idempotent delete.
 func TestStoreWriteFaults(t *testing.T) {
+	t.Parallel()
 	var want outcome
 	want.Cost.Writes, want.Cost.Deletes = 1, 1
 	for _, copies := range [][2]int{{1, 1}, {0, 1}, {2, 1}, {1, 0}, {1, 2}} {
 		t.Run(fmt.Sprintf("sets=%d/deletes=%d", copies[0], copies[1]), func(t *testing.T) {
+			t.Parallel()
 			var meter storeMeter
 			b := docstoretest.OpenAccounted(t, docstore.Accounting{Enabled: func(context.Context) bool { return true }, Read: func(string, string, string, int) {}, Write: meter.record})
 			ctx := t.Context()
@@ -95,6 +97,7 @@ func TestStoreWriteFaults(t *testing.T) {
 
 // Keep the Python regression executable after retiring the broken handler.
 func TestActionDeleteSiblings(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("../../parity/corpus/action-delete/action-delete-siblings.json")
 	if err != nil {
 		t.Fatal(err)

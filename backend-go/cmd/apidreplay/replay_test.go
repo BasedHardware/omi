@@ -11,7 +11,6 @@ import (
 	"io"
 	"log/slog"
 	"maps"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -32,7 +31,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 )
 
 const (
@@ -120,25 +118,33 @@ type build func(t *testing.T, e env) apix.Unit
 type mountOption func(*apitest.Deps)
 
 // replay replays every case in dir and logs `W1-PARITY <route> passed/total`.
+// The cases run in parallel, each on its own Firestore project and Redis database.
 func replay(t *testing.T, dir string, mount build, options ...mountOption) {
 	t.Helper()
-	host := os.Getenv("FIRESTORE_EMULATOR_HOST")
+	replayCases(t, dir, (*testing.T).Parallel, mount, options)
+}
+
+// replaySerial is replay for a mount whose cases share state or change the whole process.
+func replaySerial(t *testing.T, dir string, mount build, options ...mountOption) {
+	t.Helper()
+	replayCases(t, dir, func(*testing.T) {}, mount, options)
+}
+
+func replayCases(t *testing.T, dir string, begin func(*testing.T), mount build, options []mountOption) {
+	t.Helper()
+	host := docstoretest.Host()
 	if host == "" {
 		if os.Getenv("TEST_FIRESTORE_REQUIRED") == "1" {
 			t.Fatal("FIRESTORE_EMULATOR_HOST is not set and TEST_FIRESTORE_REQUIRED=1")
 		}
 		t.Skip("no Firestore emulator: run through scripts/with-firestore.sh")
 	}
-	rdb := redistest.Open(t, os.Getenv)
-	if t.Name() == "TestChatSave" {
-		// Other packages write the same global activity marker on this server.
-		rdb = redistest.OpenDatabase(t, os.Getenv, "1")
-	}
 	files, err := filepath.Glob(filepath.Join(dir, "*-*.json"))
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no cases in %s: %v", dir, err)
 	}
-	score := map[string][2]int{}
+	score := &replayScore{routes: map[string][2]int{}}
+	t.Cleanup(func() { score.log(t) }) // The cases have finished by then.
 	for _, file := range files {
 		raw, readErr := os.ReadFile(file)
 		if readErr != nil {
@@ -149,21 +155,11 @@ func replay(t *testing.T, dir string, mount build, options ...mountOption) {
 			t.Fatalf("%s: not a recorded case: %v", file, decodeErr)
 		}
 		route := probe.When.Method + " " + probe.When.Path
-		passed := t.Run(probe.ID, func(t *testing.T) { replayOne(t, host, rdb, raw, probe.When.Path, probe.ID, mount, options) })
-		s := score[route]
-		s[1]++
-		if passed {
-			s[0]++
-		}
-		score[route] = s
-	}
-	routes := make([]string, 0, len(score))
-	for route := range score {
-		routes = append(routes, route)
-	}
-	sort.Strings(routes)
-	for _, route := range routes {
-		t.Logf("W1-PARITY %s %d/%d", route, score[route][0], score[route][1])
+		t.Run(probe.ID, func(t *testing.T) {
+			begin(t)
+			t.Cleanup(func() { score.add(route, !t.Failed()) })
+			replayOne(t, host, leaseRedis(t), raw, probe.When.Path, probe.ID, mount, options)
+		})
 	}
 }
 
@@ -321,7 +317,10 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	if taskCase(id) {
 		actual, expected = taskVersions(t, actual), taskVersions(t, expected)
 	}
-	diffKeyed(t, "redis key", actual, expected, sameRedisEntry)
+	diffKeyed(t, "redis key", actual, expected, func(t *testing.T, a, b any) bool {
+		t.Helper()
+		return sameRedisEntryAfter(t, a, b, finished.Sub(started))
+	})
 	if t.Failed() {
 		t.Logf("shell log:\n%s", kit.Logs())
 	}
@@ -393,22 +392,6 @@ func asObject(v any) map[string]any {
 		return m
 	}
 	return map[string]any{}
-}
-
-// sameRedisEntry allows the TTL to have run down by a second or two; type and value must match.
-func sameRedisEntry(t *testing.T, a, b any) bool {
-	t.Helper()
-	ga, gok := a.(map[string]any)
-	wa, wok := b.(map[string]any)
-	if !gok || !wok {
-		return same(t, a, b)
-	}
-	gt, gNum := ga["ttl"].(float64)
-	wt, wNum := wa["ttl"].(float64)
-	if !gNum || !wNum || math.Abs(gt-wt) > ttlSlack || (gt < 0) != (wt < 0) {
-		return false
-	}
-	return same(t, ga["type"], wa["type"]) && same(t, ga["value"], wa["value"])
 }
 
 // opaqueFields are fields holding a fresh random token on each runtime, by collection: a case

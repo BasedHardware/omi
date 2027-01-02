@@ -14,6 +14,7 @@ import (
 // other turns stay fresh, and an aged turn with no work in its class falls
 // back to the fresh-first order.
 func TestAgedTurnClaimsEveryLowerClassUnderFreshArrivals(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	ctx := t.Context()
 	if _, err := s.pool.Exec(ctx, "INSERT INTO queue_tenants(uid) VALUES ('owner')"); err != nil {

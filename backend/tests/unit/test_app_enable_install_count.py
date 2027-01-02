@@ -47,12 +47,12 @@ def test_rank_tracks_the_original_install(monkeypatch, tester):
     fake = fakeredis.FakeRedis()
     monkeypatch.setattr(redis_db, 'r', fake)
     monkeypatch.setattr(apps, 'get_available_app_by_id', lambda app_id, uid, **kw: _public_app())
-    monkeypatch.setattr(apps, 'is_tester', lambda uid: tester)
+    monkeypatch.setattr(apps, 'can_tester_access_app', lambda uid, app_id: tester)
     monkeypatch.setattr(apps, 'record_product_event', lambda *a, **kw: None)
     for uid in ('user-1', 'user-2', 'user-1'):
         asyncio.run(apps.enable_app_endpoint('app-1', _fake_request(), uid=uid))
     assert redis_db.get_apps_installs_count(['app-1']).get('app-1', 0) == (0 if tester else 2)
-    monkeypatch.setattr(apps, 'is_tester', lambda uid: not tester)
+    monkeypatch.setattr(apps, 'can_tester_access_app', lambda uid, app_id: not tester)
     for uid in ('user-1', 'user-2'):
         apps.disable_app_endpoint('app-1', _fake_request(), uid=uid)
     assert int(fake.get('plugins:app-1:installs') or 0) == 0
@@ -94,7 +94,7 @@ def test_renewal_is_explicit_and_bound_to_current_access(monkeypatch, legacy):
     monkeypatch.setattr(service, 'get_available_app_by_id', lookup)
     monkeypatch.setattr(apps, 'get_available_app_by_id_with_reviews', lambda *a: dict(app, enabled=True))
     monkeypatch.setattr(apps, 'get_is_user_paid_app', lambda *a: False)
-    monkeypatch.setattr(apps, 'is_tester', lambda uid: False)
+    monkeypatch.setattr(apps, 'can_tester_access_app', lambda uid, app_id: False)
     monkeypatch.setattr(apps, 'record_product_event', lambda *a, **kw: None)
 
     def install(headers=()):
@@ -155,7 +155,7 @@ def test_personas_onboarding_respects_access_review(monkeypatch):
     monkeypatch.setattr(service, 'get_available_app_by_id', lookup)
     monkeypatch.setattr(apps, 'get_available_app_by_id_with_reviews', lambda key, *a: dict(catalog[key], enabled=True))
     monkeypatch.setattr(apps, 'get_is_user_paid_app', lambda *a: False)
-    monkeypatch.setattr(apps, 'is_tester', lambda uid: False)
+    monkeypatch.setattr(apps, 'can_tester_access_app', lambda uid, app_id: False)
     monkeypatch.setattr(apps, 'record_product_event', lambda *a, **kw: None)
 
     api = FastAPI()

@@ -1,8 +1,23 @@
 """Idempotent dry-run/apply backfill for sync donor discarded stamps."""
 
+import sys
 from types import SimpleNamespace
 
+import pytest
+
 import scripts.backfill_sync_donor_tombstone_discarded as backfill
+
+
+@pytest.fixture(autouse=True)
+def index_deletes(monkeypatch):
+    calls = []
+
+    def delete(uid, conversation_id, **_kwargs):
+        calls.append((uid, conversation_id))
+        return True
+
+    monkeypatch.setattr(backfill, 'delete_conversation_index_doc', delete)
+    return calls
 
 
 class _Snapshot:
@@ -171,6 +186,7 @@ def test_dry_run_counts_unfixed_tombstones_without_writing():
         'written': 1,
         'last_uid': 'c',
         'apply': False,
+        'index_errors': 0,
     }
     assert client.conversations['users/a/conversations/donor']['discarded'] is False
     assert client.commits == []
@@ -193,3 +209,38 @@ def test_resume_after_uid_skips_earlier_users():
     assert summary['scanned_users'] == 2
     assert summary['written'] == 0
     assert summary['last_uid'] == 'c'
+
+
+def test_index_delete_runs_only_after_the_batch_commit(monkeypatch):
+    client = _client()
+    commits_seen = []
+
+    def delete(uid, conversation_id, **_kwargs):
+        commits_seen.append((uid, conversation_id, len(client.commits)))
+        return True
+
+    monkeypatch.setattr(backfill, 'delete_conversation_index_doc', delete)
+    summary = backfill.run_backfill(client, apply=True, page_size=200, start_after=None, limit=None)
+
+    assert commits_seen == [('a', 'donor', 1)]
+    assert summary['index_errors'] == 0
+
+
+@pytest.mark.parametrize('failure', ['raises', 'returns_false'])
+def test_failed_index_delete_is_counted_and_exits_1(monkeypatch, failure):
+    def delete(uid, conversation_id, **_kwargs):
+        if failure == 'raises':
+            raise RuntimeError('index down')
+        return False
+
+    monkeypatch.setattr(backfill, 'delete_conversation_index_doc', delete)
+    client = _client()
+    summary = backfill.run_backfill(client, apply=True, page_size=200, start_after=None, limit=None)
+    assert summary['index_errors'] == 1
+    assert client.conversations['users/a/conversations/donor']['discarded'] is True
+
+    monkeypatch.setattr(backfill, 'get_firestore_client', _client)
+    monkeypatch.setattr(sys, 'argv', ['backfill', '--apply'])
+    with pytest.raises(SystemExit) as exit_info:
+        backfill.main()
+    assert exit_info.value.code == 1

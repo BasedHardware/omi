@@ -70,9 +70,23 @@ func TestRemoveDeletesOnlyTheOwnersListedTokens(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	parent := b.Raw.Doc("users/u1")
+	if _, err := parent.Set(ctx, map[string]any{"fcm_token": "gone", "name": "kept"}); err != nil {
+		t.Fatal(err)
+	}
 	store := FirestoreTokens{Docs: b.Store}
 	if err := store.Remove(ctx, "u1", map[string]string{"gone": "NOT_FOUND", "unknown": "NOT_FOUND"}, time.Now()); err != nil {
 		t.Fatal(err)
+	}
+	profile, err := parent.Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := profile.Data()["fcm_token"]; exists || profile.Data()["name"] != "kept" {
+		t.Fatal("legacy cleanup did not preserve the rest of the profile")
+	}
+	if got, err := store.Tokens(ctx, "u1"); err != nil || !slices.Equal(got, []string{"keep"}) {
+		t.Fatalf("tokens left = %v, %v", got, err)
 	}
 	for path, want := range map[string]bool{
 		"users/u1/fcm_tokens/a": false, "users/u1/fcm_tokens/b": true, "users/u1/fcm_tokens/c": false,

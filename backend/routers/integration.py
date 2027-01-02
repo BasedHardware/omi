@@ -39,7 +39,7 @@ from utils.conversations.render import redact_conversation_for_integration
 from utils.conversations import history_gate, media_disclosure, transcribing_hold
 from utils.conversations.memories import process_external_integration_memory
 from utils.conversations.process_conversation import process_conversation
-from utils.conversations.search import search_conversations
+from utils.conversations.search import ConversationSearchUnavailableError, search_conversations
 from utils.other.endpoints import check_rate_limit_inline
 from utils.executors import run_blocking, db_executor, postprocess_executor, critical_executor
 import logging
@@ -57,12 +57,23 @@ REFILL_ROWS = 50
 router = APIRouter()
 
 
+def _charge_read_quota(app_id: str, uid: str, policy_name: str) -> None:
+    # Per-user first, so a caller already refused there does not spend the app-wide bucket.
+    check_rate_limit_inline(f"app:{app_id}:uid:{uid}", policy_name, fail_closed=True)
+    check_rate_limit_inline(f"app:{app_id}", f"{policy_name}_app", fail_closed=True)
+
+
+def _charge_write_quota(app_id: str, uid: str, policy_name: str) -> None:
+    check_rate_limit_inline(f"{app_id}:{uid}", policy_name, fail_closed=True)
+    check_rate_limit_inline(f"app:{app_id}", f"{policy_name}_app", fail_closed=True)
+
+
 @contextmanager
 def _retry_if_unreadable() -> Iterator[None]:
     """An app must not take an unread deletion for the full text or for a shorter list."""
     try:
         yield
-    except ConversationMarkersUnavailable as exc:
+    except (ConversationMarkersUnavailable, ConversationSearchUnavailableError, media_disclosure.CardUnreadable) as exc:
         raise HTTPException(
             status_code=503, detail='Conversations temporarily unavailable', headers={'Retry-After': '2'}
         ) from exc
@@ -110,9 +121,6 @@ async def create_conversation_via_integration(
     if not await run_blocking(critical_executor, verify_api_key, app_id, api_key):
         raise HTTPException(status_code=403, detail="Invalid integration API key")
 
-    # Rate limit per app+user
-    await run_blocking(critical_executor, check_rate_limit_inline, f"{app_id}:{uid}", "integration:conversations")
-
     # Verify if the app exists
     app = await run_blocking(db_executor, apps_utils.get_app_for_execution, app_id, uid)
     if not app:
@@ -127,6 +135,7 @@ async def create_conversation_via_integration(
     # Check if the app has the capability external_integration > action > create_conversation
     if not apps_utils.app_can_create_conversation(app):
         raise HTTPException(status_code=403, detail="App does not have the capability to create conversations")
+    await run_blocking(critical_executor, _charge_write_quota, app_id, uid, "integration:conversations")
 
     # Time
     started_at = (
@@ -187,9 +196,6 @@ def create_memories_via_integration(
     if not verify_api_key(app_id, api_key):
         raise HTTPException(status_code=403, detail="Invalid integrationAPI key")
 
-    # Rate limit per app+user
-    check_rate_limit_inline(f"{app_id}:{uid}", "integration:memories")
-
     # Verify if the app exists
     app = apps_utils.get_app_for_execution(app_id, uid)
     if not app:
@@ -204,6 +210,7 @@ def create_memories_via_integration(
     # Check if the app has the capability external_integration > action > create_memories / create_facts
     if not apps_utils.app_can_create_memories(app):
         raise HTTPException(status_code=403, detail="App does not have the capability to create memories")
+    _charge_write_quota(app_id, uid, "integration:memories")
 
     # Validate that text is provided or explicit facts are provided
     if (not fact_data.text or len(fact_data.text.strip()) == 0) and (
@@ -237,7 +244,7 @@ def get_memories_via_integration(
     app_id: str,
     uid: str,
     limit: int = Query(100, ge=1, le=1000),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=10000),
     authorization: Optional[str] = Header(None),
 ) -> Dict[str, Any]:
     """
@@ -266,6 +273,7 @@ def get_memories_via_integration(
     # Check if the app has the capability to read memories
     if not apps_utils.app_can_read_memories(app):
         raise HTTPException(status_code=403, detail="App does not have the capability to read memories")
+    _charge_read_quota(app_id, uid, "integration:memories_read")
 
     memories = MemoryService(db_client=firestore_db).read(uid, limit=limit, offset=offset)
     memory_items: List[integration_models.MemoryItem] = []
@@ -296,7 +304,7 @@ def get_conversations_via_integration(
     app_id: str,
     uid: str,
     limit: int = Query(100, ge=1, le=1000),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=10000),
     include_discarded: bool = Query(False),
     statuses: List[str] = Query([]),
     start_date: Optional[Union[datetime, str]] = Query(
@@ -307,9 +315,9 @@ def get_conversations_via_integration(
     ),
     max_transcript_segments: int = Query(
         100,
-        ge=-1,
+        ge=0,
         le=1000,
-        description="Maximum number of transcript segments to include per conversation. Use -1 for no limit.",
+        description="Maximum number of transcript segments to include per conversation.",
     ),
     authorization: Optional[str] = Header(None),
 ) -> Dict[str, Any]:
@@ -343,6 +351,7 @@ def get_conversations_via_integration(
     # Check if the app has the capability to read conversations
     if not apps_utils.app_can_read_conversations(app):
         raise HTTPException(status_code=403, detail="App does not have the capability to read conversations")
+    _charge_read_quota(app_id, uid, "integration:conversations_read")
 
     if len(statuses) > MAX_STATUSES_FILTER_VALUES:
         raise HTTPException(status_code=400, detail=f"statuses accepts at most {MAX_STATUSES_FILTER_VALUES} values")
@@ -406,11 +415,7 @@ def get_conversations_via_integration(
             item = integration_models.ConversationItem.model_validate(conv)
 
             # Limit transcript segments
-            if (
-                max_transcript_segments != -1
-                and item.transcript_segments
-                and len(item.transcript_segments) > max_transcript_segments
-            ):
+            if item.transcript_segments and len(item.transcript_segments) > max_transcript_segments:
                 item.transcript_segments = item.transcript_segments[:max_transcript_segments]
 
             # Convert to dict with exclude_none=True to remove null values
@@ -437,9 +442,9 @@ def search_conversations_via_integration(
     search_request: SearchRequest,
     max_transcript_segments: int = Query(
         100,
-        ge=-1,
+        ge=0,
         le=1000,
-        description="Maximum number of transcript segments to include per conversation. Use -1 for no limit.",
+        description="Maximum number of transcript segments to include per conversation.",
     ),
     authorization: Optional[str] = Header(None),
 ) -> Dict[str, Any]:
@@ -469,6 +474,7 @@ def search_conversations_via_integration(
     # Check if the app has the capability to read conversations
     if not apps_utils.app_can_read_conversations(app):
         raise HTTPException(status_code=403, detail="App does not have the capability to read conversations")
+    _charge_read_quota(app_id, uid, "integration:search")
 
     # Convert ISO datetime strings to Unix timestamps if provided
     start_timestamp = None
@@ -508,15 +514,16 @@ def search_conversations_via_integration(
     start_timestamp = history.floor_timestamp(start_timestamp)
 
     # Search conversations
-    search_results = search_conversations(
-        query=search_request.query,
-        page=cast(int, search_request.page),
-        per_page=cast(int, search_request.per_page),
-        uid=uid,
-        include_discarded=cast(bool, search_request.include_discarded),
-        start_date=cast(int, start_timestamp),
-        end_date=cast(int, end_timestamp),
-    )
+    with _retry_if_unreadable():
+        search_results = search_conversations(
+            query=search_request.query,
+            page=cast(int, search_request.page),
+            per_page=cast(int, search_request.per_page),
+            uid=uid,
+            include_discarded=cast(bool, search_request.include_discarded),
+            start_date=cast(int, start_timestamp),
+            end_date=cast(int, end_timestamp),
+        )
 
     # Extract conversation IDs from search results
     conversation_ids = [conv.get('id') for conv in search_results['items']]
@@ -532,7 +539,7 @@ def search_conversations_via_integration(
                 conversation_ids,
                 include_discarded=cast(bool, search_request.include_discarded),
             )
-            full_conversations = media_disclosure.visible_cards(uid, full_conversations)
+            full_conversations = media_disclosure.visible_cards(uid, full_conversations, for_search=True)
 
     # Convert database conversations to integration model
     conversation_items: List[integration_models.ConversationItem] = []
@@ -544,11 +551,7 @@ def search_conversations_via_integration(
             item = integration_models.ConversationItem.model_validate(conv)
 
             # Limit transcript segments
-            if (
-                max_transcript_segments != -1
-                and item.transcript_segments
-                and len(item.transcript_segments) > max_transcript_segments
-            ):
+            if item.transcript_segments and len(item.transcript_segments) > max_transcript_segments:
                 item.transcript_segments = item.transcript_segments[:max_transcript_segments]
 
             conversation_items.append(item)
@@ -631,7 +634,7 @@ def get_tasks_via_integration(
     app_id: str,
     uid: str,
     limit: int = Query(100, ge=1, le=1000),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=10000),
     completed: Optional[bool] = Query(None, description="Filter by completion status"),
     conversation_id: Optional[str] = Query(None, description="Filter by conversation ID"),
     start_date: Optional[Union[datetime, str]] = Query(
@@ -678,6 +681,7 @@ def get_tasks_via_integration(
 
     if not apps_utils.app_can_read_tasks(app):
         raise HTTPException(status_code=403, detail="App does not have the capability to read tasks")
+    _charge_read_quota(app_id, uid, "integration:tasks_read")
 
     if isinstance(start_date, str) and start_date:
         try:

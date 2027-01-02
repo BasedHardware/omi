@@ -21,6 +21,7 @@ import database.screen_activity as screen_activity_db
 from database._client import db as firestore_db, get_firestore_client
 from database.auth import get_user_from_uid
 from utils.memory.memory_service import MemoryService
+from utils.conversations import generation_disclosure
 from utils.conversations.meeting_context import stored_meeting_window
 from utils.conversations.meeting_participants import MeetingRoster
 from utils.conversations.meeting_context_render import (
@@ -39,6 +40,13 @@ MAX_PRIOR_OPEN_ITEMS = 3
 MAX_PRIOR_GIST_CHARACTERS = 300
 PRIOR_MEETING_LOOKBACK_DAYS = 180
 PRIOR_CONVERSATION_PAGE = 60
+PRIOR_MEETING_FIELDS = [
+    *generation_disclosure.CONTEXT_FIELDS,
+    'transcript_correction_overlay',
+    'translation_materializations',
+    'manual_speaker_assignments',
+    'manual_speaker_assignments_compressed',
+]
 MAX_PEOPLE_DOCS = 100
 MAX_SCREEN_ROWS = 80
 
@@ -227,7 +235,11 @@ def _gather_prior_meetings(
         _log_source_failure('meetings', uid, exc)
     try:
         conversations = conversations_db.get_conversations_without_photos(
-            uid, limit=PRIOR_CONVERSATION_PAGE, start_date=window_start, end_date=started_at
+            uid,
+            limit=PRIOR_CONVERSATION_PAGE,
+            start_date=window_start,
+            end_date=started_at,
+            fields=PRIOR_MEETING_FIELDS,
         )
     except Exception as exc:  # noqa: BLE001 - best effort
         _log_source_failure('prior_conversations', uid, exc)
@@ -251,7 +263,7 @@ def _gather_prior_meetings(
         for start, end in sorted(matched_windows, reverse=True)[:MAX_PRIOR_MEETINGS]:
             try:
                 in_window = conversations_db.get_conversations_without_photos(
-                    uid, limit=10, start_date=start, end_date=end
+                    uid, limit=10, start_date=start, end_date=end, fields=PRIOR_MEETING_FIELDS
                 )
             except Exception as exc:  # noqa: BLE001 - best effort
                 _log_source_failure('prior_conversations', uid, exc)
@@ -262,7 +274,7 @@ def _gather_prior_meetings(
 
     current_id = getattr(conversation, 'id', None)
     candidates: list[tuple[datetime, Mapping[str, Any]]] = []
-    for record in conversations or []:
+    for record in generation_disclosure.context(uid, conversations or []):
         if not isinstance(record, Mapping):
             continue
         record_id = record.get('id')
@@ -308,7 +320,7 @@ def _gather_prior_meetings(
                 items: Any = action_items_db.get_action_items(uid, conversation_id=record_id, completed=False, limit=3)
                 open_items = tuple(
                     item['description'].strip()
-                    for item in items or []
+                    for item in generation_disclosure.sourced(uid, items or [], tasks=True)
                     if isinstance(item, Mapping)
                     and isinstance(item.get('description'), str)
                     and item['description'].strip()
@@ -424,7 +436,9 @@ def _gather_memories(uid: str, roster: MeetingRoster) -> tuple[str, ...]:
     except Exception as exc:  # noqa: BLE001 - best effort
         _log_source_failure('memories', uid, exc)
         return ()
-    memories = [record.dict() for record in universal_memories if not record.is_locked]
+    memories = generation_disclosure.sourced(
+        uid, [record.dict() for record in universal_memories if not record.is_locked]
+    )
     lines: list[str] = []
     for memory in memories:
         content = memory.get('content')

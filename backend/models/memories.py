@@ -180,7 +180,7 @@ class Memory(BaseModel):
     def get_memories_as_str(memories: Sequence[Any]) -> str:
         result = ''
         for f in memories:
-            content = getattr(f, 'content', '')
+            content = (getattr(f, 'content', '') or '')[:500]
             created_at = getattr(f, 'created_at', None)
             if isinstance(created_at, datetime):
                 date_str = created_at.strftime('%Y-%m-%d %H:%M:%S UTC')

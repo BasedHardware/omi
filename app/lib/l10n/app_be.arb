@@ -1543,7 +1543,7 @@
     "@searchingForDevices": {
         "description": "Status text while scanning for Bluetooth devices"
     },
-    "devicesFoundNearby": "{count} {count, plural, =1{DEVICE} other{DEVICES}} FOUND NEARBY",
+    "devicesFoundNearby": "{count} {count, plural, =1{прылада} other{прылады}} побач",
     "@devicesFoundNearby": {
         "placeholders": {
             "count": {
@@ -1551,7 +1551,7 @@
             }
         }
     },
-    "pairingSuccessful": "СПАЎВАННЕ ПРАЙШЛО ПАСПЯХОВА",
+    "pairingSuccessful": "Вы падключаны!",
     "errorConnectingAppleWatch": "Памылка пры падлучэнні да Apple Watch: {error}",
     "@errorConnectingAppleWatch": {
         "placeholders": {
@@ -1592,7 +1592,7 @@
     "@backgroundActivity": {
         "description": "Title for background activity permission"
     },
-    "backgroundActivityDesc": "Каб Omi працягваў запіс, калі экран выключаны або вы пераключаецеся на іншую праграму.",
+    "backgroundActivityDesc": "Omi можа працягваць запіс, калі экран выключаны або вы карыстаецеся іншай праграмай.",
     "@backgroundActivityDesc": {
         "description": "Description for background activity permission"
     },
@@ -1731,7 +1731,7 @@
     "@enterYourName": {
         "description": "Hint text for name input field"
     },
-    "speakTranscribeSummarize": "Гавярыце. Расшыфруйце. Рэзюміруйце.",
+    "speakTranscribeSummarize": "Вы гаворыце. Omi робіць нататкі.",
     "@speakTranscribeSummarize": {
         "description": "Tagline or slogan on the welcome/auth screen"
     },
@@ -1763,23 +1763,23 @@
     "@appleWatchSetup": {
         "description": "Title for Apple Watch setup page"
     },
-    "permissionRequestedExclaim": "Дазвол запрошаны!",
+    "permissionRequestedExclaim": "Верніцеся да Apple Watch",
     "@permissionRequestedExclaim": {
         "description": "Title when permission has been requested"
     },
-    "microphonePermission": "Дазвол мікрафона",
+    "microphonePermission": "Дазвольце Omi чуць вас",
     "@microphonePermission": {
         "description": "Title for microphone permission section"
     },
-    "permissionGrantedNow": "Дазвол дадзены! Зараз:\n\nАдкрыйце прыкладанне Omi на вашым гадзінніку і дакніце \"Прадоўжыць\" ніжэй",
+    "permissionGrantedNow": "Адкрыйце Omi на Apple Watch, а потым націсніце «Працягнуць» тут.",
     "@permissionGrantedNow": {
         "description": "Instructions after permission is granted"
     },
-    "needMicrophonePermission": "Нам трэба дазвол мікрафона.\n\n1. Дакніце \"Дайце дазвол\"\n2. Дазвольце на вашым iPhone\n3. Прыкладанне на гадзінніку затворыцца\n4. Адкрыйце яго і дакніце \"Прадоўжыць\"",
+    "needMicrophonePermission": "Omi патрэбен доступ да мікрафона, каб запісваць размовы. Націсніце «Працягнуць», а потым выберыце, ці дазваляць доступ на вашым iPhone. Калі Omi закроецца на гадзінніку, адкрыйце яго зноў.",
     "@needMicrophonePermission": {
         "description": "Instructions for granting microphone permission"
     },
-    "grantPermissionButton": "Дайце дазвол",
+    "grantPermissionButton": "Працягнуць",
     "@grantPermissionButton": {
         "description": "Button to request permission"
     },
@@ -1787,7 +1787,7 @@
     "@needHelp": {
         "description": "Link to help dialog"
     },
-    "troubleshootingSteps": "Развязанне праблем:\n\n1. Пераканайцеся, што Omi ўстаноўлена на вашым гадзінніку\n2. Адкрыйце прыкладанне Omi на вашым гадзінніку\n3. Поўкайце спливаючае акно дазвола\n4. Дакніце \"Дазволіць\" пры запыте\n5. Прыкладанне на гадзінніку затворыцца - адкрыйце яго\n6. Вярніцеся і дакніце \"Прадоўжыць\" на вашым iPhone",
+    "troubleshootingSteps": "Усталюйце і адкрыйце Omi на гадзінніку. Дазвольце доступ да мікрафона, калі хочаце запісваць. Калі праграма закроецца, адкрыйце яе зноў. Потым націсніце «Працягнуць» на iPhone.",
     "@troubleshootingSteps": {
         "description": "Troubleshooting instructions for watch setup"
     },
@@ -1798,11 +1798,11 @@
     "@recordingStartedSuccessfully": {
         "description": "Success message"
     },
-    "permissionNotGrantedYet": "Дазвол яшчэ не дадзены. Калі ласка, пераканайцеся, што вы дадзілі доступ мікрафона і адкрылі прыкладанне на вашым гадзінніку.",
+    "permissionNotGrantedYet": "Omi ўсё яшчэ патрэбен доступ да мікрафона. Праверце налады, потым зноў адкрыйце Omi на гадзінніку.",
     "@permissionNotGrantedYet": {
         "description": "Error message when permission is missing"
     },
-    "errorRequestingPermission": "Памылка пры запыце дазвола: {error}",
+    "errorRequestingPermission": "Не ўдалося запытаць доступ да мікрафона. Паспрабуйце яшчэ раз.",
     "@errorRequestingPermission": {
         "description": "Error message for permission request failure",
         "placeholders": {
@@ -1811,7 +1811,7 @@
             }
         }
     },
-    "errorStartingRecording": "Памылка пры пачатку запісу: {error}",
+    "errorStartingRecording": "Не ўдалося праверыць злучэнне з Apple Watch. Паспрабуйце яшчэ раз.",
     "@errorStartingRecording": {
         "description": "Error message for recording start failure",
         "placeholders": {
@@ -1824,7 +1824,7 @@
     "@selectPrimaryLanguage": {
         "description": "Title for language selection dialog"
     },
-    "languageBenefits": "Omi выкарыстоўвае гэту мову для расшыфроўкі, рэзюме і ўспамінаў.",
+    "languageBenefits": "Omi будзе запісваць тое, што вы кажаце, і ствараць зводкі і ўспаміны на гэтай мове.",
     "@languageBenefits": {
         "description": "Explanation of why language selection matters"
     },
@@ -5829,7 +5829,7 @@
     "@iveInstalledAndOpenedTheApp": {
         "description": "Button text confirming user has installed and opened the app"
     },
-    "unableToOpenWatchApp": "Не ўдалося адкрыць прыложэнне Apple Watch. Калі ласка, ручнічна адкрыйце прыложэнне Watch на вашым Apple Watch і ўсталяйце Omi з секкіі \"Даступныя Прыложэнні\".",
+    "unableToOpenWatchApp": "Адкрыйце праграму Watch на iPhone. Знайдзіце Omi ў раздзеле «Даступныя праграмы» і націсніце «Усталяваць».",
     "@unableToOpenWatchApp": {
         "description": "Error message when Watch app cannot be opened automatically"
     },
@@ -5837,7 +5837,7 @@
     "@appleWatchConnectedSuccessfully": {
         "description": "Success message when Apple Watch connects"
     },
-    "appleWatchNotReachable": "Apple Watch яшчэ недаступна. Калі ласка, пераканайцеся, што прыложэнне Omi адкрыто на вашых гадзінках.",
+    "appleWatchNotReachable": "Не ўдалося злучыцца з Apple Watch. Адкрыйце Omi на гадзінніку і паспрабуйце яшчэ раз.",
     "@appleWatchNotReachable": {
         "description": "Error message when Apple Watch is not reachable"
     },
@@ -10325,7 +10325,7 @@
     "deviceTutorial": "Як карыстацца Omi",
     "deviceOnboardingAskQuestionTitle": "Задайце Omi пытанне",
     "deviceOnboardingAskQuestionSubtitle": "Націсніце кнопку адзін раз, задайце пытанне, а пасля скончыўшы націсніце зноў",
-    "deviceOnboardingProcessingQuestion": "Апрацоўка вашага пытання…",
+    "deviceOnboardingProcessingQuestion": "Думаю…",
     "deviceOnboardingListening": "Слухаю…",
     "deviceOnboardingTurnOffTitle": "Выключыць",
     "deviceOnboardingTurnOnTitle": "Уключыць",
@@ -10339,7 +10339,7 @@
     "deviceRecordingAfterSetup": "Пасля наладкі двойчы націсніце кнопку Omi, каб пачаць запіс.",
     "deviceRecordingAutomatic": "Заўсёды",
     "deviceRecordingAutomaticHint": "Omi запісвае аўтаматычна.",
-    "deviceRecordingChoiceFailed": "Не ўдалося пацвердзіць стан запісу. Праверце злучэнне і паўтарыце спробу.",
+    "deviceRecordingChoiceFailed": "Не ўдалося пацвердзіць, ці запісвае Omi. Праверце злучэнне і паспрабуйце яшчэ раз.",
     "deviceRecordingChoiceTitle": "Калі Omi павінен запісваць?",
     "deviceRecordingOnDemand": "Па націсканні",
     "deviceRecordingOnDemandHint": "Калі тэлефон падключаны, двойчы націсніце кнопку Omi для пачатку запісу або паўзы.",
@@ -11091,7 +11091,7 @@
     "speakerLabelEarlierMatches": "{count, plural, =1{Ёсць у 1 ранейшай размове} other{Ёсць у ранейшых размовах: {count}}}",
     "speakerLabelText": "{part, select, likely{Магчыма} soundsLike{Падобна на {name}} notPerson{Не {name}} alsoTitle{Гэта таксама {name}?} alsoBody{Omi знайшоў такі ж голас у ранейшых размовах.} confirmed{Вы пацвердзілі гэту пазнаку} other{Праглядзець}}",
     "speakerLabelTalkTime": "{duration} гэтага голасу",
-    "findDeviceNoneTitle": "Omi не знойдзены",
+    "findDeviceNoneTitle": "Не ўдалося знайсці ваш Omi",
     "findDeviceNoneMessage": "Уключыце яго і трымайце побач з тэлефонам.",
     "startupFailedDetails": "Падрабязнасці",
     "couldNotLoadApiKeys": "Не ўдалося загрузіць ключы API.",
@@ -11409,7 +11409,7 @@
     "pairingBluetoothPermission": "Allow Bluetooth access for Omi in Settings, then try again.",
     "pairingNearbyPermission": "Allow Nearby devices access for Omi in Settings, then try again.",
     "pairingLocationPermission": "Allow location access for Omi in Settings so this phone can find your device, then try again.",
-    "pairingNotFoundOrDropped": "Couldn't reach your Omi. Make sure it's charged, close to your phone, and its light is blinking, then try again.",
+    "pairingNotFoundOrDropped": "Праверце, што Omi зараджаны і яго індыкатар чырвоны. Трымайце яго побач з телефонам і паспрабуйце яшчэ раз.",
     "pairingBondRecovery": "Forget Omi in your phone’s Bluetooth settings, then try pairing again.",
     "pairingHowTo": "How to pair",
     "firstCaptureWatchInstructions": "Open Omi on your Apple Watch and tap Record. Allow microphone access if asked. Your capture will sync to Omi on this phone.",
@@ -11743,7 +11743,7 @@
     "trialUpsellRenewalTerms": "Праз {days} дзён пачнецца платны план па цане ніжэй, калі вы не адменіце раней. Адмяніць можна ў «Параметры > План і выкарыстанне».",
     "trialUpsellClaim": "Атрымаць {days} дзён пробна",
     "settingsUpgradeTrialSubtitle": "Пачніце бясплатны перыяд на {days} дзён",
-    "pairingPowerOnTitle": "Уключыце Omi",
+    "pairingPowerOnTitle": "Уключыце свой Omi",
     "pairingPowerOnSubtitle": "Націсніце кнопку адзін раз і трымайце побач з тэлефонам.",
     "walkthroughBackgroundRecordingNote": "Гатова. Omi будзе запісваць вашы размовы ў фоне.",
     "noThanks": "Не, дзякуй",
@@ -12301,7 +12301,7 @@
     "pairingClosedCheckLight": "Няма святла? Націсніце кнопку адзін раз, каб уключыць яго.",
     "pairingClosedCheckCharge": "Святла ўсё яшчэ няма? Зарадзіце яго некалькі хвілін.",
     "pairingClosedCheckNear": "Паднясіце прыладу да тэлефона і паспрабуйце яшчэ раз.",
-    "pairingPickerClosed": "Акно спалучэння закрыта.",
+    "pairingPickerClosed": "Прыладу не выбрана.",
     "syncCardNoNewRecordings": "Няма новых запісаў для сінхранізацыі",
     "localAudioKeepRecentConfirmTitle": "Захоўваць толькі апошнія 7 дзён?",
     "pairingSetupFailed": "Не ўдалося завяршыць наладжванне. Трымайце прыладу побач з тэлефонам і паспрабуйце яшчэ раз.",
@@ -12334,7 +12334,7 @@
     "speakerClipStop": "Спыніць фрагмент",
     "localAudioKeepAlwaysSubtitle": "Усе запісы застаюцца на гэтым тэлефоне.",
     "firstMemoryTranscriptPlaceholder": "Вашы словы будуць з'яўляцца тут, пакуль вы гаворыце.",
-    "pairingPickerUnavailable": "Не ўдалося адкрыць акно спалучэння. Паспрабуйце яшчэ раз праз хвіліну.",
+    "pairingPickerUnavailable": "Не ўдалося пачаць злучэнне. Паспрабуйце яшчэ раз праз хвіліну.",
     "pairingLookingForDevice": "Пошук вашай прылады…",
     "localAudioKeepRecentConfirmAction": "Выдаліць старэйшае аўдыя",
     "firstMemoryMicrophoneNeeded": "Omi патрэбны мікрафон, каб вас чуць.",
@@ -12362,7 +12362,7 @@
     "pairingWakeStepClose": "Трымайце прыладу побач з тэлефонам, затым націсніце «Працягнуць».",
     "pairingChooseDifferentDevice": "Выберыце іншую прыладу",
     "pairingStillConnecting": "Падключэнне ўсё яшчэ выконваецца… Праверце, ці гарыць чырвонае святло і ці знаходзіцца прылада зусім побач з тэлефонам.",
-    "pairingSwitchingDevice": "Спыняем гэту прыладу…",
+    "pairingSwitchingDevice": "Завяршаем гэта злучэнне…",
     "pairingHelpTitle": "Дапамога са спалучэннем",
     "pairingHelpLightTitle": "Што азначае святло",
     "pairingHelpLightRed": "Чырвонае: прылада ўключана і гатовая да спалучэння",
@@ -12415,7 +12415,7 @@
     "pairingRemoveDevice": "Выдаліць з Omi",
     "pairingRemoveDeviceFailed": "Не ўдалося выдаліць гэту прыладу. Паспрабуйце яшчэ раз або выдаліце яе ў Параметрах > Omi > Аксесуары.",
     "pairingPairNewDevice": "Спалучыць новую прыладу",
-    "pairingNewDeviceHint": "Прылады, ужо наладжаныя на гэтым тэлефоне, пералічаны вышэй і не з'явяцца пры спалучэнні новай прылады. Няма ў спісе? Уключыце яе, трымайце побач з тэлефонам, а потым спалучыце.",
+    "pairingNewDeviceHint": "Ужо падключалі раней? Выберыце яго вышэй. Для новай прылады ўключыце яе і трымайце побач з телефонам.",
     "voiceSetupTitle": "Навучыце Omi распазнаваць галасы",
     "voiceSetupProgress": "Выканана: {done}/{total}",
     "voiceSetupReadyTitle": "Распазнаванне голасу ўключана",
@@ -12912,11 +12912,11 @@
     "freshSamplePlace": "Кава з Sam",
     "freshSamplePlaceDetail": "Цэнтр горада · 10:30",
     "freshNotificationsOffTitle": "Паведамленні выключаны",
-    "freshNotificationsOffBody": "Вы не даведаецеся, калі будзе гатовы вынік размовы або задача.",
+    "freshNotificationsOffBody": "Вы не атрымаеце апавяшчэнняў, калі зводкі або задачы будуць гатовы.",
     "freshLocationOffTitle": "Месцазнаходжанне выключана",
     "freshLocationOffBody": "У размовах не будзе відаць, дзе яны адбыліся.",
     "freshTurnOnInSettings": "Уключыць у наладах",
-    "freshContinueWithout": "Працягнуць без гэтага",
+    "freshContinueWithout": "Усё роўна працягнуць",
     "freshMoreLanguages": "Іншыя мовы",
     "freshRedLightReady": "Чырвонае святло азначае гатоўнасць да падключэння.",
     "freshKickerTour": "Знаёмства",
@@ -12930,9 +12930,9 @@
     "freshVoiceHeadphonesDetail": "Прыватна, толькі ў вашых вушах",
     "freshVoiceAlwaysDetail": "Дынамік тэлефона, калі няма навушнікаў",
     "freshKickerPower": "Укл. і выкл.",
-    "freshTurnOffTitle": "Пакажам, як выключыць Omi",
+    "freshTurnOffTitle": "Выключыце свой Omi",
     "freshTurnOffDetail": "Святло гасне, і Omi выключаецца",
-    "freshTurnOnTitle": "Пакажам, як уключыць Omi",
+    "freshTurnOnTitle": "Зноў уключыце свой Omi",
     "freshTurnOnPress": "Націсніце кнопку адзін раз",
     "freshTurnOnDetail": "Omi вібруе і зноў пачынае запіс",
     "freshLightBlue": "Сіняе",
@@ -13031,5 +13031,19 @@
     "batteryFirstChargeFullValue": "Каля 45–60 хвілін",
     "batteryFirstChargeUnplugTip": "Падчас зараджання паказ можа заставацца схаваным, пакуль вы не зняце Omi з зараднай прылады хоць на імгненне.",
     "useLocationInChat": "Выкарыстоўваць месцазнаходжанне ў чаце",
-    "useLocationInChatDesc": "Абагульвайце сваё месцазнаходжанне з чатам Omi і пошукам у інтэрнэце для мясцовых адказаў, напрыклад аб надвор'і і бліжэйшых месцах."
+    "useLocationInChatDesc": "Абагульвайце сваё месцазнаходжанне з чатам Omi і пошукам у інтэрнэце для мясцовых адказаў, напрыклад аб надвор'і і бліжэйшых месцах.",
+    "pairingTurnBluetoothOn": "Уключыць Bluetooth",
+    "pairingAndroidBluetoothOff": "Bluetooth выключаны. Уключыце яго, каб знайсці ваш Omi.",
+    "pairingBluetoothWaiting": "Omi пачне пошук, як толькі Bluetooth будзе гатовы.",
+    "pairingBluetoothUnavailable": "Праверце налады Bluetooth на тэлефоне і паспрабуйце яшчэ раз.",
+    "pairingNearbyDevices": "Дазволіць прылады побач",
+    "pairingNearbyReason": "Omi патрэбны гэты дазвол, каб знайсці вашу носімую прыладу і падключыцца да яе.",
+    "pairingLocationReason": "Гэтая версія Android патрабуе доступу да месцазнаходжання, каб знайсці ваш Omi.",
+    "pairingNearbySettings": "У Параметрах націсніце «Дазволы» і дазвольце прылады побач для Omi.",
+    "pairingLocationSettings": "У Параметрах націсніце «Дазволы» і дазвольце месцазнаходжанне для Omi падчас выкарыстання дадатка.",
+    "pairingBluetoothOffTitle": "Уключыце Bluetooth",
+    "pairingBluetoothWaitingTitle": "Чакаем Bluetooth",
+    "pairingBluetoothUnavailableTitle": "Bluetooth недаступны",
+    "setupGetOmiDevice": "Купіць Omi",
+    "pairingErrorTryAgain": "Не ўдалося падключыцца. Паспрабуем яшчэ раз."
 }

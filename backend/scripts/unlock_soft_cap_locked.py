@@ -32,6 +32,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 # Keep the documented direct-script invocation usable from any working directory.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from database.action_item_fence import fenced_action_item_commit
+from database.batch_privacy_write_fence import install_write_fence
 from database.operator_firestore import migration_firestore_client
 
 # firebase_admin ships partial/py.typed stubs that surface as partially-unknown
@@ -75,6 +76,9 @@ def count_locked(db: Any, uid: str, collection_name: str) -> int:
 
 def unlock_collection(db: Any, uid: str, collection_name: str) -> int:
     """Unlock all documents with is_locked=True. Returns count unlocked."""
+    if collection_name == 'conversations':
+        # This standalone migration constructs its client outside database._client.
+        install_write_fence()
     ref = db.collection('users').document(uid).collection(collection_name)
     query = ref.where(filter=FieldFilter('is_locked', '==', True))
 

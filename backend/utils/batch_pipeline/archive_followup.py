@@ -15,7 +15,7 @@ from config.record_audio import record_identity
 from database import archive_links as links, conversation_tombstones as tombstones, session_audio_purge_jobs as jobs
 from database._client import get_firestore_client
 from database.sync_content_documents import sync_content_document
-from utils.executors import run_blocking, storage_executor, sync_executor
+from utils.executors import batch_serving_executor, run_blocking, storage_executor
 from utils.other import storage
 from utils.other.private_sync_get_metrics import Reader, object_get_reader
 
@@ -94,9 +94,9 @@ def _owe_delivered(client, tx, uid, deleted):
     pending = []
     for cid in deleted:
         mark = marks.document(cid).get(transaction=tx).to_dict() or {}
-        # A source removed with its conversation says so instead of answering for voice samples.
-        by_owner = tombstones.ERASES_VOICE_SAMPLES in mark or tombstones.ERASED_WITH in mark
-        if not by_owner or mark.get('kept_by_merge'):
+        # A later cascade adds ERASED_WITH without clearing the earlier merge flag.
+        direct = tombstones.ERASES_VOICE_SAMPLES in mark and not mark.get('kept_by_merge')
+        if not direct and tombstones.ERASED_WITH not in mark:
             continue
         ref = jobs.originals_ref(client, uid, cid)
         pending.append((ref, cid, ref.get(transaction=tx).to_dict() or {}))
@@ -448,7 +448,11 @@ def _current_report(work):
 
 async def _review_with_lease(db, lease):
     # The supervisor normally renews between sweeps. A shared page can use its entire 30-second lease.
-    if lease is not None and lease.seconds_left() <= 10 and not await run_blocking(sync_executor, lease.acquire):
+    if (
+        lease is not None
+        and lease.seconds_left() <= 10
+        and not await run_blocking(batch_serving_executor(), lease.acquire)
+    ):
         clear_report()
         return
     review = asyncio.create_task(run_blocking(storage_executor, revisit_shared, db, datetime.now(timezone.utc)))
@@ -457,7 +461,7 @@ async def _review_with_lease(db, lease):
             done, _ = await asyncio.wait([review], timeout=10)
             if done:
                 break
-            if not await run_blocking(sync_executor, lease.acquire):
+            if not await run_blocking(batch_serving_executor(), lease.acquire):
                 clear_report()
                 break
     finally:

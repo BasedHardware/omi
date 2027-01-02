@@ -16,12 +16,14 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
 
 // The recorded HTTP call supplies the tool arguments and expected structured
 // result. Exercise the adapter with that same owner, clock and signing key.
 func TestSpeechSearchPython(t *testing.T) {
-	host := os.Getenv("FIRESTORE_EMULATOR_HOST")
+	t.Parallel()
+	host := docstoretest.Host()
 	if host == "" {
 		if os.Getenv("TEST_FIRESTORE_REQUIRED") == "1" {
 			t.Fatal("Firestore emulator required")
@@ -34,6 +36,7 @@ func TestSpeechSearchPython(t *testing.T) {
 	}
 	for _, file := range files {
 		t.Run(filepath.Base(file), func(t *testing.T) {
+			t.Parallel()
 			raw, err := os.ReadFile(file)
 			if err != nil {
 				t.Fatal(err)

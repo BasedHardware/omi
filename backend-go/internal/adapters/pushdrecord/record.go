@@ -234,7 +234,7 @@ func (s Store) Begin(ctx context.Context, uid, cid, token string) (registered, l
 
 func (s Store) persistBegin(tx *docstore.Tx, ref docstore.Ref, uid, cid string, fields, patch row) error {
 	if fields["record_seal_engine"] == "go" && patch[closedField] == false {
-		if err := s.observeState(tx, uid, cid, "open"); err != nil {
+		if err := s.observeOpen(tx, uid, cid, fields); err != nil {
 			return err
 		}
 	}
@@ -331,7 +331,7 @@ func (s Store) renewToken(tx *docstore.Tx, ref docstore.Ref, uid, cid, token str
 		}
 	}
 	updateSessions(fields, patch, sessions)
-	return closed || partial || elapsed || !exists, updateRecording(tx, ref, uid, cid, patch)
+	return closed || partial || elapsed || !exists, s.persistBegin(tx, ref, uid, cid, fields, patch)
 }
 
 // Clear releases this producer after a successful drain. A missing exact

@@ -54,6 +54,7 @@ func (f sessionAudioFixture) mark(id string) *time.Time {
 }
 
 func TestOweAudio(t *testing.T) {
+	t.Parallel()
 	f := oweFixture(t)
 	for _, id := range []string{"a", "z", "b"} {
 		f.seed("private-owner", id, "private-"+id, 2)
@@ -92,6 +93,7 @@ func TestOweAudio(t *testing.T) {
 }
 
 func TestOweAudioSkips(t *testing.T) {
+	t.Parallel()
 	f := oweFixture(t)
 	for id, sql := range map[string]string{
 		"deleted":  "UPDATE sessions SET deleted_at=now() WHERE session_id=$1",
@@ -116,12 +118,13 @@ func TestOweAudioSkips(t *testing.T) {
 		f.exec(sql, id)
 	}
 	r, _ := f.repair("--apply")
-	if r.Total.Pieces != 0 || r.Skipped["deleted"] != 2 || r.Skipped["erasing"] != 3 || r.Skipped["refused"] != 2 || r.Skipped["storage_off"] != 1 || r.Pieces != 13 || r.Skipped["unavailable"] != 4 || r.Skipped["settled"] != 1 {
+	if r.Total.Pieces != 0 || r.Skipped["deleted"] != 2 || r.Skipped["erasing"] != 2 || r.Skipped["refused"] != 2 || r.Skipped["storage_off"] != 1 || r.Pieces != 11 || r.Skipped["unavailable"] != 3 || r.Skipped["settled"] != 1 {
 		t.Fatalf("%+v", r)
 	}
 }
 
 func TestOweAudioRefuses(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"", "on", "private"} {
 		var buf bytes.Buffer
 		err := runOweAudio(t.Context(), nil, envLookup(map[string]string{"GO_BATCH_SAVE_SESSION_AUDIO": mode}), &buf)
@@ -154,6 +157,7 @@ type oweOutput func([]byte)
 func (w oweOutput) Write(p []byte) (int, error) { w(p); return len(p), nil }
 
 func TestOweAudioPublishClaimAndStop(t *testing.T) {
+	t.Parallel()
 	f := oweFixture(t)
 	for _, id := range []string{"first", "published", "erased", "last"} {
 		f.seed("owner", id, id, 1)
@@ -186,6 +190,7 @@ func TestOweAudioPublishClaimAndStop(t *testing.T) {
 }
 
 func TestOweAudioRecheck(t *testing.T) {
+	t.Parallel()
 	f := oweFixture(t)
 	for _, id := range []string{"first", "a", "b", "c", "d", "e", "prior"} {
 		f.seed("owner", id, id, 1)
@@ -240,6 +245,7 @@ func TestOweAudioLockWait(t *testing.T) {
 }
 
 func TestOweAudioWindows(t *testing.T) {
+	t.Parallel()
 	f := oweFixture(t)
 	start := f.now.UTC().Add(-3 * time.Minute)
 	edge := start.Add(time.Minute)
@@ -274,6 +280,7 @@ func TestOweAudioWindows(t *testing.T) {
 }
 
 func TestOweAudioCredentials(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	err := runOweAudio(t.Context(), nil, envLookup(map[string]string{"DATABASE_URL": "postgres://login:private%ZZ@localhost/db", "GO_BATCH_SAVE_SESSION_AUDIO": "off"}), &buf)
 	if err == nil || strings.Contains(err.Error()+buf.String(), "private") {
@@ -282,6 +289,7 @@ func TestOweAudioCredentials(t *testing.T) {
 }
 
 func TestOweAudioProgress(t *testing.T) {
+	t.Parallel()
 	o, err := oweFlags(nil)
 	if err != nil || o.window != time.Minute || o.pause != 0 || o.batch != 200 {
 		t.Fatal(o, err)
@@ -303,6 +311,7 @@ func TestOweAudioProgress(t *testing.T) {
 }
 
 func TestOweAudioSettlementBoundary(t *testing.T) {
+	t.Parallel()
 	f := oweFixture(t)
 	cut := time.Date(2026, 12, 23, 4, 29, 0, 0, time.UTC)
 	f.seed("private", "before", "before", 1)

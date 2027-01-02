@@ -567,20 +567,22 @@ def ledger(strict, monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('set_aside', [False, True])
+@pytest.mark.parametrize('set_aside', [False, True, pytest.param(None, id='clean')])
 async def test_a_recording_its_owner_deleted_does_not_block_the_rebuild(owner, strict, set_aside):
     """Its words are in a card already. Once it is set aside, that card stays as it is."""
     sources, rows = lunch()
     sources[5].update({'v3_owner_deleted': True} if set_aside else {})
     owner(*sources, *rows)
-    strict.rows['users', UID, 'deleted_conversations', 'r5'] = {'client_session_id': 's'}
+    marked = set_aside is not None
+    if marked:
+        strict.rows['users', UID, 'deleted_conversations', 'r5'] = {'client_session_id': 's'}
     before = conversations(strict)
     outcome, report = await rederive()
     after = conversations(strict)
     assert outcome == 'committed' and after['c0']['v3_rederive_live_run'] == RUN
-    assert report.get('protected_source_blocked', 0) == set_aside
-    assert (after['c5'] == before['c5']) == set_aside
-    assert after['c0']['v3_recording_ids'] == [f'r{i}' for i in range(5 if set_aside else 6)]
+    assert report.get('protected_source_blocked', 0) == marked
+    assert (after['c5'] == before['c5']) == marked
+    assert after['c0']['v3_recording_ids'] == [f'r{i}' for i in range(5 if marked else 6)]
 
 
 @pytest.mark.asyncio
@@ -1262,7 +1264,9 @@ async def test_app_delete_purges_a_stopped_attempt_prior(
         'get_conversation_raw_snapshot',
         lambda uid, cid: strict.rows.get(path(cid)),
     )
-    monkeypatch.setattr(conversation_frame_evidence.conversations_db, 'get_conversation_photos', lambda *a: [])
+    monkeypatch.setattr(
+        conversation_frame_evidence.conversations_db, 'get_conversation_photos', lambda *a, include_pixels=True: []
+    )
     for method in (
         'list_all_frame_request_storage_ids',
         'persist_conversation_frame_deletion_outbox',

@@ -85,7 +85,7 @@ func memoryCount(tx docstore.TenantReadTx) (int64, error) {
 	return tx.CountChildren("memories")
 }
 
-func excluding(tx docstore.TenantReadTx, collection, key string, filters ...docstore.Filter) (int64, error) {
+func excluding(tx reader, collection, key string, filters ...docstore.Filter) (int64, error) {
 	total, err := tx.CountChildren(collection, filters...)
 	if err != nil {
 		return 0, err

@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Internal iOS MetricKit exit-metric, diagnostic-payload, disk-ring, and native Crashlytics non-fatal telemetry plumbing with no user-visible UI or behavior changes."
+}

@@ -1725,14 +1725,14 @@ class AppLocalizationsSl extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'DEVICES',
-      one: 'DEVICE',
+      other: 'naprave',
+      one: 'naprava',
     );
-    return '$count $_temp0 FOUND NEARBY';
+    return '$count $_temp0 v bližini';
   }
 
   @override
-  String get pairingSuccessful => 'PARJENJE USPEŠNO';
+  String get pairingSuccessful => 'Povezava je vzpostavljena!';
 
   @override
   String errorConnectingAppleWatch(String error) {
@@ -1765,7 +1765,8 @@ class AppLocalizationsSl extends AppLocalizations {
   String get backgroundActivity => 'Aktivnost v ozadju';
 
   @override
-  String get backgroundActivityDesc => 'Da Omi nadaljuje snemanje, ko je zaslon izklopljen ali preklopite aplikacijo.';
+  String get backgroundActivityDesc =>
+      'Omi lahko nadaljuje s snemanjem, ko je zaslon izklopljen ali ko uporabljaš drugo aplikacijo.';
 
   @override
   String get locationAccess => 'Dostop do lokacije';
@@ -1874,7 +1875,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get whatsYourName => 'Kako se imenujete?';
 
   @override
-  String get speakTranscribeSummarize => 'Govorite. Pretvorite v besedilo. Povzemite.';
+  String get speakTranscribeSummarize => 'Ti govoriš. Omi dela zapiske.';
 
   @override
   String get signInWithApple => 'Prijavite se s Apple';
@@ -1898,51 +1899,46 @@ class AppLocalizationsSl extends AppLocalizations {
   String get appleWatchSetup => 'Namestitev Apple Watch';
 
   @override
-  String get permissionRequestedExclaim => 'Dovoljenka je bila zahtevana!';
+  String get permissionRequestedExclaim => 'Nazaj na Apple Watch';
 
   @override
-  String get microphonePermission => 'Dovoljenka mikrofona';
+  String get microphonePermission => 'Dovoli Omi, da te sliši';
 
   @override
-  String get permissionGrantedNow =>
-      'Dovoljenka je bila odobrena! Zdaj:\n\nOdprite aplikacijo Omi na uri in tapnite »Nadaljuj« spodaj';
+  String get permissionGrantedNow => 'Odpri Omi na Apple Watch in tapni Nadaljuj tukaj.';
 
   @override
   String get needMicrophonePermission =>
-      'Potrebujemo dovoljenka za mikrofon.\n\n1. Tapnite »Dodelite dovoljenka«\n2. Dovolite na iPhonu\n3. Aplikacija na uri se bo zaprla\n4. Ponovno jo odprite in tapnite »Nadaljuj«';
+      'Omi potrebuje dostop do mikrofona za snemanje pogovorov. Tapni Nadaljuj, nato pa na iPhonu izberi, ali želiš dovoliti dostop. Če se Omi zapre na uri, ga znova odpri.';
 
   @override
-  String get grantPermissionButton => 'Dodelite dovoljenka';
+  String get grantPermissionButton => 'Nadaljuj';
 
   @override
   String get needHelp => 'Potrebujete pomoč?';
 
   @override
   String get troubleshootingSteps =>
-      'Odpravljanje težav:\n\n1. Prepričajte se, da je Omi nameščen na vaši uri\n2. Odprite aplikacijo Omi na vaši uri\n3. Poiščite okno dovoljenke\n4. Tapnite »Dovoli« ko je prikazano\n5. Aplikacija na uri se bo zaprla - ponovno jo odprite\n6. Pridite nazaj in tapnite »Nadaljuj« na iPhonu';
+      'Namesti in odpri Omi na uri. Če želiš snemati, dovoli dostop do mikrofona. Če se aplikacija zapre, jo znova odpri. Nato tapni Nadaljuj na iPhonu.';
 
   @override
   String get recordingStartedSuccessfully => 'Snemanje je uspešno začeto!';
 
   @override
   String get permissionNotGrantedYet =>
-      'Dovoljenka še ni odobrena. Prosimo prepričajte se, da ste dovolili dostop do mikrofona in ponovno odprli aplikacijo na uri.';
+      'Omi še vedno potrebuje dostop do mikrofona. Preveri nastavitve in nato znova odpri Omi na uri.';
 
   @override
-  String errorRequestingPermission(String error) {
-    return 'Napaka pri zahtevanju dovoljenke: $error';
-  }
+  String get errorRequestingPermission => 'Dostopa do mikrofona nismo mogli zahtevati. Poskusi znova.';
 
   @override
-  String errorStartingRecording(String error) {
-    return 'Napaka pri začetku snemanja: $error';
-  }
+  String get errorStartingRecording => 'Povezave z Apple Watch nismo mogli preveriti. Poskusi znova.';
 
   @override
   String get selectPrimaryLanguage => 'Izberite svoj primarni jezik';
 
   @override
-  String get languageBenefits => 'Omi to jezik uporablja za transkripcije, povzetke in spomine.';
+  String get languageBenefits => 'Omi bo zapisal, kar poveš, in ustvaril povzetke in spomine v tem jeziku.';
 
   @override
   String get whatsYourPrimaryLanguage => 'Kaj je vaš primarni jezik?';
@@ -5034,14 +5030,14 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get unableToOpenWatchApp =>
-      'Ni mogoče odpreti Apple Watch aplikacijo. Prosimo, ročno odprite Watch aplikacijo na svojem Apple Watch in namestite Omi iz razdelka \"Razpoložljive aplikacije\".';
+      'Odpri aplikacijo Watch na iPhonu. Poišči Omi med razpoložljivimi aplikacijami in tapni Namesti.';
 
   @override
   String get appleWatchConnectedSuccessfully => 'Apple Watch je bil uspešno povezan!';
 
   @override
   String get appleWatchNotReachable =>
-      'Apple Watch je še vedno nedostopen. Prosimo, prepričajte se, da je aplikacija Omi odprta na vaši uri.';
+      'Povezave z Apple Watch ni bilo mogoče vzpostaviti. Odpri Omi na uri in poskusi znova.';
 
   @override
   String errorCheckingConnection(String error) {
@@ -9379,7 +9375,7 @@ class AppLocalizationsSl extends AppLocalizations {
       'Enkrat pritisnite gumb, izgovorite vprašanje in ko končate, znova pritisnite';
 
   @override
-  String get deviceOnboardingProcessingQuestion => 'Obdelujem vaše vprašanje …';
+  String get deviceOnboardingProcessingQuestion => 'Razmišljam…';
 
   @override
   String get deviceOnboardingListening => 'Poslušam …';
@@ -9421,8 +9417,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get deviceRecordingAutomaticHint => 'Omi snema samodejno.';
 
   @override
-  String get deviceRecordingChoiceFailed =>
-      'Stanja snemanja ni bilo mogoče potrditi. Preverite povezavo in poskusite znova.';
+  String get deviceRecordingChoiceFailed => 'Nismo mogli potrditi, ali Omi snema. Preveri povezavo in poskusi znova.';
 
   @override
   String get deviceRecordingChoiceTitle => 'Kdaj naj Omi snema?';
@@ -12185,7 +12180,7 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
-  String get findDeviceNoneTitle => 'Omi ni bil najden';
+  String get findDeviceNoneTitle => 'Nismo našli tvojega Omi';
 
   @override
   String get findDeviceNoneMessage => 'Vklopite ga in ga držite blizu telefona.';
@@ -13259,7 +13254,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get pairingNotFoundOrDropped =>
-      'Couldn\'t reach your Omi. Make sure it\'s charged, close to your phone, and its light is blinking, then try again.';
+      'Preveri, ali je tvoj Omi napolnjen in ali lučka sveti rdeče. Drži ga blizu telefona in poskusi znova.';
 
   @override
   String get pairingBondRecovery => 'Forget Omi in your phone’s Bluetooth settings, then try pairing again.';
@@ -14442,7 +14437,7 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
-  String get pairingPowerOnTitle => 'Vklopi Omi';
+  String get pairingPowerOnTitle => 'Vklopi svoj Omi';
 
   @override
   String get pairingPowerOnSubtitle => 'Enkrat pritisni gumb in ga imej blizu telefona.';
@@ -15974,7 +15969,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get pairingClosedCheckNear => 'Pridržite napravo ob telefonu in poskusite znova.';
 
   @override
-  String get pairingPickerClosed => 'Okno za povezovanje je bilo zaprto.';
+  String get pairingPickerClosed => 'Nobena naprava ni izbrana.';
 
   @override
   String get pairingReadyTitle => 'Vaša naprava Omi je pripravljena';
@@ -16025,7 +16020,7 @@ class AppLocalizationsSl extends AppLocalizations {
       'Povezava ni uspela. Preverite, ali lučka sveti rdeče in ali je naprava ob telefonu, ali pa izberite drugo napravo.';
 
   @override
-  String get pairingPickerUnavailable => 'Okna za povezovanje ni bilo mogoče odpreti. Poskusite znova čez trenutek.';
+  String get pairingPickerUnavailable => 'Povezovanja nismo mogli začeti. Poskusi znova čez trenutek.';
 
   @override
   String get pairingSetupFailed => 'Nastavitev ni bila dokončana. Naprava naj bo blizu telefona, nato poskusite znova.';
@@ -16286,7 +16281,7 @@ class AppLocalizationsSl extends AppLocalizations {
       'Še vedno se povezuje… Preverite, ali lučka sveti rdeče in ali je naprava tik ob telefonu.';
 
   @override
-  String get pairingSwitchingDevice => 'Ustavljanje te naprave…';
+  String get pairingSwitchingDevice => 'Prekinjam to povezavo…';
 
   @override
   String get pairingHelpTitle => 'Pomoč pri seznanjanju';
@@ -16458,7 +16453,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Naprave, ki so že nastavljene na tem telefonu, so navedene zgoraj in ne bodo prikazane med seznanjanjem nove naprave. Je ni na seznamu? Vklopite jo, držite jo blizu telefona in jo seznanite.';
+      'Naprava že povezana? Izberi jo zgoraj. Novo napravo vklopi in jo drži blizu telefona.';
 
   @override
   String get voiceSetupTitle => 'Naučite Omi prepoznavati glasove';
@@ -18277,7 +18272,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get freshNotificationsOffTitle => 'Obvestila so izklopljena';
 
   @override
-  String get freshNotificationsOffBody => 'Ne boste vedeli, kdaj je pripravljen povzetek ali naloga.';
+  String get freshNotificationsOffBody => 'Opozoril ne boš prejel, ko bodo povzetki ali naloge pripravljeni.';
 
   @override
   String get freshLocationOffTitle => 'Lokacija je izklopljena';
@@ -18289,7 +18284,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get freshTurnOnInSettings => 'Vklopi v nastavitvah';
 
   @override
-  String get freshContinueWithout => 'Nadaljuj brez tega';
+  String get freshContinueWithout => 'Vseeno nadaljuj';
 
   @override
   String get freshMoreLanguages => 'Več jezikov';
@@ -18331,13 +18326,13 @@ class AppLocalizationsSl extends AppLocalizations {
   String get freshKickerPower => 'Vklop in izklop';
 
   @override
-  String get freshTurnOffTitle => 'Pokazali vam bomo, kako izklopite Omi';
+  String get freshTurnOffTitle => 'Izklopi svoj Omi';
 
   @override
   String get freshTurnOffDetail => 'Lučka ugasne in Omi se izklopi';
 
   @override
-  String get freshTurnOnTitle => 'Pokazali vam bomo, kako vklopite Omi';
+  String get freshTurnOnTitle => 'Znova vklopi svoj Omi';
 
   @override
   String get freshTurnOnPress => 'Enkrat pritisnite gumb';
@@ -18699,4 +18694,48 @@ class AppLocalizationsSl extends AppLocalizations {
   @override
   String get useLocationInChatDesc =>
       'Delite svojo lokacijo s klepetom Omi in spletnim iskanjem za lokalne odgovore, kot so vreme in bližnji kraji.';
+
+  @override
+  String get pairingTurnBluetoothOn => 'Vklopite Bluetooth';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'Bluetooth je izklopljen. Vklopite ga, da najdete svoj Omi.';
+
+  @override
+  String get pairingBluetoothWaiting => 'Omi bo začel iskati, takoj ko bo Bluetooth pripravljen.';
+
+  @override
+  String get pairingBluetoothUnavailable => 'Preverite nastavitve Bluetooth v telefonu in poskusite znova.';
+
+  @override
+  String get pairingNearbyDevices => 'Dovolite naprave v bližini';
+
+  @override
+  String get pairingNearbyReason => 'Omi potrebuje to dovoljenje, da poišče vašo nosljivo napravo in se z njo poveže.';
+
+  @override
+  String get pairingLocationReason => 'Ta različica Androida potrebuje dostop do lokacije, da najde vaš Omi.';
+
+  @override
+  String get pairingNearbySettings =>
+      'V Nastavitvah tapnite Dovoljenja in dovolite aplikaciji Omi dostop do naprav v bližini.';
+
+  @override
+  String get pairingLocationSettings =>
+      'V Nastavitvah tapnite Dovoljenja in dovolite aplikaciji Omi dostop do lokacije med uporabo aplikacije.';
+
+  @override
+  String get pairingBluetoothOffTitle => 'Vklopite Bluetooth';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'Čakanje na Bluetooth';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth ni na voljo';
+
+  @override
+  String get setupGetOmiDevice => 'Kupi Omi';
+
+  @override
+  String get pairingErrorTryAgain => 'Nismo se mogli povezati. Poskusimo še enkrat.';
 }

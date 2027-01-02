@@ -21,6 +21,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import pytest
 from google.api_core.exceptions import NotFound
+from google.cloud import firestore
 
 os.environ.setdefault(
     "ENCRYPTION_SECRET",
@@ -78,7 +79,11 @@ class _Ref:
         self._store.events.append(('update', self.path, dict(patch)))
         if self.path not in self._store.docs:
             raise NotFound(self.path)
-        self._store.docs[self.path].update(patch)
+        for key, value in patch.items():
+            if value is firestore.DELETE_FIELD:
+                self._store.docs[self.path].pop(key, None)
+            else:
+                self._store.docs[self.path][key] = value
         self._store.touch(self.path)
 
     def delete(self) -> None:
@@ -172,11 +177,11 @@ class TaskFirestore:
         self.events.append(('batch',))
         return _Batch(immediate=False, events=self.events)
 
-    def transaction(self) -> _Batch:
+    def transaction(self, max_attempts: Optional[int] = None) -> _Batch:
         self.events.append(('transaction',))
         return _Batch(immediate=True, events=self.events)
 
-    def get_all(self, refs):
+    def get_all(self, refs, **kwargs):
         return [ref.get() for ref in refs]
 
     def tasks(self, conversation_id: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
@@ -224,6 +229,7 @@ class World:
     def __init__(self, monkeypatch):
         self.monkeypatch = monkeypatch
         self.store = TaskFirestore()
+        monkeypatch.setattr('database._client._firestore_client', self.store)
         self.default_app = 'todoist'
         self.deferred = False
         self.queue: List[Callable[[], None]] = []
@@ -463,6 +469,7 @@ def test_real_vector_write_fence_failure_prevents_reprocess_delivery(world, monk
     monkeypatch.setattr(
         process_conversation, 'upsert_action_item_vectors_batch', vector_db.upsert_action_item_vectors_batch
     )
+    monkeypatch.setattr(vector_db, 'owner_index', lambda raw, uid, **kwargs: raw)
     monkeypatch.setattr(vector_db, 'index', SimpleNamespace(upsert=lambda **kwargs: None))
     monkeypatch.setattr(vector_db, 'embeddings', SimpleNamespace(embed_documents=lambda texts: [[0.0] for _ in texts]))
 

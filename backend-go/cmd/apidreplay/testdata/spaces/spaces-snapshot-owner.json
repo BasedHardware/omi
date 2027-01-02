@@ -1,0 +1,68 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "env": {
+      "DIRECTORY_ROUTING_MODE": "new_owners",
+      "SPACES_SYNC_API_ENABLED": "true"
+    },
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "cache:cGxhbmU6djE6dWlkLXRlc3QtdzE=": "{\"plane\": \"cell\", \"epoch\": \"fixture-epoch\"}",
+      "plane:epoch:v1:uid-test-w1": "fixture-epoch"
+    }
+  },
+  "id": "spaces-snapshot-owner",
+  "normalize": [],
+  "python": {
+    "commit": "69b67993062728fb07afadb9241b30b4f06fc3ae",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "spaces.snapshot-owner"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "entries": [],
+      "epoch": 1,
+      "head": 0,
+      "next_page_token": null,
+      "rows": []
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "rl:spaces:snapshot:uid-test-w1": {
+        "ttl": 3600,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 200
+  },
+  "unit": "spaces",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/spaces/uid-test-w1/snapshot",
+    "query": []
+  }
+}

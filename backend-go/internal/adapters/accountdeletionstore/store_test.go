@@ -189,7 +189,7 @@ func TestPortableSnapshotLeavesEarlyRecordingsOut(t *testing.T) {
 		put(t, b, "users/owner/memory_items/"+id, api.Record{"content": "harbor", "promotion": mark})
 	}
 	for id, mark := range map[string]api.Record{
-		"flag": {"pre_pairing_quarantined": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"}, "gone": {"deleted": true},
+		"flag": {"pre_pairing_quarantined": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"}, "gone": {"deleted": true}, "withdrawn": {"v3_owner_deleted": true}, "withdrawn-at": {"v3_owner_deleted": time.Now()},
 	} {
 		mark["title"] = "harbor"
 		put(t, b, "users/owner/conversations/"+id, mark)

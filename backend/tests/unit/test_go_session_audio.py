@@ -753,6 +753,21 @@ def test_other_audio_at_the_same_start_is_saved_whole_beside_it(store, first, se
     assert store.created[1].name.endswith('.001.opus') and float(store.created[1].metadata['v2_start']) == START + 0.001
 
 
+def test_stalled_clock_keeps_distinct_pieces_until_all_51_names_are_taken(store, world):
+    expected = {}
+    for ms in range(51):
+        pcm = _sound(ms, 0.1)
+        assert store(pcm) == 'stored'
+        expected[f'chunks/{UID}/{CID}/{START + ms / 1000:.3f}.opus'] = hashlib.sha256(pcm).hexdigest()
+        if ms == 14:
+            assert {name: meta['pcm_sha256'] for name, meta in world.bucket.metadata.items()} == expected
+
+    generations = world.bucket.generations.copy()
+    assert store(_sound(51, 0.1)) == 'conflict'
+    assert world.bucket.generations == generations
+    assert {name: meta['pcm_sha256'] for name, meta in world.bucket.metadata.items()} == expected
+
+
 @pytest.mark.parametrize('samples', [8, 9, 16000])
 def test_a_rest_too_short_for_its_own_name_is_saved_beside_it(store, samples):
     silence = bytes(2 * samples)

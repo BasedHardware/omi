@@ -2,6 +2,17 @@
 
 from database.firestore_query_types import FirestoreIndexField, FirestoreQueryFilter, FirestoreQuerySpec
 
+# Firestore index readiness imports this module with only the standard library.
+# Keep in sync with database.conversation_disclosure.WITHDRAWAL_FIELDS.
+WITHDRAWAL_FIELDS = (
+    'is_deleted',
+    'v3_owner_deleted',
+    'v3_recording_text_erased',
+    'v3_text_erased',
+    'v3_audio_erased',
+    'v3_audio_purge_pending',
+)
+
 
 def _asc(path: str) -> FirestoreIndexField:
     return FirestoreIndexField(path, order='ASCENDING')
@@ -14,8 +25,18 @@ def _desc(path: str) -> FirestoreIndexField:
 # What the deletion rule reads from a card (utils/conversations/media_disclosure.py). No response carries these.
 MCP_DELETION_RULE_FIELD_PATHS = (
     'v3_recording_ids',
-    'v3_audio_erased',
-    'v3_audio_purge_pending',
+    'claims',
+    'deleted_spans',
+    'send_blocked_spans',
+    'sync_merged_from',
+    'sync_content_revision',
+    'sync_live_target',
+    'has_sync_speech',
+    'has_sync_speech_revision',
+    # record_lane_owner is a gated presentation input and must survive until the status is projected.
+    'external_data.merge_metadata',
+    'merge_target_job_id',
+    *WITHDRAWAL_FIELDS,
     'v3_derived',
     'capture_time_trust',
     'manual_end',

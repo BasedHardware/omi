@@ -4,21 +4,22 @@ from copy import copy
 import hashlib
 import json
 from datetime import datetime, timedelta, timezone
-from math import isfinite
+from math import ceil, isfinite
 
 from google.api_core.exceptions import GoogleAPICallError, RetryError
 from google.cloud.firestore_v1 import FieldFilter
 
-from database import conversation_tombstones as tombstones
+from database import conversation_tombstones as tombstones, disclosure_memo, memory_source_diagnostics as diagnostics
 from database.conversation_merge_policy import source_has_merge_receipt
 from database._client import get_firestore_client
 from database.conversation_disclosure import DECISIONS, cut_windows, own_windows, instant
 from database.recording_cuts import SEND_BLOCKED, recording_ids, shows_deletion
+from utils.conversations.disclosure_probes import PROBE_FIELDS, Probes
 from utils.conversations.v3 import Conflict, sync_offset, sync_repeats
-from utils.other.list_budget import ListReadBudgetExhausted
+from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 
-PROBE_FIELDS = ('deleted_spans', SEND_BLOCKED)
 _MASK = (*PROBE_FIELDS, 'started_at', 'finished_at', 'owner_uid', 'recording', 'claims', 'data_protection_level')
+_MEMORY_MASK = tuple(field for field in _MASK if field != 'claims')
 _TRANSCRIPT = ('transcript_segments', 'transcript_segments_compressed')
 READ_ERRORS = (GoogleAPICallError, RetryError, TimeoutError)
 _LIMIT = 129
@@ -47,6 +48,7 @@ class Sources(dict):
         self.budget = budget
         self.records = {}
         self.incomplete = False
+        self.unreadable_windows = []
         self.retryable = False
 
     def record(self, cid):
@@ -59,7 +61,8 @@ class Sources(dict):
                 timeout = min(2.0, self.budget.rpc_timeout()) if self.budget else 2.0
                 doc = self.markers.document(cid).get(field_paths=_MARK, timeout=timeout, retry=None)
                 self.records[cid] = dict(doc.to_dict() or {}, accepted=doc.create_time)
-            except _READ_ERRORS:
+            except _READ_ERRORS as error:
+                diagnostics.note_read(error, cid)
                 self.records[cid] = None
         if self.records[cid] is None:
             self.incomplete = self.retryable = True
@@ -78,7 +81,7 @@ def has_sync(row):
             and type(row['has_sync_speech_revision']) is type(revision)
             and row['has_sync_speech_revision'] == revision
         )
-    return any(isinstance(s, dict) and sync_repeats.is_sync(s, row) for s in lines)
+    return sync_repeats.has_sync(row)
 
 
 def needs_evidence(row, *, cards=False):
@@ -176,11 +179,37 @@ def overlaps_any(row, sources):
         return True
 
 
-def probe(uid, field, timeout, *, client=None):
+def page_probes(uid, rows, budget, markers):
+    def windows():
+        targets = [row for row in rows if not row.get('is_locked') and needs_evidence(row, cards=True)]
+        return _windows(targets, cards=True)
+
+    return Probes(uid, None, budget, windows, markers=markers)
+
+
+def probe(uid, field, timeout, *, client=None, limit=65, live=False):
     client = client if client is not None else get_firestore_client()
+    probes = None if live or field not in PROBE_FIELDS else Probes(uid, client, None, None)
+    if probes is not None and probes.skipped:
+        return []
     coll = client.collection('users').document(uid).collection('conversations')
     query = coll.where(filter=FieldFilter(field, '!=', []))
-    return list(query.select(_MASK).limit(65).stream(timeout=timeout, retry=None))
+    docs = list(query.select(_MASK).limit(limit).stream(timeout=timeout, retry=None))
+    if probes is not None:
+        probes.finish_presence(bool(docs))
+    return docs
+
+
+def has_cuts(uid, client):
+    probes = Probes(uid, client, None, None)
+    if probes.skipped:
+        return False
+    for field in PROBE_FIELDS:
+        if probe(uid, field, 2.0, client=client, limit=1, live=True):
+            probes.finish_presence(True)
+            return True
+    probes.finish({}, True)
+    return False
 
 
 def _filter_markers(client, loaded, near, intersecting):
@@ -200,7 +229,8 @@ def _filter_markers(client, loaded, near, intersecting):
         for doc in docs:
             if doc.exists:
                 loaded.records[doc.id] = dict(doc.to_dict(), accepted=doc.create_time)
-    except _READ_ERRORS:
+    except _READ_ERRORS as error:
+        diagnostics.note_read(error)
         loaded.incomplete = loaded.retryable = True
     # Missing or unread markers cannot clear a cut. Keep the normal selection path.
     for rid, spans in intersecting.items():
@@ -231,9 +261,26 @@ def _interval_state(raw, cuts):
     return state
 
 
-def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None, transaction=None, prefetched=None):
+def evidence(
+    uid,
+    rows,
+    *,
+    client=None,
+    budget=None,
+    cards=False,
+    versions=None,
+    transaction=None,
+    prefetched=None,
+    search_cards=False,
+    isolate_windows=False,
+):
     """Incomplete sources still prove what they hold. Two separate queries include documents that lack the other field."""
-    targets = [r for r in rows if needs_evidence(r, cards=cards)]
+    # Search summaries can predate sync hints. Only a current negative hint rules out copies without lines.
+    if search_cards:
+        cards = True
+        targets = [r for r in rows if not r.get('is_locked') and has_sync(r)]
+    else:
+        targets = [r for r in rows if needs_evidence(r, cards=cards)]
     if not targets and transaction is None:
         return {}
 
@@ -251,19 +298,64 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
         for state in recheck['near'].values():
             fields.update(kind for (kind, _), _ in state['cuts'])
 
+    # Decoded memory sources need both cut fields. Their target windows
+    # already include claims. A prefetched 65-row probe must keep its own cap.
+    memory_budget = None
+    if (
+        isinstance(budget, ListReadBudget)
+        and budget.route == 'memories'
+        and not budget.scan_cap_enabled
+        and not cards
+        and versions is None
+        and transaction is None
+        and prefetched is None
+    ):
+        memory_budget = budget
+    probe_limit = _LIMIT if memory_budget is not None else 65
+
     def read(query, limit, field=None):
         mask = (*_MASK, *_TRANSCRIPT) if fields and (field is None or field in fields) else _MASK
+        allowed = limit
+        if memory_budget is not None:
+            mask = _MEMORY_MASK
+            allowed = min(limit, memory_budget.remaining_documents)
+            if not allowed:
+                memory_budget.mark_exhausted('documents')
+                raise ListReadBudgetExhausted('documents')
         timeout = min(2.0, budget.rpc_timeout()) if budget else 2.0
         options = {} if transaction is None else {'transaction': transaction}
-        docs = list(query.select(mask).limit(limit).stream(timeout=timeout, retry=None, **options))
+        docs = list(query.select(mask).limit(allowed).stream(timeout=timeout, retry=None, **options))
         if budget:
             budget.charge(max(1, len(docs)))
+            if len(docs) == allowed < limit:
+                # A budget-shortened full page cannot prove the end of a scan.
+                budget.mark_exhausted('documents')
+                raise ListReadBudgetExhausted('documents')
         return docs
 
     loaded = None
+    pending: set[str] = set()
     try:
         client = client if client is not None else get_firestore_client()
         coll = client.collection('users').document(uid).collection('conversations')
+        memo = None
+        if transaction is None and versions is None:
+            if isinstance(prefetched, Probes):
+                if prefetched.uid != uid:
+                    prefetched = None
+                else:
+                    memo = prefetched
+            elif not prefetched:
+                memo = Probes(uid, client, budget, lambda: _windows(targets, cards=cards))
+            if memo is not None and memo.skipped.intersection(PROBE_FIELDS):
+                if memo.result == 'hit_clean' or (
+                    memo.lookup
+                    and memo.lookup.payload
+                    and disclosure_memo.disjoint(
+                        lambda: _windows(targets, cards=cards), memo.lookup.payload['cut_windows']
+                    )
+                ):
+                    return {}
         loaded = Sources(coll.parent, budget)
         found = {}
         overflow = recheck is not None and recheck['bounded']
@@ -274,16 +366,19 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
                 if prefetched is not None and versions is None and transaction is None and field in prefetched:
                     docs = prefetched[field]
                 else:
-                    docs = read(coll.where(filter=FieldFilter(field, '!=', [])), 65, field)
-            except _READ_ERRORS:
+                    docs = read(coll.where(filter=FieldFilter(field, '!=', [])), probe_limit, field)
+            except _READ_ERRORS as error:
+                diagnostics.note_read(error)
                 if transaction is not None:
                     raise
                 loaded.incomplete = loaded.retryable = True
                 continue
             probes.append(field)
-            overflow |= len(docs) == 65
+            overflow |= len(docs) == probe_limit
             found.update((doc.id, doc) for doc in docs)
         if not found and versions is None:
+            if memo is not None:
+                memo.finish(found, not unavailable(loaded))
             return loaded
         windows = recheck['windows'] if recheck else _windows(targets, cards=cards and versions is None)
         if recheck and overflow and not recheck['bounded']:
@@ -304,6 +399,10 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
                 scans[at - 1 : at + 1] = [(scans[at - 1][0], scans[at][1])]
             # Each split can cost one extra partial page, even for an empty scan.
             cap = _PAGES + len(scans) - 1
+            if memory_budget is not None:
+                # Each continuation consumes a full page. Allow one final
+                # short page per scan, all charged to the same request budget.
+                cap = ceil(memory_budget.remaining_documents / _LIMIT) + len(scans) - 1
             pages = recheck['pages'] if recheck else cap
             used = 0
             for left, right in scans:
@@ -312,15 +411,24 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
                 while used < pages:
                     try:
                         docs = read(query, _LIMIT)
-                    except _READ_ERRORS:
+                    except _READ_ERRORS as error:
+                        diagnostics.note_read(error)
                         if transaction is not None:
                             raise
                         loaded.retryable = True
                         pages = used
                         break
                     used += 1
-                    window_ids.update(doc.id for doc in docs)
-                    found.update((doc.id, doc) for doc in docs)
+                    if versions is not None:
+                        window_ids.update(doc.id for doc in docs)
+                    for doc in docs:
+                        if memory_budget is not None:
+                            # Do not retain a dense window of unrelated rows.
+                            # Keep malformed values for cut_windows to reject.
+                            data = doc.to_dict()
+                            if all(data.get(key, []) == [] for key in PROBE_FIELDS):
+                                continue
+                        found[doc.id] = doc
                     if len(docs) < _LIMIT:
                         covered += 1
                         break
@@ -330,6 +438,8 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
             # A concurrent insertion can push an entire later window past the
             # page cap. Loss of coverage must invalidate even an empty selection.
             if covered != len(scans):
+                if used == cap:
+                    diagnostics.note('evidence_window_limit')
                 loaded.incomplete = True
         near, states, intersecting = {}, {}, {}
         for rid, doc in found.items():
@@ -340,10 +450,27 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
                 if not hits:
                     continue
             except (ValueError, OverflowError):
+                # A malformed interval cannot release speech, but a reliable recording clock
+                # still bounds the affected cards. Keep transaction evidence conservative.
+                if versions is None and transaction is None and raw.get('recording') is True:
+                    left, right = instant(raw.get('started_at')), instant(raw.get('finished_at'))
+                    if left < right:
+                        if any(left < end and right > start for start, end in windows):
+                            diagnostics.note('damaged_deletion_evidence', rid)
+                            if isolate_windows:
+                                loaded.unreadable_windows.append((left, right))
+                            else:
+                                loaded.incomplete = True
+                        continue
+                diagnostics.note('damaged_deletion_evidence', rid)
                 loaded.incomplete = True
                 continue
             if raw.get('owner_uid', uid) != uid or raw.get('data_protection_level') == 'private':
-                loaded.incomplete = True
+                diagnostics.note('evidence_restricted')
+                if isolate_windows:
+                    loaded.unreadable_windows.extend(cuts)
+                else:
+                    loaded.incomplete = True
                 continue
             if versions is not None:
                 if any(
@@ -372,6 +499,8 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
         ids = list(near)
         for at in range(0, len(ids), _BATCH):
             batch = [near[rid] for rid in ids[at : at + _BATCH]]
+            if diagnostics.active():
+                pending = set(ids[at : at + _BATCH])
             docs = (
                 batch
                 if transaction is not None
@@ -383,7 +512,10 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
                 )
             )
             for doc in docs:
+                if pending:
+                    pending.discard(doc.id)
                 if not doc.exists or doc.update_time != near[doc.id].update_time:
+                    diagnostics.note('evidence_changed', doc.id)
                     continue
                 raw = doc.to_dict()
                 if recheck and doc.id in recheck.get('unread', ()):
@@ -413,7 +545,12 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
                         states[doc.id]['lines'] = hashlib.sha256(json.dumps(inputs).encode()).digest()
                     else:
                         list(_timed(source))
-                except TranscriptPointerFetchError:
+                except _READ_ERRORS as error:
+                    # A timeout decoding this recording is distinct from a timeout fetching the remaining batch.
+                    diagnostics.note_read(error, doc.id)
+                    raise
+                except TranscriptPointerFetchError as error:
+                    diagnostics.note_read(error, doc.id)
                     continue
                 except (
                     TranscriptPointerError,
@@ -422,16 +559,31 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
                     TypeError,
                     ValueError,
                     OverflowError,
-                ):
-                    loaded.incomplete = True
+                ) as error:
+                    reason = (
+                        'transcript_unavailable'
+                        if isinstance(error, TranscriptPointerError)
+                        else 'damaged_deletion_evidence'
+                    )
+                    diagnostics.note(reason, doc.id)
+                    if isolate_windows and versions is None and transaction is None:
+                        loaded.unreadable_windows.extend(cut_windows(near[doc.id].to_dict()))
+                    else:
+                        loaded.incomplete = True
                 else:
                     if lines:
                         loaded[doc.id] = source
                 del near[doc.id]
+            if pending:
+                diagnostics.note('short_read', min(pending))
+                pending.clear()
         if transaction is None and near:
             loaded.incomplete = loaded.retryable = True
+        if memo is not None:
+            memo.finish(found, not overflow and not unavailable(loaded))
         return loaded
-    except _READ_ERRORS:
+    except _READ_ERRORS as error:
+        diagnostics.note_read(error, next(iter(pending)) if len(pending) == 1 else None)
         if transaction is not None:
             raise
         if loaded is None:
@@ -445,8 +597,28 @@ def evidence(uid, rows, *, client=None, budget=None, cards=False, versions=None,
         return loaded
 
 
+def for_row(sources, row):
+    """Isolate unreadable recordings without repeating the page's probes for every card."""
+    windows = getattr(sources, 'unreadable_windows', ())
+    if not windows:
+        return sources
+    try:
+        start, end = _row_window(row)
+        if any(left < end and right > start for left, right in windows):
+            return sources
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return sources
+    from copy import copy
+
+    subset = copy(sources)
+    subset.unreadable_windows = []
+    return subset
+
+
 def unavailable(sources):
-    return can_retry(sources) or getattr(sources, 'incomplete', False)
+    return (
+        can_retry(sources) or getattr(sources, 'incomplete', False) or bool(getattr(sources, 'unreadable_windows', ()))
+    )
 
 
 def can_retry(sources):
@@ -505,13 +677,25 @@ def matching_lines(row, sources, *, builder=False):
             continue
         sync.append(dict(start=a, end=b, text=s['text'], segment=s, conversation_id=row['id']))
     sync.sort(key=lambda line: line['start'])
+    # A page may span months. Only compare groups that could reach a timed
+    # sync line even after clock alignment. Keep the entire group when it
+    # intersects, since dropping individual lines would change phrase order.
+    reach = sync_repeats.WINDOW + timedelta(seconds=sync_offset.ANCHOR_REACH)
     covers = {}
     for rid, other in sources.items():
         if rid == row['id'] or rid in (row.get('v3_recording_ids') or ()):
             continue
         for cid, a, b, text in _cut_lines(other):
-            covers.setdefault(cid, []).append(sync_repeats.Cover(a, b, text))
-    for cid, candidates in covers.items():
+            covers.setdefault(cid, []).append((a, b, text))
+    if sync and not builder:
+        start, end = sync[0]['start'], max(line['end'] for line in sync)
+        covers = {
+            cid: lines
+            for cid, lines in covers.items()
+            if any(a - end <= reach and start - b <= reach for a, b, _ in lines)
+        }
+    for cid, lines in covers.items():
+        candidates = [sync_repeats.Cover(a, b, text) for a, b, text in lines]
         # An unplaced line has no trustworthy offset. Require identical words on a nearby cut.
         for segment, (a, b) in unplaced:
             tokens = sync_repeats.Cover(a, b, segment['text']).tokens

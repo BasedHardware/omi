@@ -258,6 +258,7 @@ def test_hosted_memory_window_suppresses_deleted_sources_after_retry(hosted_memo
     hosted_memory_client.get_all.side_effect = [
         DeadlineExceeded('marker timeout'),
         [SimpleNamespace(id='visible', exists=False), SimpleNamespace(id='deleted', exists=True)],
+        [SimpleNamespace(id='visible', exists=False)],
     ]
     result = memories.get_memories('owner', {}, MEMORY_CONTEXT)
     assert [row['id'] for row in result['memories']] == ['visible']

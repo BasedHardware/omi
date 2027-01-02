@@ -25,7 +25,6 @@ import 'package:omi/services/capture/capture_external_actions.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/ui/ui.dart';
-import 'package:omi/utils/reliability_experiments.dart';
 
 import '../helpers/home_fixture_env.dart';
 import '../support/surface_render.dart';
@@ -133,8 +132,6 @@ void main() {
     final now = LiveRunningLength.now();
     final serverStart = now.subtract(const Duration(seconds: 12));
     if (uploadDevice != null) {
-      ReliabilityExperiments.overrideForTesting({'end_button_by_device'});
-      addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
       final own = LiveConversationEndButton.ownDeviceId;
       LiveConversationEndButton.ownDeviceId = () => 'ios_here';
       addTearDown(() => LiveConversationEndButton.ownDeviceId = own);

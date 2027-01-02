@@ -20,7 +20,8 @@ func (s *Store) CheckMove(ctx context.Context, call apix.Call, id string) error 
 		row, _, err := readOwnerRow(tx, owner, id,
 			"id", "deleted", "sync_merged_into", "pre_pairing_quarantined", "home_hidden_reason",
 			"is_locked", "recording", "status", "discarded", "dream_duplicate_of",
-			"record_lane_owner", "deferred", "transcript_segments_compressed", "created_at", "transcript_segments.format")
+			"record_lane_owner", "deferred", "transcript_segments_compressed", "created_at", "transcript_segments.format",
+			"is_deleted", "v3_owner_deleted", "v3_recording_text_erased", "v3_text_erased", "v3_audio_erased", "v3_audio_purge_pending")
 		if err != nil {
 			return err
 		}

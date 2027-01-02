@@ -1701,11 +1701,17 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String devicesFoundNearby(int count) {
-    return '근처에서 $count개의 기기 발견';
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '개의 기기',
+      one: '개의 기기',
+    );
+    return '$count $_temp0가 근처에서 발견되었습니다';
   }
 
   @override
-  String get pairingSuccessful => '페어링 성공';
+  String get pairingSuccessful => '연결되었습니다!';
 
   @override
   String errorConnectingAppleWatch(String error) {
@@ -1737,7 +1743,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get backgroundActivity => '백그라운드 활동';
 
   @override
-  String get backgroundActivityDesc => '화면이 꺼져 있거나 다른 앱으로 전환해도 Omi가 계속 기록하도록 합니다.';
+  String get backgroundActivityDesc => '화면이 꺼져 있거나 다른 앱을 사용할 때에도 Omi는 계속 녹음할 수 있습니다.';
 
   @override
   String get locationAccess => '위치 접근';
@@ -1839,7 +1845,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get whatsYourName => '이름이 무엇인가요?';
 
   @override
-  String get speakTranscribeSummarize => '말하기. 변환. 요약.';
+  String get speakTranscribeSummarize => '말씀하시면 Omi가 메모합니다.';
 
   @override
   String get signInWithApple => 'Apple로 로그인';
@@ -1863,49 +1869,45 @@ class AppLocalizationsKo extends AppLocalizations {
   String get appleWatchSetup => 'Apple Watch 설정';
 
   @override
-  String get permissionRequestedExclaim => '권한 요청됨!';
+  String get permissionRequestedExclaim => 'Apple Watch로 돌아가기';
 
   @override
-  String get microphonePermission => '마이크 권한';
+  String get microphonePermission => 'Omi가 내 말을 듣게 하기';
 
   @override
-  String get permissionGrantedNow => '권한이 부여되었습니다! 이제:\n\n워치에서 Omi 앱을 열고 아래의 \"계속\"을 탭하세요';
+  String get permissionGrantedNow => 'Apple Watch에서 Omi를 연 후 여기서 \'계속\'을 탭하세요.';
 
   @override
   String get needMicrophonePermission =>
-      '마이크 권한이 필요합니다.\n\n1. \"권한 부여\" 탭\n2. iPhone에서 허용\n3. 워치 앱이 닫힙니다\n4. 다시 열고 \"계속\" 탭';
+      'Omi가 대화를 녹음하려면 마이크 접근 권한이 필요합니다. \'계속\'을 탭한 후 iPhone에서 접근을 허용할지 선택하세요. 워치에서 Omi가 종료되면 다시 열어 주세요.';
 
   @override
-  String get grantPermissionButton => '권한 부여';
+  String get grantPermissionButton => '계속';
 
   @override
   String get needHelp => '도움이 필요하신가요?';
 
   @override
   String get troubleshootingSteps =>
-      '문제 해결:\n\n1. 워치에 Omi가 설치되어 있는지 확인\n2. 워치에서 Omi 앱 열기\n3. 권한 팝업 찾기\n4. 메시지가 나타나면 \"허용\" 탭\n5. 워치의 앱이 닫힙니다 - 다시 열기\n6. 돌아와서 iPhone에서 \"계속\" 탭';
+      '워치에 Omi를 설치하고 열어 주세요. 녹음하려면 마이크 접근을 허용하세요. 앱이 종료되면 다시 열어 주세요. 그런 다음 iPhone에서 \'계속\'을 탭하세요.';
 
   @override
   String get recordingStartedSuccessfully => '녹음이 성공적으로 시작되었습니다!';
 
   @override
-  String get permissionNotGrantedYet => '아직 권한이 부여되지 않았습니다. 마이크 접근을 허용하고 워치에서 앱을 다시 열었는지 확인하세요.';
+  String get permissionNotGrantedYet => 'Omi에 아직 마이크 접근 권한이 필요합니다. 설정을 확인한 후 워치에서 Omi를 다시 열어 주세요.';
 
   @override
-  String errorRequestingPermission(String error) {
-    return '권한 요청 오류: $error';
-  }
+  String get errorRequestingPermission => '마이크 접근 권한을 요청할 수 없습니다. 다시 시도해 주세요.';
 
   @override
-  String errorStartingRecording(String error) {
-    return '녹음 시작 오류: $error';
-  }
+  String get errorStartingRecording => 'Apple Watch 연결을 확인할 수 없습니다. 다시 시도해 주세요.';
 
   @override
   String get selectPrimaryLanguage => '기본 언어 선택';
 
   @override
-  String get languageBenefits => 'Omi는 이 언어를 받아쓰기, 요약, 추억에 사용해요.';
+  String get languageBenefits => 'Omi가 당신이 말하는 내용을 기록하고 이 언어로 요약과 메모리를 만듭니다.';
 
   @override
   String get whatsYourPrimaryLanguage => '기본 언어가 무엇인가요?';
@@ -4941,14 +4943,13 @@ class AppLocalizationsKo extends AppLocalizations {
   String get iveInstalledAndOpenedTheApp => '앱을 설치하고 열었습니다';
 
   @override
-  String get unableToOpenWatchApp =>
-      'Apple Watch 앱을 열 수 없습니다. Apple Watch에서 Watch 앱을 수동으로 열고 \"사용 가능한 앱\" 섹션에서 Omi를 설치하세요.';
+  String get unableToOpenWatchApp => 'iPhone에서 Watch 앱을 열어 주세요. \'사용 가능한 App\'에서 Omi를 찾아 \'설치\'를 탭하세요.';
 
   @override
   String get appleWatchConnectedSuccessfully => 'Apple Watch가 성공적으로 연결되었습니다!';
 
   @override
-  String get appleWatchNotReachable => 'Apple Watch에 아직 연결할 수 없습니다. 시계에서 Omi 앱이 열려 있는지 확인하세요.';
+  String get appleWatchNotReachable => 'Apple Watch에 연결할 수 없습니다. 워치에서 Omi를 열고 다시 시도해 주세요.';
 
   @override
   String errorCheckingConnection(String error) {
@@ -9216,7 +9217,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get deviceOnboardingAskQuestionSubtitle => '버튼을 한 번 누르고 질문한 뒤, 끝나면 다시 누르세요';
 
   @override
-  String get deviceOnboardingProcessingQuestion => '질문을 처리하는 중…';
+  String get deviceOnboardingProcessingQuestion => '생각 중…';
 
   @override
   String get deviceOnboardingListening => '듣는 중…';
@@ -9258,7 +9259,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get deviceRecordingAutomaticHint => 'Omi가 자동으로 녹음해요.';
 
   @override
-  String get deviceRecordingChoiceFailed => '녹음 상태를 확인할 수 없어요. 연결을 확인한 후 다시 시도해 주세요.';
+  String get deviceRecordingChoiceFailed => 'Omi가 녹음 중인지 확인할 수 없습니다. 연결을 확인하고 다시 시도해 주세요.';
 
   @override
   String get deviceRecordingChoiceTitle => 'Omi가 언제 녹음할까요?';
@@ -11977,7 +11978,7 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String get findDeviceNoneTitle => 'Omi를 찾을 수 없음';
+  String get findDeviceNoneTitle => 'Omi를 찾을 수 없습니다';
 
   @override
   String get findDeviceNoneMessage => '전원을 켜고 휴대폰 가까이에 두세요.';
@@ -13042,8 +13043,7 @@ class AppLocalizationsKo extends AppLocalizations {
       'Allow location access for Omi in Settings so this phone can find your device, then try again.';
 
   @override
-  String get pairingNotFoundOrDropped =>
-      'Couldn\'t reach your Omi. Make sure it\'s charged, close to your phone, and its light is blinking, then try again.';
+  String get pairingNotFoundOrDropped => 'Omi가 충전되어 있고 빨간색 표시등이 켜져 있는지 확인하세요. 휴대폰 가까이에 두고 다시 시도해 주세요.';
 
   @override
   String get pairingBondRecovery => 'Forget Omi in your phone’s Bluetooth settings, then try pairing again.';
@@ -14215,7 +14215,7 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String get pairingPowerOnTitle => 'Omi 전원을 켜세요';
+  String get pairingPowerOnTitle => 'Omi 전원 켜기';
 
   @override
   String get pairingPowerOnSubtitle => '버튼을 한 번 누르고 휴대폰 가까이에 두세요.';
@@ -15716,7 +15716,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pairingClosedCheckNear => '기기를 휴대전화 가까이에 두고 다시 시도하세요.';
 
   @override
-  String get pairingPickerClosed => '페어링 창이 닫혔습니다.';
+  String get pairingPickerClosed => '선택된 기기가 없습니다.';
 
   @override
   String get pairingReadyTitle => 'Omi를 사용할 준비가 됐어요';
@@ -15764,7 +15764,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pairingConnectFailed => '연결할 수 없습니다. 표시등이 빨간색이고 기기가 휴대폰 옆에 있는지 확인하거나 다른 기기를 선택하세요.';
 
   @override
-  String get pairingPickerUnavailable => '페어링 창을 열지 못했습니다. 잠시 후 다시 시도하세요.';
+  String get pairingPickerUnavailable => '연결을 시작할 수 없습니다. 잠시 후 다시 시도해 주세요.';
 
   @override
   String get pairingSetupFailed => '설정이 완료되지 않았습니다. 기기를 휴대폰 가까이에 두고 다시 시도하세요.';
@@ -16019,7 +16019,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pairingStillConnecting => '아직 연결 중입니다… 표시등이 빨간색이고 기기가 휴대폰 바로 옆에 있는지 확인하세요.';
 
   @override
-  String get pairingSwitchingDevice => '이 기기의 연결을 중지하는 중…';
+  String get pairingSwitchingDevice => '이 연결을 종료하는 중…';
 
   @override
   String get pairingHelpTitle => '페어링 도움말';
@@ -16186,8 +16186,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pairingPairNewDevice => '새 기기 페어링';
 
   @override
-  String get pairingNewDeviceHint =>
-      '이 휴대전화에서 이미 설정된 기기는 위 목록에 표시되지만, 새 기기를 페어링할 때는 표시되지 않습니다. 목록에 없나요? 기기를 켜고 휴대전화 가까이에 둔 후 페어링하세요.';
+  String get pairingNewDeviceHint => '이전에 연결한 적이 있나요? 위에서 선택하세요. 새 기기라면 전원을 켜고 휴대폰 가까이에 두세요.';
 
   @override
   String get voiceSetupTitle => 'Omi가 목소리를 알아보도록 가르치기';
@@ -17979,7 +17978,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get freshNotificationsOffTitle => '알림이 꺼져 있어요';
 
   @override
-  String get freshNotificationsOffBody => '요약이나 작업이 준비되어도 알 수 없어요.';
+  String get freshNotificationsOffBody => '요약이나 작업이 준비되어도 알림을 받지 않습니다.';
 
   @override
   String get freshLocationOffTitle => '위치가 꺼져 있어요';
@@ -17991,7 +17990,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get freshTurnOnInSettings => '설정에서 켜기';
 
   @override
-  String get freshContinueWithout => '권한 없이 계속';
+  String get freshContinueWithout => '그래도 계속';
 
   @override
   String get freshMoreLanguages => '다른 언어 더 보기';
@@ -18033,13 +18032,13 @@ class AppLocalizationsKo extends AppLocalizations {
   String get freshKickerPower => '전원';
 
   @override
-  String get freshTurnOffTitle => 'Omi 끄는 방법을 알아볼까요?';
+  String get freshTurnOffTitle => 'Omi 끄기';
 
   @override
   String get freshTurnOffDetail => '불이 꺼지고 Omi 전원이 꺼져요';
 
   @override
-  String get freshTurnOnTitle => 'Omi 켜는 방법을 알아볼까요?';
+  String get freshTurnOnTitle => 'Omi 다시 켜기';
 
   @override
   String get freshTurnOnPress => '버튼을 한 번 누르세요';
@@ -18392,4 +18391,46 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get useLocationInChatDesc => '날씨나 주변 장소 같은 현지 답변을 위해 Omi 채팅과 웹 검색에 위치를 공유합니다.';
+
+  @override
+  String get pairingTurnBluetoothOn => '블루투스 켜기';
+
+  @override
+  String get pairingAndroidBluetoothOff => '블루투스가 꺼져 있습니다. Omi를 찾으려면 켜주세요.';
+
+  @override
+  String get pairingBluetoothWaiting => '블루투스가 준비되는 대로 Omi가 바로 검색을 시작합니다.';
+
+  @override
+  String get pairingBluetoothUnavailable => '휴대전화의 블루투스 설정을 확인하고 다시 시도해 주세요.';
+
+  @override
+  String get pairingNearbyDevices => '근처 기기 허용';
+
+  @override
+  String get pairingNearbyReason => 'Omi에서 웨어러블을 찾고 연결하려면 이 권한이 필요합니다.';
+
+  @override
+  String get pairingLocationReason => '이 버전의 Android에서 Omi를 찾으려면 위치 접근 권한이 필요합니다.';
+
+  @override
+  String get pairingNearbySettings => '설정에서 권한을 탭한 후 Omi에 대해 근처 기기를 허용해 주세요.';
+
+  @override
+  String get pairingLocationSettings => '설정에서 권한을 탭한 후 Omi에 대해 앱 사용 중 위치를 허용해 주세요.';
+
+  @override
+  String get pairingBluetoothOffTitle => '블루투스 켜기';
+
+  @override
+  String get pairingBluetoothWaitingTitle => '블루투스 대기 중';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => '블루투스 사용 불가';
+
+  @override
+  String get setupGetOmiDevice => 'Omi 구매하기';
+
+  @override
+  String get pairingErrorTryAgain => '연결하지 못했습니다. 다시 시도해 보세요.';
 }

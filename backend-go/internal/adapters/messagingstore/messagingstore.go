@@ -126,8 +126,12 @@ func scanFor(q messagingmaint.Query) (docstore.GroupScan, bool) {
 	}
 	scan.Orders = []docstore.ScanOrder{{Field: at}}
 	scan.Limit = q.Limit
-	if q.After.Path != "" {
+	switch {
+	case q.After.Path != "":
 		scan.After, scan.AfterPath = []any{q.After.At}, q.After.Path
+	case !q.After.At.IsZero():
+		// No path: the page starts with the first row of that time.
+		scan.Filters = append(scan.Filters, docstore.Filter{Field: at, Operator: ">=", Value: q.After.At})
 	}
 	return scan, group
 }

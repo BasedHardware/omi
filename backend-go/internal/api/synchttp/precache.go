@@ -15,6 +15,7 @@ const PrecacheName = "synchttp-audio-precache"
 
 // AudioPorts binds the conversation snapshot and the fixed audio queue.
 type AudioPorts struct {
+	RecordingCuts func(fields, string) ([][2]time.Time, bool)
 	History       func(context.Context, apix.Call, fields, string, string) bool
 	Artifacts     PlaybackArtifacts
 	Encode        func(any) ([]byte, error)
@@ -149,8 +150,8 @@ func (p AudioPorts) resolve(ctx context.Context, c apix.Call, owner, file fields
 		(record["v3_audio_purge_pending"] != nil && record["v3_audio_purge_pending"] != false) {
 		return "", nil, nil, detail(404, "Audio file not found in conversation"), err
 	}
-	if raw, present := record["deleted_spans"]; present {
-		if spans, ok := raw.([]any); !ok || !trim && len(spans) != 0 {
+	if !trim {
+		if cuts, valid := p.recordingCuts(record, ""); !valid || len(cuts) != 0 {
 			return "", nil, nil, detail(404, "Audio file not found in conversation"), nil
 		}
 	}

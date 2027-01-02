@@ -1377,6 +1377,28 @@ def test_source_root_check_only_uses_target_registry_and_stays_read_only(tmp_pat
     assert runner_calls[0][:4] == ['gcloud', 'firestore', 'indexes', 'composite']
 
 
+def test_source_root_registry_sees_no_cloud_credentials(tmp_path, monkeypatch):
+    """W8D: the source commit's registry is foreign code, so the job's credentials must not reach it."""
+    source_root = _write_source_root(tmp_path, _TARGET_MANIFEST)
+    registry = source_root / 'backend' / 'database' / 'firestore_index_registry.py'
+    registry.write_text(
+        'import os\n\n\ndef firebase_index_manifest():\n    return dict(os.environ)\n', encoding='utf-8'
+    )
+    secrets = (
+        'ACTIONS_ID_TOKEN_REQUEST_TOKEN',
+        'ACTIONS_ID_TOKEN_REQUEST_URL',
+        'GOOGLE_APPLICATION_CREDENTIALS',
+        'GOOGLE_GHA_CREDS_PATH',
+        'CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE',
+        'CLOUDSDK_CONFIG',
+    )
+    for name in (*secrets, 'KEPT'):
+        monkeypatch.setenv(name, 'value')
+    seen = reconcile_firestore_indexes._generated_manifest_at_source_root(source_root)
+    assert seen['KEPT'] == 'value'
+    assert not seen.keys() & set(secrets)
+
+
 def test_source_root_check_only_missing_and_nonready_write_validated_proposals(tmp_path):
     for live_indexes, expected_state in (
         ([], 'MISSING'),

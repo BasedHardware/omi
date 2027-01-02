@@ -48,8 +48,8 @@ type Owner struct {
 	// PrivateCloudSync is get_user_private_cloud_sync_enabled: true unless the profile says
 	// otherwise.
 	PrivateCloudSync bool
-	// Encrypted is get_data_protection_level(uid) == 'enhanced', which encrypts custody
-	// objects with the owner's key.
+	// Encrypted is encryption.uses_at_rest_encryption(get_data_protection_level(uid))
+	// ('enhanced' or 'e2ee'), which encrypts custody objects with the owner's key.
 	Encrypted bool
 }
 
@@ -89,7 +89,7 @@ func ownerFrom(exists bool, fields map[string]any) Owner {
 	}
 	if value, ok := fields["data_protection_level"]; ok {
 		level, isString := value.(string)
-		owner.Encrypted = isString && level == "enhanced"
+		owner.Encrypted = isString && (level == "enhanced" || level == "e2ee")
 	}
 	return owner
 }

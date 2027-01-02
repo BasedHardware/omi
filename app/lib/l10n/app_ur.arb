@@ -1543,7 +1543,7 @@
     "@searchingForDevices": {
         "description": "Status text while scanning for Bluetooth devices"
     },
-    "devicesFoundNearby": "{count} {count, plural, =1{DEVICE} other{DEVICES}} FOUND NEARBY",
+    "devicesFoundNearby": "{count} {count, plural, =1{ڈیوائس} other{ڈیوائسز}} قریب موجود ہیں",
     "@devicesFoundNearby": {
         "placeholders": {
             "count": {
@@ -1551,7 +1551,7 @@
             }
         }
     },
-    "pairingSuccessful": "پیئرنگ کامیاب",
+    "pairingSuccessful": "آپ کنیکٹ ہو گئے ہیں!",
     "errorConnectingAppleWatch": "Apple Watch سے جڑنے میں خرابی: {error}",
     "@errorConnectingAppleWatch": {
         "placeholders": {
@@ -1592,7 +1592,7 @@
     "@backgroundActivity": {
         "description": "Title for background activity permission"
     },
-    "backgroundActivityDesc": "تاکہ اسکرین بند ہونے یا ایپ بدلنے پر بھی Omi ریکارڈ کرتا رہے۔",
+    "backgroundActivityDesc": "Omi آپ کی اسکرین بند ہونے یا دوسری ایپ استعمال کرتے وقت بھی ریکارڈنگ جاری رکھ سکتا ہے۔",
     "@backgroundActivityDesc": {
         "description": "Description for background activity permission"
     },
@@ -1731,7 +1731,7 @@
     "@enterYourName": {
         "description": "Hint text for name input field"
     },
-    "speakTranscribeSummarize": "بولیں۔ ٹرانسکرائب کریں۔ خلاصہ کریں۔",
+    "speakTranscribeSummarize": "آپ بولیں۔ Omi نوٹس لے گا۔",
     "@speakTranscribeSummarize": {
         "description": "Tagline or slogan on the welcome/auth screen"
     },
@@ -1763,23 +1763,23 @@
     "@appleWatchSetup": {
         "description": "Title for Apple Watch setup page"
     },
-    "permissionRequestedExclaim": "اختیار درخواست دی گئی!",
+    "permissionRequestedExclaim": "واپس اپنی Apple Watch پر جائیں",
     "@permissionRequestedExclaim": {
         "description": "Title when permission has been requested"
     },
-    "microphonePermission": "مائیکروفون اختیار",
+    "microphonePermission": "Omi کو آپ کی آواز سننے دیں",
     "@microphonePermission": {
         "description": "Title for microphone permission section"
     },
-    "permissionGrantedNow": "اختیار دی گئی! اب:\n\nاپنی گھڑی پر Omi ایپ کھولیں اور نیچے \"جاری رکھیں\" پر ٹیپ کریں",
+    "permissionGrantedNow": "اپنی Apple Watch پر Omi کھولیں، پھر یہاں جاری رکھیں پر ٹیپ کریں۔",
     "@permissionGrantedNow": {
         "description": "Instructions after permission is granted"
     },
-    "needMicrophonePermission": "ہمیں مائیکروفون اختیار کی ضرورت ہے۔\n\n1. \"اختیار دیں\" ٹیپ کریں\n2. اپنے iPhone پر اجازت دیں\n3. گھڑی کی ایپ بند ہو جائے گی\n4. دوبارہ کھولیں اور \"جاری رکھیں\" ٹیپ کریں",
+    "needMicrophonePermission": "Omi کو بات چیت ریکارڈ کرنے کے لیے مائیکروفون کی اجازت درکار ہے۔ جاری رکھیں پر ٹیپ کریں، پھر اپنے iPhone پر اجازت دینی ہے یا نہیں، اس کا انتخاب کریں۔ اگر Omi آپ کی واچ پر بند ہو جائے تو اسے دوبارہ کھولیں۔",
     "@needMicrophonePermission": {
         "description": "Instructions for granting microphone permission"
     },
-    "grantPermissionButton": "اختیار دیں",
+    "grantPermissionButton": "جاری رکھیں",
     "@grantPermissionButton": {
         "description": "Button to request permission"
     },
@@ -1787,7 +1787,7 @@
     "@needHelp": {
         "description": "Link to help dialog"
     },
-    "troubleshootingSteps": "مسائل کا حل:\n\n1. یقینی بنائیں کہ Omi آپ کی گھڑی پر انسٹال ہے\n2. اپنی گھڑی پر Omi ایپ کھولیں\n3. اختیار پاپ اپ تلاش کریں\n4. جب پوچھا جائے \"اجازت دیں\" ٹیپ کریں\n5. آپ کی گھڑی کی ایپ بند ہوگی - اسے دوبارہ کھولیں\n6. اپنے iPhone پر واپس آئیں اور \"جاری رکھیں\" ٹیپ کریں",
+    "troubleshootingSteps": "اپنی واچ پر Omi انسٹال کر کے کھولیں۔ اگر آپ ریکارڈ کرنا چاہتے ہیں تو مائیکروفون کی اجازت دیں۔ اگر ایپ بند ہو جائے تو اسے دوبارہ کھولیں۔ پھر اپنے iPhone پر جاری رکھیں پر ٹیپ کریں۔",
     "@troubleshootingSteps": {
         "description": "Troubleshooting instructions for watch setup"
     },
@@ -1798,11 +1798,11 @@
     "@recordingStartedSuccessfully": {
         "description": "Success message"
     },
-    "permissionNotGrantedYet": "اختیار ابھی نہیں دیا گیا۔ براہ کرم یقینی بنائیں کہ آپ نے مائیکروفون رسائی کی اجازت دی ہے اور اپنی گھڑی پر ایپ دوبارہ کھولی ہے۔",
+    "permissionNotGrantedYet": "Omi کو ابھی بھی مائیکروفون کی اجازت درکار ہے۔ اپنی ترتیبات چیک کریں، پھر اپنی واچ پر Omi دوبارہ کھولیں۔",
     "@permissionNotGrantedYet": {
         "description": "Error message when permission is missing"
     },
-    "errorRequestingPermission": "اختیار درخواست کرتے وقت خرابی: {error}",
+    "errorRequestingPermission": "مائیکروفون کی اجازت کی درخواست نہیں کر سکے۔ دوبارہ کوشش کریں۔",
     "@errorRequestingPermission": {
         "description": "Error message for permission request failure",
         "placeholders": {
@@ -1811,7 +1811,7 @@
             }
         }
     },
-    "errorStartingRecording": "ریکارڈنگ شروع کرتے وقت خرابی: {error}",
+    "errorStartingRecording": "ہم آپ کے Apple Watch کا کنکشن چیک نہیں کر سکے۔ دوبارہ کوشش کریں۔",
     "@errorStartingRecording": {
         "description": "Error message for recording start failure",
         "placeholders": {
@@ -1824,7 +1824,7 @@
     "@selectPrimaryLanguage": {
         "description": "Title for language selection dialog"
     },
-    "languageBenefits": "Omi اس زبان کو ٹرانسکرپشن، خلاصوں اور یادوں کے لیے استعمال کرتا ہے۔",
+    "languageBenefits": "Omi آپ کی کہی ہوئی بات لکھے گا اور خلاصے اور یادیں اسی زبان میں بنائے گا۔",
     "@languageBenefits": {
         "description": "Explanation of why language selection matters"
     },
@@ -5829,7 +5829,7 @@
     "@iveInstalledAndOpenedTheApp": {
         "description": "Button text confirming user has installed and opened the app"
     },
-    "unableToOpenWatchApp": "Apple Watch کی ایپ نہیں کھول سکتے۔ براہ کرم اپنے Apple Watch پر Watch ایپ کو دستی طور پر کھولیں اور \"دستیاب ایپس\" حصے سے Omi انسٹال کریں۔",
+    "unableToOpenWatchApp": "اپنے iPhone پر Watch ایپ کھولیں۔ Available Apps میں Omi تلاش کریں اور انسٹال پر ٹیپ کریں۔",
     "@unableToOpenWatchApp": {
         "description": "Error message when Watch app cannot be opened automatically"
     },
@@ -5837,7 +5837,7 @@
     "@appleWatchConnectedSuccessfully": {
         "description": "Success message when Apple Watch connects"
     },
-    "appleWatchNotReachable": "Apple Watch ابھی تک قابل رسائی نہیں۔ براہ کرم یقینی بنائیں کہ Omi ایپ آپ کی گھڑی پر کھلی ہے۔",
+    "appleWatchNotReachable": "ہم آپ کی Apple Watch سے کنیکٹ نہیں ہو سکے۔ اپنی واچ پر Omi کھول کر دوبارہ کوشش کریں۔",
     "@appleWatchNotReachable": {
         "description": "Error message when Apple Watch is not reachable"
     },
@@ -10325,7 +10325,7 @@
     "deviceTutorial": "Omi کیسے استعمال کریں",
     "deviceOnboardingAskQuestionTitle": "Omi سے سوال پوچھیں",
     "deviceOnboardingAskQuestionSubtitle": "بٹن ایک بار دبائیں، اپنا سوال بولیں، اور مکمل ہونے پر دوبارہ دبائیں",
-    "deviceOnboardingProcessingQuestion": "آپ کے سوال پر کارروائی ہو رہی ہے…",
+    "deviceOnboardingProcessingQuestion": "سوچ رہا ہے…",
     "deviceOnboardingListening": "سن رہا ہوں…",
     "deviceOnboardingTurnOffTitle": "بند کریں",
     "deviceOnboardingTurnOnTitle": "آن کریں",
@@ -10339,7 +10339,7 @@
     "deviceRecordingAfterSetup": "سیٹ اپ کے بعد ریکارڈنگ شروع کرنے کے لیے Omi کا بٹن دو بار دبائیں۔",
     "deviceRecordingAutomatic": "ہمیشہ آن",
     "deviceRecordingAutomaticHint": "Omi خود بخود ریکارڈ کرتا ہے۔",
-    "deviceRecordingChoiceFailed": "ریکارڈنگ کی حالت کی تصدیق نہیں ہو سکی۔ کنکشن چیک کر کے دوبارہ کوشش کریں۔",
+    "deviceRecordingChoiceFailed": "ہمیں تصدیق نہیں ہو سکی کہ Omi ریکارڈ کر رہا ہے یا نہیں۔ اپنا کنکشن چیک کریں اور دوبارہ کوشش کریں۔",
     "deviceRecordingChoiceTitle": "Omi کب ریکارڈ کرے؟",
     "deviceRecordingOnDemand": "ضرورت پر",
     "deviceRecordingOnDemandHint": "فون منسلک ہونے پر ریکارڈنگ شروع کرنے یا عارضی طور پر روکنے کے لیے Omi کا بٹن دو بار دبائیں۔",
@@ -11091,7 +11091,7 @@
     "speakerLabelEarlierMatches": "{count, plural, =1{1 پچھلی گفتگو میں ملا} other{{count} پچھلی گفتگوؤں میں ملا}}",
     "speakerLabelText": "{part, select, likely{ممکنہ} soundsLike{{name} جیسی لگتی ہے} notPerson{{name} نہیں} alsoTitle{کیا یہ بھی {name} ہیں؟} alsoBody{Omi کو یہی آواز پچھلی گفتگوؤں میں ملی۔} confirmed{آپ نے اس لیبل کی تصدیق کی} other{جائزہ لیں}}",
     "speakerLabelTalkTime": "اس آواز کا {duration}",
-    "findDeviceNoneTitle": "کوئی Omi نہیں ملا",
+    "findDeviceNoneTitle": "آپ کا Omi نہیں ملا",
     "findDeviceNoneMessage": "اسے آن کریں اور اپنے فون کے قریب رکھیں۔",
     "startupFailedDetails": "تفصیلات",
     "couldNotLoadApiKeys": "API کلیدیں لوڈ نہیں ہو سکیں۔",
@@ -11409,7 +11409,7 @@
     "pairingBluetoothPermission": "Allow Bluetooth access for Omi in Settings, then try again.",
     "pairingNearbyPermission": "Allow Nearby devices access for Omi in Settings, then try again.",
     "pairingLocationPermission": "Allow location access for Omi in Settings so this phone can find your device, then try again.",
-    "pairingNotFoundOrDropped": "Couldn't reach your Omi. Make sure it's charged, close to your phone, and its light is blinking, then try again.",
+    "pairingNotFoundOrDropped": "چیک کریں کہ آپ کا Omi چارجڈ ہے اور اس کی لائٹ سرخ ہے۔ اسے اپنے فون کے قریب رکھیں اور دوبارہ کوشش کریں۔",
     "pairingBondRecovery": "Forget Omi in your phone’s Bluetooth settings, then try pairing again.",
     "pairingHowTo": "How to pair",
     "firstCaptureWatchInstructions": "Open Omi on your Apple Watch and tap Record. Allow microphone access if asked. Your capture will sync to Omi on this phone.",
@@ -11743,7 +11743,7 @@
     "trialUpsellRenewalTerms": "{days} دن بعد، اگر آپ پہلے منسوخ نہ کریں تو نیچے دی گئی قیمت پر آپ کا ادا شدہ منصوبہ شروع ہو جائے گا۔ ترتیبات میں، پھر منصوبہ اور استعمال میں منسوخ کریں۔",
     "trialUpsellClaim": "میرا {days} دن کا ٹرائل لیں",
     "settingsUpgradeTrialSubtitle": "اپنا {days} دن کا مفت ٹرائل شروع کریں",
-    "pairingPowerOnTitle": "اپنا Omi آن کریں",
+    "pairingPowerOnTitle": "اپنے Omi کو آن کریں",
     "pairingPowerOnSubtitle": "بٹن ایک بار دبائیں اور فون کے قریب رکھیں۔",
     "walkthroughBackgroundRecordingNote": "بس اتنا ہی۔ Omi پس منظر میں آپ کی گفتگو ریکارڈ کرتا رہے گا۔",
     "noThanks": "نہیں، شکریہ",
@@ -12301,7 +12301,7 @@
     "pairingClosedCheckLight": "روشنی نہیں؟ آن کرنے کے لیے بٹن ایک بار دبائیں۔",
     "pairingClosedCheckCharge": "اب بھی روشنی نہیں؟ اسے چند منٹ چارج کریں۔",
     "pairingClosedCheckNear": "اپنے آلے کو فون کے پاس رکھیں، پھر دوبارہ کوشش کریں۔",
-    "pairingPickerClosed": "پیئرنگ ونڈو بند کر دی گئی۔",
+    "pairingPickerClosed": "کوئی ڈیوائس منتخب نہیں ہوئی۔",
     "syncCardNoNewRecordings": "سنک کرنے کے لیے کوئی نئی ریکارڈنگ نہیں",
     "localAudioKeepRecentConfirmTitle": "صرف گزشتہ 7 دن رکھیں؟",
     "pairingSetupFailed": "سیٹ اپ مکمل نہیں ہوا۔ اپنی ڈیوائس کو فون کے قریب رکھیں اور دوبارہ کوشش کریں۔",
@@ -12334,7 +12334,7 @@
     "speakerClipStop": "کلپ روکیں",
     "localAudioKeepAlwaysSubtitle": "ہر ریکارڈنگ اس فون پر رہتی ہے۔",
     "firstMemoryTranscriptPlaceholder": "آپ کی باتیں بولتے وقت یہاں نظر آئیں گی۔",
-    "pairingPickerUnavailable": "پیئرنگ ونڈو نہیں کھل سکی۔ تھوڑی دیر بعد دوبارہ کوشش کریں۔",
+    "pairingPickerUnavailable": "کنیکٹ شروع نہیں کر سکے۔ کچھ دیر بعد دوبارہ کوشش کریں۔",
     "pairingLookingForDevice": "آپ کی ڈیوائس تلاش کی جا رہی ہے…",
     "localAudioKeepRecentConfirmAction": "پرانا آڈیو ہٹائیں",
     "firstMemoryMicrophoneNeeded": "آپ کو سننے کے لیے Omi کو مائیکروفون درکار ہے۔",
@@ -12362,7 +12362,7 @@
     "pairingWakeStepClose": "اسے اپنے فون کے پاس رکھیں، پھر جاری رکھیں پر ٹیپ کریں۔",
     "pairingChooseDifferentDevice": "کوئی دوسرا آلہ منتخب کریں",
     "pairingStillConnecting": "ابھی بھی کنیکٹ ہو رہا ہے… دیکھیں کہ اس کی روشنی سرخ ہے اور یہ فون کے بالکل پاس ہے۔",
-    "pairingSwitchingDevice": "اس آلے کو روک رہے ہیں…",
+    "pairingSwitchingDevice": "یہ کنکشن ختم کیا جا رہا ہے…",
     "pairingHelpTitle": "جوڑنے میں مدد",
     "pairingHelpLightTitle": "روشنی کا مطلب",
     "pairingHelpLightRed": "سرخ: آن ہے اور جوڑنے کے لیے تیار ہے",
@@ -12415,7 +12415,7 @@
     "pairingRemoveDevice": "Omi سے ہٹائیں",
     "pairingRemoveDeviceFailed": "یہ ڈیوائس ہٹائی نہیں جا سکی۔ دوبارہ کوشش کریں، یا ترتیبات > Omi > لوازمات میں جا کر اسے ہٹائیں۔",
     "pairingPairNewDevice": "نئی ڈیوائس جوڑیں",
-    "pairingNewDeviceHint": "اس فون پر پہلے سے سیٹ اپ کیے گئے ڈیوائس اوپر فہرست میں ہوتے ہیں اور نیا ڈیوائس جوڑتے وقت نظر نہیں آتے۔ فہرست میں نہیں ہے؟ اسے آن کریں، اپنے فون کے قریب رکھیں، پھر اسے جوڑیں۔",
+    "pairingNewDeviceHint": "پہلے کبھی کنیکٹ کیا ہے؟ اسے اوپر سے منتخب کریں۔ نئے ڈیوائس کے لیے اسے آن کریں اور اپنے فون کے قریب رکھیں۔",
     "voiceSetupTitle": "Omi کو آوازیں پہچاننا سکھائیں",
     "voiceSetupProgress": "{done}/{total} مکمل",
     "voiceSetupReadyTitle": "آواز کی شناخت آن ہے",
@@ -12912,11 +12912,11 @@
     "freshSamplePlace": "Sam کے ساتھ کافی",
     "freshSamplePlaceDetail": "شہر کا مرکز · صبح 10:30",
     "freshNotificationsOffTitle": "اطلاعات بند ہیں",
-    "freshNotificationsOffBody": "آپ کو پتا نہیں چلے گا کہ خلاصہ یا کام کب تیار ہوا۔",
+    "freshNotificationsOffBody": "خلاصے یا کام تیار ہونے پر آپ کو اطلاع نہیں ملے گی۔",
     "freshLocationOffTitle": "مقام بند ہے",
     "freshLocationOffBody": "یہ نظر نہیں آئے گا کہ آپ کی بات چیت کہاں ہوئی۔",
     "freshTurnOnInSettings": "ترتیبات میں آن کریں",
-    "freshContinueWithout": "اس کے بغیر جاری رکھیں",
+    "freshContinueWithout": "پھر بھی جاری رکھیں",
     "freshMoreLanguages": "مزید زبانیں",
     "freshRedLightReady": "سرخ روشنی کا مطلب ہے کہ یہ جڑنے کے لیے تیار ہے۔",
     "freshKickerTour": "تعارف",
@@ -12930,9 +12930,9 @@
     "freshVoiceHeadphonesDetail": "نجی، صرف آپ کے کانوں میں",
     "freshVoiceAlwaysDetail": "ہیڈ فون نہ ہوں تو فون کا اسپیکر",
     "freshKickerPower": "آن اور آف",
-    "freshTurnOffTitle": "آئیے سیکھیں کہ اپنا Omi کیسے بند کریں",
+    "freshTurnOffTitle": "اپنے Omi کو آف کریں",
     "freshTurnOffDetail": "روشنی بجھ جاتی ہے اور Omi بند ہو جاتا ہے",
-    "freshTurnOnTitle": "آئیے سیکھیں کہ اپنا Omi کیسے آن کریں",
+    "freshTurnOnTitle": "اپنے Omi کو دوبارہ آن کریں",
     "freshTurnOnPress": "بٹن ایک بار دبائیں",
     "freshTurnOnDetail": "Omi وائبریٹ کرتا ہے اور دوبارہ ریکارڈنگ شروع کرتا ہے",
     "freshLightBlue": "نیلی",
@@ -13031,5 +13031,19 @@
     "batteryFirstChargeFullValue": "تقریباً 45–60 منٹ",
     "batteryFirstChargeUnplugTip": "چارجنگ کے دوران ریڈنگ چھپی رہ سکتی ہے، جب تک کہ آپ Omi کو کچھ دیر کے لیے چارجر سے اتار نہ لیں۔",
     "useLocationInChat": "چیٹ میں لوکیشن استعمال کریں",
-    "useLocationInChatDesc": "موسم اور قریبی جگہوں جیسے مقامی جوابات کے لیے اپنی لوکیشن Omi چیٹ اور ویب سرچ کے ساتھ شیئر کریں۔"
+    "useLocationInChatDesc": "موسم اور قریبی جگہوں جیسے مقامی جوابات کے لیے اپنی لوکیشن Omi چیٹ اور ویب سرچ کے ساتھ شیئر کریں۔",
+    "pairingTurnBluetoothOn": "بلوٹوتھ آن کریں",
+    "pairingAndroidBluetoothOff": "بلوٹوتھ بند ہے۔ اپنا Omi تلاش کرنے کے لیے اسے آن کریں۔",
+    "pairingBluetoothWaiting": "بلوٹوتھ تیار ہوتے ہی Omi تلاش شروع کر دے گا۔",
+    "pairingBluetoothUnavailable": "اپنے فون کی بلوٹوتھ ترتیبات چیک کریں اور دوبارہ کوشش کریں۔",
+    "pairingNearbyDevices": "قریبی ڈیوائسز کی اجازت دیں",
+    "pairingNearbyReason": "آپ کے ویئر ایبل کو تلاش کرنے اور اس سے جڑنے کے لیے Omi کو اس اجازت کی ضرورت ہے۔",
+    "pairingLocationReason": "اپنا Omi تلاش کرنے کے لیے Android کے اس ورژن کو لوکیشن تک رسائی کی ضرورت ہے۔",
+    "pairingNearbySettings": "ترتیبات میں اجازتیں پر ٹیپ کریں اور Omi کے لیے قریبی ڈیوائسز کی اجازت دیں۔",
+    "pairingLocationSettings": "ترتیبات میں اجازتیں پر ٹیپ کریں اور ایپ استعمال کرتے وقت Omi کے لیے لوکیشن کی اجازت دیں۔",
+    "pairingBluetoothOffTitle": "بلوٹوتھ آن کریں",
+    "pairingBluetoothWaitingTitle": "بلوٹوتھ کا انتظار",
+    "pairingBluetoothUnavailableTitle": "بلوٹوتھ دستیاب نہیں",
+    "setupGetOmiDevice": "Omi حاصل کریں",
+    "pairingErrorTryAgain": "کنیکٹ نہیں ہو سکا۔ آئیے دوبارہ کوشش کریں۔"
 }

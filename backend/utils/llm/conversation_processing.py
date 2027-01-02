@@ -1,3 +1,4 @@
+from utils.conversations.prompt_budget import bound_llm_text
 from utils.conversations.v3 import models as v3_models
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -880,7 +881,7 @@ def get_app_result(
     if not context_parts:
         return EmptyAppResult.CONTEXT
 
-    full_context = "\n\n".join(context_parts)
+    full_context = bound_llm_text("\n\n".join(context_parts))
 
     # Split, not rewritten: the framing is stable for an app+language and repeats on
     # every conversation that app summarizes. The two halves concatenate to exactly

@@ -982,6 +982,7 @@ export interface CalendarCaptureGap {
   start_time: string;
   status?: string;
   title: string;
+  truncated?: boolean;
 }
 
 export interface CalendarEventLink {
@@ -6310,6 +6311,7 @@ export interface SurfaceStateRequest {
 
 export interface SyncBatchItem {
   apple_reminder_id?: string | null;
+  base_updated_at?: string | null;
   completed?: boolean | null;
   description?: string | null;
   due_at?: string | null;

@@ -144,7 +144,13 @@ db = firestore.Client(project='demo-pushdfcm')
 now = datetime(2024, 1, 1, tzinfo=timezone.utc)
 
 
-class Frozen(datetime):
+# Firestore returns real datetime subclasses even while the cleanup clock is frozen.
+class FrozenMeta(type):
+    def __instancecheck__(cls, value):
+        return isinstance(value, datetime)
+
+
+class Frozen(datetime, metaclass=FrozenMeta):
     @classmethod
     def now(cls, tz=None):
         return now
@@ -185,6 +191,7 @@ batches = [
     ('uid-13', 'Webhook says', 'restored', ['unregistered#restored']),
     ('uid-14', 'Webhook says', 'legacy only', []),
     ('uid-15', 'Webhook says', 'legacy duplicate', ['ok#legacy']),
+    ('uid-21', 'Webhook says', 'dead legacy only', []),
     ('uid-16', 'Webhook says', 'no devices', []),
     ('uid-7', 'Webhook says', 'a malformed error aborts the batch', ['unregistered#a', 'error_null#b']),
 ]
@@ -211,7 +218,7 @@ for uid, title, body, tokens in batches:
     parent = db.collection('users').document(uid)
     devices = parent.collection('fcm_tokens')
     marker = {'uid-12': 'pending', 'uid-13': 'cancelled'}.get(uid)
-    legacy = 'ok#legacy' if uid in ('uid-14', 'uid-15') else ''
+    legacy = {'uid-14': 'ok#legacy', 'uid-15': 'ok#legacy', 'uid-21': 'unregistered#legacy'}.get(uid, '')
     if marker:
         db.collection('account_deletions').document(uid).set({'wipe_status': marker})
     if legacy:

@@ -18,6 +18,9 @@ from routers.listen.realtime_demand import RealtimeDemandTracker
 from utils.client_device import ClientDeviceContext
 from models.geolocation import Geolocation
 
+# A phone that stops reading must not pin the session: every write to it ends after this long.
+WS_WRITE_TIMEOUT_SECONDS = 10.0
+
 
 class ConversationCaptureOrigin(NamedTuple):
     """One conversation's first-audio origin on the capture wall axis.

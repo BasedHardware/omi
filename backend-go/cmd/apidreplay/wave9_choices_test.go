@@ -26,6 +26,7 @@ import (
 )
 
 func TestWave9CalendarMeetings(t *testing.T) {
+	t.Parallel()
 	replay(t, "testdata/calendar-meetings", func(t *testing.T, e env) apix.Unit {
 		t.Helper()
 		return integrationstail.MeetingUnit(integrationstailstore.Store{Docs: e.Docs}, e.Clock)
@@ -35,7 +36,7 @@ func TestWave9CalendarMeetings(t *testing.T) {
 // Both the arm draw and the privacy token path depend on the exact recorded UID.
 // Use an isolated emulator project and retain that UID through the shared comparisons.
 func TestWave9FlagExperiments(t *testing.T) {
-	host, rdb := desktopStores(t)
+	host, rdb := desktopStores(t), leaseRedis(t)
 	raw, err := os.ReadFile("testdata/flag-experiments/flag-experiments-claim.json")
 	if err != nil {
 		t.Fatal(err)
@@ -86,6 +87,7 @@ func TestWave9FlagExperiments(t *testing.T) {
 }
 
 func TestWave9BudgetChoice(t *testing.T) {
+	t.Parallel()
 	replay(t, "testdata/budget-choice", func(t *testing.T, e env) apix.Unit {
 		t.Helper()
 		launch, err := time.Parse(time.DateOnly, e.Variables["SUBSCRIPTION_LAUNCH_DATE"])

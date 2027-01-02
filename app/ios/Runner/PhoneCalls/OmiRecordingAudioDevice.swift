@@ -21,8 +21,19 @@ final class OmiRecordingAudioDevice: NSObject {
     let channelCount: Int = 1
     let sampleSize: Int = 2  // 16-bit
     let framesPerBuffer: UInt32 = 1024
+    /// Largest quantum the mic path accepts. Core Audio can grant more than the
+    /// nominal size (Bluetooth / HFP routes); 4096 frames is ~85ms at 48kHz.
+    static let maxCaptureFrames: UInt32 = 4096
 
     var bytesPerFrame: Int { sampleSize * channelCount }
+
+    /// Splits a Core Audio slice into (offset, length) pieces no larger than the
+    /// buffer size Twilio's AudioFormat advertises.
+    static func forEachTwilioChunk(totalBytes: Int, maxChunkBytes: Int, _ body: (Int, Int) -> Void) {
+        for offset in stride(from: 0, to: totalBytes, by: maxChunkBytes) {
+            body(offset, min(maxChunkBytes, totalBytes - offset))
+        }
+    }
 
     // MARK: - Thread-Safe Audio State
 
@@ -208,6 +219,15 @@ final class OmiRecordingAudioDevice: NSObject {
             return false
         }
 
+        // Cap each render slice at what the capture buffer holds.
+        var maxFramesPerSlice = Self.maxCaptureFrames
+        status = AudioUnitSetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice,
+                                      kAudioUnitScope_Global, 0,
+                                      &maxFramesPerSlice, UInt32(MemoryLayout<UInt32>.size))
+        if status != noErr {
+            print("OmiAudioDevice: set maximum frames per slice failed: \(status)")
+        }
+
         // Setup callbacks
         callbackRefCon = Unmanaged.passRetained(self).toOpaque()
 
@@ -389,7 +409,7 @@ extension OmiRecordingAudioDevice: AudioDeviceCapturer {
         _capturingContext = CapturingContext(
             deviceContext: context,
             audioUnit: unit,
-            maxFrames: framesPerBuffer,
+            maxFrames: Self.maxCaptureFrames,
             bytesPerFrame: bytesPerFrame
         )
         retryDeferredStart(site: "startCapturing")
@@ -433,7 +453,12 @@ private func omiAudioPlayoutCallback(
     guard !buf.isEmpty else { return noErr }
     if let data = buf[0].mData {
         let size = Int(inNumberFrames * UInt32(device.bytesPerFrame))
-        AudioDeviceReadRenderData(context: context.deviceContext, data: data, sizeInBytes: size)
+        OmiRecordingAudioDevice.forEachTwilioChunk(
+            totalBytes: size, maxChunkBytes: Int(device.framesPerBuffer) * device.bytesPerFrame
+        ) { offset, length in
+            AudioDeviceReadRenderData(context: context.deviceContext, data: data.advanced(by: offset),
+                                      sizeInBytes: length)
+        }
 
         // Stream remote audio to Flutter (channel 2)
         if let callback = device.onAudioData {
@@ -459,7 +484,7 @@ private func omiAudioRecordCallback(
     guard let context = device.getCapturingContext(),
           let audioUnit = device.getAudioUnit() else { return noErr }
 
-    // Use pre-allocated buffer. If frame count exceeds our buffer, fill with silence.
+    // Use pre-allocated buffer. A frame count beyond it is dropped, never overflowed.
     let needed = inNumberFrames * UInt32(device.bytesPerFrame)
     if needed > context.bufferSizeBytes {
         print("OmiAudioDevice: frame count \(inNumberFrames) exceeds buffer capacity")
@@ -487,7 +512,12 @@ private func omiAudioRecordCallback(
     }
 
     // Send to Twilio
-    AudioDeviceWriteCaptureData(context: context.deviceContext, data: data, sizeInBytes: size)
+    OmiRecordingAudioDevice.forEachTwilioChunk(
+        totalBytes: size, maxChunkBytes: Int(device.framesPerBuffer) * device.bytesPerFrame
+    ) { offset, length in
+        AudioDeviceWriteCaptureData(context: context.deviceContext, data: data.advanced(by: offset),
+                                    sizeInBytes: length)
+    }
 
     return status
 }

@@ -102,6 +102,9 @@ func playFrames(t *testing.T, tc frameCase) map[string]any {
 	if m == nil {
 		m = newMetrics()
 	}
+	if strings.HasPrefix(tc.Name, "private-active-") {
+		cfg.consumerInterval = 20 * time.Millisecond
+	}
 	h := harnessWithMetrics(t, cfg, ports, m)
 	if !h.srv.pcm.admit(tc.Occupied, true) {
 		t.Fatal("initial PCM occupancy")
@@ -321,16 +324,26 @@ func (e emulatorCustody) seedJob(t *testing.T, tc frameCase) func() {
 func (e emulatorCustody) activeRecording(t *testing.T, cid string) map[string]any {
 	t.Helper()
 	blocked := cid == "private-active-blocked" || cid == "private-active-held"
-	// Observe at least one full Python worker interval with the socket still open.
-	time.Sleep(1250 * time.Millisecond)
 	deadline := time.Now().Add(4 * time.Second)
 	for {
 		row := rowOf(t, e.raw, cid)
 		sealed := row["record_sealed_at"] != nil
-		if blocked || sealed || time.Now().After(deadline) {
-			return map[string]any{"sealed": sealed, "tokens": len(mapField(row, "record_upload_sessions"))}
+		tokens := len(mapField(row, "record_upload_sessions"))
+		if blocked {
+			if tokens > 0 {
+				// Observe at least one full worker interval with the socket still open
+				// after the upload token is visible, confirming the recording stays unsealed.
+				time.Sleep(50 * time.Millisecond)
+				row = rowOf(t, e.raw, cid)
+				return map[string]any{"sealed": row["record_sealed_at"] != nil, "tokens": len(mapField(row, "record_upload_sessions"))}
+			}
+		} else if sealed {
+			return map[string]any{"sealed": sealed, "tokens": tokens}
 		}
-		time.Sleep(50 * time.Millisecond)
+		if time.Now().After(deadline) {
+			return map[string]any{"sealed": sealed, "tokens": tokens}
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 

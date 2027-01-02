@@ -2,6 +2,27 @@
   "unreleased": [],
   "releases": [
     {
+      "version": "0.12.630",
+      "date": "2027-01-02",
+      "changes": [
+        "Fixed recordings sounding distorted on some audio devices and the microphone staying active when stopping during a device change"
+      ]
+    },
+    {
+      "version": "0.12.629",
+      "date": "2027-01-02",
+      "changes": [
+        "Bug fixes and improvements"
+      ]
+    },
+    {
+      "version": "0.12.628",
+      "date": "2027-01-02",
+      "changes": [
+        "Bug fixes and improvements"
+      ]
+    },
+    {
       "version": "0.12.627",
       "date": "2026-12-31",
       "changes": [

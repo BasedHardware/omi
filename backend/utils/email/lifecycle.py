@@ -37,9 +37,8 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 import httpx
-from google.cloud.firestore import transactional
 
-from database._client import db, run_transactional
+from database._client import db, run_transactional, transactional
 from database.account_deletion_marker import account_deletion_document, account_deletion_firestore_client
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 

@@ -158,6 +158,11 @@ func (r resolver) Embedding(v rules.Value) (gateway.EmbeddingPlan, *rules.Failur
 
 func (r resolver) Price(ref gateway.ProviderRef, receipt rules.Receipt, status rules.UsageStatus, payer rules.Payer) rules.Priced {
 	u := receipt.Usage
+	// A stream marks its status confirmed on any reported usage; incomplete counts must
+	// not be priced, or missing ones would cost $0.
+	if receipt.HasUsage && !receipt.Complete && status == rules.UsageConfirmed {
+		status = rules.UsageIndeterminate
+	}
 	estimate := r.snapshot.EstimateCost(policy.CostInput{
 		Provider: ref.Provider, Model: ref.Model, Payer: string(payer), TrafficType: receipt.TrafficType, At: r.clk.Now(),
 		HasUsage: receipt.HasUsage, UsageStatus: policy.UsageStatus(status), Usage: policy.Usage{

@@ -23,6 +23,7 @@ from utils.memory.product_authorization import (
     ProductAuthorizationContext,
     authorize_memory_external_default_memory_read,
 )
+from utils.conversations import recap_cards
 from utils.mcp_data import clean_chat_message, clean_person, clean_screen_activity_row
 from utils.mcp_memories import parse_mcp_bool, parse_mcp_int
 from utils.daily_summary_read_contract import redact_daily_summary_memories_dict, summary_read_payload
@@ -210,7 +211,39 @@ def get_people(
     arguments: Dict[str, Any],
     auth_context: Optional[ProductAuthorizationContext] = None,
 ) -> Dict[str, Any]:
-    return {"people": [clean_person(p) for p in users_db.get_people(uid)]}
+    people = list(users_db.get_people(uid))
+
+    from database.generation_sources import clean_account
+
+    def source(person):
+        receipt = person.get('speech_sample_source')
+        if isinstance(receipt, dict):
+            cid = receipt.get('conversation_id')
+            if isinstance(cid, str) and cid and '/' not in cid:
+                return cid
+        return None
+
+    ids = {cid for person in people if (cid := source(person))}
+    try:
+        whole = recap_cards.whole_ids(uid, sorted(ids), lambda row: not row.get('is_locked'))
+        # Only the last sample has a receipt. Older quotes need an account-wide proof.
+        pooled = any(
+            len(samples) > 1 or source(person) is None
+            for person in people
+            if (samples := person.get('speech_sample_transcripts'))
+        )
+        clean = pooled and clean_account(uid, raise_on_unavailable=True)
+    except ConversationMarkersUnavailable as exc:
+        raise ToolExecutionError('People temporarily unavailable.', code=-32009, http_status=503) from exc
+    result = []
+    for person in people:
+        samples = person.get('speech_sample_transcripts') or []
+        if len(samples) > 1 and not clean:
+            person = {**person, 'speech_sample_transcripts': samples[-1:]}
+        cid = source(person)
+        allow = cid in whole if cid else clean and not person.get('speech_sample_source')
+        result.append(clean_person(person, allow_sample=allow))
+    return {'people': result}
 
 
 def _required_person_id(arguments: Dict[str, Any]) -> str:

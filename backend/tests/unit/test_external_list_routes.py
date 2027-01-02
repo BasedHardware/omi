@@ -31,8 +31,7 @@ PATHS = ['/v1/dev/user/conversations', '/v1/dev/user/memories', '/v1/dev/user/ac
 
 
 @pytest.fixture
-def routes(monkeypatch):
-    monkeypatch.setattr(cache, 'has_markers', lambda uid, **kwargs: False)
+def routes(monkeypatch, source_documents):
     monkeypatch.setattr(developer, 'has_markers', lambda uid, **kwargs: False)
     monkeypatch.setattr(media_disclosure, 'visible_cards', lambda uid, rows, **kwargs: rows)
     # Legacy cache contract; the transcription gate has independent time-dependent responses.
@@ -723,7 +722,7 @@ def test_transcription_gate_projects_developer_list_and_bypasses_cache(routes, m
 
 
 @pytest.mark.parametrize('path,origin', [(PATHS[0], 'cards'), (PATHS[1], 'memories'), (PATHS[3], 'mcp_memories')])
-def test_warm_cache_rechecks_sources_before_returning_a_page(routes, monkeypatch, path, origin):
+def test_warm_cache_rechecks_sources_before_returning_a_page(routes, monkeypatch, path, origin, source_documents):
     client, state, calls, _ = routes
     state.rows = [
         {
@@ -738,11 +737,11 @@ def test_warm_cache_rechecks_sources_before_returning_a_page(routes, monkeypatch
     ]
     assert client.get(path).json()[0]['id'] == 'synthetic'
     assert client.get(path).json()[0]['id'] == 'synthetic'
-    # Only an empty conversation page can be served without reading the sources again.
-    reads = 2 if origin == 'cards' else 1
+    # A clean account authorizes reuse of a memory page. Conversation pages recheck individual cards.
+    reads = 2 if path == PATHS[0] else 1
+    source_documents['users/owner/deleted_conversations/withdrawn'] = {'deleted': True}
     assert getattr(calls, origin).call_count == reads
     state.rows = []
-    monkeypatch.setattr(cache, 'has_markers', lambda uid, **kwargs: True)
     monkeypatch.setattr(developer, 'has_markers', lambda uid, **kwargs: True)
     assert client.get(path).json() == []
     assert getattr(calls, origin).call_count == reads + 1
@@ -751,13 +750,13 @@ def test_warm_cache_rechecks_sources_before_returning_a_page(routes, monkeypatch
 def test_developer_item_omits_a_marked_conversation(routes, monkeypatch):
     client, *_ = routes
     monkeypatch.setattr(
-        developer.conversations_db, 'get_conversation', lambda *args: {'id': 'hidden', 'deleted': False}
+        developer.conversations_db, 'get_conversation', lambda *args, **kwargs: {'id': 'hidden', 'deleted': False}
     )
     monkeypatch.setattr(media_disclosure, 'visible_cards', lambda uid, rows, **kwargs: [])
     assert client.get('/v1/dev/user/conversations/hidden').status_code == 404
 
 
-def test_cached_developer_tasks_recheck_every_source(routes, monkeypatch):
+def test_cached_developer_tasks_recheck_every_source(routes, monkeypatch, intact_conversation_sources):
     client, state, calls, _ = routes
     state.rows = [
         {
@@ -777,3 +776,37 @@ def test_cached_developer_tasks_recheck_every_source(routes, monkeypatch):
     removed.add('source')
     assert client.get(PATHS[2], headers=headers).json() == []
     assert calls.actions.call_count == 1
+
+
+@pytest.mark.parametrize('field', ['is_locked', 'v3_text_erased', 'send_blocked_spans'])
+def test_memory_page_reuses_clean_bytes_until_source_changes(routes, monkeypatch, field):
+    client, state, calls, _ = routes
+    now = datetime(2026, 10, 18, tzinfo=timezone.utc)
+    state.rows = [dict(id='example', content='first', category='work', created_at=now)]
+    from database import generation_sources
+
+    flags = {}
+    monkeypatch.setattr(generation_sources, 'clean_account', lambda *a, **kw: not flags, raising=False)
+    assert client.get(PATHS[1]).json()[0]['content'] == 'first'
+    assert client.get(PATHS[1]).json()[0]['content'] == 'first'
+    assert calls.memories.call_count == 1
+    state.rows = []
+    flags[field] = True
+    assert client.get(PATHS[1]).json() == []
+    assert calls.memories.call_count == 2
+
+
+def test_exhausted_external_cache_check_falls_through(monkeypatch):
+    request = SimpleNamespace(
+        url=SimpleNamespace(path='/v1/dev/user/memories'),
+        state=SimpleNamespace(external_list_sources={'memory_visibility': 'whole_sources_v1'}),
+    )
+    monkeypatch.setattr(cache, 'lever_enabled', lambda *a: True)
+    monkeypatch.setattr(cache, 'cached_list_response', Mock(return_value=SimpleNamespace(body=b'[{}]')))
+    check = Mock(side_effect=cache.ListReadBudgetExhausted('deadline'))
+    monkeypatch.setattr(cache.generation_sources, 'clean_account', check)
+    result = cache.cached_external_list(
+        request, None, SimpleNamespace(uid='owner'), dict(limit=1, offset=0, categories=[], category_list=[])
+    )
+    assert result is None
+    check.assert_called_once()

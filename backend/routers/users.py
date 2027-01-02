@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from utils.conversations.retry_unreadable import retry_if_unreadable
 from utils.conversations.layer import read_live_product
+import json
 import re
 import uuid
 from typing import Annotated, List, Dict, Any, Literal, Union, Optional
@@ -19,6 +20,7 @@ import os
 import asyncio
 
 import pytz
+from pydantic import ValidationError
 from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -206,6 +208,7 @@ from utils.memory.recap_review import refresh_recap_learning_refs
 from utils.other import endpoints as auth
 from utils.other import recap_window
 from utils.other.list_budget import finish_list_budget
+from utils.other.request_deadline import deadline_within_request
 from utils.billing_reads import billing_read_budget, read_billing_db, read_billing_stripe, run_billing_read, stripe_read
 from utils.other.storage import (
     delete_all_conversation_recordings,
@@ -720,10 +723,8 @@ def update_onboarding_state(data: OnboardingStateUpdate, uid: str = Depends(auth
 
 @router.post('/v1/users/private-cloud-sync', tags=['v1'], response_model=UserStatusResponse)
 def set_private_cloud_sync(request: Request, value: bool, uid: str = Depends(auth.get_current_user_uid)):
-    started = getattr(request.state, 'omi_request_started_monotonic', rpc_deadline.now())
-    outer_deadline = getattr(request.state, 'omi_request_deadline_monotonic', float('inf'))
     # Leave room for rollback and response serialization below the HTTP cutoff.
-    deadline = min(started + 20, outer_deadline - 2)
+    deadline = deadline_within_request(request.state, 20, reserve=2)
     trace = trace_context(dict(request.scope.get('headers', ())))
     try:
         set_user_private_cloud_sync_enabled(uid, value, request_deadline=deadline, trace_id=trace[0] if trace else '-')
@@ -906,6 +907,14 @@ def delete_followup_question_endpoint(memory_id: str, uid: str = Depends(auth.ge
         raise HTTPException(status_code=404, detail='Conversation not found')
     if memory.get('is_locked', False):
         raise HTTPException(status_code=402, detail='A paid plan is required to access this conversation.')
+    from utils.conversations import generation_disclosure
+
+    with retry_if_unreadable('conversation_visibility'):
+        memory = read_live_product(get_conversation, uid, memory['id'] if memory_id == '0' else memory_id)
+        if memory and memory.get('is_locked'):
+            raise HTTPException(status_code=402, detail='A paid plan is required to access this conversation.')
+        if not generation_disclosure.whole(uid, memory, raise_on_unavailable=True):
+            raise HTTPException(status_code=404, detail='Conversation not found')
     memory = deserialize_conversation(memory)
     return {'result': followup_question_prompt(uid, memory.transcript_segments)}
 
@@ -2033,7 +2042,7 @@ def test_daily_summary(
                 now_in_user_tz = datetime.now(user_tz)
 
                 # Determine which calendar day to summarize
-                if now_in_user_tz.hour < 12:
+                if now_in_user_tz.hour < 22:
                     display_date = now_in_user_tz.date() - timedelta(days=1)
                 else:
                     display_date = now_in_user_tz.date()
@@ -2056,7 +2065,7 @@ def test_daily_summary(
             end_date_utc = datetime.combine(target_date, time.max).replace(tzinfo=pytz.utc)
         else:
             # Use UTC day boundaries
-            if now_utc.hour < 12:
+            if now_utc.hour < 22:
                 display_date = now_utc.date() - timedelta(days=1)
             else:
                 display_date = now_utc.date()
@@ -2065,10 +2074,8 @@ def test_daily_summary(
             end_date_utc = datetime.combine(display_date, time.max).replace(tzinfo=pytz.utc)
 
     # Get conversations for the date, excluding locked conversations
-    conversations_data = conversations_db.get_conversations(
-        uid, limit=recap_window.MAX_ROWS, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
-    )
-    conversations_data = [c for c in recap_window.as_shown(uid, conversations_data or []) if recap_window.may_read(c)]
+    conversations_data = recap_window.read_full_started_between(uid, start_date_utc, end_date_utc)
+    conversations_data = [c for c in conversations_data if recap_window.may_read(c)]
 
     if not conversations_data:
         raise HTTPException(status_code=400, detail=f'No conversations found for {date_str}')
@@ -2077,27 +2084,26 @@ def test_daily_summary(
     conversations = bound_daily_summary_conversations(uid, date_str, conversations)
 
     # Generate summary (pass date range for fetching actual action items)
-    summary_data = generate_comprehensive_daily_summary(
-        uid,
-        conversations,
-        date_str,
-        start_date_utc,
-        end_date_utc,
-        memories_learned=_memories_learned_payload(uid, conversations, start_date_utc, end_date_utc),
-    )
-
-    # Validate before storing or sending anything, as in the shared scheduled/on-demand producer.
     try:
+        summary_data = generate_comprehensive_daily_summary(
+            uid,
+            conversations,
+            date_str,
+            start_date_utc,
+            end_date_utc,
+            memories_learned=_memories_learned_payload(uid, conversations, start_date_utc, end_date_utc),
+        )
         require_daily_summary(summary_data, uid=uid, operation='test_generation_candidate')
-    except DailySummaryUnavailable:
+    except (DailySummaryUnavailable, json.JSONDecodeError, ValidationError):
         raise HTTPException(status_code=502, detail='Daily recap generation returned invalid data') from None
     # Store in database
     summary_data['coverage_basis'] = recap_window.COVERAGE_BASIS
-    summary_id = daily_summaries_db.create_daily_summary(uid, summary_data)
+    summary_id, _created, stored = daily_summaries_db.create_daily_summary_if_absent(uid, summary_data)
+    displayed = stored or summary_data
 
     # Send notification
-    daily_summary_title = f"{summary_data.get('day_emoji', '📅')} {summary_data.get('headline', 'Your Daily Summary')}"
-    summary_body = summary_data.get('overview', 'Tap to see your daily summary')
+    daily_summary_title = f"{displayed.get('day_emoji', '📅')} {displayed.get('headline', 'Your Daily Summary')}"
+    summary_body = displayed.get('overview', 'Tap to see your daily summary')
     if len(summary_body) > 150:
         summary_body = summary_body[:147] + "..."
 
@@ -2107,7 +2113,7 @@ def test_daily_summary(
     review_block = memory_review_card_block(
         summary_id,
         date=date_str,
-        memories_learned=summary_data.get('memories_learned') or [],
+        memories_learned=displayed.get('memories_learned') or [],
     )
 
     ai_message = NotificationMessage(
@@ -2301,7 +2307,7 @@ def create_user_daily_summary(
         record, declined = generate_daily_summary_on_demand(
             uid, date_str, start_date_utc, end_date_utc, current=target_date == today  # like the scheduled recap
         )
-    except DailySummaryUnavailable:
+    except (DailySummaryUnavailable, json.JSONDecodeError, ValidationError):
         raise HTTPException(status_code=502, detail='Daily recap generation returned invalid data') from None
     if record:
         try:
@@ -2461,15 +2467,9 @@ def regenerate_daily_summary(
         with ask_again_if_unread():
             conversations_data = recap_window.recorded_rows(uid, summary)
             if conversations_data is None:
-                conversations_data = conversations_db.get_conversations(
-                    uid,
-                    limit=recap_window.MAX_ROWS,
-                    start_date=start_date_utc,
-                    end_date=end_date_utc,
-                    date_field='started_at',
-                    complete=True,
+                conversations_data = recap_window.read_full_started_between(
+                    uid, start_date_utc, end_date_utc, complete=True
                 )
-                conversations_data = recap_window.as_shown(uid, conversations_data or [])
             else:
                 start_date_utc, end_date_utc = recap_window.stored_range(summary) or (start_date_utc, end_date_utc)
     except ConversationMarkersUnavailable:
@@ -2493,6 +2493,9 @@ def regenerate_daily_summary(
             end_date_utc,
             memories_learned=_memories_learned_payload(uid, conversations, start_date_utc, end_date_utc),
         )
+    except (json.JSONDecodeError, ValidationError):
+        release_generic_cache(cooldown_key, attempt)
+        raise HTTPException(status_code=502, detail='Daily recap generation returned invalid data') from None
     except ConversationMarkersUnavailable:
         release_generic_cache(cooldown_key, attempt)  # its tasks could not be read, and nothing was generated yet
         raise
@@ -2731,7 +2734,10 @@ def update_assistant_settings(
     uid: str = Depends(auth.get_current_user_uid),
 ):
     settings = request.model_dump(exclude_unset=True)
-    return users_db.update_assistant_settings(uid, settings)
+    try:
+        return users_db.update_assistant_settings(uid, settings)
+    except users_db.InvalidUpdateChannelError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 # ============================================================================

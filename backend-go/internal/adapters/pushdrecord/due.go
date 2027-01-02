@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/audiospans"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
@@ -83,6 +84,11 @@ func tailEnd(f row, uid, cid string) float64 {
 		if !ok || file["uid"] != uid || file["conversation_id"] != cid || !truthy(file["id"]) {
 			continue
 		}
+		// A damaged span list proves no tail.
+		file, err := audiospans.File(file, nil)
+		if err != nil {
+			continue
+		}
 		spans := ledgerField[[]any](file, "chunk_spans")
 		for _, raw := range spans {
 			span, valid := raw.(row)
@@ -116,7 +122,8 @@ func decideDue(f row, uid, cid string, p PodProof, now time.Time, bytes int64) s
 		if tail <= 0 {
 			return "missing"
 		}
-		if tail < end {
+		// Stored spans are rounded to a millisecond, the finish is not.
+		if tail+0.001 < end {
 			if epoch(now)-end >= 86400 {
 				return "partial"
 			}
@@ -242,6 +249,8 @@ func (s Store) recoverRecording(tx *docstore.Tx, uid, cid string, bytes int64, p
 		result = "missing"
 		return result, nil
 	}
+	// Late audio reopens a recording whose words are already saved. It needs a seal, not a card.
+	chase = chase && f[closedField] != false
 	var retryAt time.Time
 	if chase && f["go_record_chase"] == true {
 		retryAt = s.Clock.Now()
@@ -287,6 +296,17 @@ func (s Store) sealDue(tx *docstore.Tx, ref docstore.Ref, uid, cid string, f row
 	return result, updateRecording(tx, ref, uid, cid, patch)
 }
 
+// stampSeal keeps the clocks commitSeal writes when a recording first closes.
+func stampSeal(f, patch row, result string, now float64) {
+	if truthy(f[closedField]) {
+		return
+	}
+	patch["record_sealed_at"] = now
+	if result == "sealed" && f["record_admitted_at"] == nil {
+		patch["record_admitted_at"] = now
+	}
+}
+
 func (s Store) duePatch(tx *docstore.Tx, uid, cid string, f row, result string, gen int64, now time.Time) (row, error) {
 	patch := row{}
 	switch result {
@@ -305,9 +325,7 @@ func (s Store) duePatch(tx *docstore.Tx, uid, cid string, f row, result string, 
 		patch["go_record_chase"] = true
 		patch[closedField] = true
 		updateSessions(f, patch, row{})
-		if !truthy(f[closedField]) {
-			patch["record_sealed_at"] = epoch(now)
-		}
+		stampSeal(f, patch, result, epoch(now))
 		switch result {
 		case "sealed":
 			if !s.validStage() {

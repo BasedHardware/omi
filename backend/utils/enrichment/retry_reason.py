@@ -11,7 +11,7 @@ class FirstSummaryCallbackPending(RuntimeError):
 EXPECTED_RETRIES = {
     # Match the defining module so callers can import the exception through an alias.
     ('utils.enrichment.retry_reason', 'FirstSummaryCallbackPending'): 'callback_pending',
-    ('utils.enrichment.admission', 'SyncConversationPersistenceFenced'): 'persistence_fenced',
+    ('database.conversation_revisions', 'SyncConversationPersistenceFenced'): 'persistence_fenced',
 }
 
 

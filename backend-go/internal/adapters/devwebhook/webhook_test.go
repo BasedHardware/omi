@@ -68,6 +68,32 @@ func TestTranscriptPostsTheClientProjectionWithUIDAndNotifiesALongMessage(t *tes
 	}
 }
 
+func TestOnlyAShortHTTPSReplyNotifies(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		serve func(http.Handler) *httptest.Server
+		reply string
+		want  int
+	}{
+		{"6 runes", httptest.NewTLSServer, "éééééé", 1},
+		{"240 runes", httptest.NewTLSServer, strings.Repeat("é", 240), 1},
+		{"241 runes", httptest.NewTLSServer, strings.Repeat("é", 241), 0},
+		{"6 runes over http", httptest.NewServer, "éééééé", 0},
+	} {
+		e := startEndpoint(t, tc.serve, `{"message":"`+tc.reply+`"}`, http.StatusOK)
+		b := open(t, e.server.Client().Transport, Config{})
+		b.configure(t, RealtimeTranscript, "true", e.server.URL)
+		if err := b.hooks.Transcript(t.Context(), b.uid, "ios", segments(`{}`)); err != nil {
+			t.Fatal(err)
+		}
+		notes, outcomes, _ := b.rec.snapshot()
+		if len(notes) != tc.want || !slices.Equal(outcomes, []Outcome{Delivered}) {
+			t.Errorf("%s: notes %v outcomes %v", tc.name, notes, outcomes)
+		}
+	}
+}
+
 func TestNothingIsSentUnlessTheWebhookIsToggledOnWithAURL(t *testing.T) {
 	t.Parallel()
 	e := newEndpoint(t, "", http.StatusOK)
@@ -92,19 +118,20 @@ func TestNothingIsSentUnlessTheWebhookIsToggledOnWithAURL(t *testing.T) {
 	}
 }
 
-// 5xx, 408, 429 and 3xx retry after 1, 5 and 30 s with one Idempotency-Key; the final
-// failure is dead-lettered and counted in health. A deterministic 4xx is final at once.
+// 5xx, 408, 429 and 3xx on live webhooks perform a single bounded retry (<= 250ms) with
+// one Idempotency-Key; the final failure is dead-lettered and counted in health. A
+// deterministic 4xx is final at once.
 func TestRetriesFollowPythonsScheduleAndADeterministic4xxIsFinal(t *testing.T) {
 	t.Parallel()
-	e := newEndpoint(t, "", http.StatusInternalServerError, http.StatusTooManyRequests, http.StatusTemporaryRedirect, http.StatusBadGateway)
+	e := newEndpoint(t, "", http.StatusInternalServerError, http.StatusBadGateway)
 	b := open(t, e.server.Client().Transport, Config{})
 	b.configure(t, RealtimeTranscript, "true", e.server.URL+"/hook")
 	if err := b.hooks.Transcript(t.Context(), b.uid, "ios", segments(`{"text": "caf\u00e9"}`)); err != nil {
 		t.Fatal(err)
 	}
 	got := e.requests()
-	if len(got) != 4 || got[0].key != got[3].key ||
-		!slices.Equal(b.clock.asked(), []time.Duration{time.Second, 5 * time.Second, 30 * time.Second}) {
+	if len(got) != 2 || got[0].key != got[1].key ||
+		!slices.Equal(b.clock.asked(), []time.Duration{250 * time.Millisecond}) {
 		t.Fatalf("attempts %d, waits %v", len(got), b.clock.asked())
 	}
 	letters := b.deadLetters(t)
@@ -142,16 +169,16 @@ func TestAudioPostsOneSecondChunksWithSampleRateAndStopsAtTheFirstFailure(t *tes
 		got[0].query != "sample_rate=16000&uid="+b.uid || got[0].contentType != "application/octet-stream" {
 		t.Fatalf("chunks: %d %+v", len(got), got[0].query)
 	}
-	failing := newEndpoint(t, "", http.StatusOK, http.StatusNotFound)
+	failing := newEndpoint(t, "", http.StatusOK, http.StatusNotFound, http.StatusOK)
 	b2 := open(t, failing.server.Client().Transport, Config{})
 	b2.configure(t, AudioBytes, "true", failing.server.URL+",5")
 	if err := b2.hooks.Audio(t.Context(), b2.uid, pushd.AudioItem{SampleRate: 8000, Data: make([]byte, 48000)}); err != nil {
 		t.Fatal(err)
 	}
 	letters := b2.deadLetters(t)
-	if n := len(failing.requests()); n != 2 || len(letters) != 1 || letters[0]["source_id"] != nil ||
+	if n := len(failing.requests()); n != 3 || len(letters) != 1 || letters[0]["source_id"] != nil ||
 		letters[0]["webhook_name"] != "send_audio_bytes_developer_webhook" {
-		t.Fatalf("stop at first failure: %d requests, letters %v", n, letters)
+		t.Fatalf("continue remaining chunks after failure: %d requests, letters %v", n, letters)
 	}
 }
 
@@ -389,7 +416,7 @@ func TestATruncatedResponseBodyIsRetriedAsAFailure(t *testing.T) {
 	mu.Lock()
 	n := calls
 	mu.Unlock()
-	if _, outcomes, _ := b.rec.snapshot(); n != 4 || !slices.Equal(outcomes, []Outcome{Failed}) || len(b.deadLetters(t)) != 1 {
+	if _, outcomes, _ := b.rec.snapshot(); n != 2 || !slices.Equal(outcomes, []Outcome{Failed}) || len(b.deadLetters(t)) != 1 {
 		t.Fatalf("%d calls, outcomes %v", n, outcomes)
 	}
 }

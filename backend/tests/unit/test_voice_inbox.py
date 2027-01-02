@@ -1422,7 +1422,7 @@ def test_an_agent_that_rejects_conversations_still_gets_prompts(client, db, read
     _configure_webhook(client)
     _subscribe(client)
     webhook_server.statuses = [404] * 6
-    for _ in range(3):
+    for _ in range(6):
         webhooks.announce_conversation_ready(UID, _conversation())
     rejected = len(webhook_server.requests)
     assert rejected == 5  # The event's own breaker is open now.
@@ -1503,3 +1503,19 @@ def test_move_pending_prompts_sync_wakes_redis_and_delivers_webhook(client, db, 
     assert db.docs[f'users/{UID}/messages/m-sync']['routed_to_agent_key_id'] == KEY
     assert db.docs[f'users/{UID}/messages/m-sync']['delivery_status'] == 'delivered'
     assert len(webhook_server.requests) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('allowed', [True, False])
+async def test_permanent_failure_or_open_breaker_never_sleeps(monkeypatch, allowed):
+    breaker = MagicMock()
+    breaker.allow_request.return_value = allowed
+    post, sleep = AsyncMock(return_value=400), AsyncMock()
+    monkeypatch.setattr(voice_inbox, 'get_webhook_circuit_breaker', lambda url: breaker)
+    monkeypatch.setattr(voice_inbox, 'post_webhook', post)
+    monkeypatch.setattr(asyncio, 'sleep', sleep)
+    agent = SimpleNamespace(webhook_url='https://example.com')
+    result = await voice_inbox.post_with_retries(UID, agent, 'voice_prompt', 'delivery', {})
+    assert result == voice_inbox.Outcome(False, 'HTTP 400' if allowed else 'circuit_open')
+    assert post.await_count == breaker.record_failure.call_count == int(allowed)
+    sleep.assert_not_awaited()

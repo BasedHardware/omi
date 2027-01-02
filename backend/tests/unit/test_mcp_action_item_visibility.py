@@ -30,7 +30,7 @@ def _source(cid='source'):
 
 
 @pytest.fixture
-def reads(monkeypatch):
+def reads(monkeypatch, intact_conversation_sources):
     items = [{'id': 'one', 'description': 'task', 'conversation_id': 'source', 'updated_at': START}]
     monkeypatch.setattr(action_items.action_items_db, 'get_action_items', MagicMock(return_value=items))
     monkeypatch.setattr(

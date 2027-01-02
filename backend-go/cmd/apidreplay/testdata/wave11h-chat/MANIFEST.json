@@ -1,0 +1,19 @@
+{
+  "cases": [
+    {
+      "id": "wave11h-chat-delete",
+      "sha256": "9d07fe9f040a1df9c2c27ef453188f895d6a187fe41cd7d97973610e62f862d6"
+    }
+  ],
+  "python": {
+    "commit": "cdea2e4354169982b889781fed04b8c618ff1eba",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/chat.py": "d0c4075416073b242a7c74f98629da44dd55d7d62762b5982b5caa3c92d083ef",
+    "backend/models/chat_session.py": "10f914090634621b3d945019b12ea48746e08748d5db46ece6132ad600e8b84a",
+    "backend/routers/chat_sessions.py": "01d7a87f90d4c76f5fa5e0704535fe37e82e37ec9495cc76a928afa13c661762"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave11h-chat"
+}

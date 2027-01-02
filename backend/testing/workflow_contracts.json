@@ -971,6 +971,8 @@
         ".github/workflows/grafana_sca6845_alert_recovery.yml",
         "backend/scripts/provision_sca6845_alerts.py",
         "backend/scripts/provision_grafana_dashboards.py",
+        "backend/scripts/cleanup_grafana_dashboards.py",
+        "backend/scripts/audit_grafana_panels.py",
         "backend/scripts/provision_monitoring_alerts.py",
         "backend/scripts/restore_soniox_alert.py",
         "backend/scripts/provision_page_alarms.py",
@@ -986,6 +988,8 @@
       ],
       "tests": [
         "tests/unit/test_provision_grafana_dashboards.py",
+        "tests/unit/test_cleanup_grafana_dashboards.py",
+        "tests/unit/test_audit_grafana_panels.py",
         "tests/unit/test_provision_monitoring_alerts.py",
         "tests/unit/test_restore_soniox_alert.py",
         "tests/unit/test_provision_page_alarms.py",
@@ -1323,6 +1327,20 @@
       "checks": [],
       "invariants": [
         "a checks-manifest edit selects every backend unit test that reads the manifest, in PR and merge-group selection alike"
+      ]
+    },
+    {
+      "id": "ci_firestore_collection_budget_readers",
+      "risk": "high",
+      "sources": [
+        ".github/firestore-collection-budgets.json"
+      ],
+      "tests": [
+        "tests/unit/test_recording_purge_control.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a Firestore collection budget edit selects every backend unit test that reads the budgets in both PR and merge-group selection"
       ]
     },
     {

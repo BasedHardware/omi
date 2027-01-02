@@ -22,6 +22,8 @@ from utils.batch_pipeline import admission  # noqa: F401  # warm its fair-use/ba
 from utils.batch_pipeline import provider_stt
 from utils.observability.reasons import VendorAttemptOutcome
 
+pytestmark = pytest.mark.slow
+
 PROBE_INTERVAL = 30.0  # slice C: one fleet-wide half-open probe per interval while open
 
 
