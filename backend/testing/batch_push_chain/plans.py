@@ -1,7 +1,7 @@
 """Timings and synthetic account plans for the push-wakes whole-chain worlds.
 
-``Timing`` holds every duration a world runs with. ``PRODUCTION`` is what production runs (the paced
-intervals are the values meant for it); ``COMPRESSED`` shortens the ones that have a setting so a whole
+``Timing`` holds every duration a world runs with. ``PRODUCTION`` is what production runs;
+``COMPRESSED`` shortens the ones that have a setting so a whole
 run fits a CI job. What each mode scales, and what no setting can scale, is spelled out on the class.
 """
 
@@ -22,11 +22,9 @@ class Timing:
     ``recent_window`` (BATCH_PIPELINE_PROJECTION_RECENT_DISCOVERY_SECONDS), ``idle_poll`` (the worker's
     empty-lane back-off ceiling, BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS).
 
-    ``stock_interval`` and ``followup_interval``: the pace of the two scans in a world where rule
-    batch_scan_pace is on. The product has one default for both (``push_pace.SCAN_PACE_SECONDS``, 300 s);
-    a compressed world names a shorter one on the rule's payload (``common.connect``). The product takes
-    ``interval_seconds`` from 10 to 900 s from that payload; a missing or invalid value, or one outside
-    those bounds, falls back to 300 s.
+    ``stock_interval`` and ``followup_interval``: the pace of the two scans in a paced world. The
+    product has one for both (``push_pace.SCAN_PACE_SECONDS``, 900 s); ``common.connect`` sets a
+    compressed world's shorter one.
 
     ``serving_tick`` is the pause between serving passes (BATCH_PIPELINE_SERVING_TICK_SECONDS; the
     product clamps it to 10 s or more). ``tick``, when set, is a shorter pause put on the instance's loop
@@ -89,8 +87,8 @@ PRODUCTION = Timing(
     serving_tick=20,
     tick=None,
     recent_window=120,
-    stock_interval=300.0,
-    followup_interval=300.0,
+    stock_interval=900.0,
+    followup_interval=900.0,
     idle_poll=10.0,
     flights=1,  # 4 on the production worker chart; see above
     publish=1,  # 4 by default; see above
@@ -108,8 +106,8 @@ COMPRESSED = Timing(
     serving_tick=10,
     tick=2.0,  # 20 s in production: 10x
     recent_window=12,  # 120 s in production: 10x
-    stock_interval=20.0,  # 300 s meant for production: 15x
-    followup_interval=20.0,  # 300 s meant for production: 15x
+    stock_interval=20.0,  # 900 s in production: 45x
+    followup_interval=20.0,  # 900 s in production: 45x
     idle_poll=2.0,  # 10 s in production: 5x
     flights=1,
     publish=1,

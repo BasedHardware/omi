@@ -27,7 +27,7 @@ the scan still had to find.
 the row: ``read`` is ``newest`` (the newest-commits read, never paced), ``main`` (the main cursor over
 every pending row) or ``finish`` (the finish page); ``step`` is ``page`` for a row that read offered and
 ``chain`` for a row the sweep wrote while walking on along that row's owner. ``main`` and ``finish``
-are the reads rule batch_scan_pace makes rarer, so their share of the counter is the share of the
+are the paced reads (``push_pace``), so their share of the counter is the share of the
 sweep's writes that would wait for a paced read. With the owner drain on, the sweep hands the rest
 of an owner's chain to the drain: those rows are on path ``drain`` and not in this counter.
 

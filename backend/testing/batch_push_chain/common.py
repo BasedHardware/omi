@@ -30,6 +30,7 @@ from database import _client, batch_pipeline_projection_claim as claims, convers
 from database.batch_pipeline_store import FirestoreStore
 from testing.hermetic_network import block_outbound_network
 from utils import fair_use
+from utils.batch_pipeline import push_pace
 from utils.sync import reprocess
 
 BACKEND = Path(__file__).resolve().parents[2]
@@ -37,9 +38,7 @@ STAGE = 'dev'
 NAMESPACE = f'batch_pipeline_{STAGE}'
 # The per-account rule of the follow-up pushes: a world switches it on its own.
 PUSH_RULES = (reliability_experiments.BATCH_FOLLOWUP_PUSH_FLAG_KEY,)
-# The rule that paces the scans. One switch for every account: a world has it on or off.
-PACE = reliability_experiments.BATCH_SCAN_PACE_FLAG_KEY
-# The rule of the follow-up scan's read of recent commits. Also one switch for every account.
+# The rule of the follow-up scan's read of recent commits. One switch for every account.
 RECENT = reliability_experiments.BATCH_FOLLOWUP_RECENT_READ_FLAG_KEY
 # Addresses, queues, credentials and other deploy-time inputs are not settings of the batch path.
 SKIP = ('URL', 'AUDIENCE', 'SERVICE_ACCOUNT', 'QUEUE', 'VENDOR', 'SHADOW', 'RECOVERY', 'WORKER', 'TASK', 'BUCKET')
@@ -200,16 +199,17 @@ def connect(world: dict) -> SimpleNamespace:
     if unknown:
         raise ValueError(f'not a push rule: {sorted(unknown)}')
     resolver = lambda name, uid: name in rules and cohort(uid)
-    # The scan-pace rule at 100 % (or absent): what the flag store answers for "every account". A world
-    # with a pace of its own carries it where an operator would put it: on the rule's payload.
+    # The product always paces its scans. An unpaced world is a comparison only, and a compressed one
+    # shortens the interval: both set the constant in this process.
     pace = world.get('pace') is True
-    # Rule batch_followup_recent_read at 100 % (or absent), the same kind of answer.
+    if not pace:
+        push_pace.SCAN_PACE_SECONDS = 0.0
+    elif world.get('pace_seconds'):
+        push_pace.SCAN_PACE_SECONDS = float(world['pace_seconds'])
+    # Rule batch_followup_recent_read at 100 % (or absent): what the flag store answers for "every account".
     recent = world.get('recent') is True
-    everyone = lambda name: (pace and name == PACE) or (recent and name == RECENT)
-    seconds = world.get('pace_seconds')
-    payload = json.dumps({'interval_seconds': float(seconds)}) if pace and seconds else None
-    everyone_payload = lambda name: payload if name == PACE else None
-    reliability_experiments.configure_resolver(resolver, None, everyone=everyone, everyone_payload=everyone_payload)
+    everyone = lambda name: recent and name == RECENT
+    reliability_experiments.configure_resolver(resolver, None, everyone=everyone)
     lock = world.get('transaction_lock')
     store = _SerializedStore(client, lock) if lock else FirestoreStore(NAMESPACE, firestore_client=client)
     return SimpleNamespace(

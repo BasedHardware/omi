@@ -441,7 +441,6 @@
   "batch_followup_recent_read": "rollout",
   "batch_parakeet_phrase_boost": "rollout",
   "batch_result_attach_retirement": "rollout",
-  "batch_scan_pace": "rollout",
   "cancel-flow-offer": "experiment",
   "client_telemetry_transport_shadow": "rollout",
   "custody_durable_audio_release": "rollout",

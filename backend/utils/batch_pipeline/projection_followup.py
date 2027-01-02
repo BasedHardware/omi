@@ -119,7 +119,7 @@ TARGETED_START_SECONDS = Histogram(
 )
 # A row's text written (its receipt's ``persisted_at``) to the attempt that closed its upload, by what
 # started that attempt. ``discovered`` is the share the follow-up discovery read still closes, which
-# rule batch_scan_pace makes rarer (a sibling requeued from a discovered page counts there);
+# ``push_pace`` makes rare (a sibling requeued from a discovered page counts there);
 # ``retried`` is what the in-process retry closed in its place; ``recent`` is what the leader's read of
 # recently committed rows closed (rule batch_followup_recent_read); ``other`` is the projection outbox.
 TEXT_TO_CLOSED_SOURCES = ('owed', 'targeted', 'discovered', RETRIED, RECENT, 'other')

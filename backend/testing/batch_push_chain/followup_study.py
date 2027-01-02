@@ -10,7 +10,7 @@ Arms, each in a world of its own on its own Firestore emulator, with the same ol
 - ``D`` (only when asked for with ``--arms``): arm A's read on every pass with arm C's two rules on, the
   state between switching the rules on and pacing the read.
 
-Rule ``batch_scan_pace`` is off in every arm, so the first scan (the projection sweep) reads on every pass everywhere and only the follow-up
+The world's scan pace is off in every arm, so the first scan (the projection sweep) reads on every pass everywhere and only the follow-up
 step differs.
 
 What runs is the harness of ``tests/integration/test_batch_push_wakes_whole_chain_firestore.py``: the
@@ -606,9 +606,9 @@ def run_arm(arm: str, shape: Shape, root: Path, seed_only: bool = False) -> dict
         plan = study_plan(stack.run, shape)
         settings = {**timing.settings(), INTERVAL_SETTING: str(shape.interval if spec['paced'] else 0)}
         rules = PUSH_RULES if spec['push'] else ()
-        # ``pace=False`` in every arm on purpose: that argument is rule ``batch_scan_pace``, which also
+        # ``pace=False`` in every arm on purpose: that argument is the product's own pace, which also
         # paces the projection sweep. A paced arm is paced through INTERVAL_SETTING above, the setting
-        # ``push_pace.followup_interval_seconds`` reads with the rule off, so only the follow-up step
+        # ``push_pace.followup_interval_seconds`` reads before that pace, so only the follow-up step
         # differs between arms.
         world = stack.world(
             f'arm-{arm.lower()}', rules=rules, pace=False, recent=spec['recent'], settings=settings, tick=timing.tick

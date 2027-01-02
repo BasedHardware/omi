@@ -1073,18 +1073,18 @@ PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_MAX = 900.0
 def projection_followup_discovery_interval_is_set() -> bool:
     """Whether ``BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS`` carries a value.
 
-    A set value, ``0`` included, is an operator's decision for this process and wins over rule
-    batch_scan_pace (``utils.batch_pipeline.push_pace``); an unset one leaves the pace to the rule."""
+    A set value, ``0`` included, is an operator's decision for this process and wins over the
+    permanent pace (``utils.batch_pipeline.push_pace``), which an unset one follows."""
     return bool(os.getenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', '').strip())
 
 
 def projection_followup_discovery_interval_seconds() -> float:
     """Minimum seconds between one serving process's periodic follow-up discovery reads.
 
-    ``0`` (the default) keeps today's behavior: discover on every serving pass whose
-    queue has drained. A positive value paces only the periodic sweep, so fleet sweep
+    Read only where the setting is set (``push_pace.followup_interval_seconds``). ``0`` discovers
+    on every serving pass whose queue has drained. A positive value paces only the periodic sweep, so fleet sweep
     volume stops scaling with serving-pass speed. Targeted owner-chain wakes and
-    queued rows are never delayed. Malformed or out-of-range values keep ``0``.
+    queued rows are never delayed. Malformed or out-of-range values read as ``0``.
     """
     raw = os.getenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', '').strip()
     try:

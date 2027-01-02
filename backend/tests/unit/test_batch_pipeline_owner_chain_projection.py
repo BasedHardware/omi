@@ -33,7 +33,7 @@ from config.policy import ProjectionPolicy
 from database.batch_pipeline_projection import ProjectionBlocked, ProjectionReplay
 from database.batch_pipeline_projection_protocol import ProjectionPredecessorPending
 from database.batch_pipeline_store import projection_successor
-from utils.batch_pipeline import projection, projection_followup
+from utils.batch_pipeline import projection, projection_followup, push_pace
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.scheduler import owner_key
 from utils.batch_pipeline.serving import Serving
@@ -901,6 +901,7 @@ async def passes_until_recovered_followup(monkeypatch, *, owner_chain, sweep_cha
     monkeypatch.setenv('BATCH_PIPELINE_OWNER_CHAIN_PROJECTION_ENABLED', str(owner_chain).lower())
     monkeypatch.setenv('BATCH_PIPELINE_SWEEP_OWNER_CHAIN_ENABLED', str(sweep_chain).lower())
     monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PENDING_PAGE_ENABLED', str(sweep_chain).lower())
+    monkeypatch.setattr(push_pace, 'SCAN_PACE_SECONDS', 0.0)  # every counted pass is due its reads
     log, burst = backlog_log()
     projector = projector_for(log)
     cursor = (log.results['x-0']['committed_at'], 'x-0')

@@ -524,7 +524,7 @@ run_proof "merge head wait: gone-head skip and wait timer (real transactions)" \
 
 # The whole chain as separate OS processes (worker with the production pump, two writing instances with
 # the real serving loops and commit-wake route, a private redis-server), time compressed. Two arms:
-# batch_scan_pace (both scans paced for every account) off and on. And the lost-hint scenarios. The suite's
+# both scans unpaced (comparison only) and paced, as in the product. And the lost-hint scenarios. The suite's
 # docstring lists what is real, scripted and scaled.
 run_proof "batch push wakes, whole chain (scans unpaced and paced; lost, duplicate and late hints)" \
   "$PYTHON" -m pytest -q -s -p no:cacheprovider tests/integration/test_batch_push_wakes_whole_chain_firestore.py

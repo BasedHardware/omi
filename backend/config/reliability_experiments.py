@@ -38,7 +38,6 @@ END_OPEN_CONVERSATION_FLAG_KEY = 'end_open_conversation'
 FAST_END_FEEDBACK_FLAG_KEY = 'fast_end_feedback'
 END_BUTTON_BY_DEVICE_FLAG_KEY = 'end_button_by_device'
 INSTANT_LIVE_TEXT_FLAG_KEY = 'instant_live_text'
-BATCH_SCAN_PACE_FLAG_KEY = 'batch_scan_pace'
 BATCH_CLEANUP_PACE_FLAG_KEY = 'batch_cleanup_pace'
 BATCH_RESULT_ATTACH_RETIREMENT_FLAG_KEY = 'batch_result_attach_retirement'
 BATCH_FOLLOWUP_RECENT_READ_FLAG_KEY = 'batch_followup_recent_read'
@@ -125,26 +124,9 @@ EXPERIMENTS = {
         '(routers/listen/watched_stream.py); the lines are sent to the phone only and never stored, so the '
         'record stays what batch makes of the audio. Off, a batch-only session opens no provider stream.'
     ),
-    BATCH_SCAN_PACE_FLAG_KEY: (
-        'Batch pipeline, the serving scans: one switch for every account, because a scan page holds rows of '
-        'all accounts and its pace cannot differ between them. It is read once per process and counts as on '
-        'only when the rule admits everyone (active, 100 %, nobody denied); an allow list alone does not '
-        'switch it. The interval below is 300 s unless the rule\'s payload names another one, '
-        '{"interval_seconds": N} with N from 10 to 900; any other payload, or a value outside those bounds, '
-        'keeps 300. On: (1) the projection sweep reads its old stock (the main cursor over every pending row '
-        'and the finish page) at most once per interval per process; its read of the newest commits still runs '
-        'on every pass with the same size, so a freshly committed row is offered as before, with or without a '
-        'commit wake; a pass whose newest-commits read fails or is off reads whole pages, and a new process '
-        'reads the stock on its first pass. (2) The follow-up scan reads its discovery page at most once per '
-        'interval per process, unless BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS is set: a set '
-        'value decides for that process, and an explicit 0 reads every pass. (3) While that read is paced, the rows a walk just wrote start their follow-ups '
-        'without waiting for it, and the per-owner drain starts the follow-ups it owes at once. Nothing '
-        'durable changes. Off, the sweep reads everything on '
-        'every pass and the follow-up scan follows its setting alone (unset: every pass).'
-    ),
     BATCH_FOLLOWUP_RECENT_READ_FLAG_KEY: (
-        'Batch pipeline, the follow-up scan split by age: one switch for every account, read like '
-        'batch_scan_pace (on only when the rule admits everyone). On: the serving maintenance leader, and '
+        'Batch pipeline, the follow-up scan split by age: one switch for every account '
+        '(on only when the rule admits everyone). On: the serving maintenance leader, and '
         'only a process that really holds that lease, also reads the unfinished rows committed between 90 s '
         'and 15 minutes ago (two pages of 100 per pass, at most one read per 10 s, in commit order, starting '
         'again at the old edge when it reaches the young one), offers each row once and hands it to the '
@@ -153,8 +135,8 @@ EXPERIMENTS = {
         'checked again right before it. A row whose attempt answers incomplete or blocked is not offered again; one '
         'whose attempt broke (retry, timeout), or met another process\'s claim (claim_busy, offered again '
         '150 s later), is offered up to three times in all. A new leader starts at the old edge with an empty '
-        'memory. The cursor over the whole stock is unchanged and stays on every process, paced by '
-        'batch_scan_pace or its setting; this read is what finds a lost follow-up within minutes while that '
+        'memory. The cursor over the whole stock is unchanged and stays on every process, paced at 900 s or by '
+        'its setting; this read is what finds a lost follow-up within minutes while that '
         'cursor is slow. The page is the cursor\'s own query (same states, order and index), started at a '
         'commit time. With leases switched off or the lease store failing nobody runs the read. Nothing is '
         'durable. Off, no process makes the read.'
@@ -374,7 +356,7 @@ def enabled(name: str, uid: str | None = None) -> bool:
 
 def enabled_for_everyone(name: str) -> bool:
     """True when ``name`` is on for every account: its rule is active at 100 % with nobody denied, or
-    the local override names it. For a choice a process makes once for all accounts (a scan's pace),
+    the local override names it. For a choice a process makes once for all accounts (a scan's extra read),
     which must not be made while some account is still on the baseline."""
     _check(name)
     names = selected()
@@ -391,13 +373,13 @@ def enabled_for_everyone(name: str) -> bool:
 def payload_for_everyone(name: str) -> str | None:
     """The payload (JSON text) of ``name``'s rule while that rule admits every account, else None.
 
-    For a value a process uses for all accounts at once (a scan's interval), read through the same
+    For a value a process uses for all accounts at once (the cleanup pace), read through the same
     "admits everyone" read as ``enabled_for_everyone``. The local override switches a name on without
     a rule, so it carries no payload."""
     _check(name)
     names = selected()
     if name in names or 'all' in names or _everyone_payload is None or _expired(name):
-        return None  # The override's interval is the default, whatever a reachable flag store holds.
+        return None  # The override's value is the default, whatever a reachable flag store holds.
     try:
         payload = _everyone_payload(name)
     except Exception:

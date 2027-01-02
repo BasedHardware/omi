@@ -1,8 +1,7 @@
 """Batch pipeline, polling to push: the whole chain, with the serving scans unpaced and paced.
 
 Every account has the commit wake, the head-wait timer, the gone-head skip and the in-process retry of a
-failed closing attempt. Rule ``batch_scan_pace`` is one switch for every account: it paces both serving
-scans, at the interval its payload names.
+failed closing attempt, and both serving scans are paced. The unpaced arm exists only for comparison.
 
 The claim under test: every push is only a hint. The database row stays the truth and the timed scans
 still deliver everything, so nothing is lost, written twice or left with an upload that never closes,
@@ -28,8 +27,8 @@ through the development override.
 
 Arms (same accounts, same uploads, side by side on fresh data):
 
-- ``unpaced``: ``batch_scan_pace`` off;
-- ``paced``: ``batch_scan_pace`` on, so both scans of the writing instances are paced for every account.
+- ``unpaced``: both scans of the writing instances read on every pass (``common.connect`` sets the pace to 0);
+- ``paced``: both scans are paced, as in the product.
 
 Account classes: nothing ahead; dead units ahead that hold their place; old vendor-route units ahead
 that never finish; a unit that fails once and returns on the scheduler's retry with a follower ready
@@ -42,14 +41,13 @@ failing; duplicate, early and late wakes; the closing step of every upload faili
 
 Time. The default mode compresses what has a setting so the run fits the emulator-proofs job
 (``testing/batch_push_chain/plans.py`` lists every value): head wait 60 to 10 s, policy hold 180 to 30 s,
-serving pass every 20 to 2 s, newest-commits window 120 to 12 s, the scan pace 300 to 20 s, empty-lane
+serving pass every 20 to 2 s, newest-commits window 120 to 12 s, the scan pace 900 to 20 s, empty-lane
 back-off 10 to 2 s. ``PUSH_CHAIN_TIMINGS=production`` runs the same tests with production's
 values. In both modes the scenario worlds start once the arms' worlds have stopped (the arms are the only
 timed comparison), so a run takes the arms plus the slowest scenario rather than the longer of the two: 129 s
 on a loaded CI runner against 98 s when the seven worlds ran beside the arms; the emulator-proofs job budget
-pays that, not a weaker comparison. A paced world's interval travels on the rule's payload,
-as an operator would set it; a production-timing world names none and gets the product's 300 s, except
-scenario 7, which names 120 s (the pace the rule is meant to start at). In both modes the pump runs one
+pays that, not a weaker comparison. A production-timing world runs the product's 900 s, except
+scenario 7, which runs 120 s so that it need not wait that long. In both modes the pump runs one
 flight and one publication at a time, because the emulator locks a whole collection for any transaction
 that queries it (see ``plans.py``). Scenario 5 parks the serving clock while the worker commits, then
 advances it one pass at a time to measure how many passes the whole-page fallback needs.
@@ -260,10 +258,10 @@ def test_each_arm_runs_the_rules_it_is_named_for(runs):
         assert any('gone_head_skip' in unit['flags'] for unit in arm['rows']['units'])
         assert instance_counter(arm, 'omi_batch_pipeline_commit_to_text_seconds_count', path='wake') > 0
         assert wake_outcomes(arm, 'received') == wake_outcomes(arm, 'accepted') > 0
-    # The rule paces both scans.
+    # Both scans are paced in one arm only.
     paced = 'omi_batch_projection_stock_passes_total'
     followups = 'omi_batch_pipeline_projection_followup_outcomes_total'
-    assert instance_counter(unpaced, paced) == 0
+    assert instance_counter(unpaced, paced, outcome='paced') == 0
     assert instance_counter(unpaced, followups, outcome='discovery_paced') == 0
     assert instance_counter(paced_arm, paced, outcome='paced') > 0
     assert instance_counter(paced_arm, followups, outcome='discovery_paced') > 0
@@ -376,7 +374,7 @@ def test_pacing_the_scans_slows_no_class(runs):
             # wait on a loaded machine, in either arm: it is reported, not compared.
             stages.append(('result ready to committed', 'ready_at', 'committed_at'))
         if TIMING is PRODUCTION:
-            # The wake must carry the rows before the 300 s pace.
+            # The wake must carry the rows before the 900 s pace.
             stages.append(('committed to written', 'committed_at', 'written_at'))
         for label, start, end in stages:
             was, now = report.median(before, start, end), report.median(after, start, end)

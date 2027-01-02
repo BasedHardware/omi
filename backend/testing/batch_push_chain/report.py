@@ -36,7 +36,7 @@ def _triple(units: list[dict], start: str, end: str) -> str:
 
 def arm_table(arms: dict) -> list[str]:
     lines = [
-        'Seconds, median/90th/max. Rule batch_scan_pace (both scans, every account) is on in the paced arm only.',
+        'Seconds, median/90th/max. Both scans are paced in the paced arm only.',
         f"{'class':7}{'arm':10}{'n':>4}  " + '  '.join(f'{name:>17}' for name, _, _ in SPANS) + '  commit flags',
     ]
     for kind in (*CLASSES, None):
@@ -102,7 +102,7 @@ def scenario_lines(name: str, result: dict) -> list[str]:
             last = lambda spans: f'{max(spans):.1f} s later' if spans else 'never'
             lines.append(f'  after "{label}": last unit written {last(written)}, last upload closed {last(closed)}')
     if 'pace_seconds' in result:
-        lines.append(f"  scan pace {result['pace_seconds']:.0f} s (rule payload)")
+        lines.append(f"  scan pace {result['pace_seconds']:.0f} s")
     if origin is None:
         lines.append('  (no origin)')
     return lines

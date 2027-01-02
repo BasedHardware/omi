@@ -1,4 +1,4 @@
-# Eight pipeline rules that served every account become the only behaviour
+# Nine pipeline rules that served every account become the only behaviour
 
 Each rule below was at 100% with no denied account. Its live path is now unconditional and its off path
 and flag key are gone. The flag store rules stay until no running build reads them.
@@ -13,12 +13,15 @@ and flag key are gone. The flag store rules stay until no running build reads th
 | `pending_audio_card` | iOS and Android Home shows a card for audio that is waiting. The platform test stays, in Python and Go. |
 | `lean_builder_pass` | A live builder pass reuses the lease row and sends fewer database requests. |
 | `commit_wake` | A batch commit wakes the serving backend. The head-wait timer, the gone-head skip and the in-process retry of a failed closing attempt always run. |
+| `batch_scan_pace` | The sweep's old-stock read and the follow-up discovery read run at most once per 900 s per process, the interval the live rule carried (the code's own default was 300 s). The newest-commits read still runs on every pass. `BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS` still wins for the follow-up read, `0` included. |
 
 Every path still does nothing for an empty owner.
 
 Metrics: the commit-to-text and ready-to-text histograms lose the `cohort` label, and the End-lock wait
 metric loses the outcome `busy`, which only the off path produced. The fallback label of a failed
 waiting-audio read is now `waiting_audio_card`.
+`omi_batch_projection_stock_passes_total{outcome="read"}` now counts every stock read.
+
+The old-stock pace has no switch any more, and it also holds where no flag store is reachable (a local stack), which used to read on every pass.
 
 Contract: [Head wait: retry timer and gone-head skip](../batch-pipeline.md#head-wait-retry-timer-and-gone-head-skip).
-`batch_scan_pace` keeps its rule.

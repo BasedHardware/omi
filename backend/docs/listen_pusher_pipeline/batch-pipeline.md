@@ -726,8 +726,8 @@ Fresh head waits cap at 10 s.
 ### Head wait: retry timer and gone-head skip
 
 Both apply to every account on every ordered-merge commit; the head wait itself
-is unchanged. The serving scans' pace has a rule of its own, `batch_scan_pace`,
-which is one switch for every account.
+is unchanged. The serving scans read old stock and the follow-up discovery page at most
+once per 900 s per process; the newest-commits read runs on every pass.
 
 Retry timer: a commit refused only because a ready row is still inside the head wait leaves the instant that wait ends
 (`OrderedMerge.wait_due`). The GPU pump sets one in-memory timer per owner (at most 4,096) and drains the owner again one to three seconds
