@@ -623,6 +623,11 @@ export class PiMonoAdapter implements HarnessAdapter {
     // (execute_sql, semantic_search, etc.) that forward to Swift.
     // The shared runtime process sets the pipe in process.env before starting pi-mono.
 
+    // A saved session can outlive its working directory.
+    if (this.currentWorkingDirectory && !existsSync(this.currentWorkingDirectory)) {
+      mkdirSync(this.currentWorkingDirectory, { recursive: true });
+    }
+
     this.process = spawn(this.piPath, args, {
       stdio: ["pipe", "pipe", "pipe"],
       env,
@@ -649,21 +654,34 @@ export class PiMonoAdapter implements HarnessAdapter {
       });
     }
 
-    this.process.on("exit", (code: number | null) => {
-      process.stderr.write(`[pi-mono] process exited with code ${code}\n`);
+    const child = this.process;
+    const processGone = (reason: string) => {
+      if (this.process !== child) return;
       this.process = null;
       this.readline = null;
       this.sessions.clear();
       this.clearPromptDeadline();
       // Reject pending requests
       for (const [, req] of this.pendingRequests) {
-        req.reject(new Error(`pi-mono process exited (code ${code})`));
+        req.reject(new Error(reason));
       }
       this.pendingRequests.clear();
       this.activePromptGeneration = 0;
       this.finishPublicWebProgress(this.activePublicWebTurn, "failed");
       this.activePublicWebTurn = null;
       rmSync(this.contextFilePath, { force: true });
+    };
+
+    child.on("exit", (code: number | null) => {
+      process.stderr.write(`[pi-mono] process exited with code ${code}\n`);
+      processGone(`pi-mono process exited (code ${code})`);
+    });
+
+    // A failed spawn emits error without exit. A later error (e.g. a failed
+    // kill) can belong to a process that is still running.
+    child.on("error", (error: Error) => {
+      process.stderr.write(`[pi-mono] process error: ${error.message}\n`);
+      if (child.pid === undefined) processGone(`pi-mono process failed to start: ${error.message}`);
     });
   }
 
