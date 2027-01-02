@@ -232,9 +232,9 @@ def test_python_seals_a_marked_recording_that_never_registered_audio(monkeypatch
     client = StrictFirestore({PATH: capture(record_lane_owner='batch_live_v1', record_seal_engine='go')})
     assert record_audio.seal_record_audio('owner', 'record', firestore_client=client) is None
     assert client.rows[PATH]['record_audio_closed'] is True
-    # Late audio hands it to Go.
+    # Late audio hands it to Go. The row was sealed once, so words may already be reported.
     assert record_audio.set_record_upload_pending('owner', 'record', 'socket', True, firestore_client=client)
-    assert ('open', 'go') in facts(client)
+    assert ('words_saved', 'go') in facts(client)
     assert record_audio.seal_record_audio('owner', 'record', firestore_client=client) == 'not_batch_owner'
 
 
