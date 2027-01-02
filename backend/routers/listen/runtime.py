@@ -139,7 +139,7 @@ from utils.webhooks import get_audio_bytes_webhook_seconds
 from utils.audio import AudioRingBuffer
 from utils.other.storage import get_user_has_speech_profile
 
-from .contracts import ListenLimits, ListenRequest, ListenSessionState
+from .contracts import WS_WRITE_TIMEOUT_SECONDS, ListenLimits, ListenRequest, ListenSessionState
 from .conversations import LiveConversationController
 from .persistence import ListenPersistence
 from .parity_capture import ListenParityCapture
@@ -819,8 +819,11 @@ class ListenSessionRuntime:
         an ordinary end of session, not a background-task crash.
         """
         try:
-            await self.request.websocket.send_text('ping')
+            await asyncio.wait_for(self.request.websocket.send_text('ping'), timeout=WS_WRITE_TIMEOUT_SECONDS)
             return True
+        except asyncio.TimeoutError:
+            self._phone_gone()
+            logger.warning('Listen heartbeat send timed out')
         except WebSocketDisconnect:
             self._phone_gone()
         except RuntimeError as error:
