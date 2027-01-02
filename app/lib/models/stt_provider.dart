@@ -91,6 +91,30 @@ class OpenAiTranscribe {
   }
 }
 
+/// Google's Live model for transcribing with a person's own key. The one this app used before
+/// shuts down on 2027-03-31, and the two before it already have.
+/// ref: https://ai.google.dev/gemini-api/docs/deprecations
+class GeminiLiveTranscribe {
+  static const String model = 'gemini-live-1';
+
+  static const Set<String> _retiredModels = {
+    'gemini-2.5-flash-native-audio-preview-12-2025',
+    'gemini-live-2.5-flash-preview',
+    'gemini-2.0-flash-live-001',
+  };
+
+  /// [name], or its replacement when it is empty or retired.
+  static String current(String? name) {
+    final m = (name ?? '').trim();
+    return m.isEmpty || isRetiredModel(m) ? model : m;
+  }
+
+  static bool isRetiredModel(String? name) => _retiredModels.contains((name ?? '').trim().toLowerCase());
+
+  static String url(String apiKey) =>
+      'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$apiKey';
+}
+
 /// Request types determine how audio is sent and whether it's streaming
 class SttRequestType {
   static const String multipartForm = 'multipart_form';
@@ -386,9 +410,9 @@ class SttProviderConfig {
       requiresApiKey: true,
       requestType: SttRequestType.streaming,
       supportedLanguages: SttLanguages.geminiSupported,
-      supportedModels: ['gemini-2.5-flash-native-audio-preview-12-2025'],
+      supportedModels: [GeminiLiveTranscribe.model],
       defaultLanguage: 'en',
-      defaultModel: 'gemini-2.5-flash-native-audio-preview-12-2025',
+      defaultModel: GeminiLiveTranscribe.model,
       responseSchema: SttResponseSchema.geminiLive,
       apiKeyUrl: 'https://aistudio.google.com/apikey',
       docsUrl: 'https://ai.google.dev/gemini-api/docs/models/gemini',
@@ -573,10 +597,9 @@ class SttProviderConfig {
         break;
 
       case SttProvider.geminiLive:
-        config['url'] =
-            'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=${apiKey ?? ''}';
+        config['url'] = GeminiLiveTranscribe.url(apiKey ?? '');
         config['params'] = {
-          'model': mdl.isNotEmpty ? mdl : 'gemini-2.5-flash-native-audio-preview-12-2025',
+          'model': GeminiLiveTranscribe.current(mdl),
           'language': lang,
         };
         break;

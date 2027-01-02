@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -53,6 +54,7 @@ class _Listener implements IPureSocketListener {
   int connected = 0;
   int closed = 0;
   final List<Object> errors = [];
+  final List<dynamic> messages = [];
 
   @override
   void onConnected() => connected++;
@@ -64,7 +66,7 @@ class _Listener implements IPureSocketListener {
   void onError(Object err, StackTrace trace) => errors.add(err);
 
   @override
-  void onMessage(dynamic message) {}
+  void onMessage(dynamic message) => messages.add(message);
 }
 
 void main() {
@@ -148,6 +150,48 @@ void main() {
 
       socket.send(Uint8List(16000));
       expect(healthy.sink.added, hasLength(2)); // setup + one audio chunk
+    });
+
+    test('sets up gemini-live-1 and sends audio in the field it accepts', () async {
+      final channel = _FakeChannel();
+      late String url;
+      final socket = GeminiStreamingSttSocket(
+        apiKey: 'k',
+        channelFactory: (u, __) {
+          url = u;
+          return channel;
+        },
+      );
+      await socket.connect();
+      socket.send(Uint8List(16000));
+
+      expect(url, contains('.v1beta.GenerativeService.BidiGenerateContent?key=k'));
+      final setup = jsonDecode(channel.sink.added[0] as String)['setup'] as Map<String, dynamic>;
+      expect(setup['model'], 'models/gemini-live-1');
+      expect(setup['inputAudioTranscription'], isEmpty);
+      final input = jsonDecode(channel.sink.added[1] as String)['realtimeInput'] as Map<String, dynamic>;
+      expect(input.keys, ['audio']);
+      expect(input['audio']['mimeType'], 'audio/pcm;rate=16000');
+      expect(base64Decode(input['audio']['data'] as String), hasLength(16000));
+    });
+
+    test('keeps text that arrives in the same event as the end of a turn', () async {
+      final channel = _FakeChannel();
+      final socket = GeminiStreamingSttSocket(apiKey: 'k', channelFactory: (_, __) => channel);
+      final listener = _Listener();
+      socket.setListener(listener);
+      await socket.connect();
+
+      channel.controller.add(jsonEncode({
+        'serverContent': {
+          'turnComplete': true,
+          'inputTranscription': {'text': ' last words '},
+        },
+      }));
+      await Future<void>.delayed(Duration.zero);
+
+      final segments = jsonDecode(listener.messages.single as String) as List;
+      expect(segments.single['text'], 'last words');
     });
   });
 }
