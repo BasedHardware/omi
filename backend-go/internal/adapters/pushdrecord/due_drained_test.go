@@ -1,6 +1,7 @@
 package pushdrecord
 
 import (
+	"maps"
 	"testing"
 	"time"
 )
@@ -61,9 +62,7 @@ func TestDueDrainedBatchStillNeedsQuietAndATail(t *testing.T) {
 		f := row{"record_seal_engine": "go", "record_lane_owner": "batch_live_v1", "status": "completed", "private_cloud_sync_enabled": true, revisionField: int64(1), closedField: false, sessionsField: row{},
 			"started_at": time.Unix(10, 0), "finished_at": time.Unix(100, 0),
 			"audio_files": []any{row{"id": "a", "uid": "u", "conversation_id": "c", "chunk_spans": []any{row{"start": 10.0, "end": 100.0}}}}}
-		for k, v := range c.change {
-			f[k] = v
-		}
+		maps.Copy(f, c.change)
 		if got := decideDue(f, "u", "c", p, now, 1); got != c.want {
 			t.Errorf("%s: got %s want %s", name, got, c.want)
 		}

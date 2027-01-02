@@ -14,11 +14,9 @@ from tests.unit.test_conversation_revision_contract import _ConversationRef, _ex
 from utils.batch_pipeline.record_seal_repair import seal_refusal
 from utils.conversations import lifecycle
 
-SHARED = json.loads(
-    (
-        Path(__file__).resolve().parents[3] / 'backend-go/internal/adapters/listenbatch/testdata/seal_owner.json'
-    ).read_text()
-)
+CASES = Path(__file__).resolve().parents[3] / 'backend-go/internal/adapters/listenbatch/testdata/seal_owner.json'
+with open(CASES, encoding='utf-8') as cases:
+    SHARED = json.load(cases)
 PATH = ('users', 'owner', 'conversations', 'record')
 ENV = ('GO_RECORD_SEAL_OWNER_ENABLED', 'GO_RECORD_SEAL_OWNER_PERCENT', 'GO_RECORD_SEAL', 'GO_RECORDING_SHADOW')
 
