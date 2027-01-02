@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:awesome_notifications/awesome_notifications_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/services/notifications/action_item_notification_handler.dart';
@@ -10,6 +11,9 @@ void main() {
 
   const channel = MethodChannel('awesome_notifications');
   final cancelled = <Object?>[];
+
+  // A desktop test host otherwise gets the plugin's no-op implementation.
+  setUpAll(() => AwesomeNotificationsPlatform.operatingSystem = 'android');
 
   setUp(() {
     cancelled.clear();
