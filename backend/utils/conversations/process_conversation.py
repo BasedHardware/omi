@@ -79,6 +79,7 @@ import database.screen_activity as screen_activity_db
 from database.vector_db import (
     upsert_action_item_vectors_batch,
     delete_action_item_vectors_batch,
+    vector_index_available,
 )
 from database.apps import record_app_usage, get_omi_personas_by_uid_db
 from database.vector_db import upsert_vector2, update_vector_metadata, delete_vector
@@ -2465,9 +2466,11 @@ def _deliver_written_action_items(
     job = _date_then_sync if asking else _run_auto_sync
     if not after_vectors:
         submit_with_context(postprocess_executor, job)
-    upsert_action_item_vectors_batch(
+    indexed = upsert_action_item_vectors_batch(
         uid, [{'action_item_id': item['id'], 'description': item['description']} for item in result.live]
     )
+    if result.live and indexed == 0 and vector_index_available():
+        raise RuntimeError(f'Action item vector batch upsert failed for uid={uid} conversation={conversation.id}')
     if after_vectors:
         submit_with_context(postprocess_executor, job)
 

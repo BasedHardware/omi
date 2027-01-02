@@ -153,7 +153,7 @@ func TestEnrichmentResolvedPythonParity(t *testing.T) {
 			if err != nil || len(plan.Messages) != 2 || plan.Messages[1].Text != c.User {
 				t.Fatalf("prefix mismatch: %v", err)
 			}
-			actions, err := n.ValidateActions(t.Context(), g, claim, row, fixture.Raw)
+			actions, err := n.ValidateActions(t.Context(), g, claim, row, fixture.Raw[:3])
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -164,6 +164,22 @@ func TestEnrichmentResolvedPythonParity(t *testing.T) {
 			want, err := json.Marshal(c.Actions)
 			if err != nil || string(want) != string(encoded) {
 				t.Fatalf("actions mismatch: %s, %v", encoded, err)
+			}
+			checkInvalid := func(raw []json.RawMessage) {
+				t.Helper()
+				got, err := n.ValidateActions(t.Context(), g, claim, row, raw)
+				if !errors.Is(err, finalization.ErrInvalid) || got != nil {
+					t.Fatalf("invalid list returned %d actions, %v", len(got), err)
+				}
+			}
+			checkInvalid(fixture.Raw)
+			for _, invalid := range fixture.Raw[3:] {
+				checkInvalid([]json.RawMessage{invalid})
+			}
+			checkInvalid([]json.RawMessage{json.RawMessage("{")})
+			empty, err := n.ValidateActions(t.Context(), g, claim, row, []json.RawMessage{})
+			if err != nil || empty == nil || len(empty) != 0 {
+				t.Fatalf("empty list returned %#v, %v", empty, err)
 			}
 			n.SyncRevision++
 			if _, err = n.ValidateActions(t.Context(), g, claim, row, fixture.Raw); !errors.Is(err, finalization.ErrSourceChanged) {
