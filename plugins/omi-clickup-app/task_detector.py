@@ -70,6 +70,29 @@ class TaskDetector:
 
         return content if content else None
 
+    @staticmethod
+    def match_member(spoken: str, members: list) -> Optional[dict]:
+        """Return the one member a spoken name fits, or None when it fits nobody or several people."""
+        separators = r"[\s.,_'’()-]+"
+        words = set(re.split(separators, spoken))
+        whole, partial = [], []
+        for member in members:
+            username = (member.get("username") or "").lower()
+            email = (member.get("email") or "").lower()
+            if not username or not email:
+                continue
+            names = f"{username} {email.split('@')[0]}"
+            if spoken == email or words <= set(re.split(separators, names)):
+                whole.append(member)
+            elif (
+                (not spoken.isascii() and spoken in names)
+                or re.search(rf"\b{re.escape(spoken)}", names)
+                or re.search(rf"\b{re.escape(username)}\b", spoken)
+            ):
+                partial.append(member)
+        matches = whole or partial
+        return matches[0] if len(matches) == 1 else None
+
     @classmethod
     async def ai_extract_task_details(cls, all_segments_text: str, available_lists: list, available_members: list = None, timezone: str = "UTC") -> Tuple[Optional[str], Optional[str], Optional[str], Optional[str], Optional[int], Optional[str], Optional[List[str]]]:
         """
@@ -320,16 +343,10 @@ CRITICAL RULES:
                         assignee_ids.append(str(member_map[name_lower]))
                         print(f"👤 Matched assignee: {name} → ID {member_map[name_lower]}", flush=True)
                     else:
-                        # Try fuzzy match
-                        for member in available_members:
-                            username = (member.get("username") or "").lower()
-                            email = (member.get("email") or "").lower()
-
-                            if username and email and (name_lower in username or username in name_lower or
-                                name_lower in email or email.startswith(name_lower)):
-                                assignee_ids.append(str(member.get("id")))
-                                print(f"👤 Fuzzy matched assignee: {name} → {member.get('username')}", flush=True)
-                                break
+                        member = cls.match_member(name_lower, available_members)
+                        if member:
+                            assignee_ids.append(str(member.get("id")))
+                            print(f"👤 Fuzzy matched assignee: {name} → {member.get('username')}", flush=True)
 
             # Handle unknown list
             if not list_name or list_name.upper() == "UNKNOWN":
