@@ -73,6 +73,8 @@ def _installs():
 
 
 def _listed_apps(monkeypatch, db, uid):
+    uncached = SimpleNamespace(get_or_fetch=lambda _key, fetch, ttl: fetch())
+    monkeypatch.setattr(service, 'get_memory_cache', lambda: uncached)
     monkeypatch.setattr(service, 'get_public_approved_apps_cached_db', lambda: [deepcopy(db.rows[PARENT])])
     for name in ('get_private_apps', 'get_public_unapproved_apps', 'get_apps_for_tester_db'):
         monkeypatch.setattr(service, name, lambda _uid: [])
