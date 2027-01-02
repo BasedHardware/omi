@@ -133,16 +133,8 @@ func (p *Producer) stageFresh(tx *docstore.Tx, s *snapshot, now time.Time) error
 		return err
 	}
 	capture[field] = p.active(lease, boundary)
-	// The row already meets config.record_seal_owner.sealable. The pusher queues
-	// the seal when it registers the first upload.
-	if p.fresh().svc.Fresh.goSeals(b.Owner) {
-		blocked, err := sealBlocked(tx, b.Owner)
-		if err != nil {
-			return err
-		}
-		if !blocked {
-			capture["record_seal_engine"] = "go"
-		}
+	if err = p.chooseSealer(tx, capture); err != nil {
+		return err
 	}
 	session := row{"schema_version": 1, "uid": b.Owner, "recording_session_id": b.Recording, "conversation_id": b.Conversation,
 		"lifecycle_version": 1, "lifecycle_phase": "in_progress", "lifecycle_sequence": 0, "created_at": now, "updated_at": now,
@@ -161,6 +153,20 @@ func (p *Producer) stageFresh(tx *docstore.Tx, s *snapshot, now time.Time) error
 		return err
 	}
 	return dirtyHome(tx, b)
+}
+
+// chooseSealer is record_seal_account.choose. The row already meets
+// config.record_seal_owner.sealable. The pusher queues the seal when it
+// registers the first upload.
+func (p *Producer) chooseSealer(tx *docstore.Tx, capture row) error {
+	if !p.fresh().svc.Fresh.goSeals(p.binding.Owner) {
+		return nil
+	}
+	blocked, err := sealBlocked(tx, p.binding.Owner)
+	if err == nil && !blocked {
+		capture["record_seal_engine"] = "go"
+	}
+	return err
 }
 
 // sealBlocked is record_seal_account.blocked for what privacy has not read yet:
