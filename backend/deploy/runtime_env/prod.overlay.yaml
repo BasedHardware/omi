@@ -1058,6 +1058,8 @@ overlay:
             value: based-hardware-batch-pipeline-staging
           BUCKET_TEMPORAL_SYNC_LOCAL:
             value: syncing-local
+          # Serves the recording-permission routes, which purge and look up recordings.
+          BUCKET_MEMORIES_RECORDINGS: {value: memories-recordings, category: storage_retention}
           AUDIO_ARCHIVE_PERCENT:
             value: '100'
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
@@ -1789,10 +1791,8 @@ overlay:
             value: based-hardware-prod-screen-frames
           BUCKET_CHAT_FILES:
             value: 39o4cj6tj7rcgcoy_chat_files
-          # Keep empty until backend-runtime@based-hardware.iam.gserviceaccount.com has
-          # roles/storage.objectAdmin on gs://memories-recordings.
           BUCKET_MEMORIES_RECORDINGS:
-            value: ''
+            value: memories-recordings
           BUCKET_OMIGLASS:
             value: omi_glass_images
           LISTEN_FINALIZATION_DISPATCH_MODE:

@@ -236,7 +236,7 @@ paths_timeout = {
 
 app.add_middleware(TimeoutMiddleware, methods_timeout=methods_timeout, paths_timeout=paths_timeout)
 
-from utils.byok import BYOKMiddleware
+from utils.byok import BYOKMiddleware, check_byok_fingerprint_config
 from utils.llm.desktop_proxy_lifetime import DesktopProxyDeadlineMiddleware
 
 app.add_middleware(BYOKMiddleware)
@@ -331,6 +331,7 @@ async def startup_event():
     app.state.batch_pipeline_serving = start_serving_from_env()
     start_soniox_usage_if_configured(start_background_task)
     validate_account_deletion_dispatch_configuration()
+    check_byok_fingerprint_config()
     validate_pushd_app_integrations_config()
     validate_streaming_stt_env()
     start_background_task(log_executor_health(), name='executor_health')

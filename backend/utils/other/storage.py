@@ -34,6 +34,7 @@ from contextlib import contextmanager, nullcontext, suppress
 from uuid import uuid4
 from dataclasses import dataclass, replace
 from config import audio_archive
+from config.deletion_buckets import OWNER_STORAGE_BUCKETS, RECORDINGS_BUCKET, require_deletion_buckets
 from config.record_wal_storage import canonical_regional_bucket, private_archive_bucket
 from utils.other.audio_singleflight import coalesce_rebuild
 from utils.other.playback_cache import write_once, cached_manifest
@@ -316,7 +317,7 @@ def owner_storage_targets(uid: str) -> list[tuple[Optional[str], tuple[str, ...]
 
 
 def conversation_recordings_bucket() -> Optional[str]:
-    """This environment's recordings bucket; ``None`` when a deployment cannot have stored any."""
+    """This environment's recordings bucket, or ``None`` when it is not configured."""
     return (os.getenv('BUCKET_MEMORIES_RECORDINGS') or '').strip() or memories_recordings_bucket or None
 
 
@@ -371,6 +372,7 @@ def delete_all_user_storage_objects(uid: str, *, before_page: Callable[[], None]
                             lookup.delete()
                             deleted += 1
             deleted += _delete_owner_bucket_prefix(bucket, prefix, account_deletion_uid=uid, before_page=before_page)
+    require_deletion_buckets(OWNER_STORAGE_BUCKETS)  # last, so every bucket that is configured was purged
     return deleted
 
 
@@ -627,24 +629,13 @@ def delete_all_conversation_recordings(uid: str) -> int:
         return 0
     recordings_bucket = conversation_recordings_bucket()
     if not recordings_bucket:
-        # A required purge failure blocks the irreversible Firestore wipe (see
-        # services/users/account_deletion.py), so an unconfigured bucket must not raise here:
-        # uploads resolve the same name, so a deployment without it cannot have stored recordings.
+        # Production must name the bucket: the raise keeps the wipe retryable instead of reporting success.
+        require_deletion_buckets((RECORDINGS_BUCKET,))
         logger.warning('BUCKET_MEMORIES_RECORDINGS is not configured; skipping conversation recordings purge')
         return 0
     bucket = _get_storage_client().bucket(recordings_bucket)
     # Trailing slash so a uid is not a prefix of another uid's folder (e.g. "abc" matching "abcd/").
-    blobs = bucket.list_blobs(prefix=f"{uid}/")
-    deleted = 0
-    for blob in blobs:
-        blob.delete()
-        deleted += 1
-    # Concrete GCS has strong list consistency. Lightweight custom fakes also
-    # support this proof; only the legacy MagicMock fixture is exempt because
-    # it intentionally returns the same static blob on every listing.
-    if type(bucket).__module__ != 'unittest.mock' and list(bucket.list_blobs(prefix=f'{uid}/')):
-        raise RuntimeError(f'owner storage purge left objects under {uid}/')
-    return deleted
+    return _delete_owner_bucket_prefix(bucket, f'{uid}/')
 
 
 # ********************************************
