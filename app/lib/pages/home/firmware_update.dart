@@ -11,6 +11,7 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/devices/firmware_device_session.dart';
+import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/analytics/intercom.dart';
 import 'package:omi/utils/device.dart';
@@ -27,6 +28,11 @@ int Function()? debugUnsyncedDeviceRecordings;
 /// previously connected pendant, so the sync-first check counts only the pendant being updated.
 int unsyncedRecordingsOnPendant(Iterable<Wal> missingOnDevice, String deviceId) =>
     missingOnDevice.where((wal) => wal.device == deviceId).length;
+
+/// Whether an update to a newer release leaves the recordings stored on a pendant running
+/// [firmware] in place. Ring storage is carried over; older card layouts and a rollback are not.
+bool updateKeepsPendantRecordings(String firmware, {required bool isRollback}) =>
+    !isRollback && RingProtocol.storageProtocolForFirmware(firmware) == DeviceStorageProtocol.ringBuffer;
 
 class FirmwareUpdate extends StatefulWidget {
   final BtDevice? device;
@@ -49,6 +55,9 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
   /// The check confirmed the device needs nothing (latest, or already on stable). Any other answer without
   /// an offer shows [updateMessage] instead of "up to date".
   bool isConfirmedCurrent = false;
+
+  /// The reader chose to update with recordings still on the pendant. Asked again for every attempt.
+  bool _updateWithoutSyncing = false;
 
   // Store reference to provider for safe disposal
   DeviceProvider? _deviceProvider;
@@ -442,6 +451,7 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
   Future<void> _startUpdate() async {
     final deviceProvider = Provider.of<DeviceProvider>(context, listen: false);
     if (_batteryBlocksUpdate(deviceProvider)) return;
+    _updateWithoutSyncing = false;
     if (await _recordingsBlockUpdate()) return;
     if (!mounted) return;
     var targetVersion = latestFirmwareDetails['version']?.toString() ?? '';
@@ -496,13 +506,30 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
 
   Future<bool> _recordingsBlockUpdate() async {
     if (!mounted) return true;
-    if (_unsyncedDeviceRecordings() == 0) return false;
-    await showOmiAlert(
+    if (_updateWithoutSyncing || _unsyncedDeviceRecordings() == 0) return false;
+    final title = context.l10n.firmwareSyncRecordingsFirstTitle;
+    final message = context.l10n.firmwareSyncRecordingsFirstMessage;
+    if (!updateKeepsPendantRecordings(widget.device!.firmwareRevision, isRollback: widget.isRollback)) {
+      await showOmiAlert(context, title: title, message: message);
+      return true;
+    }
+    final skipSync = await showOmiConfirm(
       context,
-      title: context.l10n.firmwareSyncRecordingsFirstTitle,
-      message: context.l10n.firmwareSyncRecordingsFirstMessage,
+      title: title,
+      message: message,
+      confirmLabel: context.l10n.firmwareUpdateWithoutSyncing,
+      cancelLabel: context.l10n.ok,
+      destructive: true,
     );
-    return true;
+    if (!skipSync || !mounted) return true;
+    _updateWithoutSyncing = await showOmiConfirm(
+      context,
+      title: context.l10n.firmwareUpdateWithoutSyncingTitle,
+      message: context.l10n.firmwareUpdateWithoutSyncingMessage,
+      confirmLabel: context.l10n.updateNow,
+      destructive: true,
+    );
+    return !_updateWithoutSyncing;
   }
 
   bool _batteryBlocksUpdate(DeviceProvider provider) =>
