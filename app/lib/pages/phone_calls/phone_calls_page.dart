@@ -259,7 +259,7 @@ class _PhoneCallsPageState extends State<PhoneCallsPage> with SingleTickerProvid
                     return _ContactRow(
                       name: name,
                       phone: '${phone.label.label.name} ${phone.number}',
-                      initial: name.isNotEmpty ? name[0].toUpperCase() : '?',
+                      initial: name.isNotEmpty ? name.characters.first.toUpperCase() : '?',
                       onCall: () => _makeCall(phone.number, contactName: name.isEmpty ? null : name),
                     );
                   },
