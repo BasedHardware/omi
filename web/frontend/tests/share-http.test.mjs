@@ -44,6 +44,12 @@ test(
         res.end(JSON.stringify({ revision: 0, strip: [] }));
       } else if (req.url === '/v1/conversations/synthetic-share/shared') {
         res.end(JSON.stringify(fixture));
+      } else if (/synthetic-(link|public)\/shared$/.test(req.url)) {
+        const visibility = req.url.includes('public') ? 'public' : 'shared';
+        res.end(JSON.stringify({ ...fixture, visibility }));
+      } else if (req.url === '/v1/action-items/shared/synthetic-tasks') {
+        const tasks = [{ description: 'Synthetic task', due_at: null }];
+        res.end(JSON.stringify({ sender_name: 'Ada Example', tasks, count: 1 }));
       } else if (req.url === '/v1/daily-summaries/synthetic-recap/shared') {
         res.end(JSON.stringify(recap));
       } else if (req.url === '/v2/messages/shared/synthetic-chat') {
@@ -134,7 +140,11 @@ test(
       assert.equal(html.status, 200, logs);
       assert.match(html.headers.get('content-type'), /text\/html/);
       assert.match(html.headers.get('vary'), /accept/i);
-      assert.match(html.headers.get('link'), /synthetic-share.md.*rel="alternate"/, `headers=${JSON.stringify(Object.fromEntries(html.headers))}\n${logs}`);
+      assert.match(
+        html.headers.get('link'),
+        /synthetic-share.md.*rel="alternate"/,
+        `headers=${JSON.stringify(Object.fromEntries(html.headers))}\n${logs}`,
+      );
       const document = await html.text();
       assert.match(document, /View transcript source 1 of 2/);
       assert.match(document, /View transcript source 2 of 2/);
@@ -211,6 +221,16 @@ test(
       const sharedChat = await (await get('/chat/synthetic-chat')).text();
       assert.match(sharedChat, /<title>Ada Example shared a chat with you/);
       assert.match(sharedChat, /I will send the plan\./);
+      const noindex = /<meta name="robots" content="noindex, nofollow"\/?>/;
+      assert.match(sharedChat, noindex);
+      const sharedTasks = await (await get('/tasks/synthetic-tasks')).text();
+      assert.match(sharedTasks, /Synthetic task/);
+      assert.match(sharedTasks, noindex);
+      const linkOnly = await (await get('/conversations/synthetic-link')).text();
+      assert.match(linkOnly, noindex);
+      const listed = await (await get('/conversations/synthetic-public')).text();
+      assert.match(listed, /<meta name="robots" content="index, follow"\/?>/);
+      assert.doesNotMatch(listed, /noindex/);
       shared = false;
       const closedChat = await (await get('/chat/synthetic-chat')).text();
       assert.doesNotMatch(closedChat, /Ada Example|View 1 message|I will send the plan/);

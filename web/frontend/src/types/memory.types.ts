@@ -22,6 +22,7 @@ export interface Memory {
   postprocessing: Postprocessing;
   discarded: boolean;
   deleted: boolean;
+  visibility?: 'private' | 'shared' | 'public';
   people?: Person[];
 }
 

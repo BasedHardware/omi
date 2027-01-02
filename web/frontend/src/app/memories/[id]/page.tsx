@@ -90,6 +90,9 @@ export async function generateMetadata(
     alt: title,
   };
 
+  // A link-only share is for whoever was sent it, not for search engines.
+  const listed = memory?.visibility === 'public';
+
   return {
     title,
     alternates: {
@@ -101,8 +104,8 @@ export async function generateMetadata(
     metadataBase: prevData.metadataBase,
     description,
     robots: {
-      follow: true,
-      index: true,
+      follow: listed,
+      index: listed,
     },
     openGraph: {
       ...prevData.openGraph,

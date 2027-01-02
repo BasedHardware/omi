@@ -26,7 +26,8 @@ export async function generateMetadata(
   try {
     const response = await fetch(
       sharedApiUrl(envConfig.API_URL, 'v1', 'action-items', 'shared', params.token),
-      { next: { revalidate: 60 } },
+      // A stored copy would outlive the link.
+      { cache: 'no-store' },
     );
     if (response.ok) {
       const contentType = response.headers.get('content-type');
@@ -46,6 +47,7 @@ export async function generateMetadata(
 
   return {
     title: title,
+    robots: { index: false, follow: false },
     metadataBase: prevData.metadataBase,
     description: 'Open in Omi to add these tasks to your list.',
     openGraph: {
