@@ -188,12 +188,13 @@ def _holds_all_audio(parts, files):
 
 
 def _superseded(uid, cid, stored, files, sources, deadline):
-    """Whether a changed list only moved from raw packs to the encoded chunks made from them.
+    """Whether a lost list's exact old sources are all still stored behind chunks with the same time.
 
     A list saved before encoding names raw packs. Encoding hides those packs from
     the listing and cuts the same audio differently, so neither the keys nor the
-    fingerprint can match again. Accept the new list only when it holds all the old
-    audio and the exact old sources, generations included, are still stored.
+    fingerprint can match again. This only explains a loss. It never permits a
+    write: an ordinary sync upload can put different sound under the same time,
+    and nothing here ties the encoded bytes to the saved raw source.
     """
     parts = [part for part in map(_unpacked, stored) if part is not None]
     if len(parts) != len(stored) or not _holds_all_audio(parts, files) or not audio_archive.admitted(uid, 'READ'):
@@ -236,6 +237,15 @@ def _superseded(uid, cid, stored, files, sources, deadline):
     return all(any(stored_still(part, view) for view in views) for part in parts)
 
 
+def _loss_reason(uid, cid, stored, files, sources, deadline, reason):
+    """Label a shadow loss. A failed diagnosis keeps the loss and its first reason."""
+    try:
+        return 'superseded_unproven' if _superseded(uid, cid, stored, files, sources, deadline) else reason
+    except Exception as error:
+        logger.warning('event=playback_index operation=diagnose exception_type=%s', _bounded_exception_type(error))
+        return reason
+
+
 def refresh(uid, cid, mode, caller, *, card_id=None, rearm=False, owner=None, deadline=None):
     """Return the disposition and only committed or previously stored metadata.
 
@@ -271,10 +281,8 @@ def refresh(uid, cid, mode, caller, *, card_id=None, rearm=False, owner=None, de
                     for part in conversations_db.create_audio_files_from_chunks(uid, cid, listed_chunks=sources)
                 ]
                 comparison, compared = compare(prior, files, sources)
-                if compared in {'coverage', 'source_identity'} and _superseded(
-                    uid, cid, prior, files, sources, deadline
-                ):
-                    comparison, compared = 'grew', 'superseded'
+                if mode == 'shadow' and compared in {'coverage', 'source_identity'}:
+                    compared = _loss_reason(uid, cid, prior, files, sources, deadline, compared)
             except (ValueError, OSError, DeadlineExceeded) as error:
                 if isinstance(error, ValueError):
                     reason = 'validation'
