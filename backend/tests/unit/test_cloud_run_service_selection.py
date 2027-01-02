@@ -316,9 +316,23 @@ def test_step_census_refuses_an_unclassified_new_step():
     assert listen['run'] == (
         'python3 "$DEPLOY_CONTROL_SCRIPTS/verify_backend_release_vector.py" --preflight-listen-slot-a'
     )
+    # All production selections share the Python inventory. Setup is runner-local,
+    # and the read-only map guard must succeed before either promotion path.
+    setup = step('Set up uv for production Python route inventory')
+    coverage = step('Require live Python route coverage before production traffic')
+    assert setup['if'] == coverage['if'] == "${{ inputs.runtime_env == 'prod' }}"
+    assert not coverage.get('continue-on-error')
+    assert 'gcloud compute url-maps describe' in coverage['run']
+    assert 'guard-python' in coverage['run']
+    assert STEPS.index(setup) < STEPS.index(coverage)
+    for promotion in (
+        'Stage integration-only traffic and persist verified hold',
+        'Shift Cloud Run traffic to validated revisions',
+    ):
+        assert STEPS.index(coverage) < STEPS.index(step(promotion))
     assert (
         hashlib.sha256(json.dumps([s['name'] for s in STEPS]).encode()).hexdigest()
-        == "b7d39da716c9eea900ca6ab949f97a42b8097bc6deb0f92df9274ca95016b863"
+        == "35168de312c8b31128407fea8c7a56efcb7f32a6bb2af5ad5db686856b780bab"
     )
 
 

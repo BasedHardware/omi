@@ -272,7 +272,7 @@ builds and checks it (`urlmap.py`, `test_urlmap.py`).
   literal wave path as an id keeps its other methods on Python.
 - **Convert.** `python3 wave_plan.py convert URLMAP.json` emits the whole map, changed only in
   path matcher `api-omi-me` and the api.omi.me `tests`. The `describe` output-only fields (`kind`,
-  `id`, `selfLink`, `creationTimestamp`) are dropped because `validate` refuses them; the
+  `id`, `selfLink`, `creationTimestamp`, `status`) are dropped because `validate` refuses them; the
   `fingerprint` is kept so the write is fenced (Write path, below). Each apid path rule keeps its current target at
   its managed priority. Every other path becomes one route rule (exact paths first, then
   prefixes longest first, from priority 100000 in steps of 10). The `/*` rule that only repeats
@@ -1264,6 +1264,16 @@ Google, and retain the saved map for fingerprint-checked `restore`. Check the re
 ```sh
 python3 wave_plan.py guard "$D/candidate.json" "$D/apid.yaml" --apid "$D/go.json" --python "$D/python.json"
 ```
+
+Before production Cloud Run promotion, `guard-python MAP.json PYTHON.json` checks
+the admitted backend's routes against a fresh global map description. If a Go
+wave intercepts a new route, narrow the wave or add a reviewed higher-priority
+Python guard first. A lower-priority fallback cannot override it. On a missing
+fallback, hold promotion. Release should restore the saved Python-default matcher
+onto the fresh snapshot **offline**, confirm the carried waves still match live
+(re-plan from a newer source if they changed), then convert with fresh dumps and
+validate as above. Apply only the final inversion behind the live fingerprint
+and retry the roll. Extra exceptions are safe during staggered backend rolls.
 
 For an apid default the guard regenerates the Python exceptions and checks routed units
 against the rendered allowlist. Missing dumps fail closed. Install and rollback dump routes from
