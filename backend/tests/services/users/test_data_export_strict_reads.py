@@ -1017,3 +1017,32 @@ def test_mixed_card_export_marks_unavailable_evidence_incomplete(fake_db, monkey
     kept = ['Second capture'] if failure in ('page', 'marker') else []
     assert [s['text'] for s in card['transcript_segments']] == [SEGMENTS[0]['text'], *kept]
     assert payload['export_complete'] is False
+
+
+def test_people_export_requires_per_clip_sources_and_never_exports_voiceprints():
+    from services.users.data_export_sources import ExportSources
+
+    sources = ExportSources()
+    sources.settle(['deleted'], [], ['included'])
+    person = {
+        'id': 'friend',
+        'speaker_embedding': [1],
+        'speaker_embedding_model_version': 3,
+        'held_voice_samples': [{'embedding': [2]}],
+        'speech_samples': ['clip'],
+        'speech_sample_transcripts': ['words'],
+    }
+    live = {'conversation_id': 'included'}
+    for extra in (
+        {},
+        {'speech_sample_source': {'conversation_id': 'deleted'}},
+        {'speech_samples': ['unknown', 'clip'], 'speech_sample_source': live},
+        {'person_voice_confirmations': [{'sample_path': 'clip', 'source': {}}], 'speech_sample_source': live},
+    ):
+        assert list(sources.people([{**person, **extra}])) == [{'id': 'friend'}]
+
+    safe = {'id': 'friend', 'speech_samples': ['clip'], 'speech_sample_transcripts': ['words']}
+    assert list(sources.people([{**person, 'speech_sample_source': live}])) == [{**safe, 'speech_sample_source': live}]
+    entry = {'source': live, 'sample_path': 'clip', 'transcript': 'words'}
+    pooled = {**person, 'person_voice_confirmations': [{**entry, 'embedding': [3]}]}
+    assert list(sources.people([pooled])) == [{**safe, 'person_voice_confirmations': [entry]}]
