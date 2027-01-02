@@ -64,6 +64,25 @@ def test_compact_turns_stay_whole_and_tail_restates_speaker(monkeypatch):
     assert ids[0] == 0 and ids[-1] == 199
     assert speakers.source_segment_ids == {f's{i}' for i in ids}
 
+    prefix = build_conversation_prompt_prefix(
+        conversation_id='test',
+        transcript=compact,
+        speaker_map=speakers,
+        transcript_segment_ids=[s.id for s in segments],
+        started_at=datetime.now(timezone.utc),
+        timezone_name='UTC',
+        language_code='en',
+        photos=[ConversationPhoto(base64='', description='p' * 100_000)],
+    )
+    context = prefix.messages(cache_enabled=False)[1]['content'][0]['text']
+    assert len(context) <= 24_000
+    assert prefix.transcript_segment_ids == speakers.source_segment_ids
+    transcript = context.split('FULL TRANSCRIPT\n')[1].split('\n\nCAPTURED PHOTO')[0]
+    assert transcript.startswith('[s0 c0]') and transcript.endswith(segments[-1].text)
+    for line in transcript.split('\n\n'):
+        header, text = line.split('] ', 1)
+        assert text == segments[int(header[2:].split()[0])].text
+
 
 def test_app_result_budgets_combined_photo_and_text(monkeypatch):
     llm = MagicMock()

@@ -12,7 +12,7 @@ from typing import Any, Iterable, List, Optional
 
 from models.calendar_context import CalendarMeetingContext
 from models.conversation_photo import ConversationPhoto
-from utils.conversations.prompt_budget import bound_llm_text
+from utils.conversations.prompt_budget import LLM_TEXT_LIMIT, bound_llm_text, bounded_turns, render_turns
 from utils.conversations.meeting_participants import (
     MeetingRoster,
     is_silent_recorder,
@@ -76,7 +76,7 @@ class ConversationPromptPrefix:
         return has_cacheable_prefix(f'{SHARED_CONVERSATION_PREAMBLE}\n{self.context}')
 
     def messages(self, *, cache_enabled: bool) -> List[dict[str, Any]]:
-        context_block: dict[str, Any] = {'type': 'text', 'text': self.context}
+        context_block: dict[str, Any] = {'type': 'text', 'text': bound_llm_text(self.context)}
         if cache_enabled and self.cache_eligible:
             context_block['prompt_cache_breakpoint'] = EXPLICIT_CACHE_BREAKPOINT
         messages = [
@@ -341,6 +341,18 @@ def build_conversation_prompt_prefix(
     if photo_descriptions and photo_descriptions != 'None':
         context_parts.append(f'CAPTURED PHOTO DESCRIPTIONS\n{photo_descriptions}')
 
+    # Apps and memory extraction share one context block. Reserve space for
+    # the surrounding evidence before selecting turns, without parsing user text.
+    context = '\n\n'.join(context_parts)
+    turns = getattr(speaker_map, 'compact_turns', None)
+    if len(context) > LLM_TEXT_LIMIT and turns and transcript == render_turns(turns):
+        metadata = bound_llm_text(context_parts[0], LLM_TEXT_LIMIT // 4)
+        photos_block = bound_llm_text('\n\n'.join(context_parts[2:]), LLM_TEXT_LIMIT // 4)
+        before = metadata + '\n\nFULL TRANSCRIPT\n'
+        after = '\n\n' + photos_block if photos_block else ''
+        selected = bounded_turns(turns, LLM_TEXT_LIMIT - len(before) - len(after))
+        context = before + render_turns(selected) + after
+
     shaped_context = None
     if uid is not None and route_for_uid(uid) != 'old':
         # Build from the original map, never the roster/calendar-bound copy above.
@@ -440,7 +452,7 @@ def build_conversation_prompt_prefix(
     observed_tiles = calendar_context.participants_by_source().observed_call_tiles if calendar_context else None
     return ConversationPromptPrefix(
         conversation_id=conversation_id,
-        context='\n\n'.join(context_parts),
+        context=context,
         transcript_segment_ids=source_ids,
         has_usable_content=_transcript_has_source_content(transcript, source_ids)
         or bool(photo_descriptions and photo_descriptions != 'None'),
