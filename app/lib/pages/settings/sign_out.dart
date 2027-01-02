@@ -104,8 +104,7 @@ Future<void> unregisterPushTokenForSignOut({
   Future<void> attempt(Future<void> Function() step) async {
     try {
       await step().timeout(timeout);
-    } catch (error) {
-      // omi-ux-allow: silent-catch -- best effort; sign-out must finish offline
+    } catch (error) /* omi-ux-allow: silent-catch -- best effort; sign-out must finish offline */ {
       Logger.debug('Push unregister on sign-out skipped: ${error.runtimeType}');
     }
   }
