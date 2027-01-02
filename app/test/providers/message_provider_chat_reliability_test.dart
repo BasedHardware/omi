@@ -265,7 +265,7 @@ void main() {
       expect(provider.isChatQuotaExceeded, isTrue);
     });
 
-    test('a stream that delivers data but never sends done keeps the partial answer', () async {
+    test('EOF without done keeps the partial answer and allows retry', () async {
       final provider = MessageProvider(sessionsApi: _FakeSessions())
         ..replyStreamOverride = (text, {appId, filesId, context, chatSessionId}) async* {
           yield ServerMessageChunk('reply', 'partial answer', MessageChunkType.data);
@@ -276,7 +276,8 @@ void main() {
       await provider.sendMessageStreamToServer('question');
 
       final reply = provider.messages.last;
-      expect(provider.isReplyFailed(reply), isFalse);
+      expect(provider.isReplyFailed(reply), isTrue);
+      expect(provider.canRetryReply(reply), isTrue);
       expect(reply.text, 'partial answer');
       expect(provider.sendingMessage, isFalse);
     });
