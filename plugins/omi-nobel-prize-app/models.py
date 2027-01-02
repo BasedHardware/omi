@@ -81,10 +81,10 @@ class NobelPrizesRequest(BaseModel):
         description="Category: physics, chemistry, medicine, literature, peace, or economics.",
     )
     limit: int = Field(
-        5,
+        6,
         ge=1,
         le=25,
-        description="Maximum number of prizes to return (1-25, default 5).",
+        description="Maximum number of prizes to return (1-25, default 6, one for each category).",
     )
 
     @field_validator("year")

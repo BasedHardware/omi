@@ -215,7 +215,7 @@ async def omi_tools_manifest():
                         },
                         "limit": {
                             "type": "integer",
-                            "description": "Number of prizes to return (1-25, default 5).",
+                            "description": "Number of prizes to return (1-25, default 6, one for each category).",
                         },
                     },
                 },
