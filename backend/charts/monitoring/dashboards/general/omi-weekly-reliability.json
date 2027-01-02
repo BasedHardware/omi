@@ -302,7 +302,7 @@
         "type": "prometheus",
         "uid": "gmp-cloud-run"
       },
-      "description": "Average GPU use over 7 days, and hours of audio transcribed per GPU-hour in the last hour, across the batch transcription GPUs. Low use means paid capacity is idle.",
+      "description": "Average GPU use over 7 days, and hours of audio transcribed per GPU-hour in the last hour, on the primary Parakeet pool. Cohere runs in a separate pool and is excluded from both measures.",
       "fieldConfig": {
         "defaults": {
           "noValue": "not measured",
@@ -375,7 +375,7 @@
             "uid": "gmp-cloud-run"
           },
           "editorMode": "code",
-          "expr": "avg(avg_over_time(DCGM_FI_DEV_GPU_UTIL{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",Hostname=~\"gke-prod-omi-gke-batch-.*\"}[7d]))",
+          "expr": "avg(avg_over_time(DCGM_FI_DEV_GPU_UTIL{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",Hostname=~\"gke-prod-omi-gke-batch-pipeline-pool-.*\"}[7d]))",
           "legendFormat": "GPU use (7d)",
           "instant": true,
           "range": false
@@ -387,13 +387,13 @@
             "uid": "gmp-cloud-run"
           },
           "editorMode": "code",
-          "expr": "(sum(increase(omi_batch_asr_audio_seconds_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-batch-pipeline-worker\",stage=\"primary\"}[1h])) / 3600) / count(count by (Hostname, gpu) (last_over_time(DCGM_FI_DEV_GPU_UTIL{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",Hostname=~\"gke-prod-omi-gke-batch-.*\"}[10m])))",
+          "expr": "(sum(increase(omi_batch_asr_audio_seconds_total{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-batch-pipeline-worker\",stage=\"primary\"}[1h])) / 3600) / count(count by (Hostname, gpu) (last_over_time(DCGM_FI_DEV_GPU_UTIL{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",Hostname=~\"gke-prod-omi-gke-batch-pipeline-pool-.*\"}[10m])))",
           "legendFormat": "Audio h per GPU h",
           "instant": true,
           "range": false
         }
       ],
-      "title": "Batch speech GPUs",
+      "title": "Parakeet batch GPUs",
       "type": "stat"
     },
     {
@@ -1180,7 +1180,7 @@
         "type": "prometheus",
         "uid": "gmp-cloud-run"
       },
-      "description": "Hours of audio transcribed per hour on our own GPUs (bars) and average GPU use (line, right axis).",
+      "description": "Hours of audio transcribed per hour on the Parakeet batch pool (bars) and average GPU use (line, right axis).",
       "fieldConfig": {
         "defaults": {
           "unit": "none",
@@ -1282,14 +1282,14 @@
             "uid": "gmp-cloud-run"
           },
           "editorMode": "code",
-          "expr": "avg(avg_over_time(DCGM_FI_DEV_GPU_UTIL{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",Hostname=~\"gke-prod-omi-gke-batch-.*\"}[1h]))",
+          "expr": "avg(avg_over_time(DCGM_FI_DEV_GPU_UTIL{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",Hostname=~\"gke-prod-omi-gke-batch-pipeline-pool-.*\"}[1h]))",
           "legendFormat": "GPU use",
           "instant": false,
           "range": true,
           "interval": "1h"
         }
       ],
-      "title": "Batch speech: audio processed and GPU use",
+      "title": "Parakeet batch speech: audio processed and GPU use",
       "type": "timeseries"
     }
   ],

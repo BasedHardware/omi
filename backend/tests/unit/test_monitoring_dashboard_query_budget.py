@@ -227,6 +227,18 @@ def test_weekly_reliability_metadata_and_query_budget():
             assert ds in {"prometheus", "gmp-cloud-run"}, f"unexpected datasource {ds!r}"
 
 
+def test_weekly_gpu_efficiency_pairs_primary_audio_with_its_own_pool():
+    panels = list(_iter_panels(json.loads(WEEKLY.read_text())["panels"]))
+    gpu_panels = [p for p in panels if any("DCGM_FI_DEV_GPU_UTIL" in t.get("expr", "") for t in p.get("targets", []))]
+    assert len(gpu_panels) == 2
+    for panel in gpu_panels:
+        audio = [t["expr"] for t in panel["targets"] if "omi_batch_asr_audio_seconds_total" in t["expr"]]
+        assert len(audio) == 1 and 'job="prod-omi-batch-pipeline-worker",stage="primary"' in audio[0]
+        for target in panel["targets"]:
+            if "DCGM_FI_DEV_GPU_UTIL" in target["expr"]:
+                assert 'Hostname=~"gke-prod-omi-gke-batch-pipeline-pool-.*"' in target["expr"]
+
+
 def test_core_features_links_to_weekly_reliability():
     urls = {link.get("url") for link in dashboard().get("links", [])}
     assert "/d/omi-weekly-reliability" in urls
