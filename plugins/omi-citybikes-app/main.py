@@ -10,7 +10,8 @@ import logging
 import math
 import os
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
+import unicodedata
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -363,6 +364,21 @@ async def omi_tools_manifest():
     }
 
 
+def fold(text: str) -> str:
+    """Lowercase without accents, so "Montreal" finds "Montréal"."""
+    decomposed = unicodedata.normalize("NFKD", text.casefold().translate(str.maketrans("łøđ", "lod")))
+    return "".join(char for char in decomposed if not unicodedata.combining(char))
+
+
+def find_by_name(items: List[Dict[str, Any]], needle: str, name_of: Callable[[Dict[str, Any]], str]):
+    """First item with exactly this name, else with this name before a comma, else one that contains it."""
+    named = [(item, fold(name_of(item) or "")) for item in items]
+    found = [item for item, name in named if name == needle]
+    found += [item for item, name in named if name.split(",")[0] == needle]
+    found += [item for item, name in named if needle in name]
+    return found[0] if found else None
+
+
 @app.post("/tools/search_bike_networks", response_model=ChatToolResponse)
 async def search_bike_networks(request: SearchNetworksRequest, raw_request: Request):
     """Find bike-share networks by city, country, or system name."""
@@ -372,7 +388,7 @@ async def search_bike_networks(request: SearchNetworksRequest, raw_request: Requ
             content={"error": "Rate limit exceeded (max 60 requests/minute). Please slow down.", "result": None},
         )
 
-    q = request.query.lower()
+    q = fold(request.query)
 
     try:
         async with httpx.AsyncClient(timeout=API_TIMEOUT) as client:
@@ -386,10 +402,10 @@ async def search_bike_networks(request: SearchNetworksRequest, raw_request: Requ
             country = loc.get("country", "")
 
             if (
-                q in name.lower()
-                or q in city.lower()
-                or q in country.lower()
-                or q == n.get("id", "").lower()
+                q in fold(name)
+                or q in fold(city)
+                or q in fold(country)
+                or q == fold(n.get("id", ""))
             ):
                 matches.append(n)
 
@@ -440,8 +456,8 @@ async def get_nearby_bike_stations(request: NearbyStationsRequest, raw_request: 
 
         # Filter by name query if provided (copy list to avoid mutating cached station objects)
         if request.query:
-            sq = request.query.lower()
-            filtered = [s for s in stations if sq in s.get("name", "").lower()]
+            sq = fold(request.query)
+            filtered = [s for s in stations if sq in fold(s.get("name", ""))]
         else:
             filtered = list(stations)
 
@@ -514,21 +530,18 @@ async def check_bike_station_status(request: StationStatusRequest, raw_request: 
             network_data = await fetch_network_details(client, request.network_id)
 
         stations = network_data.get("stations", [])
-        needle = request.station_id_or_name.lower()
+        needle = fold(request.station_id_or_name)
 
         matched_station = None
         # Exact ID match first
         for s in stations:
-            if s.get("id") and s.get("id").lower() == needle:
+            if s.get("id") and fold(s.get("id")) == needle:
                 matched_station = s
                 break
 
         # Substring / name match fallback
         if matched_station is None:
-            for s in stations:
-                if needle in s.get("name", "").lower():
-                    matched_station = s
-                    break
+            matched_station = find_by_name(stations, needle, lambda s: s.get("name", ""))
 
         if matched_station is None:
             return ChatToolResponse(
@@ -583,7 +596,7 @@ async def get_city_bike_overview(request: CityOverviewRequest, raw_request: Requ
             content={"error": "Rate limit exceeded (max 60 requests/minute). Please slow down.", "result": None},
         )
 
-    target = request.city_or_network.lower()
+    target = fold(request.city_or_network)
 
     try:
         async with httpx.AsyncClient(timeout=API_TIMEOUT) as client:
@@ -595,19 +608,18 @@ async def get_city_bike_overview(request: CityOverviewRequest, raw_request: Requ
             matched_city = None
 
             for n in networks:
-                if n.get("id", "").lower() == target:
+                if fold(n.get("id", "")) == target:
                     matched_net_id = n.get("id")
                     matched_net_name = n.get("name")
                     matched_city = n.get("location", {}).get("city")
                     break
 
             if matched_net_id is None:
-                for n in networks:
-                    if target in n.get("location", {}).get("city", "").lower():
-                        matched_net_id = n.get("id")
-                        matched_net_name = n.get("name")
-                        matched_city = n.get("location", {}).get("city")
-                        break
+                n = find_by_name(networks, target, lambda n: n.get("location", {}).get("city", ""))
+                if n:
+                    matched_net_id = n.get("id")
+                    matched_net_name = n.get("name")
+                    matched_city = n.get("location", {}).get("city")
 
             if matched_net_id is None:
                 return ChatToolResponse(
