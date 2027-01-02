@@ -95,18 +95,16 @@ def test_account_erasure_clears_retired_list_data_even_when_user_root_is_missing
     assert ('list_serving_versions', 'action_items') in deleted
 
 
-@pytest.mark.parametrize('gate', ['on', 'off'])
 @pytest.mark.parametrize('home_gate', ['on', 'off'])
-def test_real_conversation_route_preserves_locked_allowance_recovery(monkeypatch, gate, home_gate):
-    monkeypatch.setenv('HOME_TRANSCRIPTION_PRESENTATION_GATE', gate)
+def test_real_conversation_route_preserves_locked_allowance_recovery(monkeypatch, home_gate):
     monkeypatch.setenv('HOME_STEP_PROJECTION', home_gate)
     rows = [{'id': 'locked', 'is_locked': True, 'status': 'completed'}]
 
     def wire(source_rows):
-        # The default-on Home row contract stamps the wire copy (both gate
-        # modes). This bare completed capture has no title, transcript, batch
-        # receipt, or 2h bound, so it reads as still transcribing.
-        return [{**row, 'home_step': 'transcribing'} for row in source_rows] if home_gate == 'on' else source_rows
+        # The default-on Home row contract stamps the wire copy. This bare
+        # completed capture has no title, transcript or Go checkpoint, so it
+        # settles as noise instead of waiting on a clock.
+        return [{**row, 'home_step': 'noise'} for row in source_rows] if home_gate == 'on' else source_rows
 
     calls = []
 

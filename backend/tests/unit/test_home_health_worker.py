@@ -627,7 +627,8 @@ def test_completed_scan_reads_only_curation_evidence_before_fetching_visible_car
         call([visible, curated], field_paths=review.CARD_FIELDS, transaction=transaction),
     ]
     assert 'hidden_by_design' in review.inspect_row(rows[1][2], now=now)[0]
-    assert 'display_unknown' in review.inspect_row(rows[5][2], now=now)[0]
+    # A wordless legacy row no longer waits on its clock: it settles as hidden noise.
+    assert 'hidden_by_design' in review.inspect_row(rows[5][2], now=now)[0]
 
 
 def test_review_mask_preserves_partial_audio_visibility(now, monkeypatch):
