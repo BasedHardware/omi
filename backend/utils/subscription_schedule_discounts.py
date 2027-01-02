@@ -717,6 +717,7 @@ class ReleasedScheduleContext:
     carry_released_future: bool
     prior_coupon_schedule: Optional[dict]
     released_future_discounts: list[dict]
+    interval_changes: bool
 
 
 def prepare_released_schedule_context(
@@ -734,7 +735,7 @@ def prepare_released_schedule_context(
     period_end = stripe_sub.get('current_period_end')
     prior = first_released_schedule_with_future_coupon(released_schedules, period_end)
     future = released_future_discounts(released_schedules, period_end) if carry else []
-    return ReleasedScheduleContext(released_schedules, carry, prior, future)
+    return ReleasedScheduleContext(released_schedules, carry, prior, future, current_interval != target_interval)
 
 
 def build_upgrade_schedule_phases(
@@ -787,6 +788,9 @@ def build_upgrade_schedule_phases(
         },
         {
             'items': [{'price': target_price_id}],
+            # Flexible billing keeps the old anchor, so Stripe would leave a new interval uninvoiced until renewal.
+            # At the same interval the charge stays a normal renewal (`subscription_cycle`), which keeps its retry grace.
+            **({'billing_cycle_anchor': 'phase_start'} if ctx.interval_changes else {}),
             **({'discounts': phase1_discounts} if phase1_discounts else {}),
             **({'currency': option_currency} if option_currency else {}),
         },

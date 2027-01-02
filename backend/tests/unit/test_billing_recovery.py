@@ -140,6 +140,14 @@ def test_trial_whose_first_charge_was_declined_is_its_own_kind():
     assert issue == PaymentIssue(status='past_due', plan=PlanType.unlimited_v2, kind='trial_charge_declined')
 
 
+def test_scheduled_plan_that_starts_when_the_trial_ends_is_a_trial_charge():
+    issue = billing_recovery.payment_issue_from_stripe(
+        'uid-1', _trial_ended(schedule='sub_sched_1'), _retrying_invoice(billing_reason='subscription_update')
+    )
+
+    assert issue == PaymentIssue(status='past_due', plan=PlanType.unlimited_v2, kind='trial_charge_declined')
+
+
 def test_renewal_kind_is_unchanged():
     issue = billing_recovery.payment_issue_from_stripe('uid-1', _stripe_sub(), _retrying_invoice())
 
