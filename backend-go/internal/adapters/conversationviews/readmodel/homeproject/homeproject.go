@@ -110,6 +110,9 @@ func (p *projector) homeStep(row map[string]any, showHeld bool) {
 	if p.projectRecording(row) {
 		return
 	}
+	if p.settleLegacyPlaceholder(row) {
+		return
+	}
 	step := p.classify(row, showHeld)
 	if step == stepReady {
 		// home_latency.observe tests record_lane_owner against a set.
@@ -124,9 +127,7 @@ func (p *projector) homeStep(row map[string]any, showHeld bool) {
 // CardHold applies home_titles.placeholder_title_wire to a caller-owned card and its
 // structured map. Cards do not run detail history or load job admissions.
 func CardHold(row readmodel.Row, now time.Time, cfg readmodel.HomeConfig) error {
-	// Cards only share the recording switch with the list and detail projections.
-	p := newProjector(nil, now)
-	p.cfg.recordingReads = defaultOn(cfg, "GO_RECORDING_STATE_READS")
+	p := newProjector(cfg, now)
 	p.titleProject(row, false)
 	if p.err != nil {
 		return p.err

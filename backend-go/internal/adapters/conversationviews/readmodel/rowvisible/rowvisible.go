@@ -7,9 +7,9 @@
 // utils/sync/bridge_pending.py; utils/conversations/home_titles.py hidden_legacy_recording;
 // routers/conversations.py _assert_detail_visible.
 //
-// Python reads one default-on kill switch here, HOME_HIDE_BELOW_FLOOR_ROWS.
-// backend/deploy/runtime_env.yaml does not set it off, so this port holds it on. Turned off in
-// Python, the two disagree.
+// Python reads two default-on kill switches here, HOME_HIDE_BELOW_FLOOR_ROWS and
+// HOME_STALE_EMPTY_CAPTURE_NOISE_ENABLED, and two wait bounds (legacyWaitBounds). No deploy
+// config changes them, so this port holds their defaults. Changed in Python, the two disagree.
 package rowvisible
 
 import (
@@ -52,7 +52,7 @@ func Visible(fields map[string]any, o readmodel.Visibility) (bool, error) {
 	if truthy(fields["dream_duplicate_of"]) || bridgeHidden(fields, now) {
 		return false, nil
 	}
-	if o.Presentation && HiddenLegacyRecording(fields) {
+	if o.Presentation && HiddenLegacyRecording(fields, o.Now) {
 		return false, nil
 	}
 	hidden, err := settlingFragment(fields, now, o.ShowHeld)
@@ -230,12 +230,62 @@ func settlingFragment(d map[string]any, now float64, showHeld bool) (bool, error
 
 // --- home_titles.hidden_legacy_recording ---
 
-// HiddenLegacyRecording reports a completed batch recording from before Go checkpoints
-// that has no words or notes and nothing its owner kept. Nothing will ever fill it in.
-func HiddenLegacyRecording(row map[string]any) bool {
+// legacyWaitBounds are the defaults of HOME_TRANSCRIPTION_DEADLINE_SECONDS and
+// HOME_TRANSCRIPTION_MAX_AGE_SECONDS.
+var legacyWaitBounds = WaitBounds{Closed: 2 * time.Hour, Open: 24 * time.Hour}
+
+// WaitBounds is how long an empty legacy placeholder may wait for audio. Open applies while
+// received audio has not closed, because it could still commit.
+type WaitBounds struct{ Closed, Open time.Duration }
+
+// ExpiredLegacyPlaceholder is home_titles.expired_legacy_placeholder: an in-progress batch row
+// from before Go checkpoints whose audio never came and whose wait has run out.
+func ExpiredLegacyPlaceholder(row map[string]any, now time.Time, bounds WaitBounds) bool {
+	if row["go_recording_state"] != nil || row["status"] != "in_progress" || !legacyBatchOwner(row) ||
+		row["has_content"] != false || row["finalization_status"] == "dead_letter" ||
+		row["server_batch_audio_start"] != nil || row["server_batch_audio_end"] != nil || userCurated(row) ||
+		row["summary_due_at"] != nil || !notesPending(row["structured"]) {
+		return false
+	}
+	for _, key := range []string{
+		"transcript_segments", "record_projection_revision", "record_audio_partial", "record_upload_failed",
+		"record_upload_sessions", "record_admitted_at", "home_transcription_queue_observed_at", "deleted",
+		"discarded", "is_locked", "sync_merged_into", "summary_output_present", "summary_completed_at",
+		"sync_content_revision",
+	} {
+		if truthy(row[key]) {
+			return false
+		}
+	}
+	now = now.Truncate(time.Microsecond)
+	var started time.Time
+	for _, prefix := range []string{"home", "episode"} {
+		if deadline, ok := row[prefix+"_transcription_deadline_at"].(time.Time); ok && deadline.After(now) {
+			return false
+		}
+		if pending, ok := row[prefix+"_transcription_pending_at"].(time.Time); ok && pending.After(started) {
+			started = pending
+		}
+	}
+	bound := bounds.Closed
+	if row["server_batch_audio_received"] == true && row["server_batch_audio_closed"] != true {
+		bound = bounds.Open
+	}
+	return !started.IsZero() && now.Sub(started) >= bound
+}
+
+func legacyBatchOwner(row map[string]any) bool {
 	owner := row["record_lane_owner"]
-	if truthy(row["go_recording_state"]) || row["status"] != "completed" ||
-		(owner != any("batch_live_v1") && owner != any("batch_sync_v1")) ||
+	return owner == any("batch_live_v1") || owner == any("batch_sync_v1")
+}
+
+// HiddenLegacyRecording reports a batch recording from before Go checkpoints that has no
+// words or notes and nothing its owner kept. Nothing will ever fill it in.
+func HiddenLegacyRecording(row map[string]any, now time.Time) bool {
+	if ExpiredLegacyPlaceholder(row, now, legacyWaitBounds) {
+		return true
+	}
+	if truthy(row["go_recording_state"]) || row["status"] != "completed" || !legacyBatchOwner(row) ||
 		truthy(row["record_projection_revision"]) || userCurated(row) || !notesPending(row["structured"]) {
 		return false
 	}

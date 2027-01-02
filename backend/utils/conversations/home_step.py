@@ -40,7 +40,12 @@ from config.home import (
 from utils.conversations import recording_state
 from utils.conversations import home_latency, legacy_empty_wire
 from utils.conversations.fragment_visibility import held_for_notes, is_completed_below_floor, is_user_curated
-from utils.conversations.home_titles import summary_owed, untitled_pending
+from utils.conversations.home_titles import (
+    expired_legacy_placeholder,
+    settle_legacy_placeholder,
+    summary_owed,
+    untitled_pending,
+)
 from utils.conversations.summary_delivery import EMPTY_BLOCKED_REASONS, present, repair_window_closed
 
 READY = 'ready'
@@ -88,6 +93,8 @@ def classify(row: Mapping[str, Any], *, show_held: bool = False, count_processin
     if checkpoint := recording_state.state(row):
         if checkpoint in recording_state.STEPS:
             return recording_state.STEPS[checkpoint] or None
+    if expired_legacy_placeholder(row):
+        return NOISE
     status = _value(row.get('status'))
     structured = row.get('structured') or {}
     title = str(structured.get('title') or '').strip()
@@ -195,6 +202,8 @@ def project(row: dict[str, Any], *, show_held: bool = False) -> dict[str, Any]:
     """Return a wire copy carrying ``home_step`` (unchanged when there is none)."""
     if recording_state.state(row) in recording_state.STEPS:
         return recording_state.project(row)
+    if expired_legacy_placeholder(row):
+        return settle_legacy_placeholder(row)
     step = classify(row, show_held=True) if show_held else classify(row)
     if step == READY:
         home_latency.observe(row)

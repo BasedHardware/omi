@@ -2,6 +2,7 @@ package conversationviews
 
 import (
 	"errors"
+	"maps"
 	"testing"
 	"time"
 
@@ -28,7 +29,20 @@ func TestMCPHidesEmptyLegacyRecordings(t *testing.T) {
 		"empty":       {},
 		"placeholder": {"structured": mcpDoc{"title": "Discussion notes"}},
 	}
-	for _, set := range []map[string]mcpDoc{shown, hidden} {
+	// An in-progress placeholder whose wait ran out is settled; a Go checkpoint owns its own row.
+	waiting := func(change mcpDoc) mcpDoc {
+		f := mcpDoc{"status": "in_progress", "has_content": false, "server_batch_audio_received": true,
+			"episode_transcription_pending_at":  now.Add(-25 * time.Hour),
+			"episode_transcription_deadline_at": now.Add(-23 * time.Hour)}
+		maps.Copy(f, change)
+		return f
+	}
+	hidden["expired"] = waiting(nil)
+	live := map[string]mcpDoc{
+		"go-owned": waiting(mcpDoc{"go_recording_state": "open"}),
+		"arriving": waiting(mcpDoc{"has_content": true}),
+	}
+	for _, set := range []map[string]mcpDoc{shown, hidden, live} {
 		for id, change := range set {
 			f := mcpDoc{"discarded": false, "status": "completed", "record_lane_owner": "batch_live_v1",
 				"structured": mcpDoc{}, "started_at": now.Add(-72 * time.Hour), "finished_at": now.Add(-71 * time.Hour)}
@@ -53,6 +67,7 @@ func TestMCPHidesEmptyLegacyRecordings(t *testing.T) {
 		}
 	}
 	q.MaxSegments, q.MaxChars = 10, 1000
+	maps.Copy(shown, live) // The list serves completed rows only; detail serves these too.
 	for id := range shown {
 		q.ID = id
 		if _, err := store.MCPDetail(t.Context(), call, q); err != nil {

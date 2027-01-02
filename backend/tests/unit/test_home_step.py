@@ -554,3 +554,59 @@ def test_a_blocked_row_level_stand_in_stays_noise(monkeypatch, blocked, empty_no
 def test_legacy_recording_visibility(fields, hidden):
     data = {"status": "completed", "record_lane_owner": "batch_live_v1", **fields}
     assert home_titles.hidden_legacy_recording(data) is hidden
+
+
+_PLACEHOLDER_AT = datetime.now(timezone.utc) - timedelta(hours=25)
+
+
+def _expired_placeholder(**changes):
+    return {
+        'id': 'empty',
+        'status': 'in_progress',
+        'record_lane_owner': 'batch_live_v1',
+        'has_content': False,
+        'server_batch_audio_received': True,
+        'created_at': _PLACEHOLDER_AT,
+        'episode_transcription_pending_at': _PLACEHOLDER_AT,
+        'episode_transcription_deadline_at': _PLACEHOLDER_AT + timedelta(hours=2),
+        'transcript_segments': [],
+        'structured': {'title': '', 'overview': ''},
+        **changes,
+    }
+
+
+@pytest.mark.parametrize('owner', ['batch_live_v1', 'batch_sync_v1'])
+def test_expired_legacy_placeholder_is_hidden_from_lists_and_settled_elsewhere(owner):
+    from database.conversations import is_visible_conversation
+
+    row = _expired_placeholder(record_lane_owner=owner)
+    before = {**row, 'structured': dict(row['structured'])}
+    assert not is_visible_conversation(row, presentation=True)
+    assert home_step.classify(row) == 'noise'
+    for wire in (home_step.project(row), home_titles.placeholder_title_wire(row)):
+        assert (wire['status'], wire['home_step'], wire['structured']['title']) == ('completed', 'noise', 'No summary')
+        assert wire['summary_retryable'] is False
+    assert row == before
+
+
+@pytest.mark.parametrize('state', ['open', 'sealed', 'transcribing', 'held', 'words_saved'])
+@pytest.mark.parametrize('reads', ['true', 'false'])
+def test_go_owned_in_progress_row_is_never_settled_as_a_legacy_placeholder(monkeypatch, state, reads):
+    from database.conversations import is_visible_conversation
+
+    monkeypatch.setenv('GO_RECORDING_STATE_READS', reads)
+    row = _expired_placeholder(go_recording_state=state)
+    assert not home_titles.expired_legacy_placeholder(row)
+    assert is_visible_conversation(row, presentation=True)
+    for wire in (home_step.project(row), home_titles.placeholder_title_wire(row)):
+        assert wire['status'] == 'in_progress' and wire['structured'] == row['structured']
+
+
+def test_legacy_placeholder_reads_every_field_its_rule_needs():
+    used = {'go_recording_state', 'status', 'record_lane_owner', 'has_content', 'finalization_status'}
+    used |= {'server_batch_audio_start', 'server_batch_audio_end', 'server_batch_audio_received'}
+    used |= {'server_batch_audio_closed', 'summary_due_at'}
+    used |= {f'{p}_transcription_{s}' for p in ('home', 'episode') for s in ('pending_at', 'deadline_at')}
+    # List masks carry these three themselves, and leave out the transcript.
+    used |= set(home_titles._LEGACY_WORK_FIELDS) - {'transcript_segments', 'deleted', 'discarded', 'sync_merged_into'}
+    assert used <= set(home_titles.READ_FIELDS)
