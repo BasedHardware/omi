@@ -294,7 +294,7 @@ class _VoiceSettingsPageState extends State<VoiceSettingsPage> {
     final l10n = context.l10n;
     return Scaffold(
       key: const ValueKey('settings_page_voice'),
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(l10n.assistantVoiceSettingsTitle)),
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(l10n.assistantVoiceSettingsTitle)),
       body: _loading
           ? const OmiLoadingState()
           : _error != null

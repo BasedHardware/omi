@@ -9,10 +9,12 @@ import time
 import hashlib
 import json
 from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from utils.other.private_sync_get_metrics import Reader, object_get_reader
 from utils.other import raw_audio_read
+from utils.other.raw_live_source import receipt_bucket
 from utils.other.audio_frame_table import (
     FRAME_SCHEMA,
     committed_frames,
@@ -48,9 +50,12 @@ _lock = threading.Lock()
 
 
 @object_get_reader(Reader.ARCHIVE_RECONCILE)
-def validated_uncovered_packs(bucket, uid, cid, chunks):
-    deadline = time.monotonic() + 20
-    packs = raw_audio_read.list_packs(bucket, uid, cid, fresh=True, deadline=deadline, max_count=4096, strict=True)
+def validated_uncovered_packs(bucket, uid, cid, chunks, *, deadline=None, regional_map: Callable = map):
+    if deadline is None:
+        deadline = time.monotonic() + 20
+    packs = raw_audio_read.list_packs(
+        bucket, uid, cid, fresh=True, deadline=deadline, max_count=4096, strict=True, regional_map=regional_map
+    )
     candidates = raw_audio_read.uncovered_raw_packs(packs, chunks)
     decoded_bytes = new_packs = 0
     validated = []
@@ -60,8 +65,9 @@ def validated_uncovered_packs(bucket, uid, cid, chunks):
             io_timeout(deadline)
             if not path.startswith(f'raw-live/{uid}/{cid}/') or any(p in {'.', '..'} for p in path.split('/')):
                 raise ValueError('recovery source owner mismatch')
+            source_bucket = receipt_bucket(bucket, source.get('bucket') or bucket.name)
             generation = int(source['generation'])
-            blob = bucket.blob(path, generation=generation)
+            blob = source_bucket.blob(path, generation=generation)
             blob.reload(if_generation_match=generation, timeout=io_timeout(deadline), retry=None)
             metadata = blob.metadata or {}
             if (
@@ -75,15 +81,17 @@ def validated_uncovered_packs(bucket, uid, cid, chunks):
             ):
                 raise ValueError('recovery source is not positioned custody audio')
             frames, rate = (
-                committed_frames(bucket, blob, uid, deadline=deadline)
+                committed_frames(source_bucket, blob, uid, deadline=deadline)
                 if metadata.get('frame_schema') == FRAME_SCHEMA
-                else gapped_frames(bucket, blob, uid, deadline=deadline)
+                else gapped_frames(source_bucket, blob, uid, deadline=deadline)
             )
             if rate != int(metadata['sample_rate']):
                 raise ValueError('recovery manifest sample rate mismatch')
             metageneration = getattr(blob, 'metageneration', None)
             frame_digest = hashlib.sha256(json.dumps(frames, sort_keys=True).encode()).hexdigest()
-            key = ProofKey(bucket.name, uid, cid, path, generation, metageneration, metadata['sha256'], frame_digest)
+            key = ProofKey(
+                source_bucket.name, uid, cid, path, generation, metageneration, metadata['sha256'], frame_digest
+            )
             # A backend without metadata generation cannot lend its old proof
             # to a metadata-only update; validate again instead.
             with _lock:
@@ -102,7 +110,7 @@ def validated_uncovered_packs(bucket, uid, cid, chunks):
             # Pin media AND metadata. Frame helpers check owner, manifest hash,
             # media generation/hash and frame ordering before any read here.
             pcm = raw_audio_read.read_pack(
-                bucket,
+                source_bucket,
                 path,
                 uid,
                 {

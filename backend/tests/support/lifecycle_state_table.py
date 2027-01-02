@@ -37,25 +37,11 @@ class Alert:
     tier: str | None = None
 
 
-# Reviewed observability debt, independent of live rule state or failed assertions.
-# Lead2 ruling699300 (2026-11-08T15:13Z), PR #24938 explicitly pauses known
-# backlog pages until #24731/#24893 drain work ships and clean24h criteria hold.
-# These rows do NOT have active dwell-alert protection while paused. The strict
-# invariant still fails; strict xfail removal is required when an owner unpauses.
-# Criteria: backend/charts/monitoring/batch-projection/pipeline-alerts.md.
-IMPORT_PAUSED_DWELL_ROWS = {
-    'batch:record_pending': 'omi-record-pending-dwell',
-    'batch:ready': 'omi-batch-unit-unpublished-2h',
-    'batch:leased': 'omi-batch-unit-unpublished-2h',
-    'batch:retry': 'omi-batch-unit-unpublished-2h',
-    'batch:result_ready': 'omi-batch-unit-unpublished-2h',
-    'batch:vendor_held': 'omi-batch-unit-unpublished-2h',
-    'batch:quarantined': 'omi-batch-unit-unpublished-2h',
-    'batch_projection:pending': 'omi-batch-unit-unpublished-2h',
-    'batch_projection:persisted': 'omi-batch-unit-unpublished-2h',
-    'batch_projection:ready': 'omi-batch-unit-unpublished-2h',
-    'batch_projection:quarantine_held': 'omi-pipeline-held-row-age',
-}
+# SCA-2116 (2026-11-14) retired the 2026-11-08 import pauses: the five backlog
+# pages are active again with their thresholds unchanged, a 24h repeat cap so a
+# standing breach pages at most once a day, and a recorded owner and review date.
+# Their written dispositions live in the committed rules and in
+# backend/charts/monitoring/batch-projection/pipeline-alerts.md.
 
 
 @dataclass(frozen=True)
@@ -92,12 +78,6 @@ FIELD_BUILDERS = {module: builders(sites) for module, sites in FIELD_SITES.items
 def writers(machine, *fields):
     status_modules = {
         'finalization': {'database/conversation_finalization_jobs.py', 'database/conversation_terminal_title.py'},
-        'episode': {
-            'database/episodes.py',
-            'database/episode_timeline.py',
-            'database/episode_live_members.py',
-            'utils/episodes/service.py',
-        },
     }.get(
         machine,
         {
@@ -123,6 +103,7 @@ def writers(machine, *fields):
 SUMMARY_REFUSAL_WRITERS = (
     Writer('utils/sync/assignment.py', '_donor_redirect_patch'),
     Writer('database/conversations.py', 'update_conversation_title'),
+    Writer('database/conversations.py', 'update_conversation_summary._update'),
     Writer('database/conversation_mutations.py', '_apply_operation'),
     Writer('database/chat_edits.py', 'apply_update.apply'),
     Writer('database/chat_edits.py', 'restore.apply'),
@@ -161,7 +142,7 @@ PATCH_CONTRACTS = {
         (
             (
                 Writer('utils/conversations/recorded_time.py', 'write_span'),
-                'e99a6a16ddaafe76a22695da366d2d74a35afe08adb316ed2421fcfbc2fbad5a',
+                '113fd206bc87c6717e2922516069b1205d48a61516dc16aefb85a7a11673b095',
             ),
             (
                 Writer('utils/conversations/recorded_time.py', 'span_fields'),
@@ -207,7 +188,7 @@ DEADLINE_ENTRIES = {
         entry(FINALIZATION_MODULE, '_grant_finalization_budget_requeue_txn', 'status', 'queued'),
     ),
     'finalization:leased': (entry(FINALIZATION_MODULE, '_claim_finalization_job_txn', 'status', 'leased'),),
-    'batch:leased': (entry('utils/batch_pipeline/scheduler.py', 'Scheduler._pull_shard.commit', 'state', 'leased'),),
+    'batch:leased': (entry('utils/batch_pipeline/scheduler.py', 'stage_ready_lease', 'state', 'leased'),),
     'summary_debt:pending': (
         entry('utils/conversations/summary_delivery.py', 'prepare', 'summary_first_pending_at', inplace=True),
     ),
@@ -265,11 +246,11 @@ DEADLINE_ENTRIES = {
             '_complete_server_batch_capture_txn',
             'home_transcription_pending_at',
         ),
-        # The reviewed orphan owner stamps the same bounded Home hold in its
+        # Both recovery paths stamp the same bounded Home hold in its
         # canonical registration transaction, without finalization fanout.
         entry(
             'utils/conversations/lifecycle.py',
-            'complete_orphan_batch_capture',
+            '_finish_registered_capture',
             'home_transcription_pending_at',
         ),
     ),
@@ -366,7 +347,6 @@ CONVERSATION_PHASES = (
     'failed',
     'merged',
 )
-EPISODE_PHASES = ('live', 'closing', 'closed', 'composed', 'redirected')
 
 # Derived conversation rows are reader vocabulary, not automatic entry sites.
 # The underlying obligations below each receive the full four-clause verdict.
@@ -379,9 +359,18 @@ STATES = (
             exit=Exit('sweeper', 'utils/batch_pipeline/allowance_hold.py:AllowanceHolds.tick'),
             metric='omi_batch_allowance_held_units',
             alert_required=False,
-            deadline_exemption='SCA-2195: allowance policy parking has no recording expiry; owner generation releases it.',
+            deadline_exemption=(
+                'SCA-2195/SCA-6157: an authority change (plan, grant, paid coverage, support credit) releases it; '
+                'a plain usage-month rollover does not. The staged input is kept at any age (#27930): the bucket '
+                'moves it to Coldline at day 60 and no age ends the hold. The phone retains its local copy.'
+            ),
             entry_writers=(Writer('database/batch_pipeline_allowance_hold.py', 'park'),),
-            note='Current held/allowance_exhausted only; custody retained, outside retry and pending-work sweeps.',
+            note=(
+                'Current held/allowance_exhausted only. A usage-month rollover does not release; authority '
+                'changes do. No age ends it (#27930). '
+                'When enabled, idle release uses closed capture months and day-45 promotion. '
+                'Outside retry and pending-work sweeps.'
+            ),
         ),
     )
     + tuple(
@@ -567,6 +556,8 @@ STATES = (
             stamped=True,
             metric='listen_finalization_oldest_nonterminal_age_seconds',
             alert=Alert('omi-capture-oldest-nonterminal', 'agent'),
+            note='Missing-audio waits with an on-time recheck are left out of the alerted age; '
+            'omi-finalization-archive-waits covers those',
         ),
         row(
             'finalization',
@@ -790,7 +781,7 @@ STATES = (
             metric='omi_batch_held_expired_units',
             alert=Alert('omi-batch-held-expired-volume', 'agent'),
             alert_required=True,
-            note='Reason held_expired is retained stock, never TTL/deletion; nightly UTC and private OIDC requeue. Reason input_expiring is retained at audio_staged_at (else legacy enqueued_at) + 29d for staging GPU/assignment holds under BATCH_INPUT_EXPIRING_ENABLED (default on); no nightly/poll exit. Only checked operator GPU requeue, target-restorable assignment release, or exact-bundle GPU re-upload exits it; the preterminal staged_input age warning fires above 21d. Record reason record_barrier_aged retains merge_pending=false, record_dead_letter_deadline_at and record_dead_letter_at; omi_batch_record_dead_letter_units and omi-batch-record-dead-letter-volume (agent); private OIDC requeue-record only.',
+            note='Reason held_expired is retained stock, never TTL/deletion; nightly UTC and private OIDC requeue. Reason input_expiring is retained at audio_staged_at (else legacy enqueued_at) + 59d for staging GPU, assignment, and allowance holds (including exhausted-allowance retry) under BATCH_INPUT_EXPIRING_ENABLED (default on); no nightly/poll exit. Only checked operator GPU requeue, target-restorable assignment release, entitlement-checked allowance release, or exact-bundle GPU re-upload exits it; the preterminal staged_input age warning fires above 51d. Record reasons record_barrier_aged and record_admission_refused retain merge_pending=false and record_dead_letter_at (record_dead_letter_deadline_at for aged barriers); omi_batch_record_dead_letter_units and omi-batch-record-dead-letter-volume (agent); private OIDC requeue-record only.',
         ),
     )
     + tuple(
@@ -831,17 +822,6 @@ STATES = (
             ),
         )
         for name in ('pending', 'persisted', 'ready', 'quarantine_held', 'completed', 'erased')
-    )
-    + tuple(
-        row(
-            'episode',
-            name,
-            ('status', 'wrap_up_requested_at', 'composed_fingerprint', 'recorded_merged_into'),
-            terminal=name in ('composed', 'redirected'),
-            owner='database/episodes.py' if name in ('composed', 'redirected') else None,
-            note='Closing is lazy on read; no entry deadline' if name == 'closing' else '',
-        )
-        for name in EPISODE_PHASES
     )
 )
 

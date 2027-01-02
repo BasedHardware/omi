@@ -125,6 +125,7 @@
     "@electron-toolkit/eslint-config-prettier": "^3.0.0",
     "@electron-toolkit/eslint-config-ts": "^3.1.0",
     "@electron-toolkit/tsconfig": "^2.0.0",
+    "@electron/asar": "3.4.1",
     "@electron/rebuild": "^4.0.4",
     "@testing-library/react": "^16.3.2",
     "@types/better-sqlite3": "^7.6.13",
@@ -153,7 +154,7 @@
     "react-dom": "^19.2.1",
     "tailwindcss": "^3.4.19",
     "typescript": "^5.9.3",
-    "vite": "^7.3.7",
+    "vite": "^7.3.8",
     "vitest": "^3.2.4"
   }
 }

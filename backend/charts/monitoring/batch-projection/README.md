@@ -111,18 +111,6 @@ needs to qualify a sustained Cloud Run-led window in GMP and the alert datasourc
 at the configured sample cadence, including freshness and both handoff directions;
 source coverage alone does not verify a live handoff.
 
-The projection finish guard has the same export requirement. `alerts.yaml` holds
-`OmiBatchProjectionFinishReadsPerCompletion`, whose ratio needs both
-`omi_batch_projection_finish_reads_total` and
-`omi_batch_projection_finish_completed_total`. The projection sweep runs on
-backend-sync and backend-integration, so both names are kept explicitly in
-`deploy/cloud_run_gmp_sync.yaml` and in the dev/prod sync Stackdriver exporter
-prefixes (the in-cluster Prometheus sees backend-integration only through that
-bridge). `test_projection_finish_guard_metrics_are_scraped.py` derives the names
-from the producer registrations and checks both filters. A dropped counter reads
-as "no data", which is indistinguishable from a healthy zero, so the guard would
-silently stop being computable.
-
 An interval reduction across a restart can wait for the previous holder's stored TTL.
 Older binaries could create a 3660 s lease under the former hourly interval contract; that stored lease
 expires normally and is neither rewritten nor revoked by a new follower. New leases are bounded at 660 s.
@@ -190,8 +178,8 @@ definition is not evidence that production Grafana has imported it.
    critical-failure pages admitted alongside these rules.
 
 `omi-batch-unit-unpublished-2h` is page tier with human audience and no agent mute interval: it uses the existing
-Telegram receiver. The stale and truncated-scan diagnostics remain agent tier. The independent queue-safety blind
-rule is page tier. The single lateness rule combines the new-cohort delivery legs with all-epoch active
+Telegram receiver. The stale-sample rule is also page tier, because a lost sample silences the lateness pages; the
+truncated-scan diagnostic remains agent tier. The independent queue-safety blind rule is page tier. The single lateness rule combines the new-cohort delivery legs with all-epoch active
 compute commitments. Each source has its own freshness gate; no separate queue lateness UID duplicates it.
 No contact point, secret or notification-policy tree is changed.
 

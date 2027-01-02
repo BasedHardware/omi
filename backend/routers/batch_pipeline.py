@@ -11,17 +11,17 @@ from pydantic import BaseModel, ConfigDict, Field
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from starlette.responses import Response
 
-from config import reliability_experiments
-from config.batch_pipeline import projection_pump_enabled, read_only_metrics_enabled
+from config.batch_pipeline import read_only_metrics_enabled
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from database.batch_pipeline_record_dead_letter import requeue_record as requeue_record_job
 from utils.batch_pipeline.contracts import PoolCapacity, WorkResult
 from utils.batch_pipeline.admission import authorize
+from utils.batch_pipeline import admission_vocabulary
 from utils.batch_pipeline.serving import serving_for_stage
-from utils.batch_pipeline.shadow_projection import run as run_shadow_projection
-from utils.executors import db_executor, run_blocking, sync_executor
-from utils.workers.retry import retry_response
+from utils.db_preflight import DbPreflightExpired, db_preflight_budget
+from utils.executors import db_executor, run_blocking
+from utils.workers.retry import firestore_retry_reason, retry_response
 from utils.observability.reasons import RetryReason
 from utils.sync.stage import current_stage, require_http_stage
 
@@ -34,7 +34,10 @@ def verify_worker(request: Request) -> int:
 
     audience = os.getenv('BATCH_PIPELINE_WORKER_AUDIENCE', '').strip()
     invoker = os.getenv('BATCH_PIPELINE_WORKER_SERVICE_ACCOUNT', '').strip()
-    if request.url.path == '/v2/batch-pipeline/recover-quarantine':
+    if request.url.path == '/v2/batch-pipeline/authorize-compute':
+        # A host can serve GPU spend admission without the rest of the worker RPC (SCA-5987 Track 1A).
+        audience = os.getenv('BATCH_PIPELINE_ADMISSION_AUDIENCE', '').strip() or audience
+    elif request.url.path == '/v2/batch-pipeline/recover-quarantine':
         audience = os.getenv('BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE', '').strip()
         invoker = os.getenv('SYNC_TASKS_INVOKER_SA', '').strip()
     elif request.url.path in {
@@ -60,15 +63,17 @@ class WorkerRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     stage: Literal['prod', 'dev']
 
-    def service(self):
+    def validate_stage(self) -> None:
         if self.stage != current_stage():
             raise HTTPException(status_code=409, detail='Worker stage mismatch')
+
+    def service(self):
+        self.validate_stage()
         return serving_for_stage(self.stage)
 
 
 class PullRequest(WorkerRequest):
     limit: int = Field(default=8, ge=1, le=32, strict=True)
-    pool: Literal['batch', 'live'] = 'batch'
     capacity: PoolCapacity
 
 
@@ -96,15 +101,10 @@ class RedriveRequest(WorkerRequest):
     segment_id: str = Field(min_length=1, max_length=128, pattern=r'^[^/]+$')
 
 
-class IdleRequest(WorkerRequest):
-    gpu_id: str = Field(min_length=1, max_length=128)
-    token: str = Field(min_length=1, max_length=128)
-
-
 @router.post('/pull', include_in_schema=False)
 async def pull(body: PullRequest):
     try:
-        leases = await run_blocking(db_executor, body.service().pull, body.limit, body.capacity, pool=body.pool)
+        leases = await run_blocking(db_executor, body.service().pull, body.limit, body.capacity)
     except BatchPrivacyBlocked:
         return {'leases': []}
     return {'leases': [{**asdict(lease), 'item': lease.item.to_dict(include_nulls=True)} for lease in leases]}
@@ -155,12 +155,24 @@ async def recover_quarantine(body: RedriveRequest, request: Request):
     if not service.recovery:
         # Contract (d): a switched-off target answers 409, never 503 (fast 5xx throttles the queue).
         return retry_response(RetryReason.KILL_SWITCH_OFF)
-    job = await run_blocking(db_executor, service.store.run, lambda tx: tx.get('jobs', body.segment_id))
+
+    def read_recovery_job(tx):
+        return tx.get('jobs', body.segment_id)
+
+    try:
+        async with db_preflight_budget():
+            job = await run_blocking(db_executor, service.store.run, read_recovery_job)
+    except DbPreflightExpired:
+        return retry_response(RetryReason.DEPENDENCY_WARMING)
     if not job:
         return {'status': 'held'}
     started = time.monotonic()
     try:
         outcome = await service.recovery.recover_async(body.segment_id, job['owner_id'])
+    except Exception as error:
+        if reason := firestore_retry_reason(error):
+            return retry_response(reason)
+        raise
     finally:
         logger.info('event=batch_recovery_stage stage=recognition duration_seconds=%.3f', time.monotonic() - started)
     if outcome == 'held':
@@ -179,7 +191,12 @@ async def recover_quarantine(body: RedriveRequest, request: Request):
     if outcome in {'recovered', 'reconciled'}:
         started = time.monotonic()
         try:
-            await service.reconcile_async(owner_id=job['owner_id'], recovered=body.segment_id, owner_only=True)
+            await service.reconcile_async(
+                owner_id=job['owner_id'],
+                recovered=body.segment_id,
+                owner_only=True,
+                run_held_expiry=False,
+            )
         finally:
             logger.info(
                 'event=batch_recovery_stage stage=post_recovery duration_seconds=%.3f', time.monotonic() - started
@@ -224,16 +241,10 @@ async def requeue_record(body: RedriveRequest):
 
 
 @router.post('/shadow-recover', include_in_schema=False)
-async def shadow_recover(body: RedriveRequest):
-    from database.batch_pipeline_shadow import ShadowStore
-    from utils.batch_pipeline.artifact_policy import artifacts_for
-    from utils.batch_pipeline.shadow_recovery import recover_async
-
-    store = body.service().store
-    repository = await run_blocking(db_executor, ShadowStore, store)
-    artifacts = await run_blocking(sync_executor, artifacts_for, store)
-    outcome = await recover_async(repository, artifacts, body.segment_id)
-    return {'status': outcome}
+def shadow_recover(body: RedriveRequest):
+    # Older workers can still post a queued request. Preserve stage validation and the off response.
+    body.validate_stage()
+    return {'status': 'held'}
 
 
 class ShadowProjectionRequest(WorkerRequest):
@@ -242,8 +253,9 @@ class ShadowProjectionRequest(WorkerRequest):
 
 
 @router.post('/shadow-project', include_in_schema=False)
-async def shadow_project(body: ShadowProjectionRequest):
-    return await run_blocking(sync_executor, run_shadow_projection, body.service().store, body.segment_id, body.payload)
+def shadow_project(body: ShadowProjectionRequest):
+    body.validate_stage()
+    return {'status': 'not_eligible'}
 
 
 class CommitWakeRequest(WorkerRequest):
@@ -252,45 +264,40 @@ class CommitWakeRequest(WorkerRequest):
 
 @router.post('/commit-wake', include_in_schema=False)
 async def commit_wake(body: CommitWakeRequest):
-    # Reliability experiment commit_wake: a hint only. An owner it is off for is not accepted and nothing runs.
+    # A hint only: the sweep finds the rows of a wake that is lost.
     from utils.batch_pipeline import commit_wake as wake
 
     if body.stage != current_stage():
         raise HTTPException(status_code=409, detail='Worker stage mismatch')
     owners = [owner_id for owner_id in dict.fromkeys(body.owner_ids) if 0 < len(owner_id) <= 128]
-    for owner_id in owners:
-        await reliability_experiments.warm(owner_id)
-    return {'accepted': wake.request(owners) if owners else 0}
-
-
-@router.post('/gpu-idle', include_in_schema=False)
-async def gpu_idle(body: IdleRequest):
-    accepted = await run_blocking(db_executor, body.service().queue().acknowledge_gpu_idle, body.gpu_id, body.token)
-    return {'accepted': accepted}
+    return {'accepted': await wake.request(owners) if owners else 0}
 
 
 @router.post('/reconcile', include_in_schema=False)
 async def reconcile(body: WorkerRequest):
-    await body.service().reconcile_async(recover_quarantine=True)
+    await body.service().reconcile_async(recover_quarantine=True, run_held_expiry=False)
     return {'status': 'reconciled'}
 
 
 @router.get('/metrics', include_in_schema=False)
 async def metrics():
     service = serving_for_stage(current_stage())
-    if (projection_pump_enabled() or read_only_metrics_enabled()) and service.metrics is not None:
+    if read_only_metrics_enabled() and service.metrics is not None:
         await run_blocking(db_executor, service.metrics.refresh, service.store, time.time())
     else:
         # Periodic maintenance uses the leader lease; per-unit policy decides follow-ups.
-        await service.reconcile_async(periodic=True)
+        await service.reconcile_async(periodic=True, run_held_expiry=False)
     return Response(generate_latest(), headers={'Content-Type': CONTENT_TYPE_LATEST})
 
 
 @router.post('/authorize-compute', include_in_schema=False)
 async def authorize_compute(body: HeartbeatRequest, request: Request):
     # Workers advertise their client budget in a header so either side may roll first.
+    # Only a worker with phrase boosting armed asks for vocabularies (SCA-9157); others
+    # get today's receipt and cost no vocabulary read.
     return await authorize(
         body.service().store,
         [lease.model_dump() for lease in body.leases],
         budget=request.headers.get('x-omi-admission-seconds'),
+        vocabularies=admission_vocabulary.CACHE if admission_vocabulary.requested(request.headers) else None,
     )

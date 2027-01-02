@@ -8,6 +8,7 @@ from typing import Any
 
 import database.conversations as conversations_db
 import database.redis_db as redis_db
+from database import conversation_tombstones
 from utils.speakers.display import DisplayParticipants, display_participants
 
 _TRANSCRIPT_TRUNCATION_MARKER = '[... transcript truncated at segment boundaries ...]'
@@ -156,9 +157,11 @@ def resolve_shared_public_conversation(
     *,
     owner_lookup: Callable[[str], str] | None = None,
     conversation_lookup: Callable[[str, str], dict[str, Any] | None] | None = None,
+    tombstone_lookup: Callable[[str, str], bool] | None = None,
 ) -> ResolvedSharedConversation:
     lookup_owner = owner_lookup or redis_db.get_conversation_uid
     lookup_conversation = conversation_lookup or conversations_db.get_public_shared_conversation_bounded
+    lookup_tombstone = tombstone_lookup or conversation_tombstones.is_deleted
 
     uid = lookup_owner(conversation_id)
     if not uid:
@@ -175,6 +178,8 @@ def resolve_shared_public_conversation(
         or conversation.get('is_locked', False)
         or conversations_db.is_soft_deleted(conversation)
     ):
+        raise SharedConversationUnavailable()
+    if lookup_tombstone(uid, conversation_id):
         raise SharedConversationUnavailable()
 
     return ResolvedSharedConversation(uid=uid, conversation=conversation)

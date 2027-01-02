@@ -9,6 +9,7 @@ from collections import deque
 from contextlib import nullcontext
 from datetime import datetime, timezone
 import hashlib
+import io
 import json
 import logging
 from pathlib import Path
@@ -38,7 +39,6 @@ from utils.other.raw_audio_read import list_packs, read_pack
 from database.audio_timeline import span_blob_metadata
 from database import _client, sync_ledger
 from utils.other import local_storage
-from utils.sync import staging_custody
 from utils.other.audio_chunks import iter_audio_chunk_pcm
 from utils.pusher_protocol import (
     AudioBackpressure,
@@ -77,6 +77,20 @@ class Blob:
         self.stored_metadata = dict(self.metadata)
         self.generation = 17
 
+    def exists(self, **kwargs):
+        return self.data is not None
+
+    def open(self, mode, *, if_generation_match=None, **kwargs):
+        blob = self
+
+        class Writer(io.BytesIO):
+            def close(self):
+                if not self.closed:
+                    blob.upload_from_string(self.getvalue(), if_generation_match=if_generation_match or 0)
+                super().close()
+
+        return Writer()
+
     def reload(self, **kwargs):
         if self.data is None:
             raise NotFound('missing')
@@ -104,12 +118,26 @@ class Bucket:
             raise NotFound('pinned generation missing')
         return blob
 
+    def get_blob(self, name, **kwargs):
+        blob = self.blobs.get(name)
+        return blob if blob is not None and blob.data is not None else None
+
+    def copy_blob(
+        self, source, bucket, name, *, if_generation_match, retry, if_source_generation_match=None, timeout=60
+    ):
+        if if_source_generation_match not in (None, source.generation):
+            raise PreconditionFailed('source generation changed')
+        copy = bucket.blob(name)
+        copy.metadata = dict(source.stored_metadata)
+        copy.upload_from_string(source.data, if_generation_match=if_generation_match)
+
     def list_blobs(self, prefix, **kwargs):
         return [blob for name, blob in self.blobs.items() if name.startswith(prefix) and blob.data is not None]
 
 
 @pytest.fixture
 def remote(monkeypatch):
+    monkeypatch.setattr(pusher, 'PusherMergeWriter', lambda uid: AsyncMock())
     monkeypatch.setenv('PUSHER_AUDIO_FILE_INCREMENTAL_ENABLED', '0')
     monkeypatch.setattr(pusher_audio_projection.record_projection_rebuild, 'mark_many', MagicMock())
     monkeypatch.setattr(live_audio_archive.record_projection_rebuild, 'mark_due', MagicMock())
@@ -225,72 +253,6 @@ def test_manifest_failure_never_issues_receipt(remote, monkeypatch):
     with pytest.raises(OSError):
         commit_pcm('owner', b'\x01\x00' * 160, 'conversation', 1000, 16000, 'root', 0)
     assert len(remote.list_blobs('raw-live/owner/conversation/')) == 1
-
-
-@pytest.mark.parametrize('manifest_committed', [False, True])
-@pytest.mark.parametrize('incident_hold', [False, True])
-def test_sync_cleanup_cannot_spend_outbox_custody(remote, monkeypatch, tmp_path, manifest_committed, incident_hold):
-    """A sync completion never authorizes deletion of live media or manifests.
-
-    Exercise the real archive writer and both receipt builders, including the
-    media-only state left by an interrupted outbox commit. Only independently
-    receipted sync staging is eligible, and its incident hold still wins.
-    """
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
-    monkeypatch.delenv('AUDIO_CLEANUP_HOLD_ENABLED', raising=False)
-    monkeypatch.setenv(
-        'AUDIO_CLEANUP_HOLD_WINDOWS',
-        '2026-10-24T08:00:00Z..2026-10-24T09:00:00Z' if incident_hold else '2026-10-22T13:36:30Z..2026-10-24T07:16:00Z',
-    )
-    stamp = int(datetime(2026, 10, 24, 8, tzinfo=timezone.utc).timestamp())
-    raw = f'syncing/owner/job/audio_pcm16_{stamp}.bin'
-    Path(raw).parent.mkdir(parents=True)
-    Path(raw).write_bytes(b'synthetic sync original')
-    archive = storage.archive_capture_bytes('owner', Path(raw).read_bytes(), 'raw-sync', Path(raw).name, {})
-    receipt = staging_custody.make_staging_custody_receipt('owner', [raw], [archive])
-    assert receipt is not None
-    staged = remote.blob(raw)
-    staged.upload_from_string(Path(raw).read_bytes(), if_generation_match=0)
-    staged.md5_hash = receipt['staging'][0]['md5']
-    ledger = {
-        'job_id': 'job',
-        'status': 'completed',
-        'staging_custody': receipt,
-        'result': {'failed_segments': 0, 'total_segments': 1, 'errors': [], 'outcome': 'success'},
-    }
-    monkeypatch.setattr(_client, 'get_firestore_client', lambda: None)
-    ref = SimpleNamespace(get=lambda: SimpleNamespace(to_dict=lambda: ledger))
-    monkeypatch.setattr(sync_ledger, 'sync_content_reference', lambda *args: ref)
-    monkeypatch.setattr(local_storage, 'create_storage_client', lambda: SimpleNamespace(bucket=lambda name: remote))
-    monkeypatch.setattr(storage, 'syncing_local_bucket', remote.name)
-    real_archive = storage.archive_capture_bytes
-
-    def write(uid, payload, prefix, *args, **kwargs):
-        if prefix == 'audio-outbox' and not manifest_committed:
-            raise OSError('manifest unavailable')
-        return real_archive(uid, payload, prefix, *args, **kwargs)
-
-    monkeypatch.setattr(storage, 'archive_capture_bytes', write)
-    pcm = b'\x01\x00' * 160
-    if manifest_committed:
-        outbox_receipt = commit_pcm('owner', pcm, 'conversation', stamp, 16000, 'root', 0)
-    else:
-        with pytest.raises(OSError, match='manifest unavailable'):
-            commit_pcm('owner', pcm, 'conversation', stamp, 16000, 'root', 0)
-    outbox = remote.list_blobs('raw-live/owner/') + remote.list_blobs('audio-outbox/owner/')
-    assert len(outbox) == (2 if manifest_committed else 1)
-    outbox_paths = [blob.name for blob in outbox]
-    assert staging_custody.make_staging_custody_receipt('owner', [raw], outbox_paths) is None
-    context = {'uid': 'owner', 'content_id': 'content', 'job_id': 'job'}
-    assert staging_custody.cleanup_sync_staging([raw, *outbox_paths], **context) == 0
-    assert staged.data is not None
-    assert staging_custody.cleanup_sync_staging([raw], **context) == (0 if incident_hold else 1)
-    assert (staged.data is not None) is incident_hold
-    assert remote.blob(archive).data == Path(raw).read_bytes()
-    assert all(blob.data is not None for blob in outbox)
-    if manifest_committed:
-        assert read_pcm('owner', outbox_receipt) == pcm
 
 
 def test_one_sample_commits_exact_pcm_even_when_encoder_is_unavailable(remote, monkeypatch):
@@ -732,6 +694,7 @@ async def test_raw_upload_failure_keeps_only_copy_and_retries_exact_pack(remote,
 
 @pytest.mark.asyncio
 async def test_four_concurrent_commits_backpressure_fifth_without_clearing(remote, monkeypatch):
+    monkeypatch.setenv('LIVE_AUDIO_HOLD_ENABLED', 'off')  # The previous behavior, kept behind the switch.
     h = host()
     archive = LiveAudioArchive(h)
     release = asyncio.Event()
@@ -781,7 +744,8 @@ async def test_cancelled_commit_keeps_frozen_pack_unacknowledged(remote, monkeyp
 
 
 @pytest.mark.asyncio
-async def test_spawn_refusal_keeps_pack_and_next_barrier_retries(remote):
+async def test_spawn_refusal_keeps_pack_and_next_barrier_retries(remote, monkeypatch):
+    monkeypatch.setenv('LIVE_AUDIO_HOLD_ENABLED', 'off')  # The previous behavior, kept behind the switch.
     h = host()
     archive = LiveAudioArchive(h)
     await archive.append(b'\x01\x00', 'conversation', 1000, 1)
@@ -917,6 +881,23 @@ async def test_real_pusher_more_than_20_chunks_and_projection_failure_still_has_
     assert len(receipts) == 25
     assert [read_pcm('owner', receipt) for receipt in receipts] == payloads
     assert pusher.upload_audio_chunks_batch.call_count >= 1
+
+
+@pytest.mark.asyncio
+async def test_apps_and_webhooks_receive_the_end_of_a_recording(monkeypatch):
+    monkeypatch.setattr(pusher, 'get_audio_bytes_webhook_seconds', lambda uid: 1)
+    monkeypatch.setattr(pusher, 'is_audio_bytes_app_enabled', lambda uid: True)
+    monkeypatch.setattr(pusher.users_db, 'get_user_private_cloud_sync_enabled', lambda uid: False)
+    app, webhook = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(pusher, 'trigger_realtime_audio_bytes', app)
+    monkeypatch.setattr(pusher, 'send_audio_bytes_developer_webhook', webhook)
+    seconds = [struct.pack('<h', n) * 16000 for n in (1, 2)] + [struct.pack('<h', 3) * 8000]
+    sock = Socket([struct.pack('<Id', 101, 1000 + n) + pcm for n, pcm in enumerate(seconds)])
+
+    await pusher._websocket_util_trigger(sock, 'owner', 16000)
+
+    assert [call.args for call in webhook.await_args_list] == [('owner', 16000, pcm) for pcm in seconds]
+    assert [call.args for call in app.await_args_list] == [('owner', 16000, b''.join(seconds))]
 
 
 @pytest.mark.asyncio
@@ -1520,6 +1501,57 @@ def inline_session(remote, monkeypatch):
     projected = []
     monkeypatch.setattr(pusher, 'upload_audio_chunks_batch', lambda *a, **kw: projected.append(a))
     return client, path, barrier, projected
+
+
+@pytest.mark.asyncio
+async def test_external_104_seals_a_durable_tail_after_finalization(inline_session, remote, monkeypatch):
+    client, path, barrier, _ = inline_session
+    finalizer = AsyncMock()
+    monkeypatch.setattr(pusher, 'process_conversation_task', finalizer)
+    offered_tail, completed, sealed, disconnect = (asyncio.Event() for _ in range(4))
+    notice = struct.pack('<I', 104) + b'{"conversation_id":"conversation","finalization_route":"external"}'
+
+    class HeldSocket(Socket):
+        async def receive_bytes(self):
+            if self.frames:
+                return await super().receive_bytes()
+            if not offered_tail.is_set():
+                offered_tail.set()
+                await completed.wait()
+                return notice
+            await disconnect.wait()
+            raise WebSocketDisconnect(1000)
+
+    sock = HeldSocket(_audio_frames('conversation', [b'\x01\x00' * 160]))
+    finish_recording = barrier.finish_recording
+
+    async def finish(cid):
+        assert completed.is_set()
+        assert remote.list_blobs('raw-live/') and remote.list_blobs('audio-outbox/')
+        assert len(_sent_receipts(sock)) == 1
+        finished = await finish_recording(cid)
+        if finished:
+            sealed.set()
+        return finished
+
+    monkeypatch.setattr(barrier, 'finish_recording', finish)
+    handler = asyncio.create_task(pusher._websocket_util_trigger(sock, 'owner', 16000, audio_custody=1))
+    try:
+        await asyncio.wait_for(offered_tail.wait(), 5)
+        assert client.rows[path]['record_upload_sessions']
+        assert not sock.sent and not remote.list_blobs('raw-live/')
+        # Model backend-sync completing while this socket still owns its tail.
+        client.rows[path]['status'] = 'completed'
+        completed.set()
+        await asyncio.wait_for(sealed.wait(), 5)
+        assert client.rows[path]['record_audio_closed']
+        assert client.rows[path]['record_upload_sessions'] == {}
+        assert [struct.unpack('<I', frame[:4])[0] for frame in sock.sent] == [203]
+        finalizer.assert_not_called()
+    finally:
+        completed.set()
+        disconnect.set()
+        await asyncio.wait_for(handler, 5)
 
 
 @pytest.mark.asyncio
@@ -2360,6 +2392,65 @@ async def test_conversation_switch_commits_the_old_conversations_window(remote, 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('live', [True, False], ids=['live', 'tail'])
+@pytest.mark.parametrize('blocked_prefix', ['raw-live', 'audio-outbox'])
+async def test_gate_after_reservation_retries_same_pcm_before_ack(remote, monkeypatch, caplog, live, blocked_prefix):
+    _window_harness(remote, monkeypatch, chunk_duration=0 if live else 60)
+    monkeypatch.setattr(pusher, '_PCM_GATE_DELAYS', (0,))
+    pcm = b'\x01\x00' * 160
+    sock = Socket(_audio_frames('conversation', [pcm]))
+    regional = Bucket()
+    regional.name = 'regional'
+    monkeypatch.setattr(audio_outbox, 'raw_live_regional_bucket', lambda: regional.name)
+    monkeypatch.setattr(audio_outbox, 'receipt_bucket', lambda private, name: regional)
+    reserve = MagicMock(return_value={'bucket': regional.name})
+    publish = MagicMock()
+    monkeypatch.setattr(audio_outbox.raw_live_route_writes, 'reserve', reserve)
+    monkeypatch.setattr(audio_outbox.raw_live_route_writes, 'publish', publish)
+    archive = storage.archive_capture_bytes
+    refused = False
+
+    def gate_once(uid, payload, prefix, *args, **kwargs):
+        nonlocal refused
+        assert not sock.sent
+        if prefix == blocked_prefix and not refused:
+            refused = True
+            raise pusher.DestructiveOperationInProgress('external data write blocked by destructive operation')
+        return archive(uid, payload, prefix, *args, **kwargs)
+
+    monkeypatch.setattr(storage, 'archive_capture_bytes', gate_once)
+    await pusher._websocket_util_trigger(sock, 'owner', 16000, audio_custody=1)
+    (receipt,) = _sent_receipts(sock)
+    assert [call.args[2] for call in reserve.call_args_list] == [receipt.path, receipt.path]
+    publish.assert_called_once_with('owner', 'conversation', receipt.to_dict())
+    assert read_pcm('owner', receipt) == pcm
+    assert 'refusals=1 outcome=stored' in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'message, attempts',
+    [
+        ('external data write blocked by account deletion', 1),
+        ('external data write blocked by destructive operation', 2),
+    ],
+)
+async def test_pusher_gate_still_closed_keeps_fence_without_ack(inline_session, monkeypatch, caplog, message, attempts):
+    client, path, barrier, projected = inline_session
+    monkeypatch.setattr(pusher, '_PCM_GATE_DELAYS', (0,))
+    commit = MagicMock(side_effect=pusher.DestructiveOperationInProgress(message))
+    monkeypatch.setattr(pusher, 'commit_pcm_window', commit)
+    sock = Socket(_audio_frames('conversation', [b'\x01\x00' * 160]))
+    await pusher._websocket_util_trigger(sock, 'owner', 16000, audio_custody=1)
+    assert commit.call_count == attempts
+    assert not sock.sent and not projected
+    assert sock.close_code == 1011
+    assert client.rows[path]['record_upload_sessions']
+    assert _dispositions(caplog) == ['unresolved']
+    assert f'refusals={attempts} outcome=unresolved' in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_shutdown_commit_failure_never_acks_the_uncommitted_window(remote, monkeypatch):
     _window_harness(remote, monkeypatch)
     monkeypatch.setattr(pusher, 'commit_pcm_window', MagicMock(side_effect=OSError('storage unavailable')))
@@ -2916,6 +3007,52 @@ def _parked_at(task) -> str:
     return ' <- '.join(chain)
 
 
+def _supervised_children(handler) -> str:
+    # Read the actual supervisor frame before cancellation destroys its waits.
+    awaited = handler.get_coro()
+    for _ in range(12):
+        frame = getattr(awaited, 'cr_frame', None)
+        if frame is None:
+            break
+        if frame.f_code is pusher.supervise_tasks.__code__:
+            tasks = [frame.f_locals['receive_task'], *frame.f_locals['bg_tasks']]
+            return '\n'.join(
+                f'{task.get_name()}: done={task.done()} cancelled={task.cancelled()} {_parked_at(task)}'
+                for task in tasks
+            )
+        awaited = getattr(awaited, 'cr_await', None)
+    return 'supervisor frame unavailable'
+
+
+@pytest.mark.asyncio
+async def test_teardown_diagnostic_names_the_blocked_supervised_children():
+    receive_gate = asyncio.Event()
+    queue = asyncio.Queue()
+
+    async def receive():
+        await receive_gate.wait()
+
+    async def upload():
+        await queue.get()
+
+    receive_task = asyncio.create_task(receive(), name='diagnostic:receive')
+    upload_task = asyncio.create_task(upload(), name='diagnostic:private_cloud')
+    handler = asyncio.create_task(
+        pusher.supervise_tasks(receive_task=receive_task, bg_tasks=[upload_task], label='diagnostic')
+    )
+    try:
+        await asyncio.sleep(0)  # Park the real supervisor and both child waits.
+        snapshot = _supervised_children(handler)
+        assert 'diagnostic:receive: done=False cancelled=False receive:' in snapshot
+        assert 'diagnostic:private_cloud: done=False cancelled=False upload:' in snapshot
+        assert 'wait:' in snapshot and 'get:' in snapshot
+        assert 'supervise_tasks:' in _parked_at(handler)
+    finally:
+        for task in (handler, receive_task, upload_task):
+            task.cancel()
+        await asyncio.gather(handler, receive_task, upload_task, return_exceptions=True)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('close_path', ['staged_v3', 'finalization', 'rollover'])
 async def test_slow_playback_discovery_does_not_hold_ended_record_on_open_stream(
@@ -3006,6 +3143,7 @@ async def test_slow_playback_discovery_does_not_hold_ended_record_on_open_stream
         except asyncio.TimeoutError:
             # Name the await the handler is parked on instead of a bare timeout.
             parked = _parked_at(handler)
+            children = _supervised_children(handler)
             handler.cancel()
             await asyncio.gather(handler, return_exceptions=True)
-            pytest.fail(f'pusher handler still running 5 s after release; parked at: {parked}')
+            pytest.fail(f'pusher handler still running 5 s after release; parked at: {parked}\n{children}')

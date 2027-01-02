@@ -30,10 +30,13 @@ from config.batch_pipeline import (
 from config.record_latency import record_followup_wake_enabled
 
 # Which recurring projection sweep this process runs, set by the serving
-# runtime while its loop is alive: 'pump', 'serving' (its sweep still obeys
+# runtime while its loop is alive: 'serving' (its sweep still obeys
 # BATCH_PIPELINE_SERVING_PROJECTION_SWEEP each tick) or None. A passive owner
-# hold is safe only while one of them will re-request the owner.
+# hold is safe only while that sweep will re-request the owner.
 _recurring_sweep: str | None = None
+# BATCH_PIPELINE_SWEEP_LEADER_ONLY: whether this process's last periodic pass held the sweep lease.
+# A process that does not hold it runs no recurring sweep.
+_sweep_lead = True
 
 
 def set_recurring_sweep(mode: str | None) -> None:
@@ -41,11 +44,17 @@ def set_recurring_sweep(mode: str | None) -> None:
     _recurring_sweep = mode
 
 
+def note_sweep_lead(leads: bool) -> None:
+    global _sweep_lead
+    _sweep_lead = leads
+
+
 def recurring_sweep_active() -> bool:
-    return _recurring_sweep == 'pump' or (_recurring_sweep == 'serving' and serving_projection_sweep_enabled())
+    return _recurring_sweep == 'serving' and serving_projection_sweep_enabled() and _sweep_lead
 
 
 from database.batch_pipeline_projection_claim import projection_claim_held
+from utils.batch_pipeline import followup_push, push_pace
 from utils.batch_pipeline.metrics import (
     PROJECTION_DRAIN_CLAIM_HELD,
     PROJECTION_DRAIN_CLAIM_BUSY_BACKOFFS,
@@ -56,7 +65,7 @@ from utils.batch_pipeline.metrics import (
 )
 from utils.batch_pipeline.scheduler import owner_key
 from utils.batch_pipeline import projection_drain_diagnostics as diagnostics
-from utils.executors import run_blocking, start_background_task, sync_executor
+from utils.executors import batch_serving_executor, run_blocking, start_background_task
 
 if TYPE_CHECKING:
     from utils.batch_pipeline.projection import Projector
@@ -71,7 +80,7 @@ DRAIN_TURN_SECONDS = 120.0
 FIRST_TURN_SECONDS = float(owner_drain_first_turn_seconds())
 # Rounds of new owners (MAX_OWNER_DRAINS each) after which a waiting backlog owner goes first.
 BACKLOG_OWED_TURNS = 4
-# One blocking step: bounds a sync-pool slot and the owner-claim hold.
+# One blocking step: bounds a serving worker slot and the owner-claim hold.
 DRAIN_STEP_SECONDS = 15.0
 MAX_DELAYED_OWNERS = 1024
 
@@ -182,8 +191,10 @@ class OwnerDrains:
 
     async def blocking(self, fn, *args, **kwargs):
         if diagnostics.CURRENT_TURN.get() is None:
-            return await run_blocking(sync_executor, fn, *args, **kwargs)
-        return await run_blocking(sync_executor, diagnostics.worker_call, time.monotonic(), fn, *args, **kwargs)
+            return await run_blocking(batch_serving_executor(), fn, *args, **kwargs)
+        return await run_blocking(
+            batch_serving_executor(), diagnostics.worker_call, time.monotonic(), fn, *args, **kwargs
+        )
 
     @staticmethod
     def claim_check(namespace, key):
@@ -367,6 +378,23 @@ class OwnerDrains:
         PROJECTION_DRAIN_LIVE_TARGET_BACKOFFS.inc()
         return True
 
+    async def start_owed(self) -> None:
+        """Hand the follow-ups walks owe to the scheduler now, as a paced serving pass would.
+
+        The rows keep the scheduler's own bounds and order: they join the owed set (256 rows; past it
+        the discovery cursor restarts at the head and rediscovers them), queue behind whatever is
+        queued and keep their ``owed`` label. No discovery read is made."""
+        projector = self.projector
+        if projector.followups is None:
+            await projector.start_followups(discover=False)  # creates the scheduler; hands over nothing
+        followups = projector.followups
+        if followups is None:
+            return
+        with projector.handoff:
+            owed, projector.chain_followups = projector.chain_followups, []
+        await followups.schedule(tail=owed, discover=False)
+        followups.launch_owed()
+
     async def run(self, owner: str, *, turn_seconds: float = DRAIN_TURN_SECONDS) -> bool:
         """One turn; True when the chain had more rows when the turn ended."""
         started = time.monotonic()
@@ -401,6 +429,8 @@ class OwnerDrains:
                 if walk.followups:
                     # Owed rows join behind the next follow-up discovery page.
                     self.projector.owe_followups(walk.followups)
+                # Rule batch_followup_push: the source rows this step found a duplicate waiting on.
+                await followup_push.flush(self.projector)
                 if walk.eager_followups and record_followup_wake_enabled():
                     # The persisted receipt is the outbox. A recent sealed
                     # single-unit record need not await another discovery page;
@@ -410,6 +440,10 @@ class OwnerDrains:
                         self.projector.chain_followups = [
                             sid for sid in self.projector.chain_followups if sid not in walk.eager_followups
                         ]
+                if self.projector.chain_followups and push_pace.followup_interval_seconds() > 0:
+                    # While the follow-up read is paced no other process's read finds these rows
+                    # soon, so they start now and not at this process's next serving pass.
+                    await self.start_owed()
                 self.projector.schedule_index_flush()
                 if not walk.more:
                     break

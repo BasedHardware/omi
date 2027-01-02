@@ -12,7 +12,17 @@ import re
 import subprocess
 import sys
 
-from worker_image_only import NAMESPACE, REPOSITORY, TARGET, kubectl, pod_spec, require, target_state
+from worker_image_only import (
+    NAMESPACE,
+    PB_LIST,
+    REPOSITORY,
+    TARGET,
+    kubectl,
+    pod_spec,
+    require,
+    require_pb_inactive,
+    target_state,
+)
 
 DEPTH = "BATCH_PIPELINE_WORKER_PIPELINE_DEPTH"
 SIBLINGS = (
@@ -21,7 +31,11 @@ SIBLINGS = (
     ("CronJob", "record-seal-repair"),
     ("CronJob", "record-seal-sweeper"),
 )
-ROLLOUT_TIMEOUT = 3000
+# Production rolls one worker at a time (prod values rollout.maxUnavailable 1): about 2-2.5 min per
+# step, 12 serial steps, with headroom for slow drains and HPA growth. The workflow step allows 95 min.
+ROLLOUT_TIMEOUT = 5400
+# The no-surge strategies the chart renders: one pod at a time (production) or two waves (50%).
+ALLOWED_MAX_UNAVAILABLE = (1, "50%")
 
 
 def validate_inputs(current, target, digest, uid, version):
@@ -40,8 +54,8 @@ def depth_entry(obj):
     require(
         strategy["type"] == "RollingUpdate"
         and (type(surge) is int and surge == 0 or surge in ("0", "0%"))
-        and rolling.get("maxUnavailable") == "50%",
-        "expected RollingUpdate with maxSurge 0 and maxUnavailable 50%",
+        and rolling.get("maxUnavailable") in ALLOWED_MAX_UNAVAILABLE,
+        "expected RollingUpdate with maxSurge 0 and maxUnavailable 1 or 50%",
     )
     entries = pod_spec(obj)["containers"][index].get("env", [])
     matches = [i for i, entry in enumerate(entries) if entry.get("name") == DEPTH]
@@ -115,6 +129,7 @@ def execute(operation, current, target, digest, uid, version, emit, *, run=kubec
     require(state["image"] == image, "worker image does not match expected digest")
     require(entry["value"] == current, "worker depth does not match expected current depth")
     siblings = sibling_specs(run)
+    require_pb_inactive(run(*PB_LIST)["items"], DEPTH)
 
     worker_path = f"/spec/template/spec/containers/{index}"
     entry_path = f"{worker_path}/env/{env_index}"
@@ -155,7 +170,8 @@ def execute(operation, current, target, digest, uid, version, emit, *, run=kubec
             "readyReplicasBefore": live.get("status", {}).get("readyReplicas", 0),
             "forward": {"before": current, "after": target, "only_spec_change": DEPTH},
             "inverse": {"before": target, "after": current, "composed_server_dry_run": True},
-            "strategy": {"type": "RollingUpdate", "maxSurge": 0, "maxUnavailable": "50%"},
+            "strategy": {"type": "RollingUpdate", "maxSurge": 0,
+                         "maxUnavailable": live["spec"]["strategy"]["rollingUpdate"]["maxUnavailable"]},
             "preserved_sibling_templates": [f"{kind}/{name}" for kind, name in SIBLINGS],
         }
     )

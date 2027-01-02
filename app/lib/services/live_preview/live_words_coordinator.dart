@@ -1,9 +1,16 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
+import 'package:omi/services/sockets/listen_client_state.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
+import 'package:omi/services/capture/local_stt_custody.dart';
+import 'package:omi/services/live_preview/live_words_route.dart';
+import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
+import 'package:omi/services/live_preview/live_tail.dart';
 import 'package:omi/services/live_preview/live_words_log.dart';
 import 'package:omi/services/live_preview/vendor_live_words.dart';
 import 'package:omi/utils/enums.dart';
@@ -14,6 +21,12 @@ import 'package:omi/utils/reliability_experiments.dart';
 abstract interface class LiveWordsCapture implements Listenable {
   RecordingState get recordingState;
   bool get isPaused;
+  bool get liveWordsUseCustomStt;
+  LiveWordsRoute get liveWordsRoute;
+
+  /// The connection has no live words only because the device tour was running on it, and the tour is
+  /// over. The phone's recogniser then fills in until the next connection asks for the grant.
+  bool get liveWordsLeftOutByTour;
 
   /// Seal the phone file being written, so the audio up to now uploads in the normal order.
   void sealOpenPhoneFile();
@@ -21,6 +34,23 @@ abstract interface class LiveWordsCapture implements Listenable {
   /// The phone's recogniser runs because capture is active with the app in front (or no longer): the
   /// screens that show live words read this from capture and rebuild when it changes.
   void showLiveWordsInFront(bool value);
+}
+
+extension LiveWordsCapturing on LiveWordsCapture {
+  /// Capture is running for live words: recording from the phone, an Omi or system audio, or
+  /// interrupted mid-recording, and not paused. The one rule for every reason the phone's
+  /// recogniser runs with capture (capture in front, onboarding's screen).
+  bool get capturingForLiveWords {
+    if (isPaused) return false;
+    return switch (recordingState) {
+      RecordingState.deviceRecord ||
+      RecordingState.record ||
+      RecordingState.interrupted ||
+      RecordingState.systemAudioRecord =>
+        true,
+      _ => false,
+    };
+  }
 }
 
 /// Reliability experiment `vendor_recognizer_on_opened_app`: decides when the live-words layer runs.
@@ -32,18 +62,24 @@ abstract interface class LiveWordsCapture implements Listenable {
 /// server's grant already kept it. Coming to the front also seals the phone file being written, so
 /// the stored transcript catches up sooner.
 ///
-/// Off, this does nothing: no listener effect, no connection, no recogniser start.
+/// Outside the experiment, a negotiated fallback opens only for a visible transcript.
+/// Preserve the stream across a short foreground navigation, never across backgrounding.
+/// Without a fallback, the phone can show words on the tour's connection for display only.
 class LiveWordsCoordinator {
   LiveWordsCoordinator({
     required this.capture,
     required this.preview,
     required this.vendor,
+    this.visibility,
+    this.fallbackActive,
     bool Function()? enabled,
+    bool Function()? cascade,
     String Function()? language,
     AppLifecycleState? Function()? lifecycleState,
     void Function(String event, Map<String, Object?> fields)? log,
     this.reportEvery = const Duration(seconds: 15),
   })  : _enabled = enabled ?? (() => ReliabilityExperiments.enabled(experiment)),
+        _cascade = cascade ?? LivePreviewController.cascadeEnabled,
         _language = language ?? _preferredLanguage,
         _lifecycleState = lifecycleState ?? (() => WidgetsBinding.instance.lifecycleState),
         _log = log ?? ((event, fields) => LiveWordsLog.event(event, fields));
@@ -53,8 +89,13 @@ class LiveWordsCoordinator {
   final LiveWordsCapture capture;
   final LivePreviewController preview;
   final VendorLiveWords vendor;
+  final ValueListenable<ListenClientStateSnapshot>? visibility;
+  final bool Function()? fallbackActive;
+  Timer? _hidden;
+  bool _visible = false;
   final Duration reportEvery;
   final bool Function() _enabled;
+  final bool Function() _cascade;
   final String Function() _language;
   final AppLifecycleState? Function() _lifecycleState;
   final void Function(String event, Map<String, Object?> fields) _log;
@@ -78,6 +119,12 @@ class LiveWordsCoordinator {
     _started = true;
     _inFront = _lifecycleState() == AppLifecycleState.resumed;
     capture.addListener(sync);
+    visibility?.addListener(sync);
+    SharedPreferencesUtil().sttWriting.addListener(sync);
+    LocalSttCustody.route.addListener(sync);
+    LocalSttCustody.changes.addListener(sync);
+    capture.liveWordsRoute.addListener(sync);
+    OnDeviceTranscriptionController.instance.addListener(sync);
     sync();
   }
 
@@ -85,6 +132,13 @@ class LiveWordsCoordinator {
     if (!_started) return;
     _started = false;
     capture.removeListener(sync);
+    visibility?.removeListener(sync);
+    _hidden?.cancel();
+    SharedPreferencesUtil().sttWriting.removeListener(sync);
+    LocalSttCustody.route.removeListener(sync);
+    LocalSttCustody.changes.removeListener(sync);
+    capture.liveWordsRoute.removeListener(sync);
+    OnDeviceTranscriptionController.instance.removeListener(sync);
     _report?.cancel();
     _report = null;
     vendor.dispose();
@@ -101,30 +155,38 @@ class LiveWordsCoordinator {
     sync();
   }
 
-  bool get _capturing {
-    if (capture.isPaused) return false;
-    return switch (capture.recordingState) {
-      RecordingState.deviceRecord ||
-      RecordingState.record ||
-      RecordingState.interrupted ||
-      RecordingState.systemAudioRecord =>
-        true,
-      _ => false,
-    };
-  }
+  bool get _routeAllowed => capture.liveWordsRoute.allowsDisplay(customSocket: capture.liveWordsUseCustomStt);
+
+  bool get _capturing => capture.capturingForLiveWords && _routeAllowed;
 
   /// Called on every capture change and lifecycle change. Cheap when nothing changed.
   void sync() {
     if (_syncing || !_started) return;
     _syncing = true;
     try {
+      // Both admission paths must stop capture itself so no audio enters the lead-in buffer.
+      final capturingForWords = _capturing;
       final on = _enabled();
-      final capturing = on && _capturing;
-      final active = capturing && _inFront;
-      // Off, nothing below uses the language: skip the preference read on every capture change.
-      final language = on ? _language() : 'multi';
+      final state = visibility?.value;
+      final negotiated = !on && fallbackActive?.call() == true;
+      final fallback = negotiated && capturingForWords && state?.foreground == true;
+      final visible = fallback && state!.transcriptVisible;
+      if (!fallback || visible) {
+        _hidden?.cancel();
+        _hidden = null;
+      } else if (_visible) {
+        _hidden = Timer(const Duration(seconds: 15), () {
+          _hidden = null;
+          sync();
+        });
+      }
+      _visible = visible;
+      final capturing = on ? capturingForWords : visible || _hidden != null;
+      final active = capturing && (!on || _inFront);
+      final afterTour = !on && !negotiated && _inFront && capturingForWords && capture.liveWordsLeftOutByTour;
+      final language = on || active || afterTour ? _language() : 'multi';
       vendor.setState(capturing: capturing, inFront: active, language: language);
-      preview.setFrontCapture(active, language: language);
+      preview.setFrontCapture((on && active) || afterTour, language: language);
       if (active != _wasActive) {
         _wasActive = active;
         _log('active', {
@@ -144,16 +206,68 @@ class LiveWordsCoordinator {
     }
   }
 
-  void _reportCounters() => _log('counters', {
-        'own_phase': preview.phase.name,
-        'own_results': preview.ownResultsHeard,
+  /// Reliability experiment `live_words_cascade`: the person ended the conversation at [endedAt], the
+  /// instant the End request carries. Returns the live words shown for the conversation being ended,
+  /// as that request sends them (`live_tail`), then cuts the live words there, so every screen of the
+  /// next conversation shows only words spoken after it, and tells the display connection, so the
+  /// vendor's line in progress breaks at the same place. Off (or without the base experiment): null,
+  /// and nothing is cut or sent.
+  Map<String, Object?>? onEnd(DateTime endedAt) {
+    if (!_started || !_enabled() || !_cascade()) return null;
+    try {
+      // Only the streaming recogniser's words leave the phone with the End: the server writes the ended
+      // conversation and its first summary from them, so the phone's own draft is not part of it.
+      final send = _routeAllowed;
+      final tail = send ? LiveTail.payload(preview.vendorWordsUntil(endedAt), endedAt: endedAt) : null;
+      // Experimental design: the words stay on screen until the server has accepted this End
+      // ([onEndAccepted]); an End that fails or never answers hides nothing.
+      if (!ExperimentalDesign.enabled) preview.cutAtEnd(endedAt);
+      if (send) vendor.markEnd(endedAt);
+      // Counts only: never a word.
+      _log('end_cut', {
+        'tail_words': LiveTail.wordCount(tail),
+        'tail_lines': (tail?['lines'] as List?)?.length ?? 0,
         'vendor_connected': vendor.connected,
-        'vendor_sent_s': (vendor.totalSentMs / 1000).round(),
-        'vendor_lines': vendor.linesReceived,
-        'vendor_words': preview.vendorWordsSeen,
+      });
+      return tail;
+    } catch (error) {
+      // The End itself must go through whatever the live words do: it is then sent without a tail.
+      _log('end_cut_failed', {'type': error.runtimeType.toString()});
+      return null;
+    }
+  }
+
+  /// Experimental design: the server accepted the End pressed at [endedAt]; the live words are cut
+  /// there now (a page still closing keeps them until it is gone, [LivePreviewController.holdEndCut]).
+  void onEndAccepted(DateTime endedAt) {
+    if (!_started || !_enabled() || !_cascade() || !ExperimentalDesign.enabled) return;
+    preview.cutAtEnd(endedAt);
+    _log('end_cut_applied', const {});
+  }
+
+  void _reportCounters() {
+    final cascade = _enabled() && _cascade();
+    if (cascade) preview.settleCascadeCounters();
+    _log('counters', {
+      'own_phase': preview.phase.name,
+      'own_results': preview.ownResultsHeard,
+      'vendor_connected': vendor.connected,
+      'vendor_sent_s': (vendor.totalSentMs / 1000).round(),
+      'vendor_lines': vendor.linesReceived,
+      'vendor_words': preview.vendorWordsSeen,
+      if (cascade) ...{
+        // What "filled" meant has no meaning once the vendor comes first.
+        'cascade': true,
+        'own_draft': preview.ownDraftAllowed(preview.language),
+        'replaced_words': preview.vendorReplacedWords,
+        'own_only_words': preview.ownOnlyWords,
+        'neither_s': (preview.neitherMs / 1000).round(),
+      } else ...{
         'filled_words': preview.vendorFilledWords,
         'filled_speech_ms': preview.vendorFilledSpeechMs,
-        'own_restarts': preview.watchdogRestarts,
-        'dropped_connections': vendor.droppedConnections,
-      });
+      },
+      'own_restarts': preview.watchdogRestarts,
+      'dropped_connections': vendor.droppedConnections,
+    });
+  }
 }

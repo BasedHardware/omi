@@ -17,6 +17,7 @@ abstract interface class CaptureExternalActions {
     required Future<void> Function() onNoSpeech,
     required BleAudioCodec codec,
     required bool playResponseAudio,
+    String? source,
   });
 
   void addProcessingConversation(ServerConversation conversation);
@@ -71,7 +72,7 @@ abstract interface class CaptureExternalActions {
   bool get lastSpeakerCoverageComplete;
 
   Future<bool> assignSpeaker(String conversationId, List<String> segmentIds, String personId,
-      {int? speakerId, (String, String)? voice});
+      {int? speakerId, (String, String)? voice, String? tappedSegmentId});
 
   Future<void> refreshPeople();
 
@@ -98,6 +99,7 @@ class NoopCaptureExternalActions implements CaptureExternalActions {
     required Future<void> Function() onNoSpeech,
     required BleAudioCodec codec,
     required bool playResponseAudio,
+    String? source,
   }) async =>
       const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable);
 
@@ -157,7 +159,7 @@ class NoopCaptureExternalActions implements CaptureExternalActions {
 
   @override
   Future<bool> assignSpeaker(String conversationId, List<String> segmentIds, String personId,
-          {int? speakerId, (String, String)? voice}) async =>
+          {int? speakerId, (String, String)? voice, String? tappedSegmentId}) async =>
       false;
 
   @override

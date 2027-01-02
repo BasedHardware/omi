@@ -5,8 +5,11 @@ from datetime import datetime, timezone
 from typing import Any, Mapping
 
 FIELD = 'listen_batch_producer'
-LEASE_SECONDS = 120
-RENEW_SECONDS = 30
+# Crash-orphan bound only: a clean disconnect drains through grace_seconds(), never
+# this lease. 300 s equals RECORDING_SESSION_LEASE_DURATION, the bound every legacy
+# capture socket already has; renewing every 120 s keeps a 2.5x margin before expiry.
+LEASE_SECONDS = 300
+RENEW_SECONDS = 120
 TERMINAL_REASONS = frozenset(
     {'user_stop', 'finish_and_continue', 'meeting_started', 'meeting_ended', 'max_duration_rotation'}
 )

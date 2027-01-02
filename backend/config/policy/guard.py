@@ -84,10 +84,10 @@ def env_reads(source):
 # Positive resolution edges: admission or a CAS owner may resolve; every other
 # imported resolver/getter call is rejected, regardless of its directory.
 RESOLUTION_EDGES = {
-    'database/batch_pipeline_shadow.py': {'pin_shadow_recovery'},  # Isolated first-writer shadow recovery CAS.
     'config/batch_pipeline.py': {'*'},  # Legacy/E1b facade; in-tree unit callers use parts.
     'config/batch_live_preview.py': {'*'},  # E2 pre-unit routing.
     'database/batch_pipeline_policy.py': {'admission_fallback', 'stage_in_transaction', 'refresh_disabled_recovery'},
+    'database/batch_engine_pin.py': {'require_go_cohort'},  # Pre-unit Go ownership admission.
     'database/batch_pipeline_intake.py': {'admit'},
     'database/sync_jobs.py': {'create_sync_job', '_pin_legacy_job_policy'},
     'utils/batch_pipeline/intake.py': {'accept_upload'},
@@ -95,7 +95,6 @@ RESOLUTION_EDGES = {
     'utils/conversations/lifecycle.py': {'_reserve_batch_live_capture'},
     'utils/batch_pipeline/live_upload.py': {'registered_record_response'},
     'utils/batch_pipeline/scheduler.py': {'enqueue_in_transaction'},
-    'utils/conversations/transcription_shadow.py': {'_run_shadow', '_claim_shadow_owner'},
     # First-summary outbox CAS callbacks (moved from utils/sync/reprocess.py by C2; reprocess.py is an alias).
     'utils/enrichment/outbox.py': {'update', 'stamp_claim_policy'},
     'routers/sync.py': {'sync_local_files', 'sync_local_files_v2'},
@@ -104,7 +103,6 @@ RESOLUTION_EDGES = {
 SNAPSHOT_GETTERS = {
     'enabled_for',
     'live_record_enabled_for',
-    'shared_live_enabled',
     'max_worker_attempts',
     'authoritative_labels_enabled',
     'require_live_target_enabled',

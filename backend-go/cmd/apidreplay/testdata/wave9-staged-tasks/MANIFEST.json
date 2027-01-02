@@ -1,0 +1,21 @@
+{
+  "cases": [
+    {
+      "id": "wave9-staged-tasks-migrate",
+      "sha256": "3a9830a94197555e33c37fdcf5104adabf52c72b0363450c598f537a81b78779"
+    }
+  ],
+  "python": {
+    "commit": "1104e2290b94ec770eb05ba7e9452e8fcd5925d0",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/staged_tasks.py": "b765a504f73fc95adaaf0c5607322d5ade527c7bda8327ed5126a3f1c06c15c2",
+    "backend/database/task_intelligence_control.py": "2fb85068941c2ebaa842ed4f9d71d4b05f8f5c9394f3c0fbd6573904f7e76562",
+    "backend/models/candidate.py": "5a564ad554c3ecd2de787f314338d0e0105cc4a3dd10c9e4aa810417f1d9f833",
+    "backend/routers/candidates.py": "c426b68a068cfb70dbb2047ccfed51c399938cb5e61dbdfb34679d8910e801a8",
+    "backend/utils/task_intelligence/staged_migration.py": "4c555143882b4f168e9fa7332739a14747e8d8e34809f155f57071de40b4e9f1"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave9-staged-tasks"
+}

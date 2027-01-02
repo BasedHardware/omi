@@ -113,11 +113,18 @@ def test_stage_catches_stale_deletion_marker(monkeypatch):
     assert result.details['mismatches'] == 2 and result.details['probes'] == 6
 
 
+# DELETION_MARKER_FOUND_CACHE ships 'false' (SCA-3508 L2): only the absent marker is a cache hit.
+# With it on, the found marker the writer publishes is cached too, so the probes hit it as well.
+@pytest.mark.parametrize('found_cache, marker_hits', [('false', 1), ('true', 3)])
 @pytest.mark.parametrize('kind', ['grace_intent', 'wipe_intent', 'restore'])
-def test_deletion_marker_request_scope_rechecks_redis_after_another_request_writes(kind):
+def test_deletion_marker_request_scope_rechecks_redis_after_another_request_writes(kind, found_cache, marker_hits):
+    from testing.replay_harness.runtime_env import RuntimeEnv
     from testing.replay_harness.stages.privacy_cache import PrivacyCacheDriver
 
-    result = asyncio.run(PrivacyCacheDriver().run(single_case(kind, fault='request_memo', family='deletion_marker')))
+    # The replay environment clears os.environ; the switch reaches it only as a runtime env.
+    switch = RuntimeEnv('test', 'local', {'DELETION_MARKER_FOUND_CACHE': found_cache}, 0)
+    driver = PrivacyCacheDriver(runtime_env=switch)
+    result = asyncio.run(driver.run(single_case(kind, fault='request_memo', family='deletion_marker')))
     assert result.status == 'pass', result
     assert result.details['verified_transitions'] == 1
     evidence = result.details['transition_results'][0]['evidence']
@@ -127,7 +134,35 @@ def test_deletion_marker_request_scope_rechecks_redis_after_another_request_writ
     assert evidence['request_redis_probe_reads'] == [1] * 6
     assert evidence['request_deletion_observed']
     if kind != 'restore':
-        assert result.details['cache_events']['deletion_marker_cache:hit'] == 1
+        assert result.details['cache_events']['deletion_marker_cache:hit'] == marker_hits
+
+
+@pytest.mark.parametrize('kind', ['grace_intent', 'wipe_intent'])
+def test_runtime_env_cli_replays_shipped_found_cache_off(tmp_path, kind):
+    """The real --runtime-env path (CLI, offline render, allowlist) carries the shipped false."""
+    import hashlib
+
+    from testing.replay_harness.cli import main
+
+    case = tmp_path / 'case'
+    case.mkdir()
+    corpus = json.dumps(
+        {'privacy_cache': {'transitions': [{'family': 'deletion_marker', 'kind': kind, 'fault': 'request_memo'}]}}
+    )
+    (case / 'corpus.json').write_text(corpus)
+    manifest = json.loads((FIXTURE / 'manifest.json').read_text())
+    manifest.update(id='found-cache-runtime-env', seed_blob_sha256=[hashlib.sha256(corpus.encode()).hexdigest()])
+    (case / 'manifest.json').write_text(json.dumps(manifest))
+    output = tmp_path / 'out'
+
+    assert main(['run', '--case', str(case), '--runtime-env', 'backend', '--output', str(output)]) == 0
+    item = json.loads((output / 'found-cache-runtime-env.json').read_text())
+    assert 'DELETION_MARKER_FOUND_CACHE' in item['runtime_env']['applied_keys']
+    details = item['stages'][0]['details']
+    assert details['verified_transitions'] == 1, json.dumps(details)
+    # Found caching off: only the absent marker is a cache hit (3 when the key is dropped and the
+    # cleared replay environment reads the kill switch as on).
+    assert details['cache_events']['deletion_marker_cache:hit'] == 1
 
 
 def test_stage_rejects_reintroduced_deletion_marker_request_memo(monkeypatch):
@@ -189,6 +224,50 @@ def test_manifest_bound_is_independent_from_ttl():
     assert result.details['bound_s'] == 50 and result.details['bound_margin_s'] == -5
     assert result.details['probes'] == 7
     assert result.details['by_family_fault_offset']['subscription']['drop_invalidation']['50.0']['mismatches'] == 1
+
+
+@pytest.mark.parametrize('stale', [False, True])
+def test_concurrent_tombstone_orders_deletes_inside_overlapping_fences(monkeypatch, stale):
+    from threading import Lock
+
+    from database import conversation_tombstones as tombstones, fsr_read_cache as cache
+    from testing.replay_harness.stages.privacy_cache import PrivacyCacheDriver
+
+    commit_delete = tombstones._commit_delete
+    active = Lock()
+    commits = []
+
+    def checked_delete(*args, **kwargs):
+        assert active.acquire(blocking=False), 'competing same-document delete transactions'
+        try:
+            result = commit_delete(*args, **kwargs)
+            commits.append(kwargs['path'])
+            return result
+        finally:
+            active.release()
+
+    monkeypatch.setattr(tombstones, '_commit_delete', checked_delete)
+    if stale:
+        is_deleted = tombstones.is_deleted
+
+        def stale_negative(uid, cid):
+            deleted = is_deleted(uid, cid)
+            return deleted if cache._bypass.get() else False
+
+        monkeypatch.setattr(tombstones, 'is_deleted', stale_negative)
+
+    result = asyncio.run(PrivacyCacheDriver().run(single_case('create', fault='concurrent', family='tombstone')))
+    assert not result.details['errors'], result.details['errors']
+    assert commits == ['delete', 'delete']
+    evidence = result.details['transition_results'][0]['evidence']
+    assert evidence['synchronized_writers'] == 2 and evidence['overlap_reads'] == 1
+    assert evidence['writer_outcomes'] == ['committed', 'committed']
+    assert evidence['writer_retry_count'] == 0
+    if stale:
+        assert result.status == 'stopped' and result.reason == 'privacy_cache:staleness_bound_exceeded'
+        assert result.details['mismatches'] > 0
+    else:
+        assert result.status == 'pass' and result.details['verified_transitions'] == 1
 
 
 @pytest.mark.parametrize('family,kind', [('batch_privacy', 'advance'), ('data_protection', 'enhanced_to_e2ee')])
@@ -254,9 +333,22 @@ def test_runtime_config_privacy_smoke(tmp_path, runtime_env):
     items = asyncio.run(run_cases([FIXTURE], runtime_env=runtime_env))
     write_report(items, tmp_path)
     item = items[0]
-    details = item['stages'][0]['details']
-    assert details['attempted_transitions'] == details['completed_transitions'] == 120
-    assert not details['errors'] and not details['unverified_transitions']
+    result = item['stages'][0]
+    details = result['details']
+    diagnostic = json.dumps(
+        {
+            'status': result['status'],
+            'reason': result['reason'],
+            'errors': details['errors'],
+            'failed_transitions': [
+                row
+                for row in details['transition_results']
+                if not row['completed'] or row['probe_errors'] or row['verification'] == 'unverified'
+            ],
+        }
+    )
+    assert details['attempted_transitions'] == details['completed_transitions'] == 120, diagnostic
+    assert not details['errors'] and not details['unverified_transitions'], diagnostic
     assert details['ttl_override_s'] is None  # Real runtime config, no monkeypatch.
     if runtime_env:
         assert item['expectation_met'] and details['mismatches'] == 0

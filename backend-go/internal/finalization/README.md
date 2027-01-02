@@ -22,7 +22,7 @@ The Firestore implementation and cross-adapter test are described in
 | F03 | Admission decision over current recovery facts and owner backfill availability. `TestF03RecoveryRevalidatesCurrentFacts` |
 | F04 | Gated work stays unclaimed until live resume, which forwards the live key. `TestF04BYOKWaitsForLiveSecret` |
 | F05 | Exact ordinary task fields, positive integral generation and reserved prefixes. `TestF05OrdinaryTasksRequireAnOpaqueJobAndPositiveGeneration` |
-| F08 | Audio-only completion reserves custody first. Closed empty custody fences. `TestF08AudioOnlyRequiresCustodyBeforeCompletion`, `TestF08ClosedEmptyArchiveFencesWithoutDerivedWork` |
+| F08 | An open empty archive preserves the original intent for a late receipt. Audio-only completion reserves custody first. Closed empty custody fences. `TestPL1115OpenArchiveReplaysOriginalIntentAfterLateReceipt`, `TestF08AudioOnlyRequiresCustodyBeforeCompletion`, `TestF08ClosedEmptyArchiveFencesWithoutDerivedWork` |
 | F09 | Reload after meeting evidence and retry stale persistence against newer input. `TestF09WaitReloadsTailAndApplyRefusesAChangedSnapshot` |
 | F10 | Input and output integrity checks and stable paid operation on retry, using the draft notes schema. `TestF10NotesReuseRequiresEnabledMatchingInputAndIntactOutput`, `TestF10LostPaidResponseUsesOneOperation` |
 | F11 | Discard at fanout claim stops derived writes and delivery. `TestF11DiscardBeforeFanoutFencesEveryDelivery` |
@@ -36,8 +36,8 @@ The Firestore implementation and cross-adapter test are described in
 | F35 | Reconcile staleness and budget-delay defaults. The durable sync wait and redrive tests are in the job-adapter README. `TestF35OrdinaryPolicyDefaults` |
 
 Unlisted rules and the rest of the listed rules remain open. This includes the HTTP dispatch and replay protocols, quiet storage-proof and
-size-limit handling, smart absorb and sealed merge cleanup, durable episode
-attachment, and the production notes and derived-effect policies. The replay-oracle comparison
+size-limit handling, smart absorb and sealed merge cleanup, and the production notes
+and derived-effect policies. The replay-oracle comparison
 is pending.
 
 ## Wiring dependencies
@@ -65,8 +65,5 @@ is pending.
 | --- | --- |
 | F21 | Cache reuse binds the pair, revisions and gap. Shadow cannot absorb. `TestF21SmartMergeRequiresEvidenceAndShadowCannotAbsorb` |
 | F24 | Recovery rolls back before seal and stops cleanup after five claims. `TestF24MergeRecoveryChangesAtTheIrreversibleBoundary` |
-| F25 | Client close and server occasion, tail and idle gates. `TestF25OnlyRealOccasionBoundariesCloseTheEpisode` |
-| F26 | Eligibility, sync memo and committed fanout surviving a failed bounded hook. `TestF26EpisodeEffectsSkipUntrustedAndUnchangedCaptures`, `TestF26EpisodeFailureCannotUndoCommittedFanout` |
 | F27 | Server minimum versus protected, manual, historical or short output. `TestF27OnlyEligibleServerMinimumsKeepDebt` |
 | F28 | The empty-output rearm rule allows only two newer content revisions. `TestF28OnlyTwoNewContentRevisionsRearmEmptyOutput` |
-| F37 | Unplaced retained identity advances activity once. `TestF37UnplacedSpeechAdvancesActivityOnlyOnce` |

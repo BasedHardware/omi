@@ -102,7 +102,9 @@ class LabClock:
         self._anchor = 0.0
         self._mono_anchor = 0.0
         self._origin: float | None = None
-        self._mono_origin = _REAL_MONOTONIC()
+        # Keep whole-second simulated deadlines exact. Fractional host uptime
+        # can round (origin + elapsed) + lease above origin + (elapsed + lease).
+        self._mono_origin = _REAL_MONOTONIC() if tick else int(_REAL_MONOTONIC())
         self._mono_last = 0.0
         self.set(start or _REAL_DATETIME.now(_dt.timezone.utc))
 
@@ -345,6 +347,18 @@ def _product_caller(depth: int = 2) -> bool:
 def _monotonic_now() -> float:
     clock = _clock()
     if clock is None or not _product_caller():
+        return _REAL_MONOTONIC()
+    return clock.monotonic()
+
+
+def product_monotonic() -> float:
+    """What product code reads from ``time.monotonic`` right now, for lab stand-ins of product calls.
+
+    Under ``product_monotonic`` that is the replay's clock; otherwise it is the real one. Lab code
+    calling ``time.monotonic`` itself always gets the real clock, so a stand-in comparing a product
+    deadline must use this instead."""
+    clock = _clock()
+    if clock is None or _time.monotonic is not _monotonic_now:
         return _REAL_MONOTONIC()
     return clock.monotonic()
 

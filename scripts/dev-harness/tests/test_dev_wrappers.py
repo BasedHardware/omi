@@ -18,6 +18,7 @@ CLI_WRAPPERS = (
     ("dev-status.sh", "status"),
     ("dev-summary.sh", "summary"),
     ("dev-reset.sh", "reset"),
+    ("dev-reset-onboarding.sh", "reset-onboarding"),
     ("dev-logs.sh", "logs"),
     ("dev-check.sh", "check"),
     ("dev-parity.sh", "parity"),

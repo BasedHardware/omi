@@ -31,9 +31,7 @@ import zlib
 from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from google.cloud import firestore
-
-from ._client import get_firestore_client, run_transactional
+from ._client import get_firestore_client, run_transactional, transactional
 from utils import encryption
 
 logger = logging.getLogger(__name__)
@@ -77,6 +75,10 @@ def _reveal(raw: Any, uid: str) -> Any:
         payload = encryption.decrypt(raw, uid)
         return json.loads(zlib.decompress(bytes.fromhex(payload)).decode('utf-8'))
     raise ValueError(f'undecodable open-loop blob: {type(raw).__name__}')
+
+
+# The data export decodes the same blobs.
+reveal = _reveal
 
 
 def _collection(uid: str, name: str, firestore_client: Any):
@@ -160,7 +162,7 @@ def cards_doc_ref(uid: str, date_str: str, *, firestore_client: Any = None):
     return _collection(uid, OPEN_LOOP_CARDS_COLLECTION, firestore_client).document(date_str)
 
 
-@firestore.transactional
+@transactional
 def _transition_card(
     transaction: Any,
     uid: str,

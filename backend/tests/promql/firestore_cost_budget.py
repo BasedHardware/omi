@@ -10,6 +10,8 @@ import tempfile
 import yaml
 
 MONITORING = Path(__file__).resolve().parents[2] / "charts/monitoring"
+POLICY_CALLER = 'database.batch_pipeline_policy:commit'
+PARTIAL_CALLER = 'database.record_partial:commit'
 
 
 def expression(rule):
@@ -34,12 +36,16 @@ def counter(name, per_minute):
 
 def batch_case(name, reads, hours, expected, *, missing_output=False):
     rows = [
-        counter('omi_firestore_billed_reads_by_caller_total{caller="database.batch_pipeline_store:get"}', reads / 120),
-        counter('omi_firestore_billed_reads_by_caller_total{caller="utils.batch_pipeline_privacy:read"}', reads / 120),
+        counter(f'omi_firestore_billed_reads_by_caller_total{{caller="{POLICY_CALLER}"}}', reads / 120),
+        counter(f'omi_firestore_billed_reads_by_caller_total{{caller="{PARTIAL_CALLER}"}}', reads / 120),
         counter('omi_firestore_billed_reads_by_caller_total{caller="database.users:get"}', 1e9),
     ]
     if not missing_output:
-        rows.append(counter("omi_batch_pipeline_completed_audio_seconds_total", hours * 60))
+        rows.append(
+            counter(
+                'omi_batch_pipeline_completed_audio_seconds_total{job="prod-omi-batch-pipeline-worker"}', hours * 60
+            )
+        )
     return {
         "name": name,
         "interval": "1m",
@@ -103,14 +109,18 @@ def recording_case(name, *, hours=50, reads=50_000, breakouts=False, reset=False
         # Two distinct original series exercise aggregation after increase().
         for outcome in ("speech", "confirmed_silence"):
             rows.append(
-                counter(f'omi_batch_pipeline_completed_audio_seconds_total{{{scope},outcome="{outcome}"}}', hours * 30)
+                counter(
+                    f'omi_batch_pipeline_completed_audio_seconds_total{{{scope},job="prod-omi-batch-pipeline-worker",outcome="{outcome}"}}',
+                    hours * 30,
+                )
             )
     if reads is not None:
-        rows.append(
+        rows.extend(
             counter(
-                f'omi_firestore_billed_reads_by_caller_total{{{scope},caller="database.batch_pipeline_store:get"}}',
-                reads,
+                f'omi_firestore_billed_reads_by_caller_total{{{scope},caller="{caller}"}}',
+                reads / 2,
             )
+            for caller in (POLICY_CALLER, PARTIAL_CALLER)
         )
     if hours is not None and hours >= 50 and reads is not None:
         groups = {"batch": reads, "total": reads}

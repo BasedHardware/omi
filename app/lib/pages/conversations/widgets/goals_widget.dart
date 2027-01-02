@@ -25,6 +25,16 @@ int? goalSliderDivisions(double targetValue) {
   return targetValue == roundedTarget ? roundedTarget : null;
 }
 
+/// Whether [title] (lower case) uses [keyword] as a word, so "Learn" does not mention "earn" and
+/// "restaurant" does not mention "rest". Longer keywords include stems ("meditat") and match the start
+/// of a word; a short one must be the whole word, or its plural or -ing form.
+@visibleForTesting
+bool goalTitleMentions(String title, String keyword) {
+  final word = RegExp.escape(keyword);
+  final last = RegExp.escape(keyword.substring(keyword.length - 1));
+  return RegExp(keyword.length > 4 ? '(?<![a-z])$word' : '(?<![a-z])$word(?:s|$last?ing)?(?![a-z])').hasMatch(title);
+}
+
 /// Multi-goal widget supporting up to 3 goals with minimalistic UI
 class GoalsWidget extends StatefulWidget {
   const GoalsWidget({super.key, this.onRefresh, this.showHeader = true});
@@ -188,7 +198,7 @@ class GoalsWidgetState extends State<GoalsWidget> with WidgetsBindingObserver {
     // Check each keyword group
     for (final entry in keywordMap.entries) {
       for (final keyword in entry.key) {
-        if (lowerTitle.contains(keyword)) {
+        if (goalTitleMentions(lowerTitle, keyword)) {
           return entry.value;
         }
       }
@@ -288,10 +298,10 @@ class GoalsWidgetState extends State<GoalsWidget> with WidgetsBindingObserver {
     return v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(1);
   }
 
-  /// Colour carries state only: on track (green), under way (amber), not started (grey).
+  /// A meter is neutral: done (green), under way (the accent), not started (grey).
   Color _getColor(double progress) {
-    if (progress >= 0.8) return OmiColors.success;
-    if (progress >= 0.2) return OmiColors.warning;
+    if (progress >= 1.0) return OmiColors.success;
+    if (progress > 0) return OmiColors.accent;
     return OmiColors.textTertiary;
   }
 

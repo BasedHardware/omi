@@ -45,8 +45,12 @@ class FinishedCapturePage extends StatefulWidget {
       final v3 = row.v3;
       if (row.discarded || v3?.recording == true) continue;
       final holds = row.id == recordingId ||
-          v3?.recordingIds.contains(recordingId) == true ||
-          v3?.recordingPieces.any((piece) => piece.recordingId == recordingId) == true;
+          (v3 != null &&
+              (v3.recordingPieces.any((piece) => piece.recordingId == recordingId) ||
+                  (!row.isLocked &&
+                      row.status == ConversationStatus.completed &&
+                      v3.completedDerived &&
+                      v3.recordingIds.contains(recordingId))));
       if (!holds) continue;
       if (best == null || row.createdAt.isAfter(best.createdAt)) best = row;
     }
@@ -107,7 +111,7 @@ class _FinishedCapturePageState extends State<FinishedCapturePage> with WidgetsB
     final row = answer.result.item;
     if (row == null || _opened || _discarded || !mounted) return;
     final found = FinishedCapturePage.match([row], widget.recordingId);
-    if (found != null && ModalRoute.of(context)?.isCurrent == true) _open(found);
+    if (found != null && OmiPanes.isVisible(context)) _open(found);
   }
 
   @override
@@ -134,7 +138,7 @@ class _FinishedCapturePageState extends State<FinishedCapturePage> with WidgetsB
       final found = FinishedCapturePage.match(rows, widget.recordingId);
       if (found != null && mounted && !_opened) {
         final route = ModalRoute.of(context);
-        if (route != null && route.isCurrent) return _open(found);
+        if (route != null && OmiPanes.isVisible(context)) return _open(found);
       }
       if (found == null && mounted && !_opened && FinishedCapturePage.discarded(rows, widget.recordingId)) {
         _poll?.cancel();
@@ -185,21 +189,20 @@ class _FinishedCapturePageState extends State<FinishedCapturePage> with WidgetsB
     unawaited(context.read<ConversationProvider?>()?.fetchConversations());
     final open = widget.open;
     if (open != null) return open(context, found);
-    unawaited(Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => ConversationDetailPage(conversation: found)),
-    ));
+    final page = ConversationDetailPage(conversation: found);
+    omiReplace(context, omiPageRoute<dynamic>(builder: (_) => page, page: page));
   }
 
   void _backToHome() {
     context.read<HomeProvider?>()?.setIndex(HomeProvider.homeTab);
-    Navigator.of(context).maybePop();
+    unawaited(omiMaybePop(context));
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     return Scaffold(
-      appBar: AppBar(automaticallyImplyLeading: false, leading: const Center(child: OmiBackButton.circled())),
+      appBar: const OmiPageBar(automaticallyImplyLeading: false, leading: Center(child: OmiBackButton.circled())),
       body: _discarded
           ? OmiEmptyState(
               key: const Key('finished_capture_discarded'),

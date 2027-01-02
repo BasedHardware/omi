@@ -15,9 +15,7 @@ LIVE_DEFER_SECONDS = 120
 # 30-120s: ~80% of backend-sync's /v2/sync-jobs/run deliveries. Once one reason
 # has deferred a row past the grace (``deferred_since``), it polls hourly;
 # custody, sweep repair and the eventual resume are unchanged.
-STUCK_DEFER_REASONS = frozenset(
-    {'redirect_unresolved', 'conversation_missing', 'open_live_target', 'pending_live_bridge'}
-)
+STUCK_DEFER_REASONS = frozenset({'redirect_unresolved', 'conversation_missing'})
 STUCK_DEFER_GRACE_SECONDS = 6 * 3600
 STUCK_DEFER_POLL_SECONDS = 3600
 

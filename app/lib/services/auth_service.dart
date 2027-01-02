@@ -20,7 +20,9 @@ import 'package:omi/env/env.dart';
 import 'package:omi/env/environment_profile.dart';
 import 'package:omi/flavors.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth/put_off_deletion.dart';
 import 'package:omi/services/siri_integration.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/utils/auth/sign_in_failure.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -115,6 +117,15 @@ Future<ProviderLinkResult> resolveProviderCredentialCollision({
   return ProviderLinkResult(destinationUid: destinationUid, anonymousSourceMigration: anonymousSourceMigration);
 }
 
+/// A session minted by the local-dev harness: the principal and its fresh, unforced ID token.
+typedef LocalDevMintedToken = ({String uid, String token, DateTime? expirationTime});
+
+/// Fetches a harness custom token for a uid (local_dev only).
+typedef LocalDevCustomTokenFetcher = Future<String> Function(String uid);
+
+/// Signs in with a harness custom token and reads the resulting ID token.
+typedef LocalDevTokenSignIn = Future<LocalDevMintedToken?> Function(String customToken);
+
 class AuthService {
   static final AuthService _instance = AuthService._internal();
   static AuthService get instance => _instance;
@@ -128,7 +139,13 @@ class AuthService {
         _prepareSiriSignOut = SiriIntegration.current.prepareForSignOut,
         _siriPreparationTimeout = const Duration(seconds: 2),
         _firebaseAuthOverride = null,
-        _authorizeProviderLinkOverride = null;
+        _authorizeProviderLinkOverride = null,
+        _localDevProfileBuild = kLocalDevProfileBuild,
+        _localDevCustomTokenOverride = null,
+        _localDevTokenSignInOverride = null,
+        _signInWithGoogle = (() => GoogleSignIn(scopes: ['profile', 'email']).signIn()),
+        _signOutOfGoogle = _productionGoogleSignOut,
+        _clock = DateTime.now;
 
   @visibleForTesting
   AuthService.forTesting({
@@ -141,6 +158,12 @@ class AuthService {
     Duration siriPreparationTimeout = const Duration(seconds: 2),
     FirebaseAuth? firebaseAuth,
     Future<AuthCredential> Function(String provider)? authorizeProviderLink,
+    bool localDevProfileBuild = false,
+    LocalDevCustomTokenFetcher? localDevCustomToken,
+    LocalDevTokenSignIn? localDevTokenSignIn,
+    Future<GoogleSignInAccount?> Function()? signInWithGoogle,
+    Future<void> Function()? signOutOfGoogle,
+    DateTime Function()? clock,
   })  : _tokenGateway = tokenGateway,
         _refreshAttemptTimeout = refreshAttemptTimeout ?? _defaultRefreshAttemptTimeout,
         _refreshDelay = refreshDelay ?? _defaultRefreshDelay,
@@ -149,7 +172,13 @@ class AuthService {
         _prepareSiriSignOut = prepareSiriSignOut ?? (() async {}),
         _siriPreparationTimeout = siriPreparationTimeout,
         _firebaseAuthOverride = firebaseAuth,
-        _authorizeProviderLinkOverride = authorizeProviderLink;
+        _authorizeProviderLinkOverride = authorizeProviderLink,
+        _localDevProfileBuild = localDevProfileBuild,
+        _localDevCustomTokenOverride = localDevCustomToken,
+        _localDevTokenSignInOverride = localDevTokenSignIn,
+        _signInWithGoogle = signInWithGoogle ?? (() async => null),
+        _signOutOfGoogle = signOutOfGoogle ?? (() async {}),
+        _clock = clock ?? DateTime.now;
 
   /// Replaces the production Firebase token gateway on the **singleton** for
   /// the local hermetic journey lane (SCA-488).
@@ -201,6 +230,43 @@ class AuthService {
   final Duration _siriPreparationTimeout;
   final FirebaseAuth? _firebaseAuthOverride;
   final Future<AuthCredential> Function(String provider)? _authorizeProviderLinkOverride;
+
+  /// A `--dart-define=OMI_APP_PROFILE=local_dev` build ([kLocalDevProfileBuild]).
+  final bool _localDevProfileBuild;
+
+  /// Test stand-ins for the two I/O steps of [_recoverLocalDevSession]: the harness HTTP round trip
+  /// and the Firebase custom-token sign-in.
+  final LocalDevCustomTokenFetcher? _localDevCustomTokenOverride;
+  final LocalDevTokenSignIn? _localDevTokenSignInOverride;
+  final DateTime Function() _clock;
+
+  /// Native Google Sign-In: account selection and clearing its cached default account.
+  final Future<GoogleSignInAccount?> Function() _signInWithGoogle;
+  final Future<void> Function() _signOutOfGoogle;
+
+  /// Sign-out only. Sign-in uses a fresh instance: a timed-out sign-out stays
+  /// queued on its instance and must never hold the next sign-in behind it.
+  static final GoogleSignIn _productionGoogleSignIn = GoogleSignIn(scopes: ['profile', 'email']);
+
+  static Future<void> _productionGoogleSignOut() async {
+    if (kIsWeb || (defaultTargetPlatform != TargetPlatform.android && defaultTargetPlatform != TargetPlatform.iOS)) {
+      return;
+    }
+    await _productionGoogleSignIn.signOut();
+  }
+
+  /// Clears the native Google Sign-In session so the next sign-in shows the
+  /// account picker instead of silently reusing the cached account. Never
+  /// `disconnect()`: that revokes the grant and forces re-consent. A Play
+  /// Services failure must never block Firebase sign-out or sign-in.
+  Future<void> _clearGoogleSignInBestEffort() async {
+    try {
+      await _signOutOfGoogle().timeout(const Duration(seconds: 2));
+    } catch (error) {
+      Logger.debug('Google Sign-In session clear skipped: ${error.runtimeType}');
+    }
+  }
+
   FirebaseAuth get _firebaseAuth => _firebaseAuthOverride ?? FirebaseAuth.instance;
 
   Future<void> _prepareSiriBestEffort() async {
@@ -223,6 +289,14 @@ class AuthService {
   bool _sessionExpired = false;
   int _sessionGeneration = 0;
   String? _refreshUserUid;
+  final Map<String, int> _signIns = {};
+
+  /// How often [uid] has signed in or was restored since the app started. It only grows, so an answer that was asked for
+  /// before that is recognised, also after another sign-out.
+  int signInsOf(String uid) => _signIns[uid] ?? 0;
+
+  /// [uid] signed in, or its deletion was taken back while it stayed signed in.
+  void accountReturned(String uid) => _signIns[uid] = signInsOf(uid) + 1;
 
   Stream<AuthSessionExpiredEvent> get sessionExpiredEvents => _sessionExpiredController.stream;
 
@@ -245,6 +319,22 @@ class AuthService {
         _sessionGeneration == snapshot.generation;
   }
 
+  /// The live session of the account cached on this phone. Null while signed out, anonymous or expired,
+  /// and while Firebase, the last auth event and the cached uid name different accounts: a null auth
+  /// event keeps the cached uid. Only reads, so a build can call it; [captureSessionSnapshot] may reset
+  /// the account's stores. Firebase is not asked before the first auth event.
+  AuthSessionSnapshot? get cachedAccountSession {
+    final uid = SharedPreferencesUtil().uid;
+    if (uid.isEmpty || _refreshUserUid != uid) return null;
+    final session = AuthSessionSnapshot(ownerUid: uid, generation: _sessionGeneration);
+    return isSessionSnapshotCurrent(session) ? session : null;
+  }
+
+  /// Profile data belongs to this exact authenticated session, not a cache left by another account.
+  AuthUserSnapshot? userForSession(AuthSessionSnapshot snapshot) {
+    return isSessionSnapshotCurrent(snapshot) ? _tokenGateway.currentUser : null;
+  }
+
   static void _recordProductionTelemetry(String eventName, Map<String, dynamic> properties) {
     PlatformManager.instance.analytics.track(eventName, properties: properties);
   }
@@ -264,6 +354,15 @@ class AuthService {
     return user != null && !user.isAnonymous;
   }
 
+  /// The account Firebase signs requests with. On a sign-in the saved uid follows a moment later.
+  String? get signingUid {
+    try {
+      return _tokenGateway.currentUser?.uid;
+    } on FirebaseException {
+      return null; // Firebase has not started.
+    }
+  }
+
   static const _pkceCodeVerifierLength = 64;
   static const _pkceCharset = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
 
@@ -272,7 +371,10 @@ class AuthService {
   }
 
   Future<AuthCredential?> _requestGoogleMobileCredential() async {
-    final googleUser = await GoogleSignIn(scopes: ['profile', 'email']).signIn();
+    // Users who signed out on an older build, whose session expired, or who are
+    // linking Google still hold a cached account; clear it so the picker shows.
+    await _clearGoogleSignInBestEffort();
+    final googleUser = await _signInWithGoogle();
     final googleAuth = await googleUser?.authentication;
     if (googleAuth == null || (googleAuth.accessToken == null && googleAuth.idToken == null)) return null;
     return GoogleAuthProvider.credential(accessToken: googleAuth.accessToken, idToken: googleAuth.idToken);
@@ -338,7 +440,7 @@ class AuthService {
 
     // Extract name from Apple credential (only available on first sign-in)
     if (appleCredential.givenName != null && appleCredential.givenName!.isNotEmpty) {
-      Logger.debug('Apple provided name: ${appleCredential.givenName} ${appleCredential.familyName ?? ""}');
+      Logger.debug('Apple provided a name');
       SharedPreferencesUtil().givenName = appleCredential.givenName!;
       if (appleCredential.familyName != null && appleCredential.familyName!.isNotEmpty) {
         SharedPreferencesUtil().familyName = appleCredential.familyName!;
@@ -376,31 +478,37 @@ class AuthService {
         _invalidateRefreshes();
         _clearCachedIdentityAndAuth();
         await _tokenGateway.signOut();
+        await _clearGoogleSignInBestEffort();
       });
 
-  /// Credential collision and provider switching preserve their existing
-  /// non-Siri cache behavior, while fencing native Siri before Firebase exits.
+  /// Before a sign-in that may be cancelled: nothing saved names the previous account any more.
   Future<void> signOutForAccountSwitch() => runAccountMutation(() async {
         await _prepareSiriBestEffort();
         handleAuthUserChanged(null);
+        _clearCachedIdentityAndAuth();
         await _tokenGateway.signOut();
+        await _clearGoogleSignInBestEffort();
       });
 
-  void _invalidateRefreshes() {
+  void _invalidateRefreshes({bool clearPhoneFirstAllowance = true}) {
     PendingWorkStore.instance.reset();
     _sessionGeneration++;
+    unawaited(PhoneFirst.resetSession(clearAllowance: clearPhoneFirstAllowance));
     _refreshInFlight = null;
     _sessionGenerationController.add(_sessionGeneration);
   }
 
   void handleAuthUserChanged(String? uid) {
     if (_refreshUserUid == uid) return;
+    final restoringSameAccount = _refreshUserUid == null && uid == SharedPreferencesUtil().uid;
     _refreshUserUid = uid;
-    _invalidateRefreshes();
+    if (uid != null) accountReturned(uid);
+    _invalidateRefreshes(clearPhoneFirstAllowance: !restoringSameAccount);
   }
 
   void markAuthenticatedUser(String uid) {
     _refreshUserUid = uid;
+    accountReturned(uid);
     _sessionExpired = false;
     _invalidateRefreshes();
   }
@@ -465,30 +573,73 @@ class AuthService {
   void _scheduleLocalDevRecovery() {
     if (Env.profile != AppEnvironmentProfile.localDev) return;
     if (_localDevRecoveryInFlight) return;
+    final notBefore = _localDevRecoveryNotBefore;
+    // A stack that is down fails every request; one attempt per interval, not one per failure.
+    if (notBefore != null && _clock().isBefore(notBefore)) return;
+    // Re-mint the principal that is signed in now, and only while it still is: a sign-out or an
+    // account switch that lands during the HTTP round trip must win.
+    final uid = _tokenGateway.currentUser?.uid;
+    if (uid == null || uid.isEmpty) return;
+    final generation = _sessionGeneration;
     _localDevRecoveryInFlight = true;
 
     unawaited(
       Future<void>.delayed(Duration.zero, () async {
         try {
           Logger.debug('local-dev: refresh failed, re-minting a session out of band');
-          final credential = await signInWithLocalDevToken();
-          final user = credential?.user;
-          if (user == null) return;
-          // Unforced: sign-in just populated a fresh token, so read the cached one
-          // rather than re-entering the forced-refresh path that just failed.
-          final token = await user.getIdToken();
-          if (token == null || token.isEmpty) return;
-          SharedPreferencesUtil().authToken = token;
-          _sessionExpired = false;
-          markAuthenticatedUser(user.uid);
-          Logger.debug('local-dev: session re-minted; the next request will use it');
+          if (await _recoverLocalDevSession(uid, generation)) {
+            Logger.debug('local-dev: session re-minted; the next request will use it');
+          }
         } catch (e) {
           Logger.debug('local-dev: re-mint failed: $e');
         } finally {
           _localDevRecoveryInFlight = false;
+          _localDevRecoveryNotBefore = _clock().add(localDevRecoveryInterval);
         }
       }),
     );
+  }
+
+  /// Minimum gap between two local-dev re-mint attempts.
+  @visibleForTesting
+  static const Duration localDevRecoveryInterval = Duration(seconds: 10);
+  DateTime? _localDevRecoveryNotBefore;
+
+  /// True when [uid] was re-minted. False when the session moved on first (sign-out, another
+  /// account, an expired session) or the sign-in produced another principal.
+  Future<bool> _recoverLocalDevSession(String uid, int generation) async {
+    bool stillCurrent() =>
+        !_sessionExpired && _tokenGateway.currentUser?.uid == uid && _sessionGeneration == generation;
+
+    final customToken = await (_localDevCustomTokenOverride ?? _fetchLocalDevCustomToken)(uid);
+    if (!stillCurrent()) return false;
+    final minted = await runAccountMutation(() async {
+      // Checked again inside the mutation queue, right before the side effect: a sign-out queued
+      // ahead of this has completed by now, and must not be undone.
+      if (!stillCurrent()) return null;
+      return (_localDevTokenSignInOverride ?? _signInWithLocalDevCustomToken)(customToken);
+    });
+    if (minted == null || minted.uid != uid || _tokenGateway.currentUser?.uid != uid) return false;
+    if (minted.token.isEmpty) return false;
+    SharedPreferencesUtil().authToken = minted.token;
+    // Without the expiry, the cached token reads as expired and the next check refreshes (and
+    // fails, and re-mints) again.
+    SharedPreferencesUtil().tokenExpirationTime = minted.expirationTime?.millisecondsSinceEpoch ?? 0;
+    _sessionExpired = false;
+    markAuthenticatedUser(uid);
+    return true;
+  }
+
+  /// The Firebase side of a re-mint. Reads the token sign-in just populated, unforced, rather than
+  /// re-entering the forced-refresh path that just failed.
+  Future<LocalDevMintedToken?> _signInWithLocalDevCustomToken(String customToken) async {
+    final credential = await _firebaseAuth.signInWithCustomToken(customToken);
+    final user = credential.user;
+    if (user == null) return null;
+    final result = await user.getIdTokenResult();
+    final token = result.token;
+    if (token == null || token.isEmpty) return null;
+    return (uid: user.uid, token: token, expirationTime: result.expirationTime);
   }
 
   Future<AuthTokenResult> refreshIdToken() {
@@ -496,10 +647,7 @@ class AuthService {
       return Future<AuthTokenResult>.value(const AuthTokenMissingUser());
     }
     final currentUid = _tokenGateway.currentUser?.uid;
-    if (_refreshUserUid != currentUid) {
-      _refreshUserUid = currentUid;
-      _invalidateRefreshes();
-    }
+    handleAuthUserChanged(currentUid);
     final inFlight = _refreshInFlight;
     if (inFlight != null) return inFlight;
 
@@ -544,6 +692,11 @@ class AuthService {
     }
     if (lastRetryableFailure is AuthTokenTransientFailure) {
       _recordRefreshFailure(failureClass: lastRetryableFailure.failureClass, code: lastRetryableFailure.code);
+      // local_dev build only: authenticated requests refresh through here, not through
+      // [getIdToken], so without this the only re-mint attempt is the one startup makes. If that
+      // one ran while iOS was still blocking the local network, every later request (and every
+      // Try Again) kept failing on the same dead refresh.
+      if (_localDevProfileBuild) _scheduleLocalDevRecovery();
     } else if (lastRetryableFailure is AuthTokenMissingToken) {
       _recordRefreshFailure(failureClass: 'missing_token');
     }
@@ -621,6 +774,10 @@ class AuthService {
   Future<void> expireSession(AuthSessionExpiredEvent event) {
     final inFlight = _expireSessionInFlight;
     if (_sessionExpired) return inFlight ?? Future<void>.value();
+    // A refused request ([event.code]) says the same, but finishing a put-off deletion needs the session to ask.
+    if (event.reason == AuthSessionExpirationReason.accountDeleted && event.code != null && deletionPutOff) {
+      return Future<void>.value();
+    }
 
     final ownerUid = _tokenGateway.currentUser?.uid;
     final owner = Object();
@@ -641,8 +798,11 @@ class AuthService {
       await runAccountMutation(() async {
         if (_sessionGeneration != generation ||
             _tokenGateway.currentUser?.uid != ownerUid ||
-            !identical(_expirationOwner, owner)) return;
+            !identical(_expirationOwner, owner)) {
+          return;
+        }
         await _tokenGateway.signOut();
+        await _clearGoogleSignInBestEffort();
       });
     } catch (e) {
       // Local session state is already terminal and cleared. A platform sign-
@@ -657,10 +817,18 @@ class AuthService {
     }
   }
 
-  Future<UserCredential?> authenticateWithProvider(String provider) async {
+  /// Null when the flow failed, or when [authorization] was cancelled before Firebase was asked to
+  /// sign in. Once it is dispatched it can no longer be cancelled.
+  Future<UserCredential?> authenticateWithProvider(String provider, {ProviderLinkAuthorization? authorization}) async {
     try {
-      final oauthCredentials = await _requestOAuthCredentials(provider, useCustomToken: Env.useAuthCustomToken);
+      final oauthCredentials = await _requestOAuthCredentials(
+        provider,
+        useCustomToken: Env.useAuthCustomToken,
+        selectAccount: provider == 'google',
+        authorization: authorization,
+      );
       if (oauthCredentials == null) return null;
+      if (authorization != null && !authorization._dispatch()) return null;
       final credential = await _signInWithOAuthCredentials(oauthCredentials);
       await _updateUserPreferences(credential, provider);
       Logger.debug('Firebase authentication successful');
@@ -717,6 +885,10 @@ class AuthService {
       final pendingCallback = authorization?._untilCancelled(callback.future) ?? callback.future;
       final uri = await pendingCallback.timeout(const Duration(minutes: 5));
       if (uri == null || authorization?._isCancelled == true) return null;
+      // iOS leaves the in-app browser on top of the app after the callback.
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+        unawaited(closeInAppWebView().catchError((Object e) => Logger.debug('Closing sign-in page failed: $e')));
+      }
       final code = uri.queryParameters['code'];
       if (code == null) throw StateError('No authorization code received');
       final exchange = _exchangeCodeForOAuthCredentials(
@@ -786,6 +958,16 @@ class AuthService {
       throw StateError('Local development sign-in is only available in the local_dev profile.');
     }
 
+    final customToken = await _fetchLocalDevCustomToken(uid);
+    final credential = await runAccountMutation(() => _firebaseAuth.signInWithCustomToken(customToken));
+    await _updateUserPreferences(credential, 'local_dev');
+    Logger.debug('Local development sign-in successful');
+    return credential;
+  }
+
+  /// The harness half of a local-dev sign-in: a custom token for [uid], fetched only once the Auth
+  /// emulator is reachable too.
+  Future<String> _fetchLocalDevCustomToken(String uid) async {
     final response = await http.post(
       Uri.parse('${Env.authApiBaseUrl}v1/auth/local-dev/custom-token'),
       headers: {'Content-Type': 'application/x-www-form-urlencoded'},
@@ -825,11 +1007,7 @@ class AuthService {
         'Cannot reach the local Firebase Auth emulator. Connect the iPhone to the same Wi-Fi as the Mac and build with OMI_DEV_HOST set to the Mac address.',
       );
     }
-
-    final credential = await runAccountMutation(() => _firebaseAuth.signInWithCustomToken(customToken));
-    await _updateUserPreferences(credential, 'local_dev');
-    Logger.debug('Local development sign-in successful');
-    return credential;
+    return customToken;
   }
 
   Future<UserCredential> _signInWithOAuthCredentials(Map<String, dynamic> oauthCredentials) async {
@@ -930,9 +1108,6 @@ class AuthService {
       }
 
       Logger.debug('Updated user preferences:');
-      Logger.debug('Email: ${SharedPreferencesUtil().email}');
-      Logger.debug('Given Name: ${SharedPreferencesUtil().givenName}');
-      Logger.debug('Family Name: ${SharedPreferencesUtil().familyName}');
       Logger.debug('UID: ${SharedPreferencesUtil().uid}');
 
       // Restore onboarding state from server
@@ -944,19 +1119,32 @@ class AuthService {
   }
 
   /// Restore onboarding state from server. Call this on app startup when using cached credentials.
-  Future<void> restoreOnboardingState() async {
+  /// `true` when the server answered.
+  Future<bool> restoreOnboardingState() async {
     return _restoreOnboardingState();
   }
 
-  Future<void> _restoreOnboardingState() async {
+  Future<bool> _restoreOnboardingState() async {
+    var answered = false;
     try {
       OnboardingSyncRuntime.wake();
-      final session = captureSessionSnapshot();
-      if (session == null) return;
+      final prefs = SharedPreferencesUtil();
+      final session = captureSessionSnapshot(expectedUid: prefs.uid);
+      if (session == null) return false;
       final pendingSourceAtStart = OnboardingSyncRuntime.hasPendingAcquisitionSource;
-      final localSourceAtStart = SharedPreferencesUtil().foundOmiSource;
+      final localSourceAtStart = prefs.foundOmiSource;
+      final pendingLanguage = prefs.pendingPrimaryLanguage;
+      // Session expiry clears the display cache while retaining pending choices.
+      // Restore this account's local selection even if the server is unavailable.
+      if (pendingLanguage.isNotEmpty &&
+          (!prefs.hasSetPrimaryLanguage || prefs.userPrimaryLanguage != pendingLanguage)) {
+        await prefs.savePrimaryLanguage(pendingLanguage);
+        if (!isSessionSnapshotCurrent(session)) return false;
+      }
+      final languageRevisionAtStart = prefs.primaryLanguageWriteRevision;
       final state = await getUserOnboardingState();
       if (state != null && isSessionSnapshotCurrent(session)) {
+        answered = true;
         if (state['completed'] == true) {
           SharedPreferencesUtil().onboardingCompleted = true;
         }
@@ -969,16 +1157,25 @@ class AuthService {
             SharedPreferencesUtil().foundOmiSource == localSourceAtStart) {
           SharedPreferencesUtil().foundOmiSource = acquisitionSource;
         }
-        // Restore language from server if not already set locally
+        // A stale GET can return after the pending choice has already synced.
+        bool canRestoreLanguage() =>
+            pendingLanguage.isEmpty &&
+            prefs.pendingPrimaryLanguage.isEmpty &&
+            prefs.primaryLanguageWriteRevision == languageRevisionAtStart;
+        if (!canRestoreLanguage()) return answered;
         final serverLanguage = await getUserPrimaryLanguage();
-        if (serverLanguage != null && serverLanguage.isNotEmpty && isSessionSnapshotCurrent(session)) {
-          SharedPreferencesUtil().userPrimaryLanguage = serverLanguage;
-          SharedPreferencesUtil().hasSetPrimaryLanguage = true;
+        if (serverLanguage != null &&
+            serverLanguage.isNotEmpty &&
+            isSessionSnapshotCurrent(session) &&
+            canRestoreLanguage()) {
+          prefs.userPrimaryLanguage = serverLanguage;
+          prefs.hasSetPrimaryLanguage = true;
         }
       }
     } catch (e) {
       Logger.debug('restoreOnboardingState failed: $e');
     }
+    return answered;
   }
 
   Future<void> updateGivenName(String fullName) async {

@@ -132,6 +132,9 @@ class RingCommandAck {
 }
 
 class DeviceConnectionFactory {
+  @visibleForTesting
+  static DeviceTransport? Function(BtDevice)? debugTransportOverride;
+
   static DeviceType resolveDeviceType(BtDevice device) {
     // Some OmiGlass devices advertise as Omi.
     if (device.type == DeviceType.omi && device.name.toLowerCase().contains('glass')) {
@@ -152,7 +155,8 @@ class DeviceConnectionFactory {
         final deviceId = locator.bluetoothId;
         if (deviceId == null || deviceId.trim().isEmpty) return null;
         final needsBond = device.type == DeviceType.limitless;
-        transport = NativeBleTransport(deviceId, requiresBond: needsBond);
+        transport = (kReleaseMode ? null : debugTransportOverride?.call(device)) ??
+            NativeBleTransport(deviceId, requiresBond: needsBond);
         break;
 
       case TransportKind.watchConnectivity:
@@ -238,6 +242,7 @@ abstract class DeviceConnection {
       final deviceState = _mapTransportStateToDeviceState(transportState);
       if (_connectionState != deviceState) {
         _connectionState = deviceState;
+        _features = null;
         if (deviceState == DeviceConnectionState.connected) {
           _connectionEpoch++;
           onPhysicalConnectionEstablished();
@@ -525,8 +530,8 @@ abstract class DeviceConnection {
   }
 
   /// Send CMD_RING_READ. If [packetCount] is null or 0, firmware streams everything from [startSeq].
-  Future<bool> readRingFromSeq(int startSeq, {int? packetCount}) async {
-    if (await isConnected()) {
+  Future<bool> readRingFromSeq(int startSeq, {int? packetCount, bool Function()? canStart}) async {
+    if (await isConnected() && (canStart?.call() ?? true)) {
       return await performReadRingFromSeq(startSeq, packetCount: packetCount);
     }
     return false;
@@ -584,6 +589,15 @@ abstract class DeviceConnection {
   }
 
   RingInfo? get lastRingInfo => null;
+
+  /// Whether the pendant's RTC was valid when this physical connection was
+  /// established, captured before time sync updates the device clock.
+  /// `null` when unknown, unsupported, or not yet probed.
+  bool? get rtcValidAtConnect => null;
+
+  /// Whether this device was already locally paired on this phone before this
+  /// connection ran `_markDevicePaired`. `null` when unknown.
+  bool? get wasLocallyPairedBeforeConnect => null;
 
   int get ringEffectiveCaps => lastRingInfo?.effectiveCaps ?? 0;
 
@@ -718,15 +732,20 @@ abstract class DeviceConnection {
   Future<StreamSubscription<List<int>>?> performGetAccelListener({void Function(int)? onAccelChange});
 
   Future<int> getFeatures() async {
-    if (_features != null) return _features!;
-    if (await isConnected()) {
-      _features = await performGetFeatures();
-      return _features!;
-    }
-    return 0;
+    if (_features case final features?) return features;
+    if (!await isConnected()) return 0;
+    final epoch = _connectionEpoch;
+    final features = await performGetFeatures();
+    // 0 is also what a failed or empty read returns, so it is never kept.
+    if (features != 0 && epoch == _connectionEpoch) _features = features;
+    return features;
   }
 
   Future<int> performGetFeatures();
+
+  /// Whether this device implements hardware capture mute (`OmiFeatures.captureMute`).
+  /// Defaults to true so unknown or non-Omi devices never drop ring audio.
+  Future<bool> supportsCaptureMute() async => true;
 
   Future<void> setLedDimRatio(int ratio) async {
     if (await isConnected()) {

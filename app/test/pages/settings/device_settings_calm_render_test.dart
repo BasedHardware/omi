@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:connectivity_plus_platform_interface/connectivity_plus_platform_interface.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -15,6 +16,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
+import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/settings/device_settings.dart';
@@ -23,9 +25,11 @@ import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/services/connectivity_service.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
+import 'package:omi/services/services.dart';
 import 'package:omi/services/wals/wal.dart';
-import 'package:omi/services/wals/wal_derived_views.dart';
+import 'package:omi/services/wals/wal_derived_sync_views.dart';
 import 'package:omi/ui/ui.dart';
 
 import '../../helpers/sfpro_font_fixtures.dart';
@@ -39,11 +43,29 @@ import '../../helpers/sfpro_font_fixtures.dart';
 const _output = String.fromEnvironment('DEVICE_SETTINGS_RENDER_OUTPUT');
 const _frame = Key('device_settings_frame');
 
-class _Device extends ChangeNotifier implements DeviceProvider {
-  _Device(this.batteryLevel, {required bool firstChargePending})
-      : settingsBatteryLevel = firstChargePending ? -1 : batteryLevel;
+class _TestConnectivityPlatform extends ConnectivityPlatform {
+  @override
+  Future<List<ConnectivityResult>> checkConnectivity() async => [ConnectivityResult.wifi];
 
-  final device = BtDevice(id: 'omi-evidence', name: 'Omi', type: DeviceType.omi, rssi: -40);
+  @override
+  Stream<List<ConnectivityResult>> get onConnectivityChanged => const Stream.empty();
+}
+
+class _Device extends ChangeNotifier implements DeviceProvider {
+  _Device(this.batteryLevel, {required bool firstChargePending, String? firmwareRevision})
+      : settingsBatteryLevel = firstChargePending ? -1 : batteryLevel,
+        device = BtDevice(
+          id: 'omi-evidence',
+          name: 'Omi',
+          type: DeviceType.omi,
+          rssi: -40,
+          firmwareRevision: firmwareRevision,
+        );
+
+  final BtDevice device;
+  @override
+  bool get supportsInteractiveTutorial => true;
+
   @override
   BtDevice? get connectedDevice => device;
   @override
@@ -56,6 +78,14 @@ class _Device extends ChangeNotifier implements DeviceProvider {
   bool get isConnecting => false;
   @override
   int batteryLevel;
+
+  @override
+  int get displayBatteryLevel => batteryReadingStuck ? -1 : batteryLevel;
+
+  @override
+  bool batteryReadingStuck = false;
+  @override
+  bool awaitingFirstBatteryReading = false;
   @override
   int settingsBatteryLevel;
 
@@ -66,13 +96,23 @@ class _Device extends ChangeNotifier implements DeviceProvider {
   }
 
   @override
-  bool get isCharging => false;
+  bool isCharging = false;
   @override
   bool get havingNewFirmware => false;
   @override
   String get latestStableFirmwareVersion => '';
   @override
+  bool get offersStableFirmwareRollback => false;
+  @override
   Future<void> getDeviceInfo({bool forceRefresh = false}) async {}
+  @override
+  void markDisconnectIntentional(String deviceId) {}
+  @override
+  void setIsConnected(bool value) {}
+  @override
+  Future<void> setConnectedDevice(BtDevice? device) async {}
+  @override
+  void updateConnectingStatus(bool value) {}
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -91,12 +131,23 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   double get bleReceiveRateKbps => 0;
   @override
   double get wsSendRateKbps => 0;
+  _Capture({this.pausePending = false, this.resumePending = false});
+
+  /// The reader paused the pendant, which has not confirmed it.
   @override
-  String? get liveCaptureSource => null;
+  final bool pausePending;
+
+  /// And then resumed it, which is not confirmed either.
   @override
-  bool get isPaused => false;
+  final bool resumePending;
   @override
-  bool get havingRecordingDevice => false;
+  String? get liveCaptureSource => pausePending ? 'omi' : null;
+  @override
+  bool get isPaused => pausePending;
+  @override
+  bool get isCallActive => false;
+  @override
+  bool get havingRecordingDevice => pausePending;
   @override
   List<TranscriptSegment> get segments => const [];
   @override
@@ -109,23 +160,10 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _Sync extends ChangeNotifier implements SyncProvider {
+class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider {
   _Sync(this.wals);
 
   final List<Wal> wals;
-
-  late final _views = WalDerivedViews(wals);
-  @override
-  WalDerivedViews get derivedWals {
-    _views.refresh();
-    return _views;
-  }
-
-  @override
-  void dispose() {
-    _views.dispose();
-    super.dispose();
-  }
 
   @override
   SyncState get syncState => const SyncState();
@@ -137,22 +175,6 @@ class _Sync extends ChangeNotifier implements SyncProvider {
   int get missingWalsInSeconds => 0;
   @override
   List<Wal> get allWals => wals;
-  @override
-  List<Wal> get uploadedWals => derivedWals.uploaded;
-  @override
-  List<Wal> get pendingSyncWals => derivedWals.syncing;
-  @override
-  List<Wal> get attentionWals => derivedWals.attention;
-  @override
-  List<Wal> get refusedWals => derivedWals.refused;
-  @override
-  List<Wal> get pendingWorkWals => derivedWals.pendingWork;
-  @override
-  int get needsAttentionWalsCount => attentionWals.length;
-  @override
-  int get terminallyFailedWalsCount => refusedWals.length;
-  @override
-  WalRefusalSummary get refusalSummary => derivedWals.refusalSummary();
   @override
   List<Wal> get displaySortedWals => [...wals]..sort((a, b) => b.timerStart.compareTo(a.timerStart));
   @override
@@ -226,7 +248,12 @@ void main() {
     });
   }
 
-  Future<_Device> pumpDevice(WidgetTester tester, {int batteryLevel = 72, bool firstChargePending = false}) async {
+  Future<_Device> pumpDevice(WidgetTester tester,
+      {int batteryLevel = 72,
+      bool firstChargePending = false,
+      String? firmwareRevision,
+      bool pausePending = false,
+      bool resumePending = false}) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -238,8 +265,8 @@ void main() {
       loadPending: () async => const ApiSuccess(PendingWorkSnapshot.disabled),
       loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled),
     );
-    final device = _Device(batteryLevel, firstChargePending: firstChargePending);
-    final capture = _Capture();
+    final device = _Device(batteryLevel, firstChargePending: firstChargePending, firmwareRevision: firmwareRevision);
+    final capture = _Capture(pausePending: pausePending, resumePending: resumePending);
     final sync = _Sync([_stalledUpload()]);
     final conversations = ConversationProvider(isSignedIn: () => false);
     final home = HomeProvider();
@@ -315,6 +342,178 @@ void main() {
       expect(find.text('Try Again'), findsNothing);
     } finally {
       semantics.dispose();
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('Device Settings does not say Paused before the device confirms it', (tester) async {
+    try {
+      await pumpDevice(tester, pausePending: true);
+      expect(tester.widget<Text>(find.byKey(const Key('device_status_label'))).data, 'Still recording · Connected');
+      expect(find.textContaining('Paused'), findsNothing);
+      await writeFrame(tester, '005-mobile-ios-device-pause-pending');
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('Device Settings says neither Paused nor recording before the device confirms a Resume', (tester) async {
+    try {
+      await pumpDevice(tester, pausePending: true, resumePending: true);
+      expect(tester.widget<Text>(find.byKey(const Key('device_status_label'))).data, 'Waiting for device… · Connected');
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('Device Settings hides a stuck near-empty reading and suggests a restart', (tester) async {
+    final device = await pumpDevice(tester, batteryLevel: 1);
+    device
+      ..batteryReadingStuck = true
+      ..settingsBatteryLevel = -1;
+    device.notifyListeners();
+    await tester.pump();
+    final en = lookupAppLocalizations(const Locale('en'));
+    final battery = find.byKey(const Key('device_stat_battery'));
+    try {
+      expect(find.descendant(of: battery, matching: find.text('—')), findsOneWidget);
+      expect(find.descendant(of: battery, matching: find.text(en.batteryRestartToRefresh)), findsOneWidget);
+      expect(find.text('1%'), findsNothing);
+      await writeFrame(tester, '004-mobile-ios-battery-stuck');
+      device
+        ..batteryReadingStuck = false
+        ..publishBatteryLevel(96);
+      await tester.pump();
+      expect(find.text('96%'), findsOneWidget);
+      expect(find.text(en.batteryRestartToRefresh), findsNothing);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('Device Settings explains first-charge battery wait and opens timing sheet on tap', (tester) async {
+    final device = await pumpDevice(tester, batteryLevel: 1, firstChargePending: true);
+    device
+      ..awaitingFirstBatteryReading = true
+      ..settingsBatteryLevel = -1;
+    device.notifyListeners();
+    await tester.pump();
+    final en = lookupAppLocalizations(const Locale('en'));
+    final battery = find.byKey(const Key('device_stat_battery'));
+    try {
+      expect(find.descendant(of: battery, matching: find.text('—')), findsNothing);
+      expect(find.descendant(of: battery, matching: find.text(en.batteryAfterFirstCharge)), findsOneWidget);
+      expect(find.text(en.batteryRestartToRefresh), findsNothing);
+      await writeFrame(tester, '006-mobile-ios-battery-first-charge');
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+
+      // Charging state switches the inline caption to the charging estimate.
+      device.isCharging = true;
+      device.notifyListeners();
+      await tester.pump();
+      expect(find.descendant(of: battery, matching: find.text(en.batteryChargingFirstReading)), findsOneWidget);
+      await writeFrame(tester, '007-mobile-ios-battery-first-charge-charging');
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+
+      // Tapping opens the explanation sheet with reliable-reading and full-charge times.
+      await tester.tap(battery);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text(en.batteryFirstChargeSheetTitle), findsOneWidget);
+      expect(find.text(en.batteryFirstChargeReliableValue), findsOneWidget);
+      expect(find.text(en.batteryFirstChargeFullValue), findsOneWidget);
+      expect(find.byKey(const Key('first_charge_battery_unplug_tip')), findsNothing);
+      await writeFrame(tester, '008-mobile-ios-battery-first-charge-sheet');
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+
+      await tester.tap(find.text(en.gotIt));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text(en.batteryFirstChargeSheetTitle), findsNothing);
+
+      // Returning user charging while low keeps plain Charging and no sheet tap.
+      device.awaitingFirstBatteryReading = false;
+      device.notifyListeners();
+      await tester.pump();
+      expect(find.descendant(of: battery, matching: find.text(en.charging)), findsOneWidget);
+      expect(find.descendant(of: battery, matching: find.text(en.batteryChargingFirstReading)), findsNothing);
+      await tester.tap(battery);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text(en.batteryFirstChargeSheetTitle), findsNothing);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('First-charge sheet includes the unplug tip on freeze-on-dock firmware (3.0.26)', (tester) async {
+    final device = await pumpDevice(tester, batteryLevel: 1, firstChargePending: true, firmwareRevision: '3.0.26');
+    device
+      ..awaitingFirstBatteryReading = true
+      ..isCharging = true
+      ..settingsBatteryLevel = -1;
+    device.notifyListeners();
+    await tester.pump();
+    final en = lookupAppLocalizations(const Locale('en'));
+    try {
+      await tester.tap(find.byKey(const Key('device_stat_battery')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byKey(const Key('first_charge_battery_unplug_tip')), findsOneWidget);
+      expect(find.text(en.batteryFirstChargeUnplugTip), findsOneWidget);
+      await writeFrame(tester, '009-mobile-ios-battery-first-charge-sheet-3026');
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('Forget Device also removes the pendant from the saved devices list', (tester) async {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final unmanaged = <Object?>[];
+    for (final method in ['configureSavedReconnect', 'unmanageDevice']) {
+      final channel = 'dev.flutter.pigeon.omi_pigeon.BleHostApi.$method';
+      messenger.setMockMessageHandler(channel, (message) async {
+        final args = BleHostApi.pigeonChannelCodec.decodeMessage(message) as List<Object?>;
+        if (method == 'unmanageDevice') unmanaged.add(args.first);
+        return BleHostApi.pigeonChannelCodec.encodeMessage(<Object?>[null]);
+      });
+      addTearDown(() => messenger.setMockMessageHandler(channel, null));
+    }
+    ConnectivityPlatform.instance = _TestConnectivityPlatform();
+    try {
+      await ServiceManager.init();
+    } catch (_) {}
+    final other = BtDevice(id: 'omi-other', name: 'Omi', type: DeviceType.omi, rssi: -50);
+    await SharedPreferencesUtil().btDeviceSet(other);
+    await SharedPreferencesUtil()
+        .btDeviceSet(BtDevice(id: 'omi-evidence', name: 'Omi', type: DeviceType.omi, rssi: -40));
+
+    await pumpDevice(tester);
+    final en = lookupAppLocalizations(const Locale('en'));
+    try {
+      final forget = find.byKey(const Key('forget_device_button'));
+      await tester.scrollUntilVisible(forget, 200);
+      await Scrollable.ensureVisible(tester.element(forget), alignment: 0.5);
+      await tester.pump();
+      await tester.tap(forget);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(
+        find.descendant(of: find.byType(OmiAlertDialog), matching: find.text(en.forgetDevice)),
+      );
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      expect(SharedPreferencesUtil().btDevice.id, isEmpty);
+      expect(SharedPreferencesUtil().btDevices.map((d) => d.id), ['omi-other'],
+          reason: 'the pairing screen lists every saved device, so a forgotten one must leave the list');
+      expect(unmanaged, contains('omi-evidence'));
+      // Let the confirmation toast finish.
+      await tester.pump(const Duration(seconds: 6));
+    } finally {
+      // Stops the connectivity service's periodic reachability probe before the pending-timer check.
+      ConnectivityService().dispose();
       debugDefaultTargetPlatformOverride = null;
     }
   });

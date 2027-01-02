@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -12,6 +11,7 @@ import 'package:omi/gen/siri_pigeon.g.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
 import 'package:omi/services/siri_integration.dart';
 import 'package:omi/ui/feedback/omi_feedback.dart';
+import 'package:omi/utils/conversation_cache_encode.dart';
 
 class _SiriUndoHost extends SiriIndexApi {
   List<SiriConversation> restored = [];
@@ -31,7 +31,7 @@ class _SiriUndoHost extends SiriIndexApi {
 /// D5: a conversation delete is held back long enough for its Undo toast to be real.
 void main() {
   setUp(() async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'uid': 'fixture-owner'});
     await SharedPreferencesUtil.init();
   });
 
@@ -271,7 +271,7 @@ void main() {
     expect(reopened.conversations.map((row) => row.id), ['keep']);
     expect(home.conversations.map((row) => row.id), ['keep']);
     expect(home.conversationServerOffset, 1);
-    expect(prefs.getStringList('cachedConversations'), [jsonEncode(keep.toJson())]);
+    expect(prefs.getStringList('cachedConversations'), encodeConversationCacheSnapshot([keep]));
 
     prefs.uid = 'other-owner';
     await prefs.cacheConversations([a, keep]);
@@ -341,7 +341,7 @@ void main() {
     await deletion;
 
     expect(home.conversations.map((row) => row.id), ['keep']);
-    expect(prefs.getStringList('cachedConversations'), [jsonEncode(keep.toJson())]);
+    expect(prefs.getStringList('cachedConversations'), encodeConversationCacheSnapshot([keep]));
   });
 
   test('a closed route cannot evict from a replacement session of the same account', () async {
@@ -361,7 +361,7 @@ void main() {
     response.complete(true);
     await deletion;
 
-    expect(prefs.getStringList('cachedConversations'), [jsonEncode(row.toJson())]);
+    expect(prefs.getStringList('cachedConversations'), encodeConversationCacheSnapshot([row]));
   });
 
   test('a refused delete still reports failure after its route closes', () async {

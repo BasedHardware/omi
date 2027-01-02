@@ -8,7 +8,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func TestF23MergeAdmissionIsAllOrNothingAndSealRechecksOwnership(t *testing.T) {
@@ -16,7 +16,7 @@ func TestF23MergeAdmissionIsAllOrNothingAndSealRechecksOwnership(t *testing.T) {
 	store, bench, req := setup(t)
 	owner := req.Ref.Owner
 	base := "users/" + owner + "/conversations/"
-	a := queue.AdmittingForTest(t, owner)
+	a := queuetest.Admitting(t, owner)
 	for _, id := range []string{"a", "b", "c"} {
 		put(t, bench, base+id, document{"status": "completed"})
 	}
@@ -81,11 +81,12 @@ func testMergeRecovery(t *testing.T, sealed bool) {
 	store, bench, req := setup(t)
 	owner := req.Ref.Owner
 	base := "users/" + owner + "/conversations/"
-	a := queue.AdmittingForTest(t, owner)
-	for _, id := range []string{"a", "b"} {
+	a := queuetest.Admitting(t, owner)
+	sources := []string{"a", "b", "c", "d"}
+	for _, id := range sources {
 		put(t, bench, base+id, document{"status": "completed"})
 	}
-	job, err := store.AdmitMerge(t.Context(), a, finalization.MergeRequest{Owner: owner, Sources: []string{"a", "b"}})
+	job, err := store.AdmitMerge(t.Context(), a, finalization.MergeRequest{Owner: owner, Sources: sources})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,10 +122,44 @@ func testMergeRecovery(t *testing.T, sealed bool) {
 		t.Fatal(deleteErr)
 	}
 	put(t, bench, base+"b", document{"status": "merging", "merge_job_id": "new-owner"})
+	put(t, bench, base+"c", document{"status": "completed", "merge_job_id": job.ID})
+	put(t, bench, base+"d", document{"status": "processing", "merge_job_id": job.ID})
 	if rollbackErr := store.FinishMergeRollback(t.Context(), a, recovery.Job); rollbackErr != nil {
 		t.Fatal(rollbackErr)
 	}
 	if read(t, bench, base+"a")["status"] != "completed" || read(t, bench, base+"b")["merge_job_id"] != "new-owner" {
 		t.Fatal("rollback did not preserve new source ownership")
+	}
+	for id, status := range map[string]string{"c": "completed", "d": "processing"} {
+		row := read(t, bench, base+id)
+		if _, claimed := row["merge_job_id"]; claimed || row["status"] != status {
+			t.Fatal("rollback must only remove its own claim from a changed source")
+		}
+	}
+}
+
+// SCA-9435: Python archives phone audio under the conversation. A merge would strand it.
+func TestMergeRefusesConversationWithSeparateOriginal(t *testing.T) {
+	t.Parallel()
+	for name, held := range map[string]document{
+		"recording": {"record_wal_original_v1": int64(1)},
+		"device":    {"record_wal_device_original_v1": int64(1)},
+		"card":      {"record_wal_projected_original_ids_v1": []any{"bp_wh_held"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			store, bench, req := setup(t)
+			base := "users/" + req.Ref.Owner + "/conversations/"
+			held["status"] = "completed"
+			put(t, bench, base+"a", document{"status": "completed"})
+			put(t, bench, base+"b", held)
+			merge := finalization.MergeRequest{Owner: req.Ref.Owner, Sources: []string{"a", "b"}}
+			if _, err := store.AdmitMerge(t.Context(), queuetest.Admitting(t, req.Ref.Owner), merge); !errors.Is(err, finalization.ErrStale) {
+				t.Fatalf("merged a conversation with its own archived audio: %v", err)
+			}
+			if read(t, bench, base+"a")["status"] != "completed" {
+				t.Fatal("refused merge changed a source")
+			}
+		})
 	}
 }

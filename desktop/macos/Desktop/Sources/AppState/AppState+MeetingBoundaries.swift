@@ -134,6 +134,7 @@ extension AppState {
     let detector = MeetingDetector(
       mode: mode,
       calendarEventIDs: { await SystemCalendarMeetingContextService.shared.activeEventIDs() },
+      calendarMeetings: { await SystemCalendarMeetingContextService.shared.activeMeetings() },
       onInitialStateObserved: { [weak self] in
         Task { @MainActor in
           guard let self, let detector = self.meetingDetector else { return }
@@ -218,17 +219,17 @@ extension AppState {
         callChanged: callChanged)
     else { return }
 
-    reportMeetingBoundaryEvidence(active: active, callChanged: callChanged)
-
     // Starting a meeting already opens a fresh conversation for whichever call is on.
     if active { meetingDetector?.clearPendingCallChange() }
     meetingBoundaryInProgress = true
     log("Transcription: meeting boundary — role=\(transition.nextRole.rawValue)\(callChanged ? " (call changed)" : "")")
+    let attempt = captureAttempt?.attemptId
     let result = await finishConversation(
       finalizationReason: transition.finalizationReason,
       allowEmptyRotation: true,
       nextConversationRole: transition.nextRole,
       finishedAt: MeetingSessionResumePolicy.finalizationTime(mode: audioRecordingMode, offAt: endedAt))
+    guard captureAttempt?.attemptId == attempt else { return }
     if case .busy = result {
       // A non-edge rotation (deferred .meetingEnded, BLE finish, Rewind finish)
       // holds the serializer. The edge stays pending — the in-flight rotation's

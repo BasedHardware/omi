@@ -44,7 +44,7 @@ func TestPutStoresTheTranscriptEncryptedAndReturnsItsLocation(t *testing.T) {
 	t.Parallel()
 	b := docstoretest.Open(t)
 	results, codec := adapter(b)
-	g := queue.GuardedForTest(t, "owner", "job")
+	g := queuetest.Guarded(t, "owner", "job")
 	receipt, err := results.Put(t.Context(), g, request("op_1"), batchunit.Transcript{Text: spoken})
 	if err != nil {
 		t.Fatal(err)
@@ -73,7 +73,7 @@ func TestPutIsIdempotentPerOperationAndRefusesADifferentOne(t *testing.T) {
 	t.Parallel()
 	b := docstoretest.Open(t)
 	results, _ := adapter(b)
-	g := queue.GuardedForTest(t, "owner", "job")
+	g := queuetest.Guarded(t, "owner", "job")
 	first, err := results.Put(t.Context(), g, request("op_1"), batchunit.Transcript{Text: spoken})
 	if err != nil {
 		t.Fatal(err)
@@ -104,7 +104,7 @@ func TestPutHoldsAnOwnerBeingDeletedAndWritesNothing(t *testing.T) {
 	b := docstoretest.Open(t)
 	results, _ := adapter(b)
 	b.Mark(t, "owner", map[string]any{"wipe_status": "pending_deletion"})
-	_, err := results.Put(t.Context(), queue.GuardedForTest(t, "owner", "job"), request("op_1"),
+	_, err := results.Put(t.Context(), queuetest.Guarded(t, "owner", "job"), request("op_1"),
 		batchunit.Transcript{Text: spoken})
 	if !errors.Is(err, docstore.ErrOwnerDeleting) {
 		t.Fatalf("got %v, want ErrOwnerDeleting", err)

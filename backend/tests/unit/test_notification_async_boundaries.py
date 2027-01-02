@@ -184,14 +184,14 @@ def test_silent_notification_offloads_invalid_token_removal_and_preserves_fail_s
             entered = asyncio.Event()
             release = threading.Event()
             loop = asyncio.get_running_loop()
-            removed: list[list[str]] = []
+            removed: list[dict[str, str]] = []
 
             messaging.send_each = lambda _messages: SimpleNamespace(
                 responses=[SimpleNamespace(success=False, exception=_MessagingError('UNREGISTERED'))]
             )
 
-            def blocking_remove(tokens: list[str]) -> None:
-                removed.append(tokens)
+            def blocking_remove(refused: dict[str, str]) -> None:
+                removed.append(refused)
                 loop.call_soon_threadsafe(entered.set)
                 assert release.wait(timeout=2)
 
@@ -202,7 +202,7 @@ def test_silent_notification_offloads_invalid_token_removal_and_preserves_fail_s
                 entered,
                 release,
             )
-            assert removed == [['device-token']]
+            assert removed == [{'device-token': 'UNREGISTERED'}]
 
         asyncio.run(exercise())
         assert cache_writes['silent'] == ['user-3']
@@ -214,7 +214,7 @@ def test_credit_limit_notification_keeps_fcm_failure_fail_soft() -> None:
 
         asyncio.run(notifications.send_credit_limit_notification('user-4'))
 
-        assert cache_writes['credit'] == ['user-4']
+        assert cache_writes['credit'] == []
 
 
 def test_notification_enrichment_uses_auth_and_fcm_pool_without_consuming_db_pool() -> None:
@@ -236,3 +236,40 @@ def test_notification_enrichment_uses_auth_and_fcm_pool_without_consuming_db_poo
             (notifications.db_executor, notification_db.get_all_tokens),
             (notifications.postprocess_executor, notifications._send_messages),
         ]
+
+
+def test_async_send_counts_deliveries_and_dedup_skips_only_transient_fcm_failure():
+    with _loaded_notifications() as (notifications, notification_db, messaging, writes):
+        messaging.send_each = lambda messages: _success_response()
+        assert asyncio.run(notifications.send_notification_async('uid', 'title', 'body')) == 1
+        messaging.send_each = lambda messages: (_ for _ in ()).throw(RuntimeError('fcm outage'))
+        asyncio.run(notifications.send_credit_limit_notification('uid-fail'))
+        asyncio.run(notifications.send_silent_user_notification('uid-fail'))
+        assert writes == {'credit': [], 'silent': []}
+        notification_db.get_all_tokens = lambda uid: []
+        assert asyncio.run(notifications.send_notification_async('uid', 'title', 'body')) == 0
+        asyncio.run(notifications.send_credit_limit_notification('uid-notokens'))
+        asyncio.run(notifications.send_silent_user_notification('uid-notokens'))
+        assert writes == {'credit': ['uid-notokens'], 'silent': ['uid-notokens']}
+
+
+def test_dispatcher_distinguishes_fcm_outage_from_no_devices():
+    from utils.notification_dispatch import (
+        NotificationDispatcher,
+        NotificationDispatchStatus,
+        NotificationIntent,
+        NotificationKind,
+    )
+
+    with _loaded_notifications() as (_, notification_db, messaging, _writes):
+        intent = NotificationIntent(
+            user_id='uid', title='title', body='body', kind=NotificationKind.PAYMENT_RECOVERY, source='test'
+        )
+        dispatcher = NotificationDispatcher(deletion_blocks=lambda uid: False)
+        messaging.send_each = lambda messages: (_ for _ in ()).throw(RuntimeError('provider offline'))
+        assert dispatcher.dispatch(intent).status == NotificationDispatchStatus.FAILED
+        assert asyncio.run(dispatcher.dispatch_async(intent)).status == NotificationDispatchStatus.FAILED
+        notification_db.get_all_tokens = lambda uid: []
+        for outcome in (dispatcher.dispatch(intent), asyncio.run(dispatcher.dispatch_async(intent))):
+            assert outcome.status == NotificationDispatchStatus.DISPATCHED
+            assert outcome.delivered == 0

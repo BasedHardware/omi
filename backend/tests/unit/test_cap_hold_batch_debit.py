@@ -19,7 +19,8 @@ import pytest
 from database import llm_usage
 from database.cap_recovery_pacing import Decision
 from database import processing_backlog as backlog_store
-from database.batch_pipeline_projection import ProjectionStore, usage_stamp
+from database.batch_pipeline_projection import ProjectionStore
+from database.batch_pipeline_projection_usage import usage_stamp
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils import processing_backlog_worker as worker
 from utils.batch_pipeline import cap_hold_admission as adapter
@@ -434,3 +435,11 @@ def test_upload_admission_never_marks_a_binding_native_record():
     assert ProjectionBinding(UID, 'bp', 'c', ('s',)).native_record is False
     admit_source = (Path(__file__).parents[2] / 'utils/batch_pipeline/cap_hold_admission.py').read_text()
     assert 'intake.accept_upload(' in admit_source and 'native_record' not in admit_source
+
+
+def test_go_debit_keeps_pending_capacity(reservation_db):
+    handle = 'bp_go_' + 'c' * 64
+    reservations.reserve(UID, 'one', units=2, period=PERIOD, batch_job_id=handle, now=100)
+    assert (
+        reservations.open_units(UID, PERIOD, status_reader=lambda *_: pytest.fail('Python ledger read'), now=200) == 2
+    )

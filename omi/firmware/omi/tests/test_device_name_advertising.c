@@ -5,7 +5,22 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+
+#include "lib/core/unit_id.h"
+
 #define MAX_DEVICE_NAME_LEN 26
+#define BUILD_ASSERT _Static_assert
+static int hardware_id_error;
+
+int unit_id_get(char *out, size_t len)
+{
+    if (hardware_id_error) {
+        return hardware_id_error;
+    }
+    assert(len == UNIT_ID_HEX_LEN + 1);
+    memcpy(out, "0123456789AB0BEE", len);
+    return 0;
+}
 #define CONFIG_BT_DEVICE_NAME "Omi"
 #define CONFIG_BT_DEVICE_NAME_DYNAMIC 1
 #define ARG_UNUSED(x) (void) (x)
@@ -109,7 +124,10 @@ static int bt_le_adv_update_data(const struct bt_data *ad, size_t ad_len, const 
     (void) ad_len;
     assert(lock_depth == 0 && sd_len == 2);
     assert(!bluetooth_rx);
-    assert(sd[1].data_len == strlen(expected));
+    assert(sd[0].type == BT_DATA_UUID16_ALL && sd[0].data_len == 2);
+    assert(sd[0].data[0] == 0x0A && sd[0].data[1] == 0x18);
+    assert(sd[1].type == BT_DATA_NAME_COMPLETE && sd[1].data_len == strlen(expected));
+    assert(4 + sd[0].data_len + sd[1].data_len <= 31);
     assert(memcmp(sd[1].data, expected, sd[1].data_len + 1) == 0);
     if (interleave && !in_set_name) {
         update_advertising_name(interleave);
@@ -160,6 +178,24 @@ static void disconnect_before_resume(void)
 
 int main(void)
 {
+    hardware_id_error = -EIO;
+    prepare_default_device_name();
+    stage_advertising_name(NULL);
+    expected = "Omi";
+    assert(apply_advertising_name(true) == 0);
+
+    hardware_id_error = 0;
+    prepare_default_device_name();
+    stage_advertising_name("");
+    expected = "Omi 0BEE";
+    assert(apply_advertising_name(true) == 0);
+    assert(strlen(applied_name) == 8);
+
+    /* A saved legacy stock-looking name is still a custom name. */
+    stage_advertising_name("Omi");
+    expected = "Omi";
+    assert(apply_advertising_name(true) == 0);
+
     for (unsigned phase = 0; phase < 2; ++phase) {
         in_set_name = phase == 0;
         update_advertising_name("first");
@@ -170,7 +206,7 @@ int main(void)
         expected = "second-longer";
         run_work();
     }
-    expected = "Omi";
+    expected = "Omi 0BEE";
     update_advertising_name("");
     run_work();
     expected = "abcdefghijklmnopqrstuvwxy";

@@ -13,7 +13,16 @@ const firebaseConfig = {
 };
 
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
-const db = getFirestore(app);
+const configuredDatabase = process.env.NEXT_PUBLIC_FIRESTORE_DATABASE_ID?.trim();
+const isProductionProject =
+  !app.options.projectId || app.options.projectId === 'based-hardware';
+if (isProductionProject && configuredDatabase === '(default)') {
+  throw new Error('Production Firestore requires a named database. Use omi-uc1.');
+}
+const db = getFirestore(
+  app,
+  configuredDatabase || (isProductionProject ? 'omi-uc1' : '(default)'),
+);
 const auth = getAuth(app);
 const googleProvider = new GoogleAuthProvider();
 

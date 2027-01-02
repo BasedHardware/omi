@@ -8,6 +8,8 @@ import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+from tests.support.billing_stripe import read_subscription_endpoint
+
 import pytest
 
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
@@ -169,6 +171,9 @@ class FakeUsers:
     def get_stripe_customer_id(self, uid):
         return self.customers.get(uid)
 
+    def get_user_subscription_promo(self, uid):
+        return None
+
 
 @pytest.fixture
 def env(monkeypatch):
@@ -226,6 +231,9 @@ def test_active_purchase_acknowledges_binds_and_grants_omi_pro(env):
     assert (row.plan, row.status, row.provider) == (PlanType.unlimited_v2, SubscriptionStatus.active, 'play')
     assert row.current_period_end == NOW + 30 * DAY and row.cancel_at_period_end is False
     assert row.stripe_subscription_id is None
+    assert row.trial_start is None and row.trial_end is None
+    # The configured trial offer is an active entitlement, not proof of a first charge.
+    assert env.users.writes[-1][1]['_first_week_payment_status'] == 'trialing'
     # Same side effects as a Stripe Omi Pro upgrade.
     assert env.effects == [
         'credits',
@@ -238,6 +246,40 @@ def test_active_purchase_acknowledges_binds_and_grants_omi_pro(env):
     assert doc['uid'] == UID and doc['base_plan_id'] == 'monthly' and doc['auto_renewing'] is True
     assert doc['obfuscated_account_id'] == play_billing.obfuscated_account_id(UID)
     assert env.store.pointers[UID] == play_db.token_key(TOKEN)
+
+
+def test_confirmed_nontrial_play_purchase_passes_paid_start_context(env):
+    env.publisher.resources[TOKEN] = resource()
+    env.publisher.resources[TOKEN]['lineItems'][0]['offerDetails']['offerId'] = 'standard-offer'
+
+    _verify()
+
+    written = env.users.writes[-1][1]
+    assert written['_first_week_payment_status'] == 'active'
+    assert written['_first_week_paid_since'] == NOW - DAY
+
+
+def test_play_trial_conversion_requires_a_successful_paid_phase(env):
+    trial_resource = resource(expiry=NOW + 7 * DAY)
+    trial_resource['lineItems'][0]['offerPhase'] = {'freeTrial': {}}
+    trial = play_billing.read_state(trial_resource)
+    play_billing._grant(UID, trial, play_db.token_key(TOKEN))
+    assert env.users.writes[-1][1]['_first_week_payment_status'] == 'trialing'
+
+    assert (_row(env).trial_start, _row(env).trial_end) == (NOW - DAY, NOW + 7 * DAY)
+
+    converted_resource = resource(expiry=NOW + 37 * DAY)
+    converted_resource['lineItems'][0]['offerPhase'] = {'basePrice': {}}
+    converted_resource['lineItems'][0]['latestSuccessfulOrderId'] = 'GPA.1234-5678-9012-34567'
+    converted = play_billing.read_state(converted_resource)
+    play_billing._grant(UID, converted, play_db.token_key(TOKEN))
+    written = env.users.writes[-1][1]
+    assert written['_first_week_payment_status'] == 'active'
+    assert 'trial_start' not in written and 'trial_end' not in written
+    # With no paid phase/order, the still-trialing marker is not cleared into a false payment.
+    converted_resource['lineItems'][0]['latestSuccessfulOrderId'] = None
+    unconfirmed = play_billing._first_week_payment_context(play_billing.read_state(converted_resource))
+    assert unconfirmed == {}
 
 
 def test_token_replay_by_the_same_user_is_idempotent(env):
@@ -452,6 +494,103 @@ def test_reconcile_rereads_due_purchases(subscribed):
     assert subscribed.store.docs[key]['next_check_at'] is None  # terminal: no further checks
 
 
+def test_acknowledged_renewal_beside_live_stripe_never_overwrites_it_even_if_the_notice_fails(subscribed, monkeypatch):
+    stripe_row = Subscription(
+        plan=PlanType.unlimited_v2, current_period_end=NOW + 10 * DAY, stripe_subscription_id='sub_1'
+    ).model_dump()
+    subscribed.users.rows[UID] = stripe_row
+    subscribed.users.customers[UID] = 'cus_1'
+    subscribed.stripe_subs.append({'id': 'sub_1', 'status': 'active', 'metadata': {'uid': UID}})
+    subscribed.publisher.resources[TOKEN] = resource(acknowledgementState='ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED')
+    notices = []
+
+    def failing_dispatch(intent):
+        notices.append(intent.user_id)
+        raise RuntimeError('push down')
+
+    monkeypatch.setattr(play_billing, 'dispatch_notification', failing_dispatch)
+    writes = len(subscribed.users.writes)
+
+    assert _notify(2) == 'stripe_conflict'
+    assert notices == [UID]
+    assert subscribed.users.rows[UID] == stripe_row and len(subscribed.users.writes) == writes
+    doc = subscribed.store.docs[play_db.token_key(TOKEN)]
+    assert doc[play_billing.CONFLICT_FIELD]
+    # The claim is released so the next observation retries the notice.
+    assert not doc.get(play_billing.CONFLICT_NOTIFIED_FIELD)
+    assert doc[play_billing.CONFLICT_NOTICE_CLAIM_FIELD] is None
+
+
+def test_voiding_only_the_current_order_revokes_and_only_a_later_paid_period_regrants(subscribed):
+    def publish(state='SUBSCRIPTION_STATE_ACTIVE', expiry=NOW + 30 * DAY):
+        data = resource(state, expiry=expiry, latestOrderId='GPA.current')
+        data['lineItems'][0]['latestSuccessfulOrderId'] = 'GPA.current'
+        subscribed.publisher.resources[TOKEN] = data
+
+    publish()
+    assert _notify(voided=True, order='GPA.old') == 'active'
+    assert _row(subscribed).plan == PlanType.unlimited_v2
+
+    assert _notify(voided=True, order='GPA.current') == 'revoked'
+    assert _row(subscribed).plan == PlanType.basic
+    assert subscribed.store.docs[play_db.token_key(TOKEN)]['revoked_through'] == NOW + 30 * DAY
+
+    assert _notify(2) == 'inactive'
+    assert _row(subscribed).plan == PlanType.basic
+
+    # Grace is a failed charge: a later expiry alone is not a paid period.
+    publish('SUBSCRIPTION_STATE_IN_GRACE_PERIOD', expiry=NOW + 60 * DAY)
+    assert _notify(6) == 'inactive'
+    assert _row(subscribed).plan == PlanType.basic
+
+    publish(expiry=NOW + 60 * DAY)
+    assert _notify(2) == 'active'
+    assert _row(subscribed).plan == PlanType.unlimited_v2
+
+
+@pytest.mark.parametrize('account_owner,outcome', [(UID, 'active'), (OTHER, 'unbound')])
+def test_unbound_token_is_granted_only_when_linked_and_account_owners_agree(env, account_owner, outcome):
+    account = play_billing.obfuscated_account_id(account_owner)
+    env.store.remember_account(account, account_owner)
+    env.store.docs[play_db.token_key('play-token-0')] = {'uid': UID}
+    env.publisher.resources[TOKEN] = resource(account=account, linkedPurchaseToken='play-token-0')
+
+    assert _notify(2) == outcome
+    granted = outcome == 'active'
+    assert env.publisher.acks == ([TOKEN] if granted else [])
+    assert [uid for uid, _ in env.users.writes] == ([UID] if granted else [])
+    assert env.store.docs[play_db.token_key(TOKEN)].get('uid') == (UID if granted else None)
+
+
+@pytest.mark.parametrize('failure,label', [('publisher', 'play_unavailable'), ('entitlement_write', 'error')])
+def test_one_failing_token_does_not_stop_reconcile(subscribed, monkeypatch, failure, label):
+    second = 'play-token-2'
+    subscribed.publisher.resources[second] = resource(account=play_billing.obfuscated_account_id(OTHER))
+    _verify(uid=OTHER, token=second)
+    for token in (TOKEN, second):
+        subscribed.store.docs[play_db.token_key(token)]['next_check_at'] = NOW - 1
+        subscribed.publisher.resources[token] = resource('SUBSCRIPTION_STATE_EXPIRED')
+
+    def fail_first(target, name, is_first):
+        original = getattr(target, name)
+
+        def call(*args):
+            if is_first(*args):
+                raise RuntimeError('boom')
+            return original(*args)
+
+        monkeypatch.setattr(target, name, call)
+
+    if failure == 'publisher':
+        fail_first(subscribed.publisher, 'get_subscription', lambda package, token: token == TOKEN)
+    else:
+        fail_first(subscribed.users, 'update_user_subscription', lambda uid, data: uid == UID)
+
+    assert play_billing.reconcile_due() == {label: 1, 'revoked': 1}
+    assert _row(subscribed).plan == PlanType.unlimited_v2
+    assert _row(subscribed, OTHER).plan == PlanType.basic
+
+
 # ---- switch, build gate, wire shape --------------------------------------------------------
 
 
@@ -628,7 +767,7 @@ def _byok_subscription_json(monkeypatch, platform, build):
     monkeypatch.setattr(users, 'request_has_llm_byok_key', lambda: True)
     monkeypatch.setattr(users.users_db, 'get_user_valid_subscription', lambda *a, **k: None)
     monkeypatch.setattr(users.play_subscriptions_db, 'remember_account_once', lambda *a: None)
-    response = users.get_user_subscription_endpoint(
+    response = read_subscription_endpoint(
         request=Request({'type': 'http', 'headers': []}),
         uid=UID,
         x_app_platform=platform,
@@ -817,3 +956,61 @@ def test_publisher_rest_urls_and_missing_token_mapping():
         ('GET', f'{base}/purchases/subscriptionsv2/tokens/missing%2Ftoken'),
         ('POST', f'{base}/purchases/subscriptions/omi_pro/tokens/tok:acknowledge'),
     ]
+
+
+@pytest.mark.parametrize('case', ['disabled', 'active', 'expired', 'revoked', 'conflict', 'malformed', 'bound'])
+def test_restore_hint_requires_current_unambiguous_access(env, monkeypatch, play_routes, case):
+    monkeypatch.setenv('ANDROID_PLAY_RESTORE_HINT', '0' if case == 'disabled' else '1')
+    account = play_billing.obfuscated_account_id(OTHER)
+    data = resource(
+        account='invalid' if case == 'malformed' else account, expiry=NOW - 1 if case == 'expired' else NOW + DAY
+    )
+    if case == 'bound':
+        data['externalAccountIdentifiers'] = {}
+    env.publisher.resources[TOKEN] = data
+    if case in ('revoked', 'conflict', 'bound'):
+        env.store.docs[play_db.token_key(TOKEN)] = {
+            'uid': UID if case == 'conflict' else OTHER,
+            'revoked': case == 'revoked',
+        }
+    with pytest.raises(play_billing.PlayBillingError) as error:
+        _verify()
+    response = play_routes._error(error.value)
+    assert json.loads(response.body)['detail'] == 'purchase_owned_elsewhere'
+    assert (response.headers.get('X-Omi-Play-Restore') == 'entitled') == (case in ('active', 'bound'))
+    assert not env.publisher.acks and not env.users.writes
+
+
+def test_restore_counter_has_bounded_retention(monkeypatch):
+    from datetime import timedelta
+    from unittest.mock import Mock
+
+    from database import play_restore_counts as counts
+
+    bucket = Mock()
+    monkeypatch.setattr(counts, '_bucket', bucket)
+    before = datetime.now(timezone.utc)
+    counts.increment('hint_shown')
+    write = bucket.return_value.set.call_args
+    assert write.kwargs == {'merge': True}
+    assert set(write.args[0]) == {'hint_shown', 'expires_at'}
+    recorded = write.args[0]['expires_at'] - timedelta(days=90)
+    assert before <= recorded <= datetime.now(timezone.utc)
+    bucket.assert_called_once_with(recorded.date())
+
+
+def test_restore_counts_suppress_before_division(monkeypatch):
+    from datetime import date
+    from database import play_restore_counts as counts
+
+    row = {'hint_shown': 11, 'restore_succeeded': 9}
+    first = date(2026, 12, 1)
+    monkeypatch.setattr(
+        counts,
+        '_bucket',
+        lambda day: SimpleNamespace(get=lambda: SimpleNamespace(to_dict=lambda: row if day == first else {})),
+    )
+    assert counts.fortnight(first)['restore_succeeded'] is None
+    assert counts.fortnight(first)['restore_per_hint'] is None
+    row['restore_succeeded'] = 10
+    assert counts.fortnight(first)['restore_per_hint'] == 10 / 11

@@ -8,7 +8,9 @@ written, so ``run_transactional`` restarts the persist on a fresh transaction.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any, Dict, List
+from unittest.mock import Mock
 
 import pytest
 from google.api_core.exceptions import InvalidArgument
@@ -40,8 +42,11 @@ class _FakeDocumentReference:
             return self._client.doc_ref.get(transaction=transaction)
         return _FakeSnapshot(self._client.document)
 
-    def collection(self, _collection_id: str) -> '_FakeCollectionReference':
-        return _FakeCollectionReference(self._client)
+    def collection(self, collection_id: str) -> Any:
+        # The conversation was not deleted: persisting reads an absent deletion marker.
+        return (
+            _AbsentCollection() if collection_id == 'deleted_conversations' else _FakeCollectionReference(self._client)
+        )
 
 
 class _FakeCollectionReference:
@@ -74,6 +79,7 @@ class _FakeTransaction:
         self._id = f'txn-{index}'.encode()
         self.payload: Dict[str, Any] | None = None
         self.rolled_back = False
+        self.facts = []
 
     def _clean_up(self) -> None:
         pass
@@ -91,6 +97,10 @@ class _FakeTransaction:
         # Use the real SDK's field-path parser for the atomic persist update.
         self.payload = DocumentExtractorForUpdate(payload).set_fields
 
+    def create(self, ref, data):
+        assert data['engine'] == 'python' and data['state'] in ('visible', 'silent')
+        self.facts.append((ref.id, data))
+
     def _commit(self) -> None:
         if self._client.commit_errors:
             raise self._client.commit_errors.pop(0)
@@ -99,6 +109,7 @@ class _FakeTransaction:
         if isinstance(self.payload, dict) and self.payload.get('schema_version') == 1 and 'owner_key' in self.payload:
             self._client.ledger_commits.append(self.payload)
             return
+        self.commit_time = datetime.now(timezone.utc)
         self._client.commits.append(self.payload)
 
 
@@ -160,6 +171,10 @@ def test_delivery_counter_only_after_committed_result_not_transaction_attempts(m
     )
     monkeypatch.setattr(conversations_db, 'db', client)
     monkeypatch.setattr(conversations_db, 'invalidate_people_stats_cache', lambda _uid: None)
+    callback = Mock(return_value=True)
+    delivery = conversations_db.summary_delivery
+    monkeypatch.setattr(delivery.go_session, 'record_summary_delivery', callback)
+    monkeypatch.setattr(delivery.batch_rollout, 'SUMMARY_COHORT', Mock(get=Mock(return_value='sid')))
     calls = []
     monkeypatch.setattr(conversations_db.summary_delivery, 'record_delivery', lambda *args: calls.append(args))
     payload = dict(
@@ -173,9 +188,11 @@ def test_delivery_counter_only_after_committed_result_not_transaction_attempts(m
         with pytest.raises(RuntimeError, match='aborted'):
             conversations_db.persist_processing_result_with_lifecycle('synthetic', payload)
         assert not calls and not client.commits
+        callback.assert_not_called()
     else:
         assert conversations_db.persist_processing_result_with_lifecycle('synthetic', payload)
         # One expired real transaction, one retry, and one ledger transaction
         # that writes noted and done together.
         assert len(client.transactions) == 3 and len(client.commits) == 1
         assert calls == [('summary', 'delivered')]
+        callback.assert_called_once_with('synthetic', 'sid', 'synthetic', client.transactions[1].commit_time)

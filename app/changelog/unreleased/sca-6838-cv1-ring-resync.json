@@ -1,0 +1,3 @@
+{
+  "change": "Audio synced from an Omi on firmware 3.0.20 or 3.0.21 no longer turns into unplayable recordings when a Bluetooth packet is lost or repeated during the transfer."
+}

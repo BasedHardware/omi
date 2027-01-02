@@ -22,7 +22,8 @@ from typing import Any, Iterable, Mapping
 
 from prometheus_client import Counter, Gauge
 
-from config.batch_census import BY_KEY, ENTRIES, CensusEntry
+from config.batch_census import AGE_THRESHOLDS_DAYS, BY_KEY, ENTRIES, WAITING_CLOCKS, CensusEntry
+from utils.observability.queue_flow import publish_hold_reviews
 
 logger = logging.getLogger(__name__)
 LABELS = ('machine', 'state')
@@ -44,6 +45,16 @@ OBSERVED_AT = Gauge(
     'Unix time of the last successful sample for this stock. An age alert must require this to be fresh',
     list(LABELS),
 )
+OLDER_UNITS = Gauge(
+    'omi_batch_pipeline_census_state_units_older_than',
+    'Rows older than the age threshold by immutable admission clock; updated once per UTC hour',
+    [*LABELS, 'age'],
+)
+AGE_OBSERVED_AT = Gauge(
+    'omi_batch_pipeline_census_state_age_observed_at_seconds',
+    'Unix time of the last complete hourly waiting-age distribution for the stock',
+    list(LABELS),
+)
 SNAPSHOT_TIMESTAMP = Gauge(
     'omi_batch_pipeline_census_snapshot_timestamp_seconds',
     'Unix time of the last completed census pass on this process. Read gauges from the replica where this is newest',
@@ -61,6 +72,19 @@ STOCKS = Gauge(
 
 def _labels(entry: CensusEntry) -> dict[str, str]:
     return {'machine': entry.machine, 'state': entry.state}
+
+
+def publish_waiting_ages(key: str, counts: Mapping[int, int], now: float) -> None:
+    """Validate the entire stock before replacing any previously published bucket."""
+    if key not in WAITING_CLOCKS or set(counts) != set(AGE_THRESHOLDS_DAYS):
+        raise ValueError('invalid waiting-age stock or threshold set')
+    values = [counts[days] for days in AGE_THRESHOLDS_DAYS]
+    if any(type(value) is not int or value < 0 for value in values) or values != sorted(values, reverse=True):
+        raise ValueError('invalid waiting-age counts')
+    labels = _labels(BY_KEY[key])
+    for days, value in zip(AGE_THRESHOLDS_DAYS, values):
+        OLDER_UNITS.labels(**labels, age=f'{days}d').set(value)
+    AGE_OBSERVED_AT.labels(**labels).set(now)
 
 
 def _age(sample: Any, now: float) -> float:
@@ -102,6 +126,7 @@ def publish(samples: Mapping[str, Any], *, failures: Iterable[str] = (), now: fl
         if entry is None:
             continue
         SAMPLE_FAILURES.labels(**_labels(entry)).inc()
+    publish_hold_reviews()
     STOCKS.set(len(ENTRIES))
     SNAPSHOT_TIMESTAMP.set(moment)
     return published

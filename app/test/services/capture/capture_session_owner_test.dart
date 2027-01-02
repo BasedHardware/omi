@@ -22,6 +22,48 @@ CaptureSessionOwner _owner({RecordingTransferCoordinator? coordinator}) => Captu
     );
 
 void main() {
+  test('repeated microphone holds start once and release exactly once', () async {
+    final events = <String>[];
+    final owner = CaptureSessionOwner(
+      coordinator: _coordinator(),
+      startForeground: () async => events.add('microphone'),
+      stopForeground: () async => events.add('stop'),
+    );
+    await owner.setForegroundRequired(true);
+    await owner.setForegroundRequired(true);
+    await owner.setForegroundRequired(false);
+    await owner.close();
+    expect(events, ['microphone', 'stop']);
+  });
+  test('reusing the published socket does not close its live transport', () async {
+    final owner = _owner();
+    owner.replaceSession('user-a/device-a');
+    final socket = Object();
+    var opens = 0;
+    var closes = 0;
+    Future<void> close(Object? _) async {
+      closes++;
+    }
+
+    Future<Object?> open() async {
+      opens++;
+      return socket;
+    }
+
+    expect(
+      await owner.connect(configuration: 'pcm16/16000', open: open, close: close),
+      same(socket),
+    );
+    expect(
+      await owner.connect(configuration: 'pcm16/16000', open: open, close: close),
+      same(socket),
+    );
+    expect(opens, 2);
+    expect(closes, 0, reason: 'the pool can return the already-connected socket instance');
+    await owner.close();
+    expect(closes, 1);
+  });
+
   test('keepalive joins pending connect and a generation roll closes the stale socket', () async {
     final owner = _owner();
     owner.replaceSession('user-a/device-a');

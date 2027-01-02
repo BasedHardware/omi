@@ -24,17 +24,16 @@ LEASE_RECLAIM_MARGIN_SECONDS = 60
 FINISH_MARGIN_SECONDS = 30
 
 
-def enabled():
+def enabled(*, budget=None):
     from config.dream_control import allowed
 
-    return (
-        rollout_default_off('DREAM_AGENT_ENABLED', os.getenv('DREAM_AGENT_ENABLED', 'false').strip().lower() == 'true')
-        and allowed()
-    )
+    return rollout_default_off(
+        'DREAM_AGENT_ENABLED', os.getenv('DREAM_AGENT_ENABLED', 'false').strip().lower() == 'true'
+    ) and (allowed() if budget is None else allowed(budget=budget))
 
 
-def mode():
-    return 'on' if enabled() else 'off'
+def mode(*, budget=None):
+    return 'on' if (enabled() if budget is None else enabled(budget=budget)) else 'off'
 
 
 def eligibility():

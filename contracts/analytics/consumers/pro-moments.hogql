@@ -1,0 +1,21 @@
+-- pro-moments: the accounts that reached a moment, one row each (product/experiments/pro-moments.md).
+-- Who paid comes from Stripe: scripts/product-telemetry/pro_moments_paid.py runs this and joins the two.
+-- The app sends $experiment_exposure with `source` at the moment itself, in both arms, whether or not a
+-- paywall then opens. PostHog's own copies of $feature_flag_called for this key (the assignment) have no
+-- source. Only an account's first moment compares the arms, so later ones are left out here.
+SELECT
+  distinct_id AS uid,
+  argMin(toString(properties.$feature_flag_response), timestamp) AS arm,
+  argMin(toString(properties.source), timestamp) AS first_moment,
+  argMin(toString(properties.has_omi), timestamp) AS has_omi,
+  toUnixTimestamp(min(timestamp)) AS reached_at
+FROM events
+WHERE event = '$experiment_exposure'
+  AND timestamp >= toDateTime('2026-12-25 00:00:00')
+  AND toString(properties.$feature_flag) = 'pro-moments'
+  AND toString(properties.$feature_flag_response) IN ('control', 'test')
+  AND notEmpty(toString(properties.source))
+GROUP BY uid
+HAVING uniqExact(toString(properties.$feature_flag_response)) = 1
+ORDER BY uid
+LIMIT 50000

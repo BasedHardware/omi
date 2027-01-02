@@ -133,7 +133,7 @@ def test_on_request_end_records_the_instant_and_wakes_the_builder(on, monkeypatc
     monkeypatch.setattr(manual_cuts, 'conversations_v3_enabled', lambda uid: True)
     assert manual_cuts.request_end('u', now=NOW) is True
     record.assert_called_once_with('u', NOW)
-    enqueue.assert_called_once_with('u', manual_end_id='cut-1')
+    enqueue.assert_called_once_with('u', source='manual_end', manual_end_id='cut-1')
 
 
 def test_on_request_end_skips_an_owner_outside_v3(on, monkeypatch):
@@ -204,17 +204,27 @@ def test_on_request_end_records_the_phones_end_time(on, monkeypatch):
     assert manual_cuts.request_end('u', ended_at=pressed, now=NOW) is True
     record.assert_called_once_with('u', pressed)
     # The builder is woken at once whatever the listening session's recording is doing.
-    enqueue.assert_called_once_with('u', manual_end_id='cut-1')
+    enqueue.assert_called_once_with('u', source='manual_end', manual_end_id='cut-1')
 
 
-def test_ending_cut_is_the_first_cut_after_the_last_speech_while_the_stretch_is_open():
+def test_ending_cut_is_the_first_cut_after_the_last_line_starts_while_the_stretch_is_open():
     gap = timedelta(minutes=5)
-    last = NOW
-    assert planner.ending_cut(last, [], gap) is None
-    assert planner.ending_cut(last, [NOW - timedelta(minutes=1)], gap) is None, 'a cut before the last speech'
-    assert planner.ending_cut(last, [NOW + timedelta(minutes=6)], gap) is None, 'silence had already ended it'
+    begun, last = NOW - timedelta(seconds=20), NOW
+    lines = [{'start': begun - timedelta(minutes=1)}, {'start': begun}]
+
+    def ending(*cuts):
+        return planner.ending_cut(lines, last, cuts, gap)
+
+    assert ending() is None
+    assert ending(NOW - timedelta(minutes=1)) is None, 'a cut before the last line'
+    assert ending(begun) is None, 'a line that starts at the cut is on its later side'
+    assert ending(NOW + timedelta(minutes=5)) is None, 'silence had already ended it'
+    almost = NOW + timedelta(minutes=4, seconds=50)
+    assert ending(almost) == almost, 'silence counts from the end of the line, not from its start'
     first, second = NOW + timedelta(seconds=40), NOW + timedelta(minutes=2)
-    assert planner.ending_cut(last, [second, first], gap) == first
+    assert ending(second, first) == first
+    crossed = NOW - timedelta(seconds=5)
+    assert ending(second, crossed) == crossed, 'the End the last line ran past, not the next one'
 
 
 def ended_row(cid='ended', *, start=NOW, seconds=60, cut=None, **extra):
@@ -336,7 +346,7 @@ def test_record_end_stores_without_waking_and_wake_is_separate(on, monkeypatch):
     enqueue.assert_not_called()
 
     assert manual_cuts.wake('u', 'cut-1') is True
-    enqueue.assert_called_once_with('u', manual_end_id='cut-1')
+    enqueue.assert_called_once_with('u', source='manual_end', manual_end_id='cut-1')
     # Nothing stored (off, not admitted, a fault): nothing to wake for.
     assert manual_cuts.wake('u', None) is False
     assert enqueue.call_count == 1
@@ -486,7 +496,8 @@ def test_a_mark_stamped_a_few_seconds_after_the_end_is_the_same_end():
 # once and the late speech joins the ended conversation afterwards. Every other End keeps main's wait.
 
 
-def test_an_end_with_its_owner_cut_does_not_wait_for_its_own_transcript():
+@pytest.mark.parametrize('offset', [0, 3])
+def test_an_end_with_its_owner_cut_does_not_wait_for_its_own_transcript(offset):
     from tests.unit.test_conversations_v3_finish_late_predecessor import T0, finish, recording as sealed
 
     def scene():
@@ -502,7 +513,7 @@ def test_an_end_with_its_owner_cut_does_not_wait_for_its_own_transcript():
     assert not group['manual_end'] and 'finish_held_until' in group, 'main alone: the cut waits'
 
     fragment, ended = scene()
-    pressed = ended['finished_at'] + timedelta(seconds=3)
+    pressed = ended['finished_at'] + timedelta(seconds=offset)
     (group,) = outline.stretches([fragment, ended], now, continuity=True, manual_cuts=[pressed])
     assert group['manual_end'] and group['locked'] and 'finish_held_until' not in group
     assert outline.HOLD_UNTIL not in ended and outline.HOLD_UNTIL not in fragment

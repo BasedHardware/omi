@@ -9,6 +9,7 @@ Verifies:
 6. Unsorted input produces correctly ordered upload
 """
 
+import hashlib
 import os
 from pathlib import Path
 from types import ModuleType
@@ -51,6 +52,7 @@ def merge():
 
     client_stub = ModuleType("database._client")
     client_stub.db = MagicMock(name="db")
+    client_stub.get_firestore_client = lambda: client_stub.db
 
     conversations_stub = ModuleType("database.conversations")
     conversations_stub.get_conversation = MagicMock(return_value=None)
@@ -90,6 +92,7 @@ def merge():
 
     cloud_tasks_stub = ModuleType("utils.cloud_tasks")
     cloud_tasks_stub.is_audio_merge_dispatch_enabled = MagicMock(return_value=False)
+    cloud_tasks_stub.is_conversation_batch_purge_dispatch_configured = MagicMock(return_value=False)
 
     models_pkg = ModuleType("models")
     models_pkg.__path__ = []  # type: ignore[attr-defined]
@@ -132,6 +135,8 @@ def merge():
     # lifecycle boundary so the fixture remains isolated from its unrelated
     # durable-finalization dependencies.
     lifecycle_stub = ModuleType("utils.conversations.lifecycle")
+    voice_samples_stub = ModuleType("utils.speech_profile_deletion")
+    setattr(voice_samples_stub, "delete_voice_samples_taught_from", MagicMock())
 
     fakes: dict[str, ModuleType] = {
         "database": database_pkg,
@@ -149,6 +154,7 @@ def merge():
         "utils.memory.canonical_activation": canonical_activation_stub,
         "utils.memory.retraction_scope": retraction_scope_stub,
         "utils.conversations.lifecycle": lifecycle_stub,
+        "utils.speech_profile_deletion": voice_samples_stub,
     }
     fakes.update(model_stubs)
 
@@ -703,6 +709,52 @@ class TestDownloadAudioChunksMergeBatchAware:
 class TestCopyAudioChunksForMergeBatchAware:
     """Tests for _copy_audio_chunks_for_merge preserving batch blob filenames."""
 
+    @pytest.mark.parametrize('complete', [True, False])
+    def test_merge_projects_pinned_regional_raw_into_normal_chunks(self, merge, monkeypatch, complete):
+        regional = 'canonical-test-bucket'
+        monkeypatch.setenv('BUCKET_AUDIO_CANONICAL_REGIONAL', regional)
+        client = MagicMock()
+        monkeypatch.setattr(merge, '_get_storage_client', lambda: client)
+        conv_db = MagicMock()
+        monkeypatch.setattr(merge, 'conversations_db', conv_db)
+        chunk = {
+            'bucket': regional,
+            'generation': 321,
+            'path': 'raw-live/uid/conv-old/capture-hash.bin',
+            'timestamp': 1000.25,
+            'span': {'start': 1000.25, 'samples': 2, 'sample_rate': 16000},
+        }
+        monkeypatch.setattr(merge, 'list_audio_chunks', MagicMock(return_value=[chunk]))
+        pcm = b'\x01\x00' * (2 if complete else 1)
+        read = MagicMock(return_value=pcm)
+        write = MagicMock()
+        monkeypatch.setattr(storage_mod, 'download_audio_chunks_and_merge', read)
+        monkeypatch.setattr(storage_mod, 'upload_audio_chunks_batch', write)
+
+        with stub_modules({"utils.other.storage": storage_mod}):
+            if complete:
+                merge._copy_audio_chunks_for_merge('uid', [{'id': 'conv-old'}], 'conv-new')
+                write.assert_called_once_with(
+                    [{'timestamp': chunk['timestamp'], 'data': pcm, 'span': chunk['span']}], 'uid', 'conv-new'
+                )
+                conv_db.create_audio_files_from_chunks.assert_called_once_with('uid', 'conv-new')
+            else:
+                with pytest.raises(ValueError, match='complete span'):
+                    merge._copy_audio_chunks_for_merge('uid', [{'id': 'conv-old'}], 'conv-new')
+                write.assert_not_called()
+                conv_db.create_audio_files_from_chunks.assert_not_called()
+        read.assert_called_once_with(
+            'uid',
+            'conv-old',
+            [chunk['timestamp']],
+            fill_gaps=False,
+            sample_rate=16000,
+            listed_chunks=[chunk],
+            strict_sources=True,
+        )
+        client.bucket.return_value.copy_blob.assert_not_called()
+        client.bucket.return_value.list_blobs.assert_not_called()
+
     def test_copy_preserves_batch_filename(self, merge, monkeypatch):
         """Batch blob filenames are preserved during copy (not renamed to single-timestamp)."""
         mock_storage_client = MagicMock()
@@ -808,7 +860,9 @@ class TestBatchUploadNoOverwriteByContent:
     def _bucket_with_existing(self, initial_bytes):
         bucket = MagicMock()
         blob = MagicMock()
-        blob.exists.return_value = initial_bytes is not None
+        blob.metadata = {}
+        if initial_bytes is None:
+            blob.reload.side_effect = storage_mod.NotFound('missing')
         blob.download_as_bytes.return_value = initial_bytes
         written = bytearray()
 
@@ -829,15 +883,35 @@ class TestBatchUploadNoOverwriteByContent:
             }
         ]
 
+    @pytest.mark.parametrize('matches', [True, False])
+    def test_batch_digest_checks_whole_plaintext_without_downloading(self, matches):
+        chunks = self._chunks(b'aa') + self._chunks(b'bb', 1000.5)
+        _, blob, _ = self._bucket_with_existing(b'ciphertext')
+        blob.metadata = {'pcm_sha256': hashlib.sha256(b'aabb' if matches else b'aacc').hexdigest()}
+
+        def retry():
+            return storage_mod.upload_audio_chunks_batch(chunks, 'uid', 'conv', 'enhanced', reconcile_prefix=False)
+
+        if matches:
+            assert retry() == ['chunks/uid/conv/1000.000-1000.500.batch.enc']
+        else:
+            with pytest.raises(storage_mod.AudioChunkContentConflict):
+                retry()
+        blob.reload.assert_called_once_with()
+        blob.exists.assert_not_called()
+        blob.download_as_bytes.assert_not_called()
+        blob.open.assert_not_called()
+
     @patch.object(storage_mod, 'users_db')
     def test_standard_identical_retry_is_idempotent(self, mock_users_db):
         mock_users_db.get_data_protection_level.return_value = 'standard'
         payload = b'\x05' * 200
-        _bucket, _blob, written = self._bucket_with_existing(payload)
+        _bucket, blob, written = self._bucket_with_existing(payload)
 
         paths = storage_mod.upload_audio_chunks_batch(self._chunks(payload), 'uid', 'conv')
 
         assert paths == ['chunks/uid/conv/1000.000.batch.bin']
+        blob.download_as_bytes.assert_called_once_with()
         assert bytes(written) == b'', 'an identical retry must not rewrite the blob'
 
     @patch.object(storage_mod, 'users_db')
@@ -909,7 +983,7 @@ class TestBatchUploadNoOverwriteByContent:
         mock_users_db.get_data_protection_level.return_value = 'standard'
         bucket = MagicMock()
         blob = MagicMock()
-        blob.exists.return_value = True
+        blob.metadata = {}
         blob.download_as_bytes.side_effect = RuntimeError('network partition')
         bucket.blob.return_value = blob
         storage_mod.storage_client.bucket.return_value = bucket
@@ -918,17 +992,17 @@ class TestBatchUploadNoOverwriteByContent:
             storage_mod.upload_audio_chunks_batch(self._chunks(b'\x05' * 200), 'uid', 'conv')
 
     @patch.object(storage_mod, 'users_db')
-    def test_exists_probe_failure_fails_closed(self, mock_users_db):
+    def test_reload_probe_failure_fails_closed(self, mock_users_db):
         """An existence probe that errors cannot prove the object absent.
 
-        Treating a raised ``exists()`` as "not there" would open the blob for
+        Treating a failed ``reload()`` as "not there" would open the blob for
         write and replace whatever object actually sits at the colliding
         3-decimal key; it must fail closed exactly like an unreadable blob.
         """
         mock_users_db.get_data_protection_level.return_value = 'standard'
         bucket = MagicMock()
         blob = MagicMock()
-        blob.exists.side_effect = RuntimeError('probe timeout')
+        blob.reload.side_effect = RuntimeError('probe timeout')
         bucket.blob.return_value = blob
         storage_mod.storage_client.bucket.return_value = bucket
 

@@ -1,0 +1,109 @@
+{
+  "effects": {
+    "after": {
+      "conversation_id": "fixture-sync",
+      "deferred_reason": null,
+      "dispatch": {
+        "audience": "https://fixture.run.app/v2/enrichment/run",
+        "handler": "https://fixture.run.app/v2/enrichment/run",
+        "invoker_sa": "fixture@example.test",
+        "queue": "fixture"
+      },
+      "document_id": "ef27595fbb6e8c5489192e47fd1174c62919ee7e28ea224e26ad5bf8674c4a28",
+      "due_at": 1800003540,
+      "effects_only": true,
+      "immediate": false,
+      "language": "en",
+      "lease_until": 1800000010,
+      "owner": "existing",
+      "summary_lane": "batch",
+      "task_due_at": 1800003540,
+      "uid": "fixture-owner",
+      "version": 5
+    },
+    "reads": 0,
+    "writes": 1
+  },
+  "privacy": {
+    "deleted": {
+      "allowed": false,
+      "reads": 1,
+      "writes": 0
+    },
+    "e2ee": {
+      "allowed": false,
+      "reads": 2,
+      "writes": 0
+    },
+    "generation": {
+      "allowed": false,
+      "reads": 3,
+      "writes": 0
+    },
+    "live": {
+      "allowed": true,
+      "reads": 5,
+      "writes": 0
+    },
+    "migrating": {
+      "allowed": false,
+      "reads": 2,
+      "writes": 0
+    },
+    "missing_user": {
+      "allowed": false,
+      "reads": 2,
+      "writes": 0
+    },
+    "purging": {
+      "allowed": false,
+      "reads": 3,
+      "writes": 0
+    },
+    "tombstone": {
+      "allowed": false,
+      "reads": 4,
+      "writes": 0
+    }
+  },
+  "python": {
+    "lookup_reads": 0,
+    "operation": null,
+    "reads": 4,
+    "writes": 3
+  },
+  "rearm": {
+    "after": {
+      "conversation_id": "fixture-sync",
+      "dispatch": {
+        "queue": "fixture"
+      },
+      "document_id": "396b90fcac583f04d0d076c673c06cf3082082ff81126ef307387e739a6dd0f9",
+      "dormant": false,
+      "due_at": 1800000600,
+      "effects_only": false,
+      "first_pending_at": 1800000000,
+      "go_session_summary": "fixture-session",
+      "language": "en",
+      "lease_until": 0,
+      "owner": null,
+      "summary_expected_revision": null,
+      "summary_lane": "batch",
+      "summary_repair": false,
+      "summary_seen": true,
+      "summary_seen_by": "lease",
+      "task_due_at": 1800000600,
+      "uid": "fixture-owner",
+      "version": 8,
+      "wake_check_after": 1800000045
+    },
+    "reads": 2,
+    "writes": 2
+  },
+  "v2": {
+    "lookup_reads": 2,
+    "operation": "75c924fe-83aa-4ddd-b29c-125ef2c09e35",
+    "reads": 3,
+    "writes": 4
+  }
+}

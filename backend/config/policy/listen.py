@@ -45,6 +45,8 @@ class ListenSessionPolicy(PolicyPart):
     service_models: tuple[str, ...] = ('modulate-velma-2', 'soniox')
     failover_recovery_enabled: bool = False
     fallback_liveness_grace_seconds: float = 0.3
+    # Retired 2026-12-01 (STT_PAID_SPILLOVER_*); nothing reads them. Kept at their old
+    # defaults so policies recorded before the retirement keep their hash.
     paid_spillover_budget_enabled: bool = False
     paid_spillover_soniox_per_minute: int = 30
     paid_spillover_modulate_per_minute: int = 30
@@ -58,6 +60,7 @@ class ListenSessionPolicy(PolicyPart):
     learned_language_profile: bool = False
     # Retain the serialized field so existing recorded policy hashes remain valid.
     multi_language_hints: bool = True
+    # K-078: v1 records hash both fields. Keep them for reconnects only, never for provider selection.
     hintable_percent: float = 0.0
     hintable_allocated: bool = False
     demand_enabled: bool = False
@@ -282,23 +285,6 @@ def service_models(default: list[str], *, surface: STTServingSurface = STTServin
     return models
 
 
-def hintable_allocation(uid):
-    if not uid:
-        return False
-    policy = current_listen_policy.get()
-    if policy is not None:
-        return policy.hintable_allocated
-    env = os.environ
-    return bool(uid) and cohort_bucket(uid, 'stt-hintable', bits=64) < _hintable_percent(env)
-
-
-def _hintable_percent(env):
-    try:
-        return min(100.0, max(0.0, float(env.get('STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT', '0'))))
-    except ValueError:
-        return 0.0
-
-
 def resolve_listen_policy(
     uid: str, *, flags: Mapping[str, str] | None = None, models=None, liveness_grace_seconds=None
 ) -> ListenSessionPolicy:
@@ -325,17 +311,6 @@ def resolve_listen_policy(
     probes = max(1, number('STT_CIRCUIT_HALF_OPEN_PROBES', 'circuit_half_open_probes', 1, integer=True))
     account_cooldown = number('STT_ACCOUNT_CIRCUIT_COOLDOWN_SECONDS', 'account_circuit_cooldown_seconds', 1800.0)
     no_text = max(1.0, number('STT_NO_TEXT_SECONDS', 'no_text_seconds', 30.0))
-    paid_limits = {
-        'soniox': int(
-            number('STT_PAID_SPILLOVER_SONIOX_PER_MINUTE', 'paid_spillover_soniox_per_minute', 30, integer=True)
-        ),
-        'modulate': int(
-            number('STT_PAID_SPILLOVER_MODULATE_PER_MINUTE', 'paid_spillover_modulate_per_minute', 30, integer=True)
-        ),
-        'deepgram': int(
-            number('STT_PAID_SPILLOVER_DEEPGRAM_PER_MINUTE', 'paid_spillover_deepgram_per_minute', 30, integer=True)
-        ),
-    }
     mode = env.get('STT_ROUTING_MODE', 'off')
     try:
         percent, percent_valid = _routing_percent(env), True
@@ -354,7 +329,6 @@ def resolve_listen_policy(
     # flags form a hermetic environment; production uses the live cohort cache.
     demand = resolve_live_demand(flags=env)
     admitted = demand.admits(uid, explicit=flags is not None)
-    hintable = _hintable_percent(env)
 
     def enabled(key, default='false'):
         from config.policy.parts import boolean
@@ -391,10 +365,6 @@ def resolve_listen_policy(
         service_models=configured,
         failover_recovery_enabled=enabled('STT_FAILOVER_RECOVERY_ENABLED'),
         fallback_liveness_grace_seconds=grace,
-        paid_spillover_budget_enabled=enabled('STT_PAID_SPILLOVER_BUDGET_ENABLED'),
-        paid_spillover_soniox_per_minute=paid_limits['soniox'],
-        paid_spillover_modulate_per_minute=paid_limits['modulate'],
-        paid_spillover_deepgram_per_minute=paid_limits['deepgram'],
         shed_connect_failures=shed,
         circuit_half_open_probes=int(probes),
         account_circuit_cooldown_seconds=account_cooldown,
@@ -402,8 +372,6 @@ def resolve_listen_policy(
         no_text_rescue_enabled=enabled('STT_NO_TEXT_RESCUE_ENABLED'),
         no_text_rescue_seconds=rescue,
         learned_language_profile=enabled('STT_LEARNED_LANGUAGE_PROFILE'),
-        hintable_percent=hintable,
-        hintable_allocated=bool(uid) and cohort_bucket(uid, 'stt-hintable', bits=64) < hintable,
         demand_enabled=demand.enabled,
         demand_percent=demand.percent,
         demand_admitted=admitted,
@@ -483,17 +451,6 @@ def listen_generation_violations(policy_or_values: ListenSessionPolicy | Mapping
         and (not bool(get('window_allocation_parse_valid')) or float(get('window_allocation_percent')) <= 0)
     ):
         violations.append('window_allocation_requires_positive_parsed_percent')
-
-    if has('hintable_percent') and (
-        not math.isfinite(float(get('hintable_percent'))) or not 0 <= float(get('hintable_percent')) <= 100
-    ):
-        violations.append('hintable_percent_must_be_clamped')
-    if (
-        has('hintable_allocated', 'hintable_percent')
-        and bool(get('hintable_allocated'))
-        and float(get('hintable_percent')) <= 0
-    ):
-        violations.append('hintable_allocation_requires_positive_percent')
 
     if has('demand_percent') and (
         not math.isfinite(float(get('demand_percent'))) or not 0 <= float(get('demand_percent')) <= 100

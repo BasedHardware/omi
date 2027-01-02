@@ -19,6 +19,11 @@ class Packet:
     size: int
     source: tuple[str, int, int] | None = None
 
+    ring_mark: tuple[str, str, int, int, tuple[int, ...]] | None = None
+    mic_sample: int | None = None
+    mic_epoch: str | None = None
+    codec: str = 'opus'
+
     @property
     def identity(self) -> tuple[str, int, int]:
         return self.digest, self.ticks, self.size
@@ -92,6 +97,11 @@ def overlap(
 
 
 def tick(timestamp: object) -> int:
-    if not isinstance(timestamp, (int, float)) or not math.isfinite(timestamp) or not 0 < timestamp < 10**10:
+    if (
+        isinstance(timestamp, bool)
+        or not isinstance(timestamp, (int, float))
+        or not math.isfinite(timestamp)
+        or not 0 < timestamp < 10**10
+    ):
         raise ValueError('invalid capture position')
     return round(timestamp * CLOCK_RATE)

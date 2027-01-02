@@ -181,6 +181,34 @@ class TestEnqueueAudioMergeJob:
         assert verify.call_args.kwargs['audience'] == merge_url
         assert verify.call_args.kwargs['audience'] != BACKFILL_CLONE_ENV['SYNC_TASKS_OIDC_AUDIENCE']
 
+    @pytest.mark.parametrize('tag', ['probe-w1', 'probe-w2'])
+    def test_staging_tag_tasks_use_base_service_audience(self, tag):
+        ct = _load_cloud_tasks()
+        host = 'backend-sync-staging-abc-uc.a.run.app'
+        handler = f'https://{tag}---{host}/v2/audio-merge-jobs/run'
+        base = f'https://{host}'
+        env = {
+            **AUDIO_ENV,
+            'K_SERVICE': 'backend-sync-staging',
+            'OMI_DEPLOYMENT': 'staging',
+            'AUDIO_MERGE_HANDLER_URL': handler,
+            'SYNC_TASKS_OIDC_AUDIENCE': base,
+        }
+        payload = {'conversation_id': 'conv1', 'audio_file_id': 'file1', 'uid': 'owner'}
+        with patch.dict(os.environ, env), patch.object(ct, 'enqueue_named_task') as enqueue, patch.object(
+            ct, 'verify_configured_cloud_tasks_oidc'
+        ) as verify:
+            ct.enqueue_audio_merge_job(payload)
+            ct.enqueue_audio_merge_job_deferred(payload, 10)
+            ct.verify_audio_merge_cloud_tasks_oidc(_request_with({'authorization': 'Bearer t'}))
+            for call in enqueue.call_args_list:
+                assert call.args[1] == handler
+                assert call.kwargs['audience'] == base
+            assert verify.call_args.kwargs['audience'] == base
+
+        with patch.dict(os.environ, {**env, 'K_SERVICE': 'backend-sync'}):
+            assert ct._audio_merge_oidc_audience() == handler
+
     def test_retired_separate_merge_worker_env_is_inert(self):
         """The separate merge worker phase was retired on 2026-11-22 (SCA-3691).
 
@@ -438,6 +466,115 @@ class TestConversationMergeStartedAtCoercion:
 
         assert result.status_code == 200
         assert captured['started_at_ts'] == 150.0
+
+
+class TestConversationMergeStampFailure:
+    """The Firestore stamp runs after the MP3 upload. A stamp failure on the final
+    Cloud Tasks attempt must write the merge_failed marker (so /urls can retry after
+    the cooldown) instead of 500-ing behind the hourly task name's tombstone."""
+
+    @staticmethod
+    async def _run(task_retry_count):
+        conversation = {
+            'started_at': '2026-01-01T00:00:00+00:00',
+            'audio_files': [{'id': 'af1', 'chunk_timestamps': [100.0, 101.0]}],
+        }
+        payload = {'uid': 'u1', 'conversation_id': 'c1', 'fingerprint': 'fp1'}
+
+        def fake_build(uid, conversation_id, audio_files, started_at_ts, *, strict_sources=False):
+            return b'mp3', [{'len': 1.0, 'wall_offset': 0.0}]
+
+        patches = TestConversationMergeStartedAtCoercion._patched(conversation, fake_build)[:-1] + (
+            patch.object(
+                routers_sync.conversations_db, 'update_conversation', side_effect=RuntimeError('firestore 503')
+            ),
+            patch.object(routers_sync, 'get_sync_tasks_max_attempts', return_value=3),
+        )
+        marker = MagicMock()
+        with ExitStack() as stack:
+            for patcher in patches:
+                stack.enter_context(patcher)
+            stack.enter_context(patch.object(routers_sync, 'mark_conversation_playback_unavailable', marker))
+            result = await routers_sync._run_conversation_merge_job(payload, task_retry_count=task_retry_count)
+        return result, marker
+
+    async def test_final_attempt_stamp_failure_marks_merge_failed(self):
+        result, marker = await self._run(task_retry_count=2)
+        assert result.status_code == 200
+        assert b'failed_final' in result.body
+        marker.assert_called_once_with('u1', 'c1', 'fp1', 'merge_failed')
+
+    async def test_early_attempt_stamp_failure_retries_without_marker(self):
+        result, marker = await self._run(task_retry_count=0)
+        assert result.status_code == 500
+        marker.assert_not_called()
+
+
+class TestAudioMergeExecutorChoice:
+    """Audio merge builds must run on postprocess_executor, never sync_executor."""
+
+    async def test_schema_v1_build_playback_artifact_uses_postprocess_executor(self):
+        seen_executors = []
+        real_run_blocking = routers_sync.run_blocking
+
+        async def recording_run_blocking(executor, fn, *args, **kwargs):
+            seen_executors.append((fn, executor))
+            if fn is routers_sync.sync_playback.build_playback_artifact:
+                return b'mp3-bytes'
+            return await real_run_blocking(executor, fn, *args, **kwargs)
+
+        payload = {'uid': 'u1', 'conversation_id': 'c1', 'audio_file_id': 'af1', 'timestamps': [100.0]}
+        conversation = {'audio_files': [{'id': 'af1', 'chunk_timestamps': [100.0]}]}
+
+        class _FakeReq:
+            async def json(self):
+                return payload
+
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(routers_sync, 'run_blocking', side_effect=recording_run_blocking))
+            stack.enter_context(patch.object(routers_sync, 'try_acquire_job_run_lock', return_value='tok'))
+            stack.enter_context(patch.object(routers_sync, 'release_job_run_lock'))
+            stack.enter_context(
+                patch.object(routers_sync, 'should_skip_background_account_mutation', return_value=False)
+            )
+            stack.enter_context(
+                patch.object(routers_sync.conversations_db, 'get_conversation', return_value=conversation)
+            )
+            stack.enter_context(patch.object(routers_sync, 'get_playback_artifact_signed_url', return_value=None))
+            stack.enter_context(patch.object(routers_sync, 'upload_playback_artifact'))
+            result = await routers_sync.run_audio_merge_job(_FakeReq(), task_retry_count=0)
+
+        assert result.status_code == 200
+        build_calls = [ex for fn, ex in seen_executors if fn is routers_sync.sync_playback.build_playback_artifact]
+        assert build_calls == [routers_sync.postprocess_executor]
+
+    async def test_schema_v2_ensure_conversation_artifact_uses_postprocess_executor(self):
+        seen_executors = []
+        real_run_blocking = routers_sync.run_blocking
+
+        async def recording_run_blocking(executor, fn, *args, **kwargs):
+            seen_executors.append((fn, executor))
+            if fn is routers_sync.playback_build.ensure_conversation_artifact:
+                return 123, [{'len': 1.0, 'wall_offset': 0.0}]
+            return await real_run_blocking(executor, fn, *args, **kwargs)
+
+        conversation = {
+            'started_at': '2026-01-01T00:00:00+00:00',
+            'audio_files': [{'id': 'af1', 'chunk_timestamps': [100.0, 101.0]}],
+        }
+        payload = {'uid': 'u1', 'conversation_id': 'c1', 'fingerprint': 'fp1'}
+        patches = TestConversationMergeStartedAtCoercion._patched(conversation, lambda *a, **k: (b'mp3', []))
+        with ExitStack() as stack:
+            for patcher in patches:
+                stack.enter_context(patcher)
+            stack.enter_context(patch.object(routers_sync, 'run_blocking', side_effect=recording_run_blocking))
+            result = await routers_sync._run_conversation_merge_job(payload, task_retry_count=0)
+
+        assert result.status_code == 200
+        build_calls = [
+            ex for fn, ex in seen_executors if fn is routers_sync.playback_build.ensure_conversation_artifact
+        ]
+        assert build_calls == [routers_sync.postprocess_executor]
 
 
 if __name__ == '__main__':

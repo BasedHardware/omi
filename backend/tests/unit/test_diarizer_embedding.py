@@ -3,6 +3,8 @@
 import io
 import importlib.util
 import sys
+import threading
+import time
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock, mock_open, patch
@@ -92,10 +94,10 @@ def test_get_audio_duration_from_file_wave_zero_framerate():
         assert duration == 0.0
 
 
-def test_get_audio_duration_from_file_fallback_to_torchaudio():
+def test_get_audio_duration_from_file_fallback_to_torchaudio(monkeypatch):
     mod = _load_module()
     # wave.open raises wave.Error
-    mod.wave.open = MagicMock(side_effect=wave.Error)
+    monkeypatch.setattr(mod.wave, "open", MagicMock(side_effect=wave.Error))
 
     mock_info = SimpleNamespace(sample_rate=16000, num_frames=48000)
     mod.torchaudio.info.return_value = mock_info
@@ -105,9 +107,9 @@ def test_get_audio_duration_from_file_fallback_to_torchaudio():
     mod.torchaudio.info.assert_called_once_with("dummy.mp3")
 
 
-def test_get_audio_duration_from_file_fallback_zero_sample_rate():
+def test_get_audio_duration_from_file_fallback_zero_sample_rate(monkeypatch):
     mod = _load_module()
-    mod.wave.open = MagicMock(side_effect=wave.Error)
+    monkeypatch.setattr(mod.wave, "open", MagicMock(side_effect=wave.Error))
 
     mock_info = SimpleNamespace(sample_rate=0, num_frames=48000)
     mod.torchaudio.info.return_value = mock_info
@@ -116,9 +118,9 @@ def test_get_audio_duration_from_file_fallback_zero_sample_rate():
     assert duration == 0.0
 
 
-def test_get_audio_duration_from_file_all_fail():
+def test_get_audio_duration_from_file_all_fail(monkeypatch):
     mod = _load_module()
-    mod.wave.open = MagicMock(side_effect=wave.Error)
+    monkeypatch.setattr(mod.wave, "open", MagicMock(side_effect=wave.Error))
     mod.torchaudio.info.side_effect = Exception("failed")
 
     duration = mod._get_audio_duration_from_file("dummy.mp3")
@@ -151,10 +153,9 @@ def test_embedding_endpoint_success():
     upload = SimpleNamespace(filename="test.wav", file=io.BytesIO(b"data"))
 
     with patch("builtins.open", mock_open()):
-        with patch.object(mod.shutil, "copyfileobj"):
-            with patch.object(mod.os.path, "exists", return_value=True):
-                with patch.object(mod.os, "remove"):
-                    result = mod.embedding_endpoint(upload)
+        with patch.object(mod.os.path, "exists", return_value=True):
+            with patch.object(mod.os, "remove"):
+                result = mod.embedding_endpoint(upload)
 
     np.testing.assert_allclose(result, [1.1, 2.2], rtol=1e-5)
     mod.embedding_inference.assert_called_once_with({"waveform": "wf", "sample_rate": 16000})
@@ -169,11 +170,10 @@ def test_embedding_endpoint_v2_success():
     upload = SimpleNamespace(filename="test_v2.wav", file=io.BytesIO(b"data"))
 
     with patch("builtins.open", mock_open()):
-        with patch.object(mod.shutil, "copyfileobj"):
-            with patch.object(mod.os.path, "exists", return_value=True):
-                with patch.object(mod.os, "remove") as mock_remove:
-                    result = mod.embedding_endpoint_v2(upload)
-                    mock_remove.assert_called_once()
+        with patch.object(mod.os.path, "exists", return_value=True):
+            with patch.object(mod.os, "remove") as mock_remove:
+                result = mod.embedding_endpoint_v2(upload)
+                mock_remove.assert_called_once()
 
     np.testing.assert_allclose(result, [3.3, 4.4], rtol=1e-5)
     mod.embedding_inference_v2.assert_called_once_with({"waveform": "wf", "sample_rate": 16000})
@@ -278,3 +278,81 @@ def test_get_inference_cpu():
         inference = mod._get_inference(1)
 
         mock_device.assert_called_once_with("cpu")
+
+
+_EMBEDDING_UPLOAD_LIMIT = 50 * 1024 * 1024
+_EMBEDDING_ENDPOINTS = [
+    ('embedding_endpoint', 'embedding_inference'),
+    ('embedding_endpoint_v2', 'embedding_inference_v2'),
+]
+
+
+def test_v1_and_v2_inference_never_overlap():
+    mod = _load_module()
+    guard = threading.Lock()
+    active, peaks = [], []
+
+    def fake_inference(_audio):
+        with guard:
+            active.append(1)
+            peaks.append(len(active))
+        time.sleep(0.05)
+        with guard:
+            active.pop()
+
+    mod._get_inference = lambda _version: fake_inference
+    start = threading.Barrier(2)
+
+    def run(infer):
+        start.wait()
+        infer({})
+
+    threads = [
+        threading.Thread(target=run, args=(infer,)) for infer in (mod.embedding_inference, mod.embedding_inference_v2)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5)
+
+    assert len(peaks) == 2
+    assert max(peaks) == 1
+
+
+def _prepare_upload_endpoint(mod, inference_name):
+    mod._validate_audio_duration = MagicMock()
+    mod._load_audio_for_inference = MagicMock(return_value={})
+    inference = MagicMock(return_value=np.array([1.0], dtype=np.float32))
+    setattr(mod, inference_name, inference)
+    return inference
+
+
+@pytest.mark.parametrize('endpoint,inference_name', _EMBEDDING_ENDPOINTS)
+def test_oversized_upload_is_rejected_and_removed(tmp_path, monkeypatch, endpoint, inference_name):
+    mod = _load_module()
+    inference = _prepare_upload_endpoint(mod, inference_name)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / '_temp').mkdir()
+    upload = SimpleNamespace(filename='big.wav', file=io.BytesIO(bytes(_EMBEDDING_UPLOAD_LIMIT + 1)))
+
+    with pytest.raises(mod.HTTPException) as exc:
+        getattr(mod, endpoint)(upload)
+
+    assert exc.value.status_code == 413
+    assert exc.value.detail == 'Audio file exceeds maximum size of 50 MiB'
+    assert list((tmp_path / '_temp').iterdir()) == []
+    inference.assert_not_called()
+
+
+@pytest.mark.parametrize('endpoint,inference_name', _EMBEDDING_ENDPOINTS)
+@pytest.mark.parametrize('size', [1024, _EMBEDDING_UPLOAD_LIMIT])
+def test_upload_within_limit_reaches_inference(tmp_path, monkeypatch, endpoint, inference_name, size):
+    mod = _load_module()
+    inference = _prepare_upload_endpoint(mod, inference_name)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / '_temp').mkdir()
+    upload = SimpleNamespace(filename='ok.wav', file=io.BytesIO(bytes(size)))
+
+    assert getattr(mod, endpoint)(upload) == [1.0]
+    inference.assert_called_once_with({})
+    assert list((tmp_path / '_temp').iterdir()) == []

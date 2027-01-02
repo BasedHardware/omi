@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
@@ -24,6 +25,11 @@ enum PhoneBatterySamplingTrigger {
 /// The locally stored baseline belongs to one identity on this installation;
 /// it survives upgrades, but never consent or identity changes. No native
 /// subscriptions are opened. Unsupported thermal/charging coverage stays null.
+///
+/// Power telemetry v2 (SCA-7048) is additive and default-on behind the
+/// [powerTelemetryV2PreferenceKey] kill switch: `interval_*` app-attributed
+/// counter deltas on the unchanged `Phone Battery Sample` schema, and the iOS
+/// `MetricKit Daily Power` event. Both pass the same consent and identity fences.
 class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
   PhoneBatterySampleTelemetry({
     Future<Map<String, Object?>?> Function()? readBattery,
@@ -37,6 +43,10 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
     DateTime Function()? now,
     int Function()? monotonicMs,
     bool? supported,
+    bool Function()? powerTelemetryV2Enabled,
+    Future<List<Object?>?> Function()? readMetricKitPayloads,
+    Future<List<Object?>?> Function()? readMetricKitDiagnostics,
+    Future<void> Function(String method, [Object? argument])? metricKitControl,
   })  : _readBattery = readBattery ?? (() => _channel.invokeMapMethod<String, Object?>('read')),
         _readBuild = readBuild ?? (() async => (await PackageInfo.fromPlatform()).buildNumber),
         _preferences = preferences ?? SharedPreferences.getInstance,
@@ -47,7 +57,13 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
         _emit = emit ?? ((name, properties) => PlatformManager.instance.analytics.track(name, properties: properties)),
         _now = now ?? DateTime.now,
         _monotonicMs = monotonicMs ?? _elapsedClock(),
-        _supported = supported ?? (Platform.isAndroid || Platform.isIOS);
+        _supported = supported ?? (Platform.isAndroid || Platform.isIOS),
+        _powerTelemetryV2Override = powerTelemetryV2Enabled,
+        _readMetricKitPayloads =
+            readMetricKitPayloads ?? (() => _channel.invokeListMethod<Object?>('takeMetricKitPayloads')),
+        _readMetricKitDiagnostics =
+            readMetricKitDiagnostics ?? (() => _channel.invokeListMethod<Object?>('takeMetricKitDiagnostics')),
+        _metricKitControl = metricKitControl ?? ((method, [argument]) => _channel.invokeMethod<void>(method, argument));
 
   bool get _usesAndroidElapsed => defaultTargetPlatform == TargetPlatform.android;
 
@@ -69,6 +85,83 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
   static const lastSampleKey = 'phone_battery_last_sample_ms';
   static const snapshotKey = 'phone_battery_previous_snapshot_v2';
   static const buildFirstRunKey = 'phone_battery_build_first_run_v2';
+  static const powerTelemetryV2PreferenceKey = 'power_telemetry_v2_enabled';
+  static const metricKitEventName = 'MetricKit Daily Power';
+  static const metricKitDiagnosticEventName = 'MetricKit Diagnostic';
+  static const metricKitMaxPayloads = 3;
+  static const metricKitMaxDiagnostics = 5;
+  // Fence of the settled identity that owns the native MetricKit queue.
+  static const metricKitOwnerKey = 'power_metrickit_owner_v1';
+  static const metricKitLastEmitKey = 'power_metrickit_last_emit_v1';
+  static const metricKitMinInterval = Duration(hours: 24);
+  static const metricKitFields = [
+    'cpu_time_ms',
+    'cellular_up_bytes',
+    'cellular_down_bytes',
+    'wifi_up_bytes',
+    'wifi_down_bytes',
+    'fg_time_ms',
+    'bg_time_ms',
+    'bg_audio_time_ms',
+    'bg_location_time_ms',
+    'disk_write_bytes',
+  ];
+  static const metricKitExitFields = [
+    'exit_fg_normal',
+    'exit_fg_memory_limit',
+    'exit_fg_bad_access',
+    'exit_fg_abnormal',
+    'exit_fg_illegal_instruction',
+    'exit_fg_watchdog',
+    'exit_bg_normal',
+    'exit_bg_memory_limit',
+    'exit_bg_bad_access',
+    'exit_bg_abnormal',
+    'exit_bg_illegal_instruction',
+    'exit_bg_watchdog',
+    'exit_bg_cpu_limit',
+    'exit_bg_memory_pressure',
+    'exit_bg_suspended_locked_file',
+    'exit_bg_assertion_timeout',
+  ];
+  static const metricKitDiagnosticKinds = {
+    'crash',
+    'hang',
+    'cpu_exception',
+    'disk_write_exception',
+    'app_launch',
+  };
+  static const _metricKitDiagnosticNonNegativeIntFields = [
+    'hang_duration_ms',
+    'cpu_time_ms',
+    'sampled_time_ms',
+    'disk_write_bytes',
+    'launch_duration_ms',
+    'top_offset',
+  ];
+  static const _metricKitDiagnosticSignedIntFields = [
+    'exception_type',
+    'exception_code',
+    'signal',
+  ];
+  static const _metricKitDiagnosticBoundedStringFields = {
+    'app_version': 32,
+    'app_build': 32,
+    'os_version': 48,
+    'termination_namespace': 32,
+    'termination_code': 24,
+    'top_binary': 64,
+    'top_uuid': 40,
+  };
+  static const _metricKitDiagnosticBoolFields = [
+    'is_testflight',
+    'low_power_mode',
+  ];
+  // MetricKit windows are ~24h; anything longer or reversed is not a daily payload.
+  static const _metricKitMaxWindowMs = 2 * Duration.millisecondsPerDay;
+  // One random token per Dart process: a counter persisted by another process is
+  // never differenced against this one (process CPU time restarts at zero).
+  static final String _processToken = Random.secure().nextInt(1 << 32).toRadixString(16);
   static const minimumInterval = Duration(minutes: 5);
   static const foregroundInterval = Duration(minutes: 15);
   final Future<Map<String, Object?>?> Function() _readBattery;
@@ -82,6 +175,12 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
   final DateTime Function() _now;
   final int Function() _monotonicMs;
   final bool _supported;
+  final bool Function()? _powerTelemetryV2Override;
+  final Future<List<Object?>?> Function() _readMetricKitPayloads;
+  final Future<List<Object?>?> Function() _readMetricKitDiagnostics;
+  final Future<void> Function(String method, [Object? argument]) _metricKitControl;
+  Future<void> _metricKitSync = Future.value();
+  bool _metricKitInFlight = false;
   SharedPreferences? _prefs;
   Map<String, dynamic>? _previous;
   Future<void>? _writes;
@@ -162,6 +261,7 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
       if (_enabled) {
         unawaited(_observeBuild(await _observedBuild(), _now().millisecondsSinceEpoch).catchError((Object _) => null));
       }
+      _syncMetricKit(identityEvent: false);
       if (!_disposed) didChangeAppLifecycleState(_state);
     } catch (_) {
       debugPrint('Phone battery telemetry: preferences/build unavailable');
@@ -169,6 +269,299 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
   }
 
   bool get _enabled => !_disposed && _prefs != null && _consent.value && _persistedConsent;
+
+  /// Kill switch for the additive v2 properties and MetricKit event. Default on;
+  /// remote config or support can write `false` to the preference to stop both.
+  bool get powerTelemetryV2Enabled {
+    try {
+      return _powerTelemetryV2Override?.call() ?? _prefs?.getBool(powerTelemetryV2PreferenceKey) ?? true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static int? _counter(Object? value) => value is int && value >= 0 ? value : null;
+
+  /// Non-negative delta of a cumulative counter, or null when either endpoint is
+  /// unknown, the epochs differ, or the counter went backwards. Never negative.
+  static int? _delta(Object? previous, Object? current, {required bool sameEpoch}) {
+    final before = _counter(previous);
+    final after = _counter(current);
+    if (!sameEpoch || before == null || after == null || after < before) return null;
+    return after - before;
+  }
+
+  Map<String, Object?> _intervalCounters(
+    Map<String, dynamic>? previous,
+    Map<String, Object?>? battery, {
+    required bool charging,
+    required bool chargingObserved,
+  }) {
+    if (!powerTelemetryV2Enabled || battery == null) return const {};
+    final boot = _counter(battery['boot_count']);
+    final elapsed = _counter(battery['elapsed_realtime_ms']);
+    final previousElapsed = _counter(previous?['elapsed_ms']);
+    // Per-boot counters (charge counter, UID traffic) compare only within one boot.
+    final sameBoot = previous != null &&
+        boot != null &&
+        previous['boot'] == boot &&
+        (elapsed == null || previousElapsed == null || elapsed >= previousElapsed);
+    final sameProcess = previous != null && previous['process'] == _processToken;
+    final dischargeOnly = previous?['charging'] == false && !charging && !chargingObserved;
+    // Two discharging endpoints do not rule out a charge in between. The native
+    // plug/unplug observer must have covered the whole interval (registered at or
+    // before the previous read, in this process) and seen no charge since it.
+    final coverageSince = _counter(battery['charging_coverage_since_elapsed_ms']);
+    final lastChargingElapsed = _counter(battery['last_charging_elapsed_ms']);
+    final hasChargingCoverage = battery['charging_coverage_known'] == true &&
+        coverageSince != null &&
+        previousElapsed != null &&
+        coverageSince <= previousElapsed;
+    final chargingDuringGap =
+        lastChargingElapsed != null && (previousElapsed == null || lastChargingElapsed >= previousElapsed);
+    return {
+      if (battery['charge_counter_uah'] is int)
+        'interval_charge_uah_drop': () {
+          final before = _counter(previous?['charge_uah']);
+          final after = _counter(battery['charge_counter_uah']);
+          if (!sameBoot ||
+              !sameProcess ||
+              !hasChargingCoverage ||
+              chargingDuringGap ||
+              !dischargeOnly ||
+              before == null ||
+              after == null ||
+              after > before) {
+            return null;
+          }
+          return before - after;
+        }(),
+      if (battery['app_cpu_ms'] is int)
+        'interval_app_cpu_ms': _delta(previous?['cpu_ms'], battery['app_cpu_ms'], sameEpoch: sameProcess),
+      if (battery['app_uid_tx_bytes'] is int)
+        'interval_app_tx_bytes': _delta(previous?['tx_bytes'], battery['app_uid_tx_bytes'], sameEpoch: sameBoot),
+      if (battery['app_uid_rx_bytes'] is int)
+        'interval_app_rx_bytes': _delta(previous?['rx_bytes'], battery['app_uid_rx_bytes'], sameEpoch: sameBoot),
+    };
+  }
+
+  static Map<String, Object?> _counterBaseline(Map<String, Object?>? battery) => {
+        'process': _processToken,
+        'boot': _counter(battery?['boot_count']),
+        'elapsed_ms': _counter(battery?['elapsed_realtime_ms']),
+        'charge_uah': _counter(battery?['charge_counter_uah']),
+        'cpu_ms': _counter(battery?['app_cpu_ms']),
+        'tx_bytes': _counter(battery?['app_uid_tx_bytes']),
+        'rx_bytes': _counter(battery?['app_uid_rx_bytes']),
+      };
+
+  /// Validates one native MetricKit summary. Unknown keys are dropped; any
+  /// malformed field rejects the whole payload rather than emitting a guess.
+  static Map<String, Object?>? metricKitProperties(Object? raw) {
+    if (raw is! Map) return null;
+    final start = raw['window_start_ms'];
+    final end = raw['window_end_ms'];
+    if (start is! int || end is! int || start <= 0 || end <= start || end - start > _metricKitMaxWindowMs) {
+      return null;
+    }
+    final properties = <String, Object?>{'schema_version': 1, 'window_start_ms': start, 'window_end_ms': end};
+    for (final field in metricKitFields) {
+      final value = raw[field];
+      if (value == null) {
+        properties[field] = null;
+      } else if (value is int && value >= 0) {
+        properties[field] = value;
+      } else {
+        return null;
+      }
+    }
+    for (final field in metricKitExitFields) {
+      if (!raw.containsKey(field) || raw[field] == null) continue;
+      final value = raw[field];
+      if (value is int && value >= 0) {
+        properties[field] = value;
+      } else {
+        return null;
+      }
+    }
+    return properties;
+  }
+
+  /// Validates one native MetricKit diagnostic summary against a strict allow-list.
+  /// Unknown keys are dropped; malformed required or optional fields reject the item.
+  static Map<String, Object?>? metricKitDiagnosticProperties(Object? raw) {
+    if (raw is! Map) return null;
+    final kind = raw['kind'];
+    final start = raw['window_start_ms'];
+    final end = raw['window_end_ms'];
+    if (kind is! String ||
+        !metricKitDiagnosticKinds.contains(kind) ||
+        start is! int ||
+        end is! int ||
+        start <= 0 ||
+        end < start ||
+        end - start > _metricKitMaxWindowMs) {
+      return null;
+    }
+    final properties = <String, Object?>{
+      'schema_version': 1,
+      'kind': kind,
+      'window_start_ms': start,
+      'window_end_ms': end,
+    };
+    for (final field in _metricKitDiagnosticNonNegativeIntFields) {
+      if (!raw.containsKey(field) || raw[field] == null) continue;
+      final value = raw[field];
+      if (value is int && value >= 0) {
+        properties[field] = value;
+      } else {
+        return null;
+      }
+    }
+    for (final field in _metricKitDiagnosticSignedIntFields) {
+      if (!raw.containsKey(field) || raw[field] == null) continue;
+      final value = raw[field];
+      if (value is int) {
+        properties[field] = value;
+      } else {
+        return null;
+      }
+    }
+    for (final entry in _metricKitDiagnosticBoundedStringFields.entries) {
+      if (!raw.containsKey(entry.key) || raw[entry.key] == null) continue;
+      final value = raw[entry.key];
+      if (value is String && value.isNotEmpty && value.length <= entry.value) {
+        properties[entry.key] = value;
+      } else {
+        return null;
+      }
+    }
+    for (final field in _metricKitDiagnosticBoolFields) {
+      if (!raw.containsKey(field) || raw[field] == null) continue;
+      final value = raw[field];
+      if (value is bool) {
+        properties[field] = value;
+      } else {
+        return null;
+      }
+    }
+    if (raw.containsKey('frames') && raw['frames'] != null) {
+      final rawFrames = raw['frames'];
+      if (rawFrames is! List) return null;
+      final frames = <String>[];
+      for (final frame in rawFrames.take(12)) {
+        if (frame is! String || frame.isEmpty || frame.length > 96) return null;
+        frames.add(frame);
+      }
+      if (frames.isNotEmpty) properties['frames'] = frames;
+    }
+    return properties;
+  }
+
+  bool get _metricKitAllowed => _consent.value && _persistedConsent && !_disposed && powerTelemetryV2Enabled;
+
+  /// Keeps the native queue inside one consent and account boundary. Collection
+  /// is off (and the queue empty) without consent or with the kill switch off.
+  /// The queue belongs to the persisted owner fence: a different settled identity
+  /// clears it before anything is drained, and so does signing out. A same-account
+  /// relaunch keeps payloads MetricKit delivered before Dart started.
+  void _syncMetricKit({required bool identityEvent}) {
+    if (defaultTargetPlatform != TargetPlatform.iOS || !_started) return;
+    final prefs = _prefs;
+    final allowed = prefs != null && _metricKitAllowed;
+    final consentOff = !_consent.value || !_persistedConsent;
+    final fence = _identityFence;
+    _metricKitSync = _metricKitSync.then((_) async {
+      try {
+        if (consentOff || (prefs != null && !allowed)) {
+          await _metricKitControl('setMetricKitCollection', false);
+          await prefs?.remove(metricKitOwnerKey);
+          return;
+        }
+        if (prefs == null) {
+          if (identityEvent) await _metricKitControl('clearMetricKitPayloads');
+          return;
+        }
+        await _metricKitControl('setMetricKitCollection', true);
+        if (fence == null) {
+          if (identityEvent) {
+            await _metricKitControl('clearMetricKitPayloads');
+            await prefs.remove(metricKitOwnerKey);
+          }
+          return;
+        }
+        if (prefs.getString(metricKitOwnerKey) != fence) {
+          await _metricKitControl('clearMetricKitPayloads');
+          await prefs.setString(metricKitOwnerKey, fence);
+        }
+      } on MissingPluginException {
+        // A host without the MetricKit bridge has no queue.
+      } catch (_) {
+        debugPrint('Phone battery telemetry: MetricKit gate unavailable');
+      }
+    });
+  }
+
+  Future<void> _drainMetricKit() async {
+    if (_metricKitInFlight || defaultTargetPlatform != TargetPlatform.iOS) return;
+    _metricKitInFlight = true;
+    try {
+      await _metricKitSync;
+      if (!_enabled || !_metricKitAllowed || _identityFence == null) return;
+      final generation = _generation;
+      final identity = _identityFence;
+      if (_prefs!.getString(metricKitOwnerKey) != identity) return;
+      final payloads = await _readMetricKitPayloads();
+      final diagnostics = await _readMetricKitDiagnostics();
+      // Payloads taken under a changed identity or withdrawn consent are dropped, never re-attributed.
+      if (!_enabled || !_metricKitAllowed || generation != _generation || identity != _identityFence) return;
+      if (_prefs!.getString(metricKitOwnerKey) != identity) return;
+      if (payloads != null && payloads.isNotEmpty) {
+        Map<String, Object?>? newest;
+        for (final raw in payloads.take(metricKitMaxPayloads)) {
+          final properties = metricKitProperties(raw);
+          if (properties == null) continue;
+          if (newest == null || (properties['window_end_ms'] as int) > (newest['window_end_ms'] as int)) {
+            newest = properties;
+          }
+        }
+        if (newest != null) {
+          // At most one daily event per 24h, and never a window at or before the last one sent.
+          final nowMs = _now().millisecondsSinceEpoch;
+          final last = _record(_prefs!.getString(metricKitLastEmitKey));
+          final lastAt = last?['at_ms'];
+          final lastWindow = last?['window_end_ms'];
+          final windowAllowed = lastWindow is! int || (newest['window_end_ms'] as int) > lastWindow;
+          final intervalAllowed =
+              lastAt is! int || nowMs - lastAt < 0 || nowMs - lastAt >= metricKitMinInterval.inMilliseconds;
+          if (windowAllowed && intervalAllowed) {
+            if (await _prefs!.setString(
+              metricKitLastEmitKey,
+              jsonEncode({'at_ms': nowMs, 'window_end_ms': newest['window_end_ms']}),
+            )) {
+              if (_enabled && _metricKitAllowed && generation == _generation && identity == _identityFence) {
+                _emit(metricKitEventName, newest);
+              }
+            }
+          }
+        }
+      }
+      if (diagnostics != null && diagnostics.isNotEmpty) {
+        for (final raw in diagnostics.take(metricKitMaxDiagnostics)) {
+          if (!_enabled || !_metricKitAllowed || generation != _generation || identity != _identityFence) return;
+          final properties = metricKitDiagnosticProperties(raw);
+          if (properties == null) continue;
+          _emit(metricKitDiagnosticEventName, properties);
+        }
+      }
+    } on MissingPluginException {
+      // A host without the MetricKit bridge has nothing to drain.
+    } catch (_) {
+      debugPrint('Phone battery telemetry: MetricKit payloads unavailable');
+    } finally {
+      _metricKitInFlight = false;
+    }
+  }
 
   Future<void> _write(Future<void> Function() action) {
     final next = _writes == null ? action() : _writes!.then((_) => action());
@@ -194,17 +587,23 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
     _clockElapsedMs = _usesAndroidElapsed ? null : _monotonicMs();
     _foregroundSinceMs = _state == AppLifecycleState.resumed ? _clockElapsedMs : null;
     _chargingObservedAtMs = null;
-    unawaited(_clearBaseline().catchError((Object _) {
-      debugPrint('Phone battery telemetry: baseline cleanup unavailable');
-    }));
+    unawaited(
+      _clearBaseline().catchError((Object _) {
+        debugPrint('Phone battery telemetry: baseline cleanup unavailable');
+      }),
+    );
   }
 
-  void _onIdentityChanged() => _invalidateBaseline(identityChanged: true);
+  void _onIdentityChanged() {
+    _invalidateBaseline(identityChanged: true);
+    _syncMetricKit(identityEvent: true);
+  }
 
   void _onConsentChanged() {
     _consentGeneration++;
     _persistedConsent = _consent.value;
     _invalidateBaseline(identityChanged: false);
+    _syncMetricKit(identityEvent: false);
     _updateTimer();
   }
 
@@ -284,6 +683,8 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
     _updateTimer();
     if (_prefs == null) return;
     if (state == AppLifecycleState.resumed) {
+      _syncMetricKit(identityEvent: false);
+      unawaited(_drainMetricKit());
       if (!_backgrounded) return;
       _backgrounded = false;
       unawaited(_sample(PhoneBatterySamplingTrigger.lifecycleForeground));
@@ -324,8 +725,10 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
       // A high-water mark keeps age monotone even across wall-clock rollback.
       final priorHigh = old?['build'] == build && old?['high_ms'] is int ? old!['high_ms'] as int : first;
       final high = atMs > priorHigh ? atMs : priorHigh;
-      if (!await _prefs!
-          .setString(buildFirstRunKey, jsonEncode({'build': build, 'first_ms': first, 'high_ms': high}))) {
+      if (!await _prefs!.setString(
+        buildFirstRunKey,
+        jsonEncode({'build': build, 'first_ms': first, 'high_ms': high}),
+      )) {
         return;
       }
       seconds = (high - first) / 1000.0;
@@ -386,7 +789,20 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
       final capture = _captureContext();
       final lifecycle = _state.name;
       final buildAge = await _observeBuild(build, atMs);
-      final next = {'identity': identity, 'at_ms': atMs, 'level': level, 'charging': charging, 'build': build};
+      final intervalCounters = _intervalCounters(
+        previous,
+        battery,
+        charging: charging,
+        chargingObserved: chargingObserved,
+      );
+      final next = {
+        'identity': identity,
+        'at_ms': atMs,
+        'level': level,
+        'charging': charging,
+        'build': build,
+        ..._counterBaseline(battery),
+      };
       var persisted = false;
       await _write(() async {
         if (!_enabled || generation != _generation || identity != _identityFence) return;
@@ -416,6 +832,7 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
         'seconds_since_build_first_run': buildAge,
         'thermal_state': _thermalState(battery?['thermal_state']),
         'charging_observed_in_interval': chargingObserved ? true : null,
+        ...intervalCounters,
       });
       _previous = identity == null ? null : next;
       _identityChanged = false;

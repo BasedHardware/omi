@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -38,6 +40,62 @@ void main() {
   });
 
   group('synchronous sync upload policy', () {
+    test('zero frames and terminal deletion acknowledge without retry', () {
+      final empty = {'new_memories': [], 'updated_memories': []};
+      expect(decodeCompletedSyncUpload(jsonEncode({...empty, 'audio_disposition': 'silence_proved'})).canAcknowledge,
+          isTrue);
+      final deleted = {...empty, 'reason_code': 'conversation_deleted'};
+      final result = decodeCompletedSyncUpload(jsonEncode(deleted));
+      expect(result.conversationDeleted, isTrue);
+      expect(result.audioProved, isFalse);
+      expect(() => decodeCompletedSyncUpload(jsonEncode({...deleted, 'status': 'processing'})),
+          throwsA(isA<SyncUploadIncompleteException>()));
+    });
+
+    test('empty legacy and unrecognized 200 keep audio', () {
+      for (final body in [
+        '{}',
+        '{"new_memories":[]}',
+        '{"status":"done"}',
+        '{"new_memories":[],"updated_memories":[],"held_audio":true}'
+      ]) {
+        expect(() => decodeCompletedSyncUpload(body), throwsA(isA<SyncUploadIncompleteException>()));
+      }
+    });
+
+    for (final value in ['stored', 'covered', 'silence_proved', 'unproved', 'future', null]) {
+      test('200 and completed status use the same disposition: $value', () {
+        final allowed = value != 'future';
+        final body = {'new_memories': [], 'updated_memories': [], 'audio_disposition': value};
+        final job = {'job_id': 'j', 'status': 'completed'};
+        expect(() => decodeCompletedSyncUpload(jsonEncode(body)),
+            allowed ? returnsNormally : throwsA(isA<SyncUploadIncompleteException>()));
+        expect(SyncJobStatusResponse.fromJson({...job, 'result': body}).canAcknowledgeAudio, allowed);
+        expect(SyncJobStatusResponse.fromJson({...job, 'audio_disposition': value}).canAcknowledgeAudio, allowed);
+        body['new_memories'] = ['conversation'];
+        expect(SyncLocalFilesResponse.fromJson(body).canAcknowledge, allowed);
+      });
+    }
+
+    test('released readers can still project the original result and status fields', () {
+      final body = {
+        'new_memories': ['c'],
+        'updated_memories': [],
+        'audio_disposition': 'covered'
+      };
+      final status = {'job_id': 'j', 'status': 'completed', 'result': body, 'audio_disposition': 'covered'};
+      final legacy = jsonDecode(jsonEncode(status)) as Map<String, dynamic>;
+      expect(legacy['status'], 'completed');
+      expect(legacy['result']['new_memories'], ['c']);
+      expect(legacy['result']['updated_memories'], isEmpty);
+    });
+
+    test('legacy conversation acknowledges transcription without proving audio', () {
+      final result = decodeCompletedSyncUpload('{"new_memories":["conversation"],"updated_memories":[]}');
+      expect(result.audioProved, isFalse);
+      expect(result.canAcknowledge, isTrue);
+    });
+
     test('rejects a legacy HTTP 200 with failed segments so the WAL remains retryable', () {
       final response = SyncLocalFilesResponse(
         newConversationIds: const ['already-processed-conversation'],

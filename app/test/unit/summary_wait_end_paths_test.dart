@@ -12,7 +12,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/coordinators/provider_capture_external_actions.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
-import 'package:omi/utils/reliability_experiments.dart';
+import 'package:omi/services/experiments/default_on_flags.dart';
 
 Map<String, dynamic> _row(String id, String tile, {Map<String, dynamic> extra = const {}}) => {
       'id': id,
@@ -29,7 +29,7 @@ Map<String, dynamic> _row(String id, String tile, {Map<String, dynamic> extra = 
     };
 
 ConversationByIdResult _read(String id, String tile) =>
-    (item: ServerConversation.fromJson(_row(id, tile)), ok: true, inaccessible: false);
+    (item: ServerConversation.fromJson(_row(id, tile)), ok: true, inaccessible: false, transcriptUnavailable: false);
 
 ApiResult<ConversationsLiveRead> _live(bool v3, {Map<String, dynamic>? conversation}) =>
     ApiSuccess(ConversationsLiveRead.fromGeneratedWireJson({'v3': v3, 'conversation': conversation}));
@@ -87,18 +87,19 @@ void main() {
       expect((liveReads, rowReads), (2, 2));
     });
 
-    // Reliability experiment early_title_icon: the outline answer's row goes straight to Home's list.
+    // Default-on flag early_title_icon: the outline answer's row goes straight to Home's list.
     for (final on in [false, true]) {
       test(
           'experiment early_title_icon ${on ? 'on: the titled outline answer is handed to Home' : 'off: no row is handed over'}',
           () async {
-        if (on) ReliabilityExperiments.overrideForTesting({'early_title_icon'});
-        addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+        if (!on) DefaultOnFlags.overrideForTesting(EarlyTitleIcon.enabledFlag, false);
+        addTearDown(DefaultOnFlags.debugReset);
         final summary = Completer<({ConversationByIdResult result, bool settled})>();
         ConversationByIdResult titled(String tile, {bool locked = true}) => (
               item: ServerConversation.fromJson(_row('c', tile, extra: {'title_locked': locked})),
               ok: true,
-              inaccessible: false
+              inaccessible: false,
+              transcriptUnavailable: false
             );
         var outline = titled('transcribing', locked: false);
         final provider = ConversationsV3Provider(
@@ -155,7 +156,7 @@ void main() {
       expect((homeRows, fallbackRows), (1, 0));
     });
 
-    test('off, or an account without grouping: nothing is sent', () async {
+    test('off: nothing is sent', () async {
       var asked = 0;
       Future<({ConversationByIdResult result, bool settled})> wait(String id, {bool untilOutline = false}) async {
         asked++;
@@ -170,15 +171,6 @@ void main() {
           summaryWait: wait);
       addTearDown(off.dispose);
       expect(off.awaitSummaryAfterEnd('c'), isFalse);
-
-      final legacy = ConversationsV3Provider(
-          fetchLive: () async => _live(false),
-          uid: () => 'u1',
-          cached: 'u1:0',
-          summaryWaitEnabled: () => true,
-          summaryWait: wait);
-      addTearDown(legacy.dispose);
-      expect(legacy.awaitSummaryAfterEnd('c'), isFalse);
       await Future<void>.delayed(Duration.zero);
       expect(asked, 0);
     });

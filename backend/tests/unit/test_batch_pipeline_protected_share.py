@@ -1,18 +1,22 @@
 """Immutable-clock urgency under mixed synthetic load; no providers or cloud IO."""
 
+import time
 from collections import Counter
 from copy import deepcopy
+from dataclasses import replace
 
 import pytest
 from prometheus_client import CollectorRegistry
 
 from config import batch_pipeline_protected_share as protected
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
-from tests.unit.test_batch_pipeline_scheduler import MemoryStore, MemoryTransaction, item
 from tests.unit.test_batch_pipeline_pull_multi_lease import SnapshotStore, SnapshotTransaction, owners_in_shard
-from utils.batch_pipeline.contracts import Priority
-from utils.batch_pipeline.metrics import QueueMetrics
+from tests.unit.test_batch_pipeline_pump import Worker
+from tests.unit.test_batch_pipeline_scheduler import MemoryStore, MemoryTransaction, item
 from utils.batch_pipeline import scheduler as scheduler_module
+from utils.batch_pipeline.contracts import PoolCapacity, Priority
+from utils.batch_pipeline.metrics import QueueMetrics
+from utils.batch_pipeline.pump import Pump
 from utils.batch_pipeline.scheduler import Scheduler
 from utils.batch_pipeline.serving import Serving
 
@@ -21,6 +25,9 @@ NOW = 2000000000.0
 
 @pytest.fixture(autouse=True)
 def explicit_scheduler_settings(monkeypatch):
+    # Exercise the original 2 h share and incident floor on rollback.
+    # The serving 15 min cutoff supersedes both (test_batch_ambient).
+    monkeypatch.setenv('BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED', 'false')
     monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_SHARE_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_SHARE_PERCENT', '25')
     monkeypatch.setenv('BATCH_PIPELINE_HEAD_PRIORITY_ENABLED', 'true')
@@ -93,9 +100,18 @@ def test_opt_in_and_share_setting_are_read_at_call_time(monkeypatch, value):
     else:
         monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_SHARE_ENABLED', value)
     assert protected.enabled() is (value is not None and value.strip().lower() in {'true', '1', 'on', 'yes'})
-    for raw, expected in [('1', 1), ('50', 50), ('0', 25), ('51', 25), ('bad', 25)]:
+    for raw, expected, retry in [
+        ('1', 1, 1),
+        ('50', 50, 50),
+        ('51', 51, 50),
+        ('100', 100, 50),
+        ('0', 25, 25),
+        ('101', 25, 25),
+        ('bad', 25, 25),
+    ]:
         monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_SHARE_PERCENT', raw)
         assert protected.share_percent() == expected
+        assert protected.retry_reserve_percent() == retry
 
 
 @pytest.mark.parametrize("multi", [False, True])
@@ -122,6 +138,149 @@ def test_mixed_load_fresh_then_protected_and_both_residual_classes_progress(monk
     assert registry.get_sample_value('omi_batch_pipeline_protected_cohort_leases_total') == 11
     assert registry.get_sample_value('omi_batch_pipeline_protected_cohort_age_seconds_count') == 11
     assert len(names) == len(set(names)) == 32
+
+
+@pytest.fixture(params=['protected', 'idle', 'idle_without_share'])
+def idle_deep(request, monkeypatch):
+    idle = request.param != 'protected'
+    monkeypatch.setenv('BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED', str(idle))
+    monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_SHARE_ENABLED', str(request.param != 'idle_without_share'))
+    return idle
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('batch_size', [1, 8])
+async def test_continuous_fresh_load_serves_later_capture_and_rechecks_deferred_head(batch_size, idle_deep):
+    store = CountStore()
+    queue = Scheduler(store)
+    now = time.time()
+    # In idle-only mode use a real RECENT upload between the 10 and 15 minute cutoffs.
+    retry = replace(
+        item('retry', capture=now - (810 if idle_deep else 120), priority=Priority.RECENT),
+        requires_compute_admission=True,
+    )
+    if idle_deep:
+        queue.enqueue(retry, now - 60)
+        # A different owner keeps the DEEP sentinel outside this owner's ordered merge.
+        queue.enqueue(item('deep', owner='idle', capture=now - 3600), now - 60)
+    else:
+        store.run(lambda tx: queue.enqueue_in_transaction(tx, retry, now - 60, service_priority=Priority.FRESH))
+    (first,) = queue.pull(now - 60)
+    assert first.item.priority == (Priority.RECENT if idle_deep else Priority.FRESH)
+    assert queue.defer('retry', first.token, now - 60, admission_refused=True)
+    assert queue.recover(now - 31) == 0
+    assert queue.recover(now - 30) == 1
+    head = store.rows['jobs', 'retry']
+    assert head['priority'] == Priority.RECENT and head['attempt'] == 0
+    assert 'compute_decision' not in head and not protected.eligible(head, now)
+    assert not queue.enqueue(retry, now)
+
+    checks = []
+
+    def authorize(leases):
+        checks.extend(leases)
+        # Model the admission service sealing its grant to this lease only.
+        for lease in leases:
+            store.rows['jobs', lease.item.segment_id]['compute_admission_token'] = lease.token
+        return {'allowed': [lease.item.segment_id for lease in leases]}
+
+    pump = Pump(
+        queue,
+        Worker(),
+        batch_size=batch_size,
+        publish_concurrency=1,
+        capacity=lambda: PoolCapacity(time.time(), batch_size),
+        authorize_compute=authorize,
+    )
+    # Keep every slot contested for two complete 32 + 1 cycles.
+    for n in range(80):
+        queue.enqueue(item(f'fresh-{n}', owner='live', capture=now - 30, priority=Priority.FRESH), now)
+    for start in range(0, 72, batch_size):
+        if start == 16:
+            queue.enqueue(replace(retry, segment_id='later', capture_at=now - 720), now)
+        await pump.run_once(maintain=False)
+    expected = ['retry', 'later'] if idle_deep else ['later', 'retry']
+    assert [lease.item.segment_id for lease in checks] == expected
+    rechecked = checks[expected.index('retry')]
+    assert rechecked.token != first.token and rechecked.attempt == 1
+    assert [store.rows['jobs', name]['state'] for name in expected] == ['committed', 'committed']
+    if idle_deep:
+        assert store.rows['jobs', 'deep']['attempt'] == 0
+        assert store.counts['protected_queries'] == 0
+
+
+def test_promoted_fresh_retry_can_still_use_reserved_slot_when_recent_is_due(monkeypatch):
+    monkeypatch.setenv('BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED', 'true')
+    store = CountStore()
+    queue = Scheduler(store)
+    work = item('promoted', capture=NOW - 120, priority=Priority.RECENT)
+    store.run(lambda tx: queue.enqueue_in_transaction(tx, work, NOW - 60, service_priority=Priority.FRESH))
+    (first,) = queue.pull(NOW - 60)
+    assert queue.defer('promoted', first.token, NOW - 60, admission_refused=True)
+    add(queue, 'recent', capture=NOW - 720)
+    for n in range(31):
+        add(queue, f'fresh-{n}', owner='live', capture=NOW - 60, priority=Priority.FRESH)
+    assert len(queue.pull(NOW, 31)) == 31
+    assert queue.recover(NOW) == 1
+    (retry,) = queue.pull(NOW, capacity=PoolCapacity(NOW, 1, reserved_fresh_slots=1))
+    assert retry.item.segment_id == 'promoted' and retry.item.priority == Priority.FRESH
+    assert retry.token != first.token and store.rows['jobs', 'promoted']['admitted_priority'] == Priority.RECENT
+    assert queue.pull(NOW)[0].item.segment_id == 'recent'
+
+
+@pytest.mark.parametrize('multi', [False, True])
+def test_saturated_turn_respects_fresh_reservations_and_serves_aged_fifo(monkeypatch, multi, idle_deep):
+    monkeypatch.setenv('BATCH_PULL_MULTI_LEASE_ENABLED', str(multi).lower())
+    service = Serving(CountStore())
+    queue = service.queue()
+    # Old in the queue, on time at admission.
+    queue.enqueue(item('aged', capture=NOW - 86400, priority=Priority.RECENT), NOW - 85680)
+    for n in range(40):
+        add(queue, f'fresh-{n}', owner='live', capture=NOW - 60, priority=Priority.FRESH)
+    assert [lease.item.priority for lease in queue.pull(NOW, 32)] == [Priority.FRESH] * 32
+    reserved = PoolCapacity(NOW, 2, reserved_fresh_slots=2)
+    assert [lease.item.priority for lease in service.queue().pull(NOW, 2, capacity=reserved)] == [Priority.FRESH] * 2
+    mixed = PoolCapacity(NOW, 2, reserved_fresh_slots=1)
+    assert [lease.item.segment_id for lease in service.queue().pull(NOW, 2, capacity=mixed)] == ['aged', 'fresh-34']
+
+
+def test_privacy_blocked_turn_returns_slot_to_fresh(monkeypatch, idle_deep):
+    store = CountStore()
+    queue = Scheduler(store)
+    add(queue, 'private', capture=NOW - 720)
+    if idle_deep:
+        add(queue, 'deep', priority=Priority.DEEP)
+    for n in range(64):
+        add(queue, f'fresh-{n}', owner='live', capture=NOW - 60, priority=Priority.FRESH)
+    probes = []
+    probe = scheduler_module.probe_queue_head
+
+    def check(tx, job):
+        if job['segment_id'] == 'private':
+            probes.append(job['segment_id'])
+            raise BatchPrivacyBlocked('account_deleting')
+        return probe(tx, job)
+
+    monkeypatch.setattr(scheduler_module, 'probe_queue_head', check)
+    for _ in range(2):
+        assert [lease.item.priority for lease in queue.pull(NOW, 32)] == [Priority.FRESH] * 32
+    assert probes and store.rows['jobs', 'private']['attempt'] == 0
+    if idle_deep:
+        assert queue.pull(NOW)[0].item.segment_id == 'deep'
+
+
+@pytest.mark.parametrize('enabled', [True, False])
+def test_full_fresh_batches_keep_filling_on_empty_turn_or_rollback(monkeypatch, enabled):
+    monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_SHARE_ENABLED', str(enabled))
+    queue = Scheduler(CountStore())
+    if not enabled:
+        add(queue, 'recent')
+    for n in range(64):
+        add(queue, f'fresh-{n}', priority=Priority.FRESH)
+    for _ in range(2):
+        assert [lease.item.priority for lease in queue.pull(NOW, 32)] == [Priority.FRESH] * 32
 
 
 def test_long_recording_uses_capture_end_and_does_not_change_priority_or_merge_stamp():
@@ -289,7 +448,6 @@ def test_unset_invalid_and_off_preserve_legacy_selection_recovery_and_serving_fa
     assert first is not second
     assert first.store is second.store is store
     assert first.pool == second.pool == 'batch'
-    assert service.queue('live') is not service.queue('live')
     populate_legacy(first)
     leases = first.pull(NOW, 4)
     assert [lease.item.segment_id for lease in leases] == ['fresh', 'recent-old', 'recent-new', 'deep']
@@ -302,7 +460,6 @@ def test_unset_invalid_and_off_preserve_legacy_selection_recovery_and_serving_fa
     monkeypatch.setattr(service.ready_discovery, 'page', lambda: None)
     monkeypatch.setattr(service, '_drain_ready_page', lambda: None)
     monkeypatch.setattr(service.merge, 'reoffer_marked', lambda drain: None)
-    service.allowance_hold_due = float('inf')
     service.reconcile(periodic=True)
     assert store.pages == [('leased', 100), ('retry', 100)]
     assert store.rows['jobs', 'recent-new']['state'] == 'ready'
@@ -563,8 +720,64 @@ def test_serving_factory_preserves_small_pull_share_cadence_and_pool_isolation(m
     assert sum(name.startswith('cohort-') for name in names) == 1
     assert any(name.startswith('old-recent-') for name in names)
     assert any(name.startswith('old-deep-') for name in names)
-    assert service.queue('batch') is not service.queue('live')
-    with pytest.raises(ValueError, match='pool must'):
-        service.queue('invalid')
     monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_SHARE_ENABLED', 'off')
     assert service.queue() is not service.queue()
+
+
+def test_full_share_serves_new_captures_first_and_lends_unused_slots(monkeypatch):
+    # SCA-6157/SCA-6173: at 100% every non-FRESH slot prefers the protected cohort
+    # (still subject to owner DRR), and slots it cannot use are lent to RECENT/DEEP.
+    def protected_leases(percent):
+        monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_SHARE_PERCENT', percent)
+        queue = Scheduler(CountStore())
+        for n in range(40):
+            add(queue, f'old-recent-{n:03}', capture=NOW - 18000)
+            add(queue, f'old-deep-{n:03}', owner='deep', capture=NOW - 86400, priority=Priority.DEEP)
+        for n in range(40):
+            for owner in ('new-a', 'new-b'):
+                add(queue, f'protected-{owner}-{n:03}', owner=owner)
+        return sum(lease.item.segment_id.startswith('protected-') for lease in queue.pull(NOW, 32))
+
+    assert protected_leases('100') > protected_leases('25')
+
+    monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_SHARE_PERCENT', '100')
+    idle = Scheduler(CountStore())
+    for n in range(20):
+        add(idle, f'old-recent-{n:03}', capture=NOW - 18000)
+        add(idle, f'old-deep-{n:03}', owner='deep', capture=NOW - 86400, priority=Priority.DEEP)
+    names = [lease.item.segment_id for lease in idle.pull(NOW, 16)]
+    assert len(names) == 16
+    assert any(name.startswith('old-recent-') for name in names)
+    assert any(name.startswith('old-deep-') for name in names)
+
+
+def test_captured_since_is_bounded(monkeypatch):
+    monkeypatch.delenv('BATCH_PIPELINE_PROTECTED_CAPTURED_SINCE', raising=False)
+    assert protected.captured_since(NOW) is None
+    assert protected.lower_bound(NOW) == NOW - 7200
+    for raw, expected in [
+        (str(NOW - 30 * 3600), NOW - 30 * 3600),
+        (str(NOW + 1), None),
+        (str(NOW - 8 * 86400), None),
+        ('nan', None),
+        ('bad', None),
+    ]:
+        monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_CAPTURED_SINCE', raw)
+        assert protected.captured_since(NOW) == expected
+    monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_CAPTURED_SINCE', str(NOW - 60))
+    assert protected.lower_bound(NOW) == NOW - 7200  # never narrower than the 2 h window
+
+
+def test_incident_floor_protects_day_old_capture_but_not_earlier_stock(monkeypatch):
+    # SCA-6173: everything recorded since the 2026-12-01 rollover outranks the
+    # released November backlog, however long ago in the incident it was recorded.
+    rollover = NOW - 26 * 3600
+    store = MemoryStore()
+    queue = Scheduler(store)
+    add(queue, 'november', capture=rollover - 3600)
+    add(queue, 'day-old', capture=rollover + 600)
+    monkeypatch.delenv('BATCH_PIPELINE_PROTECTED_CAPTURED_SINCE', raising=False)
+    assert not protected.eligible(store.rows['jobs', 'day-old'], NOW)
+    monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_CAPTURED_SINCE', str(rollover))
+    assert protected.eligible(store.rows['jobs', 'day-old'], NOW)
+    assert not protected.eligible(store.rows['jobs', 'november'], NOW)

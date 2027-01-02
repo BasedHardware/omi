@@ -110,7 +110,6 @@ class SttResponseSchema {
   /// Available templates for custom STT configuration
   static const Map<String, SttResponseSchema> templates = {
     'OpenAI': openAI,
-    'OpenAI Diarize': openAIDiarize,
     'Deepgram': deepgramLive,
     'Fal.AI': falAI,
     'Google Gemini': geminiLive,

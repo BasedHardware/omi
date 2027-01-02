@@ -2,7 +2,7 @@ import { getAdminAuth } from "@/lib/firebase/admin";
 import { getJsonCache, setJsonCache } from "@/lib/redis";
 
 // The Firestore `users` collection has a `created_at` field that was
-// backfilled for ~63K existing users on a single day in late 2024, so it
+// backfilled for existing users on a single day in late 2024, so it
 // can't be used to derive signup history. Firebase Auth's
 // `metadata.creationTime` is set by the Auth service on account creation
 // and is the authoritative signup timestamp.
@@ -72,8 +72,8 @@ async function buildDailySeries(): Promise<UserGrowthSeries> {
     Date.UTC(
       earliest.getUTCFullYear(),
       earliest.getUTCMonth(),
-      earliest.getUTCDate(),
-    ),
+      earliest.getUTCDate()
+    )
   );
 
   const data: DailyPoint[] = [];
@@ -108,7 +108,7 @@ function startBuild(): Promise<UserGrowthSeries> {
 
 function refreshInBackground() {
   void startBuild().catch((err) =>
-    console.error("user-growth background rebuild failed:", err),
+    console.error("user-growth background rebuild failed:", err)
   );
 }
 
@@ -134,7 +134,7 @@ export async function getUserGrowthSeries(): Promise<UserGrowthSeries> {
 
 export function sliceSeries(
   series: UserGrowthSeries,
-  daysParam: string | null | undefined,
+  daysParam: string | null | undefined
 ): UserGrowthResponse {
   const wantsAll = !daysParam || daysParam === "all" || daysParam === "0";
   const days = wantsAll ? null : Math.max(1, parseInt(daysParam, 10));

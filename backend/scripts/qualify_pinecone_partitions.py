@@ -51,6 +51,10 @@ def run(output: Path) -> None:
         for family in sorted(state.FAMILIES):
             ids = {owner: owner + '-fixture-' + family for owner in handles}
             for owner, handle in handles.items():
+                # These fixtures exercise legacy -> partition migration. Register them legacy first:
+                # with PINECONE_NEW_OWNER_PARTITION_FAMILIES opted in (default off), a first-seen
+                # post-cutoff owner would start partitioned and qualify() would refuse the move.
+                state.get_route(state.PartitionKey(index_name, family, owner), firestore_client=db)
                 metadata = {'uid': owner, **{field: ids[owner] for field in IDENTITY_FIELDS[family]}}
                 if family == 'ns_tchunks':
                     metadata['chunk_index'] = 0

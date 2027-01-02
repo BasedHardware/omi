@@ -25,6 +25,7 @@ from utils.executors import db_executor, run_blocking
 from utils.log_sanitizer import sanitize
 from utils.model_text import DisplayClock, truncation_note
 from utils.observability.fallback import record_fallback
+from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 from utils.speakers.display import display_participants
 
 logger = logging.getLogger(__name__)
@@ -409,17 +410,39 @@ async def search_transcript_conversation_ids(
     ends_at: Optional[int] = None,
     search_transcript_chunks: Callable[..., Any],
     embed_query: Callable[[str], Awaitable[List[float]]],
+    budget: Optional[ListReadBudget] = None,
 ) -> List[str]:
     """Fail-open transcript-chunk → conversation ids (empty when index off / errors)."""
     limit = max(1, min(int(limit or 10), 250))
     if not (query or "").strip():
         return []
     transcript_ids: List[str] = []
+    if budget is not None:
+        try:
+            budget.check()
+        except ListReadBudgetExhausted:
+            logger.debug('conversation search: transcript branch skipped at request deadline')
+            return []
+        search_timeout = min(TRANSCRIPT_SEARCH_TIMEOUT_SECONDS, budget.remaining_seconds)
+    else:
+        search_timeout = TRANSCRIPT_SEARCH_TIMEOUT_SECONDS
     try:
-        async with asyncio.timeout(TRANSCRIPT_SEARCH_TIMEOUT_SECONDS):
-            vector = await asyncio.wait_for(embed_query(query), timeout=TRANSCRIPT_EMBED_TIMEOUT_SECONDS)
+        async with asyncio.timeout(search_timeout):
+            embed_timeout = (
+                min(TRANSCRIPT_EMBED_TIMEOUT_SECONDS, budget.remaining_seconds)
+                if budget
+                else TRANSCRIPT_EMBED_TIMEOUT_SECONDS
+            )
+            vector = await asyncio.wait_for(embed_query(query), timeout=embed_timeout)
             # Over-fetch chunks so multiple hits in one conversation still leave room for others.
             chunk_limit = min(max(limit * 3, limit), 60)
+            if budget is not None:
+                budget.check()
+            chunk_timeout = (
+                min(TRANSCRIPT_CHUNK_TIMEOUT_SECONDS, budget.remaining_seconds)
+                if budget
+                else TRANSCRIPT_CHUNK_TIMEOUT_SECONDS
+            )
             rows_raw: Any = await asyncio.wait_for(
                 run_blocking(
                     db_executor,
@@ -430,9 +453,9 @@ async def search_transcript_conversation_ids(
                     starts_at=starts_at,
                     ends_at=ends_at,
                     query_vector=vector,
-                    timeout_seconds=TRANSCRIPT_CHUNK_TIMEOUT_SECONDS,
+                    timeout_seconds=chunk_timeout,
                 ),
-                timeout=TRANSCRIPT_CHUNK_TIMEOUT_SECONDS,
+                timeout=chunk_timeout,
             )
         rows: List[Any] = rows_raw if isinstance(rows_raw, list) else []
         for row in rows:

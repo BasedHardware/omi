@@ -26,6 +26,12 @@ export function setCurrentScreen(t: string): void {
   ts = Date.now()
 }
 
+/** Forget the cached text (account change). The time stays, so a cache that was filled
+ *  this session reads as stale, and an old stored frame is not used in its place. */
+export function clearCurrentScreen(): void {
+  text = ''
+}
+
 export function getCurrentScreen(): { text: string; ts: number } {
   return { text, ts }
 }

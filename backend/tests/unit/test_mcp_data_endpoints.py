@@ -17,6 +17,8 @@ from types import ModuleType, SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
+
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
@@ -143,7 +145,12 @@ if not isinstance(getattr(sys.modules['database._client'], '__file__', None), st
     sys.modules['database._client'].document_id_from_seed = lambda seed: 'id-' + str(abs(hash(seed)) % (10**12))
 sys.modules['dependencies'].get_uid_from_mcp_api_key = MagicMock(return_value='user-1')
 sys.modules['dependencies'].get_current_user_id = MagicMock(return_value='user-1')
-sys.modules['dependencies'].require_mcp_scope = MagicMock(side_effect=lambda scope: MagicMock(name=f"require_{scope}"))
+sys.modules['dependencies'].require_mcp_scope = MagicMock(
+    side_effect=lambda scope, **kwargs: MagicMock(name=f"require_{scope}")
+)
+sys.modules['dependencies'].require_mcp_scope_auth = MagicMock(
+    side_effect=lambda scope: MagicMock(name=f"require_auth_{scope}")
+)
 sys.modules['utils.other.endpoints'].with_rate_limit = MagicMock(side_effect=lambda dependency, _policy: dependency)
 sys.modules['utils.other.endpoints'].with_rate_limit_context = MagicMock(
     side_effect=lambda dependency, _policy: dependency
@@ -153,6 +160,7 @@ sys.modules['utils.other.endpoints'].check_api_key_rate_limit = MagicMock()
 sys.modules['utils.apps'].update_personas_async = MagicMock()
 sys.modules['utils.executors'].db_executor = MagicMock()
 sys.modules['utils.executors'].postprocess_executor = MagicMock()
+sys.modules['utils.executors'].ExecutorSaturatedError = type('ExecutorSaturatedError', (RuntimeError,), {})
 sys.modules['utils.llm.memories'].identify_category_for_memory = MagicMock(return_value='other')
 sys.modules['firebase_admin.auth'].InvalidIdTokenError = type('InvalidIdTokenError', (Exception,), {})
 sys.modules['firebase_admin.auth'].ExpiredIdTokenError = type('ExpiredIdTokenError', (Exception,), {})
@@ -166,6 +174,7 @@ _existing_fp = getattr(_api_core_exc, 'FailedPrecondition', None)
 if not (isinstance(_existing_fp, type) and issubclass(_existing_fp, BaseException)):
     _api_core_exc.FailedPrecondition = type('FailedPrecondition', (Exception,), {})
 
+from database import conversation_markers  # noqa: E402
 from routers import mcp as rest  # noqa: E402
 from routers import mcp_sse as sse  # noqa: E402
 from utils.mcp_server import registry  # noqa: E402
@@ -602,7 +611,7 @@ def test_conversation_fetch_is_text_only_and_reports_truncation():
         result = sse.execute_tool(
             UID,
             'get_conversation_by_id',
-            {'conversation_id': 'conv-1', 'max_segments': 1, 'max_chars': 24},
+            {'conversation_id': 'conv-1', 'max_segments': 1, 'max_chars': 24, 'format': 'segments'},
         )
 
     conversation = result['conversation']
@@ -831,6 +840,10 @@ def _action_item(item_id='a1', desc='Email Bob', completed=False, deleted=False,
 
 
 class TestActionItems:
+    @pytest.fixture(autouse=True)
+    def _live_sources(self, monkeypatch, intact_conversation_sources):
+        monkeypatch.setattr(conversation_markers, 'deleted_ids', lambda uid, ids, **kw: set())
+
     @patch('utils.mcp_server.handlers.action_items.action_items_db')
     def test_rest_returns_items_and_drops_deleted(self, mock_db):
         mock_db.get_action_items.return_value = [_action_item('a1'), _action_item('a2', deleted=True)]
@@ -858,12 +871,12 @@ class TestActionItems:
             sse.execute_tool(UID, 'get_action_items', {'due_start_date': 'not-a-date'})
 
     @patch('utils.mcp_server.handlers.action_items.action_items_db')
-    def test_locked_description_truncated(self, mock_db):
+    def test_locked_description_withheld_from_tool(self, mock_db):
         long_desc = 'x' * 200
         mock_db.get_action_items.return_value = [_action_item('a1', desc=long_desc, locked=True)]
         result = sse.execute_tool(UID, 'get_action_items', {})
-        assert result['action_items'][0]['description'].endswith('...')
-        assert len(result['action_items'][0]['description']) == 73
+        assert result['action_items'] == []
+        assert long_desc[:70] not in str(result)
 
 
 class TestGoals:
@@ -893,12 +906,21 @@ class TestChat:
 
     @patch('utils.mcp_server.handlers.other.chat_db')
     def test_tool(self, mock_db):
-        mock_db.get_messages.return_value = [{'id': 'm1', 'text': 'hi', 'sender': 'ai', 'type': 'text'}]
+        mock_db.get_messages.return_value = [
+            {'id': 'm1', 'text': 'hi', 'sender': 'ai', 'type': 'text'},
+            {'id': 'm2', 'text': 'hi', 'sender': 'human', 'type': 'text', 'server_input_source': 'voice_upload'},
+        ]
         result = sse.execute_tool(UID, 'get_chat_messages', {'limit': 10})
-        assert result['messages'][0]['sender'] == 'ai'
+        assert 'input_source' not in result['messages'][0]
+        assert result['messages'][1]['input_source'] == 'voice_upload'
 
 
 class TestPeople:
+    @pytest.fixture(autouse=True)
+    def prior_withdrawal(self, monkeypatch):
+        # This fake has no per-sample provenance and cannot certify a clean account.
+        monkeypatch.setattr('database.generation_sources.clean_account', lambda uid, **kwargs: False)
+
     def _person(self):
         return {
             'id': 'p1',
@@ -916,7 +938,7 @@ class TestPeople:
         assert result[0]['name'] == 'Bob'
         assert 'speech_samples' not in result[0]
         assert 'speaker_embedding' not in result[0]
-        assert result[0]['speech_sample_transcripts'] == ['hello there', 'how are you']
+        assert result[0]['speech_sample_transcripts'] == []
 
     @patch('utils.mcp_server.handlers.other.users_db')
     def test_tool(self, mock_db):
@@ -1168,7 +1190,8 @@ class TestDailySummaries:
     @patch('utils.mcp_server.handlers.other.daily_summaries_db')
     def test_rest(self, mock_db):
         mock_db.get_daily_summaries.return_value = [{'date': '2026-06-11', 'content': 'Worked on MCP'}]
-        result = rest.get_daily_summaries(SimpleNamespace(headers={}), uid=UID)
+        auth = SimpleNamespace(uid=UID, app_id='mcp-app', key_id='mcp-key', scopes=['conversations.read'])
+        result = rest.get_daily_summaries(SimpleNamespace(headers={}), auth=auth)
         assert result[0]['date'] == '2026-06-11'
 
     @patch('utils.mcp_server.handlers.other.daily_summaries_db')
@@ -1282,9 +1305,13 @@ def _run_rest_list(result):
 
 
 def _run_rest_search(result):
+    async def _inline(read, budget, *, executor):
+        assert executor is rest.mcp_memory_search_executor
+        return read()
+
     a, b, c, d = _rest_universal_patches(result)
-    with a, b, c, d:
-        return rest.search_memories(query='espresso', auth_context=SimpleNamespace(uid=UID))
+    with a, b, c, d, patch.object(rest, '_read_within_budget', _inline):
+        return asyncio.run(rest.search_memories(query='espresso', auth_context=SimpleNamespace(uid=UID)))
 
 
 def _sse_auth_context():
@@ -1366,13 +1393,34 @@ def test_invalid_batch_conversation_id_rejected_before_firestore():
     assert raised.value.code == -32602
 
 
+def test_rest_detail_keeps_segment_json_while_the_hosted_tool_defaults_to_lines(monkeypatch):
+    # The hosted tool's format default is lines; REST callers keep the per-segment JSON contract.
+    row = _fat_conversation() | {'apps_results': []}
+    row['transcript_segments'][1].update(start=3.0, end=4.0)
+    monkeypatch.setattr(rest.mcp_conversation_handlers, 'fetch_conversation_for_detail', lambda *a, **k: row)
+    monkeypatch.setattr(rest, 'populate_speaker_names', lambda *a, **k: None)
+
+    async def _inline(read, budget):
+        return read()
+
+    monkeypatch.setattr(rest, '_read_within_budget', _inline)
+    detail = asyncio.run(rest.get_conversation_by_id('conv-1', uid=UID))
+    assert [segment.id for segment in detail.transcript_segments] == ['seg-1', 'seg-2']
+    assert detail.truncated is False
+
+    with patch.object(sse.conversations_db, 'get_mcp_conversations_by_id', return_value=[_fat_conversation()]):
+        hosted = sse.execute_tool(UID, 'get_conversation_by_id', {'conversation_id': 'conv-1'})
+    assert hosted['conversation']['transcript'].endswith(': second segment')
+    assert 'transcript_segments' not in hosted['conversation']
+
+
 @pytest.mark.parametrize("bad_id", ["..", "__stats__", "has/slash"])
 def test_rest_invalid_conversation_id_returns_400_without_firestore(bad_id):
     with patch.object(
         sse.conversations_db, 'get_mcp_conversations_by_id', side_effect=AssertionError("firestore touched")
     ):
         with pytest.raises(HTTPException) as raised:
-            rest.get_conversation_by_id(bad_id, uid=UID)
+            asyncio.run(rest.get_conversation_by_id(bad_id, uid=UID))
     assert raised.value.status_code == 400
 
 

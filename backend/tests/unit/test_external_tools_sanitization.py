@@ -5,12 +5,16 @@ scoped to each test rather than replacing package search paths at collection.
 """
 
 import unittest
+
+import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from utils.retrieval.tools import app_tools as app_mod
 from utils.retrieval.tools import graph_tools as graph_mod
 from utils.retrieval.tools import perplexity_tools as perplexity_mod
 from utils.retrieval.tools import web_tools as web_mod
+
+pytestmark = pytest.mark.usefixtures('public_dns')
 
 
 class TestExternalToolsSanitization(unittest.IsolatedAsyncioTestCase):
@@ -66,7 +70,7 @@ class TestExternalToolsSanitization(unittest.IsolatedAsyncioTestCase):
             )
             mock_client.return_value.__aenter__.assert_awaited_once()
             mock_cb.return_value.record_failure.assert_called_once()
-            self.assertEqual(result, "Error calling test_tool. Please try again later.")
+            self.assertEqual(result, f"Error calling test_tool. {app_mod.UNKNOWN_OUTCOME_NOTE}")
             self.assertNotIn(secret_leak, result)
 
     async def test_mcp_tool_unexpected_exception_sanitized(self):
@@ -98,7 +102,7 @@ class TestExternalToolsSanitization(unittest.IsolatedAsyncioTestCase):
 
             self.assertIsNotNone(tool_fn)
             result = await tool_fn()
-            self.assertEqual(result, "Error calling MCP tool mcp_sample_tool. Please try again later.")
+            self.assertEqual(result, f"Error calling MCP tool mcp_sample_tool. {app_mod.UNKNOWN_OUTCOME_NOTE}")
             self.assertNotIn(secret_leak, result)
 
 

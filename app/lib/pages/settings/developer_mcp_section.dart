@@ -50,11 +50,10 @@ class DeveloperMcpSection extends StatelessWidget {
       children: [
         OmiSectionHeader(
           l10n.mcp,
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
+          trailing: Wrap(
+            spacing: OmiSpacing.xs,
             children: [
               const DeveloperDocsButton(url: 'https://docs.omi.me/doc/developer/MCP', analyticsLabel: 'MCP'),
-              const SizedBox(width: OmiSpacing.xs),
               OmiButton.secondary(
                 label: l10n.createKey,
                 leading: const FaIcon(FontAwesomeIcons.plus),
@@ -153,7 +152,7 @@ class DeveloperMcpSection extends StatelessWidget {
             style: switch (kind) {
               McpJsonToken.plain => null,
               McpJsonToken.key => TextStyle(color: OmiColors.textSecondary),
-              McpJsonToken.string => TextStyle(color: OmiColors.warning),
+              McpJsonToken.string => TextStyle(color: OmiColors.textPrimary),
             },
           ),
       ],

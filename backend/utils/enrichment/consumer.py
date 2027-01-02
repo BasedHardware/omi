@@ -13,6 +13,9 @@ Mirrors ``utils.enrichment.outbox.run`` outcome for outcome, with every settleme
 | blocked (empty budget spent) | STALE empty_output_blocked | consumer: ``record_empty_failure`` retired it |
 | v3 custody conflict | DEFERRED / DISCARDED v3_custody_conflict | ``defer`` twice, then ``ack`` holds the row |
 | empty first summary | DEFERRED not_due (``empty_output``) | ``defer`` at +``ENRICHMENT_EMPTY_OUTPUT_BACKOFF_SECONDS`` (120s) |
+| unreadable transcript | DISCARDED transcript_unreadable | ``ack`` parks dormant; ciphertext untouched |
+| late words, switch off | DISCARDED late_words_off | ``ack``: retire, or keep the earlier summary's receipt |
+| late words, over the day's limit | DEFERRED | the claim: due the next day, no lease or attempt (``late_words.admit``) |
 | callback pending | RETRY callback_pending | ``release``: 409, the queue retry claims again |
 | transient Firestore / gateway fault | RETRY dependency_warming | ``release``: 409, the queue retry claims again |
 
@@ -37,50 +40,18 @@ from database.outbox import Claim, OutboxKind, Outcome
 from config.sync_reprocess import empty_output_backoff_seconds
 from utils.enrichment.outbox import EMPTY_OUTPUT_DEFER_REASON, LIVE_DEFER_SECONDS, V3_CUSTODY_MAX_DEFERS
 from utils.observability.reasons import ConsumerReason, RetryReason
-from utils.workers.consumer import Result, Role
+from utils.observability import batch_rollout
+from utils.workers.consumer import Result, Role, run_push
 from utils.sync import processing_hold
 from utils.sync.assignment_errors import SyncAssignmentConflict, SyncAssignmentConflictReason
-from database.firestore_transaction_retry import is_transaction_retry_failure
-from utils.enrichment import early_abort
+from utils.enrichment.retry_reason import transient_dependency as transient_dependency
+from utils.enrichment import early_abort, held_backlog, late_words, tail_refresh
+from config import held_backlog as held_backlog_policy
+from utils.conversations.processing_trigger import held_summary_authorized
+from utils.conversations.summary_delivery import field as summary_field, present as summary_present
+from utils.llm import usage_tracker
 
 logger = logging.getLogger(__name__)
-
-_TRANSIENT_HTTP_STATUSES = frozenset({429, 500, 502, 503, 504})
-
-
-def _transient_dependency(error: BaseException) -> bool:
-    """A Firestore or LLM-gateway transport fault (typed, never message text), anywhere in the cause chain.
-
-    Prod 11-03: Firestore ``Aborted`` on the conversation claim and gateway embedding 503s/read timeouts
-    answered 500. A 500 keeps the 120s lease, so the queue's own retry is consumed as BUSY and the
-    obligation waits for the maintenance sweep; a 409 releases the lease and the retry claims again.
-    """
-    import httpx
-    from google.api_core import exceptions as google_errors
-
-    transient = (
-        google_errors.Aborted,
-        google_errors.DeadlineExceeded,
-        google_errors.InternalServerError,
-        google_errors.ServiceUnavailable,
-        google_errors.TooManyRequests,
-        httpx.TimeoutException,
-        httpx.NetworkError,
-    )
-    seen: set[int] = set()
-    current: BaseException | None = error
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        if is_transaction_retry_failure(current) or isinstance(current, transient):
-            return True
-        if isinstance(current, httpx.HTTPStatusError):
-            return current.response.status_code in _TRANSIENT_HTTP_STATUSES
-        current = current.__cause__ or current.__context__
-    return False
-
-
-# Public name for the age-gate route's dependency-fault check.
-transient_dependency = _transient_dependency
 
 
 def _fenced_redirect(uid: str, conversation_id: str) -> tuple[str, str | None]:
@@ -103,7 +74,7 @@ def _fenced_redirect(uid: str, conversation_id: str) -> tuple[str, str | None]:
             return 'superseded', None
         canonical = conversations_db.resolve_sync_conversation_redirect(uid, conversation_id)
     except Exception as error:
-        if _transient_dependency(error):
+        if transient_dependency(error):
             raise  # A transient Firestore fault keeps the consumer's quick retry, not the custody backoff.
         logger.warning('event=sync_reprocess outcome=fence_redirect_unresolved exception_type=%s', type(error).__name__)
         return 'defer', None
@@ -121,6 +92,13 @@ def _callback_pending(cause: str, now: float) -> Result:
     """Every callback_pending 409 names its cause: one reason covers four different waits."""
     logger.info('event=enrichment_consumer outcome=retry reason=callback_pending cause=%s', cause)
     return Result(Outcome.RETRY, RetryReason.CALLBACK_PENDING, available_at=now)
+
+
+def _dependency_retry(error: Exception) -> Result | None:
+    if not transient_dependency(error):
+        return None
+    logger.warning('event=enrichment_consumer outcome=retry reason=dependency exception_type=%s', type(error).__name__)
+    return Result(Outcome.RETRY, RetryReason.DEPENDENCY_WARMING, available_at=time.time())
 
 
 def _empty_output_deferred(empty_at: float) -> Result:
@@ -192,7 +170,7 @@ class EnrichmentConsumer:
     # The 1500s dispatch deadline is the longest any wake may run; past it the callback is treated as hung.
     max_hold_seconds: ClassVar[float] = 1500.0
 
-    def __init__(self, outbox: Any = None, process: Callable[[str, str, str], Any] | None = None):
+    def __init__(self, outbox: Any = None, process: Callable[..., Any] | None = None):
         if outbox is None:
             from database.outbox_firestore import ENRICHMENT_OUTBOX
 
@@ -200,30 +178,75 @@ class EnrichmentConsumer:
         self.outbox = outbox
         self._process = process
 
-    def _callback(self) -> Callable[[str, str, str], Any]:
+    def _callback(self) -> Callable[..., Any]:
         if self._process is not None:
             return self._process
         from utils.enrichment.callback import enrich_conversation
 
         return enrich_conversation
 
+    def _held_summary(self, uid: str, conversation_id: str, language: str):
+        """The one bounded, summary-only attempt a committed held-backlog charge paid for."""
+        try:
+            with held_summary_authorized(), usage_tracker.track_usage(uid, usage_tracker.Features.HELD_BACKLOG_SUMMARY):
+                output = self._callback()(uid, conversation_id, language)
+        except held_backlog_policy.OverBound:
+            held_backlog.record('denied', 'too_long')
+            raise
+        except BaseException:
+            held_backlog.record('failed')
+            raise
+        if output is not None and summary_field(output, 'discarded', False):
+            held_backlog.record('discarded')
+        elif output is not None and summary_present(summary_field(output, 'structured')):
+            held_backlog.record('persisted')
+        else:
+            held_backlog.record('failed')
+        return output
+
+    def run_push(self, row_id: str, wake_token: str, *, now: float) -> Result:
+        return run_push(self, self.outbox, row_id, wake_token, now=now)
+
     def process(self, claim: Claim, heartbeat: Callable[[], bool]) -> Result:
+        token = batch_rollout.SUMMARY_SOURCE.set(batch_rollout.summary_source(claim.payload))
+        cohort = batch_rollout.SUMMARY_COHORT.set(batch_rollout.summary_cohort(claim.payload))
+        try:
+            with tail_refresh.track(claim.payload.get('tail_start_at')) as attempt:
+                result = self._process_claim(claim, heartbeat)
+            if attempt and not attempt.writing and result.reason == RetryReason.DEPENDENCY_WARMING:
+                return Result(
+                    Outcome.DEFERRED,
+                    ConsumerReason.NOT_DUE,
+                    available_at=attempt.retry_at,
+                    defer_cause=tail_refresh.WARMING,
+                )
+            return result
+        finally:
+            batch_rollout.SUMMARY_COHORT.reset(cohort)
+            batch_rollout.SUMMARY_SOURCE.reset(token)
+
+    def _process_claim(self, claim: Claim, heartbeat: Callable[[], bool]) -> Result:
         # Covers every store/gateway call below, including the effects-only path and the empty-output strike.
         # A consumer-side write that already moved ownership makes the release refuse, so that settles STALE.
+        row = {**claim.payload, 'uid': claim.owner_id}
         try:
-            return self._deliver(claim, heartbeat)
+            if late_words.switched_off(row):
+                # Settle as before late words asked for notes: a delivered summary keeps its receipt.
+                if row.get('summary_seen') and not self.outbox.record_summary(claim):
+                    return Result(Outcome.STALE, ConsumerReason.STALE_TOKEN)
+                return Result(Outcome.DISCARDED, ConsumerReason.LATE_WORDS_OFF)
+            with late_words.applied(row):
+                return self._deliver(claim, heartbeat)
         except Exception as error:
             if isinstance(error, SyncAssignmentConflict) and error.subtype == SyncAssignmentConflictReason.V3_CUSTODY:
                 reason = ConsumerReason.V3_CUSTODY_CONFLICT
                 if (claim.payload.get('v3_custody_defers') or 0) >= V3_CUSTODY_MAX_DEFERS:
                     return Result(Outcome.DISCARDED, reason)
                 return Result(Outcome.DEFERRED, reason, available_at=time.time() + LIVE_DEFER_SECONDS)
-            if not _transient_dependency(error):
+            retry = _dependency_retry(error)
+            if retry is None:
                 raise
-            logger.warning(
-                'event=enrichment_consumer outcome=retry reason=dependency exception_type=%s', type(error).__name__
-            )
-            return Result(Outcome.RETRY, RetryReason.DEPENDENCY_WARMING, available_at=time.time())
+            return retry
 
     def _deliver(self, claim: Claim, heartbeat: Callable[[], bool]) -> Result:
         from config.summary_guarantee import ADMITTED_OWNER, preserves_admitted
@@ -233,7 +256,7 @@ class EnrichmentConsumer:
         from utils.enrichment import outbox as rows
         from config.action_item_identity import enrichment_revision_race_retry_enabled
         from database.action_item_refresh import RefreshRevisionChanged
-        from utils.enrichment.callback import SyncConversationPersistenceFenced
+        from utils.enrichment.callback import SummaryClaimTooLarge, SyncConversationPersistenceFenced
 
         now = time.time()
         row: dict[str, Any] = {**claim.payload, 'uid': claim.owner_id, 'document_id': claim.row_id}
@@ -244,7 +267,16 @@ class EnrichmentConsumer:
 
             with _beating(heartbeat, self.heartbeat_seconds, None) as lost:
                 try:
-                    enrich_settled(uid, conversation_id, language)
+                    if 'go_eager_revision' in row:
+                        enrich_settled(
+                            uid,
+                            conversation_id,
+                            language,
+                            eager_revision=row['go_eager_revision'],
+                            source_snapshot=getattr(claim, 'held_source', None),
+                        )
+                    else:
+                        enrich_settled(uid, conversation_id, language)
                 except processing_hold.ProcessingDeferred as error:
                     if error.reason == rows.FINALIZATION_OWNER_REFUSAL:
                         return Result(
@@ -258,6 +290,8 @@ class EnrichmentConsumer:
                 return Result(Outcome.STALE, ConsumerReason.STALE_TOKEN)
             return Result(Outcome.DONE, ConsumerReason.PROCESSED)
 
+        # Only a claim transaction that committed a prepaid charge sets this (database.outbox_firestore).
+        held_grant = getattr(claim, 'held_summary', None)
         summary_policy = rows.summary_policy_for(row)
         context: dict[str, Any] | None = (
             {'owner': claim.lease_token, 'lease_until': claim.lease_until}
@@ -266,11 +300,17 @@ class EnrichmentConsumer:
         )
         if context is not None:
             context.update(
+                hold_oversized_claim=True,
                 sync_hold=bool(row.get('sync_hold')),
                 merge_hold=bool(row.get('merge_hold')),
                 sync_hold_requested=bool(row.get('sync_hold_requested')),
                 first_pending_at=row['first_pending_at'],
             )
+            if row.get('deferred_reason') == 'open_live_target':
+                context['deferred_since'] = row.get('deferred_since')
+            held_source = getattr(claim, 'held_source', None)
+            if self._process is None and held_source is not None:
+                context['held_source_snapshot'] = held_source
         summary_seen = superseded = empty_blocked = False
         retry_revision = None
         lost = threading.Event()
@@ -285,7 +325,10 @@ class EnrichmentConsumer:
             with _beating(heartbeat, self.heartbeat_seconds, context) as lost:
                 abort_token = early_abort.ACTIVE.set(True)
                 try:
-                    output = self._callback()(uid, conversation_id, language)
+                    if held_grant is not None:
+                        output = self._held_summary(uid, conversation_id, language)
+                    else:
+                        output = self._callback()(uid, conversation_id, language)
                 finally:
                     early_abort.ACTIVE.reset(abort_token)
                 if summary_policy:
@@ -297,11 +340,12 @@ class EnrichmentConsumer:
                     )
                     blocked = bool(context and context.get('blocked_reason'))
                     custody = bool(context and (context.get('redirect_to') or context.get('defer_reason')))
-                    if context and context.get('hold_skipped'):
-                        discarded = True
-                    if output is None and preserves_admitted(row) and not discarded and not blocked and not custody:
+                    settled = discarded or bool(
+                        context and (context.get('hold_skipped') or context.get('completed_go_revision'))
+                    )
+                    if output is None and preserves_admitted(row) and not settled and not blocked and not custody:
                         return _callback_pending('admitted_no_output', now)
-                    if output is not None and not summary_seen and not discarded and not blocked:
+                    if output is not None and not summary_seen and not settled and not blocked:
                         raise summary_delivery.SummaryOutputUnavailable('first-summary output is empty')
         except processing_hold.ProcessingDeferred as error:
             return Result(
@@ -309,6 +353,27 @@ class EnrichmentConsumer:
             )
         except rows.FirstSummaryCallbackPending as error:
             return _callback_pending(_cause(error), now)
+        except held_backlog_policy.OverBound:
+            # No model call was made. The next claim cannot charge past the per-revision limit, then parks.
+            return Result(
+                Outcome.DEFERRED,
+                ConsumerReason.NOT_DUE,
+                available_at=now + LIVE_DEFER_SECONDS,
+                defer_cause='held_summary_over_bound',
+            )
+        except SummaryClaimTooLarge:
+            return Result(Outcome.DISCARDED, ConsumerReason.SUMMARY_CLAIM_TOO_LARGE)
+        except rows.TranscriptUnreadable:
+            # SCA-4178: the stored ciphertext cannot be decrypted, so rerunning this
+            # delivery cannot produce a summary. Park the obligation on the FIRST delivery
+            # with its counted reason (``ack`` retains it dormant) instead of answering a
+            # 409 callback_pending that Cloud Tasks retries until the age gate. The
+            # conversation, its ciphertext and any delivered summary are untouched, no
+            # provider call was made, and a later content revision reopens the row.
+            logger.info(
+                'event=enrichment_consumer outcome=discarded reason=%s', ConsumerReason.TRANSCRIPT_UNREADABLE.value
+            )
+            return Result(Outcome.DISCARDED, ConsumerReason.TRANSCRIPT_UNREADABLE)
         except HTTPException as error:
             # Processing's HTTP contract for a failed LLM/provider/app step: retry without a fast 5xx.
             if not (error.status_code == 429 or error.status_code >= 500):

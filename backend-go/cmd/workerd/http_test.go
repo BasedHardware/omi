@@ -21,20 +21,27 @@ func TestHealthRoutesAndReadinessFollowQueueSchemaAndShutdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	health := healthHandler(ctx.Done(), store.Ready, nil)
+	health := healthHandler(ctx.Done(), store.Ready)
 	assertStatus(t, health, http.MethodGet, "/health", http.StatusOK)
+	assertStatus(t, health, http.MethodGet, "/healthz", http.StatusOK)
 	assertStatus(t, health, http.MethodGet, "/ready", http.StatusServiceUnavailable)
+	assertStatus(t, health, http.MethodGet, "/readyz", http.StatusServiceUnavailable)
 	assertStatus(t, health, http.MethodGet, "/metrics", http.StatusNotFound)
 	assertStatus(t, health, http.MethodPost, "/jobs", http.StatusNotFound)
+	assertStatus(t, health, http.MethodPost, "/internal/finalization/episode-intake", http.StatusNotFound)
 	assertStatus(t, health, http.MethodPost, "/ready", http.StatusMethodNotAllowed)
+	assertStatus(t, health, http.MethodPost, "/readyz", http.StatusMethodNotAllowed)
 
 	if migrationErr := store.Migrate(ctx); migrationErr != nil {
 		t.Fatal(migrationErr)
 	}
 	assertStatus(t, health, http.MethodGet, "/ready", http.StatusOK)
+	assertStatus(t, health, http.MethodGet, "/readyz", http.StatusOK)
 	cancel()
 	assertStatus(t, health, http.MethodGet, "/ready", http.StatusServiceUnavailable)
+	assertStatus(t, health, http.MethodGet, "/readyz", http.StatusServiceUnavailable)
 	assertStatus(t, health, http.MethodGet, "/health", http.StatusOK)
+	assertStatus(t, health, http.MethodGet, "/healthz", http.StatusOK)
 }
 
 func assertStatus(t *testing.T, handler http.Handler, method, path string, want int) {
@@ -44,17 +51,4 @@ func assertStatus(t *testing.T, handler http.Handler, method, path string, want 
 	if response.Code != want {
 		t.Errorf("%s %s status = %d, want %d", method, path, response.Code, want)
 	}
-}
-
-func TestHealthMuxRoutesEpisodeIntakeOnlyWhenEnabled(t *testing.T) {
-	t.Parallel()
-	runtime := finalizationRuntime{}
-	disabled := healthHandler(nil, nil, runtime.episodeIntakeHandler(config{}))
-	assertStatus(t, disabled, http.MethodPost, episodeIntakePath, http.StatusNotFound)
-
-	enabled := healthHandler(nil, nil, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	assertStatus(t, enabled, http.MethodGet, episodeIntakePath, http.StatusMethodNotAllowed)
-	assertStatus(t, enabled, http.MethodPost, episodeIntakePath, http.StatusNoContent)
 }

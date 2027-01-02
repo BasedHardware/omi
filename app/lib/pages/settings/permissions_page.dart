@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -7,6 +8,12 @@ import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import 'package:omi/pages/episodes/live_preview_setup_row.dart' show openLivePreviewSettings;
+import 'package:omi/pages/onboarding/permissions/onboarding_permission_decision.dart'
+    show requestNearbyDevicesPermission, requestPermissions;
+import 'package:omi/services/chat_location_service.dart';
+import 'package:omi/services/devices/accessory_setup.dart';
+import 'package:omi/services/live_preview/live_preview_setup.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/ui/ui.dart';
 
@@ -21,7 +28,10 @@ class _PermissionsPageState extends State<PermissionsPage> with WidgetsBindingOb
   bool _isLoading = true;
   bool _notificationsGranted = false;
   bool _locationGranted = false;
+  bool _chatLocationEnabled = true;
   bool _microphoneGranted = false;
+  LivePreviewPermission _speechPermission = LivePreviewPermission.unknown;
+  final _speechSetup = LivePreviewSetup.instance;
   bool _bluetoothGranted = false;
   bool _backgroundGranted = false;
 
@@ -46,9 +56,11 @@ class _PermissionsPageState extends State<PermissionsPage> with WidgetsBindingOb
   }
 
   Future<void> _checkPermissions() async {
+    await AccessorySetup.instance.isActive();
     final notifications = await Permission.notification.isGranted;
     final location = await Permission.location.isGranted;
     final microphone = await Permission.microphone.isGranted;
+    final speech = Platform.isIOS ? await _speechSetup.permission() : LivePreviewPermission.unknown;
     bool bluetooth;
     if (Platform.isIOS) {
       bluetooth = await Permission.bluetooth.isGranted;
@@ -65,8 +77,10 @@ class _PermissionsPageState extends State<PermissionsPage> with WidgetsBindingOb
 
     if (mounted) {
       setState(() {
+        _speechPermission = speech;
         _notificationsGranted = notifications;
         _locationGranted = location;
+        _chatLocationEnabled = ChatLocationService.instance.isEnabled;
         _microphoneGranted = microphone;
         _bluetoothGranted = bluetooth;
         _backgroundGranted = background;
@@ -79,13 +93,23 @@ class _PermissionsPageState extends State<PermissionsPage> with WidgetsBindingOb
     if (isGranted) {
       await openAppSettings();
     } else {
-      final status = await permission.request();
-      if (status.isPermanentlyDenied) {
+      final answer = await requestPermissions([permission]);
+      if (answer.needsSettings) {
         await openAppSettings();
       }
       await _checkPermissions();
-      PlatformManager.instance.analytics.permissionChanged(permission: name, granted: status.isGranted);
+      PlatformManager.instance.analytics.permissionChanged(permission: name, granted: answer.granted);
     }
+  }
+
+  Future<void> _handleSpeechTap() async {
+    if (_speechPermission == LivePreviewPermission.notDetermined) {
+      await _speechSetup.request();
+      await _checkPermissions();
+      return;
+    }
+    unawaited(_speechSetup.prepareAsset());
+    await openLivePreviewSettings(context, _speechSetup);
   }
 
   Future<void> _handleBluetoothTap() async {
@@ -97,12 +121,8 @@ class _PermissionsPageState extends State<PermissionsPage> with WidgetsBindingOb
         if (status.isPermanentlyDenied) {
           await openAppSettings();
         }
-      } else {
-        final scan = await Permission.bluetoothScan.request();
-        final connect = await Permission.bluetoothConnect.request();
-        if (scan.isPermanentlyDenied || connect.isPermanentlyDenied) {
-          await openAppSettings();
-        }
+      } else if ((await requestNearbyDevicesPermission()).needsSettings) {
+        await openAppSettings();
       }
       await _checkPermissions();
       PlatformManager.instance.analytics.permissionChanged(permission: 'bluetooth', granted: _bluetoothGranted);
@@ -129,22 +149,30 @@ class _PermissionsPageState extends State<PermissionsPage> with WidgetsBindingOb
         PlatformManager.instance.analytics.permissionChanged(permission: 'location', granted: _locationGranted);
         return;
       }
-      final status = await Permission.locationWhenInUse.request();
-      if (status.isGranted && Platform.isIOS) {
+      final answer = await requestPermissions(const [Permission.locationWhenInUse]);
+      if (answer.granted && Platform.isIOS) {
         // iOS-only: chain Always so background location updates work.
         await Permission.locationAlways.request();
-      } else if (status.isPermanentlyDenied) {
+      } else if (answer.needsSettings) {
         await openAppSettings();
       }
       await _checkPermissions();
+      if (_locationGranted) {
+        unawaited(ChatLocationService.instance.refreshIfNeeded(force: true));
+      }
       PlatformManager.instance.analytics.permissionChanged(permission: 'location', granted: _locationGranted);
     }
+  }
+
+  Future<void> _setChatLocationEnabled(bool enabled) async {
+    setState(() => _chatLocationEnabled = enabled);
+    await ChatLocationService.instance.setEnabled(enabled);
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(leading: const OmiBackButton(), title: Text(context.l10n.permissions)),
+      appBar: OmiPageBar(leading: const OmiBackButton(), title: Text(context.l10n.permissions)),
       body: _isLoading
           ? const OmiLoadingState()
           : ListView(
@@ -166,18 +194,28 @@ class _PermissionsPageState extends State<PermissionsPage> with WidgetsBindingOb
                       isGranted: _locationGranted,
                       onTap: _handleLocationTap,
                     ),
-                    _buildPermissionRow(
-                      icon: FontAwesomeIcons.bluetooth,
-                      title: context.l10n.bluetooth,
-                      isGranted: _bluetoothGranted,
-                      onTap: _handleBluetoothTap,
-                    ),
+                    // iOS 18+ (AccessorySetupKit): no Bluetooth permission exists; iOS lists the
+                    // app's devices under Settings → the app → Accessories instead.
+                    if (AccessorySetup.instance.isActiveSync != true)
+                      _buildPermissionRow(
+                        icon: FontAwesomeIcons.bluetooth,
+                        title: context.l10n.bluetooth,
+                        isGranted: _bluetoothGranted,
+                        onTap: _handleBluetoothTap,
+                      ),
                     _buildPermissionRow(
                       icon: FontAwesomeIcons.microphone,
                       title: context.l10n.microphone,
                       isGranted: _microphoneGranted,
                       onTap: () => _handlePermissionTap(Permission.microphone, _microphoneGranted, 'microphone'),
                     ),
+                    if (Platform.isIOS)
+                      _buildPermissionRow(
+                        icon: FontAwesomeIcons.solidClosedCaptioning,
+                        title: context.l10n.speechRecognition,
+                        isGranted: _speechPermission == LivePreviewPermission.authorized,
+                        onTap: _handleSpeechTap,
+                      ),
                     if (Platform.isAndroid)
                       _buildPermissionRow(
                         icon: FontAwesomeIcons.batteryFull,
@@ -187,6 +225,20 @@ class _PermissionsPageState extends State<PermissionsPage> with WidgetsBindingOb
                       ),
                   ],
                 ),
+                if (_locationGranted) ...[
+                  const SizedBox(height: OmiSpacing.lg),
+                  OmiSettingsGroup(
+                    children: [
+                      OmiSettingsRow.toggle(
+                        key: const ValueKey('permissions_use_location_in_chat'),
+                        title: context.l10n.useLocationInChat,
+                        subtitle: context.l10n.useLocationInChatDesc,
+                        value: _chatLocationEnabled,
+                        onChanged: _setChatLocationEnabled,
+                      ),
+                    ],
+                  ),
+                ],
               ],
             ),
     );

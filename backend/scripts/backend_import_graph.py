@@ -14,6 +14,12 @@ be and narrow only where the evidence allows:
   module (2026-11-17 measurement: 3,054 of 3,075 tests). Instead, modules
   that lazily import the changed module are added as one extra starting
   point, and the module-level closure is taken from there.
+* Test-tree modules other than ``conftest.py`` are the exception, including
+  the helpers under ``testing/``: running the test runs their function bodies,
+  so an import there loads its whole closure and counts as module-level.
+  Without it a test that imports ``b`` inside a test function was not selected
+  when a module that ``b`` imports changed. ``testing/parity_pack_v0/`` keeps
+  the production rule because production routers import it.
 * ``import a.b.c`` and ``from a.b import c`` also depend on the packages
   ``a`` and ``a.b``, whose ``__init__`` runs first. Relative imports are
   resolved against the importing module's package.
@@ -41,6 +47,9 @@ from pathlib import Path
 from typing import Dict, Iterable, Optional, Set
 
 TEST_TREE_PREFIXES = ('tests/', 'testing/', 'scripts/jobstore_operator/tests/')
+# Under testing/ but imported by production routers. Following its function
+# bodies makes every router test depend on routers/listen/parity_telemetry.py.
+PRODUCTION_IMPORTED_PREFIXES = ('testing/parity_pack_v0/',)
 # Python source scans: ratchets and inventories that read whole source trees
 # instead of importing what they check (``UTILS_DIR.rglob('*.py')``, an
 # ``os.walk`` filtered to ``.py``). Directory listings of fixtures do not count.
@@ -152,17 +161,18 @@ class ImportGraph:
     def module_for_path(self, relative_path: str) -> Optional[str]:
         return self.path_modules.get(relative_path)
 
-    def dependent_modules(self, module: str) -> Set[str]:
-        """Modules that load ``module`` when imported, plus one lazy hop."""
-        start = {module} | self.lazy_importers.get(module, set())
-        seen = set(start)
-        stack = list(start)
-        while stack:
-            current = stack.pop()
-            for importer in self.importers.get(current, ()):
-                if importer not in seen:
-                    seen.add(importer)
-                    stack.append(importer)
+    def dependent_modules(self, module: str, max_hops: Optional[int] = None) -> Set[str]:
+        """Breadth first, counting an initial lazy import as one edge."""
+        seen = {module}
+        frontier = {module}
+        depth = 0
+        while frontier and (max_hops is None or depth < max_hops):
+            following = set(self.lazy_importers.get(module, ())) if depth == 0 else set()
+            for current in frontier:
+                following.update(self.importers.get(current, ()))
+            frontier = following - seen
+            seen.update(frontier)
+            depth += 1
         return seen
 
     def referencing_modules(self, relative_path: str) -> Set[str]:
@@ -220,7 +230,7 @@ class ImportGraph:
         self.tree_scan_modules()
         return self
 
-    def dependent_tests(self, relative_path: str, tests: Iterable[str]) -> Set[str]:
+    def dependent_tests(self, relative_path: str, tests: Iterable[str], max_hops: Optional[int] = None) -> Set[str]:
         """Backend-relative test files that can load ``relative_path``.
 
         Tests whose import closure reaches the module, plus tests that reach
@@ -229,7 +239,13 @@ class ImportGraph:
         the full suite rather than run nothing.
         """
         module = self.module_for_path(relative_path)
-        dependents = self.dependent_modules(module) if module is not None else set()
+        dependents = self.dependent_modules(module, max_hops) if module is not None else set()
+        # The chat client fixture loads both modules by file path. Its callers
+        # can share the fixture across test files, so start a separate traversal
+        # from the harness after applying the production hop limit.
+        if dependents.intersection({'utils.chat', 'routers.chat'}):
+            harness = 'tests.unit._chat_router_test_harness'
+            dependents.update(self.dependent_modules(harness, max_hops))
         # Name references: test code that names the file (load_module_fresh,
         # spec_from_file_location, runpy, subprocess, fixtures) always counts.
         # Production code that names it counts only for data files and for
@@ -238,7 +254,7 @@ class ImportGraph:
         unimported = module is None or not (self.importers.get(module) or self.lazy_importers.get(module))
         for referencing in self.referencing_modules(relative_path):
             if referencing != module and (unimported or self.is_test_tree_module(referencing)):
-                dependents |= self.dependent_modules(referencing)
+                dependents |= self.dependent_modules(referencing, None if max_hops is None else max_hops - 1)
         if not dependents:
             return set()
         return self._tests_reaching(dependents, tests)
@@ -257,6 +273,14 @@ class ImportGraph:
             elif any(test.startswith(directory) for directory in conftest_dirs):
                 selected.add(test)
         return selected
+
+
+def _is_run_by_pytest(relative: str) -> bool:
+    return (
+        relative.startswith(TEST_TREE_PREFIXES)
+        and not relative.startswith(PRODUCTION_IMPORTED_PREFIXES)
+        and not relative.endswith('conftest.py')
+    )
 
 
 def _scan_file(item: tuple[str, str, str, bool]) -> tuple[str, str, Optional[Set[str]], Optional[Set[str]]]:
@@ -306,6 +330,8 @@ def build_import_graph(
         if module_level is None or lazy is None:
             graph.unparseable.add(relative)
             continue
+        if _is_run_by_pytest(relative):
+            module_level, lazy = module_level | lazy, set()
         for target in module_level:
             if target in graph.modules and target != module:
                 graph.importers.setdefault(target, set()).add(module)

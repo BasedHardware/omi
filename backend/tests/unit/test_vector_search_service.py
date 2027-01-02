@@ -1379,3 +1379,41 @@ def test_hydration_default_stale_cleanup_claims_exclusive_admission(monkeypatch)
     assert response['stale_index_deleted_count'] == 1
     assert response['items'] == []
     assert len(deleted) == 1
+
+
+def test_pinecone_exit_serves_default_vector_route_from_keyword_index(monkeypatch):
+    """OMI_PINECONE_ENABLED=false: keyword-index ids still pass the hydration fences, with no vector query."""
+    import utils.memory.vector_search_service as service
+
+    now = datetime.now(timezone.utc)
+    long_term = _memory_item('long-term', tier=MemoryTier.long_term, now=now, content='coffee long term')
+    archive = _memory_item('archive', tier=MemoryTier.archive, now=now, content='coffee archived memory')
+    db_client = _FirestoreFake(
+        {f'users/u1/memory_items/{item.memory_id}': _stored_item(item) for item in (long_term, archive)}
+    )
+    keyword_calls = []
+
+    def keyword_ids(uid, query, *, limit, db_client):
+        keyword_calls.append((uid, query, limit))
+        return ['long-term', 'archive', 'missing']
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError('Pinecone must not be queried')
+
+    monkeypatch.setenv('OMI_PINECONE_ENABLED', 'false')
+    monkeypatch.setattr(service, 'keyword_search_memory_ids', keyword_ids)
+    monkeypatch.setattr(service, 'query_memory_vector_candidates', forbidden)
+
+    response = fetch_default_vector_memory_search(
+        uid='u1',
+        query='coffee',
+        db_client=db_client,
+        policy=MemoryAccessPolicy.for_omi_chat(),
+        limit=10,
+        required_projection_commit_id='projection-1',
+        required_account_generation=0,
+    )
+
+    assert keyword_calls == [('u1', 'coffee', 30)]
+    assert [item['memory_id'] for item in response['items']] == ['long-term']
+    assert response['decisions']['archive'] != 'allowed'

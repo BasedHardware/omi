@@ -27,7 +27,7 @@ def test_real_sampler_wave_reads_with_empty_lever_literal(fleet, monkeypatch):
                 )
             fleet.redis.advance(300)
         counts.append(client.reads)
-    assert counts == [1000, 200]
+    assert counts == [1100, 220]
 
 
 @pytest.mark.parametrize('literal', ['{}', '{"singleton_loops":0}', 'malformed', '{"singleton_loops":5}'])

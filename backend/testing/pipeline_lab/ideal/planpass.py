@@ -145,9 +145,14 @@ out = []
 for w in windows:
     lines = w['lines']
     ids = {line['conversation_id'] for line in lines}
-    words = w.get('_stretch_words', sum(len(line['text'].split()) for line in lines))
+    own_words = sum(len(line['text'].split()) for line in lines)
+    words = w.get('_stretch_words', own_words)
+    floor = {}
+    if 'uncertain_background_min_words' in inspect.signature(visibility.project).parameters:
+        from config.conversations_v3 import uncertain_background_min_words
+        floor = dict(own_words=own_words, uncertain_background_min_words=uncertain_background_min_words())
     kind, hidden, reason = visibility.project(
-        w['kind'], recordings, ids, words=words, finished=w['finished'], manual_end=bool(w.get('manual_end'))
+        w['kind'], recordings, ids, words=words, finished=w['finished'], manual_end=bool(w.get('manual_end')), **floor
     )
     start = lines[0]['start']
     out.append({

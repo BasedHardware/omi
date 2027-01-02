@@ -1,0 +1,661 @@
+"""One case, in one fresh process, against the real FastAPI app.
+
+`run_case` is the whole recording of a case: freeze the clock, seed id generation, set up the
+hermetic environment the e2e harness uses (testing/e2e/conftest.py) but with the real Firestore
+SDK on the emulator, seed `given`, send `when`, wait for background work, and read back what
+changed. Every case gets its own process so no in-process cache, lock or circuit breaker
+carries from one case to the next; that is what makes a recording independent of case order.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import hashlib
+import json
+import os
+import re
+import threading
+import time
+from contextlib import ExitStack, contextmanager, nullcontext
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import patch
+
+from .app_fixtures import configure_apps
+from .disconnect import disconnect_at
+from .emitters import chat_events, diagnostic_objects, fair_use_metrics
+from .providers import ProviderStub
+from .recording_setup import (
+    BACKEND_DIR as BACKEND_DIR,
+    E2E_DIR as E2E_DIR,
+    PROJECT,
+    TEST_ADMIN_KEY as TEST_ADMIN_KEY,
+    TEST_SECRETS as TEST_SECRETS,
+    _Blocked,
+    _Cost,
+    _count_query_shape,
+    _hermetic_app,
+    freeze_clock,
+    parity_id as parity_id,
+    parse_instant,
+    patch_chat_requests,
+    seed_ids,
+)
+from .snapshot import SERVER_TIME, Emulator, changed_documents
+
+DEFAULT_CLOCK = '2026-01-02T03:04:05Z'
+QUIESCE_SECONDS = 20.0
+TRANSPORT_HEADERS = {
+    'content-length', 'content-encoding', 'vary', 'date', 'server', 'connection', 'transfer-encoding', 'keep-alive',
+}  # fmt: skip
+EPOCH_NANOS = re.compile(r'(?<!\d)\d{19}(?!\d)')
+ISO_TIME = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$')
+
+
+def given_documents(given: dict) -> dict:
+    """given.firestore, or given.firestore_packed: the same documents as gzip (mtime 0) of their
+    compact JSON, base64, for a case whose seed is too large to keep as indented JSON."""
+    packed = given.get('firestore_packed')
+    if packed is None:
+        return given.get('firestore') or {}
+    if given.get('firestore') or packed.get('encoding') != 'gzip+base64':
+        raise ValueError('given.firestore_packed: gzip+base64 only, and not beside given.firestore')
+    import base64
+    import gzip
+
+    return json.loads(gzip.decompress(base64.b64decode(packed['data'])))
+
+
+def _seed_side_stores(given: dict, fake_redis, project: str) -> None:
+    for key, value in (given.get('redis') or {}).items():
+        if not isinstance(value, str):
+            raise ValueError(f'given.redis[{key!r}] must be a string value')
+        fake_redis.set(key.replace(PROJECT, project), value)
+    for key, entry in given.get('intake_refusals', {}).items():
+        if entry['type'] == 'hash':
+            fake_redis.hset(key, mapping=entry['value'])
+            fake_redis.expire(key, entry['ttl'])
+        elif entry['type'] == 'zset':
+            fake_redis.zadd(key, dict(entry['value']))
+    for key, members in (given.get('redis_sets') or {}).items():
+        if not isinstance(members, list) or any(not isinstance(member, str) for member in members):
+            raise ValueError(f'given.redis_sets[{key!r}] must be a list of strings')
+        if members:
+            fake_redis.sadd(key, *members)
+    for key, scores in (given.get("redis_zsets") or {}).items():
+        if scores:
+            fake_redis.zadd(key, scores)
+    for key, entries in (given.get('redis_hashes') or {}).items():
+        fake_redis.hset(key, mapping=entries)
+    if (given.get('env') or {}).get('BUCKET_SPEECH_PROFILES'):
+        # Keep the SDK's blob name validation even with a local signer.
+        from fakes.storage import FakeBucket
+        from google.cloud.storage.blob import Blob
+
+        original_blob = FakeBucket.blob
+
+        def speech_blob(bucket, name):
+            return original_blob(bucket, Blob(name, bucket).name)
+
+        FakeBucket.blob = speech_blob
+    if (given.get('env') or {}).get('BUCKET_PRIVATE_CLOUD_SYNC') == 'voice-fixture':
+        from fakes.storage import FakeBlob
+        from google.cloud.exceptions import NotFound
+
+        download = FakeBlob.download_as_bytes
+
+        def cache_bytes(blob, *args, **kwargs):
+            try:
+                return download(blob, *args, **kwargs)
+            except FileNotFoundError as error:
+                raise NotFound(blob.name) from error
+
+        FakeBlob.download_as_bytes = cache_bytes
+    if given.get('objects'):
+        from fakes.storage import FakeStorageClient
+
+        for name, body in given['objects'].items():
+            bucket, _, blob = name.partition('/')
+            if 'base64' in body:
+                import base64
+
+                data = base64.b64decode(body['base64'], validate=True)
+            else:
+                data = body.get('text', '')
+            FakeStorageClient().bucket(bucket).blob(blob).upload_from_string(data)
+
+
+# Emitters: each adds one field to `then`. An emitter is one function, registered with
+# `@emitter('<field>')`. It is called after `given` is seeded and before the request, with the
+# case's `Run`; it may install wrappers then, and returns a `finish()` that is called after
+# quiesce while the frozen clock still holds. `finish()` returns the field's value, or None to
+# leave the field out (so a case that has nothing to say keeps its old bytes).
+Run = SimpleNamespace  # case, project, app, fake_redis, emulator
+EMITTERS: dict[str, Any] = {}
+
+
+def emitter(field: str):
+    def register(start):
+        if field in EMITTERS:
+            raise ValueError(f'emitter {field!r} is registered twice')
+        EMITTERS[field] = start
+        return start
+
+    return register
+
+
+def _redis_state(fake_redis) -> dict[str, Any]:
+    """Every key with its value and remaining TTL in whole seconds (-1: none). Strings are
+    text; sets are sorted lists; hashes are objects; lists and sorted sets keep their order."""
+    out: dict[str, Any] = {}
+    for raw in fake_redis.keys('*'):
+        key = raw.decode('utf-8')
+        kind = fake_redis.type(raw).decode('utf-8')
+        if kind == 'string':
+            value: Any = fake_redis.get(raw).decode('utf-8')
+        elif kind == 'set':
+            value = sorted(member.decode('utf-8') for member in fake_redis.smembers(raw))
+        elif kind == 'hash':
+            value = {k.decode('utf-8'): v.decode('utf-8') for k, v in fake_redis.hgetall(raw).items()}
+        elif kind == 'list':
+            value = [item.decode('utf-8') for item in fake_redis.lrange(raw, 0, -1)]
+        elif kind == 'zset':
+            value = [[m.decode('utf-8'), s] for m, s in fake_redis.zrange(raw, 0, -1, withscores=True)]
+        else:
+            value = {'$type': kind}
+        out[key] = {'type': kind, 'value': value, 'ttl': int(fake_redis.ttl(raw))}
+    return out
+
+
+def redis_changes(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
+    """Keys the request wrote (value, type or a reset TTL) or deleted (null). A TTL that only
+    ran down while the request ran is not a write."""
+    out: dict[str, Any] = {}
+    for key, entry in after.items():
+        old = before.get(key)
+        if (
+            old is None
+            or old['type'] != entry['type']
+            or old['value'] != entry['value']
+            or entry['ttl'] > old['ttl'] >= 0
+        ):
+            out[key] = entry
+    for key in before:
+        if key not in after:
+            out[key] = None
+    return out
+
+
+emitter('fair_use_metrics')(fair_use_metrics)
+emitter('diagnostic_objects')(diagnostic_objects)
+emitter('chat_events')(chat_events)
+
+
+@emitter('redis_changed')
+def _redis_changed(run: Run):
+    """Every Redis key the request wrote or deleted. A key or value naming the run's own
+    emulator project carries `<project>` instead, which a Go replay substitutes the same way."""
+    given = run.case['given']
+    # fakeredis uses time.time for expiry. Seed and observe on the same clock as the request.
+    ttl = given.get('redis_ttl') if run.case['unit'].startswith('synchttp-audio-') else None
+    with _request_clock(parse_instant(given['clock'])) if ttl else nullcontext():
+        for key, seconds in (ttl or {}).items():
+            run.fake_redis.expire(key, seconds)
+        before = _redis_state(run.fake_redis)
+
+    def finish():
+        after = _redis_state(run.fake_redis)
+        written = redis_changes(before, after)
+        if run.case.get('unit') == 'app-notification':
+            # A full persistent bucket only acquires an expiry on refusal.
+            for key, old in before.items():
+                if old['ttl'] == -1 and key in after and after[key]['ttl'] >= 0:
+                    written[key] = after[key]
+        return json.loads(json.dumps(written).replace(run.project, PROJECT)) if written else None
+
+    return finish
+
+
+@emitter('speech_objects_after')
+def _speech_objects_after(run: Run):
+    if run.case.get('unit') not in ('speakers-delete', 'speakers-sample', 'speakers-unexpand'):
+        return lambda: None
+    from fakes.storage import FakeStorageClient
+
+    bucket = FakeStorageClient().bucket(run.case['given']['env']['BUCKET_SPEECH_PROFILES'])
+    return lambda: sorted(blob.name for blob in bucket.list_blobs())
+
+
+@emitter('redis_after')
+def _redis_after(run: Run):
+    """The values of `given.redis_observe`, null for an absent key."""
+    keys = run.case['given'].get('redis_observe') or []
+
+    def finish():
+        if not keys:
+            return None
+        values = {key: run.fake_redis.get(key) for key in keys}
+        return {key: value.decode('utf-8') if value is not None else None for key, value in values.items()}
+
+    return finish
+
+
+@emitter('taps')
+def _taps(run: Run):
+    """The conversations read stack's component boundaries (conv_taps.py); other units: none."""
+    from .conv_taps import start
+
+    return start(run)
+
+
+def _quiesce(cost: _Cost, baseline: set) -> bool:
+    """Wait until no executor has work, no new thread is alive and the Firestore counters are still."""
+    import utils.executors as executors
+
+    deadline = time.monotonic() + QUIESCE_SECONDS
+    stable, last = 0, -1
+    while time.monotonic() < deadline:
+        busy = False
+        for executor in executors._ALL_EXECUTORS:
+            queue = getattr(executor, '_work_queue', None)
+            workers = getattr(executor, '_threads', None) or ()
+            idle = getattr(getattr(executor, '_idle_semaphore', None), '_value', len(workers))
+            if (queue is not None and queue.qsize() > 0) or idle < len(workers):
+                busy = True
+        pooled = {t for executor in executors._ALL_EXECUTORS for t in (getattr(executor, '_threads', None) or ())}
+        strays = [
+            t for t in threading.enumerate() if not t.daemon and t.is_alive() and t not in baseline and t not in pooled
+        ]
+        now = cost.total()
+        stable = stable + 1 if not busy and not strays and now == last else 0
+        last = now
+        if stable >= 3:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def _mask_server_time(value: Any, window: tuple[float, float], hits: list[str], pointer: str = '') -> Any:
+    """Replace every instant that lies inside the real execution window with one sentinel.
+
+    The clock is frozen, so a stored or returned instant near the real time can only come
+    from the store's server timestamp or from `time.time()`. Each hit is reported; the case
+    must name the rule that excuses it.
+    """
+    low, high = window[0] - 2.0, window[1] + 2.0
+
+    def inside(seconds: float) -> bool:
+        return low <= seconds <= high
+
+    if isinstance(value, dict):
+        if set(value) == {'timestampValue'} and isinstance(value['timestampValue'], str):
+            if inside(parse_instant(value['timestampValue']).timestamp()):
+                hits.append(pointer)
+                return {'timestampValue': SERVER_TIME}
+            return value
+        return {k: _mask_server_time(v, window, hits, f'{pointer}/{_escape(k)}') for k, v in value.items()}
+    if isinstance(value, list):
+        return [_mask_server_time(v, window, hits, f'{pointer}/{i}') for i, v in enumerate(value)]
+    if isinstance(value, str) and ISO_TIME.match(value):
+        try:
+            instant = parse_instant(value)
+        except ValueError:
+            # A validation error can echo a timestamp with an invalid hour.
+            return value
+        if inside(instant.timestamp()):
+            hits.append(pointer)
+            return SERVER_TIME
+    if isinstance(value, str) and EPOCH_NANOS.search(value):
+        # A Redis value can embed `time.time_ns()`, which the frozen clock does not cover.
+        def masked(match: re.Match) -> str:
+            if not inside(int(match.group(0)) / 1e9):
+                return match.group(0)
+            hits.append(pointer)
+            return SERVER_TIME
+
+        return EPOCH_NANOS.sub(masked, value)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if inside(float(value)) or inside(float(value) / 1000.0):
+            hits.append(pointer)
+            return SERVER_TIME
+    return value
+
+
+def _escape(key: str) -> str:
+    return key.replace('~', '~0').replace('/', '~1')
+
+
+def _response_headers(response) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for name, value in response.headers.multi_items():
+        name = name.lower()
+        if name in TRANSPORT_HEADERS:
+            continue
+        out[name] = f'{out[name]}, {value}' if name in out else value
+    return out
+
+
+def _response_body(response, unit=None) -> Any:
+    if not response.content:
+        return None
+    if 'json' in response.headers.get('content-type', ''):
+        return response.json()
+    if unit == 'synchttp-audio-file' and response.status_code in (200, 206):
+        return {'$sha256': hashlib.sha256(response.content).hexdigest()}
+    return {'$text': response.text}
+
+
+def _request_args(when: dict) -> dict:
+    request: dict[str, Any] = {
+        'params': [tuple(pair) for pair in when.get('query') or []],
+        'headers': [tuple(pair) for pair in when.get('headers') or []],
+    }
+    if when['path'] == '/download':
+        request['follow_redirects'] = False
+    bodies = [field for field in ('text', 'body', 'json') if when.get(field) is not None]
+    if len(bodies) > 1:
+        raise ValueError('when.text, when.body and when.json are mutually exclusive')
+    if bodies:
+        field = bodies[0]
+        if field == 'json':
+            request['json'] = when[field]
+        else:
+            request['content'] = when[field].encode('utf-8')
+    return request
+
+
+@contextmanager
+def _redis_outage(fake_redis):
+    pool = fake_redis.connection_pool
+    connection = pool.get_connection('PING')
+    server = connection._server
+    pool.release(connection)
+    connected = server.connected
+    server.connected = False
+    try:
+        yield
+    finally:
+        server.connected = connected
+
+
+@contextmanager
+def _request_clock(instant: _dt.datetime):
+    from grpc import _channel, _common, _utilities
+
+    # gRPC compares Python's absolute deadlines with the native wall clock.
+    real_time = SimpleNamespace(**vars(time))
+    with ExitStack() as stack:
+        for module in (_channel, _common, _utilities):
+            stack.enter_context(patch.object(module, 'time', real_time))
+        stack.enter_context(patch.object(time, 'time', instant.timestamp))
+        yield
+
+
+def _csat_clock(module, instant: _dt.datetime):
+    return patch.object(module, 'time', SimpleNamespace(time=instant.timestamp))
+
+
+def run_case(case: dict, project: str, emulator_host: str) -> dict:
+    """Record one case. Returns {'then': ..., 'errors': [...]}; errors means not admitted."""
+    given, when = case['given'], case['when']
+    unit = case['unit']
+    request = _request_args(when)
+    if unit == 'synchttp-audio-file':
+        request['follow_redirects'] = False
+    clock = parse_instant(given.get('clock') or DEFAULT_CLOCK)
+    if abs(clock.timestamp() - time.time()) < 86400:
+        return {
+            'then': None,
+            'errors': ['given.clock is within a day of the real time; pick a fixed past or future instant'],
+        }
+    freeze_clock(clock)
+    seed_ids(int(given.get('id_seed') or 1))
+
+    emulator = Emulator(emulator_host, project)
+    stub = ProviderStub(given.get('providers') or [])
+    blocked, cost = _Blocked(), _Cost()
+    try:
+        from testing.firestore_operation_meter import install_firestore_meter, measure
+
+        install_firestore_meter()
+        _count_query_shape(cost)
+        env = given.get('env')
+        if unit == 'chat-data' and given.get('history_payload'):
+            env = {**(env or {}), 'OMI_FLAGS_FIRESTORE_PROJECT': project}
+        app, fake_redis = _hermetic_app(project, stub, blocked, unit, env)
+        if unit.startswith('app-'):
+            configure_apps(unit, when, clock, cost, stub)
+        if unit == 'convwrite' and given.get('history_rule'):
+            from utils import omi_flags
+
+            key = 'free-history-30d'
+            flag = omi_flags.FlagRule(key, active=True, rollout_percentage=100, payload=given['history_rule'])
+            omi_flags.snapshot = lambda: omi_flags.Snapshot(1, {key: flag})
+            omi_flags.snapshot_age_seconds = lambda: 0.0
+
+        if unit == 'speakers-picker' and (payload := given.get('env', {}).get('PICKER_HISTORY_FIXTURE')):
+            # One process per case. Supply only the cached flag snapshot.
+            from utils import omi_flags
+
+            key = 'free-history-30d'
+            rule = omi_flags.FlagRule(key, active=True, rollout_percentage=100, payload=payload)
+            omi_flags.snapshot = lambda: omi_flags.Snapshot(1, {key: rule})
+            omi_flags.snapshot_age_seconds = lambda: 0.0
+
+        if edit := (given.get('env') or {}).get('PARITY_TASK_EDIT'):
+            from .task_edits import install
+
+            install(edit)
+
+        if any(row['lane'] == 'reminder.fcm' for row in stub.rows):
+            from firebase_admin import _http_client, messaging
+            from google.auth.credentials import AnonymousCredentials
+
+            service = messaging._get_messaging_service(None)
+            service._fcm_url = stub.url + '/v1/projects/demo-tasks/messages:send'
+            service._client = _http_client.JsonHttpClient(credential=AnonymousCredentials())
+
+        if unit in {'synchttp-capture-upload', 'synchttp-capture-intake'}:
+            from routers import sync
+
+            prepare = sync.prepare_sync_uploads
+
+            def observe(files, uid):
+                for member in files:
+                    pos = member.file.tell()
+                    digest = hashlib.sha256(member.file.read()).hexdigest()
+                    member.file.seek(pos)
+                    stub.calls.append(dict(lane='sync.intake', method='POST', path=member.filename, body_sha256=digest))
+                return prepare(files, uid)
+
+            sync.prepare_sync_uploads = observe
+        if unit.startswith('synchttp-audio-') and given.get('rule'):
+            from utils import omi_flags
+
+            key = 'free-history-30d'
+            rule = omi_flags.FlagRule.from_doc(key, given['rule'])
+            omi_flags.snapshot = lambda: omi_flags.Snapshot(version=1, rules={key: rule})
+            omi_flags.snapshot_age_seconds = lambda: 0
+
+        if (
+            unit in ('memory-list', 'convwrite') and ['Authorization', 'Bearer synthetic-owner'] in when['headers']
+        ) or (
+            unit in ('dream-cohort', 'fair-use', 'device-diagnostics')
+            and ['Authorization', 'Bearer synthetic-uid-test-w1'] in when['headers']
+        ):
+            # Only the external token verifier is stubbed. Exercise the real owner check.
+            from unittest.mock import Mock
+
+            from firebase_admin import auth
+
+            auth.verify_id_token = Mock(return_value={'uid': 'uid-test-w1'})
+
+        if unit == 'chat-data' and when['path'] == '/v2/messages/share':
+            from firebase_admin import auth
+
+            def directory_user(uid):
+                assert uid == 'uid-test-w1'
+                return SimpleNamespace(uid=uid, email=None, email_verified=False, phone_number=None,
+                                       display_name=given.get('firebase_name'), photo_url=None, disabled=False)
+
+            auth.get_user = directory_user
+
+        # A seeded document's update time is a server timestamp too; under load seeding runs
+        # seconds before the request, so the masked window starts here.
+        seeded = time.time()
+        emulator.clear()
+        emulator.seed(given_documents(given))
+        if unit == 'chat-data' and given.get('history_payload'):
+            emulator.seed({
+                'omi_flags_meta/state': {'fields': {'version': {'integerValue': '1'}}},
+                'omi_flags/free-history-30d': {'fields': {
+                    'active': {'booleanValue': True},
+                    'rollout_percentage': {'integerValue': '100'},
+                    'payload': {'stringValue': given['history_payload']},
+                }},
+            })
+        if unit == 'budget-choice':
+            from utils import held_content_cohort
+
+            # Complete the initial cohort refresh before the request, using the seeded emulator.
+            held_content_cohort.runtime_cohort = held_content_cohort.RuntimeCohort(
+                submit=lambda fn, *args: fn(*args)
+            )
+            held_content_cohort.runtime_cohort.tokens()
+        _seed_side_stores(given, fake_redis, project)
+        before = emulator.dump()
+        run = Run(case=case, project=project, app=app, fake_redis=fake_redis, emulator=emulator)
+        finishers = {field: start(run) for field, start in EMITTERS.items()}
+
+        import logging
+
+        from fastapi.testclient import TestClient
+
+        logging.disable(logging.CRITICAL)
+        if given.get('disconnect'):
+            app = disconnect_at(app, stub, given['disconnect'])
+        client = TestClient(app, raise_server_exceptions=False)
+        baseline = set(threading.enumerate())
+        started = time.time()
+        with ExitStack() as stack:
+            patch_chat_requests(stack, unit, given)
+            if unit == 'task-provider' and given.get('deletion_at_expiry_check'):
+                from utils import task_integrations_ops
+
+                check_token = task_integrations_ops.ensure_valid_oauth_token
+
+                async def delete_then_check(*args, **kwargs):
+                    # The connection has been read, but no provider request has started.
+                    emulator.seed(given['deletion_at_expiry_check'])
+                    return await check_token(*args, **kwargs)
+
+                stack.enter_context(patch.object(task_integrations_ops, 'ensure_valid_oauth_token', delete_then_check))
+            if unit in ('speakers-delete', 'speakers-restore', 'speakers-settings'):
+                # Only the synthetic fixture's nonce source changes. Keep the real
+                # sealing, token and receipt code, and leave process randomness alone.
+                from random import Random
+
+                module = 'database.recurring_voices' if unit == 'speakers-delete' else 'utils.encryption'
+                fixture_os = stack.enter_context(patch(f'{module}.os', wraps=os))
+                fixture_os.urandom.side_effect = Random(case['id']).randbytes
+            if unit == 'x-account':
+                random = stack.enter_context(patch('utils.x_connector.secrets'))
+                random.token_bytes.side_effect = bytes
+                random.token_urlsafe.return_value = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+            if unit in ('task-oauth', 'integration-url'):
+                stack.enter_context(patch('secrets.token_urlsafe', return_value='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'))
+            if unit in ('entity-pages', 'conversation-entities') and os.getenv('PARITY_HISTORY_PAYLOAD'):
+                from types import SimpleNamespace
+                from utils.conversations.history_gate import FLAG_KEY, omi_flags
+
+                flag = SimpleNamespace(enabled=True, payload=os.environ['PARITY_HISTORY_PAYLOAD'])
+                snapshot = SimpleNamespace(rules={FLAG_KEY: flag})
+                stack.enter_context(patch.object(omi_flags, 'snapshot', return_value=snapshot))
+                stack.enter_context(patch.object(omi_flags, 'evaluate', return_value=flag))
+                stack.enter_context(patch.object(omi_flags, 'snapshot_age_seconds', return_value=0))
+            if unit in ('conversation-entities', 'review') and ['Authorization', 'Bearer invalid'] in when['headers']:
+                from firebase_admin import auth
+
+                stack.enter_context(patch.dict(os.environ, LOCAL_DEVELOPMENT='false'))
+                stack.enter_context(patch.object(auth, 'verify_id_token', side_effect=auth.InvalidIdTokenError('fixture')))
+            if unit in ('developer-keys', 'developer-key-writes'):
+                from firebase_admin import auth
+
+                if unit == 'developer-key-writes' and when['method'] == 'POST':
+                    # With testing/cryptotest seed 7, apid draws the request ID before the key.
+                    stack.enter_context(patch('secrets.token_hex', return_value='04427c9053d9a667be544c14e69fa482'))
+
+                def fixture_identity(token):
+                    if token != 'fixture-uid-test-w1':
+                        raise ValueError('unknown test token')
+                    return {'uid': 'uid-test-w1'}
+
+                stack.enter_context(patch.object(auth, 'verify_id_token', fixture_identity))
+            if unit == 'telemetry':
+                from database import csat
+
+                stack.enter_context(_csat_clock(csat, clock))
+            if given.get('clock'):
+                stack.enter_context(_request_clock(clock))
+            stack.enter_context(measure(cost))
+            # The outage covers the request and its background work; the emitters read the
+            # fake afterwards, as they do for every other case.
+            with _redis_outage(fake_redis) if given.get('redis_down') else nullcontext():
+                response = client.request(when['method'], when['path'], **request)
+                if given.get('disconnect') and not app.fired:
+                    raise AssertionError('disconnect point never reached')
+                quiet = _quiesce(cost, baseline)
+            # Emitters finish before the frozen `time.time` is released: fakeredis stamps each
+            # expiry on that clock, so a key written with a TTL reads as expired on the real one.
+            emitted = {field: finish() for field, finish in finishers.items()}
+        finished = time.time()
+        after = emulator.dump()
+        if stub.calls and all(call['lane'] == 'reminder.fcm' for call in stub.calls):
+            stub.calls.sort(key=lambda call: call['body_sha256'])
+    finally:
+        stub.close()
+
+    errors: list[str] = []
+    if not quiet:
+        errors.append(f'background work did not finish within {QUIESCE_SECONDS:.0f}s: not deterministic')
+    errors.extend(f'outbound network attempt: {attempt}' for attempt in blocked.attempts)
+    errors.extend(f'provider call matched no given.providers row: {c["method"]} {c["path"]}' for c in stub.unmatched)
+
+    # Independent chunk downloads can finish in either order.
+    if unit == 'synchttp-audio-file' and any('/o/chunks%2F' in call['path'] for call in stub.calls):
+        stub.calls.sort(key=lambda call: call['path'])
+    hits: list[str] = []
+    window = (min(seeded, started), finished)
+    then = {
+        'status': response.status_code,
+        'headers': _response_headers(response),
+        'body': _mask_server_time(_response_body(response, unit), window, hits, '/body'),
+        'firestore_after': _mask_server_time(changed_documents(before, after), window, hits, '/firestore_after'),
+        'effects': stub.calls,
+        'cost': {**cost.summary(), 'llm_calls': stub.llm_calls(), 'llm_prompt_bytes': stub.prompt_bytes},
+    }
+    if unit == 'entity-pages':
+        reveal_offers(then['firestore_after'])
+    for field, value in emitted.items():
+        if value is not None:
+            then[field] = _mask_server_time(value, window, hits, '/' + field)
+    if hits and 'server-timestamp-in-window' not in (case.get('normalize') or []):
+        errors.append(
+            'a value follows the real clock, not given.clock, at ' + ', '.join(sorted(hits)[:5]) + '. If it is the '
+            "store's server timestamp, add \"server-timestamp-in-window\" to the case's normalize list; "
+            'otherwise the behaviour is not deterministic and cannot be a case'
+        )
+    return {'then': then, 'errors': errors}
+
+
+def reveal_offers(documents):
+    """Compare decrypted offer fields. The random envelope nonce differs on every write."""
+    from utils.encryption import decrypt
+
+    for path, doc in documents.items():
+        if '/review_answers/' not in path or not doc:
+            continue
+        for name in ('item', 'source'):
+            wrapper = doc['fields'][name]['mapValue']['fields']['review_encrypted_v1']
+            raw = wrapper.pop('stringValue')
+            wrapper['decoded'] = json.loads(decrypt(raw, path.split('/')[1]))

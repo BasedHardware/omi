@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+from google.api_core import exceptions as api_exceptions
 from google.api_core import retry as api_retry
 
 os.environ.setdefault(
@@ -114,8 +115,13 @@ def _install_route_stubs(monkeypatch):
 
     client_mod = types.ModuleType('database._client')
     client_mod.get_firestore_client = MagicMock()
+    client_mod.get_data_plane_firestore_client = MagicMock(side_effect=AssertionError('Unexpected data read'))
     client_mod.document_id_from_seed = MagicMock(return_value='test-document-id')
     monkeypatch.setitem(sys.modules, 'database._client', client_mod)
+
+    atom_keyword_index_mod = types.ModuleType('utils.memory.atom_keyword_index')
+    atom_keyword_index_mod.keyword_search_memory_ids = MagicMock(return_value=[])
+    monkeypatch.setitem(sys.modules, 'utils.memory.atom_keyword_index', atom_keyword_index_mod)
 
     executors_mod = types.ModuleType('utils.executors')
     executors_mod.db_executor = object()
@@ -132,10 +138,6 @@ def _install_route_stubs(monkeypatch):
     google_mod.__path__ = []
     google_api_core_mod = types.ModuleType('google.api_core')
     google_api_core_mod.__path__ = []
-    google_api_exceptions_mod = types.ModuleType('google.api_core.exceptions')
-    google_api_exceptions_mod.AlreadyExists = type('AlreadyExists', (Exception,), {})
-    google_api_exceptions_mod.Conflict = type('Conflict', (Exception,), {})
-    google_api_exceptions_mod.NotFound = type('NotFound', (Exception,), {})
     google_auth_mod = types.ModuleType('google.auth')
     google_auth_mod.__path__ = []
     google_transport_mod = types.ModuleType('google.auth.transport')
@@ -153,7 +155,7 @@ def _install_route_stubs(monkeypatch):
     firestore_v1_mod = types.ModuleType('google.cloud.firestore_v1')
     firestore_v1_mod.FieldFilter = MagicMock()
     firestore_v1_mod.transactional = lambda fn: fn
-    google_api_core_mod.exceptions = google_api_exceptions_mod
+    google_api_core_mod.exceptions = api_exceptions
     google_api_core_mod.retry = api_retry
     google_transport_mod.requests = google_requests_mod
     google_auth_mod.transport = google_transport_mod
@@ -164,7 +166,7 @@ def _install_route_stubs(monkeypatch):
     google_mod.cloud = google_cloud_mod
     monkeypatch.setitem(sys.modules, 'google', google_mod)
     monkeypatch.setitem(sys.modules, 'google.api_core', google_api_core_mod)
-    monkeypatch.setitem(sys.modules, 'google.api_core.exceptions', google_api_exceptions_mod)
+    monkeypatch.setitem(sys.modules, 'google.api_core.exceptions', api_exceptions)
     monkeypatch.setitem(sys.modules, 'google.api_core.retry', api_retry)
     monkeypatch.setitem(sys.modules, 'google.auth', google_auth_mod)
     monkeypatch.setitem(sys.modules, 'google.auth.transport', google_transport_mod)
@@ -191,6 +193,7 @@ def _install_route_stubs(monkeypatch):
 
     log_sanitizer_mod = types.ModuleType('utils.log_sanitizer')
     log_sanitizer_mod.sanitize = lambda value: value
+    log_sanitizer_mod.hash_log_identifier = MagicMock(return_value='test-hash')
     monkeypatch.setitem(sys.modules, 'utils.log_sanitizer', log_sanitizer_mod)
 
 

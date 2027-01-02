@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional, cast
 
@@ -18,11 +18,19 @@ from utils.conversations.owner_attribution import (
     quote_source_attribution,
     speaker_role_projection,
 )
-from utils.prompts import extract_memories_prompt, extract_learnings_prompt, extract_memories_text_content_prompt
+from config.conversations_v3 import quality_guards_enabled
+from config.memory_l1_admission import memory_biography_guard_enabled
+from utils.prompts import (
+    extract_memories_prompt,
+    extract_memories_prompt_guarded,
+    extract_memories_text_content_prompt,
+)
 from utils.llms.memory import get_prompt_memories
 from utils.llm.temporal import current_date_for_uid
 from utils.llm.usage_tracker import Features, track_usage
 from .clients import get_llm
+from utils.llm import background_flex
+from utils.llm.model_config import FOREGROUND_REQUEST_TIMEOUT_SECONDS
 import logging
 
 logger = logging.getLogger(__name__)
@@ -154,6 +162,11 @@ LEGACY_TO_NEW_CATEGORY = {
 }
 
 
+def _extract_memories_prompt() -> Any:
+    """The guarded prompt while CONVERSATIONS_V3_QUALITY_GUARDS is on (default); main's prompt when off."""
+    return extract_memories_prompt_guarded if quality_guards_enabled() else extract_memories_prompt
+
+
 def extract_canonical_l1_memory_candidates(
     uid: str,
     source_id: str,
@@ -164,6 +177,7 @@ def extract_canonical_l1_memory_candidates(
     strict: bool = False,
     prompt_prefix: Optional[ConversationPromptPrefix] = None,
     rejected_memory_examples: Sequence[str] = (),
+    before_model_call: Callable[[], None] | None = None,
 ) -> List[CanonicalL1MemoryCandidate]:
     """Run the broad, source-aware L1 extractor without persisting archive routes.
 
@@ -184,7 +198,7 @@ def extract_canonical_l1_memory_candidates(
     # Imported here rather than at module load: the renderer pulls in ``database.auth``,
     # and ``utils.llm.memories`` must stay importable under the stubbed ``database`` package
     # the memory-validation unit tests install.
-    from utils.conversations.transcript_for_llm import memory_transcript_from_segments
+    from utils.conversations.transcript_for_llm import memory_transcript_from_segments, owner_voice_unlabelled
 
     content = memory_transcript_from_segments(segments, user_name=user_name, people=people)
     if not content or not content.strip():
@@ -209,7 +223,13 @@ def extract_canonical_l1_memory_candidates(
         prompt_prefix=prompt_prefix,
         prompt_cache_enabled=shared_conversation_cache_supported(),
         rejected_memory_examples=tuple(rejected_memory_examples),
+        before_model_call=before_model_call,
+        infer_owner=owner_voice_unlabelled(segments),
     )
+    # Deferred for the same reason as the transcript renderer above.
+    from utils.llm.known_spellings import canonicalize_known_terms
+
+    fix_names = memory_biography_guard_enabled()
     candidates: List[CanonicalL1MemoryCandidate] = []
     for item in items:
         quotes = list(getattr(item, "evidence_quotes", None) or [])
@@ -220,7 +240,8 @@ def extract_canonical_l1_memory_candidates(
         )
         candidates.append(
             CanonicalL1MemoryCandidate(
-                content=item.text,
+                # Quotes stay verbatim: they bind the claim to its segments.
+                content=canonicalize_known_terms(uid, item.text) if fix_names else item.text,
                 archive_class=item.archive_class,
                 source_refs=list(getattr(item, "source_refs", None) or []),
                 source_id=source_id,
@@ -267,7 +288,7 @@ def new_memories_extractor(
         language_instruction = _get_language_instruction(uid, language)
         parser = PydanticOutputParser(pydantic_object=HighRecallMemories if high_recall else Memories)
         with track_usage(uid, Features.MEMORIES):
-            chain = extract_memories_prompt | get_llm('memories') | parser
+            chain = _extract_memories_prompt() | get_llm('memories') | parser
             response: Memories | HighRecallMemories = chain.invoke(
                 {
                     'user_name': user_name,
@@ -376,6 +397,14 @@ def extract_memory_log_from_text(
         return None
 
 
+def _flex_deadline() -> float | None:
+    """Inside a background memory Flex scope the gateway may hold the reply for the whole budget (Flex, then the
+    Standard reserve), so wait as long as memory L1 does instead of the 15s background first-byte deadline."""
+    if background_flex.budget_ms('memories') > 0:
+        return FOREGROUND_REQUEST_TIMEOUT_SECONDS
+    return None
+
+
 def extract_memories_from_text(
     uid: str,
     text: str,
@@ -388,6 +417,7 @@ def extract_memories_from_text(
     strict: bool = False,
     llm: Optional[Any] = None,
     known_spellings: str = '',
+    before_model_call: Callable[[], None] | None = None,
 ) -> List[Memory]:
     """Extract memories from external integration text sources like email, posts, messages"""
     if user_name is None or memories_str is None:
@@ -401,30 +431,17 @@ def extract_memories_from_text(
         if known_spellings:
             language_instruction += f'\n\n{known_spellings}'
         parser = PydanticOutputParser(pydantic_object=MemoriesByTexts)
-        with track_usage(uid, Features.MEMORIES):
-            prompt_input = {
-                'user_name': user_name,
-                'text_content': text,
-                'text_source': text_source,
-                'memories_str': memories_str,
-                'language_instruction': language_instruction,
-                'current_date': content_date or current_date_for_uid(uid),
-                'format_instructions': parser.get_format_instructions(),
-            }
-            if llm is None:
-                chain = extract_memories_text_content_prompt | get_llm('memories') | parser
-                response: MemoriesByTexts = chain.invoke(prompt_input)
-            else:
-                prompt_value = extract_memories_text_content_prompt.invoke(prompt_input)
-                response = parser.invoke(llm.invoke(prompt_value))
-
-        # Ensure all new memories use the new category format
-        memories = response.to_memories()
-        for memory in memories:
-            if memory.category in LEGACY_TO_NEW_CATEGORY:
-                memory.category = LEGACY_TO_NEW_CATEGORY[memory.category]
-
-        return memories
+        prompt_input = {
+            'user_name': user_name,
+            'text_content': text,
+            'text_source': text_source,
+            'memories_str': memories_str,
+            'language_instruction': language_instruction,
+            'current_date': content_date or current_date_for_uid(uid),
+            'format_instructions': parser.get_format_instructions(),
+        }
+        prompt_value = extract_memories_text_content_prompt.invoke(prompt_input)
+        model = llm if llm is not None else get_llm('memories', request_timeout=_flex_deadline())
     except Exception as e:
         logger.error("Error extracting facts from %s: %s", text_source, type(e).__name__)
         from utils.memory.promotion_flex import PromotionFlexDeferred
@@ -435,49 +452,28 @@ def extract_memories_from_text(
             raise MemoryExtractionError("external_text_memory_extractor") from e
         return []
 
-
-class Learnings(BaseModel):
-    result: List[str] = Field(
-        min_length=0,
-        max_length=2,
-        description="List of **new** learnings. If any",
-        default=[],
-    )
-
-
-def new_learnings_extractor(
-    uid: str,
-    segments: List[TranscriptSegment],
-    user_name: Optional[str] = None,
-    learnings_str: Optional[str] = None,
-    language: Optional[str] = None,
-) -> List[Memory]:
-    if user_name is None or learnings_str is None:
-        user_name, learnings_str = get_prompt_memories(uid)
-
-    person_ids = list(set([s.person_id for s in segments if s.person_id]))
-    people = Person.deserialize_many_safe(users_db.get_people_by_ids(uid, person_ids)) if person_ids else []
-    content = TranscriptSegment.segments_as_string(segments, user_name=user_name, people=people)
-    if not content or len(content) < 100:
-        return []
+    # The prompt and model are ready. Recheck source authority immediately before
+    # sending transcript content to the provider; errors here must escape so a
+    # fenced or unavailable authority cannot be mistaken for an empty extraction.
+    if before_model_call is not None:
+        before_model_call()
 
     try:
-        language_instruction = _get_language_instruction(uid, language)
-        parser = PydanticOutputParser(pydantic_object=Learnings)
         with track_usage(uid, Features.MEMORIES):
-            chain = extract_learnings_prompt | get_llm('learnings') | parser
-            response: Learnings = chain.invoke(
-                {
-                    'user_name': user_name,
-                    'conversation': content,
-                    'learnings_str': learnings_str,
-                    'language_instruction': language_instruction,
-                    'format_instructions': parser.get_format_instructions(),
-                }
-            )
-        return list(map(lambda x: Memory(content=x, category=MemoryCategory.interesting), response.result))
+            response: MemoriesByTexts = parser.invoke(model.invoke(prompt_value))
+        memories = response.to_memories()
+        for memory in memories:
+            if memory.category in LEGACY_TO_NEW_CATEGORY:
+                memory.category = LEGACY_TO_NEW_CATEGORY[memory.category]
+        return memories
     except Exception as e:
-        logger.error(f'Error extracting new facts: {e}')
+        logger.error("Error extracting facts from %s: %s", text_source, type(e).__name__)
+        from utils.memory.promotion_flex import PromotionFlexDeferred
+
+        if isinstance(e, PromotionFlexDeferred):
+            raise
+        if strict:
+            raise MemoryExtractionError("external_text_memory_extractor") from e
         return []
 
 

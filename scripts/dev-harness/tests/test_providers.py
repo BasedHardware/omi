@@ -18,7 +18,6 @@ def _real_env(api_key: str = "sk-local-dev-test-key") -> dict[str, str]:
     return {
         "PROVIDER_MODE": "real",
         "OPENAI_API_KEY": api_key,
-        "DEEPGRAM_API_KEY": "dg-local-dev-test-key",
         "GEMINI_API_KEY": "gemini-local-dev-test-key",
         "ANTHROPIC_API_KEY": "sk-ant-local-dev-test-key",
     }
@@ -52,7 +51,6 @@ def test_real_mode_reports_fingerprints_without_leaking_secrets() -> None:
     assert report.ok
     assert set(report.enabled_external_providers) == {
         "openai",
-        "deepgram",
         "gemini",
         "anthropic",
         "hosted-ml-local-http",
@@ -60,7 +58,6 @@ def test_real_mode_reports_fingerprints_without_leaking_secrets() -> None:
     assert report.fingerprints["openai"] == providers.secret_fingerprint(env["OPENAI_API_KEY"])
     rendered = "\n".join(providers.status_lines(report))
     assert env["OPENAI_API_KEY"] not in rendered
-    assert env["DEEPGRAM_API_KEY"] not in rendered
     assert env["GEMINI_API_KEY"] not in rendered
     assert env["ANTHROPIC_API_KEY"] not in rendered
     assert "sha256:" in rendered
@@ -82,7 +79,7 @@ def test_production_vendors_are_optional_until_a_profile_requires_them() -> None
         item for item in profile.missing if "SONIOX" in item
     ]
     # With a profile's list, a provider outside it never blocks startup.
-    assert not any("DEEPGRAM_API_KEY" in item or "GEMINI_API_KEY" in item for item in profile.missing)
+    assert not any("ANTHROPIC_API_KEY" in item or "GEMINI_API_KEY" in item for item in profile.missing)
     complete = providers.provider_preflight(
         REPO_ROOT, env={**env, "SONIOX_API_KEY": "soniox-test-key"}, required_credentials=required
     )
@@ -90,6 +87,29 @@ def test_production_vendors_are_optional_until_a_profile_requires_them() -> None
     assert {"openai", "modulate", "soniox"} <= set(complete.enabled_external_providers)
     rendered = "\n".join(providers.status_lines(complete))
     assert "modulate-test-key" not in rendered and "soniox-test-key" not in rendered
+
+
+def test_openai_alone_starts_real_mode_and_names_what_stays_off() -> None:
+    """Every phone path runs on OpenAI; Gemini and Anthropic only gate named secondary routes."""
+    report = providers.provider_preflight(REPO_ROOT, env={"PROVIDER_MODE": "real", "OPENAI_API_KEY": "sk-local-dev-test-key"})
+
+    assert report.ok, report.missing
+    assert set(report.enabled_external_providers) == {"openai", "hosted-ml-local-http"}
+    gemini = next(warning for warning in report.warnings if warning.startswith("GEMINI_API_KEY"))
+    anthropic = next(warning for warning in report.warnings if warning.startswith("ANTHROPIC_API_KEY"))
+    assert "/v2/tts/synthesize" in gemini
+    assert "/v2/chat/completions" in anthropic
+    for warning in (gemini, anthropic):
+        assert "phone" in warning and "OpenAI" in warning
+
+
+def test_deepgram_is_not_a_provider() -> None:
+    """Deepgram was retired from the backend (2026-08-27); the harness neither requires nor admits it."""
+    names = {spec.name for spec in providers.default_provider_specs(REPO_ROOT)}
+    assert "deepgram" not in names
+    report = providers.provider_preflight(REPO_ROOT, env={"PROVIDER_MODE": "real", "OPENAI_API_KEY": "sk-local-dev-test-key"})
+    assert not any("DEEPGRAM" in line for line in (*report.missing, *report.warnings))
+    assert "DEEPGRAM_API_KEY" not in config.SECRETS_FILE_ALLOWED_KEYS
 
 
 def test_endpoint_and_capability_allowlists() -> None:
@@ -219,10 +239,14 @@ def test_provider_secrets_injected_into_child_env(tmp_path: Path) -> None:
     cfg = config.load_config(repo, env=env, create_layout=True)
     child = config.child_env_for(cfg)
     desktop_child = config.desktop_backend_child_env_for(cfg)
-    for key in ("OPENAI_API_KEY", "DEEPGRAM_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"):
-        expected = config.parse_secrets_file(cfg).secrets[key]
+    parsed = config.parse_secrets_file(cfg)
+    for key in ("OPENAI_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"):
+        expected = parsed.secrets[key]
         assert child.get(key) == expected
         assert desktop_child.get(key) == expected
+    # A leftover Deepgram key is reported as ignored and never reaches a child process.
+    assert "DEEPGRAM_API_KEY" in parsed.ignored_keys
+    assert "DEEPGRAM_API_KEY" not in child and "DEEPGRAM_API_KEY" not in desktop_child
     assert secret not in "\n".join(
         providers.status_lines(providers.provider_preflight(repo, env=config.preflight_env(cfg)))
     )

@@ -62,7 +62,7 @@ COUNT_PROFILES = (
 
 
 def _list_profile(name: str, *, indexed_home: bool = False, **domains) -> CallerProfile:
-    return _profile(name, indexed_home=[indexed_home], **domains)
+    return _profile(name, indexed_home=[indexed_home], **{'home_cutoff': [None], 'home_branch': [None], **domains})
 
 
 WITHOUT_PHOTOS_PROFILES = (
@@ -78,7 +78,13 @@ WITHOUT_PHOTOS_PROFILES = (
     _list_profile(
         'main-list-default-or-multi-status', statuses=_MULTI_STATUS, sources=[[], ['omi']], **_DATES, **_SELECTORS
     ),
-    _list_profile('main-list-indexed-home', statuses=_MULTI_STATUS, sources=[[]], indexed_home=True),
+    # SCA-4102 hybrid default v3 Home: the indexed slice above the owner's cutoff, then the legacy tail.
+    _list_profile(
+        'main-list-home-recent', statuses=_MULTI_STATUS, sources=[[]], home_branch=['recent'], home_cutoff=[FROZEN_NOW]
+    ),
+    _list_profile(
+        'main-list-home-tail', statuses=_MULTI_STATUS, sources=[[]], home_branch=['tail'], home_cutoff=[FROZEN_NOW]
+    ),
     _list_profile('prior-meeting-context', start_date=[FROZEN_NOW], end_date=[FROZEN_LATER]),
     _list_profile('ai-profile-recent', start_date=[FROZEN_NOW - timedelta(days=7)], end_date=[FROZEN_NOW]),
     _list_profile('wrapped-2025', statuses=[['completed']], start_date=[FROZEN_NOW], end_date=[FROZEN_LATER]),
@@ -145,21 +151,19 @@ PHOTO_PROFILES = (
         **_DATES,
     ),
     _profile(
-        'daily-summary-test', photo=True, date_field=['started_at'], start_date=[FROZEN_NOW], end_date=[FROZEN_LATER]
-    ),
-    _profile(
-        'daily-summary-regenerate',
-        photo=True,
-        date_field=['started_at'],
-        start_date=[FROZEN_NOW],
-        end_date=[FROZEN_LATER],
-    ),
-    _profile(
         'daily-summary-generation',
         photo=True,
         date_field=['started_at'],
         start_date=[FROZEN_NOW],
         end_date=[FROZEN_LATER],
+    ),
+    _profile(
+        'daily-recap-inputs',
+        photo=True,
+        date_field=['started_at'],
+        start_date=[FROZEN_NOW],
+        end_date=[FROZEN_LATER],
+        metadata_only=[True],
     ),
     _profile(
         'open-loops-daily-pass',
@@ -184,8 +188,7 @@ PHOTO_PROFILES = (
         start_date=[FROZEN_NOW],
         end_date=[FROZEN_NOW],
     ),
-    _profile('persona-create', photo=True),
-    _profile('persona-update', photo=True),
+    _profile('persona-build', photo=True),
     _profile('goal-context', photo=True, statuses=[['completed']]),
     _profile('fair-use-classification', photo=True, start_date=[FROZEN_NOW]),
     _profile('speaker-prompts', photo=True, start_date=[FROZEN_NOW], end_date=[FROZEN_LATER]),

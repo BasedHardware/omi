@@ -26,22 +26,21 @@ jobs:
   plan-and-tag:
     runs-on: ubuntu-latest
     # The changelog approval wait is bounded at 25 minutes (see the wait step).
-    # Worst case is ~5 minutes of planning/checkout plus the wait plus ~5 minutes
-    # of merge/tag/dispatch, so 45 minutes keeps the job above the wait budget
-    # while staying inside the 60-minute Omi Bot App token lifetime.
+    # The merge queue is never waited on: a run either enqueues the changelog PR
+    # or tags one that already landed, well within the App token life.
     timeout-minutes: 45
     concurrency:
       group: desktop-release-planner-main
       cancel-in-progress: false
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
       - name: Generate Omi Bot token
         id: app-token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
         with:
           app-id: ${{ vars.OMI_BOT_APP_ID }}
           private-key: ${{ secrets.OMI_BOT_PRIVATE_KEY }}
@@ -64,14 +63,14 @@ jobs:
       # events for GITHUB_TOKEN, which leaves Codemagic no tag webhook to build.
       - name: Checkout with Omi Bot token
         if: steps.plan.outputs.should_release == 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           token: ${{ steps.app-token.outputs.token }}
 
       - name: Checkout exact releasable desktop source
         if: steps.plan.outputs.should_release == 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ steps.plan.outputs.source_sha }}
           fetch-depth: 0
@@ -104,8 +103,10 @@ jobs:
           echo "New version: $VERSION"
           echo "New tag    : $RELEASE_TAG"
 
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          {
+            echo "version=$VERSION"
+            echo "release_tag=$RELEASE_TAG"
+          } >> "$GITHUB_OUTPUT"
 
           # Consolidate unreleased changelog fragments into a versioned release
           TODAY=$(date -u +%Y-%m-%d)
@@ -136,6 +137,40 @@ jobs:
           # the planned-source branch tip is an orphan rewrite. Prefer a
           # main-reachable consolidate commit. Always drop consolidate dirt
           # before any branch checkout so reuse cannot fail on a dirty tree.
+          #
+          # Read open changelog PRs for this version before main: a PR that lands
+          # in between is then found on main instead of being opened twice.
+          OPEN_PR_PREFIX="changelog/v${VERSION}-"
+          # shellcheck disable=SC2016 # GraphQL variables, not shell expansions
+          OPEN_PR_JSON=$(gh api graphql \
+            -f owner="${GITHUB_REPOSITORY%/*}" \
+            -f name="${GITHUB_REPOSITORY#*/}" \
+            -f prefix="$OPEN_PR_PREFIX" \
+            -f query='query($owner: String!, $name: String!, $prefix: String!) {
+              repository(owner: $owner, name: $name) {
+                refs(refPrefix: "refs/heads/", query: $prefix, first: 100) {
+                  nodes {
+                    name
+                    associatedPullRequests(first: 5, states: OPEN, baseRefName: "main") {
+                      nodes { number headRefOid isInMergeQueue isCrossRepository autoMergeRequest { enabledAt } }
+                    }
+                  }
+                }
+              }
+            }')
+          # Accept only branch names this step generates. Prefer a queued PR,
+          # then the oldest.
+          OPEN_PR=$(jq -r --arg prefix "$OPEN_PR_PREFIX" '
+            [.data.repository.refs.nodes[]
+              | select(.name | startswith($prefix) and (ltrimstr($prefix) | test("^[0-9a-f]{12}(-recovery-[0-9]+)?$")))
+              | .name as $branch
+              | .associatedPullRequests.nodes[]
+              | select(.isCrossRepository | not)
+              | {number, head: .headRefOid, $branch, queued: (.isInMergeQueue or .autoMergeRequest != null)}]
+            | sort_by([(.queued | not), .number])
+            | (first // empty)
+            | "\(.number) \(.queued) \(.head) \(.branch)"' <<< "$OPEN_PR_JSON")
+
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
           git reset --hard HEAD
           git clean -fd -- desktop/macos/CHANGELOG.json desktop/macos/changelog || true
@@ -164,6 +199,7 @@ jobs:
           GITHUB_OUTPUT="$RESOLVE_OUT" "${RESOLVE_ARGS[@]}"
           RESOLVE_MODE="$(grep '^mode=' "$RESOLVE_OUT" | tail -1 | cut -d= -f2-)"
           RESOLVE_COMMIT="$(grep '^commit=' "$RESOLVE_OUT" | tail -1 | cut -d= -f2-)"
+          RESOLVE_SOURCE="$(grep '^source_sha=' "$RESOLVE_OUT" | tail -1 | cut -d= -f2-)"
           RESOLVE_PR_URL="$(grep '^pr_url=' "$RESOLVE_OUT" | tail -1 | cut -d= -f2-)"
           RESOLVE_MERGED_MAIN="$(grep '^merged_main_sha=' "$RESOLVE_OUT" | tail -1 | cut -d= -f2-)"
           RESOLVE_ON_MAIN="$(grep '^already_on_main=' "$RESOLVE_OUT" | tail -1 | cut -d= -f2-)"
@@ -176,18 +212,37 @@ jobs:
           fi
 
           if [ -n "$RESOLVE_COMMIT" ]; then
-            # Reuse only the exact-parent consolidate selected by the resolver.
-            test "$(git rev-parse "${RESOLVE_COMMIT}^1")" = "$PLANNED_SOURCE_SHA"
+            # Ship the landed changelog with the exact source it was built on.
+            # Desktop merges after that source ride the next train.
+            test "$(git rev-parse "${RESOLVE_COMMIT}^1")" = "$RESOLVE_SOURCE"
             git checkout -B "$BRANCH" "$RESOLVE_COMMIT"
             {
               echo "changed=true"
               echo "commit=$RESOLVE_COMMIT"
+              echo "source_sha=$RESOLVE_SOURCE"
               echo "reused=true"
               echo "already_on_main=$RESOLVE_ON_MAIN"
               echo "pr_url=$RESOLVE_PR_URL"
               echo "merged_main_sha=$RESOLVE_MERGED_MAIN"
               echo "resolve_mode=$RESOLVE_MODE"
               echo "branch=$BRANCH"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ -n "$OPEN_PR" ]; then
+            # Never open a second changelog PR for a version. A queued one needs
+            # nothing; one the queue dropped goes back through the steps below.
+            read -r OPEN_NUMBER OPEN_QUEUED OPEN_HEAD OPEN_BRANCH <<< "$OPEN_PR"
+            echo "::notice::CHANGELOG_PR_ALREADY_OPEN pr=$OPEN_NUMBER queued=$OPEN_QUEUED head=$OPEN_HEAD version=$VERSION"
+            git fetch --no-tags origin "$OPEN_HEAD"
+            {
+              echo "changed=true"
+              echo "commit=$OPEN_HEAD"
+              echo "source_sha=$(git rev-parse "${OPEN_HEAD}^1")"
+              echo "already_on_main=false"
+              echo "queued=$OPEN_QUEUED"
+              echo "branch=$OPEN_BRANCH"
             } >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -202,9 +257,12 @@ jobs:
           git add desktop/macos/CHANGELOG.json desktop/macos/changelog
           if git diff --cached --quiet; then
             # Nothing to PR. Direct tag path admits later non-desktop main commits.
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "already_on_main=false" >> "$GITHUB_OUTPUT"
-            echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+            {
+              echo "changed=false"
+              echo "source_sha=$PLANNED_SOURCE_SHA"
+              echo "already_on_main=false"
+              echo "branch=$BRANCH"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -215,6 +273,7 @@ jobs:
           {
             echo "changed=true"
             echo "commit=$CHANGELOG_COMMIT"
+            echo "source_sha=$PLANNED_SOURCE_SHA"
             echo "reused=false"
             echo "already_on_main=false"
             echo "pr_url="
@@ -224,7 +283,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Create or reuse the changelog sync PR
-        if: steps.plan.outputs.should_release == 'true' && steps.changelog.outputs.changed == 'true'
+        if: steps.plan.outputs.should_release == 'true' && steps.changelog.outputs.changed == 'true' && steps.changelog.outputs.queued != 'true'
         id: changelog-pr
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -286,16 +345,22 @@ jobs:
           PR_URL=$(gh pr view "$PR_NUMBER" --json url --jq '.url')
 
           # A concurrent merge may have landed this changelog between the
-          # resolver and now. Verify the normal merge commit ancestry instead of
-          # merging again; the tag still binds to the changelog commit, which
-          # must be reachable from main.
+          # resolver and now, possibly as part of a queued batch. Verify the
+          # exact changelog head is in the merge commit and that it is reachable
+          # from main; do not assume it is that commit's second parent.
           PR_STATE=$(gh pr view "$PR_NUMBER" --json state --jq '.state')
           if [ "$PR_STATE" = "MERGED" ]; then
             MERGED_MAIN_SHA=$(gh pr view "$PR_NUMBER" --json mergeCommit --jq '.mergeCommit.oid')
             test -n "$MERGED_MAIN_SHA"
             git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-            test "$(git rev-parse "${MERGED_MAIN_SHA}^2")" = "$CHANGELOG_COMMIT"
-            test "$(git merge-base --is-ancestor "$CHANGELOG_COMMIT" origin/main && echo ok)" = "ok"
+            if ! git merge-base --is-ancestor "$CHANGELOG_COMMIT" "$MERGED_MAIN_SHA"; then
+              echo "CHANGELOG_MERGE_COMMIT_MISSING_APPROVED_HEAD merge=$MERGED_MAIN_SHA pr=$PR_NUMBER head=$CHANGELOG_COMMIT" >&2
+              exit 1
+            fi
+            if ! git merge-base --is-ancestor "$MERGED_MAIN_SHA" origin/main; then
+              echo "CHANGELOG_MERGE_COMMIT_NOT_ON_MAIN merge=$MERGED_MAIN_SHA pr=$PR_NUMBER" >&2
+              exit 1
+            fi
             {
               echo "number=$PR_NUMBER"
               echo "url=$PR_URL"
@@ -336,31 +401,24 @@ jobs:
             --evidence "$RUNNER_TEMP/desktop-changelog-approval-wait.json" \
             --github-output
 
-      - name: Merge the approved changelog PR at the exact head
+      - name: Enqueue the approved changelog PR at the exact head
         if: steps.plan.outputs.should_release == 'true' && steps.changelog.outputs.changed == 'true' && steps.changelog-pr.outputs.needs_merge == 'true'
-        id: changelog-merge
+        timeout-minutes: 5
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           set -euo pipefail
           PR_NUMBER="${{ steps.changelog-pr.outputs.number }}"
           CHANGELOG_COMMIT="${{ steps.changelog.outputs.commit }}"
-          # The authoritative base recorded when the approval wait succeeded.
-          # Never use the PR's baseRefOid: GitHub reported 0a0abbffc54c while
-          # refs/heads/main was 8e9537e2e2bd.
-          BASE_SHA="${{ steps.approval.outputs.base_sha }}"
-          test -n "$BASE_SHA"
+          test -n "$CHANGELOG_COMMIT"
 
-          # The approval wait above is the gate. This loop only absorbs
-          # transient merge API errors; every attempt revalidates the PR
-          # snapshot and the live base ref, and is bound to the same head.
-          # Do not fall back to a non-admin merge: a transient --admin failure
-          # (e.g. HTTP 502) would otherwise retry without override and fail on
-          # branch policy (see run 30581710658 / PR #10910).
-          merge_ok=0
+          # On a queue-required branch this command enqueues the approved head,
+          # or enables auto-merge until its required checks pass. Never bypass
+          # the queue: the composite merge-group checks verify it against the
+          # current main and every earlier queued change.
+          enqueued=0
           for attempt in 1 2 3; do
-            # One atomic PR snapshot: state, base name and head must all still
-            # match, so a base change after the final poll cannot slip through.
+            # Bind every attempt to the approved changelog head and main base.
             PR_SNAPSHOT=$(gh pr view "$PR_NUMBER" \
               --json state,baseRefName,headRefOid \
               --jq '.state + " " + .baseRefName + " " + .headRefOid')
@@ -368,53 +426,25 @@ jobs:
               echo "CHANGELOG_MERGE_PRECONDITION_CHANGED pr=$PR_NUMBER head=$CHANGELOG_COMMIT expected='OPEN main $CHANGELOG_COMMIT' actual='$PR_SNAPSHOT'" >&2
               exit 1
             fi
-            # A fresh branch-ref read immediately before each attempt. A newer
-            # main commit would make the consolidation stale for the release
-            # notes, so stop before merging instead of landing it.
-            CURRENT_BASE=$(git ls-remote origin refs/heads/main | awk '{print $1}')
-            if [ "$CURRENT_BASE" != "$BASE_SHA" ]; then
-              echo "CHANGELOG_MERGE_BASE_MOVED pr=$PR_NUMBER head=$CHANGELOG_COMMIT expected_base=$BASE_SHA current_base=$CURRENT_BASE" >&2
-              exit 1
-            fi
-            if gh pr merge "$PR_NUMBER" --admin --merge --match-head-commit "$CHANGELOG_COMMIT"; then
-              merge_ok=1
+            if gh pr merge "$PR_NUMBER" --match-head-commit "$CHANGELOG_COMMIT"; then
+              enqueued=1
               break
             fi
             if [ "$attempt" -lt 3 ]; then
-              echo "Admin merge attempt ${attempt}/3 failed; retrying in 5s..."
+              echo "Queue request attempt ${attempt}/3 failed; retrying in 5s..."
               sleep 5
             fi
           done
-          test "$merge_ok" = "1"
+          test "$enqueued" = "1"
 
-          PR_STATE=$(gh pr view "$PR_NUMBER" --json state --jq '.state')
-          test "$PR_STATE" = "MERGED"
-          MERGED_MAIN_SHA=$(gh pr view "$PR_NUMBER" --json mergeCommit --jq '.mergeCommit.oid')
-          PR_URL=$(gh pr view "$PR_NUMBER" --json url --jq '.url')
-          test -n "$MERGED_MAIN_SHA"
-
-          # Normal merge commit ancestry: the merge commit's first parent is the
-          # base captured at approval, and its second parent is the exact
-          # approved head. The merge API pins the head, so the first-parent
-          # check covers branch movement between the final read and the merge.
-          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-          MERGE_BASE_PARENT=$(git rev-parse "${MERGED_MAIN_SHA}^1")
-          if [ "$MERGE_BASE_PARENT" != "$BASE_SHA" ]; then
-            echo "CHANGELOG_MERGE_BASE_MISMATCH merge=$MERGED_MAIN_SHA pr=$PR_NUMBER head=$CHANGELOG_COMMIT expected_base=$BASE_SHA actual_base=$MERGE_BASE_PARENT action=reviewed-revert" >&2
-            exit 1
-          fi
-          test "$(git rev-parse "${MERGED_MAIN_SHA}^2")" = "$CHANGELOG_COMMIT"
-          test "$(git merge-base --is-ancestor "$CHANGELOG_COMMIT" origin/main && echo ok)" = "ok"
-
-          {
-            echo "merged_main_sha=$MERGED_MAIN_SHA"
-            echo "base_sha=$BASE_SHA"
-            echo "url=$PR_URL"
-          } >> "$GITHUB_OUTPUT"
+          # The queue can take hours, so this run ends here without a tag. Later
+          # runs see the open PR and do nothing until it lands on main, then the
+          # resolver finds the landed changelog and that run tags it.
+          echo "::notice::CHANGELOG_PR_ENQUEUED pr=$PR_NUMBER head=$CHANGELOG_COMMIT; tagging resumes once it lands on main"
 
       - name: Retain changelog approval wait evidence
         if: always() && steps.plan.outputs.should_release == 'true' && steps.changelog.outputs.changed == 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: desktop-changelog-approval-wait-${{ steps.version.outputs.release_tag }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/desktop-changelog-approval-wait.json
@@ -422,12 +452,12 @@ jobs:
           overwrite: false
 
       - name: Bind immutable planner evidence to merged release source
-        if: steps.plan.outputs.should_release == 'true'
+        if: steps.plan.outputs.should_release == 'true' && (steps.changelog.outputs.changed == 'false' || steps.changelog-pr.outputs.needs_merge == 'false')
         id: identity
         run: |
           set -euo pipefail
           RELEASE_TAG="${{ steps.version.outputs.release_tag }}"
-          PLANNED_SOURCE_SHA="${{ steps.plan.outputs.source_sha }}"
+          PLANNED_SOURCE_SHA="${{ steps.changelog.outputs.source_sha }}"
           CHANGELOG_CHANGED="${{ steps.changelog.outputs.changed }}"
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
           MAIN_SHA="$(git rev-parse 'origin/main^{commit}')"
@@ -462,8 +492,8 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Retain immutable planner source evidence
-        if: steps.plan.outputs.should_release == 'true'
-        uses: actions/upload-artifact@v7
+        if: steps.plan.outputs.should_release == 'true' && (steps.changelog.outputs.changed == 'false' || steps.changelog-pr.outputs.needs_merge == 'false')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: desktop-release-planner-source-identity-${{ steps.version.outputs.release_tag }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ steps.identity.outputs.evidence_path }}
@@ -471,7 +501,7 @@ jobs:
           overwrite: false
 
       - name: Publish immutable tag from merged release source
-        if: steps.plan.outputs.should_release == 'true'
+        if: steps.plan.outputs.should_release == 'true' && (steps.changelog.outputs.changed == 'false' || steps.changelog-pr.outputs.needs_merge == 'false')
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
@@ -497,7 +527,7 @@ jobs:
           test "$(git rev-parse "$RELEASE_TAG^{commit}")" = "$CANDIDATE_SHA"
 
       - name: Dispatch or reuse the exact-tag Codemagic build
-        if: steps.plan.outputs.should_release == 'true'
+        if: steps.plan.outputs.should_release == 'true' && (steps.changelog.outputs.changed == 'false' || steps.changelog-pr.outputs.needs_merge == 'false')
         env:
           CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
         run: |
@@ -515,8 +545,8 @@ jobs:
             --evidence "$RUNNER_TEMP/codemagic-native-tag-intake.json"
 
       - name: Retain native Codemagic tag intake evidence
-        if: always() && steps.plan.outputs.should_release == 'true'
-        uses: actions/upload-artifact@v7
+        if: always() && steps.plan.outputs.should_release == 'true' && (steps.changelog.outputs.changed == 'false' || steps.changelog-pr.outputs.needs_merge == 'false')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: codemagic-native-tag-intake-${{ steps.version.outputs.release_tag }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/codemagic-native-tag-intake.json

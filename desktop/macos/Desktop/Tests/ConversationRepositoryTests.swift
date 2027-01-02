@@ -722,6 +722,16 @@ final class ConversationRepositoryTests: XCTestCase {
     XCTAssertEqual(repository.conversations, [initial])
   }
 
+  func testRefreshSaysWhetherTheServerAnswered() async {
+    let remote = FakeConversationRemote(
+      listResult: .success([makeConversation(title: "Original", revision: 1)]), countResult: .success(1))
+    let repository = ConversationRepository(remote: remote, local: FakeConversationLocal())
+    let answered = await repository.refresh(query: .all)
+    remote.listResult = .failure(TestFailure.offline)
+    let failed = await repository.refresh(query: .all)
+    XCTAssertEqual([answered, failed], [true, false])
+  }
+
   func testCyclicTitleAcknowledgementsAndRefreshPreserveLatestIntent() async throws {
     let initial = makeConversation(title: "Original", revision: 1)
     let firstCanonical = makeConversation(title: "A", revision: 2)
@@ -1099,9 +1109,11 @@ final class ConversationRepositoryTests: XCTestCase {
     let secondLoad = Task { await repository.load(query: secondQuery, includeCache: false) }
     await suspendedLists.waitUntilRequested("second")
     await suspendedLists.resume("second", with: [second])
-    await secondLoad.value
+    let secondAnswered = await secondLoad.value
+    XCTAssertTrue(secondAnswered)
     await suspendedLists.resume("first", with: [first])
-    await firstLoad.value
+    let firstAnswered = await firstLoad.value
+    XCTAssertFalse(firstAnswered, "a newer load replaced it")
 
     XCTAssertEqual(repository.conversations.map(\.id), ["second"])
     XCTAssertEqual(repository.conversations.map(\.structured.title), ["Second folder"])
@@ -1132,6 +1144,38 @@ final class ConversationRepositoryTests: XCTestCase {
     } catch is CancellationError {
       // Expected: an old query can never overwrite the current results.
     }
+  }
+
+  func testASearchThatBeganBeforeADeleteDoesNotBringTheRowBack() async throws {
+    let deleted = makeConversation(id: "deleted", revision: 1)
+    let kept = makeConversation(id: "kept", revision: 1)
+    let suspendedSearches = SuspendedConversationLists()
+    let remote = FakeConversationRemote(deleteResult: .success(()))
+    remote.searchHandler = { text in await suspendedSearches.result(for: text) }
+    let local = FakeConversationLocal()
+    let repository = ConversationRepository(remote: remote, local: local)
+
+    let search = Task { try await repository.search(text: "synthetic") }
+    await suspendedSearches.waitUntilRequested("synthetic")
+    _ = try await repository.delete(id: deleted.id)
+    await suspendedSearches.resume("synthetic", with: [deleted, kept])
+
+    let results = try await search.value
+    XCTAssertEqual(results.map(\.id), ["kept"])
+    XCTAssertEqual(local.stored.map(\.id), ["kept"], "The cache must not bring the row back either")
+  }
+
+  func testARowDeletedWhileItIsCachedIsEvictedAgain() async throws {
+    let deleted = makeConversation(id: "deleted", revision: 1)
+    let remote = FakeConversationRemote(deleteResult: .success(()))
+    remote.searchHandler = { _ in [deleted] }
+    let local = FakeConversationLocal()
+    let repository = ConversationRepository(remote: remote, local: local)
+    local.storeHandler = { _ in _ = try await repository.delete(id: "deleted") }
+
+    let results = try await repository.search(text: "synthetic")
+    XCTAssertEqual(results.map(\.id), [])
+    XCTAssertEqual(local.events, ["delete:deleted", "store:deleted", "delete:deleted"])
   }
 
   func testRuntimeOwnerChangeClearsThePreviousAccountsConversations() async {
@@ -1214,7 +1258,7 @@ final class ConversationRepositoryTests: XCTestCase {
         let updated = try XCTUnwrap(repository.conversations.first)
         XCTAssertNil(updated.homeStep)
         XCTAssertEqual(updated.status, status)
-        XCTAssertFalse(ConversationFailurePlacement.isFailed(updated))
+        XCTAssertFalse(updated.needsAttention)
         XCTAssertTrue(placement.activity(repository.conversations).isEmpty)
         XCTAssertEqual(ConversationFailurePlacement.home(repository.conversations, confirmed: true), [updated])
         if status == .processing {
@@ -1409,7 +1453,7 @@ private final class FakeConversationRemote: ConversationRemoteDataSource {
     countQueries.append(query)
     return try countResult.get()
   }
-  func detail(id: String, polling: Bool) async throws -> ServerConversation {
+  func detail(id: String, polling: Bool, userOpen: Bool) async throws -> ServerConversation {
     if let detailHandler { return try await detailHandler(id) }
     return try detailResult.get()
   }

@@ -11,6 +11,7 @@ from config.record_wal_duplicate import (
     ATTEMPT_SECONDS,
     MAX_JOBS,
     MERGE_TARGET_FIELD,
+    ORIGINAL_FIELD,
     RECEIPT_FIELD,
     SETTLED_FIELD,
     SOURCE_FIELD,
@@ -21,12 +22,12 @@ from database.batch_pipeline_privacy import privacy_owner_key
 from database.batch_pipeline_reads import read_snapshot, write_snapshot
 from database.batch_pipeline_store import FirestoreTransaction
 from database.sync_ledger import LEDGER_RETENTION_DAYS, is_valid_completed_sync_content_result
-from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
+from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit, status_read_budget
 
 MAX_FILES = 20
 MAX_VIEW_READS = 5 + 3 + MAX_JOBS + 2 * MAX_FILES
 MAX_REDIRECT_READS = 4
-MAX_SETTLEMENT_VIEW_READS = MAX_VIEW_READS + 1
+MAX_SETTLEMENT_VIEW_READS = MAX_VIEW_READS + 2  # terminal witness and current engine pin
 TERMINAL_KIND = 'wal_duplicate_terminal_v1'
 terminal_lookups = Counter(
     'omi_record_wal_handoff_duplicate_terminal_lookup_total',
@@ -89,6 +90,7 @@ class Request:
     content_id: str
     recording_session: str | None
     claim_digest: str | None
+    legacy_claim_digest: str | None = None
 
 
 @dataclass(frozen=True)
@@ -136,6 +138,7 @@ def _authority(view, reads, request, expected_generation, *, replay, upload=True
         and not (replay and row.get(MERGE_TARGET_FIELD))
         or row.get('record_upload_sessions')
         or row.get('record_wal_handoff_present')
+        or row.get(ORIGINAL_FIELD)
         or request.recording_session is not None
         and (row.get('external_data') or {}).get('recording_session_id') != request.recording_session
     ):
@@ -206,6 +209,15 @@ def _file_receipts(view, request, generation, source_digest, file_ids, required_
     return known
 
 
+def _same_claims(request, stored):
+    if request.claim_digest is None or request.claim_digest == stored.get('claim_digest'):
+        return True
+    if request.legacy_claim_digest is None:
+        return request.claim_digest == stored.get('legacy_claim_digest')
+    # A rollback may already have settled these exact bytes using only S1.
+    return 'legacy_claim_digest' not in stored and request.legacy_claim_digest == stored.get('claim_digest')
+
+
 def _read(view, reads, request, files, expected):
     uid, cid = request.uid, request.cid
     authority = _authority(view, reads, request, expected.generation if expected else None, replay=files is None)
@@ -220,7 +232,7 @@ def _read(view, reads, request, files, expected):
         return None
     incoming = tuple(handoff.file_identity(uid, cid, generation, entry) for entry in files) if files else ()
     if stored:
-        if request.claim_digest is not None and stored.get('claim_digest') != request.claim_digest:
+        if not _same_claims(request, stored):
             return None
         ids = stored.get('file_ids')
         if not isinstance(ids, list) or not 0 < len(ids) <= MAX_FILES:
@@ -279,7 +291,7 @@ def _read(view, reads, request, files, expected):
     source_digest = handoff.identity([job, generation, protection, attestation, row['finished_at'].isoformat()])
     if expected and source_digest != expected.source_digest:
         return None
-    reply = _completed_status(view, request, canonical, intake, job, segments, generation)
+    reply = _completed_status(view, uid, cid, canonical, intake, job, segments, generation)
     if reply is None:
         return None
     known = _file_receipts(view, request, generation, source_digest, file_ids)
@@ -296,14 +308,31 @@ def _read(view, reads, request, files, expected):
     )
 
 
-def _completed_status(view, request, canonical, intake, job, segments, generation):
+def completed_alias_status(view, uid, cid, record, intake, generation):
+    """A pre-existing alias is only as strong as the canonical receipt it points to."""
+    job = 'bp_' + record
+    original = view.get('content', f'{uid}/{record}')
+    if (
+        intake.get('owner_id') != uid
+        or intake.get('conversation_id') != cid
+        or intake.get('content_id') != record
+        or original.get('job_id') != job
+        or original.get('dispatch_protocol') != 'batch_v1'
+    ):
+        return None
+    return _completed_status(view, uid, cid, original, intake, job, intake.get('segment_ids'), generation)
+
+
+def _completed_status(view, uid, cid, canonical, intake, job, segments, generation):
     # Initially settle only completed, single-target native records. Polling
     # helper durable_status can re-drive held work and is never used here.
     result = canonical.get('result')
     if (
-        canonical.get('status') != 'completed'
+        not isinstance(segments, list)
+        or not 0 < len(segments) <= MAX_JOBS
+        or canonical.get('status') != 'completed'
         or not is_valid_completed_sync_content_result(result)
-        or set([*(result.get('new_memories') or []), *(result.get('updated_memories') or [])]) - {request.cid}
+        or set([*(result.get('new_memories') or []), *(result.get('updated_memories') or [])]) - {cid}
         or result['total_segments'] != len(segments)
     ):
         return None
@@ -311,10 +340,11 @@ def _completed_status(view, request, canonical, intake, job, segments, generatio
         unit = view.get('jobs', segment)
         if (
             unit.get('state') != 'committed'
-            or unit.get('owner_id') != request.uid
-            or unit.get('conversation_id') != request.cid
-            or unit.get('capture_source_conversation_id') not in {None, request.cid}
+            or unit.get('owner_id') != uid
+            or unit.get('conversation_id') != cid
+            or unit.get('capture_source_conversation_id') not in {None, cid}
             or unit.get('privacy_generation') != generation
+            or unit.get('audio_erased_at') is not None
             or artifact_missing(unit)
         ):
             return None
@@ -352,6 +382,9 @@ def reconcile(store, reads, request, *, files=None, expected=None, placements=No
                 return None
         if state.prior or not commit:
             return state
+        record, _ = record_identity(request.uid, request.cid)
+        if not handoff.python_owns_recording(view, request.uid, record, request.content_id):
+            return None
         now = datetime.now(timezone.utc)
         expires = now + timedelta(days=LEDGER_RETENTION_DAYS)
         job = state.reply['job_id']
@@ -416,6 +449,7 @@ def reconcile(store, reads, request, *, files=None, expected=None, placements=No
                     'privacy_generation': state.scope.generation,
                     'file_ids': list(state.file_ids),
                     'claim_digest': request.claim_digest,
+                    **({'legacy_claim_digest': request.legacy_claim_digest} if request.legacy_claim_digest else {}),
                 },
                 'expires_at': expires,
             },
@@ -432,7 +466,10 @@ def terminal_status(store, uid, job):
     """Find a retained canonical handle before entering the legacy redrive path."""
     if not job.startswith('bp_') or not _digest(job[3:]):
         return False, None
-    budget = PointReads(ArtifactReadBudget(monotonic() + ATTEMPT_SECONDS, 0, 0), 7 + MAX_REDIRECT_READS, mode='status')
+    deadline = monotonic() + ATTEMPT_SECONDS
+    if poll := status_read_budget.get():
+        deadline = min(deadline, poll.deadline)
+    budget = PointReads(ArtifactReadBudget(deadline, 0, 0), 7 + MAX_REDIRECT_READS, mode='status')
     key = _terminal_key(job)
     ref = FirestoreTransaction.intake_reference(store.client, store.namespace, key)
     try:

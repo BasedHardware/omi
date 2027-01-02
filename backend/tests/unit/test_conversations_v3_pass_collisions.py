@@ -193,6 +193,16 @@ def test_a_pass_thrown_away_by_a_summary_write_names_the_conversation_and_the_su
     assert 'new' not in line.split('fields=')[1].split(' ')[0]
 
 
+def test_early_publication_fences_an_older_builder(scene, caplog):
+    scene.client.rows[C]['status'] = 'in_progress'
+    scene.existing['c'] = loaded(scene.client.rows[C], 'c')
+    another_writer(scene.client, C, structured={'title': 'Draft'}, v3_early_name={'covered': 5})
+    with pytest.raises(Conflict, match='source_changed'):
+        scene.commit()
+    assert scene.client.rows[C]['structured']['title'] == 'Draft'
+    assert 'doc=open_conversation writer=live_title' in lines(caplog)[-1]
+
+
 def test_an_open_conversation_and_a_deleted_one_are_told_apart(scene, caplog):
     scene.client.rows[C]['status'] = 'in_progress'
     scene.existing['c'] = loaded(scene.client.rows[C], 'c')
@@ -205,6 +215,12 @@ def test_an_open_conversation_and_a_deleted_one_are_told_apart(scene, caplog):
     with pytest.raises(Conflict, match='source_changed'):
         scene.commit()
     assert 'doc=missing writer=delete fields=?' in lines(caplog)[-1]
+
+
+def test_historical_batch_append_invalidates_an_ordinary_plan(scene):
+    another_writer(scene.client, R, processing_tier='historical', sync_content_revision=2)
+    with pytest.raises(Conflict, match='source_changed'):
+        scene.commit()
 
 
 def test_a_recording_row_that_only_got_more_speech_is_not_a_collision(scene, caplog):

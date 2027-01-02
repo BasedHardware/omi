@@ -45,6 +45,7 @@ def test_staging_composes_and_passes_the_fence(composer):
         assert env['OMI_ENV_STAGE'] == 'prod'
         assert env['FIRESTORE_DATABASE_ID'] == 'staging'
         assert env['REDIS_DB_HOST'] == '10.0.0.7'
+        assert env['BUCKET_AUDIO_CANONICAL_REGIONAL'] == ''
         assert all(entry['secret'].startswith('staging-') for entry in config['secrets'].values())
         for key, value in env.items():
             if key.endswith('_QUEUE'):
@@ -63,6 +64,19 @@ def test_staging_enrichment_routes_to_its_queue_on_backend_sync(composer):
         handler = env['ENRICHMENT_TASKS_HANDLER_URL']['value']
         assert handler.startswith('https://backend-sync-staging-') and handler.endswith('/v2/enrichment/run')
         assert env['ENRICHMENT_TASKS_OIDC_AUDIENCE']['value'] == handler
+
+
+def test_staging_import_jobs_routes_to_its_queue_on_backend_integration(composer):
+    services = composer.compose_staging(inputs=INPUTS)['cloud_run']['services']
+    for name in ('backend', 'backend-integration'):
+        env = services[name]['env']
+        assert env['IMPORT_JOBS_TASKS_QUEUE']['value'] == 'staging-import-jobs', name
+        handler = env['IMPORT_JOBS_HANDLER_URL']['value']
+        assert handler.startswith('https://backend-integration-staging-') and handler.endswith(
+            '/v2/internal/imports/limitless/run'
+        ), name
+    for name in ('backend-sync', 'backend-sync-backfill'):
+        assert 'IMPORT_JOBS_TASKS_QUEUE' not in services[name]['env'], name
 
 
 def test_staging_services_idle_at_min_zero_after_right_sizing(composer):
@@ -152,6 +166,29 @@ def test_staging_does_not_change_runtime_env_yaml(composer):
 
 def test_current_tree_mirrors_prod():
     assert staging_check.staging_diff(ROOT) == []
+
+
+@pytest.mark.parametrize(
+    'service,value,problem',
+    [
+        ('backend-integration', '11', 'env value differs from prod'),
+        ('backend-integration', None, 'env value differs from prod'),
+        ('backend-sync', '10', 'env only in staging'),
+    ],
+)
+def test_staging_tick_exception_accepts_only_the_retained_integration_difference(tmp_path, service, value, problem):
+    root = _copy_tree(tmp_path)
+    key = 'BATCH_PIPELINE_SERVING_TICK_SECONDS'
+
+    def mutate(doc):
+        env = doc['overlay']['cloud_run']['services'][service]['env']
+        if value is None:
+            env[key] = None
+        else:
+            env[key] = {'value': value, 'category': 'rollout'}
+
+    _edit_staging_overlay(root, mutate)
+    assert (service, key, problem) in staging_check.staging_diff(root)
 
 
 def test_non_allowlisted_difference_is_reported(tmp_path):
@@ -282,7 +319,7 @@ def test_worker_post_render_env_sources_and_probe(tmp_path):
     env_file.write_text(
         "JOBSTORE_MODE: shadow\nJOBSTORE_PW:\n  secretKeyRef: {name: staging-jobstore, key: password}\n"
     )
-    entries = render._env_entries(env_file, ['BATCH_PIPELINE_ASR_LEFT_CONTEXT_SECONDS=8'])
+    entries = render._env_entries(env_file, ['BATCH_PIPELINE_ASR_LEFT_CONTEXT_UNITS=8'])
     (doc,) = render.patch([_worker_doc()], entries, 'staging-asrctx-probe')
     container = doc['spec']['template']['spec']['containers'][0]
     env = {e['name']: e for e in container['env']}
@@ -291,7 +328,7 @@ def test_worker_post_render_env_sources_and_probe(tmp_path):
         'name': 'JOBSTORE_PW',
         'valueFrom': {'secretKeyRef': {'name': 'staging-jobstore', 'key': 'password'}},
     }
-    assert env['BATCH_PIPELINE_ASR_LEFT_CONTEXT_SECONDS']['value'] == '8'
+    assert env['BATCH_PIPELINE_ASR_LEFT_CONTEXT_UNITS']['value'] == '8'
     assert container['command'] == ['python', '/asrctx-probe/asrctx_probe.py']
 
 
@@ -385,8 +422,8 @@ def test_staging_privacy_exception_preserves_strict_map_parity(tmp_path, mutatio
     ) in staging_check.staging_diff(root)
 
 
-@pytest.mark.parametrize('environment', ['prod', 'staging'])
-def test_full_deploy_preserves_restored_integration_cadence(composer, environment):
+@pytest.mark.parametrize('environment,tick', [('prod', '20'), ('staging', '10')])
+def test_full_deploy_preserves_integration_cadence(composer, environment, tick):
     config = (
         composer.compose_staging(inputs=INPUTS)
         if environment == 'staging'
@@ -394,19 +431,17 @@ def test_full_deploy_preserves_restored_integration_cadence(composer, environmen
     )
     expected = {
         'BATCH_PIPELINE_SERVING_SWEEP_PAGE_ROWS': '200',
-        'BATCH_PIPELINE_SERVING_TICK_SECONDS': '10',
+        'BATCH_PIPELINE_SERVING_TICK_SECONDS': tick,
         'BATCH_PROJECTION_FINISH_CLASSIFY_PAGE_LIMIT': '16',
     }
     assert 'backend-integration' in config['cloud_run']['services']
     for service, spec in config['cloud_run']['services'].items():
         actual = {key: entry['value'] for key, entry in spec['env'].items() if key in expected}
-        # SCA-3120: the prod-only projection pump derives from integration; serving is off there.
-        assert actual == (expected if service in ('backend-integration', 'backend-projection-pump') else {}), service
+        assert actual == (expected if service == 'backend-integration' else {}), service
 
 
-def test_staging_integration_keeps_the_serving_sweep_without_a_pump(composer):
-    """#25989 panel F1: prod hands the sweep to the projection pump; staging has no pump."""
+def test_staging_integration_keeps_the_serving_sweep(composer):
+    """#25989 panel F1: staging Integration owns the projection serving sweep."""
     services = composer.compose_staging(inputs=INPUTS)['cloud_run']['services']
-    assert 'backend-projection-pump' not in services
     env = services['backend-integration']['env']
     assert env['BATCH_PIPELINE_SERVING_PROJECTION_SWEEP'] == {'value': 'true', 'category': 'ops_kill'}

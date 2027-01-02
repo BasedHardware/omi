@@ -1250,9 +1250,9 @@ wheels = [{ url = "https://files.pythonhosted.org/packages/f9/8d/16e62133ff74893
 
 [[packages]]
 name = "pyarrow"
-version = "26.0.0"
-sdist = { url = "https://files.pythonhosted.org/packages/ec/34/17c34cb38e5d940e38f0f0d9fdfa0e8a506676409ea9b85aff7e3079f831/pyarrow-26.0.0.tar.gz", upload-time = 2026-10-09T08:26:25Z, size = 1239433, hashes = { sha256 = "0cccd36e00ea3afeb52ded61f2721ce71f604853d70c45365c58324eb773d6ae" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/e1/81/8e685683897a6d3d5887c3e2fd24f3c14bc5d6d6bb3a2387484e665c580e/pyarrow-26.0.0-cp311-cp311-manylinux_2_28_x86_64.whl", upload-time = 2026-10-09T08:13:42Z, size = 53904793, hashes = { sha256 = "6e89dee53aaeb50505ed6152ea55bc7ddfd4f4df264f5427ea255288d8f0e580" } }]
+version = "26.0.1"
+sdist = { url = "https://files.pythonhosted.org/packages/bc/5e/9cb2a56d5e293aab4e2fbecc5b0620d93227d66b8d5a63c554c31e1f80fe/pyarrow-26.0.1.tar.gz", upload-time = 2026-11-03T10:54:17Z, size = 1237985, hashes = { sha256 = "93affcbd8a343e98dc19e9ec8fe17271ebf8fe98102d8b7454175074409f8b72" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/e6/87/6bf528898ef82dc3e8d762cbec7b42ae127a543895cc78c5df26a1f497f5/pyarrow-26.0.1-cp311-cp311-manylinux_2_28_x86_64.whl", upload-time = 2026-11-03T10:48:58Z, size = 55016622, hashes = { sha256 = "39cb0f2418282c24bea6ceda77b03e5a8f0a5766b63a8bf194d4e2a2c423548c" } }]
 
 [[packages]]
 name = "pyasn1"
@@ -1326,6 +1326,12 @@ name = "python-dotenv"
 version = "1.2.2"
 sdist = { url = "https://files.pythonhosted.org/packages/82/ed/0301aeeac3e5353ef3d94b6ec08bbcabd04a72018415dcb29e588514bba8/python_dotenv-1.2.2.tar.gz", upload-time = 2026-03-01T16:00:26Z, size = 50135, hashes = { sha256 = "2c371a91fbd7ba082c2c1dc1f8bf89ca22564a087c2c287cd9b662adde799cf3" } }
 wheels = [{ url = "https://files.pythonhosted.org/packages/0b/d7/1959b9648791274998a9c3526f6d0ec8fd2233e4d4acce81bbae76b44b2a/python_dotenv-1.2.2-py3-none-any.whl", upload-time = 2026-03-01T16:00:25Z, size = 22101, hashes = { sha256 = "1d8214789a24de455a8b8bd8ae6fe3c6b69a5e3d64aa8a8e5d68e694bbcb285a" } }]
+
+[[packages]]
+name = "python-multipart"
+version = "0.0.27"
+sdist = { url = "https://files.pythonhosted.org/packages/69/9b/f23807317a113dc36e74e75eb265a02dd1a4d9082abc3c1064acd22997c4/python_multipart-0.0.27.tar.gz", upload-time = 2026-04-27T10:51:26Z, size = 44043, hashes = { sha256 = "9870a6a8c5a20a5bf4f07c017bd1489006ff8836cff097b6933355ee2b49b602" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/99/78/4126abcbdbd3c559d43e0db7f7b9173fc6befe45d39a2856cc0b8ec2a5a6/python_multipart-0.0.27-py3-none-any.whl", upload-time = 2026-04-27T10:51:24Z, size = 29254, hashes = { sha256 = "6fccfad17a27334bd0193681b369f476eda3409f17381a2d65aa7df3f7275645" } }]
 
 [[packages]]
 name = "pytorch-lightning"
@@ -1698,6 +1704,12 @@ name = "uuid-utils"
 version = "0.19.0"
 sdist = { url = "https://files.pythonhosted.org/packages/f1/0f/cd9b3e495e514441e9af3a42c5c63436aee620f61412cafcce67e259228b/uuid_utils-0.19.0.tar.gz", upload-time = 2026-10-26T10:55:23Z, size = 43343, hashes = { sha256 = "4b2996bb9d12da9b62f6f4c64a066b26926fa75dbe47b4f8e309e24e187abf1d" } }
 wheels = [{ url = "https://files.pythonhosted.org/packages/be/45/8238eac588b668e5c500cb187fd74a9f6d984c09f3f3f2fa4161d3c07eb7/uuid_utils-0.19.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", upload-time = 2026-10-26T10:54:14Z, size = 330342, hashes = { sha256 = "b8060530a8fa27f11947489c79bc36e6ebb465b2d714945364dc397283309417" } }]
+
+[[packages]]
+name = "uvicorn"
+version = "0.40.0"
+sdist = { url = "https://files.pythonhosted.org/packages/c3/d1/8f3c683c9561a4e6689dd3b1d345c815f10f86acd044ee1fb9a4dcd0b8c5/uvicorn-0.40.0.tar.gz", upload-time = 2025-12-21T14:16:22Z, size = 81761, hashes = { sha256 = "839676675e87e73694518b5574fd0f24c9d97b46bea16df7b8c05ea1a51071ea" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/3d/d8/2083a1daa7439a66f3a48589a57d576aa117726762618f6bb09fe3798796/uvicorn-0.40.0-py3-none-any.whl", upload-time = 2025-12-21T14:16:21Z, size = 68502, hashes = { sha256 = "c6c8f55bc8bf13eb6fa9ff87ad62308bbbc33d0b67f84293151efe87e0d5f2ee" } }]
 
 [[packages]]
 name = "wandb"

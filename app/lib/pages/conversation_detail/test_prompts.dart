@@ -28,19 +28,15 @@ class _TestPromptsPageState extends State<TestPromptsPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: OmiColors.surface0,
-      appBar: AppBar(
+      appBar: OmiPageBar(
+        leading: const OmiBackButton(),
         title: Text(context.l10n.testConversationPrompt),
         backgroundColor: OmiColors.surface0,
         actions: [
-          IconButton(
+          OmiIconButton(
             onPressed: onTap,
-            icon: loading
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: OmiSpinner(),
-                  )
-                : const Icon(Icons.send),
+            label: context.l10n.send,
+            icon: loading ? const OmiSpinner(size: OmiSpinnerSize.small) : const Icon(Icons.send),
           ),
         ],
       ),
@@ -52,7 +48,7 @@ class _TestPromptsPageState extends State<TestPromptsPage> {
               controller: controller,
               decoration: InputDecoration(
                 labelText: context.l10n.prompt,
-                labelStyle: const TextStyle(color: Colors.white),
+                labelStyle: TextStyle(color: OmiColors.textPrimary),
                 border: const OutlineInputBorder(borderSide: BorderSide.none),
                 contentPadding: const EdgeInsets.all(0),
               ),

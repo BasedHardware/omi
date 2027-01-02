@@ -48,9 +48,7 @@
               {
                 "group": "Examples",
                 "pages": [
-                  "doc/developer/apps/examples/Github",
-                  "doc/developer/apps/examples/Slack",
-                  "doc/developer/apps/examples/OmiMentor"
+                  "doc/developer/apps/examples/Slack"
                 ]
               }
             ]
@@ -303,6 +301,8 @@
     }
   },
   "redirects": [
+    { "source": "/doc/developer/apps/examples/OmiMentor", "destination": "/doc/developer/apps/Introduction" },
+    { "source": "/doc/developer/apps/examples/Github", "destination": "/doc/developer/apps/Introduction" },
     { "source": "/getstartedwithomi", "destination": "/doc/get_started/what-is-omi" },
     { "source": "/quickstart", "destination": "/doc/get_started/what-is-omi" },
     { "source": "/doc/get_started/introduction", "destination": "/doc/get_started/what-is-omi" },

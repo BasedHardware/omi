@@ -149,11 +149,16 @@ def test_provisional_person_email_alias_and_binding_never_teach():
     person = db.rows[('users', UID, 'people', pid)]
     assert person['name'] == NAME and person['email'] == EMAIL and person['aliases'] == ['Mo']
     assert person['confidence'] == 'unverified' and person['speech_samples'] == []
+    assert db.rows[('users', UID, 'people_meta', 'generation')] == {'generation': 1}
     assert segments[0]['person_id'] == pid
     assert segments[0]['speaker_label_source'] == 'auto'
     assert segments[0]['speaker_match_source'] == 'notes_inferred'
     assert authorized_teaching_segments(note, pid) == []
-    assert len(transaction.creates) == 1 and len(transaction.sets) == 1
+    assert len(transaction.creates) == 1
+    assert [path for path, _ in transaction.sets] == [
+        ('users', UID, 'people_meta', 'generation'),
+        ('users', UID, 'conversations', CID),
+    ]
     assert all(path[-2] != 'speaker_learning_jobs' for path in db.rows)
     assert '_notes_identity' not in note
 
@@ -350,6 +355,7 @@ async def test_late_pass_refreshes_notes_once_including_all_rejected_pass(monkey
     path = ('users', UID, 'conversations', CID)
     db = StrictFirestore({path: raw})
     monkeypatch.setattr(late_module, 'get_firestore_client', lambda: db)
+    monkeypatch.setattr(late_module.generation_disclosure.conversation_markers, 'deleted_ids', lambda *a, **k: set())
     monkeypatch.setattr(late_module, 'configured_screen_frames_bucket', lambda: 'synthetic-bucket')
     monkeypatch.setattr(late_module.conversations_db, 'get_conversation', lambda *a: deepcopy(db.rows[path]))
     monkeypatch.setattr(

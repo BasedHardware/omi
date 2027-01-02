@@ -7,6 +7,8 @@ from unittest.mock import Mock
 import pytest
 
 from utils.conversations import llm_input_dedupe as dedupe
+from utils.llm import margin_attribution
+from models.transcript_segment import TranscriptSegment, Translation
 
 
 @pytest.fixture
@@ -48,6 +50,76 @@ def test_notes_unchanged_skips_changed_inputs_run(enabled, monkeypatch):
         dedupe.notes('u', enabled, prefix, generate, {}, **{**inputs, name: value})
     dedupe.notes('u', enabled, {**prefix, 'context': 'A new word'}, generate, {}, **inputs)
     assert generate.call_count == 7
+
+
+@pytest.mark.parametrize(
+    'checkpoint,expected',
+    [
+        ('none', 'first_completion'),
+        ('same', 'same_revision'),
+        ('changed', 'changed_revision'),
+        ('stale_output', 'unknown'),
+        ('unstamped', 'unknown'),
+    ],
+)
+def test_on_open_observes_loaded_checkpoint_without_reusing_it(enabled, monkeypatch, checkpoint, expected):
+    from models.structured import Structured
+
+    saved = Structured(title='Saved title', overview='Saved summary')
+    prefix = {'context': 'FULL TRANSCRIPT\nSynthetic notes.'}
+    row = {'v3_derived': True}
+    if checkpoint != 'none':
+        row.update(v3_notes_written=True, structured=saved.model_dump())
+    if checkpoint not in {'none', 'unstamped'}:
+        stamps = {}
+        previous = {'context': 'An earlier transcript.'} if checkpoint == 'changed' else prefix
+        dedupe.notes('u', enabled, previous, lambda *a, **kw: saved, stamps)
+        row.update(stamps)
+    if checkpoint == 'stale_output':
+        row['structured'] = Structured(title='New title', overview='New summary').model_dump()
+    before = dict(row)
+    monkeypatch.setattr(dedupe, '_stored', lambda *a, **kw: pytest.fail('foreground notes read a checkpoint'))
+    result = Structured(title='Newly generated title')
+
+    def generate(*args, **kwargs):
+        assert margin_attribution.header_for('conversation_v3_summary_open') == f'{expected}/unknown'
+        return result
+
+    model = Mock(side_effect=generate)
+    with dedupe.observe_foreground_completion(row):
+        assert dedupe.notes('u', enabled, prefix, model, None) is result
+    model.assert_called_once_with(prefix, uid='u', open_loop_out=None)
+    assert row == before
+    assert margin_attribution.header_for('conversation_v3_summary_open') is None
+
+
+@pytest.mark.parametrize(
+    'changed_input,stale_output,expected',
+    [(False, True, 'unknown'), (True, True, 'unknown'), (True, False, 'changed_revision')],
+)
+def test_background_notes_requires_current_output_checkpoint(
+    enabled, monkeypatch, changed_input, stale_output, expected
+):
+    from models.structured import Structured
+
+    saved = Structured(title='Saved title', overview='Saved summary')
+    previous = {'context': 'FULL TRANSCRIPT\nOriginal transcript.'}
+    stamps = {}
+    dedupe.notes('u', enabled, previous, lambda *args, **kwargs: saved, stamps)
+    stored = Structured(title='Foreground title', overview='Replacement summary') if stale_output else saved
+    row = {**stamps, 'structured': stored.model_dump()}
+    monkeypatch.setattr(dedupe, '_stored', lambda *args, **kwargs: row)
+    prefix = {'context': 'FULL TRANSCRIPT\nUpdated transcript.'} if changed_input else previous
+    result = Structured(title='Newly generated title')
+
+    def generate(*args, **kwargs):
+        assert margin_attribution.header_for('conversation_v3_summary') == f'{expected}/unknown'
+        return result
+
+    model = Mock(side_effect=generate)
+    assert dedupe.notes('u', enabled, prefix, model, {}) is result
+    model.assert_called_once_with(prefix, uid='u', open_loop_out=None)
+    assert margin_attribution.header_for('conversation_v3_summary') is None
 
 
 @pytest.mark.parametrize('words,scaled,regenerates', [(200, True, False), (6000, False, False), (6000, True, True)])
@@ -171,6 +243,7 @@ def memory_stack(memory_module, monkeypatch):
         transcript_segments=[TranscriptSegment(text='We will ship Friday.', start=0, end=10, is_user=False)],
     )
     service = Mock()
+    service.replace_conversation_memories.return_value = {'skipped_memory_ids': []}
     monkeypatch.setattr(pc, 'MemoryService', lambda **_: service)
     monkeypatch.setattr(pc.users_db, 'get_user_language_preference', lambda *_: 'en')
     monkeypatch.setattr(pc.notification_db, 'get_user_time_zone', lambda *_: 'UTC')
@@ -360,29 +433,19 @@ def test_empty_notes_checkpoint_is_not_first_summary_success(monkeypatch):
     assert output.overview == rich.overview
 
 
-def test_effective_packet_cohort_and_version_invalidate_notes_checkpoint(enabled, monkeypatch):
-    from utils.llm import notes_packet
-    from config.refactor_modes import uid_digest
+def test_notes_checkpoint_keeps_the_legacy_packet_identity(enabled, monkeypatch):
+    # The retired packet-v2 arm keyed reuse on this pair; every account carried
+    # the legacy value, so existing notes fingerprints must keep matching.
+    seen = []
+    real = dedupe.fingerprint
 
-    owner = 'synthetic-packet-account'
-    monkeypatch.setenv('NOTES_PACKET_V2_MODE', 'shadow')
-    monkeypatch.delenv('NOTES_PACKET_V2_MODE_SERVE_UID_SHA256S', raising=False)
-    monkeypatch.delenv('NOTES_PACKET_V2_MODE_SERVE_PERCENT', raising=False)
-    generate = Mock(return_value='synthetic output')
+    def capture(feature, inputs):
+        seen.append(inputs)
+        return real(feature, inputs)
 
-    def digest():
-        hashes = {}
-        dedupe.notes(owner, enabled, 'synthetic prefix', generate, hashes)
-        return hashes[dedupe.NOTES_HASH]
-
-    legacy = digest()
-    monkeypatch.setenv('NOTES_PACKET_V2_MODE_SERVE_UID_SHA256S', uid_digest(owner))
-    serving = digest()
-    assert serving != legacy
-    monkeypatch.setattr(notes_packet, 'PACKET_VERSION', notes_packet.PACKET_VERSION + 1)
-    assert digest() != serving
-    monkeypatch.setenv('NOTES_PACKET_V2_MODE', 'off')
-    assert digest() == legacy
+    monkeypatch.setattr(dedupe, 'fingerprint', capture)
+    dedupe.notes('synthetic-packet-account', enabled, 'synthetic prefix', Mock(return_value='out'), {})
+    assert seen and seen[0]['notes_packet'] == {'mode': 'legacy', 'version': 1}
 
 
 def test_implementation_digest_is_the_explicit_prompt_version():
@@ -393,8 +456,17 @@ def test_implementation_digest_is_the_explicit_prompt_version():
     assert dedupe.implementation_digest('l1').startswith(PROMPT_VERSIONS['l1'] + ':')
 
 
+@pytest.fixture
+def historical_routing(monkeypatch):
+    # These checkpoints were recorded on a specific route. Keep alias tests
+    # on that route even when the live routing source files change.
+    monkeypatch.setattr(dedupe, 'routing_digest', lambda: dedupe.LEGACY_ROUTING)
+
+
 @pytest.mark.parametrize('feature', ['notes', 'l1'])
-def test_predeploy_checkpoint_survives_deploy_and_repeated_kill_switch_flips(enabled, monkeypatch, feature):
+def test_predeploy_checkpoint_survives_deploy_and_repeated_kill_switch_flips(
+    enabled, monkeypatch, historical_routing, feature
+):
     monkeypatch.setattr(dedupe, 'NOTES_UNSCALED_PREVIOUS_VERSION', 'notes-3')
     from config.llm_input_legacy import LEGACY_IMPLEMENTATIONS
     from models.structured import Structured
@@ -426,7 +498,9 @@ def test_predeploy_checkpoint_survives_deploy_and_repeated_kill_switch_flips(ena
 
 
 @pytest.mark.parametrize('flag', ['true', 'off'])
-def test_dependency_qualified_notes_checkpoint_survives_prompt_version_bump(enabled, monkeypatch, flag):
+def test_dependency_qualified_notes_checkpoint_survives_prompt_version_bump(
+    enabled, monkeypatch, historical_routing, flag
+):
     monkeypatch.setattr(dedupe, 'NOTES_UNSCALED_PREVIOUS_VERSION', 'notes-3')
     from models.structured import Structured
 
@@ -453,16 +527,17 @@ def test_dependency_qualified_notes_checkpoint_survives_prompt_version_bump(enab
 
 
 @pytest.mark.parametrize('feature', ['notes', 'l1'])
-def test_historical_checkpoint_cannot_mask_changed_route(enabled, monkeypatch, feature):
+def test_historical_checkpoint_cannot_mask_changed_route(enabled, monkeypatch, historical_routing, feature):
     from config.llm_input_legacy import LEGACY_IMPLEMENTATIONS
 
     inputs = {'text': 'unchanged'}
     old = dedupe._fingerprint(feature, inputs, LEGACY_IMPLEMENTATIONS[feature][0])
+    assert dedupe._matches(old, feature, inputs, dedupe.fingerprint(feature, inputs))
     monkeypatch.setattr(dedupe, 'routing_digest', lambda: 'new-model-route')
     assert not dedupe._matches(old, feature, inputs, dedupe.fingerprint(feature, inputs))
 
 
-def test_additive_gist_does_not_rebuy_a_stable_l8a_checkpoint(enabled, monkeypatch):
+def test_additive_gist_does_not_rebuy_a_stable_l8a_checkpoint(enabled, monkeypatch, historical_routing):
     monkeypatch.setattr(dedupe, 'NOTES_UNSCALED_PREVIOUS_VERSION', 'notes-3')
     from models.structured import Structured
 
@@ -515,7 +590,7 @@ def test_dependency_upgrade_invalidates_checkpoint_in_both_modes(
 @pytest.mark.parametrize('dependency', [None, 'pydantic', 'langchain-core'])
 @pytest.mark.parametrize('flag', ['true', 'off'])
 def test_historical_aliases_require_the_recorded_dependency_versions(
-    enabled, monkeypatch, dependency_identity, feature, dependency, flag
+    enabled, monkeypatch, historical_routing, dependency_identity, feature, dependency, flag
 ):
     monkeypatch.setattr(dedupe, 'NOTES_UNSCALED_PREVIOUS_VERSION', 'notes-3')
     monkeypatch.setenv('EPISODE_COMPOSER_REUSE', flag)
@@ -574,7 +649,23 @@ def test_key_modes_do_not_read_dependency_metadata_per_call(enabled, monkeypatch
 
 
 @pytest.mark.parametrize(
-    'version,words', [('notes-3', 200), ('notes-4', 200), ('notes-4', 6000), ('notes-8', 200), ('notes-8', 6000)]
+    'version,words',
+    [
+        ('notes-3', 200),
+        ('notes-4', 200),
+        ('notes-4', 6000),
+        ('notes-8', 200),
+        ('notes-8', 6000),
+        ('notes-10', 6000),
+        ('notes-11', 200),
+        ('notes-11', 6000),
+        ('notes-14', 200),
+        ('notes-14', 6000),
+        ('notes-15', 200),
+        ('notes-15', 6000),
+        ('notes-16', 200),
+        ('notes-16', 6000),
+    ],
 )
 def test_quality_contract_reuses_clean_old_checkpoint_without_a_paid_call(enabled, monkeypatch, version, words):
     from models.structured import Structured
@@ -717,3 +808,137 @@ def test_repair_reservation_error_reuses_filtered_output_without_spending(enable
     output = dedupe.notes('u', enabled, 'unchanged', generate, {})
     assert output.overview == 'Approval Friday.'
     generate.assert_not_called()
+
+
+def test_l1_translation_reuses_only_same_owner_source_and_feedback(memory_stack, monkeypatch):
+    from database import conversations
+
+    _, conversation, _ = memory_stack
+    monkeypatch.setenv('CONVERSATION_LLM_INPUT_DEDUPE_ENABLED', 'true')
+    segments = conversation.transcript_segments
+    inputs = {'prefix': 'voice', 'segments': segments, 'rejected_examples': ()}
+    row = {
+        'sync_content_revision': conversation.sync_content_revision,
+        dedupe.L1_HASH: dedupe.fingerprint('l1', inputs),
+    }
+    monkeypatch.setattr(
+        conversations,
+        'get_conversation_raw_snapshot',
+        lambda uid, cid, **kw: row if uid == 'u' and cid == 'memory-input' else {},
+    )
+    segments[0].translations = [Translation(lang='fr', text='Vendredi')]
+
+    def matches(uid='u', **changes):
+        return dedupe.l1_input(uid, conversation, {**inputs, **changes}, db_client=Mock())[1]
+
+    assert matches()
+    assert segments[0].translations[0].lang == 'fr'
+    assert not matches('other')
+    assert not matches(rejected_examples=('old fact',))
+    for field, value in [
+        ('text', 'Saturday'),
+        ('person_id', 'person'),
+        ('id', 'other'),
+        ('start', 1),
+        ('is_user', True),
+    ]:
+        assert not matches(segments=[segments[0].model_copy(update={field: value})])
+    row['deleted'] = True
+    assert not matches()
+    row.update(deleted=False, sync_content_revision=2)
+    assert not matches()
+
+
+@pytest.mark.parametrize('stable', [False, True])
+def test_translation_across_compatible_checkpoints(enabled, monkeypatch, stable):
+    segment = TranscriptSegment(id='s', text='Friday', is_user=True, start=0, end=1)
+    inputs = {'prefix': 'voice', 'segments': [segment], 'rejected_examples': ()}
+    row = {}
+    monkeypatch.setattr(dedupe, '_stored', lambda *args, **kwargs: row)
+    monkeypatch.setattr(dedupe, 'noise_skip_enabled', lambda: stable)
+    monkeypatch.setenv('MEMORY_MODEL_CALL_REUSE_ENABLED', 'true')
+    metrics = dedupe.memory_call_reuse
+    skips = metrics.SKIPPED.labels('memory-l1', 'translations_added')
+    before = skips._value.get()
+
+    def check(outcome, expected, **changes):
+        counter = metrics.DECISIONS.labels('memory-l1', outcome)
+        start = counter._value.get()
+        current = {**inputs, **changes}
+        digest, hit = dedupe.l1_input('u', enabled, current)
+        assert digest == dedupe.fingerprint('l1', current)
+        assert hit is expected
+        assert counter._value.get() == start + 1
+        return digest
+
+    row[dedupe.L1_HASH] = check('no_checkpoint', False)
+    monkeypatch.setattr(dedupe, 'noise_skip_enabled', lambda: not stable)
+    check('exact_checkpoint', True)
+    check('no_translation', False, prefix='different')
+    segment.translations = [Translation(lang='fr', text='Vendredi')]
+    check('compatible_reuse', True)
+    check('input_changed', False, rejected_examples=('new rejection',))
+    check('input_changed', False, segments=[segment.model_copy(update={'is_user': False})])
+    monkeypatch.setenv('MEMORY_MODEL_CALL_REUSE_ENABLED', 'false')
+    check('disabled', False)
+    assert skips._value.get() == before + 1
+
+
+@pytest.mark.parametrize(
+    ('preference', 'capture', 'text', 'expected'),
+    [
+        (
+            '',
+            'ko',
+            '다음 주 월요일에 새 공장을 방문하기로 했습니다.',
+            'MUST write all extracted memories/learnings in ko',
+        ),
+        ('en', 'ko', '다음 주 월요일에 새 공장을 방문하기로 했습니다.', 'memories/learnings in English'),
+        (
+            'ko',
+            'en',
+            'We agreed to visit the new factory next Monday.',
+            'MUST write all extracted memories/learnings in ko',
+        ),
+        ('', 'en', 'We agreed to visit the new factory next Monday.', 'memories/learnings in English'),
+        # A wrong capture tag the speech does not agree with stays English, as it does for the notes.
+        ('', 'ko', 'We agreed to visit the new factory next Monday.', 'memories/learnings in English'),
+    ],
+)
+def test_memories_use_the_language_the_notes_chose(
+    enabled, memory_stack, monkeypatch, preference, capture, text, expected
+):
+    from utils.llm import output_language, working_observations
+
+    pc, conversation, _service = memory_stack
+    monkeypatch.setattr(pc.users_db, 'get_user_language_preference', lambda *_: preference)
+    monkeypatch.setattr(dedupe, '_stored', lambda *_, **__: {})
+    monkeypatch.setattr(dedupe, 'l1_succeeded', Mock())
+    conversation.language = capture
+    conversation.transcript_segments[0].text = text
+    prompts = []
+    monkeypatch.setattr(
+        working_observations,
+        'extract_l1_memory_archive_items_from_text',
+        lambda **kwargs: prompts.append(kwargs['language_instruction']) or [],
+    )
+    pc._extract_memories_canonical('u', conversation, db_client=Mock())
+    assert len(prompts) == 1 and expected in prompts[0]
+    notes = output_language.resolve_output_language('u', capture, conversation.transcript_segments)
+    assert (notes in prompts[0]) if notes != 'en' else ('English.' in prompts[0] and 'MUST' not in prompts[0])
+
+
+def test_the_notes_language_does_not_buy_an_earlier_extraction_again(enabled, memory_stack, monkeypatch):
+    """Extractions made while an unset preference meant English keep their key."""
+    pc, conversation, _service = memory_stack
+    conversation.language = 'ko'
+    conversation.transcript_segments[0].text = '다음 주 월요일에 새 공장을 방문하기로 했습니다.'
+    row = {}
+    monkeypatch.setattr(dedupe, '_stored', lambda *_, **__: row)
+    monkeypatch.setattr(dedupe, 'l1_succeeded', lambda _u, _c, digest, **_: row.update({dedupe.L1_HASH: digest}))
+    extract = Mock(return_value=[])
+    monkeypatch.setattr(pc, 'extract_canonical_l1_memory_candidates', extract)
+    pc._extract_memories_canonical('u', conversation, db_client=Mock())  # preference 'en': the key '' used to get
+    monkeypatch.setattr(pc.users_db, 'get_user_language_preference', lambda *_: '')
+    pc._extract_memories_canonical('u', conversation, db_client=Mock())
+    extract.assert_called_once()

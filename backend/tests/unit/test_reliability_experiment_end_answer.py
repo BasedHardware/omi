@@ -9,7 +9,9 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 
+from database.conversation_markers import ConversationMarkersUnavailable
 from models.conversation import CreateConversationResponse
 from models.conversation_enums import ConversationStatus
 from utils.conversations.v3 import end_answer
@@ -141,6 +143,18 @@ def test_route_answers_with_the_ended_conversation_when_the_cut_is_stored(route)
     assert route.calls == [('wake', 'cut-1')], 'the builder is still woken once for the cut'
 
 
+def test_route_asks_the_app_to_send_the_end_again_when_a_deletion_marker_cannot_be_read(route, monkeypatch):
+    def unreadable(uid):
+        raise ConversationMarkersUnavailable('synthetic')
+
+    monkeypatch.setattr(route.conversations, 'retrieve_in_progress_conversation', unreadable)
+    with pytest.raises(HTTPException) as raised:
+        route.conversations.process_in_progress_conversation(request=None, uid='u', response=response())
+    assert raised.value.status_code == 503 and raised.value.headers == {'Retry-After': '2'}
+    # The phone sends End again only on this code.
+    assert raised.value.detail['code'] == 'conversation_processing_retryable'
+
+
 def test_route_marks_the_end_pending_when_nothing_has_landed(route):
     out = response()
     answer = route.conversations.process_in_progress_conversation(request=None, uid='u', response=out)
@@ -195,3 +209,50 @@ def test_the_conversation_reads_serve_the_end_that_closed_it_without_changing_th
     assert datetime.fromisoformat(served[planner.CUT_FIELD].replace('Z', '+00:00')) == sent
     # A conversation no End closed (or stamped with the experiment off) serves nothing.
     assert Conversation(**{k: v for k, v in row.items() if k != planner.CUT_FIELD}).v3_manual_cut_at is None
+
+
+@pytest.mark.parametrize('status,pending', [('missing', True), ('timeout', True), ('drained', False)])
+def test_checkpoint_finalizes_pinned_owner_after_rollover(route, monkeypatch, status, pending):
+    from unittest.mock import Mock
+
+    mod = route.conversations
+    monkeypatch.setattr(mod, '_get_valid_conversation_by_id', lambda uid, owner, **kw: {'id': owner})
+    writes = Mock()
+    monkeypatch.setattr(mod.conversations_db, 'update_conversation', writes)
+    finalize = Mock(return_value=route.state['finalized'])
+    monkeypatch.setattr(mod, 'finalize_conversation', finalize)
+    mod.process_in_progress_conversation(
+        request=None,
+        uid='u',
+        ended_at='0',
+        response=response(),
+        checkpoint={'status': status, 'conversation_id': 'ending', 'through_s': 4},
+    )
+    finalize.assert_called_once_with('ending', request=None, uid='u')
+    uid, cid, row = writes.call_args.args
+    assert (uid, cid) == ('u', 'ending')
+    assert bool(row.get('end_tail_pending')) == pending
+    assert row['end_checkpoint_at'] is not None
+
+
+@pytest.mark.asyncio
+async def test_pending_end_passes_tail_repair_receipt_without_waiting(route, monkeypatch):
+    from unittest.mock import ANY, AsyncMock, Mock
+    from uuid import uuid4
+
+    mod = route.conversations
+    monkeypatch.setenv('END_CHECKPOINT_ENABLED', 'true')
+    monkeypatch.setattr(mod.end_checkpoint, 'wait', AsyncMock(side_effect=AssertionError('must not wait')))
+    finalize = Mock(return_value='finished')
+    monkeypatch.setattr(mod, 'process_in_progress_conversation', finalize)
+    out = response()
+    assert (
+        await mod.end_conversation_with_checkpoint(None, 'u', '0', str(uuid4()), 'pending', 'estimate', out, '7.5')
+        == 'finished'
+    )
+    # The last two arguments are when the request arrived and the tap header as sent (every account,
+    # measurement only).
+    finalize.assert_called_once_with(
+        None, 'u', '0', out, mod.end_checkpoint.receipt('missing', None, None, 0), ANY, '7.5'
+    )
+    assert isinstance(finalize.call_args.args[5], datetime)

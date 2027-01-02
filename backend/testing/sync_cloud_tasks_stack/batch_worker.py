@@ -22,6 +22,7 @@ import asyncio
 import os
 import sys
 import time
+from functools import partial
 from typing import Any
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
@@ -138,22 +139,11 @@ def main() -> int:
         write_event('worker', {'event': 'batch_worker_ready', 'worker_name': WORKER_NAME})
         return ModeRoutingWorker(loaded_artifacts)
 
-    class CpuSynchronizedWorker(runtime.SynchronizedWorker):
-        def __init__(
-            self,
-            worker: Any,
-            synchronize: Any = None,
-            on_fatal: Any = None,
-            memory_probe: Any = None,
-            timings: Any = None,
-        ):
-            super().__init__(worker, synchronize=lambda: None, on_fatal=on_fatal, memory_probe=None, timings=timings)
-
     token = local_oidc_token(
         os.environ['BATCH_PIPELINE_WORKER_AUDIENCE'], os.environ['BATCH_PIPELINE_WORKER_SERVICE_ACCOUNT']
     )
     runtime.load_worker = load_worker
-    runtime.SynchronizedWorker = CpuSynchronizedWorker
+    runtime.SynchronizedWorker = partial(runtime.SynchronizedWorker, synchronize=lambda: None)
     runtime.ChainMemoryProbe = lambda: None
     pump_module.compute_client_from_env = lambda: ComputeClient(
         os.environ['BATCH_PIPELINE_API_URL'],

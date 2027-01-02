@@ -16,6 +16,7 @@ from utils.stt.soniox import SafeSonioxSocket
 from utils.stt.soniox_idle import IdleSonioxSocket, SonioxIdleBudget
 from utils.stt.vad_gate import GatedSTTSocket, VADStreamingGate
 from utils.stt.live_failure import send_live_stt_audio
+from utils.stt.language_policy import LiveLanguageObservations, LiveLanguageProfile, observe_live_segments
 
 
 class Peer:
@@ -70,6 +71,68 @@ async def settle():
     # No wall sleeps or ONNX work: deterministic event-loop scheduling only.
     for _ in range(12):
         await asyncio.sleep(0)
+
+
+@pytest.mark.asyncio
+async def test_idle_reopen_uses_final_word_majority_and_forgets_rotated_conversation(monkeypatch):
+    monkeypatch.setenv('SONIOX_API_KEY', 'fake')
+    monkeypatch.setattr(soniox, 'idle_close_seconds', lambda: 20)
+    monkeypatch.setenv('SONIOX_IDLE_NO_FRAMES_SECONDS', '20')
+    peers = []
+
+    async def dial(*args, **kwargs):
+        peers.append(Peer())
+        return peers[-1]
+
+    monkeypatch.setattr(soniox.websockets, 'connect', dial)
+    host = SimpleNamespace(current='first', spawn=None)
+    profile = LiveLanguageProfile.create('ja', multi=True, uid='u', current_conversation_id=lambda: host.current)
+    host.language_observations = LiveLanguageObservations(profile)
+    seen = []
+
+    def receive(segments):
+        for segment in segments:
+            segment['_conversation_id'] = 'first'
+        observe_live_segments(host, segments, 'soniox')
+        seen.extend(segments)
+
+    socket = await soniox.process_audio_soniox(receive, 16000, 'multi', profile=profile)
+    assert isinstance(socket, IdleSonioxSocket)
+    try:
+        assert json.loads(peers[0].sent[0])['language_hints'] == ['ja', 'en']
+        codes = ['ja', 'ja', 'ar', 'ja', 'ja', 'ja']
+        peers[0].frames.put_nowait(
+            {
+                'tokens': [
+                    dict(
+                        text='こんにちは ' if code == 'ja' else 'مرحبا ',
+                        language=code,
+                        is_final=True,
+                        start_ms=i * 100,
+                        end_ms=i * 100 + 90,
+                    )
+                    for i, code in enumerate(codes)
+                ]
+            }
+        )
+        await settle()
+        assert len(seen) == 6 and seen[2]['text'] == 'مرحبا'
+        assert all('_provider_language' not in segment for segment in seen)
+        assert host.language_observations.out_codes == {'ar': 1}
+        now = soniox_idle.time.monotonic()
+        for owner, expected in [('first', ['ja']), ('second', ['ja', 'en'])]:
+            host.current = owner
+            now += 120
+            assert socket.check_no_frames(now) is None
+            assert socket.send(b'\x01\x00')
+            assert await socket.complete_send()
+            config = json.loads(peers[-1].sent[0])
+            assert config['language_hints'] == expected
+            assert config['enable_language_identification'] and not config.get('language_hints_strict')
+        votes = profile.conversation
+        assert votes and (votes.majority_opens, votes.isolated_switches, votes.labelled_triples) == (1, 1, 4)
+    finally:
+        await socket.drain_and_close()
 
 
 @pytest.mark.parametrize('value', ['0', 'off'])
@@ -317,6 +380,7 @@ def test_threshold_flapping_bounds_paid_dials(monkeypatch, recovery, cap):
 
 
 def test_cooldown_and_rolling_hour_expire_at_exact_boundaries(monkeypatch):
+    monkeypatch.setenv('SONIOX_IDLE_CLOSE_REFUSED_ENABLED', 'false')
     monkeypatch.setenv('SONIOX_IDLE_REARM_SECONDS', '120')
     monkeypatch.setenv('SONIOX_IDLE_MAX_CLOSES_PER_HOUR', '2')
 
@@ -784,7 +848,7 @@ def test_code_defaults_are_on_and_aggressive(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     # VAD policy stays at the prod values; only the no-frames trigger is new.
     assert idle_close_seconds() == 45
-    assert idle_config.idle_no_frames_seconds() == 20
+    assert idle_config.idle_no_frames_seconds() == 10
     assert idle_rearm_seconds() == 60
     assert idle_max_closes_per_hour() == 12
 
@@ -795,7 +859,7 @@ def test_hangover_mirror_matches_the_gate():
 
 @pytest.mark.parametrize(
     'value,expected',
-    [(None, 20), ('', 20), ('bad', 20), ('0', 0), ('off', 0), ('-5', 0), ('3', 10), ('60', 60)],
+    [(None, 10), ('', 10), ('bad', 10), ('20', 20), ('0', 0), ('off', 0), ('-5', 0), ('3', 10), ('60', 60)],
 )
 def test_no_frames_config(monkeypatch, value, expected):
     if value is None:
@@ -829,9 +893,13 @@ def _bytes(peer):
     return b''.join(data for data in peer.sent if isinstance(data, bytes))
 
 
-def test_no_frames_close_then_resume_delivers_every_byte_once(monkeypatch):
+@pytest.mark.parametrize('interval', [10, 20])
+def test_no_frames_close_then_resume_delivers_every_byte_once(monkeypatch, interval):
     """Client stops sending mid-session: close on wall time, reopen on the next frame."""
-    monkeypatch.setenv('SONIOX_IDLE_NO_FRAMES_SECONDS', '20')
+    if interval == 10:
+        monkeypatch.delenv('SONIOX_IDLE_NO_FRAMES_SECONDS', raising=False)
+    else:
+        monkeypatch.setenv('SONIOX_IDLE_NO_FRAMES_SECONDS', '20')
 
     async def run():
         socket, idle, gate, peers, seen, tick = build(monkeypatch, seconds=20)
@@ -842,7 +910,7 @@ def test_no_frames_close_then_resume_delivers_every_byte_once(monkeypatch):
         # Frames stop. VAD sees nothing, so only the wall-clock watchdog can act.
         # The last frame was speech, so the VAD hangover elapses first.
         before = REGISTRY.get_sample_value('omi_soniox_idle_closes_by_trigger_total', {'trigger': 'no_frames'}) or 0
-        tick[0] += 20
+        tick[0] += interval
         assert idle.check_no_frames() == pytest.approx(4)
         tick[0] += 3.999
         assert idle.check_no_frames() == pytest.approx(0.001)
@@ -911,6 +979,7 @@ def test_no_frames_watchdog_runs_without_any_caller(monkeypatch):
 def test_frames_without_speech_do_not_trigger_the_no_frames_close(monkeypatch):
     """Silent frames are VAD's job; the wall-clock close only covers absent frames."""
     monkeypatch.setenv('SONIOX_IDLE_CLOSE_SECONDS', '45')
+    monkeypatch.delenv('SONIOX_IDLE_NO_FRAMES_SECONDS', raising=False)
 
     async def run():
         socket, idle, _, _, _, tick = build(monkeypatch, seconds=45)
@@ -919,7 +988,7 @@ def test_frames_without_speech_do_not_trigger_the_no_frames_close(monkeypatch):
         for _ in range(40):
             tick[0] += 1
             socket.send(silence, wall_time=tick[0])
-            assert idle.check_no_frames() == pytest.approx(20)
+            assert idle.check_no_frames() == pytest.approx(10)
         assert idle._close_task is None
         await idle.drain_and_close()
 
@@ -945,6 +1014,7 @@ def test_no_frames_disabled_leaves_vad_close_and_no_watchdog(monkeypatch):
 
 
 def test_no_frames_close_shares_the_hourly_cap_and_rearm(monkeypatch):
+    monkeypatch.setenv('SONIOX_IDLE_CLOSE_REFUSED_ENABLED', 'false')
     monkeypatch.setenv('SONIOX_IDLE_MAX_CLOSES_PER_HOUR', '1')
     monkeypatch.setenv('SONIOX_IDLE_REARM_SECONDS', '30')
     monkeypatch.setenv('SONIOX_IDLE_NO_FRAMES_SECONDS', '20')
@@ -1060,6 +1130,7 @@ def test_vad_close_waits_for_hangover_audio_to_drain(monkeypatch):
 
 
 def test_default_rearm_holds_a_reopened_socket_for_sixty_seconds(monkeypatch):
+    monkeypatch.setenv('SONIOX_IDLE_CLOSE_REFUSED_ENABLED', 'false')
     monkeypatch.delenv('SONIOX_IDLE_REARM_SECONDS', raising=False)
 
     async def run():
@@ -1093,16 +1164,29 @@ def test_default_rearm_holds_a_reopened_socket_for_sixty_seconds(monkeypatch):
     asyncio.run(run())
 
 
+def _connected_seconds_total(*, origin=None):
+    """Sum the connected-seconds children in one registry pass.
+
+    ``REGISTRY.get_sample_value`` re-collects every metric on every call, so
+    summing this metric's 48 visibility/fallback children that way spends the
+    whole fast-unit CPU budget on the registry instead of on the meter.
+    """
+    return sum(
+        sample.value
+        for family in REGISTRY.collect()
+        for sample in family.samples
+        if sample.name == 'omi_soniox_connected_seconds_total'
+        and sample.labels.get('provider') == 'soniox'
+        and sample.labels.get('demand_cohort') == 'ineligible'
+        and (origin is None or sample.labels.get('origin') == origin)
+    )
+
+
 def test_connected_seconds_counts_open_wall_time_once(monkeypatch):
     from utils.observability import demand_cohort
 
     def value():
-        return (
-            REGISTRY.get_sample_value(
-                'omi_soniox_connected_seconds_total', {'demand_cohort': 'ineligible', 'origin': 'initial'}
-            )
-            or 0.0
-        )
+        return _connected_seconds_total(origin='initial')
 
     clock = [1000.0]
     monkeypatch.setattr(demand_cohort, 'monotonic', lambda: clock[0])
@@ -1134,13 +1218,7 @@ def test_connected_seconds_stop_while_idle_closed(monkeypatch):
     from utils.observability import demand_cohort
 
     def value():
-        return sum(
-            REGISTRY.get_sample_value(
-                'omi_soniox_connected_seconds_total', {'demand_cohort': 'ineligible', 'origin': origin}
-            )
-            or 0.0
-            for origin in demand_cohort.TRANSPORT_ORIGINS
-        )
+        return _connected_seconds_total()
 
     async def run():
         socket, idle, _, peers, _, tick = build(monkeypatch, seconds=20)
@@ -1258,6 +1336,7 @@ def _refusals(reason):
 
 
 def test_refused_close_is_counted_once_per_idle_episode(monkeypatch):
+    monkeypatch.setenv('SONIOX_IDLE_CLOSE_REFUSED_ENABLED', 'false')
     monkeypatch.setenv('SONIOX_IDLE_REARM_SECONDS', '30')
     monkeypatch.setenv('SONIOX_IDLE_MAX_CLOSES_PER_HOUR', '2')
 
@@ -1289,6 +1368,7 @@ def test_refused_close_is_counted_once_per_idle_episode(monkeypatch):
 
 
 def test_no_frames_refusal_is_counted_once_across_watchdog_retries(monkeypatch):
+    monkeypatch.setenv('SONIOX_IDLE_CLOSE_REFUSED_ENABLED', 'false')
     monkeypatch.setenv('SONIOX_IDLE_NO_FRAMES_SECONDS', '20')
 
     async def run():
@@ -1361,6 +1441,7 @@ def test_after_speech_the_full_vad_wait_applies(monkeypatch):
 
 def test_speech_outside_active_vad_ends_a_refused_episode(monkeypatch):
     """Shadow-mode speech still ends the episode, so the next refused no-frames close counts."""
+    monkeypatch.setenv('SONIOX_IDLE_CLOSE_REFUSED_ENABLED', 'false')
     monkeypatch.setenv('SONIOX_IDLE_NO_FRAMES_SECONDS', '20')
 
     async def run():
@@ -1408,5 +1489,75 @@ def test_silence_gaps_are_observed_on_the_close_clock_whether_open_or_closed(mon
         socket.send(silence, wall_time=tick[0])
         await idle.drain_and_close()
         assert _gap('count') == count + 2
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('trigger', ['vad', 'no_frames'])
+@pytest.mark.parametrize('reason', ['rearm', 'cap'])
+def test_sustained_refusal_drains_and_reopens_exactly_once(monkeypatch, trigger, reason):
+    monkeypatch.delenv('SONIOX_IDLE_CLOSE_REFUSED_ENABLED', raising=False)
+    monkeypatch.setenv('SONIOX_IDLE_MAX_CLOSES_PER_HOUR', '1')
+    monkeypatch.setenv('SONIOX_IDLE_NO_FRAMES_SECONDS', '20')
+
+    async def run():
+        _, idle, _, peers, _, tick = build(monkeypatch, seconds=20)
+        silence = SimpleNamespace(is_speech=False, audio_to_send=b'')
+        if reason == 'cap':
+            idle._idle_budget.close_times.append(tick[0])
+        else:
+            idle._idle_budget.rearm_at = tick[0] + 60
+        before = _refusals(reason)
+        if trigger == 'vad':
+            idle.observe_vad(silence, 'active')
+        tick[0] += 20
+        if trigger == 'vad':
+            idle.observe_vad(silence, 'active')
+        else:
+            assert idle.check_no_frames() == pytest.approx(10)
+        assert idle._close_task is None
+        tick[0] += 10
+        if trigger == 'vad':
+            idle.observe_vad(silence, 'active')
+        else:
+            assert idle.check_no_frames() is None
+        assert _refusals(reason) == before + 1
+        assert idle._close_task is not None
+        assert idle.check_no_frames() is None
+        onset = b'\x01\x00' * 1600
+        assert idle.send(onset)  # arriving during the old transport drain
+        assert await idle.complete_send()
+        idle.commit_send()
+        await settle()
+        assert len(peers) == 2 and peers[0].closed and _bytes(peers[1]) == onset
+        assert len(idle._idle_budget.close_times) == 1
+        assert not idle.is_connection_dead
+        await idle.drain_and_close()
+
+    asyncio.run(run())
+
+
+def test_capped_refusal_respects_reopen_floor_and_fresh_audio(monkeypatch):
+    monkeypatch.setenv('SONIOX_IDLE_MAX_CLOSES_PER_HOUR', '1')
+    monkeypatch.setenv('SONIOX_IDLE_NO_FRAMES_SECONDS', '10')
+
+    async def run():
+        _, idle, _, peers, _, tick = build(monkeypatch)
+        idle._idle_budget.close_times.append(tick[0])
+        idle._idle_budget.rearm_at = tick[0] + 60
+        tick[0] += 10
+        assert idle.check_no_frames() == pytest.approx(50)
+        tick[0] += 49
+        assert idle.send(b'\x01\x00' * 160)
+        tick[0] += 1
+        assert idle.check_no_frames() == pytest.approx(13)
+        tick[0] += 13
+        assert idle.check_no_frames() == pytest.approx(10)
+        assert not peers[0].closed and idle._close_task is None
+        tick[0] += 10
+        assert idle.check_no_frames() is None
+        await idle._close_task
+        assert peers[0].closed
+        await idle.drain_and_close()
 
     asyncio.run(run())

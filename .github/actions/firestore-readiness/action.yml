@@ -15,8 +15,7 @@ inputs:
     required: true
   database:
     description: Firestore database id
-    required: false
-    default: '(default)'
+    required: true
   workload_identity_provider:
     description: Workload identity provider the calling job already deploys under (deploy pool; main-ref only)
     required: true
@@ -27,6 +26,10 @@ inputs:
     description: Set to 'true' to also require the credential's selected project to equal project_id
     required: false
     default: 'false'
+  creating_wait_seconds:
+    description: Seconds to poll while all index blockers are CREATING. Zero performs one check.
+    required: false
+    default: '0'
   artifact_suffix:
     description: Optional suffix disambiguating the proposal artifact when one run gates more than once
     required: false
@@ -55,9 +58,13 @@ runs:
           echo "::error title=Missing Firestore database::Set the target Firestore database id before deploying."
           exit 1
         fi
+        if [[ "$FIRESTORE_PROJECT_ID" == based-hardware && "$FIRESTORE_DATABASE" != omi-uc1 ]]; then
+          echo "::error title=Invalid production Firestore database::The based-hardware project requires omi-uc1."
+          exit 1
+        fi
 
     - name: Checkout admitted Firestore source
-      uses: actions/checkout@v7
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         ref: ${{ inputs.source_sha }}
         path: .github/firestore-source
@@ -79,7 +86,7 @@ runs:
 
     - name: Google Auth for read-only Firestore inventory
       id: firestore-readonly-auth
-      uses: google-github-actions/auth@v3
+      uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
       with:
         workload_identity_provider: ${{ inputs.workload_identity_provider }}
         service_account: ${{ inputs.service_account }}
@@ -88,7 +95,7 @@ runs:
         create_credentials_file: true
 
     - name: Set up gcloud
-      uses: google-github-actions/setup-gcloud@v3
+      uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
       env:
         CLOUDSDK_CONFIG: ${{ runner.temp }}/firestore-readiness-cloudsdk
         CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE: ${{ steps.firestore-readonly-auth.outputs.credentials_file_path }}
@@ -120,6 +127,7 @@ runs:
         CLOUDSDK_CONFIG: ${{ runner.temp }}/firestore-readiness-cloudsdk
         CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE: ${{ steps.firestore-readonly-auth.outputs.credentials_file_path }}
         CLOUDSDK_CORE_PROJECT: ${{ steps.firestore-readonly-auth.outputs.project_id }}
+        FIRESTORE_CREATING_WAIT_SECONDS: ${{ inputs.creating_wait_seconds }}
         FIRESTORE_PROPOSAL_PATH: ${{ runner.temp }}/firestore-schema-proposal-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.artifact_suffix }}.json
         FIRESTORE_SOURCE_COMMIT: ${{ inputs.source_sha }}
         FIRESTORE_WORKFLOW_ROOT: ${{ github.action_path }}/../../..
@@ -132,10 +140,12 @@ runs:
           --project "${{ inputs.project_id }}" \
           --database "${{ inputs.database }}" \
           --check-only \
+          --creating-wait-seconds "$FIRESTORE_CREATING_WAIT_SECONDS" \
+          --poll-interval-seconds 30 \
           --proposal-output "$FIRESTORE_PROPOSAL_PATH" \
           --source-commit "$FIRESTORE_SOURCE_COMMIT" \
           --proposal-ttl-seconds 3600; then
-          echo "::error title=Firestore index readiness failed::The admitted source requires indexes that are not READY in ${{ inputs.project_id }}/${{ inputs.database }}. Apply the revalidated proposal artifact through gcp_firestore_indexes.yml; see backend/docs/runbooks/firestore-missing-index.md."
+          echo "::error title=Firestore index readiness failed::The admitted source requires indexes that are not READY in ${{ inputs.project_id }}/${{ inputs.database }}. Check the reported states and revalidated proposal; missing indexes are applied through gcp_firestore_indexes.yml; see backend/docs/runbooks/firestore-missing-index.md."
           exit 1
         fi
 
@@ -161,7 +171,7 @@ runs:
 
     - name: Preserve blocked Firestore schema proposal
       if: ${{ failure() && steps.firestore_readiness.outcome == 'failure' && steps.validate_firestore_proposal.outcome == 'success' }}
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       env:
         FIRESTORE_PROPOSAL_PATH: ${{ runner.temp }}/firestore-schema-proposal-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.artifact_suffix }}.json
       with:

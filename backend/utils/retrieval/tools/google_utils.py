@@ -59,12 +59,14 @@ from utils.retrieval.google_transport import google_api_request as google_api_re
 async def _mark_google_integration_reauth_required(
     uid: str, integration: dict[str, Any], integration_key: str, reason: str
 ) -> None:
-    updated = dict(integration)
-    updated['connected'] = False
-    updated['reauth_required'] = True
-    updated['reauth_reason'] = reason
-    updated['access_token'] = firestore.DELETE_FIELD
-    await run_blocking(db_executor, users_db.set_integration, uid, integration_key, updated)
+    await run_blocking(
+        db_executor,
+        users_db.update_integration_tokens,
+        uid,
+        integration_key,
+        integration.get('refresh_token'),
+        {'connected': False, 'reauth_required': True, 'reauth_reason': reason, 'access_token': firestore.DELETE_FIELD},
+    )
 
 
 async def refresh_google_token(
@@ -85,7 +87,8 @@ async def refresh_google_token(
         integration_key: Stored integration key to update after refresh.
 
     Returns:
-        New access token or None if refresh failed
+        New access token or None if refresh failed. ``integration['reauth_required']`` is then set
+        only when the person has to sign in again; see ``model_text.sign_in_failed``.
     """
     refresh_token = integration.get('refresh_token')
     telemetry_context = IntegrationTelemetryContext(
@@ -95,6 +98,7 @@ async def refresh_google_token(
     )
     emit_auth_refresh_attempted(telemetry_context)
     if not refresh_token:
+        integration['reauth_required'] = True
         logger.warning(f"🔄 No refresh_token stored for uid={uid}, cannot refresh")
         emit_auth_refresh_failed(telemetry_context, 'missing_token')
         await _mark_google_integration_reauth_required(uid, integration, integration_key, 'missing_refresh_token')
@@ -125,11 +129,15 @@ async def refresh_google_token(
             new_access_token = token_data.get('access_token')
 
             if new_access_token:
-                # Update stored token — offload the sync Firestore write to the
-                # DB executor so it does not block the event loop during
-                # concurrent chat/tool streaming.
-                integration['access_token'] = new_access_token
-                await run_blocking(db_executor, users_db.set_integration, uid, integration_key, integration)
+                updates = {'access_token': new_access_token}
+                if token_data.get('refresh_token'):
+                    updates['refresh_token'] = token_data['refresh_token']
+                if not await run_blocking(
+                    db_executor, users_db.update_integration_tokens, uid, integration_key, refresh_token, updates
+                ):
+                    emit_auth_refresh_failed(telemetry_context, 'grant_changed')
+                    return None
+                integration.update(updates)
                 logger.info(f"🔄 Successfully refreshed Google token for uid={uid}")
                 emit_auth_refresh_succeeded(telemetry_context)
                 return new_access_token
@@ -137,6 +145,7 @@ async def refresh_google_token(
         # Detect token revocation (invalid_grant) — user revoked access in Google settings
         error_body = sanitize(response.text[:200]) if response.text else "No error body"
         if response.status_code == 400 and 'invalid_grant' in (response.text or '').lower():
+            integration['reauth_required'] = True
             logger.error(
                 f"🔄 Google refresh token revoked for uid={uid} (invalid_grant). "
                 f"User needs to reconnect. Response: {error_body}"

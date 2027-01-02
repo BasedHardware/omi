@@ -11,11 +11,13 @@ from scipy.spatial.distance import cdist
 
 from config.refactor_modes import shadow_or_serve
 from utils.speakers import embedding_cache
+from utils.stt import server_text_send
 
 from utils.executors import storage_executor, run_blocking
-from utils.http_client import get_stt_client
+from utils.http_client import get_stt_client, get_stt_semaphore, get_stt_sync_client
 from utils.log_sanitizer import sanitize_provider_error
 from utils.observability.fallback import record_fallback
+from utils.selfheal_pilot_accounting import configured_rate, cost_row_active, record_paid_call_cost
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +96,23 @@ def _get_api_url() -> str:
     return url
 
 
+def _record_pilot_embedding_call() -> None:
+    rate = configured_rate('SELFHEAL_PILOT_EMBEDDING_USD_PER_CALL')
+    if cost_row_active() and rate is None:
+        raise RuntimeError('selfheal_pilot_embedding_unpriced')
+    if rate is not None:
+        record_paid_call_cost('embedding', rate)
+
+
+def _sync_request_timeout(timeout: float) -> httpx.Timeout:
+    return httpx.Timeout(
+        connect=min(timeout, 5.0),
+        read=timeout,
+        write=min(timeout, 30.0),
+        pool=min(timeout, 5.0),
+    )
+
+
 def extract_embedding(audio_path: str) -> np.ndarray[Any, Any]:
     """
     Extract speaker embedding from an audio file using hosted API.
@@ -112,7 +131,8 @@ def extract_embedding(audio_path: str) -> np.ndarray[Any, Any]:
         return cached
     with io.BytesIO(audio_data) as f:
         files = {'file': (os.path.basename(audio_path), f, 'audio/wav')}
-        response = httpx.post(f"{api_url}/v2/embedding", files=files, timeout=300.0)
+        _record_pilot_embedding_call()
+        response = get_stt_sync_client().post(f"{api_url}/v2/embedding", files=files)
         response.raise_for_status()
 
     result = response.json()
@@ -137,7 +157,7 @@ def extract_embedding_from_bytes(
     filename: str = "audio.wav",
     *,
     client: httpx.Client | None = None,
-    timeout: float = 300.0,
+    timeout: float = 60.0,
     use_cache: bool = True,
 ) -> np.ndarray[Any, Any]:
     """
@@ -161,12 +181,15 @@ def extract_embedding_from_bytes(
 
     api_url = _get_api_url()
 
+    use_cache = use_cache and not server_text_send.guarded_source()
     cache_key, cached = _cached(audio_data, api_url) if use_cache else (None, None)
     if cached is not None:
         return cached
     files = {'file': (filename, audio_data, 'audio/wav')}
-    post = client.post if client is not None else httpx.post
-    response = post(f"{api_url}/v2/embedding", files=files, timeout=timeout)
+    post = client.post if client is not None else get_stt_sync_client().post
+    _record_pilot_embedding_call()
+    server_text_send.check_source()
+    response = post(f"{api_url}/v2/embedding", files=files, timeout=_sync_request_timeout(timeout))
     response.raise_for_status()
 
     result = response.json()
@@ -210,7 +233,9 @@ async def async_extract_embedding(audio_path: str) -> np.ndarray[Any, Any]:
         return cached
     files = {'file': (os.path.basename(audio_path), file_data, 'audio/wav')}
     try:
-        response = await client.post(f"{api_url}/v2/embedding", files=files)
+        _record_pilot_embedding_call()
+        async with get_stt_semaphore():
+            response = await client.post(f"{api_url}/v2/embedding", files=files)
         response.raise_for_status()
     except Exception as e:
         logger.error('async_extract_embedding failed: %s', sanitize_provider_error(e))
@@ -243,7 +268,9 @@ async def async_extract_embedding_from_bytes(audio_data: bytes, filename: str = 
         return cached
     files = {'file': (filename, audio_data, 'audio/wav')}
     try:
-        response = await client.post(f"{api_url}/v2/embedding", files=files)
+        _record_pilot_embedding_call()
+        async with get_stt_semaphore():
+            response = await client.post(f"{api_url}/v2/embedding", files=files)
         response.raise_for_status()
     except Exception as e:
         logger.error('async_extract_embedding_from_bytes failed: %s', sanitize_provider_error(e))

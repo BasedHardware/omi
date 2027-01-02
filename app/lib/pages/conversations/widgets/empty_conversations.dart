@@ -1,7 +1,13 @@
 import 'package:flutter/material.dart';
 
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:provider/provider.dart';
 
+import 'package:omi/backend/schema/conversation.dart' show ConversationSource;
+import 'package:omi/pages/conversations/capture_state_labels.dart' show CaptureDisplayState;
+import 'package:omi/pages/conversations/home/home_row_shell.dart';
+import 'package:omi/pages/episodes/episode_presentation.dart';
+import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
@@ -22,6 +28,33 @@ class NoConversationsHero extends StatelessWidget {
         titleLayoutReference: context.l10n.noTasksYet,
         message: message,
         messageLayoutReference: message == null ? context.l10n.tasksEmptyStateMessage : null,
+      ),
+    );
+  }
+}
+
+/// One plain line right under an Omi's Listening row while nothing real is listed: when the
+/// conversation shows up. Only while the Omi is listening right now, else nothing.
+/// Drawn in Today's box between the Listening row and any prompt, so it never reads as the prompt's.
+class HomeListeningHint extends StatelessWidget {
+  const HomeListeningHint({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final listening = context.select<CaptureProvider, bool>((c) =>
+        c.liveCaptureSource == ConversationSource.omi.name &&
+        EpisodePresentation.displayState(c) == CaptureDisplayState.listening);
+    if (!listening) return const SizedBox.shrink();
+    return Padding(
+      // Lined up with the row's text: the row's side margin plus its card padding.
+      padding: const EdgeInsets.fromLTRB(30, OmiSpacing.xxs, 30, 0),
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: Text(
+          context.l10n.homeListeningHintMessage,
+          key: const Key('home_empty_listening_hint'),
+          style: HomeRowShell.subtitleStyle,
+        ),
       ),
     );
   }

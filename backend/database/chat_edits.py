@@ -1,6 +1,7 @@
 """Owner-scoped field snapshots for exact chat undo, with concurrency fences."""
 
 import base64
+from database import conversation_markers
 from database.action_item_fence import fenced_action_item_commit
 from contextlib import nullcontext
 from datetime import datetime
@@ -9,6 +10,7 @@ from google.cloud import firestore
 from database._client import get_firestore_client
 from database.people_generation import bump_people_generation
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.summary_delivery import rearm_after_refusal_clear
 
 COLLECTIONS = {'conversation': 'conversations', 'person': 'people', 'task': 'action_items'}
@@ -83,11 +85,33 @@ def _ref(uid, kind, target_id, client):
 
 def snapshot(uid, kind, target_id, *, firestore_client=None):
     client = firestore_client if firestore_client is not None else get_firestore_client()
+    if kind == 'conversation' and conversation_markers.deleted_ids(uid, [target_id], client=client):
+        raise conversation_markers.ConversationMarkersUnavailable('Edit target unavailable')
     row = _ref(uid, kind, target_id, client).get()
     if not row.exists:
         raise LookupError('Edit target not found')
     data = row.to_dict()
     return encode({key: data[key] for key in FIELDS[kind] if key in data})
+
+
+def _guard_conversation(uid, tx, ref, data, snapshot, client):
+    from utils.conversations import search_disclosure
+
+    # The editable fields can stay identical while a deletion is committed.
+    if any(
+        data.get(key)
+        for key in (
+            'deleted',
+            'is_locked',
+            'deleted_spans',
+            'send_blocked_spans',
+            'v3_audio_erased',
+            'v3_audio_purge_pending',
+        )
+    ) or conversation_markers.deleted_in(tx, ref.parent.parent, ref.id, data.get('id')):
+        raise PermissionError('Edit target unavailable')
+    if not search_disclosure.whole_snapshot(uid, ref.id, data, snapshot, client):
+        raise PermissionError('Edit target unavailable')
 
 
 def restore(uid, kind, target_id, expected, previous, *, firestore_client=None):
@@ -97,9 +121,11 @@ def restore(uid, kind, target_id, expected, previous, *, firestore_client=None):
     @firestore.transactional
     def apply(tx):
         row = ref.get(transaction=tx)
-        if not row.exists:
+        data = row.to_dict() if row.exists else None
+        if data is None or is_pre_pairing_quarantined(data):
             raise PermissionError('Edit target removed')
-        data = row.to_dict()
+        if kind == 'conversation':
+            _guard_conversation(uid, tx, ref, data, row, client)
         current = encode({key: data[key] for key in FIELDS[kind] if key in data})
         if current != expected:
             raise PermissionError('Edit target changed; undo refused')
@@ -138,6 +164,8 @@ def apply_update(uid, kind, target_id, expected, updates, *, firestore_client=No
         data = row.to_dict()
         if data.get('is_locked') or (kind != 'task' and data.get('deleted')):
             raise PermissionError('Edit target unavailable')
+        if kind == 'conversation':
+            _guard_conversation(uid, tx, ref, data, row, client)
         prior = {key: data[key] for key in FIELDS[kind] if key in data}
         if encode(prior) != expected:
             raise PermissionError('Edit target changed before write')

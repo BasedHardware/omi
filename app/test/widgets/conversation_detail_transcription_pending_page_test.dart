@@ -57,6 +57,8 @@ Future<(ConversationDetailProvider, AppLocalizations)> _pumpPage(
   ConversationsV3Provider? v3,
   bool firstFrameOnly = false,
   Future<ConversationByIdResult> Function(String)? fetchResult,
+  ConversationReprocessCall? reprocess,
+  Locale? locale,
 }) async {
   final conversations = ConversationProvider(isSignedIn: () => false)
     ..conversations = [initial]
@@ -66,7 +68,7 @@ Future<(ConversationDetailProvider, AppLocalizations)> _pumpPage(
     ..conversationDetailsFetcherOverride = (_) async => fetched ?? initial;
   final apps = AppProvider();
   final detail = ConversationDetailProvider(
-    reprocess: heldWireReprocess(409, heldReprocess409Body),
+    reprocess: reprocess ?? heldWireReprocess(409, heldReprocess409Body),
     fetchConversation: (_) async => fetched ?? initial,
     fetchConversationResult: fetchResult,
   )..setProviders(apps, conversations);
@@ -79,6 +81,7 @@ Future<(ConversationDetailProvider, AppLocalizations)> _pumpPage(
       key: _boundary,
       child: MaterialApp(
         debugShowCheckedModeBanner: false,
+        locale: locale,
         theme: buildOmiTheme(brightness: OmiColors.active == OmiPalette.light ? Brightness.light : Brightness.dark),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
@@ -185,9 +188,11 @@ class _LiveCapture extends ChangeNotifier implements CaptureProvider {
   @override
   Iterable<String> get locallyReceivedSegmentIds => const [];
   @override
-  bool get isPhoneMicBatchRecording => false;
-  @override
   String? get liveCaptureSource => 'omi';
+  @override
+  bool get isPaused => false;
+  @override
+  bool get pausePending => false;
   @override
   String? get activeRecordingId => null;
   @override
@@ -196,6 +201,10 @@ class _LiveCapture extends ChangeNotifier implements CaptureProvider {
   bool get localPreviewAdmitted => true;
   @override
   bool get liveWordsShown => true;
+  @override
+  bool get livePreviewNeedsSetup => false;
+  @override
+  DateTime? get liveCaptureStartedAt => null;
   @override
   String? get verifiedLiveServerRecordingId => SharedPreferencesUtil().uid == ownerUid ? recordingId : null;
   @override
@@ -310,9 +319,9 @@ void main() {
         v3: v3,
         fetched: row(),
         fetchResult: (_) async => switch (scenario) {
-          'denied' => (item: null, ok: true, inaccessible: true),
-          'offline' => (item: null, ok: false, inaccessible: false),
-          _ => (item: row(), ok: true, inaccessible: false),
+          'denied' => (item: null, ok: true, inaccessible: true, transcriptUnavailable: false),
+          'offline' => (item: null, ok: false, inaccessible: false, transcriptUnavailable: false),
+          _ => (item: row(), ok: true, inaccessible: false, transcriptUnavailable: false),
         },
         tab: null,
         firstFrameOnly: true,
@@ -331,7 +340,12 @@ void main() {
         capture.updateRecordingProof('raw-1');
         await _settle(tester);
         expect(text, findsOneWidget);
-        detail.setCachedConversation(row(withLines: true));
+        void publish(ServerConversation updated) {
+          detail.conversationProvider?.updateConversation(updated);
+          detail.setCachedConversation(updated);
+        }
+
+        publish(row(withLines: true));
         await _settle(tester);
         final list = find.descendant(of: find.byType(TranscriptWidget), matching: find.byType(Scrollable)).first;
         await tester.drag(list, const Offset(0, -500));
@@ -339,10 +353,10 @@ void main() {
         final position = tester.state<ScrollableState>(list).position;
         final before = position.pixels;
         expect(before, greaterThan(100));
-        detail.setCachedConversation(row(withLines: true));
+        publish(row(withLines: true));
         await _settle(tester);
         expect(tester.state<ScrollableState>(list).position.pixels, closeTo(before, 2));
-        detail.setCachedConversation(row());
+        publish(row());
         SharedPreferencesUtil().uid = 'another-account';
         capture.updateRecordingProof('raw-1');
         await _settle(tester);
@@ -366,7 +380,7 @@ void main() {
     TranscriptionPendingConversations.reset();
   });
 
-  testWidgets('legacy, cached detail copy: Generate Summary gives way to the notice after the 409', (tester) async {
+  testWidgets('legacy, detail copy marked overdue: the notice from the start, no Generate Summary', (tester) async {
     SummaryGenerationV2Gate.debugOverride = false;
     if (_evidence.isNotEmpty) {
       await tester.runAsync(_loadEvidenceFonts);
@@ -379,7 +393,79 @@ void main() {
       addTearDown(() => OmiColors.active = previousPalette);
     }
     final (detail, l10n) = await _pumpPage(tester, heldDetail());
-    // Before any answer the server copy alone offers Generate Summary under its stand-in title.
+    expect(TranscriptionPendingConversations.contains(heldConversationId), isFalse);
+    await expectNoticeOnly(tester, l10n);
+    await _captureEvidence(tester, '001-mobile-ios-legacy-detail-overdue-before-tap');
+    debugDefaultTargetPlatformOverride = null;
+    await _drain(tester);
+  });
+
+  ServerConversation gaveUp() => ServerConversation.fromJson(
+      {...heldDetailJson(), 'transcription_wait': TranscriptionPendingConversations.failedWait});
+
+  void expectGaveUp(AppLocalizations l10n) {
+    // Said once: the title shows the recording's date, not the server's stand-in.
+    expect(_shownTitle(l10n.summaryTranscriptionFailedTitle), findsOneWidget);
+    expect(find.text(l10n.summaryTranscriptionPendingTitle), findsNothing);
+    expect(find.text(l10n.summaryTranscriptionPendingBody), findsNothing);
+    expect(find.text(l10n.errorProcessingConversation), findsNothing);
+  }
+
+  for (final (look, palette) in [('dark', OmiPalette.dark), ('light', OmiPalette.light)]) {
+    testWidgets('legacy, a recording the server gave up on says so with no promise and no retry ($look)',
+        (tester) async {
+      SummaryGenerationV2Gate.debugOverride = false;
+      final previousPalette = OmiColors.active;
+      OmiColors.active = palette;
+      addTearDown(() => OmiColors.active = previousPalette);
+      if (_evidence.isNotEmpty) {
+        await tester.runAsync(_loadEvidenceFonts);
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        tester.view.physicalSize = const Size(393 * 3, 852 * 3);
+        tester.view.devicePixelRatio = 3;
+        addTearDown(tester.view.reset);
+      }
+      final (_, l10n) = await _pumpPage(tester, gaveUp());
+      await _captureEvidence(tester, 'gave-up-$look');
+      debugDefaultTargetPlatformOverride = null;
+      expect(TranscriptionPendingConversations.contains(heldConversationId), isFalse);
+      expect(find.byKey(const Key('conversation_detail_transcription_pending')), findsOneWidget);
+      expectGaveUp(l10n);
+      expect(find.text(l10n.generateSummary), findsNothing);
+      expect(find.text(l10n.retry), findsNothing);
+      await _drain(tester);
+    });
+  }
+
+  for (final redesigned in [false, true]) {
+    testWidgets('a 409 for a recording the server gave up on promises no summary (redesign=$redesigned)',
+        (tester) async {
+      SummaryGenerationV2Gate.debugOverride = redesigned;
+      final (detail, l10n) =
+          await _pumpPage(tester, gaveUp(), tab: redesigned ? ConversationTab.summary : ConversationTab.transcript);
+      expect(await detail.reprocessConversation(), isFalse);
+      await _settle(tester);
+      expectGaveUp(l10n);
+      await _drain(tester);
+      TranscriptionPendingConversations.reset();
+    });
+  }
+
+  testWidgets('legacy, older server\'s cached detail copy: Generate Summary gives way to the notice after the 409',
+      (tester) async {
+    SummaryGenerationV2Gate.debugOverride = false;
+    if (_evidence.isNotEmpty) {
+      await tester.runAsync(_loadEvidenceFonts);
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      tester.view.physicalSize = const Size(393 * 3, 852 * 3);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      final previousPalette = OmiColors.active;
+      OmiColors.active = OmiPalette.dark;
+      addTearDown(() => OmiColors.active = previousPalette);
+    }
+    final (detail, l10n) = await _pumpPage(tester, heldDetailOlderServer());
+    // Without `transcription_wait` the copy alone offers Generate Summary under its stand-in title.
     expect(find.text(l10n.generateSummary), findsOneWidget);
     expect(_shownTitle(TranscriptionPendingConversations.serverHoldTitle), findsOneWidget);
     await tester.tap(find.text(l10n.generateSummary));
@@ -424,4 +510,40 @@ void main() {
     await _drain(tester);
     TranscriptionPendingConversations.reset();
   });
+
+  for (final redesigned in [false, true]) {
+    for (final (code, localizedMessage) in <(String?, String Function(AppLocalizations)?)>[
+      ('byok_quota', (l10n) => l10n.summaryProviderQuota),
+      ('byok_rate_limit', (l10n) => l10n.summaryProviderRateLimit),
+      ('byok_invalid_key', (l10n) => l10n.summaryProviderInvalidKey),
+      ('byok_future_code', null),
+      (null, null),
+    ]) {
+      testWidgets('French provider account message for $code (redesign=$redesigned)', (tester) async {
+        SummaryGenerationV2Gate.debugOverride = redesigned;
+        const rawMessage = 'Raw gateway text';
+        final (detail, l10n) = await _pumpPage(
+          tester,
+          heldDetail(),
+          locale: const Locale('fr'),
+          reprocess: heldWireReprocess(429, {
+            'detail': {if (code != null) 'code': code, 'message': rawMessage},
+          }),
+        );
+
+        expect(await detail.reprocessConversation(appId: 'omi-default-summary'), isFalse);
+        await _settle(tester);
+
+        expect(l10n.localeName, 'fr');
+        if (localizedMessage == null) {
+          expect(find.text(rawMessage), findsOneWidget);
+        } else {
+          expect(localizedMessage(l10n), isNot(localizedMessage(lookupAppLocalizations(const Locale('en')))));
+          expect(find.text(localizedMessage(l10n)), findsOneWidget);
+          expect(find.text(rawMessage), findsNothing);
+        }
+        await _drain(tester);
+      });
+    }
+  }
 }

@@ -57,7 +57,7 @@ async def test_processing_registration_uses_persisted_discard_result(
         return True
 
     async def run(executor, function, *args, **kwargs):
-        if function is finalizer.process_with_episode_budget:
+        if function is finalizer.process_conversation:
             conversation.status = ConversationStatus.completed
             conversation.discarded = processed_discarded
             durable.update(status='completed', discarded=processed_discarded)
@@ -78,7 +78,6 @@ async def test_processing_registration_uses_persisted_discard_result(
 
     monkeypatch.setattr(finalizer, 'await_meeting_evidence', no_wait)
     monkeypatch.setattr(finalizer, 'warm_rollout_cohorts', no_wait)
-    monkeypatch.setattr(finalizer, '_maybe_start_shadow', lambda *_: None)
     monkeypatch.setattr(finalizer, 'smart_merge_step', absorbed)
     monkeypatch.setattr(finalizer, 'trigger_external_integrations', no_wait)
     monkeypatch.setattr(finalizer, 'schedule_person_voice_learning_retry', lambda *_: None)
@@ -175,7 +174,7 @@ async def test_discarded_server_batch_fast_path_terminalizes_once_without_regist
     assert finalizer.register_recording not in calls
     assert finalizer.lifecycle_service.delete_empty_recording_conversation not in calls
     assert finalizer.lifecycle_service.complete_server_batch_capture not in calls
-    assert finalizer.process_with_episode_budget not in calls
+    assert finalizer.process_conversation not in calls
     assert row == retained
     assert [record.getMessage() for record in caplog.records if 'outcome=discarded' in record.getMessage()] == [
         'event=server_batch_finalization outcome=discarded'
@@ -219,7 +218,7 @@ async def test_silent_discard_keeps_processing_fence_without_registration(harnes
     monkeypatch.setattr(finalizer, 'run_blocking', run)
     assert await _finalize(ProcessingTrigger.SILENT_BACKFILL) is finalizer.ConversationFinalizationDisposition.fenced
     assert finalizer.register_recording not in calls
-    assert finalizer.process_with_episode_budget not in calls
+    assert finalizer.process_conversation not in calls
     assert finalizer.lifecycle_service.claim_finalization_fanout not in calls
 
 
@@ -259,7 +258,7 @@ async def test_concurrent_restore_before_fanout_retries_and_retains_obligation(h
 
     async def run(executor, function, *args, **kwargs):
         nonlocal attempt
-        if function is finalizer.process_with_episode_budget:
+        if function is finalizer.process_conversation:
             conversation.status = ConversationStatus.completed
             if attempt == 0:
                 conversation.discarded = True
@@ -289,7 +288,7 @@ async def test_concurrent_restore_before_fanout_retries_and_retains_obligation(h
             return None
         if function is finalizer.conversations_db.get_conversation:
             return durable
-        if function is finalizer.extract_memories:
+        if function is finalizer._extract_memories_until_deleted:
             return None
         if function is finalizer.record_finalized_meeting_receipt:
             return None
@@ -299,8 +298,6 @@ async def test_concurrent_restore_before_fanout_retries_and_retains_obligation(h
             return False
         if function is finalizer.complete_explicit:
             return None
-        if function is finalizer._episode_after_finalization:
-            return None
         if function is finalizer.lifecycle_service.complete_finalization_fanout:
             calls.append(function)
             return True
@@ -308,7 +305,6 @@ async def test_concurrent_restore_before_fanout_retries_and_retains_obligation(h
 
     monkeypatch.setattr(finalizer, 'await_meeting_evidence', no_wait)
     monkeypatch.setattr(finalizer, 'warm_rollout_cohorts', no_wait)
-    monkeypatch.setattr(finalizer, '_maybe_start_shadow', lambda *_: None)
     monkeypatch.setattr(finalizer, 'smart_merge_step', absorbed)
     monkeypatch.setattr(finalizer, 'trigger_external_integrations', no_wait)
     monkeypatch.setattr(finalizer, 'schedule_person_voice_learning_retry', lambda *_: None)

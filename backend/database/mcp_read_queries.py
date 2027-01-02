@@ -2,6 +2,17 @@
 
 from database.firestore_query_types import FirestoreIndexField, FirestoreQueryFilter, FirestoreQuerySpec
 
+# Firestore index readiness imports this module with only the standard library.
+# Keep in sync with database.conversation_disclosure.WITHDRAWAL_FIELDS.
+WITHDRAWAL_FIELDS = (
+    'is_deleted',
+    'v3_owner_deleted',
+    'v3_recording_text_erased',
+    'v3_text_erased',
+    'v3_audio_erased',
+    'v3_audio_purge_pending',
+)
+
 
 def _asc(path: str) -> FirestoreIndexField:
     return FirestoreIndexField(path, order='ASCENDING')
@@ -11,7 +22,31 @@ def _desc(path: str) -> FirestoreIndexField:
     return FirestoreIndexField(path, order='DESCENDING')
 
 
+# What the deletion rule reads from a card (utils/conversations/media_disclosure.py). No response carries these.
+MCP_DELETION_RULE_FIELD_PATHS = (
+    'v3_recording_ids',
+    'claims',
+    'deleted_spans',
+    'send_blocked_spans',
+    'sync_merged_from',
+    'sync_content_revision',
+    'sync_live_target',
+    'has_sync_speech',
+    'has_sync_speech_revision',
+    # record_lane_owner is a gated presentation input and must survive until the status is projected.
+    'external_data.merge_metadata',
+    'merge_target_job_id',
+    *WITHDRAWAL_FIELDS,
+    'v3_derived',
+    'capture_time_trust',
+    'manual_end',
+    'client_device_id',
+    'device_key',
+    'capture_device_key',
+    'early_recording_opened',
+)
 MCP_CONVERSATION_CARD_FIELD_PATHS = (
+    *MCP_DELETION_RULE_FIELD_PATHS,
     'recording',
     'id',
     'status',
@@ -27,6 +62,8 @@ MCP_CONVERSATION_CARD_FIELD_PATHS = (
     'created_at',
     'started_at',
     'finished_at',
+    'arrival_at',
+    'clock',
     'language',
     'is_locked',
     'data_protection_level',
@@ -45,12 +82,23 @@ MCP_CONVERSATION_CARD_FIELD_PATHS = (
     # Optional conversation-state fields (conversations v3); absent on older documents.
     'kind',
     'home_hidden',
+    'home_hidden_reason',
+    'pre_pairing_quarantined',
     'summary_covers_through',
 )
 MCP_CONVERSATION_TRANSCRIPT_FIELD_PATHS = MCP_CONVERSATION_CARD_FIELD_PATHS + (
     'transcript_segments',
     'transcript_segments_compressed',
     'has_transcript_corrections',
+    'transcript_correction_overlay',
+)
+
+MCP_CONVERSATION_INGEST_QUERY = FirestoreQuerySpec(
+    identifier='mcp_conversation_ingest',
+    collection_group='conversations',
+    query_scope='COLLECTION',
+    filters=(FirestoreQueryFilter('arrival_at', '>=', 'ingested_since'),),
+    index_fields=(_asc('arrival_at'), _asc('__name__')),
 )
 
 MCP_DAILY_RECORDINGS_QUERY = FirestoreQuerySpec(

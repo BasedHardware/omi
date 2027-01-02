@@ -36,7 +36,7 @@ void main() {
 
     final expiry = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 120;
     final handle = '$expiry.${'a' * 64}';
-    const pending = '{"code":"record_capture_pending","retry_after_seconds":30}';
+    const pending = '{"code":"record_capture_pending","retry_after_seconds":1800}';
     var invite = true;
     var issueHandle = true;
     var probeStatus = 503;
@@ -52,7 +52,10 @@ void main() {
       final size = await request.fold<int>(0, (total, bytes) => total + bytes.length);
       final r = request.response;
       r.headers.contentType = ContentType.json;
-      if (request.uri.path.endsWith('/sync-capture-manifest')) {
+      if (request.headers.value('X-Omi-Wal-Receipt') == 'lookup') {
+        calls.add('receipt');
+        r.statusCode = 204; // Older server does not recognize receipt recovery.
+      } else if (request.uri.path.endsWith('/sync-capture-manifest')) {
         calls.add('manifest');
         if (invite && request.headers.value('X-Omi-Wal-Retry') == handle) {
           r.headers.set('X-Omi-Wal-Retry', 'check');
@@ -76,7 +79,7 @@ void main() {
           r.headers.set('X-Omi-Wal-Retry', handle);
         }
         r.write(switch (uploadStatus) {
-          200 => '{"new_memories":[],"updated_memories":[]}',
+          200 => '{"audio_disposition":"covered","new_memories":[],"updated_memories":[]}',
           202 => '{"job_id":"queued-job","status":"queued","total_files":1,"total_segments":1,"poll_after_ms":20000}',
           _ => pending,
         });
@@ -106,7 +109,7 @@ void main() {
       // Same name and size, different content: no probe.
       await file.writeAsBytes(wal.reversed.toList()..[0] = 8);
       await refused(['manifest', 'multipart']);
-      invite = false; // Isolated WAL after the original 30s memo expires.
+      invite = false; // Isolated WAL after the original memo expires.
       await refused(['manifest', 'multipart']);
       invite = true;
       probeStatus = 204; // Cleared at probe, pending again at ordinary admission.
@@ -129,12 +132,13 @@ void main() {
       Future<UploadFilesResult> throughGate(SyncUploadGate gate) =>
           gate.upload([file], conversationId: 'target', claimLiveCapture: true);
       await expectLater(throughGate(openGate()), waiting);
+      now = now.add(const Duration(minutes: 6));
       final afterRestart = openGate();
       calls.clear();
       await expectLater(throughGate(afterRestart), throwsA(isA<SyncRecordingWaitException>()));
       expect(calls, isEmpty);
       expect(await file.length(), wal.length);
-      now = now.add(const Duration(minutes: 6));
+      now = now.add(const Duration(minutes: 24));
       uploadStatus = 202;
       expect((await throughGate(afterRestart)).jobId, 'queued-job');
       expect(calls, ['manifest', 'multipart']);

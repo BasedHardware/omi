@@ -154,6 +154,8 @@ def test_wrapped_contention_is_bounded_and_never_repeats_provider(db, key, monke
             provider_calls.append(kwargs['namespace'])
             return {}, 200, {'x-pinecone-request-lsn': '42'}
 
+    # An already-registered owner: first-seen registration is not under test here.
+    state.get_route(key, firestore_client=db)
     monkeypatch.setattr(state, name, contend)
     monkeypatch.setattr(state, 'sleep', sleeps.append)
     scoped = OwnerIndex(Provider(), key.uid, index_name=key.index_name, firestore_client=db)
@@ -321,13 +323,13 @@ def test_first_read_registers_owner_but_existing_reads_do_not_write(db, key):
 def test_read_registration_rereads_after_concurrent_route_creation(db, key, monkeypatch, transition):
     register = state._register_missing_route
 
-    def concurrent_creation(transaction, ref, requested_key):
+    def concurrent_creation(transaction, ref, requested_key, *args):
         if transition == 'mutation':
             state.begin_mutation(key, affected_ids=['new-vector'], firestore_client=db)
         else:
             route = state.begin_migration(key, 'migration', firestore_client=db)
             switch(key, route, db)
-        return register(transaction, ref, requested_key)
+        return register(transaction, ref, requested_key, *args)
 
     monkeypatch.setattr(state, '_register_missing_route', concurrent_creation)
     route = state.get_route(key, firestore_client=db)

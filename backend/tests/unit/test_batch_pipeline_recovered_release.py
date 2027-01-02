@@ -139,6 +139,7 @@ def test_kill_switch_off_keeps_the_head_wait(monkeypatch):
     monkeypatch.setenv(SWITCH, 'false')
     store, _, _ = admitted({'a': 1, 'b': 2})
     recovered(store, 'b', time.time())  # Serving uses the wall clock: settled just now.
+    store.rows['jobs', 'a']['enqueued_at'] = time.time()  # Recent, so its text may still arrive.
     merge = OrderedMerge(store, head_wait_seconds=W)
     assert merge.commit_next('heavy', 501, release=['b']) is None
     service = Serving(store)
@@ -199,6 +200,7 @@ def test_a_recovered_provider_backlog_row_is_held_until_backlog_release(monkeypa
     assert merge.commit_next('heavy', 501, release=merge.release_set('b')) is None
     assert store.rows['jobs', 'b']['merge_pending'] is True and store.rows['jobs', 'b']['state'] == 'result_ready'
     monkeypatch.setenv('BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED', 'true')
+    monkeypatch.setattr('utils.batch_pipeline.backlog_release.paid_owner', lambda owner_id: owner_id == 'heavy')
     monkeypatch.setenv('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', 'false')  # the legacy unmetered release
     entry = merge.commit_next('heavy', 502, release=merge.release_set('b'))
     assert entry['segment_id'] == 'b' and entry['recovered_release'] is True

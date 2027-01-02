@@ -113,7 +113,7 @@ IGNORED_FIELDS = frozenset({*COMMIT_STAMPED_FIELDS, 'id', 'updated_at'})
 Family = tuple[str, frozenset[str], tuple[str, ...]]
 WRITERS: dict[str, tuple[Family, ...]] = {
     RECORDING_ROW: (
-        ('delete', frozenset({'deleted', 'deleted_spans', 'v3_audio_erased'}), ()),
+        ('delete', frozenset({'deleted', 'deleted_spans', 'send_blocked_spans', 'v3_audio_erased'}), ()),
         ('merge', frozenset({'sync_merged_into', 'sync_merged_from', 'smart_merge'}), ()),
         # Fields only the attach step for uploaded units writes (utils/sync/assignment.py, live_projection.py).
         (
@@ -126,7 +126,6 @@ WRITERS: dict[str, tuple[Family, ...]] = {
                     'sync_relevance',
                     'sync_bridge_pending',
                     'capture_time_trust',
-                    'episode_transcript_updated_at',
                     'record_projection_revision',
                     'record_transcription_empty',
                 }
@@ -197,9 +196,14 @@ WRITERS: dict[str, tuple[Family, ...]] = {
             (),
         ),
         # The title and summary shown while a conversation is still open.
-        ('live_title', frozenset({'v3_live_title_state'}), ()),
+        ('live_title', frozenset({'v3_live_title_state', 'v3_early_name'}), ()),
         ('live_summary', frozenset({'v3_live_summary'}), ()),
-        ('summary', frozenset({'structured', 'title_locked', 'content_word_units'}), ('summary_',)),
+        # v3_first_title_at only rides a write that changes the title in ``structured``.
+        (
+            'summary',
+            frozenset({'structured', 'title_locked', 'content_word_units', 'v3_first_title_at'}),
+            ('summary_',),
+        ),
         (
             'processing',
             frozenset(
@@ -213,6 +217,9 @@ WRITERS: dict[str, tuple[Family, ...]] = {
                     'suggested_summarization_apps',
                     'folder_id',
                     'processing_admitted_at',
+                    # Ride the summary pass's settle write.
+                    'v3_end_requested_at',
+                    'v3_end_tapped_at',
                 }
             ),
             ('v3_process_', 'v3_created_', 'v3_backfill_', 'finalization_'),

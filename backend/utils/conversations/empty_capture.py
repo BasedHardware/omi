@@ -10,7 +10,7 @@ audio; any late content or active producer releases this presentation rule immed
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
-from config.episodes import (
+from config.home import (
     home_step_projection_enabled,
     home_transcription_deadline_seconds,
     home_transcription_max_age_seconds,

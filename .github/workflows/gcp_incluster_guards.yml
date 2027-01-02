@@ -45,7 +45,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.source_sha }}
           fetch-depth: 0
@@ -58,20 +58,20 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
           git merge-base --is-ancestor "$SOURCE_SHA" origin/main
-      - uses: azure/setup-helm@v5
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
       - name: Google Auth (prod WIF)
         if: inputs.environment == 'prod'
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
       - name: Google Auth (dev WIF)
         if: inputs.environment == 'development'
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           workload_identity_provider: projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github
           service_account: omi-ci-deployer-dev@based-hardware-dev.iam.gserviceaccount.com
-      - uses: google-github-actions/get-gke-credentials@v3
+      - uses: google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395 # v3
         with:
           cluster_name: ${{ vars.GKE_CLUSTER }}
           location: us-central1
@@ -85,7 +85,9 @@ jobs:
           set -euo pipefail
           STAGE=dev
           if [[ "$ENVIRONMENT" == prod ]]; then STAGE=prod; else DRY_RUN=true; fi
+          CHART_SOURCE_COMMIT="$(git rev-parse --verify HEAD)"
           helm upgrade --install "$STAGE-omi-incluster-guards" backend/charts/incluster-guards \
+            --set-string "chartSourceCommit=$CHART_SOURCE_COMMIT" \
             --namespace "$STAGE-omi-backend" \
             -f "backend/charts/incluster-guards/${STAGE}_omi_incluster_guards_values.yaml" \
             --set "dryRun=$DRY_RUN" --set "enabled=$ENABLED" \

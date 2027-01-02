@@ -4,7 +4,6 @@ import asyncio
 import ast
 import importlib
 import os
-import sys
 import threading
 import types
 import unittest
@@ -13,7 +12,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
+from redis.exceptions import RedisError
 
+from database import redis_connection
 from testing.import_isolation import stub_modules
 from utils.rate_limit_config import (
     BOOST_EXEMPT_POLICIES,
@@ -23,13 +24,9 @@ from utils.rate_limit_config import (
 )
 
 
-class _RedisError(Exception):
-    pass
-
-
 @pytest.fixture(scope="module", autouse=True)
 def _rate_limit_stubs():
-    """Install import-time fakes (redis, firebase_admin, database.redis_db, ...).
+    """Install import-time fakes for Firebase and the database modules.
 
     ``database.redis_db`` constructs a ``redis.Redis(...)`` client at import time
     (a Tier-1 import-purity violation), and ``utils.other.endpoints`` transitively
@@ -46,22 +43,6 @@ def _rate_limit_stubs():
     firebase_auth.ExpiredIdTokenError = type("ExpiredIdTokenError", (Exception,), {})
     firebase_auth.InvalidIdTokenError = type("InvalidIdTokenError", (Exception,), {})
     firebase_auth.RevokedIdTokenError = type("RevokedIdTokenError", (Exception,), {})
-
-    google_pkg = ModuleType("google")
-    google_pkg.__path__ = []  # type: ignore[attr-defined]
-    google_cloud_pkg = ModuleType("google.cloud")
-    google_cloud_pkg.__path__ = []  # type: ignore[attr-defined]
-    firestore_stub = ModuleType("google.cloud.firestore")
-    firestore_stub.FieldFilter = MagicMock()
-    fv1_stub = ModuleType("google.cloud.firestore_v1")
-    fv1_stub.FieldFilter = MagicMock()
-
-    redis_pkg = ModuleType("redis")
-    redis_pkg.Redis = MagicMock
-    redis_pkg.RedisError = _RedisError
-    redis_exceptions = ModuleType("redis.exceptions")
-    redis_exceptions.RedisError = _RedisError
-    redis_pkg.exceptions = redis_exceptions
 
     redis_db_stub = ModuleType("database.redis_db")
     redis_db_stub._RATE_LIMIT_LUA = MagicMock(return_value=[1, 3600])
@@ -86,24 +67,15 @@ def _rate_limit_stubs():
     fakes = {
         "firebase_admin": firebase_admin,
         "firebase_admin.auth": firebase_auth,
-        "google": google_pkg,
-        "google.cloud": google_cloud_pkg,
-        "google.cloud.firestore": firestore_stub,
-        "google.cloud.firestore_v1": fv1_stub,
-        "redis": redis_pkg,
-        "redis.exceptions": redis_exceptions,
         "database.redis_db": redis_db_stub,
         "database.auth": database_auth,
         "database.users": database_users,
+        # Re-import endpoints against the fake redis_db and restore both parent
+        # attributes and cached modules when the fixture exits.
+        "utils.other.endpoints": None,
+        "utils.other": None,
     }
     with stub_modules(fakes):
-        # ``utils.other.endpoints`` binds ``check_rate_limit`` / ``try_acquire_listen_lock``
-        # at import, so it must (re-)exec against the fake ``database.redis_db``.
-        for _cached in (
-            "utils.other.endpoints",
-            "utils.other",
-        ):
-            sys.modules.pop(_cached, None)
         import utils.other.endpoints  # noqa: F401  (re-exec'd against fakes above)
 
         yield
@@ -385,7 +357,7 @@ class TestEnforceRateLimit(unittest.TestCase):
         # Should not raise even though rate limit exceeded
         self.ep._enforce_rate_limit("uid123", "chat:send_message")
 
-    @patch('utils.other.endpoints.check_rate_limit', side_effect=_RedisError("connection lost"))
+    @patch('utils.other.endpoints.check_rate_limit', side_effect=RedisError("connection lost"))
     def test_fail_open_on_redis_error(self, mock_check):
         # Should not raise — fail open
         self.ep._enforce_rate_limit("uid123", "chat:send_message")
@@ -512,6 +484,9 @@ class TestWithRateLimitWrapper(unittest.TestCase):
     def test_check_rate_limit_inline_calls_enforce(self, mock_enforce):
         self.ep.check_rate_limit_inline("app1:uid1", "integration:memories")
         mock_enforce.assert_called_once_with("app1:uid1", "integration:memories")
+        mock_enforce.reset_mock()
+        self.ep.check_rate_limit_inline("app1:uid1", "integration:memories", fail_closed=True)
+        mock_enforce.assert_called_once_with("app1:uid1", "integration:memories", fail_closed=True)
 
     def test_rate_limit_key_for_context_prefers_app_key_identity(self):
         context = types.SimpleNamespace(uid="uid1", app_id="app1", key_id="key1")
@@ -700,6 +675,7 @@ class TestRouterPolicyMapping(unittest.TestCase):
             "speaker_tag_prompts:list",
             "speaker_tag_prompts:clip",
             "speaker_tag_prompts:answer",
+            "users:lead_agent_test",
         ]
         for policy in used_policies:
             self.assertIn(policy, RATE_POLICIES, f"Policy '{policy}' used in router but missing from config")
@@ -725,8 +701,20 @@ class TestRouterWiring(unittest.TestCase):
 
     def test_conversations_router_has_rate_limits(self):
         matches = self._grep_file("routers/conversations.py", r"with_rate_limit.*conversations:")
-        # create, reprocess, topic, search, merge, and events = 6 endpoints
-        self.assertEqual(len(matches), 6, f"conversations.py expected 6 rate limits, got {len(matches)}")
+        self.assertEqual(len(matches), 5, f"conversations.py expected 5 standard rate limits, got {len(matches)}")
+        self.assertEqual(
+            len(self._grep_file("routers/conversations.py", r"Depends\(_reserve_reprocess_slot\)")),
+            2,
+            "both /reprocess and /reprocess/stream reserve the same reprocess slot",
+        )
+        self.assertEqual(
+            len(
+                self._grep_file(
+                    "routers/conversations.py", r"auth\.reserve_rate_limit_inline\(uid, _REPROCESS_RATE_POLICY\)"
+                )
+            ),
+            1,
+        )
 
     def test_chat_router_has_rate_limits(self):
         matches = self._grep_file("routers/chat.py", r"with_rate_limit.*(?:chat:|voice:|file:)")
@@ -900,9 +888,9 @@ class TestRouterWiring(unittest.TestCase):
         self.assertIn("min(limit, 200)", mcp_source)
 
     def test_integration_router_has_rate_limits(self):
-        matches = self._grep_file("routers/integration.py", r"check_rate_limit_inline.*integration:")
-        # conversations + memories = 2
-        self.assertGreaterEqual(len(matches), 2, "integration.py missing rate limit wiring")
+        matches = self._grep_file("routers/integration.py", r"_charge_(read|write)_quota.*integration:")
+        # two writes + four reads
+        self.assertEqual(len(matches), 6, "integration.py missing rate limit wiring")
 
     def test_apps_router_has_rate_limit(self):
         matches = self._grep_file("routers/apps.py", r"with_rate_limit.*apps:")
@@ -933,9 +921,9 @@ class TestRouterWiring(unittest.TestCase):
 
     def test_memories_router_has_rate_limits(self):
         matches = self._grep_file("routers/memories.py", r"with_rate_limit.*memories:")
-        # extract, create, batch, 3 review (list/get/resolve), delete, delete_all, delete_batch,
-        # 6 modify (review/edit/visibility/baseline/read/revert) = 15
-        self.assertEqual(len(matches), 15, f"memories.py expected 15 rate limits, got {len(matches)}")
+        # extract, create, batch, 2 review (list/resolve), delete, delete_all, delete_batch,
+        # 6 modify (review/edit/visibility/baseline/read/revert) = 14
+        self.assertEqual(len(matches), 14, f"memories.py expected 14 rate limits, got {len(matches)}")
 
     def test_memories_create_endpoint_rate_limited(self):
         matches = self._grep_file("routers/memories.py", r"with_rate_limit.*memories:create")
@@ -966,23 +954,14 @@ class TestRealCheckRateLimit(unittest.TestCase):
         mock_lua_callable = MagicMock(return_value=[1, 3600])
         mock_redis_client.register_script.return_value = mock_lua_callable
 
-        # Patch redis.Redis to return our mock
-        original_redis = sys.modules.get('redis')
-        fake_redis = types.ModuleType('redis')
-        fake_redis.Redis = MagicMock(return_value=mock_redis_client)
-        fake_redis.exceptions = types.ModuleType('redis.exceptions')
-        fake_redis.exceptions.RedisError = type('RedisError', (Exception,), {})
-        sys.modules['redis'] = fake_redis
-        sys.modules['redis.exceptions'] = fake_redis.exceptions
-
         # Load redis_db.py directly (bypasses package init chain)
         spec = importlib.util.spec_from_file_location('redis_db_real', 'database/redis_db.py')
         cls.real_module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(cls.real_module)
-
-        # Restore original redis stub
-        if original_redis:
-            sys.modules['redis'] = original_redis
+        with (
+            patch.object(redis_connection, 'create_shared_redis_client', return_value=mock_redis_client),
+            patch.object(redis_connection, 'create_bounded_redis_client', return_value=mock_redis_client),
+        ):
+            spec.loader.exec_module(cls.real_module)
 
         cls.mock_lua = mock_lua_callable
         cls.lua_sources = [

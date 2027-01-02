@@ -1,5 +1,7 @@
 """Account authority paths and field roots shared by writers and Commit observers."""
 
+from config.account_cloud_sync import account_cloud_sync_setting
+
 USER_COLLECTION = 'users'
 ACCOUNT_DELETION_COLLECTION = 'account_deletions'
 PRIVACY_COLLECTION = 'batch_pipeline_privacy'
@@ -20,4 +22,26 @@ ACCOUNT_FIELD_GROUPS = {
         'wipe_auth_deleted_at': 'deletion',
     },
 }
-USER_POLICY_FIELDS = frozenset(ACCOUNT_FIELD_GROUPS[USER_COLLECTION]) | {SPEAKER_PRIVACY_VERSION}
+USER_POLICY_FIELDS = frozenset(ACCOUNT_FIELD_GROUPS[USER_COLLECTION]) | {
+    SPEAKER_PRIVACY_VERSION,
+    'store_recording_permission',
+}
+
+
+def data_protection_denies(data: dict) -> bool:
+    return (
+        data.get('data_protection_level', 'enhanced') not in ('standard', 'enhanced')
+        or data.get('migration_status') is not None
+    )
+
+
+def account_recording_policy_denies(data: dict) -> bool:
+    return not account_cloud_sync_setting(data)
+
+
+def recording_policy_denies(conversation: dict, user_sync_enabled: bool = True) -> bool:
+    return conversation.get('record_lane_owner') == 'batch_live_v1' and (
+        bool(conversation.get('uses_custom_stt'))
+        or not conversation.get('private_cloud_sync_enabled')
+        or not user_sync_enabled
+    )

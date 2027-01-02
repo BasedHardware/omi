@@ -30,7 +30,7 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 21,
+        "h": 14,
         "w": 24,
         "x": 0,
         "y": 0
@@ -61,12 +61,55 @@
           "viewId": ""
         }
       ],
-      "title": "New panel",
+      "title": "Cloud Run service logs",
       "type": "logs"
+    },
+    {
+      "datasource": {
+        "type": "googlecloud-logging-datasource",
+        "uid": "deuxlwt1d569sb"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 14,
+        "w": 24,
+        "x": 0,
+        "y": 14
+      },
+      "id": 2,
+      "options": {
+        "dedupStrategy": "none",
+        "enableInfiniteScrolling": false,
+        "enableLogDetails": true,
+        "prettifyLogMessage": false,
+        "showCommonLabels": false,
+        "showLabels": false,
+        "showTime": true,
+        "sortOrder": "Descending",
+        "wrapLogMessage": true
+      },
+      "pluginVersion": "12.1.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "googlecloud-logging-datasource",
+            "uid": "deuxlwt1d569sb"
+          },
+          "projectId": "based-hardware",
+          "queryText": "resource.type=\"k8s_cluster\" OR resource.type=\"k8s_node\" OR resource.type=\"k8s_pod\" OR resource.type=\"k8s_container\"\nlog_id(\"events\")\n(resource.labels.cluster_name=~\"prod-omi-gke\" resource.labels.location=~\"us-central1\")\nseverity=(EMERGENCY OR ALERT OR CRITICAL OR ERROR OR WARNING)\n((resource.labels.\"resource_container\"=\"projects/208440318997\") OR (resource.labels.\"project_id\"=\"based-hardware\"))\njsonPayload.metadata.namespace=\"$Namespace\"\nSEARCH(\"$Filter\")\n",
+          "refId": "A"
+        }
+      ],
+      "title": "Kubernetes events",
+      "type": "logs",
+      "description": "Warnings and errors from the production GKE cluster event log: OOM kills, evictions, failed probes and scheduling failures. Uses the Namespace and Filter controls."
     }
   ],
   "preload": false,
-  "refresh": "5m",
+  "refresh": "",
   "schemaVersion": 41,
   "tags": [],
   "templating": {
@@ -103,14 +146,9 @@
             "selected": false,
             "text": "plugins",
             "value": "plugins"
-          },
-          {
-            "selected": false,
-            "text": "pusher",
-            "value": "pusher"
           }
         ],
-        "query": "backend,backend-integration,backend-sync,plugins,pusher",
+        "query": "backend,backend-integration,backend-sync,plugins",
         "type": "custom"
       },
       {
@@ -145,6 +183,55 @@
           "value": ""
         },
         "name": "Search",
+        "options": [
+          {
+            "selected": true,
+            "text": "",
+            "value": ""
+          }
+        ],
+        "query": "",
+        "type": "textbox"
+      },
+      {
+        "current": {
+          "text": [
+            "prod-omi-backend"
+          ],
+          "value": [
+            "prod-omi-backend"
+          ]
+        },
+        "description": "",
+        "multi": true,
+        "name": "Namespace",
+        "options": [
+          {
+            "selected": true,
+            "text": "prod-omi-backend",
+            "value": "prod-omi-backend"
+          },
+          {
+            "selected": false,
+            "text": "prod-omi-dg-self-hosted",
+            "value": "prod-omi-dg-self-hosted"
+          },
+          {
+            "selected": false,
+            "text": "prod-omi-monitoring",
+            "value": "prod-omi-monitoring"
+          }
+        ],
+        "query": "prod-omi-backend,prod-omi-dg-self-hosted,prod-omi-monitoring",
+        "type": "custom"
+      },
+      {
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "description": "",
+        "name": "Filter",
         "options": [
           {
             "selected": true,

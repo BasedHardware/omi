@@ -2,7 +2,7 @@ name: Deploy App to Cloud Run
 
 on:
   push:
-    branches: ["main", "development"]
+    branches: ["development"]
     paths:
       - 'web/app/**'
       - 'web/packages/note-shared/**'
@@ -18,6 +18,7 @@ on:
       - '.github/scripts/smoke_public_build_browser.py'
       - '.github/scripts/public_build_acceptance_route.py'
       - '.github/scripts/app_candidate_probe.py'
+      - '.github/scripts/verify_desktop_backend_image_lineage.py'
       - '.github/scripts/app_candidate_probe_preload.ts'
       - 'backend/scripts/wait_cloud_run_candidate_readiness.py'
       - 'backend/scripts/resolve_cloud_run_tagged_url.py'
@@ -57,7 +58,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 

@@ -21,12 +21,14 @@ import database.play_subscriptions as play_db
 import database.users as users_db
 from config import play_billing as config
 from config import prepaid_code_redeem as prepaid_code_config
+from config.subscription_promo import promo_subscription_payload
 from database import action_items as action_items_db, conversations as conversations_db, memories as memories_db
 from database import redis_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from models.users import PlanType, Subscription, SubscriptionStatus
 from utils.fair_use import clear_fair_use_on_upgrade
 from utils.play_publisher import GooglePublisher, PublisherClient, PurchaseNotFound, default_publisher
+from utils.observability.fallback import record_fallback
 from utils.notification_dispatch import (
     NotificationDispatchStatus,
     NotificationIntent,
@@ -67,6 +69,7 @@ class PlayBillingError(Exception):
         self.http_status = http_status
         self.code = code
         self.message = message
+        self.restore_hint = False
 
 
 # Back-compat names: the client lives in the light utils.play_publisher module.
@@ -105,6 +108,8 @@ class PlayState:
     obfuscated_account_id: Optional[str]
     linked_token: Optional[str]
     test_purchase: bool
+    offer_phase: Optional[str] = None
+    latest_successful_order_id: Optional[str] = None
 
     def has_access(self, now: int) -> bool:
         if self.state == STATE_GRACE:
@@ -122,6 +127,19 @@ def read_state(resource: Mapping[str, Any]) -> PlayState:
     items = resource.get('lineItems') or []
     item = items[0] if items and isinstance(items[0], Mapping) else {}
     offer = item.get('offerDetails') or {}
+    offer_phase = item.get('offerPhase') or {}
+    phase = (
+        next(
+            (
+                name
+                for name in ('freeTrial', 'introductoryPrice', 'basePrice', 'prorationPeriod')
+                if name in offer_phase
+            ),
+            None,
+        )
+        if isinstance(offer_phase, Mapping)
+        else None
+    )
     renewing = item.get('autoRenewingPlan') or {}
     identifiers = resource.get('externalAccountIdentifiers') or {}
     return PlayState(
@@ -136,6 +154,8 @@ def read_state(resource: Mapping[str, Any]) -> PlayState:
         obfuscated_account_id=identifiers.get('obfuscatedExternalAccountId'),
         linked_token=resource.get('linkedPurchaseToken'),
         test_purchase='testPurchase' in resource,
+        offer_phase=phase,
+        latest_successful_order_id=item.get('latestSuccessfulOrderId'),
     )
 
 
@@ -184,10 +204,34 @@ def paid_after_refund(state: PlayState, through: Optional[int]) -> bool:
     return state.state in PAID_STATES and state.expiry is not None and state.expiry > through
 
 
+def _first_week_payment_context(state: PlayState) -> dict[str, Any]:
+    """Return provider evidence without treating a free-trial entitlement as payment."""
+    configured_trial = state.offer_id == config.trial_offer_id()
+    free_trial = state.offer_phase == 'freeTrial' or (state.offer_phase is None and configured_trial)
+    if free_trial:
+        return {'_first_week_payment_status': 'trialing'}
+    if state.state not in PAID_STATES:
+        return {}
+    if configured_trial and not (
+        state.offer_phase in {'basePrice', 'introductoryPrice'} and state.latest_successful_order_id
+    ):
+        # A trial offer only becomes payment evidence when Play reports a paid
+        # phase and a successful order for it.
+        return {}
+    return {
+        '_first_week_payment_status': 'active',
+        '_first_week_paid_since': state.start,
+    }
+
+
 def play_subscription(state: PlayState, now: Optional[int] = None) -> Subscription:
     """The Omi Pro row a Stripe subscription with the same period would store."""
+    # An offer ID can persist after conversion. Only the current free-trial phase confirms a trial.
+    trial = state.offer_phase == 'freeTrial' and state.state in (STATE_ACTIVE, STATE_CANCELED)
     return Subscription(
         plan=PLAY_PLAN,
+        trial_start=state.start if trial else None,
+        trial_end=state.expiry if trial else None,
         status=SubscriptionStatus.active,
         current_period_end=state.access_until(now if now is not None else int(time.time())),
         current_period_start=state.start,
@@ -198,13 +242,15 @@ def play_subscription(state: PlayState, now: Optional[int] = None) -> Subscripti
 
 
 def _grant(uid: str, state: PlayState, token_hash: str) -> Subscription:
-    # Same write + side effects as the Stripe upgrade paths (routers/monthly_switch._store).
+    # Same write + side effects as the Stripe upgrade paths (utils/monthly_switch_plan.store).
     subscription = play_subscription(state)
     play_db.set_user_fields(
         uid,
         {play_db.USER_POINTER_FIELD: token_hash, play_db.PENDING_FIELD: None, play_db.CUSTOMER_FIELD: True},
     )
-    users_db.update_user_subscription(uid, subscription.model_dump())
+    subscription_data = subscription.model_dump()
+    subscription_data.update(_first_week_payment_context(state))
+    users_db.update_user_subscription(uid, subscription_data)
     redis_db.set_credits_invalidation_signal(uid)
     conversations_db.unlock_all_conversations(uid)
     memories_db.unlock_all_memories(uid)
@@ -220,31 +266,74 @@ def _revoke(uid: str, token_hash: str) -> bool:
     current = users_db.get_user_subscription(uid)
     if getattr(current, 'provider', None) != 'play':
         return False
+    promo_payload = promo_subscription_payload(users_db.get_user_subscription_promo(uid))
+    fallback = (
+        Subscription(**promo_payload, limits=get_plan_limits(PlanType(promo_payload['plan'])))
+        if promo_payload is not None
+        else Subscription(plan=PlanType.basic, status=SubscriptionStatus.active)
+    )
     users_db.update_user_subscription(
-        uid, Subscription(plan=PlanType.basic, status=SubscriptionStatus.active).model_dump()
+        uid,
+        {
+            **fallback.model_dump(),
+            '_first_week_payment_status': 'expired',
+        },
     )
     redis_db.set_credits_invalidation_signal(uid)
     return True
 
 
-def _holds_live_paid_row(uid: str, *, exclude_play: bool = False) -> bool:
-    stored = users_db.get_user_valid_subscription(uid, include_promotions=False)
+def _holds_live_paid_row(
+    uid: str,
+    *,
+    exclude_play: bool = False,
+    require_play: bool = False,
+    require_stripe_id: bool = False,
+    require_billable_stripe: bool = False,
+) -> bool:
+    stored = users_db.get_user_valid_subscription(uid)
     return bool(
         stored is not None
         and is_paid_plan(stored.plan)
         and not (exclude_play and stored.provider == 'play')
+        and (not require_play or stored.provider == 'play')
+        and (not require_stripe_id or bool(stored.stripe_subscription_id))
+        and (
+            not require_billable_stripe
+            or (not stored.prepaid and (stored.stripe_subscription_id or '').startswith('sub_'))
+        )
         and stored.current_period_end
         and stored.current_period_end > int(time.time())
     )
 
 
-def _live_stripe_subscription(uid: str) -> bool:
-    """A paid non-Play entitlement this user still holds (stored row or Stripe itself)."""
-    if _holds_live_paid_row(uid, exclude_play=True):
-        return True
+def _is_billable_stripe_subscription(uid: str, data: Mapping[str, Any]) -> bool:
+    """An active or trialing ``sub_`` subscription for this user that charges money (not a prepaid code)."""
+    metadata = data.get('metadata') or {}
+    return bool(
+        not metadata.get('app_id')
+        and metadata.get('uid') in (None, uid)
+        and str(data.get('id') or '').startswith('sub_')
+        and data.get('status') in ('active', 'trialing')
+        and not prepaid_code_config.is_prepaid_subscription(data)
+    )
+
+
+def _live_stripe_evidence(uid: str) -> tuple[bool, tuple[str, ...]]:
+    """Whether a paid non-Play Stripe entitlement is live, and the billable Stripe IDs seen while checking.
+
+    Non-Stripe promotional grants (``stripe_subscription_id is None``) are excluded so they never
+    block fresh Google Play purchases or Play payment-hold recovery. The returned IDs let conflict
+    recording keep what this listing already confirmed, so a later listing that fails part-way cannot
+    erase a billable subscription found here.
+    """
+    if _holds_live_paid_row(uid, exclude_play=True, require_stripe_id=True):
+        return True, ()
     customer_id = users_db.get_stripe_customer_id(uid)
     if not customer_id:
-        return False
+        return False, ()
+    billable: list[str] = []
+    live = False
     try:
         # Every page and every state Stripe can still bill or recover (unpaid, incomplete, paused too).
         for sub in stripe.Subscription.list(customer=customer_id, status='all', limit=100).auto_paging_iter():
@@ -252,11 +341,22 @@ def _live_stripe_subscription(uid: str) -> bool:
             if (data.get('metadata') or {}).get('app_id'):
                 continue
             if data.get('status') not in TERMINAL_SUBSCRIPTION_STATUSES:
-                return True
+                live = True
+                if _is_billable_stripe_subscription(uid, data):
+                    billable.append(str(data['id']))
+                    break
     except Exception as error:
         logger.warning('play_billing stripe check unavailable: %s', type(error).__name__)
+        if live:
+            # A live subscription was already seen; the answer is known even though a later page failed.
+            return True, tuple(billable)
         raise PlayBillingError(503, 'billing_check_unavailable', 'Could not verify billing. Try again.') from None
-    return False
+    return live, tuple(billable)
+
+
+def _live_stripe_subscription(uid: str) -> bool:
+    """A paid non-Play entitlement this user still holds (stored row or Stripe itself)."""
+    return _live_stripe_evidence(uid)[0]
 
 
 def _fetch(publisher: PublisherClient, token: str) -> PlayState:
@@ -309,22 +409,24 @@ def _clear_pending(uid: str, token_hash: str) -> None:
 
 
 CONFLICT_FIELD = 'stripe_conflict_at'
+CONFLICT_UNVERIFIED_FIELD = 'stripe_conflict_listing_failed_at'
 CONFLICT_NOTIFIED_FIELD = 'stripe_conflict_notified_at'
 CONFLICT_NOTICE_CLAIM_FIELD = 'stripe_conflict_notice_claimed_at'
 NOTICE_CLAIM_SECONDS = 600
 DOUBLE_CHARGE_LOG = 'play_billing_double_charge uid=%s purchase=%s state=%s'
 
 
-def _paid_stripe_subscription_ids(uid: str, prepaid: Optional[list] = None) -> list[str]:
-    """Recurring Stripe subscriptions (``sub_``) Stripe itself reports active or trialing for ``uid``.
+def _paid_stripe_subscription_ids(uid: str) -> tuple[list[str], list[str], bool]:
+    """Return active or trialing Stripe IDs, their prepaid codes, and whether listing failed.
 
     Stricter than ``_live_stripe_subscription``: a stored row, a one-time ``pi_`` grant, an ended
     subscription or an ``incomplete`` one is never reported as a double charge.
     """
     customer_id = users_db.get_stripe_customer_id(uid)
     if not customer_id:
-        return []
-    ids, prepaid = [], ([] if prepaid is None else prepaid)
+        return [], [], False
+    ids = []
+    prepaid = []
     try:
         for sub in stripe.Subscription.list(customer=customer_id, status='all', limit=100).auto_paging_iter():
             data = sub.to_dict()
@@ -337,28 +439,51 @@ def _paid_stripe_subscription_ids(uid: str, prepaid: Optional[list] = None) -> l
                     prepaid.append(str(metadata.get('redeemed_promotion_code_id')))
     except Exception as error:
         logger.warning('play_billing stripe conflict check unavailable: %s', type(error).__name__)
-    return ids
+        return ids, prepaid, True
+    return ids, prepaid, False
 
 
-def _record_stripe_conflict(uid: str, token_hash: str, state: PlayState) -> None:
+def _record_stripe_conflict(
+    uid: str, token_hash: str, state: PlayState, confirmed_billable_ids: tuple[str, ...] = ()
+) -> None:
     """Play is live next to a paid Stripe subscription. Nothing is cancelled: a person fixes it.
 
     Logs ``play_billing_double_charge`` every time (an alert watches it), stamps the first time it was seen,
     and tells the user once; a failed notice is sent again on the next observation.
     Runbook: backend/docs/runbooks/play-billing-double-charge.md.
+
+    ``confirmed_billable_ids`` are billable subscriptions an earlier listing in the same call already
+    found; they count even if this second listing fails before reaching them.
     """
-    prepaid_codes: list = []
-    stripe_ids = _paid_stripe_subscription_ids(uid, prepaid_codes)
-    if prepaid_codes and len(prepaid_codes) == len(stripe_ids):
-        # Only prepaid code subscriptions: they charge nothing, so no double charge and no user notice.
-        logger.error(prepaid_code_config.PLAY_OVERLAP_LOG, uid, token_hash[:12], prepaid_codes[0])
-        return
-    if not stripe_ids:
-        logger.warning('play_billing Stripe overlap not confirmed as a paid subscription uid=%s', uid)
+    stripe_ids, prepaid_codes, listing_failed = _paid_stripe_subscription_ids(uid)
+    has_billable_id = len(stripe_ids) > len(prepaid_codes) or bool(confirmed_billable_ids)
+    unverified = (
+        not has_billable_id
+        and listing_failed
+        and _holds_live_paid_row(uid, exclude_play=True, require_billable_stripe=True)
+    )
+    if unverified:
+        # Degraded evidence: the Stripe listing failed, so the conflict rests on the stored row alone.
+        record_fallback(
+            component='play_billing',
+            from_mode='stripe_listing',
+            to_mode='local_row',
+            reason='unavailable',
+            outcome='degraded',
+            log=logger,
+        )
+    if not has_billable_id and not unverified:
+        if prepaid_codes:
+            # Only prepaid codes were found. They charge nothing, so there is no double charge to report.
+            logger.error(prepaid_code_config.PLAY_OVERLAP_LOG, uid, token_hash[:12], prepaid_codes[0])
+        else:
+            logger.warning('play_billing Stripe overlap not confirmed as a paid subscription uid=%s', uid)
         return
     logger.error(DOUBLE_CHARGE_LOG, uid, token_hash[:12], state.state)
     now = int(time.time())
     play_db.mark_once(token_hash, CONFLICT_FIELD, now)
+    if unverified:
+        play_db.mark_once(token_hash, CONFLICT_UNVERIFIED_FIELD, now)
     if (play_db.get_purchase(token_hash) or {}).get(CONFLICT_NOTIFIED_FIELD):
         return
     # One sender at a time: claim the notice atomically; an abandoned claim expires and is retried.
@@ -399,12 +524,13 @@ def _settle(uid: str, token_hash: str, state: PlayState, token: str, publisher: 
         if account_deletion_blocks_user_work(uid):
             raise PlayBillingError(409, 'account_deletion_pending', 'This account is being deleted.')
         pointer = play_db.get_user_pointer(uid)
-        if _live_stripe_subscription(uid):
+        live_stripe, billable_ids = _live_stripe_evidence(uid)
+        if live_stripe:
             if fresh or not state.acknowledged:
                 raise PlayBillingError(*_STRIPE_ACTIVE)
-            _record_stripe_conflict(uid, token_hash, state)
+            _record_stripe_conflict(uid, token_hash, state, billable_ids)
             return 'stripe_conflict'
-        if pointer and pointer != token_hash and _holds_live_paid_row(uid):
+        if pointer and pointer != token_hash and _holds_live_paid_row(uid, require_play=True):
             return 'not_current'  # a newer Play token owns the live row
         _acknowledge(publisher, state, token)
         _grant(uid, replace(state, acknowledged=True), token_hash)
@@ -419,6 +545,34 @@ def _settle(uid: str, token_hash: str, state: PlayState, token: str, publisher: 
         return 'pending'
     _clear_pending(uid, token_hash)
     return 'revoked' if _revoke(uid, token_hash) else 'inactive'
+
+
+def _ownership_refusal(state: PlayState, token: str, uid: str, now: int) -> PlayBillingError:
+    """Keep the original refusal even if optional evidence is unavailable or conflicting."""
+    error = PlayBillingError(*_OWNED_ELSEWHERE)
+    if not config.restore_hint_enabled() or not state.has_access(now):
+        return error
+    try:
+        current = play_db.get_purchase(play_db.token_key(token)) or {}
+        if not paid_after_refund(state, refunded_through(current)):
+            return error
+        linked = (play_db.get_purchase(play_db.token_key(state.linked_token)) or {}) if state.linked_token else {}
+        owners = {row['uid'] for row in (current, linked) if row.get('uid')}
+        account = state.obfuscated_account_id
+        if account:
+            if len(account) != 64 or any(c not in '0123456789abcdef' for c in account):
+                return error
+            mapped = play_db.account_uid(account)
+            if mapped:
+                owners.add(mapped)
+            if hmac.compare_digest(account, obfuscated_account_id(uid)):
+                return error
+            if any(not hmac.compare_digest(account, obfuscated_account_id(owner)) for owner in owners):
+                return error
+        error.restore_hint = uid not in owners and len(owners) <= 1 and bool(account or owners)
+    except Exception:
+        logger.warning('Play restore ownership evidence unavailable')
+    return error
 
 
 def verify_and_bind(uid: str, purchase_token: str, product_id: str, publisher: Optional[PublisherClient] = None):
@@ -440,18 +594,18 @@ def verify_and_bind(uid: str, purchase_token: str, product_id: str, publisher: O
     if state.obfuscated_account_id and not hmac.compare_digest(
         state.obfuscated_account_id.encode(), expected_account.encode()
     ):
-        raise PlayBillingError(*_OWNED_ELSEWHERE)
+        raise _ownership_refusal(state, purchase_token, uid, now)
     if account_deletion_blocks_user_work(uid):
         raise PlayBillingError(409, 'account_deletion_pending', 'This account is being deleted.')
 
     token_hash = play_db.token_key(purchase_token)
     existing = play_db.get_purchase(token_hash) or {}
     if existing.get('uid') and existing['uid'] != uid:
-        raise PlayBillingError(*_OWNED_ELSEWHERE)
+        raise _ownership_refusal(state, purchase_token, uid, now)
     if state.linked_token:
         linked = play_db.get_purchase(play_db.token_key(state.linked_token))
         if linked and linked.get('uid') and linked['uid'] != uid:
-            raise PlayBillingError(*_OWNED_ELSEWHERE)
+            raise _ownership_refusal(state, purchase_token, uid, now)
     through = refunded_through(existing)
     if not paid_after_refund(state, through):
         raise PlayBillingError(*_REFUNDED)
@@ -464,7 +618,7 @@ def verify_and_bind(uid: str, purchase_token: str, product_id: str, publisher: O
     play_db.mark_play_history(uid)
     owner = play_db.bind_purchase(token_hash, uid, _record(state, purchase_token, now, revoked_through=through))
     if owner != uid:
-        raise PlayBillingError(*_OWNED_ELSEWHERE)
+        raise _ownership_refusal(state, purchase_token, uid, now)
     outcome = _settle(uid, token_hash, state, purchase_token, publisher, fresh=fresh)
     if outcome == 'active':
         return VerifyResult('active', play_subscription(replace(state, acknowledged=True), now))

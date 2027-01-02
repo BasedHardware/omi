@@ -86,9 +86,12 @@ def claimed_fresh_and_ready_deep():
     return store, queue
 
 
-def test_pull_borrows_deep_work_while_the_fresh_shard_is_claimed_elsewhere():
+def test_only_rollback_borrows_deep_work_while_the_fresh_shard_is_claimed_elsewhere(monkeypatch):
     store, queue = claimed_fresh_and_ready_deep()
     assert queue.pull(1, 8) == []  # Lane 0: strict fresh-first.
+    assert queue.pull(1, 8, borrow_when_fresh_busy=True) == []
+    assert store.rows['jobs', 'deep-unit']['state'] == 'ready'
+    monkeypatch.setenv('BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED', 'false')
     leases = queue.pull(1, 8, borrow_when_fresh_busy=True)
     assert [lease.item.segment_id for lease in leases] == ['deep-unit']
     assert store.rows['jobs', 'fresh-unit']['state'] == 'ready'  # Left to its claimant.
@@ -99,28 +102,6 @@ def test_kill_switch_restores_strict_fresh_first_on_every_lane(monkeypatch):
     store, queue = claimed_fresh_and_ready_deep()
     assert queue.pull(1, 8, borrow_when_fresh_busy=True) == []
     assert store.rows['jobs', 'deep-unit']['state'] == 'ready'
-
-
-@pytest.mark.parametrize('shared, expected', [(False, [True]), (True, [False])])
-def test_shared_live_gpu_never_borrows(monkeypatch, shared, expected):
-    queue = Scheduler(MemoryStore())
-    seen = []
-
-    def pull_one(now, **kwargs):
-        seen.append(kwargs['borrow_when_fresh_busy'])
-        return []
-
-    monkeypatch.setattr(queue, '_pull_one', pull_one)
-    if shared:
-        queue.pool = 'live'
-        capacity = PoolCapacity(1, 1, shared_with_live=True, gpu_id='synthetic-gpu')
-    else:
-        capacity = PoolCapacity(1, 8)
-    monkeypatch.setattr(
-        PoolCapacity, 'limits', lambda self, now, shared_live_enabled: (self.available_slots, True, 7200.0)
-    )
-    queue.pull(1, 8, capacity=capacity, borrow_when_fresh_busy=True)
-    assert seen == expected
 
 
 @pytest.mark.asyncio

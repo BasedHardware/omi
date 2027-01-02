@@ -15,6 +15,43 @@ ACCOUNT_DELETION_INVALID_STATUS = '__invalid_account_deletion_status__'
 # access fence treats it like an active deletion, but the irreversible wipe is
 # deferred until ``wipe_due_at`` so the owner can restore the account.
 ACCOUNT_DELETION_GRACE_STATUS = 'pending_deletion'
+ACCOUNT_DELETION_HOLD_BLOCKED_STATUS = 'blocked_operational_hold'
+ACCOUNT_DELETION_HOLD_BLOCK_OPERATION = 'owner_storage_objects'
+ACCOUNT_DELETION_HOLD_BLOCK_CLASS = 'OperationalStorageHoldBlocked'
+LEGAL_HOLD_BLOCKED_OUTCOME = 'blocked_legal_hold'
+LEGAL_HOLD_BLOCK_OPERATION = 'legal_hold_authority'
+LEGAL_HOLD_BLOCK_CLASS = 'LegalHoldActive'
+
+
+def wipe_blocked_by_legal_hold(marker: dict) -> bool:
+    """Old workers can still claim 'failed'. Only the failure that parked the wipe is blocked.
+
+    A later failure (including one written by a rolled-back worker) replaces
+    wipe_failed_at but can leave the historical hold fields on the merged marker.
+    """
+    return (
+        marker.get('wipe_status') == 'failed'
+        and marker.get('wipe_blocked_class') == LEGAL_HOLD_BLOCK_CLASS
+        and marker.get('wipe_blocked_at') is not None
+        and marker['wipe_blocked_at'] == marker.get('wipe_failed_at')
+    )
+
+
+# To restore legacy retries, disable parking while keeping the blocked-marker
+# reader deployed so any already parked jobs can be claimed again.
+PARK_OPERATIONAL_STORAGE_HOLD_WIPES = True
+
+
+def blocked_deletion_wipe_can_retry(marker: dict) -> bool:
+    if not PARK_OPERATIONAL_STORAGE_HOLD_WIPES or marker.get('wipe_hold_retry_requested') is True:
+        return True
+    approval = marker.get('operational_hold_release_approval')
+    return (
+        marker.get('wipe_hold_had_approval') is False
+        and isinstance(approval, dict)
+        and approval.get('issuer') == 'reviewed_operator'
+    )
+
 
 # A grace marker is restorable until the window-end wipe is claimed; once a
 # task claim or worker owns the wipe the data is being destroyed.
@@ -77,6 +114,16 @@ def account_deletion_marker_blocks_access(*, marker_exists: bool, raw_status: ob
     )
 
 
+def account_deletion_refusal(status: str | None) -> dict[str, str | bool | None]:
+    """The 403 detail for a refused request. The apps end the session only once the owner can no longer cancel."""
+    pending = status == ACCOUNT_DELETION_GRACE_STATUS
+    return {
+        'code': 'account_pending_deletion' if pending else 'account_deletion_in_progress',
+        'status': status,
+        'retryable': False,
+    }
+
+
 def account_deletion_restorable(status: str | None) -> bool:
     """Whether the owner can still cancel the deletion and keep their data."""
     return status in ACCOUNT_DELETION_RESTORABLE_STATUSES
@@ -91,6 +138,7 @@ __all__ = [
     'DELETION_WIPE_RETRY_MAX_DELAY',
     'account_deletion_blocks_access',
     'account_deletion_marker_blocks_access',
+    'account_deletion_refusal',
     'account_deletion_restorable',
     'deletion_wipe_retry_delay',
     'normalize_account_deletion_status',

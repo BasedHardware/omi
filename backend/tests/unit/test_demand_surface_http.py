@@ -71,7 +71,7 @@ def test_surface_auth_retains_security_fences_without_registration_or_recovery(e
 
     _, users, _ = endpoint
     auth = users.auth
-    monkeypatch.setattr(auth, 'verify_token', lambda _: 'synthetic-owner')
+    monkeypatch.setattr(auth, 'verify_token', lambda _, **__: 'synthetic-owner')
     deletion, cutover, byok = Mock(), Mock(), Mock()
     monkeypatch.setattr(auth, 'enforce_account_deletion_http_access', deletion)
     monkeypatch.setattr(auth, '_enforce_cutover_http_if_request', cutover)
@@ -108,7 +108,7 @@ async def test_websocket_surface_signal_uses_the_executor_only_when_enabled(
     module = listen_receiver_module
     _, _, report = endpoint
     monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'true' if enabled else 'false')
-    monkeypatch.setenv('DEMAND_PROCESSING_PERCENT', '100')
+    monkeypatch.setenv('DEMAND_PROCESSING_UID_ALLOWLIST', 'synthetic-owner')
     monkeypatch.setenv('DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED', 'true')
     monkeypatch.setattr(module, 'resolve_ondemand_config', lambda: SimpleNamespace(gate_enabled=False))
     receiver = module.ListenReceiver.__new__(module.ListenReceiver)
@@ -137,7 +137,7 @@ async def test_released_listen_state_remains_telemetry_with_all_server_flags_on(
     module = listen_receiver_module
     _, _, report = endpoint
     monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'true')
-    monkeypatch.setenv('DEMAND_PROCESSING_PERCENT', '100')
+    monkeypatch.setenv('DEMAND_PROCESSING_UID_ALLOWLIST', 'synthetic-owner')
     monkeypatch.setenv('DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED', 'true')
     monkeypatch.setattr(module, 'resolve_ondemand_config', lambda: SimpleNamespace(gate_enabled=False))
     receiver = module.ListenReceiver.__new__(module.ListenReceiver)

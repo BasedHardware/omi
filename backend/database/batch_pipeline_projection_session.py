@@ -2,20 +2,26 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from time import monotonic
 from typing import TYPE_CHECKING, Any
 
+from utils.observability.queue_flow_transaction import track_queue_transaction
+from database import batch_pipeline_queue_flow as flow
 from google.cloud import firestore
 from prometheus_client import Counter
 
+from config.capture_retention import RETAINED_AT
+from config import historical_tier
 from config.batch_pipeline import (
     projection_source_deleted_enabled,
     batch_held_dead_letter_enabled,
     HELD_DEAD_LETTER_SECONDS,
 )
 
+from database import batch_privacy_projection_shadow as projection_shadow
 from database.batch_pipeline_privacy import (
     assert_batch_write_allowed,
     BatchPrivacyBlocked,
@@ -23,6 +29,7 @@ from database.batch_pipeline_privacy import (
 )
 from database.batch_pipeline_projection_privacy import HOLD_REASONS, checkpoint, completed_checkpoint_fields
 from database.batch_pipeline_projection_protocol import (
+    DeletedTargetRefused,
     ProjectionBlocked,
     ProjectionPredecessorPending,
     ProjectionReplay,
@@ -34,7 +41,9 @@ from database.privacy_ttl_cache import ttl_seconds
 
 from database.sync_ledger import sync_content_ledger_ref, LEDGER_RETENTION_DAYS
 from database.sync_ledger_ownership import batch_projection_ledger_owner_matches
+from utils.batch_pipeline.projection_receipts import followup_receipt
 from utils.batch_pipeline.contracts import ProjectionBinding
+from utils.batch_pipeline.input_retention import INPUT_AGE_DELETED_FIELD, age_deleted
 from utils.batch_pipeline.projection_delivery import assert_delivery_claim
 from utils.batch_pipeline.scheduler import owner_key
 from utils.sync.capture import chunk_identity
@@ -80,6 +89,14 @@ def _input_privacy_ids(binding, job, *, detach_source_alias=False):
 
 def ready_followup_privacy_ids(segment, binding, job, entry):
     """Limit read-only coalescing to ordinary ready receipts with bound hints."""
+    try:
+        return _ready_followup_privacy_ids(segment, binding, job, entry)
+    except (TypeError, ValueError, KeyError, AttributeError):
+        # Malformed or partially migrated rows still take the authoritative path.
+        return None
+
+
+def _ready_followup_privacy_ids(segment, binding, job, entry):
     receipt = entry.get('projection') or {}
     if (
         entry.get('protocol_version') != 1
@@ -113,8 +130,90 @@ def ready_followup_privacy_ids(segment, binding, job, entry):
     return frozenset((*_input_privacy_ids(binding, job), *(job.get('conversation_ids') or ())))
 
 
+# Why a receipt is held (``hold_reason``) and, for an assignment conflict, its subtype.
+HOLD_FIELDS = ('hold_reason', 'hold_conflict_subtype')
+
+
+def check_retained_target(client, transaction, binding):
+    """A queued result may predate the marker. Do not publish it or enqueue follow-ups."""
+    if (binding.native_record or binding.record_origin) and binding.target_conversation_id:
+        ref = (
+            client.collection('users')
+            .document(binding.owner_id)
+            .collection('conversations')
+            .document(binding.target_conversation_id)
+        )
+        row = ref.get(transaction=transaction, field_paths=[RETAINED_AT]).to_dict() or {}
+        if RETAINED_AT in row:
+            raise ProjectionBlocked('retained without transcription')
+
+
+class ProjectedOutputDeleted(ProjectionBlocked):
+    """The canonical output is explicitly deleted. A missing row still retries."""
+
+
+def visible_outputs(
+    client,
+    transaction,
+    binding: ProjectionBinding,
+    receipts,
+    *,
+    source_deleted=False,
+    rows_out=None,
+    notes_outputs=None,
+) -> tuple[list[str], list[str]]:
+    """Earlier receipt IDs can have become bridge donors. Follow the same
+    server redirects, retaining only visible canonical IDs."""
+    # Both full and partial completion pass their aggregated receipts here.
+    if source_deleted or any(receipt.get('disposition') == 'source_deleted' for receipt in receipts):
+        if not projection_source_deleted_enabled():
+            raise ProjectionBlocked('privacy disposition requires a source deletion tombstone')
+        return [], []
+    mapped = []
+    outputs = (
+        (output, part.get('backlog_release'))
+        for part in receipts
+        for output in (part.get('size_rollover_outputs') or [part])
+    )
+    for receipt, released in outputs:
+        cid = receipt.get('conversation_id')
+        original_id = cid
+        seen = set()
+        while cid:
+            if cid in seen or len(seen) >= 128:
+                raise ProjectionBlocked('projection redirect cycle or bound exceeded')
+            seen.add(cid)
+            row = (
+                client.collection('users')
+                .document(binding.owner_id)
+                .collection('conversations')
+                .document(cid)
+                .get(transaction=transaction)
+                .to_dict()
+                or {}
+            )
+            if row.get('deleted') and not row.get('sync_merged_into'):
+                raise ProjectedOutputDeleted('projected conversation deleted')
+            if not row:
+                raise ProjectionBlocked('projected conversation deleted')
+            target = row.get('sync_merged_into')
+            if rows_out is not None and (not target or cid == binding.target_conversation_id):
+                rows_out[cid] = row
+            if not target:
+                break
+            cid = target
+        if cid:
+            if notes_outputs is not None and not released:
+                notes_outputs.add(cid)
+            mapped.append((cid, receipt['created'] and cid == original_id))
+    new = sorted({cid for cid, created in mapped if created})
+    updated = sorted({cid for cid, created in mapped if not created})
+    return new, updated
+
+
 class ProjectionSession:
     capture_followup_privacy = False
+    capture_followup_privacy_from_snapshot = False
 
     def __init__(
         self,
@@ -145,6 +244,9 @@ class ProjectionSession:
         self.audio_end: float | None = None
         self.speaker_scope: str | None = None
         self.total_speech_seconds = 0.0
+        # Closed tokens set by persist_disposition and stored on a held receipt.
+        self.hold_reason: str | None = None
+        self.hold_conflict_subtype: str | None = None
         self._source_deletion_transaction = None
         self._source_deleted = False
         self._privacy_refusal_transaction = None
@@ -152,13 +254,21 @@ class ProjectionSession:
         self._privacy_fence_ids: set[str] | None = None
         self.followup_privacy_proof: FollowupPrivacyProof | None = None
         self._followup_privacy_failed = False
+        # Set by the projector for a content assignment: prepare then reads the owner's cloud sync.
+        self.content_assignment = False
+        # (transaction, the owner's cloud sync read in it): the playback gate (SCA-9622, owner_cloud_sync).
+        self._live_user_sync: tuple[Any, bool] | None = None
+
+    def live_user_sync_enabled(self, transaction) -> bool:
+        """The cloud sync this transaction read; False (no audio) when it read none."""
+        return self._live_user_sync is not None and self._live_user_sync[0] is transaction and self._live_user_sync[1]
 
     def receipt(self) -> dict:
         parts = self.entry.get('projection_parts') or {}
         if self.part_index is not None and parts:
-            return parts.get(str(self.part_index)) or {}
+            return followup_receipt(self.entry, parts.get(str(self.part_index)) or {})
         receipt = self.entry.get('projection') or {}
-        return {} if receipt.get('privacy_control_only') else receipt
+        return {} if receipt.get('privacy_control_only') else followup_receipt(self.entry, receipt)
 
     def write_receipt(self, transaction, receipt) -> bool:
         """Write the receipt and return a sibling hold transition for post-commit logging."""
@@ -197,6 +307,7 @@ class ProjectionSession:
                         'quarantine_held', self.now, async_projection=self.policy.async_projection
                     ),
                 )
+                flow.stage_projection(transaction, self.entry, 'quarantine_held')
                 transaction.update(self.result_ref, changes)
                 return sibling_hold_changed
             summary['state'] = 'ready'
@@ -211,7 +322,7 @@ class ProjectionSession:
         transaction.update(self.result_ref, changes)
         return False
 
-    def guard(self, transaction, conversation_ids=()):
+    def guard(self, transaction, conversation_ids=(), *, precheck=False):
         # Decision-only: the fence budget counts the distinct documents this
         # prepare actually verified, including every redirect hop the walk read
         # (plus any refusing id below). No full-row export, so a certified memo
@@ -221,18 +332,29 @@ class ProjectionSession:
             conversation_ids = (*conversation_ids, self.job['capture_source_conversation_id'])
         versions = [] if self.capture_followup_privacy and not self._followup_privacy_failed else None
         expires_at = monotonic() + ttl_seconds() if versions is not None else 0.0
+        observation = projection_shadow.start(
+            self.client,
+            transaction,
+            self.binding.owner_id,
+            self.binding.privacy_generation,
+            'precheck' if precheck else 'certified',
+        )
+        generation = None
+        refused = False
         try:
-            generation = assert_batch_write_allowed(
-                self.client,
-                transaction,
-                self.binding.owner_id,
-                conversation_ids=conversation_ids,
-                expected_generation=self.binding.privacy_generation,
-                verified_out=checked,
-                live_version_out=versions,
-                shared_owner_cache=True,
-            )
+            with projection_shadow.capture(observation) if observation is not None else nullcontext():
+                generation = assert_batch_write_allowed(
+                    self.client,
+                    transaction,
+                    self.binding.owner_id,
+                    conversation_ids=conversation_ids,
+                    expected_generation=self.binding.privacy_generation,
+                    verified_out=checked,
+                    live_version_out=versions,
+                    cert_site='projection_session',
+                )
         except BatchPrivacyBlocked as error:
+            refused = True
             if error.conversation_id:
                 # A tombstone refuses before any row is read; the refusing id
                 # (possibly a redirect survivor) still counts against the budget.
@@ -260,15 +382,31 @@ class ProjectionSession:
             # Input/output checks have separate refusal semantics, but share
             # the same distinct-document ceiling during prepare. Later plan
             # validations retain their existing independent walk budgets.
+            over_budget = False
             if self._privacy_fence_ids is not None:
                 # Requested ids count even when a certified decision serves
                 # them without a walk; verified ids add each redirect survivor.
                 self._privacy_fence_ids.update(conversation_ids)
                 self._privacy_fence_ids.update(checked)
-                if len(self._privacy_fence_ids) > 256:
-                    raise BatchPrivacyBlocked('conversation_fence_budget')
+                over_budget = len(self._privacy_fence_ids) > 256
+            if (
+                observation is not None
+                and (refused or generation is not None or over_budget)
+                and isinstance(conversation_ids, (tuple, list, set, frozenset))
+            ):
+                try:
+                    observation.pair(
+                        generation=None if over_budget else generation,
+                        requested=frozenset(conversation_ids),
+                        verified=frozenset(checked),
+                        live_versions=tuple(versions or ()),
+                    )
+                except Exception:
+                    pass  # Observation cannot replace a generation or a refusal.
+            if over_budget:
+                raise BatchPrivacyBlocked('conversation_fence_budget')
 
-    def _prepare_privacy(self, transaction, *, privacy_deleted=False):
+    def _prepare_privacy(self, transaction, *, privacy_deleted=False, precheck=False):
         ids = _input_privacy_ids(
             self.binding, self.job, detach_source_alias=getattr(self, 'detach_source_alias', False)
         )
@@ -322,7 +460,10 @@ class ProjectionSession:
             return True
 
         try:
-            self.guard(transaction, ids)
+            if precheck:
+                self.guard(transaction, ids, precheck=True)
+            else:
+                self.guard(transaction, ids)
         except BatchPrivacyBlocked as error:
             if error.reason != BatchPrivacyReason.CONVERSATION_DELETED or not settling_deletion:
                 raise
@@ -345,7 +486,8 @@ class ProjectionSession:
             self._source_deletion_transaction = transaction
         else:
             if settling_deletion:
-                raise ProjectionBlocked('privacy disposition requires a source deletion tombstone')
+                # Every input passed: the refusing deletion was an output, never proof for this row.
+                raise DeletedTargetRefused('privacy disposition requires a source deletion tombstone')
         for output in sorted(outputs):
             try:
                 self.guard(transaction, [output])
@@ -358,7 +500,17 @@ class ProjectionSession:
                 # it. Reconcile its receipt, while later input parts still owe
                 # their own assignments. Never authorize input deletion here.
 
-    def prepare(self, transaction, *, replay=True, privacy_deleted=False, privacy_refusal=None, privacy_replay=False):
+    def prepare(
+        self,
+        transaction,
+        *,
+        replay=True,
+        privacy_deleted=False,
+        privacy_refusal=None,
+        privacy_replay=False,
+        lazy_owner=False,
+        precheck=False,
+    ):
         if privacy_deleted and privacy_refusal is not None:
             raise ProjectionBlocked('privacy dispositions must be distinct')
         self._privacy_refusal_transaction = None
@@ -368,10 +520,11 @@ class ProjectionSession:
         self._privacy_fence_ids = set()
         self.followup_privacy_proof = None
         self._followup_privacy_failed = False
+        self._live_user_sync = None
         self.job = self.store.ref('jobs', self.segment_id).get(transaction=transaction).to_dict() or {}
         self.entry = self.result_ref.get(transaction=transaction).to_dict() or {}
         assert_delivery_claim(self.segment_id, self.entry)
-        owner = self.owner_ref.get(transaction=transaction).to_dict() or {}
+        owner = None if lazy_owner else (self.owner_ref.get(transaction=transaction).to_dict() or {})
         self.ledger = self.ledger_ref.get(transaction=transaction).to_dict() or {}
         if (
             not self.job.get('projection_binding')
@@ -403,8 +556,27 @@ class ProjectionSession:
             or 'previous_segment_id' not in self.entry
         ):
             raise ProjectionBlocked('immutable result binding mismatch')
+        if self.capture_followup_privacy_from_snapshot:
+            self.capture_followup_privacy = (
+                ready_followup_privacy_ids(self.segment_id, self.binding, self.job, self.entry) is not None
+            )
+        precheck = precheck and not (
+            privacy_deleted
+            or privacy_refusal is not None
+            or privacy_replay
+            or self.capture_followup_privacy
+            or self.entry.get('projection_state') != 'pending'
+            or self.entry.get('projection')
+            or self.entry.get('projection_parts')
+            or self.entry.get('projection_privacy_refusal')
+            or checkpoint(self.entry)
+            or self.job.get('conversation_ids')
+            or self.job.get('requires_compute_admission')
+            or self.binding.record_origin
+            or self.binding.native_record
+        )
         try:
-            self._prepare_privacy(transaction, privacy_deleted=privacy_deleted)
+            self._prepare_privacy(transaction, privacy_deleted=privacy_deleted, precheck=precheck)
         except BatchPrivacyBlocked as error:
             if privacy_refusal != error.reason or error.reason not in HOLD_REASONS:
                 raise
@@ -414,6 +586,11 @@ class ProjectionSession:
                 raise ProjectionBlocked('privacy refusal no longer applies')
         finally:
             self._privacy_fence_ids = None
+        check_retained_target(self.client, transaction, self.binding)
+        if self.content_assignment:
+            from utils.batch_pipeline.owner_cloud_sync import owner_cloud_sync
+
+            self._live_user_sync = (transaction, owner_cloud_sync(self.client, self.binding, transaction))
         durable = self.ledger.get('batch_pipeline') or {}
         if (
             self.ledger.get('dispatch_protocol') != 'batch_v1'
@@ -461,6 +638,8 @@ class ProjectionSession:
             return
         from database.batch_pipeline_privacy import erased_predecessors
 
+        if owner is None:
+            owner = self.owner_ref.get(transaction=transaction).to_dict() or {}
         erased = erased_predecessors(
             self.client,
             transaction,
@@ -508,8 +687,9 @@ class ProjectionSession:
         outputs = [(assigned, created), *assigned.get('_sync_size_rollover_rows', [])]
         output_ids = [row['id'] for row, _ in outputs if row.get('id')]
         repeat_only = assigned.get('_sync_lineage_repeat_only', False)
+        historical = all(historical_tier.is_historical(row) and not row.get('idle_backlog') for row, _ in outputs)
         silent = (self.job.get('speech_redrive') or {}).get('silent') is True
-        if silent and assigned.get('id') and not superseded:
+        if silent and assigned.get('id') and not superseded and not repeat_only:
             # Same assignment transaction: even a previously queued enrichment
             # must observe the silent revision. A later normal append gets a new
             # revision and resumes its ordinary derived effects.
@@ -525,16 +705,29 @@ class ProjectionSession:
             'state': 'ready' if superseded or silence else 'persisted',
             'conversation_id': assigned.get('id'),
             'created': created,
+            **(
+                {'end_tail': True}
+                if assigned.get('end_tail_revision')
+                and assigned['end_tail_revision'] == assigned.get('sync_content_revision')
+                else {}
+            ),
             'language': assigned.get('language') or self.binding.language or 'en',
             'persisted_at': self.now,
-            **({'silent_redrive': True} if silent else {}),
-            'audio_required': bool(survivors and self.binding.private_cloud_sync_enabled),
+            # Both follow-up workers use this receipt to suppress bridge retractions on replay.
+            **({'silent_redrive': True} if silent or historical else {}),
+            # Fail closed: playback audio needs the binding's and the owner's live cloud sync.
+            'audio_required': bool(
+                survivors and self.binding.private_cloud_sync_enabled and self.live_user_sync_enabled(transaction)
+            ),
             'incoming_segment_count': self.incoming_segment_count,
             'speech_seconds': 0.0 if superseded else self.speech_seconds,
             'enrichment_required': bool(
-                assigned.get('id') and (not repeat_only or assigned.get('_sync_lineage_completion_pending'))
+                assigned.get('id')
+                and (not repeat_only or assigned.get('_sync_lineage_completion_pending'))
+                and not historical
             ),
         }
+        receipt = followup_receipt(self.entry, receipt)
         from database.batch_pipeline_source_reuse import claim
 
         claim(
@@ -566,6 +759,7 @@ class ProjectionSession:
                 speech_seconds=0.0,
                 obligation_due_at=self.entry['committed_at'] + 900,
             )
+            receipt.update(self.hold_fields())
         if self.part_index is not None:
             receipt.update(
                 part_index=self.part_index,
@@ -615,6 +809,8 @@ class ProjectionSession:
             }
             # The summary describes the whole result, not merely its last part.
             summary.pop('disposition', None)
+            for key in HOLD_FIELDS:
+                summary.pop(key, None)
             summary.pop('superseded_speech_seconds', None)
             if any(part.get('privacy_reason') == 'conversation_deleted' for part in parts.values()):
                 summary['privacy_reason'] = 'conversation_deleted'
@@ -624,6 +820,9 @@ class ProjectionSession:
                 summary['speech_seconds'] = sum(part.get('speech_seconds', 0.0) for part in parts.values())
                 summary['held_speech_seconds'] = sum(part.get('held_speech_seconds', 0.0) for part in parts.values())
                 summary['obligation_due_at'] = self.entry['committed_at'] + 900
+                # The summary names the first held part's reason, not whichever part was last.
+                first = min((k for k in parts if parts[k].get('state') == 'quarantined'), key=lambda k: (len(k), k))
+                summary.update({key: parts[first][key] for key in HOLD_FIELDS if key in parts[first]})
             if all(part.get('disposition') in {'superseded', 'source_deleted'} for part in parts.values()):
                 summary.update(
                     disposition=(
@@ -650,13 +849,16 @@ class ProjectionSession:
             changes.update(completed_checkpoint_fields(self.entry, quarantined=held))
             if not held and self.entry.get('projection_redriven_at'):
                 changes['projection_release_attempts'] = 0
+            flow.stage_projection(transaction, self.entry, summary_state)
             transaction.update(self.result_ref, changes)
         else:
+            state = 'quarantine_held' if quarantined else receipt['state']
+            flow.stage_projection(transaction, self.entry, state)
             transaction.update(
                 self.result_ref,
                 {
                     'projection': receipt,
-                    'projection_state': 'quarantine_held' if quarantined else receipt['state'],
+                    'projection_state': state,
                     **projection_finish_state_fields(
                         'quarantine_held' if quarantined else receipt['state'],
                         self.now,
@@ -692,7 +894,11 @@ class ProjectionSession:
             # change this unit again. Hold the job in the same transaction so
             # the held-partial scan and a reviewed redrive (for example after a
             # discarded record is restored) own it; audio and result stay.
-            transaction.update(self.store.ref('jobs', self.segment_id), {'recovery_state': 'held'})
+            held_fields: dict[str, Any] = {'recovery_state': 'held'}
+            if age_deleted(self.job):
+                held_fields[INPUT_AGE_DELETED_FIELD] = True
+            flow.stage_job(transaction, self.job, {**self.job, **held_fields})
+            transaction.update(self.store.ref('jobs', self.segment_id), held_fields)
         for reference in self.erased_predecessors:
             transaction.update(
                 reference,
@@ -713,8 +919,15 @@ class ProjectionSession:
         )
         return receipt
 
+    def hold_fields(self) -> dict[str, str]:
+        return {
+            key: value
+            for key, value in (('hold_reason', self.hold_reason), ('hold_conflict_subtype', self.hold_conflict_subtype))
+            if isinstance(value, str)
+        }
+
     def persist_empty(self, *, superseded=False, quarantined=False, privacy_deleted=False, silence=False):
-        @firestore.transactional
+        @track_queue_transaction(firestore.transactional)
         def commit(transaction):
             self.prepare(transaction, privacy_deleted=privacy_deleted)
             receipt = self.persist(

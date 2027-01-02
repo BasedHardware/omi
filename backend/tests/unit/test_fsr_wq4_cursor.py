@@ -50,11 +50,16 @@ class Snapshot:
 
 
 class CountingQuery:
-    def __init__(self, data, counts=None, *, filters=(), orders=(), size=None, skip=0, bookmark=None, fields=None):
+    def __init__(
+        self, data, counts=None, *, filters=(), orders=(), size=None, skip=0, bookmark=None, fields=None, at=None
+    ):
+        self.marker_batches = []
+        self.markers = set()
+        self.marker_probes = 0
         self.data = data
         self.counts = counts if counts is not None else {'reads': 0, 'offsets': [], 'streams': []}
         self.filters, self.orders = filters, orders
-        self.size, self.skip, self.bookmark, self.fields = size, skip, bookmark, fields
+        self.size, self.skip, self.bookmark, self.fields, self.at = size, skip, bookmark, fields, at
         self.on_read = None
 
     def clone(self, **kwargs):
@@ -67,12 +72,38 @@ class CountingQuery:
             skip=self.skip,
             bookmark=self.bookmark,
             fields=self.fields,
+            at=self.at,
         )
         query.__dict__.update(kwargs)
         query.on_read = self.on_read
         return query
 
     def collection(self, name):
+        if name == 'deleted_conversations':
+
+            def probe(**kwargs):
+                self.marker_probes += 1
+                self.counts['marker_reads'] = self.counts.get('marker_reads', 0) + 1
+                return iter(list(self.markers)[:1])
+
+            def where(*, filter):
+                assert filter.field_path == '__name__' and filter.op_string == 'in'
+                keys = [ref.id for ref in filter.value]
+                assert 1 <= len(keys) <= 30
+
+                def read(**kwargs):
+                    self.marker_batches.append(keys)
+                    found = [SimpleNamespace(id=k) for k in keys if k in self.markers]
+                    self.counts['marker_reads'] = self.counts.get('marker_reads', 0) + max(1, len(found))
+                    return iter(found)
+
+                return SimpleNamespace(select=lambda fields: SimpleNamespace(stream=read))
+
+            return SimpleNamespace(
+                where=where,
+                document=lambda key: SimpleNamespace(id=key, path=f'deleted_conversations/{key}'),
+                select=lambda fields: SimpleNamespace(limit=lambda count: SimpleNamespace(stream=probe)),
+            )
         return self
 
     def document(self, name):
@@ -100,7 +131,13 @@ class CountingQuery:
         if isinstance(bookmark, Snapshot):
             bookmark = {self.orders[0]: bookmark.row[self.orders[0]], '__name__': bookmark.id}
         assert set(bookmark) == {self.orders[0], '__name__'}
-        return self.clone(bookmark=bookmark)
+        # As in Firestore, a query has one start cursor: start_after replaces start_at.
+        return self.clone(bookmark=bookmark, at=None)
+
+    def start_at(self, values):
+        """An inclusive start on the first order field only (a cursor prefix), as Firestore allows."""
+        assert set(values) == {self.orders[0]}
+        return self.clone(at=values[self.orders[0]], bookmark=None)
 
     def stream(self, **kwargs):
         self.counts['streams'].append(kwargs)
@@ -119,6 +156,8 @@ class CountingQuery:
                     return value is not None and value >= f.value
                 if f.op_string == '<=':
                     return value is not None and value <= f.value
+                if f.op_string == '>':
+                    return value is not None and value > f.value
                 raise AssertionError(f.op_string)
 
             data = [row for row in data if match(row)]
@@ -127,6 +166,8 @@ class CountingQuery:
         if self.bookmark:
             key = (self.bookmark[field], self.bookmark['__name__'])
             data = [row for row in data if (row[field], row['id']) < key]
+        if self.at is not None:
+            data = [row for row in data if row[field] <= self.at]
         self.counts['reads'] += min(self.skip, len(data))
         data = data[self.skip :]
         if self.size is not None:
@@ -141,6 +182,13 @@ class CountingQuery:
 
     def get_all(self, references, **kwargs):
         """Point reads of whole documents (or ``field_paths``), as ``client.get_all``."""
+        if references and isinstance(references[0], SimpleNamespace):
+            assert kwargs['field_paths'] == ['id']
+            self.counts['marker_reads'] = self.counts.get('marker_reads', 0) + len(references)
+            self.marker_batches.append([ref.id for ref in references])
+            for ref in reversed(references):
+                yield SimpleNamespace(id=ref.id, exists=ref.id in self.markers)
+            return
         by_id = {row['id']: row for row in self.data}
         for reference in references:
             self.counts['reads'] += 1
@@ -183,7 +231,7 @@ def test_read_count_page_one_vs_four(monkeypatch, enable, include_discarded):
             monkeypatch, data, limit=2, offset=offset, include_discarded=include_discarded, budget=b
         )
         off_reads.append(counts['reads'])
-        assert b.docs_scanned == counts['reads']
+        assert b.docs_scanned == counts['reads'] + counts['marker_reads']
     monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"conversation_list_cursor":100}')
     token = None
     on_reads = []
@@ -201,7 +249,7 @@ def test_read_count_page_one_vs_four(monkeypatch, enable, include_discarded):
         )
         token = result['next_cursor']
         on_reads.append(counts['reads'])
-        assert b.docs_scanned == counts['reads']
+        assert b.docs_scanned == counts['reads'] + counts['marker_reads']
         if page:
             assert counts['offsets'] == []
     assert off_reads == [2, 8]
@@ -345,12 +393,12 @@ def test_hidden_skip_cap_advances_empty_page(monkeypatch, enable):
 def test_cursor_budget_honest_prefix_and_resume(monkeypatch, enable):
     data = rows()
     first, _ = fetch(monkeypatch, data, limit=2, page_envelope=True)
-    b = budget(1)
+    b = budget(2)  # one conversation and its marker
     result, counts = fetch(
         monkeypatch, data, limit=4, offset=100000, budget=b, cursor=first['next_cursor'], page_envelope=True
     )
     assert [row['id'] for row in result['conversations']] == ['018']
-    assert b.truncated and b.docs_scanned == counts['reads'] == 2
+    assert b.truncated and b.docs_scanned == counts['reads'] + counts['marker_reads'] == 3
     resumed, _ = fetch(monkeypatch, data, limit=2, cursor=result['next_cursor'], page_envelope=True)
     assert [row['id'] for row in resumed['conversations']] == ['017', '016']
     assert counts['streams'][0]['timeout'] == 100

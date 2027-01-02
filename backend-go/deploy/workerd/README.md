@@ -1,5 +1,100 @@
 # Workerd deployment
 
+## Session log privacy and staging retention
+
+The Python privacy writers send one best-effort HTTPS notice after commit.
+Set `GO_BATCH_WORKERD_URL` to the private workerd origin and
+`GO_BATCH_WORKERD_AUDIENCE` to the same audience as workerd's
+`GO_BATCH_COMPUTE_AUDIENCE`. Set `GO_BATCH_PRIVACY_SUBJECT` to the numeric
+Google service-account subject of the Python privacy writer. Keep the compute
+worker's subject separate because the privacy endpoint can queue deletions.
+`BATCH_GO_PRIVACY_PUSH_ENABLED=false` disables the notices. Workerd still
+refreshes owners with active or unpublished chunks every 10 minutes, using one
+hashed `batch_pipeline_privacy` document per owner. Keep the
+`go_owner_key` single-field index enabled. Run the workerd migration before
+turning on the session listener.
+
+Purge processing targets completion within one hour. The alert
+`omi-go-session-staging-erase-overdue` opens a ticket when a staged copy has been
+due for longer than that for 15 minutes, and
+`omi-go-session-staging-erase-unmeasured` when workerd cannot read that age or
+exports none. In Managed Prometheus,
+alert when the oldest pending purge reaches 24 hours:
+
+```promql
+max(omi_session_privacy_oldest_pending_purge_age_seconds) >= 86400
+```
+
+A legal hold or an account deletion that can still be cancelled is a correct
+wait and does not raise this age. `omi_session_privacy_waiting_rows` counts it.
+Workerd reads the hold from Firestore `legal_holds` and does not erase if that
+read fails.
+
+In `GO_BATCH_SESSION_BUCKET`, set a GCS lifecycle **Delete** rule with
+**Age = 7 days** and
+`matchesPrefix = ["batch-pipeline/<GO_BATCH_SESSION_NAMESPACE>/session-staging/"]`.
+This prefix contains only session audio and results. Apply the rule to all
+object versions. Verify bucket soft delete and retention settings with the
+storage owner so they do not extend the staging deletion deadline. Check the
+effective lifecycle configuration before enabling intake. This rule is the hard
+stop for staged objects, including results written by a late external worker.
+
+For [#29267](https://github.com/BasedHardware/omi/issues/29267), apid upload
+startup and workerd preflight also accept a 14-day or 21-day Delete rule from December 22,
+2026 through January 26, 2027 UTC. It must cover only
+`batch-pipeline/batch_pipeline_prod/session-staging/` in
+`based-hardware-batch-pipeline-staging` with no other condition. This covers
+all staged generations under the prefix, including results. Deploy compatible
+binaries before replacing the rule. Verify the effective policy separately,
+including the absence of a shorter overlapping Delete. The rule does not
+change SQL deadlines, entitlements or explicit erasure.
+
+Restore seven days only through SCA-10711, no earlier than January 11 at 18:00 UTC.
+First verify lasting copies of Go audio and check for dependent inputs older than
+seven days. Seven days remains valid throughout. The exception ends January 27
+at 00:00 UTC, when apid upload startup and workerd preflight accept only seven days.
+It does not itself modify GCS.
+`expiredFence` in `sessionstore/cover.go` returns to the seven-day limit by itself at
+January 11, 14:00 UTC. The restore is planned for January 11, 18:00 UTC to January 12,
+00:00 UTC, so the playback saver can still read 14-day copies while it catches up.
+If that window moves, move this date too. Restoring seven days earlier
+deletes expired audio a paying owner could still get back, so deploy the earlier date in
+`expiredFence` first.
+`TestStagingIncidentWindow` covers both boundaries and early rollback.
+
+**Do not restore seven days until the Go audio backfill has finished.** Until
+Python saves a recording under `chunks/`, which has no delete rule, the staged
+copy is the only one. The backfill must also finish before the first kept copy
+is 14 days old. Finished means both of these:
+
+1. `max(omi_go_batch_session_audio_unsaved)` is near 0: it counts the sessions
+   that owe a save now.
+2. This query returns no row for `not saved` that has not been explained:
+
+```sql
+SELECT COALESCE(c.audio_state, 'not saved') AS state, count(*) AS pieces, count(DISTINCT s.session_id) AS recordings,
+       min(c.received_at) + interval '14 days' AS first_expiry
+FROM sessions s JOIN session_chunks c USING (uid, session_id)
+WHERE s.kind='external_upload' AND s.deleted_at IS NULL AND s.conversation_id IS NOT NULL
+  AND c.state='complete' AND c.result IS NOT NULL AND NOT COALESCE(c.metadata ? 'phone_retry_blocked', false)
+GROUP BY 1;
+```
+
+`conflict` (other audio has every name within 50 ms of the piece's start), `no_retained_text` (its text
+is not in the conversation), `row_sync_off` (the conversation's row has cloud
+sync off) and `unlisted_card` (a merged v3 card, which would not list the audio)
+also have no saved copy. Keep the staged files of
+those pieces: exclude them from any earlier deletion by `audio_state`.
+
+Dry-run `backend/scripts/backfill_go_session_audio.py` first. With `--apply` it
+starts 25 sessions a minute and stops once 100 of them ended owed or in error.
+Start it only after every Python service that can hold the conversation purge
+lease (`backend`, `backend-sync`, `backend-listen`) serves the `session_audio`
+task kind and all `omi-go-session-audio-*` alerts are live.
+
+If the backfill cannot finish in time, extend the 14-day exception in code and
+in the bucket first. Startup refuses a 14-day rule after the exception ends.
+
 ## Development
 
 The chart follows the backend GKE Helm pattern with a digest-pinned image, pod probes
@@ -78,6 +173,17 @@ gauges. Leave optional maintenance and serving settings unset. Python owns ordin
   with `DATABASE_URL`, and `prod-omi-workerd-runtime` with the runtime role's `DATABASE_URL` and
   `ENCRYPTION_SECRET`. The production overlay selects the prod registry and
   `FIRESTORE_PROJECT=based-hardware`.
+- To store oversized transcripts in parts (SCA-10726), set `intake.multipartWrites: "on"` with either
+  `multipartWriteCohort` or `multipartWriteCohortConfigMap`. The second names a ConfigMap whose
+  `CONVERSATIONS_V3_MULTIPART_WRITE_COHORT` key holds the list (`uid:a,uid:b`); use it for users, because
+  their IDs must not enter Git or the release values. In production that is `prod-omi-workerd-parts-list`.
+  Release creates and changes it by hand from a private file, never on a command line; no install writes it.
+  A missing ConfigMap and a missing, empty or malformed key all admit nobody. Pods read it when they start, so
+  restart them after a change; `go_batch_transcript_parts` in the log then gives the number of users, never
+  their IDs. **To stop, empty the key and restart** (`kubectl rollout restart`), then read `named_users=0` on
+  both pods. Don't unset the two variables: the next install would render them again. A change made on the
+  running Deployment before an install must equal the rendered entry, `optional: true` included, or the
+  install refuses it as a conflict.
 
 ### Release identity and carry-forward
 
@@ -89,8 +195,8 @@ backend-go/deploy/workerd/release-identity.sh --digest "$WORKERD_DIGEST" --ref <
 ```
 
 The object is `{backend_go_tree, digest, helm_version, rendered_sha256}`. Pass exactly the `-f` files
-that the matching `helm upgrade --install` passes after `values-prod.yaml`. That means none for
-the baseline install below, and the Release values file for the intake activation. Each install
+that the matching `helm upgrade --install` passes after `values-prod.yaml`. The baseline install
+uses no additional values. Each install
 then has its own identity. `--verify-image` refuses a digest whose `omi.workerd.backend-go-tree`
 label is not `backend_go_tree`. An image published before tree labels passes only when its revision
 label is the exact `--ref` commit. `--check-worktree` refuses unless this checkout's `backend-go/`
@@ -107,7 +213,24 @@ image label, or render the chart. Treat that as a refusal, never as a match.
 
 ### Migrate, install and verify
 
-Run from the repository root with `PROD_GKE_CONTEXT` set to the verified prod context.
+On an existing release, `workerd-install` checks the queue and sessionstore ledgers with
+the runtime login after claim admission. Only a pending additive plan starts the migrator
+Job. It rechecks checksums under both advisory locks and adds only nullable
+built-in columns without defaults. Index creation requires manual approval
+because a transactional index build blocks writes. A failed plan, Job or runtime preflight
+blocks the roll. Rolling back the image leaves committed additive schema in place.
+
+For bootstrap, privacy SQL (no ledger), or unsupported statements, use the separately
+approved `migrate-only:<rendered_sha256>` dispatch. Add the exact filename to
+`manualOnly` in `cmd/workerd/install_schema.go` for a reviewed exception to the Go lint.
+That entry always blocks automatic application while pending.
+
+The session privacy SQL has no ledger row. Its hash is a comment on `session_publication_targets`, and an
+unchanged hash skips the replay. A build older than #31041 replays its own SQL without updating that comment.
+After running `migrate` from such a build, clear the comment before migrating forward again:
+`COMMENT ON FUNCTION session_publication_targets(timestamptz,integer) IS NULL;`
+
+For manual rendering, run from the repository root with `PROD_GKE_CONTEXT` set to the verified prod context.
 Render and run only the migration Job before installing or updating the Deployment.
 
 ```sh
@@ -135,59 +258,79 @@ the pinned digest. Port-forward the Deployment on 8080 and 9090 and check `/heal
 and `/metrics`. Verify that the `PodMonitoring` targets are healthy and both
 `omi_queue_stranded_jobs` and `omi_queue_stranded_oldest_due_seconds` are scraped.
 
-### Enable and verify private intake when Release has approval
+### Firestore workload identity
 
-The chart follows the prod diarizer's regional internal Gateway and HTTPRoute pattern.
-It uses a dedicated HTTPS listener because the prod ML Gateway listens on HTTP. Reserve
-a regional internal IP for the Gateway in the GKE VPC, configure private DNS for its exact
-hostname, and provision a same-namespace Kubernetes TLS Secret with a matching certificate
-trusted by the Cloud Run producer. Verify private VPC egress and regional reachability from
-that producer. Provision a dedicated GKE workload identity with Firestore transaction access
-to `based-hardware`, and bind the named Kubernetes service account `prod-omi-workerd` to it.
-[GKE Gateway capabilities](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/gatewayclass-capabilities#httproute)
+If workerd needs Firestore, set `firestoreServiceAccount` to its provisioned Google service account. Move the existing identity from `intake.firestoreServiceAccount` to this value when upgrading from the private intake chart.
 
-Apply an additional Release values file with these settings, using the actual provisioned
-names. Keep the pinned digest and production values from the install above.
+#### Flag snapshot access
 
-| Helm value | Release input |
-| --- | --- |
-| `intake.enabled` | `true` |
-| `intake.hostname` | Exact private DNS hostname |
-| `intake.addressName` | Reserved regional private address resource name |
-| `intake.tlsSecretName` | Kubernetes TLS Secret name |
-| `intake.audience` | The exact token audience, use the private HTTPS origin |
-| `intake.caller` | Full runtime service-account email of the Cloud Run notifier |
-| `intake.firestoreServiceAccount` | Dedicated GKE workload's Google service-account email |
+The receipt callback uses `edgestore.Flags.WorkerSnapshot`. It reads
+`omi_flags_meta/state` with BatchGetDocuments and scans `omi_flags` with RunQuery.
+[Firestore permissions](https://docs.cloud.google.com/firestore/native/docs/security/iam)
+for those calls are `datastore.entities.get` and `datastore.entities.list`. No
+transaction or write is involved. The [database condition](https://docs.cloud.google.com/firestore/native/docs/manage-databases#configure_per-database_access_permissions)
+covers **all documents in omi-flags**, including rules other than `receipt_long_poll`.
 
-Verify `Gateway` is Programmed, the `HTTPRoute` reports Accepted and ResolvedRefs for the
-HTTPS listener, and the Service backend is healthy on `/ready`. From the real Cloud Run
-producer, verify private DNS and TLS, then check that an unsigned POST yields 403 and a
-GET to the exact path yields 405. For each signed probe, use a token minted for the
-configured audience by the allowed runtime service account and a receipt from an
-already-bound fixture in that worker's Firestore project. Release must approve the
-fixture for that environment. It must use a dedicated test account and synthetic data,
-with both the conversation's `episode_id` and its `episode_links` binding already
-populated. Never use customer data. Expect 200 with no writes on replay. Verify that
-requests to a wrong host or path are unrouted. After Release approval, set the producer's `SYNC_EPISODE_INTAKE_ORIGIN` to the
-private HTTPS origin and `WORKER_EPISODE_INTAKE_AUDIENCE` to the value used by workerd. Run
-the eligible Python sync intake flow and verify 200, 204 or an expected stale 409.
-Record responses and metrics without logging tokens, receipts or tenant IDs.
+Before approval, check the worker's effective access, including inherited grants.
+Stop if it already has access or the diagnosis is unresolved. Compare the live
+role and binding with the commands below. Require exactly get and list, the
+same title and equality expression, no description, and an absent worker member.
+Record the current members for comparison. Leave the existing role and the
+worker's separate `omi-uc1` grants alone.
 
-### Roll back
+```sh
+gcloud iam roles describe apidFlagsRead --project=based-hardware --format=json
+gcloud projects get-iam-policy based-hardware --format=json |
+  jq '.bindings[] | select(.role=="projects/based-hardware/roles/apidFlagsRead")'
+```
 
-Clear the Python notifier's origin and audience, then apply the baseline chart with
-`intake.enabled=false` to withdraw the route and remove server intake configuration.
-If the worker image also needs reverting, use the last known healthy digest with the
-baseline chart and repeat the rollout and metrics checks. Verify that digest accepts the
-current migration checksums before switching. If there is no compatible prior image,
-leave intake off and fix forward. Preserve the queue database and its rows.
+**Permission test.** From `backend-go`, run the local regression with
+`TEST_FIRESTORE_REQUIRED=1 ./scripts/with-firestore.sh go test -count=1 ./internal/adapters/edgestore -run '^TestWorkerFlagPermissions$'`.
+A proxy enforces the RPC and database limits before the emulator. Verify Cloud IAM
+separately with an isolated, pre-provisioned fixture in `based-hardware-dev`:
+
+- A fixture maintainer seeds `workerd-iam-flags` with `omi_flags_meta/state`
+  (`version: 17`) and `omi_flags/receipt_long_poll` (`active: true`). Leave
+  `omi_flags/write_probe` absent. Confirm `workerd-iam-other` also exists.
+- Run with the fixture reader's application default credentials and no emulator.
+  Verify this non-owner has only get and list conditioned on
+  `resource.name=="projects/based-hardware-dev/databases/workerd-iam-flags"`
+  for Firestore. Use `TEST_WORKERD_FLAGS_IAM=1 go test -count=1 -v ./internal/adapters/edgestore -run '^TestWorkerFlagCloudIAM$'`.
+  Require a loaded snapshot and PermissionDenied for create and both unrelated
+  database reads. A skip is inconclusive. If create succeeds, have the fixture
+  maintainer remove the probe and investigate the excess permission.
+
+**Manual grant only after the fixture passes, panel SHIP and joint approval
+by Pipeline and Release.** Merging this runbook changes no access.
+
+```sh
+gcloud projects add-iam-policy-binding based-hardware \
+  --member='serviceAccount:workerd-runtime@based-hardware.iam.gserviceaccount.com' \
+  --role='projects/based-hardware/roles/apidFlagsRead' \
+  --condition='expression=resource.name=="projects/based-hardware/databases/omi-flags",title=apid-omi-flags-read'
+```
+
+Repeat the policy read and verify the sole difference is the additional member.
+Record the serving digest, first `loaded=true` per ready pod and zero refresh
+failures for an hour after the last first load on the issue. If the reader
+still fails, investigate the classified error before considering any other access.
+
+**Rollback** only the membership added above. Repeat the policy read to verify
+other members remain. Revocation stops future reads once propagated. Processes
+retain their cached snapshots, so revocation does not immediately disable a rule.
+
+```sh
+gcloud projects remove-iam-policy-binding based-hardware \
+  --member='serviceAccount:workerd-runtime@based-hardware.iam.gserviceaccount.com' \
+  --role='projects/based-hardware/roles/apidFlagsRead' \
+  --condition='expression=resource.name=="projects/based-hardware/databases/omi-flags",title=apid-omi-flags-read'
+```
 
 ### First ordinary finalization cohort
 
 Parallel full finalization can duplicate document writes, integrations and paid calls.
 Go queue guards and keyed model operations deduplicate Go retries. Python has its own
-finalization path. This release keeps Python as sole finalization owner. The intake route
-only repairs an existing binding selected by Python.
+finalization path. This release keeps Python as sole finalization owner.
 
 A future first cohort is one explicitly allowlisted owner on the eligible ordinary sync
 producer. It requires all serving ports, a shared per-conversation ownership fence across
@@ -195,6 +338,47 @@ producers and consumers, and a bounded drain plus fenced handback. To revert tha
 close Go admission, drain or reconcile in-flight work and paid effects, then atomically
 return outstanding conversations to Python under the same fence. Python resumes those
 conversations only after handback. Keep the remainder of traffic on Python throughout.
+
+### Protected queue-erase listener
+
+Keep finalization admission at zero during setup. Release provisions the reserved internal
+IPv4 address and private DNS reachable from the Cloud Run VPC. The DNS name must match a
+certificate trusted by the executor. Mount its `tls.crt` and `tls.key` from a TLS Secret in
+`prod-omi-backend`. Set the protected GitHub Environment variables
+`WORKERD_ERASE_INTERNAL_IP`, `WORKERD_ERASE_TLS_SECRET`, `WORKERD_ERASE_AUDIENCE`,
+and `WORKERD_ERASE_CALLER_SUBJECT` (the executor service account's numeric subject). Enable
+the listener for `workerd-install` with `WORKERD_ERASE_ENABLED=true`. Include this exact
+mapping as the additional release values when computing the identity:
+
+```yaml
+erase:
+  enabled: true
+  loadBalancerIP: "<reserved internal IPv4>"
+  tlsSecret: "<TLS Secret name>"
+  audience: "<approved OIDC audience>"
+  callerSubject: "<executor service-account numeric subject>"
+```
+
+The Service exposes TLS on port 443 through the internal load balancer. Verification must
+read both `FIRESTORE_DATABASE_ID` and `ERASE_FIRESTORE_DATABASE` as `omi-uc1`. Confirm the
+private HTTPS route and the authenticated synthetic erase before applying the separate Python
+activation. The production overlay prepares recovery DSN secret version 2 with the erase flag
+off. For activation, bind the reviewed endpoint `/internal/v1/tenant-erase`, audience,
+recovery schema and queue fingerprint on the Python executor. Then set the environment-level
+`go_queue_erase_required: true`, regenerate the runtime manifest, deploy and verify every
+deletion runtime as described in [the account-deletion runbook](../../docs/account-deletion-erase.md).
+
+For rollback after arming, close and drain Go admission and finish armed deletions before
+deploying `go_queue_erase_required: false`. Verify the flag on all deletion runtimes and drain
+in-flight work from their older revisions. Release can then clear `WORKERD_ERASE_ENABLED`
+and set `WORKERD_ERASE_ROLLBACK_DISARMED=true` for the protected rollback to the recorded
+pre-listener Helm revision. While the listener is enabled, install and rollback must
+preserve its IP, TLS Secret, audience and caller subject. To change any of them, use
+the same executor disarm and listener-off rollback, then install and verify the new
+listener before arming the executor again. Clear the rollback variable after the
+rollback. If no prior
+revision exists, Release uses the reviewed first-install removal procedure after the same
+disarm checks.
 
 ## Chart render tests
 

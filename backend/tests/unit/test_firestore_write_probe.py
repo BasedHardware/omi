@@ -28,7 +28,9 @@ from google.rpc import status_pb2  # noqa: E402
 
 import database.firestore_document_probe as reads  # noqa: E402
 import database.firestore_write_probe as probe  # noqa: E402
+from database.firestore_workload import Workload, firestore_workload
 from database.firestore_read_origin import read_origin  # noqa: E402
+from utils.observability.queue_flow_transaction import track_queue_transaction  # noqa: E402
 
 ROOT = 'projects/p/databases/(default)/documents'
 
@@ -42,8 +44,8 @@ def _by_origin(collection, op, origin):
     return probe.FIRESTORE_BILLED_WRITES_BY_ORIGIN.labels(collection=collection, op=op, origin=origin)._value.get()
 
 
-def _by_caller(collection, op, caller):
-    value = probe.FIRESTORE_BILLED_WRITES_BY_CALLER.labels(collection=collection, op=op, caller=caller)._value.get()
+def _by_caller(collection, op, caller, workload=Workload.OTHER):
+    value = probe.FIRESTORE_BILLED_WRITES_BY_CALLER.labels(collection, op, caller, *workload.value)._value.get()
     return float(value or 0)
 
 
@@ -340,7 +342,7 @@ def test_bulk_writer_tracks_each_submitter_through_worker_and_retry(transport, s
             writer.create(collection.document('m1'), {'x': 1})
 
     def submit_second():
-        with read_origin('job:bulk_second'):
+        with read_origin('job:bulk_second'), firestore_workload(Workload.PYTHON_ORDINARY_SYNC):
             writer.update(collection.document('m2'), {'x': 2})
             writer.delete(collection.document('m3'))
 
@@ -351,8 +353,9 @@ def test_bulk_writer_tracks_each_submitter_through_worker_and_retry(transport, s
         return False
 
     before_create = _by_caller('users/memories', 'create', f'{__name__}:submit_first')
-    before_update = _by_caller('users/memories', 'update', f'{__name__}:submit_second')
-    before_delete = _by_caller('users/memories', 'delete', f'{__name__}:submit_second')
+    before_update = _by_caller('users/memories', 'update', f'{__name__}:submit_second', Workload.PYTHON_ORDINARY_SYNC)
+    before_delete = _by_caller('users/memories', 'delete', f'{__name__}:submit_second', Workload.PYTHON_ORDINARY_SYNC)
+    unrelated_update = _by_caller('users/memories', 'update', f'{__name__}:submit_second')
     origins = (
         _by_origin('users/memories', 'create', 'job:bulk_first'),
         _by_origin('users/memories', 'update', 'job:bulk_second'),
@@ -367,8 +370,15 @@ def test_bulk_writer_tracks_each_submitter_through_worker_and_retry(transport, s
     writer.close()
     assert len(transport.requests) == 2
     assert _by_caller('users/memories', 'create', f'{__name__}:submit_first') == before_create + 1
-    assert _by_caller('users/memories', 'update', f'{__name__}:submit_second') == before_update + 1
-    assert _by_caller('users/memories', 'delete', f'{__name__}:submit_second') == before_delete
+    assert (
+        _by_caller('users/memories', 'update', f'{__name__}:submit_second', Workload.PYTHON_ORDINARY_SYNC)
+        == before_update + 1
+    )
+    assert (
+        _by_caller('users/memories', 'delete', f'{__name__}:submit_second', Workload.PYTHON_ORDINARY_SYNC)
+        == before_delete
+    )
+    assert _by_caller('users/memories', 'update', f'{__name__}:submit_second') == unrelated_update
     assert _by_origin('users/memories', 'create', 'job:bulk_first') == origins[0] + 1
     assert _by_origin('users/memories', 'update', 'job:bulk_second') == origins[1] + 1
     assert _by_origin('users/memories', 'delete', 'job:bulk_second') == origins[2]
@@ -559,8 +569,8 @@ def test_caller_cap_folds_new_labels_to_other(client, monkeypatch):
     assert probe.FIRESTORE_WRITE_CALLER_LABEL_OVERFLOW._value.get() == write_overflow + 1
 
 
-@pytest.mark.parametrize('method', ['commit', 'batch_write'])
-def test_batch_privacy_fence_preserves_writer_attribution(client, transport, monkeypatch, method):
+@pytest.mark.parametrize('method,denies_recording', [('commit', False), ('batch_write', False), ('commit', True)])
+def test_batch_privacy_fence_preserves_writer_attribution(client, transport, monkeypatch, method, denies_recording):
     from database import batch_privacy_write_fence as fence
 
     monkeypatch.setattr(FirestoreClient, 'commit', fence._wrap_commit(FirestoreClient.commit))
@@ -569,7 +579,9 @@ def test_batch_privacy_fence_preserves_writer_attribution(client, transport, mon
     source_before = _by_caller('users/conversations', 'set', caller)
     token_before = _by_caller('batch_pipeline_privacy', 'set', caller)
     if method == 'commit':
-        client.document('users/u1/conversations/c1').set({'record_lane_owner': 'batch_live_v1'})
+        client.document('users/u1/conversations/c1').set(
+            {'record_lane_owner': 'batch_live_v1', 'private_cloud_sync_enabled': not denies_recording}
+        )
     else:
         client._firestore_api.batch_write(
             request={
@@ -580,9 +592,11 @@ def test_batch_privacy_fence_preserves_writer_attribution(client, transport, mon
     assert _by_caller('users/conversations', 'set', caller) == source_before + 1
     assert _by_caller('batch_pipeline_privacy', 'set', caller) == token_before + 1
     assert len(transport.requests) == 1
-    assert (
-        len(transport.requests[0].writes) == 4
-    )  # source with folded version, Home dirty receipt/control, privacy token
+    writes = transport.requests[0].writes
+    # Source with folded version, Home dirty receipt/control, privacy token.
+    assert len(writes) == 4 + int(denies_recording)
+    if denies_recording:
+        assert writes[-1].update.name.startswith(f'{ROOT}/batch_privacy_late_sweeps/')
 
 
 @pytest.mark.parametrize(
@@ -596,3 +610,65 @@ def test_batch_privacy_fence_preserves_writer_attribution(client, transport, mon
 )
 def test_privacy_authority_labels_drop_document_identifiers(parts, expected):
     assert probe.collection_pattern(parts) == expected
+
+
+@pytest.mark.parametrize(
+    'function',
+    [
+        'run_preloaded_operation',
+        'run_preloaded_transactional',
+        'run_preloaded_transaction_with_contention_retry',
+        'run',
+    ],
+)
+def test_transcript_pointer_runners_name_their_conversation_writer(function):
+    # SCA-3508: ~45 conversation writers shared one runner label (1.52M token rotations/day).
+    assert probe._is_write_plumbing('database.transcript_pointer', function)
+    assert probe._is_write_plumbing('database.transcript_multipart', 'read')
+    assert not probe._is_write_plumbing('database.transcript_pointer', 'offload_inline_transcript')
+
+
+def test_queue_flow_transaction_keeps_noop_caller(client, transport):
+    caller = f'{__name__}:test_queue_flow_transaction_keeps_noop_caller'
+    wrapper = 'utils.observability.queue_flow_transaction:run'
+    real_noops = probe.FIRESTORE_NOOP_WRITES_BY_CALLER.labels(collection='users/memories', caller=caller)
+    wrapper_noops = probe.FIRESTORE_NOOP_WRITES_BY_CALLER.labels(collection='users/memories', caller=wrapper)
+    before = real_noops._value.get(), wrapper_noops._value.get()
+    committed = datetime.datetime(2026, 11, 1, 12, tzinfo=datetime.timezone.utc)
+    transport.response = CommitResponse(
+        commit_time=committed,
+        write_results=[WriteResult(update_time=committed - datetime.timedelta(seconds=1))],
+    )
+    ref = client.collection('users').document('u1').collection('memories').document('m1')
+
+    @track_queue_transaction(firestore.transactional)
+    def operation(transaction):
+        transaction.update(ref, {'x': 1})
+
+    operation(client.transaction())
+    assert len(transport.requests) == 1
+    assert real_noops._value.get() == before[0] + 1
+    assert wrapper_noops._value.get() == before[1]
+
+
+def test_acknowledged_conversation_changes_exclude_noops_deletes_and_duplicate_rows(client, transport):
+    count = probe.CONVERSATION_ROWS_CHANGED.labels('other')._value
+    before = count.get()
+    committed = datetime.datetime(2026, 11, 1, 12, tzinfo=datetime.timezone.utc)
+    transport.response = CommitResponse(
+        commit_time=committed,
+        write_results=[
+            WriteResult(update_time=committed),
+            WriteResult(update_time=committed),
+            WriteResult(update_time=committed - datetime.timedelta(hours=1)),
+            WriteResult(),
+        ],
+    )
+    conversations = client.collection('users').document('u1').collection('conversations')
+    batch = client.batch()
+    batch.set(conversations.document('changed'), {'x': 1})
+    batch.update(conversations.document('changed'), {'x': 2})
+    batch.set(conversations.document('unchanged'), {'x': 1})
+    batch.delete(conversations.document('gone'))
+    batch.commit()
+    assert count.get() == before + 1

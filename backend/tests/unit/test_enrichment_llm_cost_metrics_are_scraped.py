@@ -2,10 +2,9 @@
 
 SCA-2057 (2026-11-13) proved the blind spot: ``backend-integration`` runs the
 enrichment consumer, but the sync collector's ``__name__`` keep rule dropped
-``omi_conversation_llm_calls_total``, ``omi_shaped_agent_input_tokens_total``,
-``omi_notes_agent_*`` and ``omi_episode_moment_cost_usd_total``. The SCA-1960
-guardrail regression therefore had no attributable cost readout
-(FC-metric-dropped-by-scrape-allowlist).
+``omi_conversation_llm_calls_total``, ``omi_shaped_agent_input_tokens_total``
+and ``omi_notes_agent_*``. The SCA-1960 guardrail regression therefore had no
+attributable cost readout (FC-metric-dropped-by-scrape-allowlist).
 
 The families are derived from the producer registrations, not copied by hand, so
 a rename in the emitter fails here instead of silently emptying the readout.
@@ -21,10 +20,10 @@ import yaml
 from prometheus_client import REGISTRY
 
 # Importing the producers registers their collectors on the default registry.
-import utils.episodes.metrics  # noqa: F401
 import utils.llm.notes_agent  # noqa: F401
 import utils.llm.notes_agent_serving  # noqa: F401
 import utils.llm.shaped_agent  # noqa: F401
+from utils.observability import memory_call_reuse
 import utils.sync.repeat_work_metrics  # noqa: F401
 
 BACKEND = Path(__file__).resolve().parents[2]
@@ -36,15 +35,8 @@ REQUIRED_PREFIXES = (
     'omi_conversation_llm_calls',
     'omi_shaped_agent_input_tokens',
     'omi_notes_agent_',
-    'omi_episode_moment_',
 )
-# Episode-moment latency is not part of the cost readout; keep the addition narrow.
-EXCLUDED = {
-    'omi_episode_moment_update_latency_seconds_bucket',
-    'omi_episode_moment_update_latency_seconds_count',
-    'omi_episode_moment_update_latency_seconds_sum',
-    'omi_episode_moments_skipped_no_client_total',
-}
+EXCLUDED: set[str] = set()
 
 
 def _relabels(profile):
@@ -95,9 +87,6 @@ def test_producers_register_the_required_families():
         'omi_notes_agent_runs_total',
         'omi_notes_agent_estimated_cost_usd_bucket',
         'omi_notes_agent_transport_skips_total',
-        'omi_episode_moment_cost_usd_total',
-        'omi_episode_moment_tokens_total',
-        'omi_episode_moment_updates_total',
     ):
         assert name in required, name
 
@@ -113,6 +102,26 @@ def test_required_families_also_survive_the_shared_profile():
     relabels = _relabels(SHARED_PROFILE)
     missing = sorted(name for name in _required_samples() if not _kept(name, relabels))
     assert not missing, missing
+
+
+@pytest.mark.parametrize('profile', ['sidecar', 'backend_integration', 'backend_sync', 'sync'])
+def test_memory_reuse_decisions_and_skips_reach_every_worker_profile(profile):
+    path = BACKEND / 'deploy' / f'cloud_run_gmp_{profile}.yaml'
+    assert {'revision', 'service'} <= set(yaml.safe_load(path.read_text())['spec']['targetLabels']['metadata'])
+    relabels = _relabels(path)
+    samples = [
+        sample
+        for counter in (memory_call_reuse.SKIPPED, memory_call_reuse.DECISIONS)
+        for family in counter.collect()
+        for sample in family.samples
+        if sample.name.endswith('_total')
+    ]
+    # Three skip reasons and 7 + 6 + 6 decision outcomes per worker.
+    assert len(samples) == 22
+    for name in {sample.name for sample in samples}:
+        assert _kept(name, relabels), name
+    if profile != 'sidecar':
+        assert not _kept('omi_memory_model_other_total', relabels)
 
 
 def test_existing_retained_families_still_survive():
@@ -143,11 +152,9 @@ def test_unrelated_families_stay_dropped():
         'omi_subscription_events_total',
         'omi_product_event_total',
         'omi_vertex_non_dream_flash_after_cutover_attempts_total',
-        # Near misses: the addition is explicit names, not a notes_agent_/episode_moment_ catch-all.
+        # Near misses: the addition is explicit names, not a notes_agent_ catch-all.
         'omi_notes_agent_other_total',
         'omi_notes_agent_runs',
-        'omi_episode_moment_cost_usd',
-        'omi_episode_moment_update_latency_seconds_bucket',
         'omi_conversation_llm_calls',
         'omi_shaped_agent_input_tokens',
     ):
@@ -160,8 +167,8 @@ def test_service_identity_and_sample_ceiling_are_preserved():
     config = yaml.safe_load(SYNC_PROFILE.read_text(encoding='utf-8'))
     endpoint = config['spec']['endpoints'][0]
     # Service identity: the collector stamps the Cloud Run service on every sample.
-    assert config['spec']['targetLabels'] == {'metadata': ['service']}
-    assert endpoint['interval'] == '60s'
+    assert config['spec']['targetLabels'] == {'metadata': ['service', 'revision']}
+    assert endpoint['interval'] == '120s'
     # GMP drops the whole scrape above the ceiling; the addition must fit inside it.
     assert config['spec']['limits'] == {
         'samples': 15000,
@@ -177,20 +184,17 @@ def test_added_family_cardinality_fits_the_existing_ceiling():
     Assumptions: ``omi_conversation_llm_calls_total`` is bounded by
     ``LLM_FEATURES`` x {completed, failed, other}; ``omi_shaped_agent_input_tokens_total``
     by the low-cardinality ``Mount.feature`` literals (measured ~10, capped at 20)
-    x {cached, uncached}; ``omi_episode_moment_updates_total`` by
-    ``MOMENT_TRIGGERS`` x ``MOMENT_OUTCOMES``; every notes-agent counter label is a
+    x {cached, uncached}; every notes-agent counter label is a
     closed enum capped at 12 values and every notes-agent histogram at its bucket
     count + 2. The bound stays far below the 15000-sample ceiling, so no ceiling
     change is needed.
     """
-    from utils.episodes.metrics import MOMENT_OUTCOMES, MOMENT_TRIGGERS
     from utils.sync.repeat_work_metrics import LLM_FEATURES
 
     conversation_calls = len(LLM_FEATURES) * 3
     shaped_tokens = 20 * 2
     notes_counters = 9 * 12
     notes_histograms = (8 + 2) + (7 + 2) + (10 + 2) + (11 + 2) + (10 + 2)
-    episode_moment = len(MOMENT_TRIGGERS) * len(MOMENT_OUTCOMES) + 2 + 1
-    bound = conversation_calls + shaped_tokens + notes_counters + notes_histograms + episode_moment
+    bound = conversation_calls + shaped_tokens + notes_counters + notes_histograms
     assert bound <= 500, bound
     assert bound < 15000

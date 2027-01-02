@@ -8,13 +8,14 @@ lifecycle fields directly.
 
 from __future__ import annotations
 
+from utils.conversations.index_delete_reason import delete_for
 from utils.observability.sync_phases import sync_phase
 from config.batch_pipeline import live_record_enabled_for, record_capture_eligible
-from config import server_batch
-from config.episodes import home_transcription_deadline_seconds
+from config import listen_reconnect, record_partial, server_batch
+from config.refactor_modes import default_on
+from config.home import home_transcription_deadline_seconds
 from config.policy import resolve_batch_policy
 from database.batch_ramp import ramp_admission_policy
-
 import logging
 import os
 import threading
@@ -31,16 +32,16 @@ from utils.conversations import merge_conversations_job
 
 from database import conversations as conversations_db
 from database import no_speech_terminal as no_speech_terminal_db
-from database import pipeline_ledger
+from database import pipeline_ledger, record_seal_account, recording_facts, sync_cap_recovery
 from database._client import get_firestore_client
 from utils.conversations.no_speech_restore import restore_no_speech_capture as restore_no_speech_capture
 from database import oversized_conversation_terminal as oversized_terminal_db
 from database import recording_sessions as recording_sessions_db
-from database import sync_cap_recovery
 from database import stuck_backfill as stuck_backfill_db
 from database.firestore_read_metrics import FirestoreReadSite
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from models.conversation_enums import ConversationStatus
+from utils.conversations import finalization_status
 from utils.cloud_tasks import (
     enqueue_listen_finalization_job,
     is_listen_finalization_dispatch_configured,
@@ -54,6 +55,7 @@ from utils.conversations.finalization_decision import (
 )
 from utils.conversations.processing_trigger import is_recovery_trigger
 from utils.conversations.processing_trigger import ProcessingTrigger
+from utils.sync import bridge_wake
 from utils.conversations.terminal_relevance import stamp_terminal_decision
 from utils.conversations import terminal_settled
 from utils.llm.gateway_error_contract import (
@@ -132,27 +134,30 @@ def _reserve_batch_live_capture(
     *,
     server_batch_requested: bool = False,
     server_batch_continuation: bool = False,
+    preview_continuation: bool = False,
 ) -> None:
-    # Resolve privacy at the existing write boundary before deciding ownership.
-    # The downstream DB decorator sees the resolved value and performs no second lookup.
     if conversation_data.get('record_lane_owner'):
         return
     policy = resolve_batch_policy(uid)
     if server_batch_requested and server_batch.eligible(
-        conversation_data, uid, batch_admitted=policy.batch_enabled or server_batch_continuation
+        conversation_data,
+        uid,
+        batch_admitted=policy.batch_enabled or server_batch_continuation,
+        preview_continuation=preview_continuation,
     ):
         conversation_data['record_lane_owner'] = 'batch_live_v1'
         conversation_data['server_batch_audio_received'] = False
-        conversation_data['external_data'] = {
-            **(conversation_data.get('external_data') or {}),
-            server_batch.MARKER: True,
-        }
-        return
-    if (
+        external = dict(conversation_data.get('external_data') or {})
+        external[server_batch.MARKER] = True
+        if preview_continuation:
+            external[server_batch.PREVIEW_CUSTODY_MARKER] = True
+        conversation_data['external_data'] = external
+    elif (
         record_capture_eligible(uid, conversation_data, policy=policy)
         and ramp_admission_policy(uid, policy).live_record_enabled
     ):
         conversation_data['record_lane_owner'] = 'batch_live_v1'
+    record_seal_account.choose(uid, conversation_data)
 
 
 def create_in_progress_conversation(
@@ -162,23 +167,25 @@ def create_in_progress_conversation(
     idempotent: bool = False,
     server_batch_requested: bool = False,
     server_batch_continuation: bool = False,
+    preview_continuation: bool = False,
+    v3_continuation: bool = False,
 ) -> bool:
-    """Create the one durable in-progress resource for a recording generation."""
+    """A v3 continuation stays on its original intake, even across holdout changes."""
     _require_status(conversation_data, ConversationStatus.in_progress)
     from utils.conversations.v3.triggers import mark_new
 
-    mark_new(uid, conversation_data)
-    if server_batch_requested:
-        # The decorated reservation resolves a missing/None privacy level first.
+    mark_new(uid, conversation_data, continuation=v3_continuation)
+    if server_batch_requested or live_record_enabled_for(uid):
         _reserve_batch_live_capture(
-            uid, conversation_data, server_batch_requested=True, server_batch_continuation=server_batch_continuation
+            uid,
+            conversation_data,
+            server_batch_requested=server_batch_requested,
+            server_batch_continuation=server_batch_continuation,
+            preview_continuation=server_batch_continuation and preview_continuation,
         )
-    elif live_record_enabled_for(uid):
-        _reserve_batch_live_capture(uid, conversation_data)
     if idempotent:
         return conversations_db.create_conversation_if_absent_with_lifecycle(uid, conversation_data)
-    conversations_db.upsert_conversation_with_lifecycle(uid, conversation_data)
-    return True
+    return conversations_db.upsert_conversation_with_lifecycle(uid, conversation_data) is not False
 
 
 def create_processing_conversation(uid: str, conversation_data: dict[str, Any], *, idempotent: bool = False) -> bool:
@@ -192,8 +199,13 @@ def create_processing_conversation(uid: str, conversation_data: dict[str, Any], 
     conversation_data.setdefault('processing_admitted_at', datetime.now(timezone.utc))
     if idempotent:
         return conversations_db.create_conversation_if_absent_with_lifecycle(uid, conversation_data)
-    conversations_db.upsert_conversation_with_lifecycle(uid, conversation_data)
-    return True
+    return conversations_db.upsert_conversation_with_lifecycle(uid, conversation_data) is not False
+
+
+def create_unadmitted_conversation(uid: str, conversation_data: dict[str, Any]) -> bool:
+    """Store a finished recording before its finalization job is admitted; False if the row exists."""
+    _require_status(conversation_data, ConversationStatus.in_progress)
+    return conversations_db.create_conversation_if_absent_with_lifecycle(uid, conversation_data)
 
 
 def create_completed_conversation(uid: str, conversation_data: dict[str, Any], *, idempotent: bool = False) -> bool:
@@ -205,8 +217,7 @@ def create_completed_conversation(uid: str, conversation_data: dict[str, Any], *
     if idempotent:
         created = conversations_db.create_conversation_if_absent_with_lifecycle(uid, conversation_data)
     else:
-        conversations_db.upsert_conversation_with_lifecycle(uid, conversation_data)
-        created = True
+        created = conversations_db.upsert_conversation_with_lifecycle(uid, conversation_data) is not False
     if created and not conversation_data.get('deferred'):
         observe_completed_conversation_shape(uid, conversation_data)
     return created
@@ -214,7 +225,13 @@ def create_completed_conversation(uid: str, conversation_data: dict[str, Any], *
 
 @sync_phase('firestore')
 def ingest_sync_conversation(
-    uid: str, incoming: dict[str, Any], *, candidate_id=None, target_id=None, recovery_checkpoint: dict | None = None
+    uid: str,
+    incoming: dict[str, Any],
+    *,
+    candidate_id=None,
+    target_id=None,
+    recovery_checkpoint: dict | None = None,
+    late_audio_reason: str | None = None,
 ):
     """Admit a retained deterministic sync row and atomically append later chunks.
 
@@ -235,9 +252,9 @@ def ingest_sync_conversation(
     if assigned.get('recording'):
         from utils.conversations.v3.triggers import changed
 
-        changed(uid, assigned['id'])
+        changed(uid, assigned['id'], source='sync_assign')
     size_bucket = assigned.pop('_sync_projected_size_bucket', None)
-    record_sync_intake_outcome(created=created, projected_size_bucket=size_bucket)
+    record_sync_intake_outcome(created=created, projected_size_bucket=size_bucket, late_audio_reason=late_audio_reason)
     if created:
         observe_completed_conversation_shape(uid, assigned)
     return assigned, created, survivors
@@ -251,6 +268,7 @@ def persist_processed_conversation(
     smart_merge_refresh: tuple[int, str] | None = None,
     expected_capture_group: tuple[str, int] | None = None,
     capture_group_notes_refresh: tuple[str, str] | None = None,
+    interrupted_notes_fence: tuple[str, int, int] | None = None,
 ) -> bool:
     """Persist a processing result and report whether the conversation still exists.
 
@@ -269,6 +287,7 @@ def persist_processed_conversation(
     def _observe_first_completion() -> None:
         if not conversation_data.get('deferred'):
             observe_completed_conversation_shape(uid, conversation_data)
+        bridge_wake.wake_waiters(uid, conversation_data['id'])
 
     kwargs: dict[str, Any] = {
         'on_first_completion': _observe_first_completion,
@@ -278,6 +297,8 @@ def persist_processed_conversation(
         kwargs['expected_capture_group'] = expected_capture_group
     if capture_group_notes_refresh is not None:
         kwargs['capture_group_notes_refresh'] = capture_group_notes_refresh
+    if interrupted_notes_fence is not None:
+        kwargs['interrupted_notes_fence'] = interrupted_notes_fence
     return conversations_db.persist_processing_result_with_lifecycle(uid, conversation_data, **kwargs)
 
 
@@ -348,6 +369,20 @@ def admit_processing(uid: str, conversation_id: str, *, extra_updates: dict[str,
     )
 
 
+def reclaim_stale_processing(
+    uid: str, conversation_id: str, *, expected_fields: dict[str, Any], extra_updates: dict[str, Any]
+) -> bool:
+    """Take over a stale synchronous claim only if its observed lease still matches."""
+    return conversations_db.claim_conversation_status(
+        uid,
+        conversation_id,
+        ConversationStatus.processing,
+        ConversationStatus.processing,
+        extra_updates={**extra_updates, 'processing_admitted_at': datetime.now(timezone.utc)},
+        expected_fields=expected_fields,
+    )
+
+
 def ensure_processing(uid: str, conversation_id: str) -> bool:
     """Make a claimed finalizer's expected state explicit without reopening terminals."""
     conversation = conversations_db.get_conversation(uid, conversation_id)
@@ -370,8 +405,9 @@ def complete_server_batch_capture(
     lease_epoch: int,
     *,
     firestore_client: Any = None,
+    register_sealed_native: bool = False,
 ) -> str:
-    """Atomically close a registered zero-preview capture and its leased job."""
+    """Atomically close a zero-preview capture and its leased job."""
     return jobs_db.complete_server_batch_capture(
         uid,
         conversation_id,
@@ -380,6 +416,7 @@ def complete_server_batch_capture(
         dispatch_generation,
         lease_epoch,
         firestore_client=firestore_client,
+        register_sealed_native=register_sealed_native,
     )
 
 
@@ -398,7 +435,7 @@ def complete_orphan_batch_capture(
     Home-pending terminal metadata as normal server-batch finalization, without
     finalization fanout or a second job. Exit: the canonical batch pipeline.
     """
-    terminal = {**current, **retained_patch, 'status': 'completed'}
+    terminal = {**current, **retained_patch}
     if (
         current.get('status') != 'in_progress'
         or not server_batch.owned(current)
@@ -411,6 +448,56 @@ def complete_orphan_batch_capture(
         or not server_batch.has_audio(terminal)
     ):
         raise LifecycleTransitionError('orphan capture completion fenced')
+    _finish_registered_capture(transaction, conversation_ref, current, retained_patch, terminal, now)
+
+
+def complete_retry_partial(
+    transaction: Any,
+    conversation_ref: Any,
+    current: Mapping[str, Any],
+    retained_patch: dict[str, Any],
+    *,
+    now: datetime,
+    create: bool = False,
+) -> None:
+    """Publish only the partial generation joined to a fenced retry coordinator."""
+    terminal = {**current, **retained_patch}
+    producer = listen_reconnect.producer(current)
+    if (
+        current.get('status') != 'in_progress'
+        or not server_batch.owned(current)
+        or producer.get('phase') != 'active'
+        or producer.get('drained') is not False
+        or not record_partial.enabled()
+        or not record_partial.partial_barrier(terminal)
+        or any(
+            current.get(k)
+            for k in (
+                'deleted',
+                'discarded',
+                'is_locked',
+                'finalization_job_id',
+                'record_upload_sessions',
+                'record_upload_failed',
+                'record_audio_partial',
+                'record_audio_closed',
+                'server_batch_audio_closed',
+            )
+        )
+        or terminal.get('record_audio_closed') is not False
+        or terminal.get('server_batch_audio_closed')
+        or not server_batch.has_audio(terminal)
+    ):
+        raise LifecycleTransitionError('partial retry completion fenced')
+    retained_patch = {
+        **retained_patch,
+        listen_reconnect.FIELD: {**producer, 'phase': 'ended', 'deadline_at': now, 'lease_expires_at': now},
+    }
+    _finish_registered_capture(transaction, conversation_ref, current, retained_patch, terminal, now, create=create)
+
+
+def _finish_registered_capture(transaction, conversation_ref, current, retained_patch, terminal, now, *, create=False):
+    terminal = {**terminal, 'status': 'completed'}
     stamp_terminal_decision(terminal, path='lifecycle_terminal')
     updates = {
         **retained_patch,
@@ -426,7 +513,11 @@ def complete_orphan_batch_capture(
             ),
         ),
     }
-    transaction.update(conversation_ref, updates)
+    if create:
+        transaction.create(conversation_ref, {**current, **updates})
+    else:
+        transaction.update(conversation_ref, updates)
+    recording_facts.emit(transaction, conversation_ref, 'transcribing')
 
 
 def complete(uid: str, conversation_id: str) -> bool:
@@ -437,6 +528,7 @@ def complete(uid: str, conversation_id: str) -> bool:
         ConversationStatus.processing,
         ConversationStatus.completed,
     ):
+        bridge_wake.wake_waiters(uid, conversation_id)
         return True
     return conversations_db.claim_conversation_status(
         uid,
@@ -532,13 +624,17 @@ def _run_processing_lease_heartbeat(
 
 
 @contextmanager
-def processing_admission_guard(uid: str, conversation_id: str, *, rollback_on_failure: bool = True):
+def processing_admission_guard(
+    uid: str, conversation_id: str, *, rollback_on_failure: bool = True, log_errors: bool = True
+):
     """Guard an inline (in-request) processing run against stranding its admission.
 
     Wrap the synchronous ``process_conversation`` call with this; if it raises,
     the lifecycle owner rolls the admission back to ``in_progress`` and re-raises.
     A rollback error (e.g. the conversation was deleted mid-processing) is
     logged instead of replacing the original processing exception.
+    With rollback disabled, a producer that logs its own failure can also
+    disable this guard's error log.
 
     While the guarded block runs, a daemon heartbeat renews the server-owned
     admission lease (``processing_admitted_at``). A live — even slow — processor
@@ -600,7 +696,7 @@ def processing_admission_guard(uid: str, conversation_id: str, *, rollback_on_fa
                 conversation_id,
                 rolled_back,
             )
-        else:
+        elif log_errors:
             log_failure(
                 'synchronous conversation processing failed uid=%s conversation=%s (no rollback: producer owns recovery)',
                 uid,
@@ -649,7 +745,11 @@ def reacquire_deferred_processing(uid: str, conversation_id: str, admitted_at: d
 
 
 def recover_deferred_processing_failure(
-    uid: str, conversation_id: str, *, expected_admitted_at: datetime | None = None
+    uid: str,
+    conversation_id: str,
+    *,
+    expected_admitted_at: datetime | None = None,
+    expected_idle_open_at: datetime | None = None,
 ) -> bool:
     """Atomically re-arm deferred enrichment and expose a non-spinning terminal.
 
@@ -657,7 +757,9 @@ def recover_deferred_processing_failure(
     partial recovery write cannot strand a row in ``processing`` while the
     stale sweep intentionally excludes deferred conversations.
     """
-    return jobs_db.recover_deferred_processing_failure(uid, conversation_id, expected_admitted_at=expected_admitted_at)
+    return jobs_db.recover_deferred_processing_failure(
+        uid, conversation_id, expected_admitted_at=expected_admitted_at, expected_idle_open_at=expected_idle_open_at
+    )
 
 
 def begin_merge(uid: str, conversation_id: str) -> bool:
@@ -962,6 +1064,7 @@ def delete_empty_recording_conversation(
     firestore_client: Any = None,
     allow_empty_server_batch: bool = False,
     transaction_guard: Any = None,
+    creator_only: bool = False,
 ) -> bool:
     """Delete only a still-empty listen generation and tombstone it atomically."""
     recovery_guards: dict[str, Any] = {}
@@ -973,6 +1076,8 @@ def delete_empty_recording_conversation(
         recovery_guards['transaction_guard'] = transaction_guard
     if allow_empty_server_batch:
         recovery_guards['allow_empty_server_batch'] = True
+    if creator_only:
+        recovery_guards['creator_only'] = True
     deleted = recording_sessions_db.tombstone_and_delete_empty_conversation(
         uid,
         conversation_id,
@@ -988,7 +1093,7 @@ def delete_empty_recording_conversation(
         try:
             from utils.conversations.typesense_index import delete_conversation_index_doc
 
-            delete_conversation_index_doc(uid, conversation_id)
+            delete_for("explicit_delete", delete_conversation_index_doc, uid, conversation_id)
         except Exception:
             logger.warning('empty-recording Typesense delete failed uid=%s conversation_id=%s', uid, conversation_id)
         # Parent deletion is transactionally fenced with content writes; photos
@@ -1000,6 +1105,9 @@ def delete_empty_recording_conversation(
 
 def _log_retained_empty_recording_audio(uid: str, conversation_id: str) -> None:
     """System-initiated teardown preserves audio independently of row contents."""
+    if default_on('RECORD_READ_CUT_ENABLED'):
+        logger.info('Retained audio for empty conversation retained_raw_objects=unmeasured count_error=none')
+        return
     count: int | str = 'unknown'
     count_error = 'none'
     try:
@@ -1169,6 +1277,7 @@ def request_finalization(
     conversation_id: str,
     *,
     has_byok_keys: bool,
+    listen_local_byok: bool = False,
     trigger: ProcessingTrigger = ProcessingTrigger.CAPTURE_END,
     extra_updates: Mapping[str, Any] | None = None,
     require_cloud_tasks: bool = False,
@@ -1180,6 +1289,8 @@ def request_finalization(
     expected_update_time: datetime | None = None,
     backfill_run_id: str | None = None,
     expected_session_revision: str | None = None,
+    allow_pilot_clock_fallback: bool = False,
+    selfheal_pilot_id: str | None = None,
 ) -> dict[str, Any]:
     """Atomically admit finalization and choose its sole durable handoff route."""
     if trigger is ProcessingTrigger.SILENT_BACKFILL and not require_cloud_tasks:
@@ -1211,6 +1322,8 @@ def request_finalization(
             firestore_client=firestore_client,
             **backfill_fence,
             require_expired_recording_lease=require_expired_recording_lease,
+            allow_pilot_clock_fallback=allow_pilot_clock_fallback,
+            selfheal_pilot_id=selfheal_pilot_id,
         )
     except FirestoreContentionExhausted as error:
         # An exhausted contention budget is a clean retry boundary: no outbox
@@ -1247,6 +1360,9 @@ def request_finalization(
             )
             return dict(intent) | {'route': 'blocked_byok'}
         resumed = jobs_db.resume_blocked_byok_job_for_live_session(intent['job_id'], firestore_client=firestore_client)
+        if listen_local_byok:
+            route = 'listen_local' if resumed['job_id'] and resumed['dispatch_generation'] is not None else 'noop'
+            return dict(resumed) | {'route': route}
         return dict(resumed) | {'route': 'pusher'}
 
     if not is_listen_finalization_dispatch_enabled():
@@ -1281,37 +1397,8 @@ def request_finalization(
 
 
 def get_finalization_status(uid: str, conversation_id: str) -> dict[str, Any] | None:
-    """Return the authoritative, privacy-safe state for this conversation's job."""
     conversation = conversations_db.get_conversation(uid, conversation_id)
-    if not conversation:
-        return None
-    job_id = conversation.get('finalization_job_id')
-    if not isinstance(job_id, str) or not job_id:
-        return None
-    job = jobs_db.get_finalization_job(job_id)
-    if not job or job.get('uid') != uid or job.get('conversation_id') != conversation_id:
-        return None
-
-    status = str(job.get('status') or 'unknown')
-    terminal_outcome = str(job.get('terminal_outcome') or 'unknown')
-    if terminal_outcome not in {'success', 'failure', 'stale'}:
-        terminal_outcome = 'unknown'
-    fanout_status = str(job.get('fanout_status') or 'unknown')
-    if fanout_status not in {'pending', 'leased', 'completed', 'fenced'}:
-        fanout_status = 'unknown'
-    return {
-        'job_id': job_id,
-        'status': status,
-        'terminal': status in jobs_db.TERMINAL_JOB_STATUSES,
-        # A queued job may be safely replayed by the reconciler; a leased job
-        # is actively owned until its fenced lease expires.
-        'retryable': status == 'queued',
-        'attempt_count': int(job.get('attempt_count') or 0),
-        'task_retry_count': int(job.get('task_retry_count') or 0),
-        'meeting_treatment_eligible': bool(job.get('meeting_treatment_eligible', False)),
-        'terminal_outcome': terminal_outcome,
-        'fanout_status': fanout_status,
-    }
+    return finalization_status.project(uid, conversation_id, conversation)
 
 
 # The end that fired, typed for the ledger. A bare capture end (a socket
@@ -1452,6 +1539,7 @@ def commit_v3_projection(
     remove=(),
     removed_ids=None,
     retire=None,
+    settle=None,
     key='builder',
     bounded_pending_limit=None,
     unlocked_page=None,
@@ -1471,6 +1559,7 @@ def commit_v3_projection(
         removed_ids=removed_ids,
         retire=retire,
         key=key,
+        **({'settle': settle} if settle else {}),
         **({'bounded_pending_limit': bounded_pending_limit} if bounded_pending_limit is not None else {}),
         **({'unlocked_page': unlocked_page} if unlocked_page is not None else {}),
     )

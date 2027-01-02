@@ -13,10 +13,11 @@ from google.api_core.datetime_helpers import DatetimeWithNanoseconds
 from google.auth.credentials import AnonymousCredentials
 from google.cloud.firestore_v1 import Client, DocumentReference, DocumentSnapshot, Query
 
+from database.firestore_retry import FIRESTORE_NO_RETRY
 from utils import encryption
-from utils.episodes import composer_default_context as context
-from utils.episodes import composer_default_context_io as sources
-from utils.episodes import composer_context_budget
+from utils.summary_context import composer_default_context as context
+from utils.summary_context import composer_default_context_io as sources
+from utils.summary_context import composer_context_budget
 from utils import executors
 
 UID = 'synthetic-owner'
@@ -48,6 +49,16 @@ def store():
 
     def snapshot(key, data):
         return DocumentSnapshot(client.document(key), data, data is not None, None, None, None)
+
+    def get_all(refs, *, field_paths=None, retry, timeout):
+        assert retry is FIRESTORE_NO_RETRY and 0 < timeout <= 8
+        if all(ref.parent.id == 'conversations' for ref in refs):
+            assert field_paths is None
+        else:
+            assert field_paths == ['id', 'kept_by_merge', 'sync_merged_into']
+        return [snapshot(ref.path, rows.get(ref.path)) for ref in refs]
+
+    client.get_all = get_all
 
     def get(ref, field_paths=None, transaction=None, retry=None, timeout=None):
         assert timeout and timeout <= 8
@@ -156,6 +167,7 @@ def populate(rows):
     }
 
 
+@pytest.mark.usefixtures('no_deletion_markers')
 def test_all_sections_present_with_stored_provenance_and_same_account(store, monkeypatch):
     client, rows, calls = store
     populate(rows)
@@ -244,6 +256,7 @@ def test_switch_defaults_on_and_is_read_at_call_time(monkeypatch):
     assert not context.enabled()
 
 
+@pytest.mark.usefixtures('no_deletion_markers')
 def test_default_sections_survive_original_memory_failure(store, monkeypatch):
     client, rows, _ = store
     populate(rows)
@@ -302,6 +315,7 @@ def test_calendar_requires_real_overlap_and_excludes_deleted(store):
     assert sources.calendar(UID, MEMBERS, budget(), firestore_client=client) == []
 
 
+@pytest.mark.usefixtures('no_deletion_markers')
 def test_prior_is_time_ordered_bounded_and_excludes_current_members(store):
     client, rows, _ = store
     for index in range(20):
@@ -315,6 +329,7 @@ def test_prior_is_time_ordered_bounded_and_excludes_current_members(store):
     assert all(len(row['existing_summary']) <= 700 for row in result)
 
 
+@pytest.mark.usefixtures('no_deletion_markers')
 def test_prior_uses_manual_overrides_and_never_fetches_transcript_pointer(store):
     client, rows, calls = store
     rows[path('conversations', 'prior')] = {
@@ -486,8 +501,9 @@ def test_completed_section_survives_noncooperative_timeout_and_late_results(monk
     original_load.assert_called_once()
 
 
+@pytest.mark.usefixtures('no_deletion_markers')
 def test_memory_keeps_full_budget_and_defaults_use_only_remaining_time(store, monkeypatch):
-    from config.episodes import COMPOSER_CONTEXT_MAX_READS
+    from config.summary_context import COMPOSER_CONTEXT_MAX_READS
     from utils.other.list_budget import ListReadBudget
 
     client, rows, _ = store
@@ -529,7 +545,7 @@ def test_real_stored_open_loop_statuses_match(store, status):
     assert any('open loop' in row['source'] for row in result)
 
 
-def test_current_and_prior_conversation_links_precede_unrelated_tasks(store):
+def test_current_and_prior_conversation_links_precede_unrelated_tasks(store, no_deletion_markers):
     client, rows, _ = store
     for i in range(20):
         rows[path('action_items', f'unrelated-{i}')] = {
@@ -570,3 +586,48 @@ def test_prior_deadline_reserves_actions_time(monkeypatch):
     sections = context.collect(UID, MEMBERS, context.ReadBudget(time.monotonic() + 2), sources=fake)
     assert 0.9 <= seen[0] <= 1.0
     assert context.HEADINGS[3] in sections
+
+
+@pytest.mark.parametrize('field', ['is_locked', 'v3_text_erased', 'send_blocked_spans'])
+def test_hidden_prior_cannot_supply_notes_or_linked_action_text(store, monkeypatch, field):
+    client, rows, _ = store
+    populate(rows)
+    monkeypatch.setattr(sources, 'get_firestore_client', lambda: client)
+    rows[path('conversations', 'previous')][field] = [{'start': 0, 'end': 1}] if field == 'send_blocked_spans' else True
+    block = context.render(context.collect(UID, MEMBERS, budget(), sources=sources))
+    assert 'Avery proposed native plants.' not in block
+    assert 'Send the plan' not in block and 'planting costs' not in block
+    assert 'calendar entry' in block
+
+
+@pytest.mark.parametrize(
+    'field,value',
+    [
+        ('v3_recording_ids', ['recording']),
+        ('claims', [{'conversation_id': 'past'}]),
+        ('has_sync_speech', True),
+        ('sync_content_revision', 1),
+        ('sync_live_target', False),
+    ],
+)
+def test_prior_rechecks_people_after_hydrating_matching_receipt(store, monkeypatch, field, value, no_deletion_markers):
+    from database import conversations
+
+    client, rows, _ = store
+
+    def receipt(person):
+        return {'speakers': {'1': {'person_id': person, 'is_user': False}}}
+
+    prior = {'started_at': AT - timedelta(days=1), 'manual_speaker_assignments': receipt('p1'), field: value}
+    rows[path('conversations', 'prior')] = prior
+    fresh = dict(
+        id='prior',
+        started_at=prior['started_at'],
+        transcript_segments=[],
+        structured={'title': 'Latest'},
+        manual_speaker_assignments=receipt('p2'),
+    )
+    monkeypatch.setattr(conversations, 'get_conversation_raw_snapshot', lambda *a, **kw: fresh)
+    result = sources.prior(UID, MEMBERS, ['p1', 'p2'], budget(), firestore_client=client)
+    assert [(r['title'], r['shared_person_ids']) for r in result] == [('Latest', ['p2'])]
+    assert sources.prior(UID, MEMBERS, ['p1'], budget(), firestore_client=client) == []

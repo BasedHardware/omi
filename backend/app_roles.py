@@ -29,20 +29,22 @@ from typing import Any
 from routers import messaging
 from routers import (
     fleet_telemetry,
+    pendant_journal,
     budget_choice,
+    held_local_replay,
     candidate_integration_sweep,
     chat_receipts,
     dream_cohort,
     dream_report,
     dream_sweep,
     error_class_sweep,
+    summary_auto_retry,
     app_review_config_sweep,
     review,
     proactivity,
+    pushd_app_integrations,
     chat,
     chat_video,
-    firmware,
-    static_map,
     transcribe,
     omni_relay,
     auto_model,
@@ -51,12 +53,11 @@ from routers import (
     speaker_tag_prompts,
     speaker_labels,
     people,
-    agents,
     users,
     support,
+    legacy_referral_links,
     trends,
     sync,
-    sync_worker,
     batch_pipeline,
     batch_provider_stt,
     pipeline_ledger,
@@ -64,10 +65,15 @@ from routers import (
     apps,
     payment,
     retention_offer,
+    new_owner_offer,
     yearly_switch,
     monthly_switch,
+    paywall_tests,
+    flag_experiments,
     play_billing,
+    superwall,
     redeem_code,
+    shopify_prepaid,
     storefront,
     integration,
     conversations,
@@ -79,6 +85,7 @@ from routers import (
     memories,
     api_key_management,
     mcp,
+    voice_inbox,
     mcp_sse,
     oauth,
     auth,
@@ -128,15 +135,14 @@ from routers import (
     desktop_screen_crisp,
     frame_requests,
     retired_app_client_contracts,
-    referrals,
     desktop_tts_updates,
-    scores,
     stt,
     tts,
     memory_admin,
     memory_product,
     task_recommendations,
     conversation_finalization,
+    speaker_learning_tasks,
     pending_work,
     episodes,
     boundary_evidence,
@@ -185,17 +191,20 @@ class Mount:
 # Order is significant: FastAPI matches the first registered route. Keep it equal to
 # the pre-B8 include order in main.py (asserted by the census test).
 ROUTER_MOUNTS: tuple[Mount, ...] = (
+    Mount(pendant_journal),
     Mount(budget_choice),
+    Mount(held_local_replay),
     Mount(messaging),
     Mount(proactivity),
+    Mount(pushd_app_integrations, roles=API_WORKERS),
     Mount(dream_cohort),
     Mount(dream_report),
     Mount(dream_sweep, roles=API_WORKERS),  # Scheduler: /v2/dream-agent/sweep, canary
     Mount(candidate_integration_sweep, roles=API_WORKERS),  # Scheduler: /v2/candidate-integrations/sweep
     Mount(error_class_sweep, roles=API_WORKERS),  # Scheduler: /v2/error-class-alerts/sweep
+    Mount(summary_auto_retry, roles=API_WORKERS),  # Scheduler: /v2/summary-auto-retry/sweep
     Mount(app_review_config_sweep, roles=API_WORKERS),  # Scheduler: /v2/app-review-config/sweep
     Mount(transcribe, roles=API_REALTIME),  # /v4/listen websocket
-    Mount(static_map),
     Mount(omni_relay, roles=API_REALTIME),  # websockets
     Mount(auto_model),
     Mount(conversations),
@@ -224,10 +233,9 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(people),
     Mount(notifications),
     Mount(integration),
-    Mount(agents),
     Mount(users, roles=API_WORKERS),  # Cloud Tasks: account-deletion wipes + conversation batch purges
     Mount(support),
-    Mount(referrals),
+    Mount(legacy_referral_links),
     Mount(csat),
     Mount(feedback_admin),
     Mount(email_preferences),
@@ -235,15 +243,14 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(device_diagnostics),
     Mount(desktop_prompts),
     Mount(conversation_finalization, roles=EVERY),  # Cloud Tasks; listen enqueues
+    Mount(speaker_learning_tasks, roles=frozenset({AppRole.WORKERS})),
     Mount(pending_work),
     Mount(boundary_evidence),
     Mount(episodes),  # main #22877 via sync 15 (same position as main.py)
     Mount(trends),
     Mount(other, roles=EVERY),  # health and readiness
-    Mount(firmware),
     Mount(updates),
     Mount(sync, roles=API_WORKERS),  # uploads (api) and Cloud Tasks /v2/sync-jobs/run (workers)
-    Mount(sync_worker, roles=API_WORKERS),  # OIDC backfill pull-worker control plane
     Mount(batch_pipeline, roles=API_WORKERS),  # GPU worker RPC pull and recovery tasks
     Mount(pipeline_ledger, roles=API),  # operator census and explain reads
     Mount(enrichment, roles=API_WORKERS),  # Cloud Tasks /v2/enrichment/run (lane 9; contract (a) phase 1)
@@ -256,18 +263,26 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(auth),
     Mount(payment),
     Mount(retention_offer),
+    Mount(new_owner_offer),
+    Mount(new_owner_offer, attr='sweep_router', roles=API_WORKERS),  # Scheduler: new-owner last call
     Mount(yearly_switch),
+    Mount(paywall_tests),
+    Mount(flag_experiments),
     Mount(monthly_switch),
     Mount(play_billing, roles=API_WORKERS),  # Pub/Sub RTDN push and Scheduler reconcile
+    Mount(superwall),  # the app's transaction id and the Cloud Task of a held first report
     Mount(redeem_code),
+    Mount(shopify_prepaid),
     Mount(storefront),
     Mount(api_key_management, attr='mcp_router'),
     Mount(mcp),
+    Mount(voice_inbox),
     Mount(mcp_sse),
     Mount(api_key_management, attr='developer_router'),
     Mount(developer),
     Mount(developer_key),
     Mount(imports),
+    Mount(imports, attr='worker_router', roles=API_WORKERS),  # Cloud Tasks /v2/internal/imports/limitless/run
     Mount(wrapped),
     Mount(folders),
     Mount(search),
@@ -287,7 +302,6 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(advice),
     Mount(chat_sessions),
     Mount(chat_generation),
-    Mount(scores),
     Mount(stt),
     Mount(tts),
     Mount(memory_admin),

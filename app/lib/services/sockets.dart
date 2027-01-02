@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/sockets/listen_reconnect.dart';
 import 'package:omi/services/sockets/transcription_service.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/mutex.dart';
@@ -57,6 +59,7 @@ class SocketServicePool extends ISocketService {
     await _speechProfileSocket?.stop();
   }
 
+  ListenReconnectPool _reports = ListenReconnectPool();
   // Warn: Should use a better solution to prevent race conditions
   final Mutex _mutex = Mutex();
 
@@ -87,9 +90,11 @@ class SocketServicePool extends ISocketService {
       if (!force &&
           _socket?.codec == codec &&
           _socket?.sampleRate == sampleRate &&
+          _socket?.language == language &&
           _socket?.state == SocketServiceState.connected &&
           _socket?.sttConfigId == sttConfigId &&
-          _socket?.geolocation?.time == geolocation?.time &&
+          // Geolocation is a session snapshot. A later location refresh does
+          // not justify replacing a healthy live socket and interrupting audio.
           _socket?.clientConversationId == clientConversationId &&
           _socket?.localPreview == localPreview &&
           (custodyOwner == null ? _socket?.audioCustodyEnabled != true : _socket?.hasCurrentListenOwner(uid) == true)) {
@@ -106,6 +111,7 @@ class SocketServicePool extends ISocketService {
       if (!ownerIsCurrent()) return null;
 
       if (customConfig != null) {
+        _reports = ListenReconnectPool();
         _socket = TranscriptSocketServiceFactory.createFromCustomConfig(
           sampleRate,
           codec,
@@ -126,6 +132,7 @@ class SocketServicePool extends ISocketService {
           clientConversationId: clientConversationId,
           // Custom STT never declares it: the server refuses it there anyway.
           localPreview: localPreview,
+          reconnect: Platform.isIOS || Platform.isAndroid ? _reports.forRecording(uid, clientConversationId) : null,
           custodyOwner: custodyOwner,
         );
       }

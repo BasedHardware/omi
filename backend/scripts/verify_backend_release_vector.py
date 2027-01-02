@@ -29,7 +29,7 @@ if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.cloud_run_scope import SELECTABLE, selected
 
-CLOUD_RUN_SERVICES = ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration')
+CLOUD_RUN_SERVICES = ('backend', 'backend-sync', 'backend-integration')
 LISTENER_SERVICE = 'backend-listen'
 MIN_CLOUD_RUN_TIMEOUT_SECONDS = 300
 DEFAULT_LATEST_READY_WAIT_SECONDS = 300.0
@@ -271,6 +271,7 @@ def evaluate(
     require_serving_traffic: bool = True,
     include_listener: bool = True,
     verify_backfill_zero_traffic: bool = False,
+    expected_serving_percent: int = 100,
 ) -> list[str]:
     errors: list[str] = []
     for service, expected_revision in expectation.revisions.items():
@@ -286,6 +287,7 @@ def evaluate(
                     document,
                     expected_environment=expectation.environment,
                     require_serving_traffic=require_serving_traffic,
+                    expected_serving_percent=expected_serving_percent,
                     expected_revision_document=documents.get(f'cloud_run_revision/{service}'),
                     require_resolved_candidate_traffic=verify_backfill_zero_traffic
                     and service == 'backend-sync-backfill',
@@ -413,6 +415,7 @@ def evaluate_cloud_run_service(
     require_serving_traffic: bool = True,
     expected_revision_document: Mapping[str, Any] | None = None,
     require_resolved_candidate_traffic: bool = False,
+    expected_serving_percent: int = 100,
 ) -> list[str]:
     status = _mapping(document.get('status'))
     spec = _mapping(document.get('spec'))
@@ -440,8 +443,15 @@ def evaluate_cloud_run_service(
             errors.append(f'cloud_run/{service}: expected revision is not Ready')
     if image != expected_image:
         errors.append(f'cloud_run/{service}: template image is not {expected_image}')
-    if require_serving_traffic and (not expected_traffic or _mapping(expected_traffic[0]).get('percent') != 100):
-        errors.append(f'cloud_run/{service}: expected revision does not receive 100% traffic')
+    if require_serving_traffic:
+        try:
+            percent = _candidate_traffic_percent(traffic, expected_revision, status.get('latestReadyRevisionName'))
+        except ValueError:
+            percent = None
+        if percent != expected_serving_percent:
+            errors.append(
+                f'cloud_run/{service}: expected revision does not receive {expected_serving_percent}% traffic'
+            )
     if not require_serving_traffic and require_resolved_candidate_traffic:
         errors.extend(evaluate_candidate_zero_traffic(service, expected_revision, status, spec))
     elif not require_serving_traffic:
@@ -552,6 +562,7 @@ def poll_latest_ready_convergence(
     wait_seconds: float,
     interval_seconds: float,
     include_listener: bool = True,
+    expected_serving_percent: int = 100,
     collector: Callable[[Mapping[str, Sequence[str]]], dict[str, Mapping[str, Any]]] | None = None,
 ) -> LatestReadyPoll:
     """Wait a bounded window for lagging latestReadyRevisionName pointers to converge.
@@ -584,7 +595,9 @@ def poll_latest_ready_convergence(
             )
         time.sleep(min(interval_seconds, remaining))
         documents = {**documents, **resolve(wanted)}
-        errors = evaluate(expectation, documents, include_listener=include_listener)
+        errors = evaluate(
+            expectation, documents, include_listener=include_listener, expected_serving_percent=expected_serving_percent
+        )
         lagging_now, others = partition_latest_ready_lag(expectation, errors)
         if not others and not lagging_now:
             return LatestReadyPoll(
@@ -749,8 +762,43 @@ def _effective_candidate_traffic_percent(percent: Any) -> float | None:
     return float(percent)
 
 
+def preflight_listen_slot_a() -> None:
+    from scripts.listen_canary_routes import INCUMBENT, PROJECT, URL_MAP, active_backend
+
+    route = collect_documents(
+        {
+            'Listen URL map': [
+                'gcloud',
+                'compute',
+                'url-maps',
+                'describe',
+                URL_MAP,
+                '--global',
+                f'--project={PROJECT}',
+                '--format=json',
+            ],
+        }
+    )['Listen URL map']
+    try:
+        active = active_backend(route, allow_listend=True)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError('production all-targets deploy requires a stable, reviewed Listen route') from exc
+    if active != INCUMBENT:
+        raise ValueError('production all-targets deploy writes Listen slot A while slot B is serving')
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:] == ['--preflight-listen-slot-a']:
+        try:
+            preflight_listen_slot_a()
+        except (RuntimeError, ValueError) as exc:
+            print(f'ERROR: {exc}', file=sys.stderr)
+            return 1
+        return 0
+
+    parser = argparse.ArgumentParser(
+        description=__doc__, epilog='Use --preflight-listen-slot-a alone before a production all-targets deploy.'
+    )
     parser.add_argument('--commit-sha', required=True)
     parser.add_argument(
         '--short-sha',
@@ -802,6 +850,7 @@ def main() -> int:
         default=DEFAULT_LATEST_READY_POLL_INTERVAL_SECONDS,
         help='serving mode: seconds between latestReadyRevisionName convergence polls',
     )
+    parser.add_argument('--expected-serving-percent', type=int, choices=range(1, 101), default=100)
     parser.add_argument('--evidence-path', type=Path)
     parser.add_argument('--integration-only', action='store_true')
     parser.add_argument('--cloud-run-service', choices=('all', *SELECTABLE), default='all')
@@ -810,6 +859,10 @@ def main() -> int:
     )
     args = parser.parse_args()
     try:
+        if args.expected_serving_percent != 100 and (
+            args.candidate or args.integration_only or args.environment != 'prod' or args.cloud_run_service == 'all'
+        ):
+            raise ValueError('a serving share requires a named production promotion')
         if args.cloud_run_service != 'all' and not args.cloud_run_only:
             raise ValueError('selected-service vector requires Cloud Run-only mode')
         if args.integration_only and (not args.cloud_run_only or args.environment != 'prod'):
@@ -855,6 +908,7 @@ def main() -> int:
             require_serving_traffic=require_serving_traffic,
             include_listener=include_listener,
             verify_backfill_zero_traffic=args.backfill_binding_sha256 is not None,
+            expected_serving_percent=args.expected_serving_percent,
         )
         if args.backfill_binding_sha256 is not None:
             errors.extend(
@@ -875,6 +929,7 @@ def main() -> int:
                     wait_seconds=args.latest_ready_wait_seconds,
                     interval_seconds=args.latest_ready_poll_interval_seconds,
                     include_listener=include_listener,
+                    expected_serving_percent=args.expected_serving_percent,
                 )
                 documents = poll.documents
                 errors = evaluate(
@@ -882,6 +937,7 @@ def main() -> int:
                     documents,
                     require_serving_traffic=True,
                     include_listener=include_listener,
+                    expected_serving_percent=args.expected_serving_percent,
                 )
                 latest_ready_poll = {
                     'services': sorted(lagging),

@@ -11,19 +11,28 @@ import 'package:omi/backend/schema/episode.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/episodes/episode_page.dart';
-import 'package:omi/pages/conversations/widgets/processing_conversation_row.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/episode_provider.dart';
-import 'package:omi/providers/home_feed_provider.dart';
-import 'package:omi/backend/schema/home_feed.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
+
+import '../helpers/conversation_analytics_adapter.dart';
 
 void main() {
-  for (final change in ['ready', 'composed', 'card ready', 'card composed', 'legacy ready', 'cold composed']) {
+  late ConversationAnalyticsAdapter adapter;
+  setUp(() async {
+    AnalyticsManager.resetForTesting();
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    adapter = ConversationAnalyticsAdapter();
+    AnalyticsManager.configure(adapter);
+    await AnalyticsManager.init();
+  });
+  tearDown(AnalyticsManager.resetForTesting);
+
+  for (final change in ['ready', 'composed', 'legacy ready']) {
     testWidgets('processing confirmation cancels stale $change scope; Delete and Undo touch nothing', (tester) async {
-      SharedPreferences.setMockInitialValues({});
-      await SharedPreferencesUtil.init();
       final at = DateTime(2026, 11, 15, 9);
       final members = [
         for (final id in ['a', 'b'])
@@ -38,37 +47,6 @@ void main() {
           closedAt: at,
           conversationIds: ['a', 'b'],
           members: members);
-      var changed = false;
-      final feed = HomeFeedProvider(
-          owner: () => 'fixture',
-          fetch: ({cursor}) async => ApiSuccess(HomeFeedPage(
-              items: (changed || change == 'legacy ready')
-                  ? [
-                      HomeFeedCard(
-                          id: 'changed',
-                          kind: change.endsWith('composed') ? 'episode' : 'conversation',
-                          detailId: change.endsWith('composed') ? 'owner' : 'a',
-                          startedAt: at,
-                          title: 'Ready',
-                          emoji: '',
-                          preview: '',
-                          status: 'completed',
-                          homeStep: change == 'legacy ready' ? 'transcribing' : 'ready',
-                          starred: false,
-                          isLocked: false,
-                          hasTasks: false,
-                          memberCount: 1,
-                          sources: const [],
-                          summaryAvailable: true,
-                          revision: 'new')
-                    ]
-                  : [],
-              nextCursor: null,
-              hasMore: false,
-              truncated: false,
-              generation: changed ? 'new' : 'old')));
-      await feed.start();
-      addTearDown(feed.dispose);
       final calls = <String>[];
       final history = ConversationProvider(isSignedIn: () => true)..conversations = members;
       history.conversationDeleteFetcherOverride = (id) async {
@@ -79,7 +57,7 @@ void main() {
           detail: (_) async => const ApiFailure(ApiProblem(ApiProblemKind.transport)),
           lookup: (_) async => ApiSuccess(EpisodeRead(enabled: true, episode: owner)))
         ..debugSetLive(null)
-        ..debugSetHomeEpisodes(change == 'cold composed' ? [] : [owner]);
+        ..debugSetHomeEpisodes([owner]);
       final connectivity = ConnectivityProvider();
       addTearDown(history.dispose);
       addTearDown(episodes.dispose);
@@ -89,25 +67,12 @@ void main() {
             ChangeNotifierProvider<ConversationProvider>.value(value: history),
             ChangeNotifierProvider<EpisodeProvider>.value(value: episodes),
             ChangeNotifierProvider<ConnectivityProvider>.value(value: connectivity),
-            ChangeNotifierProvider<HomeFeedProvider>.value(value: feed),
           ],
           child: MaterialApp(
               theme: buildOmiTheme(brightness: Brightness.light),
               localizationsDelegates: AppLocalizations.localizationsDelegates,
               supportedLocales: AppLocalizations.supportedLocales,
-              home: Scaffold(
-                  body: ProcessingConversationRow(
-                      conversation: members.first,
-                      episode: change == 'cold composed'
-                          ? Episode(
-                              id: '',
-                              live: false,
-                              startedAt: at,
-                              lastActivityAt: at,
-                              members: members,
-                              conversationIds: ['a', 'b'])
-                          : owner,
-                      processingEpisodes: change == 'cold composed' ? [] : [owner])))));
+              home: Scaffold(body: _OpenProcessingEpisode(episode: owner, processingEpisodes: [owner])))));
       await tester.tap(find.byKey(const Key('home_processing_row')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -129,9 +94,6 @@ void main() {
                 status: ConversationStatus.completed,
                 structured: Structured('Ready own notes', 'Finished notes')),
             preserveHomeStep: false);
-      } else if (change.startsWith('card') || change == 'cold composed') {
-        changed = true;
-        await feed.refresh();
       } else {
         episodes.debugSetHomeEpisodes([
           Episode(
@@ -153,6 +115,7 @@ void main() {
       expect(history.memoriesToDelete, isEmpty);
       expect(episodes.hiddenHomeMembers, isEmpty);
       expect(find.text('Undo'), findsNothing);
+      expect(await tester.runAsync(adapter.deleteConfirmations), isEmpty);
       expect(find.byKey(const Key('episode_page')), findsOneWidget);
       expect(find.text('Processing changed. Review the list and try again.'), findsOneWidget);
       await tester.pump(const Duration(seconds: 11));
@@ -166,8 +129,6 @@ void main() {
       final undo = outcome == 'undo';
       testWidgets('processing Delete and Undo touch displayed pending only: synthetic=$synthetic outcome=$outcome',
           (tester) async {
-        SharedPreferences.setMockInitialValues({});
-        await SharedPreferencesUtil.init();
         OmiColors.active = OmiColors.forBrightness(Brightness.light);
         final at = DateTime(2026, 11, 15, 9);
         ServerConversation member(String id, String step, {bool discarded = false, bool deleted = false}) =>
@@ -234,8 +195,7 @@ void main() {
               localizationsDelegates: AppLocalizations.localizationsDelegates,
               supportedLocales: AppLocalizations.supportedLocales,
               home: Scaffold(
-                  body: ProcessingConversationRow(
-                      conversation: pending, episode: projection, processingEpisodes: synthetic ? [] : [owner])),
+                  body: _OpenProcessingEpisode(episode: projection, processingEpisodes: synthetic ? [] : [owner])),
             )));
         await tester.tap(find.byKey(const Key('home_processing_row')));
         await tester.pump();
@@ -291,6 +251,9 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
         expect(calls, undo ? isEmpty : ['pending']);
+        expect(await tester.runAsync(adapter.deleteConfirmations), [
+          {'action': 'delete', 'surface': 'episode', 'count': 1}
+        ]);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
       });
@@ -298,8 +261,6 @@ void main() {
   }
   for (final outcome in ['undo', 'commit', 'cancel', 'partial failure', 'member', 'seed loading']) {
     testWidgets('episode Delete includes unloaded discarded members in one Undo window: $outcome', (tester) async {
-      SharedPreferences.setMockInitialValues({});
-      await SharedPreferencesUtil.init();
       OmiColors.active = OmiColors.forBrightness(Brightness.light);
       final at = DateTime(2026, 10, 29, 18, 56);
       final visible = [
@@ -359,6 +320,7 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 400));
         await tester.tap(find.byKey(const Key('episode_more')));
+        await tester.pump();
         await tester.pump(const Duration(milliseconds: 400));
         await tester.tap(find.text('Delete'));
         await tester.pump(const Duration(milliseconds: 400));
@@ -395,6 +357,9 @@ void main() {
       await tester.tap(find.text('Delete'));
       await tester.pumpAndSettle();
       expect(find.text('Delete 3 Conversations?'), findsOneWidget);
+      expect(find.textContaining('Cloud copies are deleted from your account and all synced devices.'), findsOneWidget);
+      expect(find.textContaining('Deletion is permanent once Undo expires.'), findsOneWidget);
+      expect(find.text("Don't ask me again"), findsNothing);
       expect(history.memoriesToDelete, isEmpty);
       expect(calls, isEmpty);
       await tester.tap(find.text(outcome == 'cancel' ? 'Cancel' : 'Delete').last);
@@ -433,8 +398,33 @@ void main() {
           }
         }
       }
+      expect(
+          await tester.runAsync(adapter.deleteConfirmations),
+          outcome == 'cancel'
+              ? isEmpty
+              : [
+                  {'action': 'delete', 'surface': 'episode', 'count': 3}
+                ]);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
+}
+
+/// Opens the processing-members page the way Home's old processing row did: a pending-member
+/// projection, never the full episode.
+class _OpenProcessingEpisode extends StatelessWidget {
+  const _OpenProcessingEpisode({required this.episode, required this.processingEpisodes});
+
+  final Episode episode;
+  final List<Episode> processingEpisodes;
+
+  @override
+  Widget build(BuildContext context) => TextButton(
+        key: const Key('home_processing_row'),
+        onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) =>
+                EpisodePage(processingAggregate: true, processingEpisodes: processingEpisodes, episode: episode))),
+        child: const Text('Open'),
+      );
 }

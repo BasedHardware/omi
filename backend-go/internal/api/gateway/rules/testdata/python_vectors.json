@@ -1,0 +1,5596 @@
+{
+ "auth": [
+  {
+   "headers": {},
+   "result": {
+    "detail": "invalid service authentication",
+    "status": 401
+   }
+  },
+  {
+   "headers": {
+    "Authorization": "Bearer wrong",
+    "X-Omi-Service-Caller": "backend"
+   },
+   "result": {
+    "detail": "invalid service authentication",
+    "status": 401
+   }
+  },
+  {
+   "headers": {
+    "Authorization": "Basic test-gateway-service-token",
+    "X-Omi-Service-Caller": "backend"
+   },
+   "result": {
+    "detail": "invalid service authentication",
+    "status": 401
+   }
+  },
+  {
+   "headers": {
+    "Authorization": "bearer  test-gateway-service-token ",
+    "X-Omi-Service-Caller": "backend"
+   },
+   "result": {
+    "app_platform": null,
+    "client_platform": null,
+    "name": "backend",
+    "product_lane": null,
+    "status": 200,
+    "tenant_id": null,
+    "usage_feature": null,
+    "user_uid": null
+   }
+  },
+  {
+   "headers": {
+    "Authorization": "Bearer test-gateway-service-token"
+   },
+   "result": {
+    "detail": "missing service caller",
+    "status": 403
+   }
+  },
+  {
+   "headers": {
+    "Authorization": "Bearer test-gateway-service-token",
+    "X-Omi-Service-Caller": "   "
+   },
+   "result": {
+    "detail": "missing service caller",
+    "status": 403
+   }
+  },
+  {
+   "headers": {
+    "Authorization": "Bearer test-gateway-service-token",
+    "X-Omi-Service-Caller": " Backend "
+   },
+   "result": {
+    "app_platform": null,
+    "client_platform": null,
+    "name": "backend",
+    "product_lane": null,
+    "status": 200,
+    "tenant_id": null,
+    "usage_feature": null,
+    "user_uid": null
+   }
+  },
+  {
+   "headers": {
+    "Authorization": "Bearer test-gateway-service-token",
+    "X-Omi-Service-Caller": "pusher"
+   },
+   "result": {
+    "app_platform": null,
+    "client_platform": null,
+    "name": "pusher",
+    "product_lane": null,
+    "status": 200,
+    "tenant_id": null,
+    "usage_feature": null,
+    "user_uid": null
+   }
+  },
+  {
+   "headers": {
+    "Authorization": "Bearer test-gateway-service-token",
+    "X-Omi-Service-Caller": "omi-web"
+   },
+   "result": {
+    "detail": "service caller is not allowed",
+    "status": 403
+   }
+  },
+  {
+   "headers": {
+    "Authorization": "Bearer test-gateway-service-token",
+    "X-Omi-Service-Caller": "9backend"
+   },
+   "result": {
+    "detail": "invalid service caller",
+    "status": 403
+   }
+  },
+  {
+   "headers": {
+    "Authorization": "Bearer test-gateway-service-token",
+    "X-Omi-Service-Caller": "back end"
+   },
+   "result": {
+    "detail": "invalid service caller",
+    "status": 403
+   }
+  },
+  {
+   "headers": {
+    "Authorization": "Bearer test-gateway-service-token",
+    "X-Omi-App-Platform": "Desktop",
+    "X-Omi-Client-Platform": "linux",
+    "X-Omi-LLM-Feature": "conv_structure",
+    "X-Omi-Lane": "Focus",
+    "X-Omi-Service-Caller": "backend",
+    "X-Omi-Tenant-Id": " ",
+    "X-Omi-User-Uid": " uid-test-1 "
+   },
+   "result": {
+    "app_platform": "desktop",
+    "client_platform": "unknown",
+    "name": "backend",
+    "product_lane": "focus",
+    "status": 200,
+    "tenant_id": null,
+    "usage_feature": "conv_structure",
+    "user_uid": "uid-test-1"
+   }
+  },
+  {
+   "headers": {
+    "Authorization": "Bearer test-gateway-service-token",
+    "X-Omi-LLM-Feature": "bad feature",
+    "X-Omi-Service-Caller": "backend"
+   },
+   "result": {
+    "detail": "invalid service caller",
+    "status": 403
+   }
+  },
+  {
+   "headers": {
+    "Authorization": "Bearer test-gateway-service-token",
+    "X-Omi-Service-Caller": "backend",
+    "X-Omi-User-Uid": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu"
+   },
+   "result": {
+    "detail": "invalid service caller",
+    "status": 403
+   }
+  },
+  {
+   "headers": {
+    "Authorization": "Bearer test-gateway-service-token",
+    "X-Omi-App-Platform": "tv",
+    "X-Omi-Client-Platform": "MacOS",
+    "X-Omi-Lane": "nope",
+    "X-Omi-Service-Caller": "backend",
+    "X-Omi-User-Uid": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu"
+   },
+   "result": {
+    "app_platform": null,
+    "client_platform": "macos",
+    "name": "backend",
+    "product_lane": "unknown",
+    "status": 200,
+    "tenant_id": null,
+    "usage_feature": null,
+    "user_uid": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu"
+   }
+  },
+  {
+   "headers": {
+    "Authorization": "Bearer test-gateway-service-token",
+    "X-Omi-Service-Caller": "backend",
+    "X-Omi-Tenant-Id": "ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt"
+   },
+   "result": {
+    "detail": "invalid service caller",
+    "status": 403
+   }
+  }
+ ],
+ "backoff": [
+  {
+   "attempt": 0,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 500000,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": null
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 500000,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": null
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 500000,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": null
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 2000000,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 2250000,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 2999000,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 2000000,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 2250000,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 2999000,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 500000,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 500000,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 500000,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 3000000,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 3000000,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 3000000,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 3000000,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 3000000,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 3000000,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 500000,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 500000,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 500000,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 10000000,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 10000000,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 10000000,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 60000000,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 60000000,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 60000000,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 500000,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 500000,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 500000,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 2000000,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 2250000,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 2999000,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 2000000,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 2250000,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 0,
+   "delay_micros": 2999000,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 500000,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": null
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 500000,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": null
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 500000,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": null
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 2000000,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 2250000,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 2999000,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 2000000,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 2250000,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 2999000,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 500000,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 500000,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 500000,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 3000000,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 3000000,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 3000000,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 3000000,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 3000000,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 3000000,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 500000,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 500000,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 500000,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 10000000,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 10000000,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 10000000,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 60000000,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 60000000,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 60000000,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 500000,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 500000,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 500000,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 2000000,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 2250000,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 2999000,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 2000000,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 2250000,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 1,
+   "delay_micros": 2999000,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 500000,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": null
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 500000,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": null
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 500000,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": null
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 4000000,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 4250000,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 4999000,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 4000000,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 4250000,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 4999000,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 500000,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 500000,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 500000,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 3000000,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 3000000,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 3000000,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 3000000,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 3000000,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 3000000,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 500000,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 500000,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 500000,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 10000000,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 10000000,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 10000000,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 60000000,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 60000000,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 60000000,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 500000,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 500000,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 500000,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 4000000,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 4250000,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 4999000,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 4000000,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 4250000,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 2,
+   "delay_micros": 4999000,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 500000,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": null
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 500000,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": null
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 500000,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": null
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 8000000,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 8250000,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 8999000,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 8000000,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 8250000,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 8999000,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 500000,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 500000,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 500000,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 3000000,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 3000000,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 3000000,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 3000000,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 3000000,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 3000000,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 500000,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 500000,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 500000,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 10000000,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 10000000,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 10000000,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 60000000,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 60000000,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 60000000,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 500000,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 500000,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 500000,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 8000000,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 8250000,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 8999000,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 8000000,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 8250000,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 3,
+   "delay_micros": 8999000,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 500000,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": null
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 500000,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": null
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 500000,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": null
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 10000000,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 10000000,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 10000000,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 60000000,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 60000000,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 60000000,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 500000,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 500000,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 500000,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 3000000,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 3000000,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 3000000,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 3000000,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 3000000,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 3000000,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 500000,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 500000,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 500000,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 10000000,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 10000000,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 10000000,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 60000000,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 60000000,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 60000000,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 500000,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 500000,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 500000,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 10000000,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 10000000,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 10000000,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 60000000,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 60000000,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 6,
+   "delay_micros": 60000000,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 500000,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": null
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 500000,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": null
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 500000,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": null
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 10000000,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 10000000,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 10000000,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 60000000,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 60000000,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 60000000,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": null
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": 0.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 500000,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 500000,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 500000,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 3000000,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 3000000,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 3000000,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 3000000,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 3000000,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 3000000,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": 3.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 500000,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 500000,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 500000,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 10000000,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 10000000,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 10000000,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 60000000,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 60000000,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 60000000,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": 90.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 0,
+   "jitter": 0.0,
+   "remaining": -1.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 0,
+   "jitter": 0.25,
+   "remaining": -1.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 0,
+   "jitter": 0.999,
+   "remaining": -1.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 500000,
+   "jitter": 0.0,
+   "remaining": 0.5,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 500000,
+   "jitter": 0.25,
+   "remaining": 0.5,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 500000,
+   "jitter": 0.999,
+   "remaining": 0.5,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 10000000,
+   "jitter": 0.0,
+   "remaining": 10.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 10000000,
+   "jitter": 0.25,
+   "remaining": 10.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 10000000,
+   "jitter": 0.999,
+   "remaining": 10.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 60000000,
+   "jitter": 0.0,
+   "remaining": 600.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 60000000,
+   "jitter": 0.25,
+   "remaining": 600.0,
+   "retry_after": -1.0
+  },
+  {
+   "attempt": 40,
+   "delay_micros": 60000000,
+   "jitter": 0.999,
+   "remaining": 600.0,
+   "retry_after": -1.0
+  }
+ ],
+ "canonical": [
+  {
+   "body": "{\"model\":\"omi:auto:conv-structure\",\"messages\":[{\"role\":\"user\",\"content\":\"synthetic prompt\"}]}",
+   "canonical": "[{\"messages\":[{\"content\":\"synthetic prompt\",\"role\":\"user\"}],\"model\":\"omi:auto:conv-structure\"},\"omi_managed\",{}]",
+   "forwarded": {},
+   "not_keyable": false,
+   "response_body": "{\"model\":\"omi:auto:conv-structure\",\"messages\":[{\"role\":\"user\",\"content\":\"synthetic prompt\"}]}",
+   "source": "omi_managed"
+  },
+  {
+   "body": "{\"model\":\"omi:auto:conv-structure\",\"messages\":[{\"role\":\"user\",\"content\":\"synthetic prompt\"}]}",
+   "canonical": "[{\"messages\":[{\"content\":\"synthetic prompt\",\"role\":\"user\"}],\"model\":\"omi:auto:conv-structure\"},\"service_forwarded_byok\",{\"openai\":\"sk-synthetic\"}]",
+   "forwarded": {
+    "openai": "sk-synthetic"
+   },
+   "not_keyable": false,
+   "response_body": "{\"model\":\"omi:auto:conv-structure\",\"messages\":[{\"role\":\"user\",\"content\":\"synthetic prompt\"}]}",
+   "source": "service_forwarded_byok"
+  },
+  {
+   "body": "{\"model\":\"omi:auto:conv-structure\",\"messages\":[{\"role\":\"user\",\"content\":\"synthetic prompt\"}]}",
+   "canonical": "[{\"messages\":[{\"content\":\"synthetic prompt\",\"role\":\"user\"}],\"model\":\"omi:auto:conv-structure\"},\"service_forwarded_byok\",{\"anthropic\":\"sk-a\",\"openai\":\"sk-b\"}]",
+   "forwarded": {
+    "anthropic": "sk-a",
+    "openai": "sk-b"
+   },
+   "not_keyable": false,
+   "response_body": "{\"model\":\"omi:auto:conv-structure\",\"messages\":[{\"role\":\"user\",\"content\":\"synthetic prompt\"}]}",
+   "source": "service_forwarded_byok"
+  },
+  {
+   "body": "{\"b\":1,\"a\":2,\"b\":3}",
+   "canonical": "[{\"a\":2,\"b\":3},\"omi_managed\",{}]",
+   "forwarded": {},
+   "not_keyable": false,
+   "response_body": "{\"b\":3,\"a\":2}",
+   "source": "omi_managed"
+  },
+  {
+   "body": "{\"b\":1,\"a\":2,\"b\":3}",
+   "canonical": "[{\"a\":2,\"b\":3},\"service_forwarded_byok\",{\"openai\":\"sk-synthetic\"}]",
+   "forwarded": {
+    "openai": "sk-synthetic"
+   },
+   "not_keyable": false,
+   "response_body": "{\"b\":3,\"a\":2}",
+   "source": "service_forwarded_byok"
+  },
+  {
+   "body": "{\"b\":1,\"a\":2,\"b\":3}",
+   "canonical": "[{\"a\":2,\"b\":3},\"service_forwarded_byok\",{\"anthropic\":\"sk-a\",\"openai\":\"sk-b\"}]",
+   "forwarded": {
+    "anthropic": "sk-a",
+    "openai": "sk-b"
+   },
+   "not_keyable": false,
+   "response_body": "{\"b\":3,\"a\":2}",
+   "source": "service_forwarded_byok"
+  },
+  {
+   "body": "{\"temperature\":1.0,\"top_p\":1e-05,\"n\":10,\"seed\":-0,\"x\":1E3,\"y\":0.1,\"z\":123456789012345678.0,\"w\":1e16,\"v\":1e15}",
+   "canonical": "[{\"n\":10,\"seed\":0,\"temperature\":1.0,\"top_p\":1e-05,\"v\":1000000000000000.0,\"w\":1e+16,\"x\":1000.0,\"y\":0.1,\"z\":1.2345678901234568e+17},\"omi_managed\",{}]",
+   "forwarded": {},
+   "not_keyable": false,
+   "response_body": "{\"temperature\":1.0,\"top_p\":1e-05,\"n\":10,\"seed\":0,\"x\":1000.0,\"y\":0.1,\"z\":1.2345678901234568e+17,\"w\":1e+16,\"v\":1000000000000000.0}",
+   "source": "omi_managed"
+  },
+  {
+   "body": "{\"temperature\":1.0,\"top_p\":1e-05,\"n\":10,\"seed\":-0,\"x\":1E3,\"y\":0.1,\"z\":123456789012345678.0,\"w\":1e16,\"v\":1e15}",
+   "canonical": "[{\"n\":10,\"seed\":0,\"temperature\":1.0,\"top_p\":1e-05,\"v\":1000000000000000.0,\"w\":1e+16,\"x\":1000.0,\"y\":0.1,\"z\":1.2345678901234568e+17},\"service_forwarded_byok\",{\"openai\":\"sk-synthetic\"}]",
+   "forwarded": {
+    "openai": "sk-synthetic"
+   },
+   "not_keyable": false,
+   "response_body": "{\"temperature\":1.0,\"top_p\":1e-05,\"n\":10,\"seed\":0,\"x\":1000.0,\"y\":0.1,\"z\":1.2345678901234568e+17,\"w\":1e+16,\"v\":1000000000000000.0}",
+   "source": "service_forwarded_byok"
+  },
+  {
+   "body": "{\"temperature\":1.0,\"top_p\":1e-05,\"n\":10,\"seed\":-0,\"x\":1E3,\"y\":0.1,\"z\":123456789012345678.0,\"w\":1e16,\"v\":1e15}",
+   "canonical": "[{\"n\":10,\"seed\":0,\"temperature\":1.0,\"top_p\":1e-05,\"v\":1000000000000000.0,\"w\":1e+16,\"x\":1000.0,\"y\":0.1,\"z\":1.2345678901234568e+17},\"service_forwarded_byok\",{\"anthropic\":\"sk-a\",\"openai\":\"sk-b\"}]",
+   "forwarded": {
+    "anthropic": "sk-a",
+    "openai": "sk-b"
+   },
+   "not_keyable": false,
+   "response_body": "{\"temperature\":1.0,\"top_p\":1e-05,\"n\":10,\"seed\":0,\"x\":1000.0,\"y\":0.1,\"z\":1.2345678901234568e+17,\"w\":1e+16,\"v\":1000000000000000.0}",
+   "source": "service_forwarded_byok"
+  },
+  {
+   "body": "{\"u\":\"caf\\u00e9 \\ud83d\\ude00 \\u2028 \\u007f \\\" \\\\ / \\b\\f\\n\\r\\t \\u0001\"}",
+   "canonical": "[{\"u\":\"caf\\u00e9 \\ud83d\\ude00 \\u2028 \\u007f \\\" \\\\ / \\b\\f\\n\\r\\t \\u0001\"},\"omi_managed\",{}]",
+   "forwarded": {},
+   "not_keyable": false,
+   "response_body": "{\"u\":\"caf\u00e9 \ud83d\ude00 \u2028 \u007f \\\" \\\\ / \\b\\f\\n\\r\\t \\u0001\"}",
+   "source": "omi_managed"
+  },
+  {
+   "body": "{\"u\":\"caf\\u00e9 \\ud83d\\ude00 \\u2028 \\u007f \\\" \\\\ / \\b\\f\\n\\r\\t \\u0001\"}",
+   "canonical": "[{\"u\":\"caf\\u00e9 \\ud83d\\ude00 \\u2028 \\u007f \\\" \\\\ / \\b\\f\\n\\r\\t \\u0001\"},\"service_forwarded_byok\",{\"openai\":\"sk-synthetic\"}]",
+   "forwarded": {
+    "openai": "sk-synthetic"
+   },
+   "not_keyable": false,
+   "response_body": "{\"u\":\"caf\u00e9 \ud83d\ude00 \u2028 \u007f \\\" \\\\ / \\b\\f\\n\\r\\t \\u0001\"}",
+   "source": "service_forwarded_byok"
+  },
+  {
+   "body": "{\"u\":\"caf\\u00e9 \\ud83d\\ude00 \\u2028 \\u007f \\\" \\\\ / \\b\\f\\n\\r\\t \\u0001\"}",
+   "canonical": "[{\"u\":\"caf\\u00e9 \\ud83d\\ude00 \\u2028 \\u007f \\\" \\\\ / \\b\\f\\n\\r\\t \\u0001\"},\"service_forwarded_byok\",{\"anthropic\":\"sk-a\",\"openai\":\"sk-b\"}]",
+   "forwarded": {
+    "anthropic": "sk-a",
+    "openai": "sk-b"
+   },
+   "not_keyable": false,
+   "response_body": "{\"u\":\"caf\u00e9 \ud83d\ude00 \u2028 \u007f \\\" \\\\ / \\b\\f\\n\\r\\t \\u0001\"}",
+   "source": "service_forwarded_byok"
+  },
+  {
+   "body": "{\"u\":\"caf\u00e9 \ud83d\ude00 \u65e5\u672c\u8a9e\"}",
+   "canonical": "[{\"u\":\"caf\\u00e9 \\ud83d\\ude00 \\u65e5\\u672c\\u8a9e\"},\"omi_managed\",{}]",
+   "forwarded": {},
+   "not_keyable": false,
+   "response_body": "{\"u\":\"caf\u00e9 \ud83d\ude00 \u65e5\u672c\u8a9e\"}",
+   "source": "omi_managed"
+  },
+  {
+   "body": "{\"u\":\"caf\u00e9 \ud83d\ude00 \u65e5\u672c\u8a9e\"}",
+   "canonical": "[{\"u\":\"caf\\u00e9 \\ud83d\\ude00 \\u65e5\\u672c\\u8a9e\"},\"service_forwarded_byok\",{\"openai\":\"sk-synthetic\"}]",
+   "forwarded": {
+    "openai": "sk-synthetic"
+   },
+   "not_keyable": false,
+   "response_body": "{\"u\":\"caf\u00e9 \ud83d\ude00 \u65e5\u672c\u8a9e\"}",
+   "source": "service_forwarded_byok"
+  },
+  {
+   "body": "{\"u\":\"caf\u00e9 \ud83d\ude00 \u65e5\u672c\u8a9e\"}",
+   "canonical": "[{\"u\":\"caf\\u00e9 \\ud83d\\ude00 \\u65e5\\u672c\\u8a9e\"},\"service_forwarded_byok\",{\"anthropic\":\"sk-a\",\"openai\":\"sk-b\"}]",
+   "forwarded": {
+    "anthropic": "sk-a",
+    "openai": "sk-b"
+   },
+   "not_keyable": false,
+   "response_body": "{\"u\":\"caf\u00e9 \ud83d\ude00 \u65e5\u672c\u8a9e\"}",
+   "source": "service_forwarded_byok"
+  },
+  {
+   "body": "{\"\u00e9\":1,\"z\":2,\"a\":3,\"\ud83d\ude00\":4,\"Z\":5}",
+   "canonical": "[{\"Z\":5,\"a\":3,\"z\":2,\"\\u00e9\":1,\"\\ud83d\\ude00\":4},\"omi_managed\",{}]",
+   "forwarded": {},
+   "not_keyable": false,
+   "response_body": "{\"\u00e9\":1,\"z\":2,\"a\":3,\"\ud83d\ude00\":4,\"Z\":5}",
+   "source": "omi_managed"
+  },
+  {
+   "body": "{\"\u00e9\":1,\"z\":2,\"a\":3,\"\ud83d\ude00\":4,\"Z\":5}",
+   "canonical": "[{\"Z\":5,\"a\":3,\"z\":2,\"\\u00e9\":1,\"\\ud83d\\ude00\":4},\"service_forwarded_byok\",{\"openai\":\"sk-synthetic\"}]",
+   "forwarded": {
+    "openai": "sk-synthetic"
+   },
+   "not_keyable": false,
+   "response_body": "{\"\u00e9\":1,\"z\":2,\"a\":3,\"\ud83d\ude00\":4,\"Z\":5}",
+   "source": "service_forwarded_byok"
+  },
+  {
+   "body": "{\"\u00e9\":1,\"z\":2,\"a\":3,\"\ud83d\ude00\":4,\"Z\":5}",
+   "canonical": "[{\"Z\":5,\"a\":3,\"z\":2,\"\\u00e9\":1,\"\\ud83d\\ude00\":4},\"service_forwarded_byok\",{\"anthropic\":\"sk-a\",\"openai\":\"sk-b\"}]",
+   "forwarded": {
+    "anthropic": "sk-a",
+    "openai": "sk-b"
+   },
+   "not_keyable": false,
+   "response_body": "{\"\u00e9\":1,\"z\":2,\"a\":3,\"\ud83d\ude00\":4,\"Z\":5}",
+   "source": "service_forwarded_byok"
+  },
+  {
+   "body": "{\"response_format\":{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"n\",\"schema\":{\"type\":\"object\",\"properties\":{\"b\":{\"type\":\"string\"},\"a\":{\"type\":\"object\",\"properties\":{\"y\":{},\"x\":{}}}},\"$defs\":{\"q\":{\"properties\":{\"k2\":{},\"k1\":{}}}},\"items\":[{\"properties\":{\"i\":{}}}],\"not\":{\"properties\":{\"n\":{}}},\"default\":{\"properties\":{\"ignored\":1}}}}}}",
+   "canonical": "[{\"response_format\":{\"json_schema\":{\"name\":\"n\",\"schema\":{\"$defs\":{\"q\":{\"properties\":{\"k1\":{},\"k2\":{}}}},\"default\":{\"properties\":{\"ignored\":1}},\"items\":[{\"properties\":{\"i\":{}}}],\"not\":{\"properties\":{\"n\":{}}},\"properties\":{\"a\":{\"properties\":{\"x\":{},\"y\":{}},\"type\":\"object\"},\"b\":{\"type\":\"string\"}},\"type\":\"object\"}},\"type\":\"json_schema\"}},\"omi_managed\",{},[[[\"response_format\",\"json_schema\",\"schema\"],[\"b\",\"a\"]],[[\"response_format\",\"json_schema\",\"schema\",\"properties\",\"a\"],[\"y\",\"x\"]],[[\"response_format\",\"json_schema\",\"schema\",\"$defs\",\"q\"],[\"k2\",\"k1\"]],[[\"response_format\",\"json_schema\",\"schema\",\"items\",0],[\"i\"]],[[\"response_format\",\"json_schema\",\"schema\",\"not\"],[\"n\"]]]]",
+   "forwarded": {},
+   "not_keyable": false,
+   "response_body": "{\"response_format\":{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"n\",\"schema\":{\"type\":\"object\",\"properties\":{\"b\":{\"type\":\"string\"},\"a\":{\"type\":\"object\",\"properties\":{\"y\":{},\"x\":{}}}},\"$defs\":{\"q\":{\"properties\":{\"k2\":{},\"k1\":{}}}},\"items\":[{\"properties\":{\"i\":{}}}],\"not\":{\"properties\":{\"n\":{}}},\"default\":{\"properties\":{\"ignored\":1}}}}}}",
+   "source": "omi_managed"
+  },
+  {
+   "body": "{\"response_format\":{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"n\",\"schema\":{\"type\":\"object\",\"properties\":{\"b\":{\"type\":\"string\"},\"a\":{\"type\":\"object\",\"properties\":{\"y\":{},\"x\":{}}}},\"$defs\":{\"q\":{\"properties\":{\"k2\":{},\"k1\":{}}}},\"items\":[{\"properties\":{\"i\":{}}}],\"not\":{\"properties\":{\"n\":{}}},\"default\":{\"properties\":{\"ignored\":1}}}}}}",
+   "canonical": "[{\"response_format\":{\"json_schema\":{\"name\":\"n\",\"schema\":{\"$defs\":{\"q\":{\"properties\":{\"k1\":{},\"k2\":{}}}},\"default\":{\"properties\":{\"ignored\":1}},\"items\":[{\"properties\":{\"i\":{}}}],\"not\":{\"properties\":{\"n\":{}}},\"properties\":{\"a\":{\"properties\":{\"x\":{},\"y\":{}},\"type\":\"object\"},\"b\":{\"type\":\"string\"}},\"type\":\"object\"}},\"type\":\"json_schema\"}},\"service_forwarded_byok\",{\"openai\":\"sk-synthetic\"},[[[\"response_format\",\"json_schema\",\"schema\"],[\"b\",\"a\"]],[[\"response_format\",\"json_schema\",\"schema\",\"properties\",\"a\"],[\"y\",\"x\"]],[[\"response_format\",\"json_schema\",\"schema\",\"$defs\",\"q\"],[\"k2\",\"k1\"]],[[\"response_format\",\"json_schema\",\"schema\",\"items\",0],[\"i\"]],[[\"response_format\",\"json_schema\",\"schema\",\"not\"],[\"n\"]]]]",
+   "forwarded": {
+    "openai": "sk-synthetic"
+   },
+   "not_keyable": false,
+   "response_body": "{\"response_format\":{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"n\",\"schema\":{\"type\":\"object\",\"properties\":{\"b\":{\"type\":\"string\"},\"a\":{\"type\":\"object\",\"properties\":{\"y\":{},\"x\":{}}}},\"$defs\":{\"q\":{\"properties\":{\"k2\":{},\"k1\":{}}}},\"items\":[{\"properties\":{\"i\":{}}}],\"not\":{\"properties\":{\"n\":{}}},\"default\":{\"properties\":{\"ignored\":1}}}}}}",
+   "source": "service_forwarded_byok"
+  },
+  {
+   "body": "{\"response_format\":{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"n\",\"schema\":{\"type\":\"object\",\"properties\":{\"b\":{\"type\":\"string\"},\"a\":{\"type\":\"object\",\"properties\":{\"y\":{},\"x\":{}}}},\"$defs\":{\"q\":{\"properties\":{\"k2\":{},\"k1\":{}}}},\"items\":[{\"properties\":{\"i\":{}}}],\"not\":{\"properties\":{\"n\":{}}},\"default\":{\"properties\":{\"ignored\":1}}}}}}",
+   "canonical": "[{\"response_format\":{\"json_schema\":{\"name\":\"n\",\"schema\":{\"$defs\":{\"q\":{\"properties\":{\"k1\":{},\"k2\":{}}}},\"default\":{\"properties\":{\"ignored\":1}},\"items\":[{\"properties\":{\"i\":{}}}],\"not\":{\"properties\":{\"n\":{}}},\"properties\":{\"a\":{\"properties\":{\"x\":{},\"y\":{}},\"type\":\"object\"},\"b\":{\"type\":\"string\"}},\"type\":\"object\"}},\"type\":\"json_schema\"}},\"service_forwarded_byok\",{\"anthropic\":\"sk-a\",\"openai\":\"sk-b\"},[[[\"response_format\",\"json_schema\",\"schema\"],[\"b\",\"a\"]],[[\"response_format\",\"json_schema\",\"schema\",\"properties\",\"a\"],[\"y\",\"x\"]],[[\"response_format\",\"json_schema\",\"schema\",\"$defs\",\"q\"],[\"k2\",\"k1\"]],[[\"response_format\",\"json_schema\",\"schema\",\"items\",0],[\"i\"]],[[\"response_format\",\"json_schema\",\"schema\",\"not\"],[\"n\"]]]]",
+   "forwarded": {
+    "anthropic": "sk-a",
+    "openai": "sk-b"
+   },
+   "not_keyable": false,
+   "response_body": "{\"response_format\":{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"n\",\"schema\":{\"type\":\"object\",\"properties\":{\"b\":{\"type\":\"string\"},\"a\":{\"type\":\"object\",\"properties\":{\"y\":{},\"x\":{}}}},\"$defs\":{\"q\":{\"properties\":{\"k2\":{},\"k1\":{}}}},\"items\":[{\"properties\":{\"i\":{}}}],\"not\":{\"properties\":{\"n\":{}}},\"default\":{\"properties\":{\"ignored\":1}}}}}}",
+   "source": "service_forwarded_byok"
+  },
+  {
+   "body": "{\"response_format\":{\"type\":\"json_object\",\"json_schema\":{\"schema\":{\"properties\":{\"a\":{}}}}}}",
+   "canonical": "[{\"response_format\":{\"json_schema\":{\"schema\":{\"properties\":{\"a\":{}}}},\"type\":\"json_object\"}},\"omi_managed\",{}]",
+   "forwarded": {},
+   "not_keyable": false,
+   "response_body": "{\"response_format\":{\"type\":\"json_object\",\"json_schema\":{\"schema\":{\"properties\":{\"a\":{}}}}}}",
+   "source": "omi_managed"
+  },
+  {
+   "body": "{\"response_format\":{\"type\":\"json_object\",\"json_schema\":{\"schema\":{\"properties\":{\"a\":{}}}}}}",
+   "canonical": "[{\"response_format\":{\"json_schema\":{\"schema\":{\"properties\":{\"a\":{}}}},\"type\":\"json_object\"}},\"service_forwarded_byok\",{\"openai\":\"sk-synthetic\"}]",
+   "forwarded": {
+    "openai": "sk-synthetic"
+   },
+   "not_keyable": false,
+   "response_body": "{\"response_format\":{\"type\":\"json_object\",\"json_schema\":{\"schema\":{\"properties\":{\"a\":{}}}}}}",
+   "source": "service_forwarded_byok"
+  },
+  {
+   "body": "{\"response_format\":{\"type\":\"json_object\",\"json_schema\":{\"schema\":{\"properties\":{\"a\":{}}}}}}",
+   "canonical": "[{\"response_format\":{\"json_schema\":{\"schema\":{\"properties\":{\"a\":{}}}},\"type\":\"json_object\"}},\"service_forwarded_byok\",{\"anthropic\":\"sk-a\",\"openai\":\"sk-b\"}]",
+   "forwarded": {
+    "anthropic": "sk-a",
+    "openai": "sk-b"
+   },
+   "not_keyable": false,
+   "response_body": "{\"response_format\":{\"type\":\"json_object\",\"json_schema\":{\"schema\":{\"properties\":{\"a\":{}}}}}}",
+   "source": "service_forwarded_byok"
+  },
+  {
+   "body": "{\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"f\",\"parameters\":{\"properties\":{\"second\":{},\"first\":{}},\"anyOf\":[{\"properties\":{\"z\":{},\"y\":{}}}]}}},\"bad\",{\"function\":7}]}",
+   "canonical": "[{\"tools\":[{\"function\":{\"name\":\"f\",\"parameters\":{\"anyOf\":[{\"properties\":{\"y\":{},\"z\":{}}}],\"properties\":{\"first\":{},\"second\":{}}}},\"type\":\"function\"},\"bad\",{\"function\":7}]},\"omi_managed\",{},[[[\"tools\",0,\"function\",\"parameters\"],[\"second\",\"first\"]],[[\"tools\",0,\"function\",\"parameters\",\"anyOf\",0],[\"z\",\"y\"]]]]",
+   "forwarded": {},
+   "not_keyable": false,
+   "response_body": "{\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"f\",\"parameters\":{\"properties\":{\"second\":{},\"first\":{}},\"anyOf\":[{\"properties\":{\"z\":{},\"y\":{}}}]}}},\"bad\",{\"function\":7}]}",
+   "source": "omi_managed"
+  },
+  {
+   "body": "{\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"f\",\"parameters\":{\"properties\":{\"second\":{},\"first\":{}},\"anyOf\":[{\"properties\":{\"z\":{},\"y\":{}}}]}}},\"bad\",{\"function\":7}]}",
+   "canonical": "[{\"tools\":[{\"function\":{\"name\":\"f\",\"parameters\":{\"anyOf\":[{\"properties\":{\"y\":{},\"z\":{}}}],\"properties\":{\"first\":{},\"second\":{}}}},\"type\":\"function\"},\"bad\",{\"function\":7}]},\"service_forwarded_byok\",{\"openai\":\"sk-synthetic\"},[[[\"tools\",0,\"function\",\"parameters\"],[\"second\",\"first\"]],[[\"tools\",0,\"function\",\"parameters\",\"anyOf\",0],[\"z\",\"y\"]]]]",
+   "forwarded": {
+    "openai": "sk-synthetic"
+   },
+   "not_keyable": false,
+   "response_body": "{\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"f\",\"parameters\":{\"properties\":{\"second\":{},\"first\":{}},\"anyOf\":[{\"properties\":{\"z\":{},\"y\":{}}}]}}},\"bad\",{\"function\":7}]}",
+   "source": "service_forwarded_byok"
+  },
+  {
+   "body": "{\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"f\",\"parameters\":{\"properties\":{\"second\":{},\"first\":{}},\"anyOf\":[{\"properties\":{\"z\":{},\"y\":{}}}]}}},\"bad\",{\"function\":7}]}",
+   "canonical": "[{\"tools\":[{\"function\":{\"name\":\"f\",\"parameters\":{\"anyOf\":[{\"properties\":{\"y\":{},\"z\":{}}}],\"properties\":{\"first\":{},\"second\":{}}}},\"type\":\"function\"},\"bad\",{\"function\":7}]},\"service_forwarded_byok\",{\"anthropic\":\"sk-a\",\"openai\":\"sk-b\"},[[[\"tools\",0,\"function\",\"parameters\"],[\"second\",\"first\"]],[[\"tools\",0,\"function\",\"parameters\",\"anyOf\",0],[\"z\",\"y\"]]]]",
+   "forwarded": {
+    "anthropic": "sk-a",
+    "openai": "sk-b"
+   },
+   "not_keyable": false,
+   "response_body": "{\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"f\",\"parameters\":{\"properties\":{\"second\":{},\"first\":{}},\"anyOf\":[{\"properties\":{\"z\":{},\"y\":{}}}]}}},\"bad\",{\"function\":7}]}",
+   "source": "service_forwarded_byok"
+  },
+  {
+   "body": "{\"nested\":{\"k\":[1,2.5,true,false,null,{\"deep\":[[]]}]},\"big\":123456789012345678901234567890,\"neg\":-12.50}",
+   "canonical": "[{\"big\":123456789012345678901234567890,\"neg\":-12.5,\"nested\":{\"k\":[1,2.5,true,false,null,{\"deep\":[[]]}]}},\"omi_managed\",{}]",
+   "forwarded": {},
+   "not_keyable": false,
+   "response_body": "{\"nested\":{\"k\":[1,2.5,true,false,null,{\"deep\":[[]]}]},\"big\":123456789012345678901234567890,\"neg\":-12.5}",
+   "source": "omi_managed"
+  },
+  {
+   "body": "{\"nested\":{\"k\":[1,2.5,true,false,null,{\"deep\":[[]]}]},\"big\":123456789012345678901234567890,\"neg\":-12.50}",
+   "canonical": "[{\"big\":123456789012345678901234567890,\"neg\":-12.5,\"nested\":{\"k\":[1,2.5,true,false,null,{\"deep\":[[]]}]}},\"service_forwarded_byok\",{\"openai\":\"sk-synthetic\"}]",
+   "forwarded": {
+    "openai": "sk-synthetic"
+   },
+   "not_keyable": false,
+   "response_body": "{\"nested\":{\"k\":[1,2.5,true,false,null,{\"deep\":[[]]}]},\"big\":123456789012345678901234567890,\"neg\":-12.5}",
+   "source": "service_forwarded_byok"
+  },
+  {
+   "body": "{\"nested\":{\"k\":[1,2.5,true,false,null,{\"deep\":[[]]}]},\"big\":123456789012345678901234567890,\"neg\":-12.50}",
+   "canonical": "[{\"big\":123456789012345678901234567890,\"neg\":-12.5,\"nested\":{\"k\":[1,2.5,true,false,null,{\"deep\":[[]]}]}},\"service_forwarded_byok\",{\"anthropic\":\"sk-a\",\"openai\":\"sk-b\"}]",
+   "forwarded": {
+    "anthropic": "sk-a",
+    "openai": "sk-b"
+   },
+   "not_keyable": false,
+   "response_body": "{\"nested\":{\"k\":[1,2.5,true,false,null,{\"deep\":[[]]}]},\"big\":123456789012345678901234567890,\"neg\":-12.5}",
+   "source": "service_forwarded_byok"
+  },
+  {
+   "body": "{\"f\":4.9e-324,\"g\":1.7976931348623157e308,\"h\":0.000123,\"i\":123456.789e3,\"j\":5e-5,\"k\":-0.0}",
+   "canonical": "[{\"f\":5e-324,\"g\":1.7976931348623157e+308,\"h\":0.000123,\"i\":123456789.0,\"j\":5e-05,\"k\":-0.0},\"omi_managed\",{}]",
+   "forwarded": {},
+   "not_keyable": false,
+   "response_body": "{\"f\":5e-324,\"g\":1.7976931348623157e+308,\"h\":0.000123,\"i\":123456789.0,\"j\":5e-05,\"k\":-0.0}",
+   "source": "omi_managed"
+  },
+  {
+   "body": "{\"f\":4.9e-324,\"g\":1.7976931348623157e308,\"h\":0.000123,\"i\":123456.789e3,\"j\":5e-5,\"k\":-0.0}",
+   "canonical": "[{\"f\":5e-324,\"g\":1.7976931348623157e+308,\"h\":0.000123,\"i\":123456789.0,\"j\":5e-05,\"k\":-0.0},\"service_forwarded_byok\",{\"openai\":\"sk-synthetic\"}]",
+   "forwarded": {
+    "openai": "sk-synthetic"
+   },
+   "not_keyable": false,
+   "response_body": "{\"f\":5e-324,\"g\":1.7976931348623157e+308,\"h\":0.000123,\"i\":123456789.0,\"j\":5e-05,\"k\":-0.0}",
+   "source": "service_forwarded_byok"
+  },
+  {
+   "body": "{\"f\":4.9e-324,\"g\":1.7976931348623157e308,\"h\":0.000123,\"i\":123456.789e3,\"j\":5e-5,\"k\":-0.0}",
+   "canonical": "[{\"f\":5e-324,\"g\":1.7976931348623157e+308,\"h\":0.000123,\"i\":123456789.0,\"j\":5e-05,\"k\":-0.0},\"service_forwarded_byok\",{\"anthropic\":\"sk-a\",\"openai\":\"sk-b\"}]",
+   "forwarded": {
+    "anthropic": "sk-a",
+    "openai": "sk-b"
+   },
+   "not_keyable": false,
+   "response_body": "{\"f\":5e-324,\"g\":1.7976931348623157e+308,\"h\":0.000123,\"i\":123456789.0,\"j\":5e-05,\"k\":-0.0}",
+   "source": "service_forwarded_byok"
+  },
+  {
+   "body": "[1,2,3]",
+   "canonical": null,
+   "forwarded": {},
+   "not_keyable": true,
+   "response_body": "[1,2,3]",
+   "source": "omi_managed"
+  },
+  {
+   "body": "[1,2,3]",
+   "canonical": null,
+   "forwarded": {
+    "openai": "sk-synthetic"
+   },
+   "not_keyable": true,
+   "response_body": "[1,2,3]",
+   "source": "service_forwarded_byok"
+  },
+  {
+   "body": "[1,2,3]",
+   "canonical": null,
+   "forwarded": {
+    "anthropic": "sk-a",
+    "openai": "sk-b"
+   },
+   "not_keyable": true,
+   "response_body": "[1,2,3]",
+   "source": "service_forwarded_byok"
+  },
+  {
+   "body": "\"text\"",
+   "canonical": null,
+   "forwarded": {},
+   "not_keyable": true,
+   "response_body": "\"text\"",
+   "source": "omi_managed"
+  },
+  {
+   "body": "\"text\"",
+   "canonical": null,
+   "forwarded": {
+    "openai": "sk-synthetic"
+   },
+   "not_keyable": true,
+   "response_body": "\"text\"",
+   "source": "service_forwarded_byok"
+  },
+  {
+   "body": "\"text\"",
+   "canonical": null,
+   "forwarded": {
+    "anthropic": "sk-a",
+    "openai": "sk-b"
+   },
+   "not_keyable": true,
+   "response_body": "\"text\"",
+   "source": "service_forwarded_byok"
+  },
+  {
+   "body": "{\"inf\":1e999}",
+   "canonical": null,
+   "forwarded": {},
+   "not_keyable": true,
+   "response_body": null,
+   "source": "omi_managed"
+  },
+  {
+   "body": "{\"inf\":1e999}",
+   "canonical": null,
+   "forwarded": {
+    "openai": "sk-synthetic"
+   },
+   "not_keyable": true,
+   "response_body": null,
+   "source": "service_forwarded_byok"
+  },
+  {
+   "body": "{\"inf\":1e999}",
+   "canonical": null,
+   "forwarded": {
+    "anthropic": "sk-a",
+    "openai": "sk-b"
+   },
+   "not_keyable": true,
+   "response_body": null,
+   "source": "service_forwarded_byok"
+  }
+ ],
+ "errors": [
+  {
+   "body": "",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "not json",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "[]",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "{\"error\":\"text\"}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "{\"error\":{\"code\":\"context_length_exceeded\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "context_length_exceeded",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"context_length_exceeded\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "{\"error\":{\"code\":\"model_not_found\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "model_not_found",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"model_not_found\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "{\"error\":{\"code\":\"unsupported_parameter\",\"param\":\"temperature\"}}",
+   "byok": false,
+   "class": "capability_mismatch",
+   "http_status": 400,
+   "rejection": "unsupported_temperature",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: capability_mismatch\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"capability_not_supported\",\"failure_class\":\"capability_mismatch\",\"provider_rejection\":\"unsupported_temperature\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "{\"error\":{\"code\":\"unsupported_parameter\",\"param\":\"messages[2].content[0].file.file_id\"}}",
+   "byok": false,
+   "class": "capability_mismatch",
+   "http_status": 400,
+   "rejection": "unsupported_attachment",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: capability_mismatch\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"capability_not_supported\",\"failure_class\":\"capability_mismatch\",\"provider_rejection\":\"unsupported_attachment\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_value\",\"param\":\"max_tokens\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_output_limit",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_output_limit\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_type\",\"param\":\"tool_choice.function\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_tools",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_tools\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_parameter\",\"param\":\"stream_options.include_usage\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_stream",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_stream\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_parameter\",\"param\":7}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_other",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_other\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_value\",\"param\":\"messages[0].content[1].image_url\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_attachment",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_attachment\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_value\",\"param\":\"prompt_cache_key\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_prompt_cache",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_prompt_cache\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_value\",\"param\":\"unheard_of\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_other",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_other\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "{\"error\":{\"type\":\"invalid_request_error\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_request",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_request\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "{\"error\":{\"type\":\"other\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "not json",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "[]",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "{\"error\":\"text\"}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "{\"error\":{\"code\":\"context_length_exceeded\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "context_length_exceeded",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"context_length_exceeded\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "{\"error\":{\"code\":\"model_not_found\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "model_not_found",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"model_not_found\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "{\"error\":{\"code\":\"unsupported_parameter\",\"param\":\"temperature\"}}",
+   "byok": true,
+   "class": "capability_mismatch",
+   "http_status": 400,
+   "rejection": "unsupported_temperature",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: capability_mismatch\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"capability_not_supported\",\"failure_class\":\"capability_mismatch\",\"provider_rejection\":\"unsupported_temperature\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "{\"error\":{\"code\":\"unsupported_parameter\",\"param\":\"messages[2].content[0].file.file_id\"}}",
+   "byok": true,
+   "class": "capability_mismatch",
+   "http_status": 400,
+   "rejection": "unsupported_attachment",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: capability_mismatch\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"capability_not_supported\",\"failure_class\":\"capability_mismatch\",\"provider_rejection\":\"unsupported_attachment\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_value\",\"param\":\"max_tokens\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_output_limit",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_output_limit\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_type\",\"param\":\"tool_choice.function\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_tools",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_tools\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_parameter\",\"param\":\"stream_options.include_usage\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_stream",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_stream\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_parameter\",\"param\":7}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_other",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_other\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_value\",\"param\":\"messages[0].content[1].image_url\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_attachment",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_attachment\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_value\",\"param\":\"prompt_cache_key\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_prompt_cache",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_prompt_cache\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_value\",\"param\":\"unheard_of\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_other",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_other\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "{\"error\":{\"type\":\"invalid_request_error\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_request",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_request\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "{\"error\":{\"type\":\"other\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 400
+  },
+  {
+   "body": "",
+   "byok": false,
+   "class": "invalid_config",
+   "http_status": 503,
+   "rejection": "none",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: invalid_config\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"invalid_route_config\",\"failure_class\":\"invalid_config\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 401
+  },
+  {
+   "body": "",
+   "byok": true,
+   "class": "byok_auth",
+   "http_status": 401,
+   "rejection": "none",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: byok_auth\",\"type\":\"authentication_error\",\"param\":\"provider\",\"code\":\"credential_failure\",\"failure_class\":\"byok_auth\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 401
+  },
+  {
+   "body": "",
+   "byok": false,
+   "class": "provider_402_omi_paid",
+   "http_status": 502,
+   "rejection": "none",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_402_omi_paid\",\"type\":\"api_error\",\"param\":\"provider\",\"code\":\"provider_failure\",\"failure_class\":\"provider_402_omi_paid\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 402
+  },
+  {
+   "body": "",
+   "byok": true,
+   "class": "byok_quota",
+   "http_status": 429,
+   "rejection": "none",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: byok_quota\",\"type\":\"rate_limit_error\",\"param\":\"provider\",\"code\":\"credential_failure\",\"failure_class\":\"byok_quota\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 402
+  },
+  {
+   "body": "",
+   "byok": false,
+   "class": "invalid_config",
+   "http_status": 503,
+   "rejection": "none",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: invalid_config\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"invalid_route_config\",\"failure_class\":\"invalid_config\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 403
+  },
+  {
+   "body": "",
+   "byok": true,
+   "class": "byok_auth",
+   "http_status": 401,
+   "rejection": "none",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: byok_auth\",\"type\":\"authentication_error\",\"param\":\"provider\",\"code\":\"credential_failure\",\"failure_class\":\"byok_auth\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 403
+  },
+  {
+   "body": "",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "not json",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "[]",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "{\"error\":\"text\"}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "{\"error\":{\"code\":\"context_length_exceeded\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "context_length_exceeded",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"context_length_exceeded\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "{\"error\":{\"code\":\"model_not_found\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "model_not_found",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"model_not_found\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "{\"error\":{\"code\":\"unsupported_parameter\",\"param\":\"temperature\"}}",
+   "byok": false,
+   "class": "capability_mismatch",
+   "http_status": 400,
+   "rejection": "unsupported_temperature",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: capability_mismatch\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"capability_not_supported\",\"failure_class\":\"capability_mismatch\",\"provider_rejection\":\"unsupported_temperature\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "{\"error\":{\"code\":\"unsupported_parameter\",\"param\":\"messages[2].content[0].file.file_id\"}}",
+   "byok": false,
+   "class": "capability_mismatch",
+   "http_status": 400,
+   "rejection": "unsupported_attachment",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: capability_mismatch\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"capability_not_supported\",\"failure_class\":\"capability_mismatch\",\"provider_rejection\":\"unsupported_attachment\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_value\",\"param\":\"max_tokens\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_output_limit",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_output_limit\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_type\",\"param\":\"tool_choice.function\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_tools",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_tools\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_parameter\",\"param\":\"stream_options.include_usage\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_stream",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_stream\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_parameter\",\"param\":7}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_other",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_other\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_value\",\"param\":\"messages[0].content[1].image_url\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_attachment",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_attachment\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_value\",\"param\":\"prompt_cache_key\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_prompt_cache",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_prompt_cache\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_value\",\"param\":\"unheard_of\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_other",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_other\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "{\"error\":{\"type\":\"invalid_request_error\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_request",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_request\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "{\"error\":{\"type\":\"other\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "not json",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "[]",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "{\"error\":\"text\"}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "{\"error\":{\"code\":\"context_length_exceeded\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "context_length_exceeded",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"context_length_exceeded\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "{\"error\":{\"code\":\"model_not_found\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "model_not_found",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"model_not_found\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "{\"error\":{\"code\":\"unsupported_parameter\",\"param\":\"temperature\"}}",
+   "byok": true,
+   "class": "capability_mismatch",
+   "http_status": 400,
+   "rejection": "unsupported_temperature",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: capability_mismatch\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"capability_not_supported\",\"failure_class\":\"capability_mismatch\",\"provider_rejection\":\"unsupported_temperature\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "{\"error\":{\"code\":\"unsupported_parameter\",\"param\":\"messages[2].content[0].file.file_id\"}}",
+   "byok": true,
+   "class": "capability_mismatch",
+   "http_status": 400,
+   "rejection": "unsupported_attachment",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: capability_mismatch\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"capability_not_supported\",\"failure_class\":\"capability_mismatch\",\"provider_rejection\":\"unsupported_attachment\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_value\",\"param\":\"max_tokens\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_output_limit",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_output_limit\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_type\",\"param\":\"tool_choice.function\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_tools",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_tools\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_parameter\",\"param\":\"stream_options.include_usage\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_stream",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_stream\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_parameter\",\"param\":7}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_other",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_other\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_value\",\"param\":\"messages[0].content[1].image_url\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_attachment",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_attachment\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_value\",\"param\":\"prompt_cache_key\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_prompt_cache",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_prompt_cache\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_value\",\"param\":\"unheard_of\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_other",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_other\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "{\"error\":{\"type\":\"invalid_request_error\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_request",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_request\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "{\"error\":{\"type\":\"other\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 404
+  },
+  {
+   "body": "",
+   "byok": false,
+   "class": "timeout_before_output",
+   "http_status": 502,
+   "rejection": "none",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: timeout_before_output\",\"type\":\"api_error\",\"param\":\"provider\",\"code\":\"provider_failure\",\"failure_class\":\"timeout_before_output\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 408
+  },
+  {
+   "body": "",
+   "byok": true,
+   "class": "timeout_before_output",
+   "http_status": 401,
+   "rejection": "none",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: timeout_before_output\",\"type\":\"authentication_error\",\"param\":\"provider\",\"code\":\"credential_failure\",\"failure_class\":\"timeout_before_output\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 408
+  },
+  {
+   "body": "",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 409
+  },
+  {
+   "body": "",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 409
+  },
+  {
+   "body": "",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "not json",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "[]",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "{\"error\":\"text\"}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "{\"error\":{\"code\":\"context_length_exceeded\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "context_length_exceeded",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"context_length_exceeded\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "{\"error\":{\"code\":\"model_not_found\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "model_not_found",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"model_not_found\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "{\"error\":{\"code\":\"unsupported_parameter\",\"param\":\"temperature\"}}",
+   "byok": false,
+   "class": "capability_mismatch",
+   "http_status": 400,
+   "rejection": "unsupported_temperature",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: capability_mismatch\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"capability_not_supported\",\"failure_class\":\"capability_mismatch\",\"provider_rejection\":\"unsupported_temperature\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "{\"error\":{\"code\":\"unsupported_parameter\",\"param\":\"messages[2].content[0].file.file_id\"}}",
+   "byok": false,
+   "class": "capability_mismatch",
+   "http_status": 400,
+   "rejection": "unsupported_attachment",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: capability_mismatch\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"capability_not_supported\",\"failure_class\":\"capability_mismatch\",\"provider_rejection\":\"unsupported_attachment\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_value\",\"param\":\"max_tokens\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_output_limit",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_output_limit\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_type\",\"param\":\"tool_choice.function\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_tools",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_tools\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_parameter\",\"param\":\"stream_options.include_usage\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_stream",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_stream\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_parameter\",\"param\":7}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_other",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_other\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_value\",\"param\":\"messages[0].content[1].image_url\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_attachment",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_attachment\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_value\",\"param\":\"prompt_cache_key\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_prompt_cache",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_prompt_cache\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_value\",\"param\":\"unheard_of\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_other",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_other\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "{\"error\":{\"type\":\"invalid_request_error\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_request",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_request\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "{\"error\":{\"type\":\"other\"}}",
+   "byok": false,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "not json",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "[]",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "{\"error\":\"text\"}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "{\"error\":{\"code\":\"context_length_exceeded\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "context_length_exceeded",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"context_length_exceeded\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "{\"error\":{\"code\":\"model_not_found\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "model_not_found",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"model_not_found\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "{\"error\":{\"code\":\"unsupported_parameter\",\"param\":\"temperature\"}}",
+   "byok": true,
+   "class": "capability_mismatch",
+   "http_status": 400,
+   "rejection": "unsupported_temperature",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: capability_mismatch\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"capability_not_supported\",\"failure_class\":\"capability_mismatch\",\"provider_rejection\":\"unsupported_temperature\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "{\"error\":{\"code\":\"unsupported_parameter\",\"param\":\"messages[2].content[0].file.file_id\"}}",
+   "byok": true,
+   "class": "capability_mismatch",
+   "http_status": 400,
+   "rejection": "unsupported_attachment",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: capability_mismatch\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"capability_not_supported\",\"failure_class\":\"capability_mismatch\",\"provider_rejection\":\"unsupported_attachment\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_value\",\"param\":\"max_tokens\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_output_limit",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_output_limit\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_type\",\"param\":\"tool_choice.function\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_tools",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_tools\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_parameter\",\"param\":\"stream_options.include_usage\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_stream",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_stream\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_parameter\",\"param\":7}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_other",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_other\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_value\",\"param\":\"messages[0].content[1].image_url\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_attachment",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_attachment\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_value\",\"param\":\"prompt_cache_key\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_prompt_cache",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_prompt_cache\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "{\"error\":{\"code\":\"invalid_value\",\"param\":\"unheard_of\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_other",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_other\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "{\"error\":{\"type\":\"invalid_request_error\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "invalid_request",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"invalid_request\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "{\"error\":{\"type\":\"other\"}}",
+   "byok": true,
+   "class": "provider_invalid_request",
+   "http_status": 400,
+   "rejection": "other_4xx",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 422
+  },
+  {
+   "body": "",
+   "byok": false,
+   "class": "provider_429_omi_paid",
+   "http_status": 502,
+   "rejection": "none",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_429_omi_paid\",\"type\":\"api_error\",\"param\":\"provider\",\"code\":\"provider_failure\",\"failure_class\":\"provider_429_omi_paid\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 429
+  },
+  {
+   "body": "",
+   "byok": false,
+   "class": "provider_429_omi_paid",
+   "http_status": 502,
+   "rejection": "none",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_429_omi_paid\",\"type\":\"api_error\",\"param\":\"provider\",\"code\":\"provider_failure\",\"failure_class\":\"provider_429_omi_paid\"}}",
+   "retry_after": "7",
+   "retry_after_seconds": 7.0,
+   "status": 429
+  },
+  {
+   "body": "",
+   "byok": false,
+   "class": "provider_429_omi_paid",
+   "http_status": 502,
+   "rejection": "none",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_429_omi_paid\",\"type\":\"api_error\",\"param\":\"provider\",\"code\":\"provider_failure\",\"failure_class\":\"provider_429_omi_paid\"}}",
+   "retry_after": " 12 ",
+   "retry_after_seconds": 12.0,
+   "status": 429
+  },
+  {
+   "body": "",
+   "byok": false,
+   "class": "provider_429_omi_paid",
+   "http_status": 502,
+   "rejection": "none",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_429_omi_paid\",\"type\":\"api_error\",\"param\":\"provider\",\"code\":\"provider_failure\",\"failure_class\":\"provider_429_omi_paid\"}}",
+   "retry_after": "Wed, 21 Oct 2026 07:28:00 GMT",
+   "retry_after_seconds": null,
+   "status": 429
+  },
+  {
+   "body": "",
+   "byok": false,
+   "class": "provider_429_omi_paid",
+   "http_status": 502,
+   "rejection": "none",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_429_omi_paid\",\"type\":\"api_error\",\"param\":\"provider\",\"code\":\"provider_failure\",\"failure_class\":\"provider_429_omi_paid\"}}",
+   "retry_after": "-1",
+   "retry_after_seconds": null,
+   "status": 429
+  },
+  {
+   "body": "",
+   "byok": false,
+   "class": "provider_429_omi_paid",
+   "http_status": 502,
+   "rejection": "none",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_429_omi_paid\",\"type\":\"api_error\",\"param\":\"provider\",\"code\":\"provider_failure\",\"failure_class\":\"provider_429_omi_paid\"}}",
+   "retry_after": "1.5",
+   "retry_after_seconds": null,
+   "status": 429
+  },
+  {
+   "body": "",
+   "byok": true,
+   "class": "byok_rate_limit",
+   "http_status": 429,
+   "rejection": "none",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: byok_rate_limit\",\"type\":\"rate_limit_error\",\"param\":\"provider\",\"code\":\"credential_failure\",\"failure_class\":\"byok_rate_limit\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 429
+  },
+  {
+   "body": "",
+   "byok": true,
+   "class": "byok_rate_limit",
+   "http_status": 429,
+   "rejection": "none",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: byok_rate_limit\",\"type\":\"rate_limit_error\",\"param\":\"provider\",\"code\":\"credential_failure\",\"failure_class\":\"byok_rate_limit\"}}",
+   "retry_after": "7",
+   "retry_after_seconds": 7.0,
+   "status": 429
+  },
+  {
+   "body": "",
+   "byok": true,
+   "class": "byok_rate_limit",
+   "http_status": 429,
+   "rejection": "none",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: byok_rate_limit\",\"type\":\"rate_limit_error\",\"param\":\"provider\",\"code\":\"credential_failure\",\"failure_class\":\"byok_rate_limit\"}}",
+   "retry_after": " 12 ",
+   "retry_after_seconds": 12.0,
+   "status": 429
+  },
+  {
+   "body": "",
+   "byok": true,
+   "class": "byok_rate_limit",
+   "http_status": 429,
+   "rejection": "none",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: byok_rate_limit\",\"type\":\"rate_limit_error\",\"param\":\"provider\",\"code\":\"credential_failure\",\"failure_class\":\"byok_rate_limit\"}}",
+   "retry_after": "Wed, 21 Oct 2026 07:28:00 GMT",
+   "retry_after_seconds": null,
+   "status": 429
+  },
+  {
+   "body": "",
+   "byok": true,
+   "class": "byok_rate_limit",
+   "http_status": 429,
+   "rejection": "none",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: byok_rate_limit\",\"type\":\"rate_limit_error\",\"param\":\"provider\",\"code\":\"credential_failure\",\"failure_class\":\"byok_rate_limit\"}}",
+   "retry_after": "-1",
+   "retry_after_seconds": null,
+   "status": 429
+  },
+  {
+   "body": "",
+   "byok": true,
+   "class": "byok_rate_limit",
+   "http_status": 429,
+   "rejection": "none",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: byok_rate_limit\",\"type\":\"rate_limit_error\",\"param\":\"provider\",\"code\":\"credential_failure\",\"failure_class\":\"byok_rate_limit\"}}",
+   "retry_after": "1.5",
+   "retry_after_seconds": null,
+   "status": 429
+  },
+  {
+   "body": "",
+   "byok": false,
+   "class": "provider_5xx_omi_paid",
+   "http_status": 502,
+   "rejection": "none",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_5xx_omi_paid\",\"type\":\"api_error\",\"param\":\"provider\",\"code\":\"provider_failure\",\"failure_class\":\"provider_5xx_omi_paid\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 500
+  },
+  {
+   "body": "",
+   "byok": true,
+   "class": "provider_5xx_omi_paid",
+   "http_status": 401,
+   "rejection": "none",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_5xx_omi_paid\",\"type\":\"authentication_error\",\"param\":\"provider\",\"code\":\"credential_failure\",\"failure_class\":\"provider_5xx_omi_paid\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 500
+  },
+  {
+   "body": "",
+   "byok": false,
+   "class": "provider_5xx_omi_paid",
+   "http_status": 502,
+   "rejection": "none",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_5xx_omi_paid\",\"type\":\"api_error\",\"param\":\"provider\",\"code\":\"provider_failure\",\"failure_class\":\"provider_5xx_omi_paid\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 502
+  },
+  {
+   "body": "",
+   "byok": true,
+   "class": "provider_5xx_omi_paid",
+   "http_status": 401,
+   "rejection": "none",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_5xx_omi_paid\",\"type\":\"authentication_error\",\"param\":\"provider\",\"code\":\"credential_failure\",\"failure_class\":\"provider_5xx_omi_paid\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 502
+  },
+  {
+   "body": "",
+   "byok": false,
+   "class": "provider_5xx_omi_paid",
+   "http_status": 502,
+   "rejection": "none",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_5xx_omi_paid\",\"type\":\"api_error\",\"param\":\"provider\",\"code\":\"provider_failure\",\"failure_class\":\"provider_5xx_omi_paid\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 503
+  },
+  {
+   "body": "",
+   "byok": true,
+   "class": "provider_5xx_omi_paid",
+   "http_status": 401,
+   "rejection": "none",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_5xx_omi_paid\",\"type\":\"authentication_error\",\"param\":\"provider\",\"code\":\"credential_failure\",\"failure_class\":\"provider_5xx_omi_paid\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 503
+  },
+  {
+   "body": "",
+   "byok": false,
+   "class": "provider_5xx_omi_paid",
+   "http_status": 502,
+   "rejection": "none",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_5xx_omi_paid\",\"type\":\"api_error\",\"param\":\"provider\",\"code\":\"provider_failure\",\"failure_class\":\"provider_5xx_omi_paid\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 529
+  },
+  {
+   "body": "",
+   "byok": true,
+   "class": "provider_5xx_omi_paid",
+   "http_status": 401,
+   "rejection": "none",
+   "response_body": "{\"error\":{\"message\":\"provider request failed: provider_5xx_omi_paid\",\"type\":\"authentication_error\",\"param\":\"provider\",\"code\":\"credential_failure\",\"failure_class\":\"provider_5xx_omi_paid\"}}",
+   "retry_after": null,
+   "retry_after_seconds": null,
+   "status": 529
+  }
+ ],
+ "event_fields": {
+  "keyed": [
+   "actual_model_version",
+   "api_surface",
+   "app_platform",
+   "attempt_id",
+   "cache_field_reported",
+   "cache_mode",
+   "cache_status",
+   "cache_storage_token_seconds",
+   "cache_write_tokens",
+   "cache_write_ttl",
+   "cacheable_prefix_tokens",
+   "cached_input_tokens",
+   "caller",
+   "client_platform",
+   "configured_model",
+   "cost_attribution_status",
+   "cost_basis",
+   "cost_status",
+   "date",
+   "error_class",
+   "estimated_cache_savings_micro_usd",
+   "estimated_cost_micro_usd",
+   "fallback_reason",
+   "feature",
+   "idempotency_environment",
+   "idempotency_scope",
+   "image_count",
+   "image_quality",
+   "image_size",
+   "invocation_id",
+   "lane_id",
+   "occurred_at",
+   "outcome",
+   "output_tokens",
+   "output_tokens_include_reasoning",
+   "payer",
+   "plan_attribution_status",
+   "plan_id",
+   "product_lane",
+   "prompt_tokens",
+   "provider",
+   "provider_response_id",
+   "rate_card_id",
+   "reasoning_tokens",
+   "request_id",
+   "resolved_model",
+   "retry_ordinal",
+   "route_artifact_id",
+   "subscription_tier",
+   "tool_use_prompt_tokens",
+   "total_tokens",
+   "traffic_type",
+   "uncached_input_tokens",
+   "unit_type",
+   "usage_status",
+   "user_uid"
+  ],
+  "no_usage_defaults": {
+   "actual_model_version": null,
+   "api_surface": "openai_chat_completions",
+   "app_platform": null,
+   "cache_field_reported": false,
+   "cache_mode": "none",
+   "cache_status": "not_reported",
+   "cache_storage_token_seconds": 0,
+   "cache_write_tokens": 0,
+   "cache_write_ttl": null,
+   "cacheable_prefix_tokens": 0,
+   "cached_input_tokens": 0,
+   "caller": "backend",
+   "client_platform": null,
+   "configured_model": "gpt-synthetic",
+   "cost_basis": "provider_did_not_report_usage",
+   "cost_status": "unpriced",
+   "error_class": "none",
+   "estimated_cache_savings_micro_usd": null,
+   "estimated_cost_micro_usd": null,
+   "fallback_reason": null,
+   "feature": "conv_structure",
+   "image_count": 0,
+   "image_quality": null,
+   "image_size": null,
+   "lane_id": "unknown",
+   "outcome": "success",
+   "output_tokens": 0,
+   "output_tokens_include_reasoning": false,
+   "payer": "omi",
+   "product_lane": null,
+   "prompt_tokens": 0,
+   "provider": "openai",
+   "provider_response_id": null,
+   "rate_card_id": null,
+   "reasoning_tokens": 0,
+   "request_id": "22222222-2222-4222-8222-222222222222",
+   "resolved_model": null,
+   "retry_ordinal": 1,
+   "route_artifact_id": "route-1",
+   "tool_use_prompt_tokens": 0,
+   "total_tokens": 0,
+   "traffic_type": null,
+   "uncached_input_tokens": 0,
+   "unit_type": "tokens",
+   "usage_status": "not_reported",
+   "user_uid": "uid-test-1"
+  },
+  "unkeyed": [
+   "actual_model_version",
+   "api_surface",
+   "app_platform",
+   "attempt_id",
+   "cache_field_reported",
+   "cache_mode",
+   "cache_status",
+   "cache_storage_token_seconds",
+   "cache_write_tokens",
+   "cache_write_ttl",
+   "cacheable_prefix_tokens",
+   "cached_input_tokens",
+   "caller",
+   "client_platform",
+   "configured_model",
+   "cost_attribution_status",
+   "cost_basis",
+   "cost_status",
+   "date",
+   "error_class",
+   "estimated_cache_savings_micro_usd",
+   "estimated_cost_micro_usd",
+   "fallback_reason",
+   "feature",
+   "image_count",
+   "image_quality",
+   "image_size",
+   "invocation_id",
+   "lane_id",
+   "occurred_at",
+   "outcome",
+   "output_tokens",
+   "output_tokens_include_reasoning",
+   "payer",
+   "plan_attribution_status",
+   "plan_id",
+   "product_lane",
+   "prompt_tokens",
+   "provider",
+   "provider_response_id",
+   "rate_card_id",
+   "reasoning_tokens",
+   "request_id",
+   "resolved_model",
+   "retry_ordinal",
+   "route_artifact_id",
+   "subscription_tier",
+   "tool_use_prompt_tokens",
+   "total_tokens",
+   "traffic_type",
+   "uncached_input_tokens",
+   "unit_type",
+   "usage_status",
+   "user_uid"
+  ]
+ },
+ "request_ids": [
+  {
+   "accepted": true,
+   "header": "0b0e7d5e-3b0a-4c58-9a3e-1f2f4d5e6a7b"
+  },
+  {
+   "accepted": true,
+   "header": "0B0E7D5E-3B0A-4C58-9A3E-1F2F4D5E6A7B"
+  },
+  {
+   "accepted": true,
+   "header": "  0b0e7d5e-3b0a-4c58-9a3e-1f2f4d5e6a7b "
+  },
+  {
+   "accepted": false,
+   "header": "0b0e7d5e3b0a4c589a3e1f2f4d5e6a7b"
+  },
+  {
+   "accepted": false,
+   "header": "{0b0e7d5e-3b0a-4c58-9a3e-1f2f4d5e6a7b}"
+  },
+  {
+   "accepted": false,
+   "header": "urn:uuid:0b0e7d5e-3b0a-4c58-9a3e-1f2f4d5e6a7b"
+  },
+  {
+   "accepted": false,
+   "header": "not-a-uuid"
+  },
+  {
+   "accepted": false,
+   "header": ""
+  },
+  {
+   "accepted": false,
+   "header": "0b0e7d5e-3b0a-4c58-9a3e-1f2f4d5e6a7bx"
+  }
+ ],
+ "scopes": [
+  {
+   "caller": "backend",
+   "document": "[\"prod\",\"backend\",\"uid-test-1\",null,\"0b0e7d5e-3b0a-4c58-9a3e-1f2f4d5e6a7b\"]",
+   "document_id": "74d03f3751064cdfea3e13d2fd888bb18b466ab64622ee1e75c288d1d0f01153",
+   "environment": "prod",
+   "key": "0b0e7d5e-3b0a-4c58-9a3e-1f2f4d5e6a7b",
+   "owner": "uid-test-1",
+   "tenant": null
+  },
+  {
+   "caller": "backend",
+   "document": "[\"dev\",\"backend\",\"uid-test-1\",null,\"0b0e7d5e-3b0a-4c58-9a3e-1f2f4d5e6a7b\"]",
+   "document_id": "268bb7a3109ce35feffd87213431dbba4cdc7c42bb166e93455e4f8ff015494b",
+   "environment": "dev",
+   "key": "0b0e7d5e-3b0a-4c58-9a3e-1f2f4d5e6a7b",
+   "owner": "uid-test-1",
+   "tenant": null
+  },
+  {
+   "caller": "backend",
+   "document": "[\"prod\",\"backend\",\"uid-test-1\",\"tenant-a\",\"0b0e7d5e-3b0a-4c58-9a3e-1f2f4d5e6a7b\"]",
+   "document_id": "dc6f20d11e998f0c124f65ffc3d78db92c42bcfd21be51a4c1c2c146eccff752",
+   "environment": "prod",
+   "key": "0b0e7d5e-3b0a-4c58-9a3e-1f2f4d5e6a7b",
+   "owner": "uid-test-1",
+   "tenant": "tenant-a"
+  },
+  {
+   "caller": "backend",
+   "document": "[\"dev\",\"backend\",\"uid-test-1\",\"tenant-a\",\"0b0e7d5e-3b0a-4c58-9a3e-1f2f4d5e6a7b\"]",
+   "document_id": "7bc4732bbe8339780d867a92528ef24fb612f734465f207afc2490058027f4a8",
+   "environment": "dev",
+   "key": "0b0e7d5e-3b0a-4c58-9a3e-1f2f4d5e6a7b",
+   "owner": "uid-test-1",
+   "tenant": "tenant-a"
+  },
+  {
+   "caller": "omi-web",
+   "document": "[\"prod\",\"omi-web\",\"uid-t\\u00e9st-\\u00e9\",null,\"ffffffff-ffff-ffff-ffff-ffffffffffff\"]",
+   "document_id": "116e2fa95f8ca0228c4add5aa98ddc01989d521c3e91210acdf01885f4a13258",
+   "environment": "prod",
+   "key": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+   "owner": "uid-t\u00e9st-\u00e9",
+   "tenant": null
+  },
+  {
+   "caller": "omi-web",
+   "document": "[\"dev\",\"omi-web\",\"uid-t\\u00e9st-\\u00e9\",null,\"ffffffff-ffff-ffff-ffff-ffffffffffff\"]",
+   "document_id": "cb372a0c6e4c7aaed3ed9dea303c9dd86be896e3a62a2d0ba9ea4ba92687dbf0",
+   "environment": "dev",
+   "key": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+   "owner": "uid-t\u00e9st-\u00e9",
+   "tenant": null
+  },
+  {
+   "owner": ".",
+   "refused": true
+  },
+  {
+   "owner": "..",
+   "refused": true
+  },
+  {
+   "owner": "a/b",
+   "refused": true
+  },
+  {
+   "owner": "__x__",
+   "refused": true
+  },
+  {
+   "owner": null,
+   "refused": true
+  }
+ ],
+ "sse": [
+  {
+   "chunks": [
+    "data: {\"a\":1}\n\n",
+    "data: [DONE]\n\n"
+   ],
+   "events": [
+    [
+     [
+      "message",
+      "{\"a\":1}"
+     ]
+    ],
+    [
+     [
+      "message",
+      "[DONE]"
+     ]
+    ]
+   ]
+  },
+  {
+   "chunks": [
+    "data: {\"a\"",
+    ":1}\r",
+    "\n\r\n",
+    "event: ping\ndata:x\n\n"
+   ],
+   "events": [
+    [],
+    [],
+    [
+     [
+      "message",
+      "{\"a\":1}"
+     ]
+    ],
+    [
+     [
+      "ping",
+      "x"
+     ]
+    ]
+   ]
+  },
+  {
+   "chunks": [
+    "event:  usage \ndata: one\ndata:  two\n: comment\n\n",
+    "data: tail-without-end"
+   ],
+   "events": [
+    [
+     [
+      "usage",
+      "one\ntwo"
+     ]
+    ],
+    []
+   ]
+  },
+  {
+   "chunks": [
+    "data: a\r\rdata: b\n\n",
+    "\r",
+    "\n\n"
+   ],
+   "events": [
+    [
+     [
+      "message",
+      "a"
+     ],
+     [
+      "message",
+      "b"
+     ]
+    ],
+    [],
+    [
+     [
+      "message",
+      ""
+     ]
+    ]
+   ]
+  },
+  {
+   "chunks": [
+    "\n\n",
+    "event:\ndata:\n\n"
+   ],
+   "events": [
+    [
+     [
+      "message",
+      ""
+     ]
+    ],
+    [
+     [
+      "message",
+      ""
+     ]
+    ]
+   ]
+  },
+  {
+   "chunks": [
+    "data: caf\u00e9 \u00a0x\n\n"
+   ],
+   "events": [
+    [
+     [
+      "message",
+      "caf\u00e9 \u00a0x"
+     ]
+    ]
+   ]
+  }
+ ],
+ "usage": {
+  "cache": [
+   {
+    "mode": "implicit",
+    "request": "{}",
+    "requested": false
+   },
+   {
+    "mode": "implicit",
+    "request": "{\"prompt_cache_key\": \"  \"}",
+    "requested": false
+   },
+   {
+    "mode": "implicit",
+    "request": "{\"prompt_cache_key\": \"k\"}",
+    "requested": true
+   },
+   {
+    "mode": "none",
+    "request": "{\"prompt_cache_key\": \"k\", \"prompt_cache_options\": {\"mode\": \"explicit\", \"ttl\": \"30m\"}}",
+    "requested": false
+   },
+   {
+    "mode": "explicit",
+    "request": "{\"prompt_cache_key\": \"k\", \"prompt_cache_options\": {\"mode\": \"explicit\", \"ttl\": \"30m\"}, \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"t\", \"prompt_cache_breakpoint\": {\"mode\": \"explicit\"}}]}]}",
+    "requested": true
+   },
+   {
+    "mode": "none",
+    "request": "{\"prompt_cache_options\": {\"mode\": \"explicit\", \"ttl\": \"30m\"}}",
+    "requested": false
+   },
+   {
+    "mode": "explicit",
+    "request": "{\"prompt_cache_key\": \"k\", \"prompt_cache_options\": {\"mode\": \"explicit\", \"ttl\": \"5m\"}}",
+    "requested": true
+   }
+  ],
+  "chat": [
+   {
+    "cache_requested": false,
+    "complete": false,
+    "has_usage": false,
+    "model_version": null,
+    "response": "{\"id\": \"chatcmpl_fake\", \"model\": \"gpt-synthetic\"}",
+    "response_id": "chatcmpl_fake",
+    "traffic_type": null,
+    "usage": null
+   },
+   {
+    "cache_requested": true,
+    "complete": false,
+    "has_usage": false,
+    "model_version": null,
+    "response": "{\"id\": \"chatcmpl_fake\", \"model\": \"gpt-synthetic\"}",
+    "response_id": "chatcmpl_fake",
+    "traffic_type": null,
+    "usage": null
+   },
+   {
+    "cache_requested": false,
+    "complete": false,
+    "has_usage": false,
+    "model_version": "m",
+    "response": "{\"id\": \" r1 \", \"model\": \"m\", \"service_tier\": \"flex\", \"usage\": {}}",
+    "response_id": "r1",
+    "traffic_type": "flex",
+    "usage": null
+   },
+   {
+    "cache_requested": true,
+    "complete": false,
+    "has_usage": false,
+    "model_version": "m",
+    "response": "{\"id\": \" r1 \", \"model\": \"m\", \"service_tier\": \"flex\", \"usage\": {}}",
+    "response_id": "r1",
+    "traffic_type": "flex",
+    "usage": null
+   },
+   {
+    "cache_requested": false,
+    "complete": true,
+    "has_usage": true,
+    "model_version": "m",
+    "response": "{\"id\": \"r2\", \"model\": \"m\", \"usage\": {\"prompt_tokens\": 10, \"completion_tokens\": 5, \"total_tokens\": 15}}",
+    "response_id": "r2",
+    "traffic_type": null,
+    "usage": {
+     "cache_status": "not_reported",
+     "cache_write_tokens": 0,
+     "cache_write_ttl": null,
+     "cached_input_tokens": 0,
+     "output_tokens": 5,
+     "prompt_tokens": 10,
+     "reasoning_tokens": 0,
+     "total_tokens": 15,
+     "uncached_input_tokens": 10
+    }
+   },
+   {
+    "cache_requested": true,
+    "complete": true,
+    "has_usage": true,
+    "model_version": "m",
+    "response": "{\"id\": \"r2\", \"model\": \"m\", \"usage\": {\"prompt_tokens\": 10, \"completion_tokens\": 5, \"total_tokens\": 15}}",
+    "response_id": "r2",
+    "traffic_type": null,
+    "usage": {
+     "cache_status": "not_reported",
+     "cache_write_tokens": 0,
+     "cache_write_ttl": null,
+     "cached_input_tokens": 0,
+     "output_tokens": 5,
+     "prompt_tokens": 10,
+     "reasoning_tokens": 0,
+     "total_tokens": 15,
+     "uncached_input_tokens": 10
+    }
+   },
+   {
+    "cache_requested": false,
+    "complete": true,
+    "has_usage": true,
+    "model_version": "m",
+    "response": "{\"id\": \"r3\", \"model\": \"m\", \"usage\": {\"prompt_tokens\": 10, \"completion_tokens\": 5}}",
+    "response_id": "r3",
+    "traffic_type": null,
+    "usage": {
+     "cache_status": "not_reported",
+     "cache_write_tokens": 0,
+     "cache_write_ttl": null,
+     "cached_input_tokens": 0,
+     "output_tokens": 5,
+     "prompt_tokens": 10,
+     "reasoning_tokens": 0,
+     "total_tokens": 15,
+     "uncached_input_tokens": 10
+    }
+   },
+   {
+    "cache_requested": true,
+    "complete": true,
+    "has_usage": true,
+    "model_version": "m",
+    "response": "{\"id\": \"r3\", \"model\": \"m\", \"usage\": {\"prompt_tokens\": 10, \"completion_tokens\": 5}}",
+    "response_id": "r3",
+    "traffic_type": null,
+    "usage": {
+     "cache_status": "not_reported",
+     "cache_write_tokens": 0,
+     "cache_write_ttl": null,
+     "cached_input_tokens": 0,
+     "output_tokens": 5,
+     "prompt_tokens": 10,
+     "reasoning_tokens": 0,
+     "total_tokens": 15,
+     "uncached_input_tokens": 10
+    }
+   },
+   {
+    "cache_requested": false,
+    "complete": false,
+    "has_usage": true,
+    "model_version": "m",
+    "response": "{\"id\": \"r4\", \"model\": \"m\", \"usage\": {\"input_tokens\": 10, \"output_tokens\": 5, \"total_tokens\": 16}}",
+    "response_id": "r4",
+    "traffic_type": null,
+    "usage": {
+     "cache_status": "not_reported",
+     "cache_write_tokens": 0,
+     "cache_write_ttl": null,
+     "cached_input_tokens": 0,
+     "output_tokens": 5,
+     "prompt_tokens": 10,
+     "reasoning_tokens": 0,
+     "total_tokens": 16,
+     "uncached_input_tokens": 10
+    }
+   },
+   {
+    "cache_requested": true,
+    "complete": false,
+    "has_usage": true,
+    "model_version": "m",
+    "response": "{\"id\": \"r4\", \"model\": \"m\", \"usage\": {\"input_tokens\": 10, \"output_tokens\": 5, \"total_tokens\": 16}}",
+    "response_id": "r4",
+    "traffic_type": null,
+    "usage": {
+     "cache_status": "not_reported",
+     "cache_write_tokens": 0,
+     "cache_write_ttl": null,
+     "cached_input_tokens": 0,
+     "output_tokens": 5,
+     "prompt_tokens": 10,
+     "reasoning_tokens": 0,
+     "total_tokens": 16,
+     "uncached_input_tokens": 10
+    }
+   },
+   {
+    "cache_requested": false,
+    "complete": true,
+    "has_usage": true,
+    "model_version": "m",
+    "response": "{\"id\": \"r5\", \"model\": \"m\", \"usage\": {\"prompt_tokens\": 100, \"completion_tokens\": 20, \"total_tokens\": 120, \"prompt_tokens_details\": {\"cached_tokens\": 100}, \"completion_tokens_details\": {\"reasoning_tokens\": 7}}}",
+    "response_id": "r5",
+    "traffic_type": null,
+    "usage": {
+     "cache_status": "hit",
+     "cache_write_tokens": 0,
+     "cache_write_ttl": null,
+     "cached_input_tokens": 100,
+     "output_tokens": 20,
+     "prompt_tokens": 100,
+     "reasoning_tokens": 7,
+     "total_tokens": 120,
+     "uncached_input_tokens": 0
+    }
+   },
+   {
+    "cache_requested": true,
+    "complete": true,
+    "has_usage": true,
+    "model_version": "m",
+    "response": "{\"id\": \"r5\", \"model\": \"m\", \"usage\": {\"prompt_tokens\": 100, \"completion_tokens\": 20, \"total_tokens\": 120, \"prompt_tokens_details\": {\"cached_tokens\": 100}, \"completion_tokens_details\": {\"reasoning_tokens\": 7}}}",
+    "response_id": "r5",
+    "traffic_type": null,
+    "usage": {
+     "cache_status": "hit",
+     "cache_write_tokens": 0,
+     "cache_write_ttl": null,
+     "cached_input_tokens": 100,
+     "output_tokens": 20,
+     "prompt_tokens": 100,
+     "reasoning_tokens": 7,
+     "total_tokens": 120,
+     "uncached_input_tokens": 0
+    }
+   },
+   {
+    "cache_requested": false,
+    "complete": true,
+    "has_usage": true,
+    "model_version": "m",
+    "response": "{\"id\": \"r6\", \"model\": \"m\", \"usage\": {\"prompt_tokens\": 100, \"completion_tokens\": 20, \"prompt_tokens_details\": {\"cached_tokens\": 40, \"cache_write_tokens\": 30}}}",
+    "response_id": "r6",
+    "traffic_type": null,
+    "usage": {
+     "cache_status": "partial_hit",
+     "cache_write_tokens": 30,
+     "cache_write_ttl": "30m",
+     "cached_input_tokens": 40,
+     "output_tokens": 20,
+     "prompt_tokens": 100,
+     "reasoning_tokens": 0,
+     "total_tokens": 120,
+     "uncached_input_tokens": 30
+    }
+   },
+   {
+    "cache_requested": true,
+    "complete": true,
+    "has_usage": true,
+    "model_version": "m",
+    "response": "{\"id\": \"r6\", \"model\": \"m\", \"usage\": {\"prompt_tokens\": 100, \"completion_tokens\": 20, \"prompt_tokens_details\": {\"cached_tokens\": 40, \"cache_write_tokens\": 30}}}",
+    "response_id": "r6",
+    "traffic_type": null,
+    "usage": {
+     "cache_status": "partial_hit",
+     "cache_write_tokens": 30,
+     "cache_write_ttl": "30m",
+     "cached_input_tokens": 40,
+     "output_tokens": 20,
+     "prompt_tokens": 100,
+     "reasoning_tokens": 0,
+     "total_tokens": 120,
+     "uncached_input_tokens": 30
+    }
+   },
+   {
+    "cache_requested": false,
+    "complete": true,
+    "has_usage": true,
+    "model_version": "m",
+    "response": "{\"id\": \"r7\", \"model\": \"m\", \"usage\": {\"prompt_tokens\": 100, \"completion_tokens\": 1, \"prompt_tokens_details\": {\"cached_tokens\": 0}}}",
+    "response_id": "r7",
+    "traffic_type": null,
+    "usage": {
+     "cache_status": "no_cache_read_observed",
+     "cache_write_tokens": 0,
+     "cache_write_ttl": null,
+     "cached_input_tokens": 0,
+     "output_tokens": 1,
+     "prompt_tokens": 100,
+     "reasoning_tokens": 0,
+     "total_tokens": 101,
+     "uncached_input_tokens": 100
+    }
+   },
+   {
+    "cache_requested": true,
+    "complete": true,
+    "has_usage": true,
+    "model_version": "m",
+    "response": "{\"id\": \"r7\", \"model\": \"m\", \"usage\": {\"prompt_tokens\": 100, \"completion_tokens\": 1, \"prompt_tokens_details\": {\"cached_tokens\": 0}}}",
+    "response_id": "r7",
+    "traffic_type": null,
+    "usage": {
+     "cache_status": "miss",
+     "cache_write_tokens": 0,
+     "cache_write_ttl": null,
+     "cached_input_tokens": 0,
+     "output_tokens": 1,
+     "prompt_tokens": 100,
+     "reasoning_tokens": 0,
+     "total_tokens": 101,
+     "uncached_input_tokens": 100
+    }
+   },
+   {
+    "cache_requested": false,
+    "complete": false,
+    "has_usage": true,
+    "model_version": "m",
+    "response": "{\"id\": \"r8\", \"model\": \"m\", \"usage\": {\"prompt_tokens\": 5, \"completion_tokens\": 1, \"prompt_tokens_details\": {\"cached_tokens\": 500}}}",
+    "response_id": "r8",
+    "traffic_type": null,
+    "usage": {
+     "cache_status": "hit",
+     "cache_write_tokens": 0,
+     "cache_write_ttl": null,
+     "cached_input_tokens": 5,
+     "output_tokens": 1,
+     "prompt_tokens": 5,
+     "reasoning_tokens": 0,
+     "total_tokens": 6,
+     "uncached_input_tokens": 0
+    }
+   },
+   {
+    "cache_requested": true,
+    "complete": false,
+    "has_usage": true,
+    "model_version": "m",
+    "response": "{\"id\": \"r8\", \"model\": \"m\", \"usage\": {\"prompt_tokens\": 5, \"completion_tokens\": 1, \"prompt_tokens_details\": {\"cached_tokens\": 500}}}",
+    "response_id": "r8",
+    "traffic_type": null,
+    "usage": {
+     "cache_status": "hit",
+     "cache_write_tokens": 0,
+     "cache_write_ttl": null,
+     "cached_input_tokens": 5,
+     "output_tokens": 1,
+     "prompt_tokens": 5,
+     "reasoning_tokens": 0,
+     "total_tokens": 6,
+     "uncached_input_tokens": 0
+    }
+   },
+   {
+    "cache_requested": false,
+    "complete": false,
+    "has_usage": true,
+    "model_version": "m",
+    "response": "{\"id\": \"r9\", \"model\": \"m\", \"usage\": {\"prompt_tokens\": true, \"completion_tokens\": 2.9, \"total_tokens\": -4}}",
+    "response_id": "r9",
+    "traffic_type": null,
+    "usage": {
+     "cache_status": "not_reported",
+     "cache_write_tokens": 0,
+     "cache_write_ttl": null,
+     "cached_input_tokens": 0,
+     "output_tokens": 2,
+     "prompt_tokens": 0,
+     "reasoning_tokens": 0,
+     "total_tokens": 2,
+     "uncached_input_tokens": 0
+    }
+   },
+   {
+    "cache_requested": true,
+    "complete": false,
+    "has_usage": true,
+    "model_version": "m",
+    "response": "{\"id\": \"r9\", \"model\": \"m\", \"usage\": {\"prompt_tokens\": true, \"completion_tokens\": 2.9, \"total_tokens\": -4}}",
+    "response_id": "r9",
+    "traffic_type": null,
+    "usage": {
+     "cache_status": "not_reported",
+     "cache_write_tokens": 0,
+     "cache_write_ttl": null,
+     "cached_input_tokens": 0,
+     "output_tokens": 2,
+     "prompt_tokens": 0,
+     "reasoning_tokens": 0,
+     "total_tokens": 2,
+     "uncached_input_tokens": 0
+    }
+   },
+   {
+    "cache_requested": false,
+    "complete": false,
+    "has_usage": true,
+    "model_version": "m",
+    "response": "{\"id\": \"r10\", \"model\": \"m\", \"usage\": {\"prompt_tokens\": 3, \"completion_tokens\": 4, \"prompt_tokens_details\": null}}",
+    "response_id": "r10",
+    "traffic_type": null,
+    "usage": {
+     "cache_status": "not_reported",
+     "cache_write_tokens": 0,
+     "cache_write_ttl": null,
+     "cached_input_tokens": 0,
+     "output_tokens": 4,
+     "prompt_tokens": 3,
+     "reasoning_tokens": 0,
+     "total_tokens": 7,
+     "uncached_input_tokens": 3
+    }
+   },
+   {
+    "cache_requested": true,
+    "complete": false,
+    "has_usage": true,
+    "model_version": "m",
+    "response": "{\"id\": \"r10\", \"model\": \"m\", \"usage\": {\"prompt_tokens\": 3, \"completion_tokens\": 4, \"prompt_tokens_details\": null}}",
+    "response_id": "r10",
+    "traffic_type": null,
+    "usage": {
+     "cache_status": "not_reported",
+     "cache_write_tokens": 0,
+     "cache_write_ttl": null,
+     "cached_input_tokens": 0,
+     "output_tokens": 4,
+     "prompt_tokens": 3,
+     "reasoning_tokens": 0,
+     "total_tokens": 7,
+     "uncached_input_tokens": 3
+    }
+   },
+   {
+    "cache_requested": false,
+    "complete": false,
+    "has_usage": true,
+    "model_version": "m",
+    "response": "{\"id\": \"r11\", \"model\": \"m\", \"usage\": {\"prompt_tokens\": 3, \"input_tokens\": 4, \"completion_tokens\": 1}}",
+    "response_id": "r11",
+    "traffic_type": null,
+    "usage": {
+     "cache_status": "not_reported",
+     "cache_write_tokens": 0,
+     "cache_write_ttl": null,
+     "cached_input_tokens": 0,
+     "output_tokens": 1,
+     "prompt_tokens": 3,
+     "reasoning_tokens": 0,
+     "total_tokens": 4,
+     "uncached_input_tokens": 3
+    }
+   },
+   {
+    "cache_requested": true,
+    "complete": false,
+    "has_usage": true,
+    "model_version": "m",
+    "response": "{\"id\": \"r11\", \"model\": \"m\", \"usage\": {\"prompt_tokens\": 3, \"input_tokens\": 4, \"completion_tokens\": 1}}",
+    "response_id": "r11",
+    "traffic_type": null,
+    "usage": {
+     "cache_status": "not_reported",
+     "cache_write_tokens": 0,
+     "cache_write_ttl": null,
+     "cached_input_tokens": 0,
+     "output_tokens": 1,
+     "prompt_tokens": 3,
+     "reasoning_tokens": 0,
+     "total_tokens": 4,
+     "uncached_input_tokens": 3
+    }
+   },
+   {
+    "cache_requested": false,
+    "complete": false,
+    "has_usage": true,
+    "model_version": "m",
+    "response": "{\"id\": \"r12\", \"model\": \"m\", \"usage\": {\"prompt_tokens\": 3, \"completion_tokens\": 1, \"completion_tokens_details\": {\"reasoning_tokens\": 9}}}",
+    "response_id": "r12",
+    "traffic_type": null,
+    "usage": {
+     "cache_status": "not_reported",
+     "cache_write_tokens": 0,
+     "cache_write_ttl": null,
+     "cached_input_tokens": 0,
+     "output_tokens": 1,
+     "prompt_tokens": 3,
+     "reasoning_tokens": 9,
+     "total_tokens": 4,
+     "uncached_input_tokens": 3
+    }
+   },
+   {
+    "cache_requested": true,
+    "complete": false,
+    "has_usage": true,
+    "model_version": "m",
+    "response": "{\"id\": \"r12\", \"model\": \"m\", \"usage\": {\"prompt_tokens\": 3, \"completion_tokens\": 1, \"completion_tokens_details\": {\"reasoning_tokens\": 9}}}",
+    "response_id": "r12",
+    "traffic_type": null,
+    "usage": {
+     "cache_status": "not_reported",
+     "cache_write_tokens": 0,
+     "cache_write_ttl": null,
+     "cached_input_tokens": 0,
+     "output_tokens": 1,
+     "prompt_tokens": 3,
+     "reasoning_tokens": 9,
+     "total_tokens": 4,
+     "uncached_input_tokens": 3
+    }
+   },
+   {
+    "cache_requested": false,
+    "complete": false,
+    "has_usage": true,
+    "model_version": null,
+    "response": "{\"id\": 7, \"model\": \"  \", \"usage\": {\"total_tokens\": 9}}",
+    "response_id": null,
+    "traffic_type": null,
+    "usage": {
+     "cache_status": "not_reported",
+     "cache_write_tokens": 0,
+     "cache_write_ttl": null,
+     "cached_input_tokens": 0,
+     "output_tokens": 0,
+     "prompt_tokens": 0,
+     "reasoning_tokens": 0,
+     "total_tokens": 9,
+     "uncached_input_tokens": 0
+    }
+   },
+   {
+    "cache_requested": true,
+    "complete": false,
+    "has_usage": true,
+    "model_version": null,
+    "response": "{\"id\": 7, \"model\": \"  \", \"usage\": {\"total_tokens\": 9}}",
+    "response_id": null,
+    "traffic_type": null,
+    "usage": {
+     "cache_status": "not_reported",
+     "cache_write_tokens": 0,
+     "cache_write_ttl": null,
+     "cached_input_tokens": 0,
+     "output_tokens": 0,
+     "prompt_tokens": 0,
+     "reasoning_tokens": 0,
+     "total_tokens": 9,
+     "uncached_input_tokens": 0
+    }
+   },
+   {
+    "cache_requested": false,
+    "complete": false,
+    "has_usage": false,
+    "model_version": null,
+    "response": "{\"usage\": \"none\"}",
+    "response_id": null,
+    "traffic_type": null,
+    "usage": null
+   },
+   {
+    "cache_requested": true,
+    "complete": false,
+    "has_usage": false,
+    "model_version": null,
+    "response": "{\"usage\": \"none\"}",
+    "response_id": null,
+    "traffic_type": null,
+    "usage": null
+   }
+  ],
+  "embedding": [
+   {
+    "complete": false,
+    "usage": "{}"
+   },
+   {
+    "complete": true,
+    "usage": "{\"prompt_tokens\": 4}"
+   },
+   {
+    "complete": true,
+    "usage": "{\"prompt_tokens\": 4, \"total_tokens\": 4}"
+   },
+   {
+    "complete": false,
+    "usage": "{\"prompt_tokens\": 4, \"total_tokens\": 5}"
+   },
+   {
+    "complete": false,
+    "usage": "{\"prompt_tokens\": -1}"
+   },
+   {
+    "complete": false,
+    "usage": "{\"prompt_tokens\": true}"
+   },
+   {
+    "complete": false,
+    "usage": "{\"prompt_tokens\": 4, \"total_tokens\": null}"
+   }
+  ]
+ }
+}

@@ -11,10 +11,7 @@ import (
 
 // ClaimRefresh binds the survivor revision to the current donor job epoch.
 func (s Store) ClaimRefresh(ctx context.Context, g queue.Guarded, claim finalization.Claim, result finalization.SmartAbsorbResult) error {
-	if err := s.updateRefresh(ctx, g, claim, result, false); err != nil {
-		return err
-	}
-	return s.RepointEpisode(ctx, g, claim, result)
+	return s.updateRefresh(ctx, g, claim, result, false)
 }
 
 // CheckpointRefresh records that the currently owned revision was processed.
@@ -26,7 +23,7 @@ func (s Store) updateRefresh(ctx context.Context, g queue.Guarded, claim finaliz
 	if result.Survivor.Owner != claim.Intent.Ref.Owner || result.Revision <= 0 || result.Survivor.ID == claim.Intent.Ref.ID {
 		return finalization.ErrInvalid
 	}
-	return s.withJob(ctx, g, claim, func(tx *docstore.Tx, _ docstore.Ref, job document, now time.Time) error {
+	return s.withJob(ctx, g, claim, "smart_refresh", func(tx *docstore.Tx, _ jobTarget, job document, now time.Time, _ boundReader) error {
 		if !owns(job, claim) || !field[time.Time](job, "lease_expires_at").After(now) {
 			return queue.ErrLease
 		}

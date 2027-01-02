@@ -118,7 +118,7 @@ def test_a_deferred_summary_skips_the_gpu_checks_but_spends_the_day_and_fleet():
 
 def counts(fresh=0, recent=0, deep=0):
     table = {int(Priority.FRESH): fresh, int(Priority.RECENT): recent, int(Priority.DEEP): deep}
-    return lambda priority, now: table[priority]
+    return lambda priority, now, cap=None, since=None: table[priority]
 
 
 @pytest.mark.parametrize(
@@ -135,12 +135,44 @@ def test_idle_is_the_ready_count_below_the_replica_floor(fresh, recent, deep, ex
     assert release.IdleGate(counts(fresh, recent, deep), clock=lambda: NOW).idle() is expected
 
 
+def test_idle_fast_path_skips_claimable_probe_when_raw_counts_below_limits():
+    probe = Mock(return_value=False)
+    gate = release.IdleGate(counts(fresh=10, recent=10, deep=5), clock=lambda: NOW, claimable_idle=probe)
+    assert gate.idle() is True
+    probe.assert_not_called()
+
+
+@pytest.mark.parametrize('probe_answer', [True, False])
+def test_idle_uses_claimable_probe_when_raw_counts_exceed_limit(probe_answer):
+    # #27923: queues parked behind privacy-refused heads inflate raw RECENT ready counts even when
+    # their units came due within the last 24h; the bounded claimable probe decides instead.
+    probe = Mock(return_value=probe_answer)
+    gate = release.IdleGate(
+        counts(recent=IDLE_MAX_FRESH_RECENT_READY + 1),
+        clock=lambda: NOW,
+        claimable_idle=probe,
+    )
+    assert gate.idle() is probe_answer
+    probe.assert_called_once_with(NOW)
+
+
+def test_idle_claimable_probe_failure_fails_closed():
+    probe = Mock(side_effect=RuntimeError('point budget'))
+    gate = release.IdleGate(
+        counts(recent=IDLE_MAX_FRESH_RECENT_READY + 1),
+        clock=lambda: NOW,
+        claimable_idle=probe,
+    )
+    assert gate.idle() is False
+    probe.assert_called_once_with(NOW)
+
+
 def test_idle_bound_cannot_scale_the_four_replica_floor():
     assert IDLE_MAX_FRESH_RECENT_READY + IDLE_MAX_DEEP_READY < 4 * 32
 
 
 def test_idle_sample_failure_with_no_history_is_not_idle():
-    def broken(priority, now):
+    def broken(priority, now, cap=None, since=None):
         raise RuntimeError('no index')
 
     assert release.IdleGate(broken, clock=lambda: NOW).idle() is False
@@ -157,7 +189,7 @@ def test_idle_keeps_a_recent_answer_through_a_failure_then_closes():
     clock = {'now': NOW}
     healthy = {'ok': True}
 
-    def count(priority, now):
+    def count(priority, now, cap=None, since=None):
         if not healthy['ok']:
             raise RuntimeError('unavailable')
         return 0

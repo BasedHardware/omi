@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import logging
 import wave
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -11,9 +12,13 @@ from fastapi.responses import JSONResponse, StreamingResponse, RedirectResponse
 from pydub import AudioSegment
 
 from config.repeat_work import playback_on_demand
+from models.playback_spans import InvalidPackedSpans, unpack_audio_file
+from config.playback_index import read_mode
 from config.pusher_record import close_fast_path_enabled
+from utils.sync.playback_index_demand import derive_on_open
 from utils.other.gcs_read_reuse import ReadMemo
 from utils.other.playback_identity import resolve_sources, validate_sources
+from database import conversations as conversations_db
 from utils.cloud_tasks import is_audio_merge_dispatch_enabled
 from utils.executors import postprocess_executor, storage_executor, submit_with_context
 from utils.other.storage import (
@@ -38,6 +43,8 @@ logger = logging.getLogger(__name__)
 
 AUDIO_SAMPLE_RATE = 16000
 AUDIO_URLS_POLL_AFTER_MS = 3000
+PCM_FIXED_LENGTH_LIMIT = 32 * 1024 * 1024
+PCM_STREAM_CHUNK_SIZE = 256 * 1024
 
 
 def _has_recording_pieces(conversation: dict[str, Any] | None) -> bool:
@@ -165,29 +172,59 @@ def _run_parallel_precache(
             logger.error(f"Error in parallel {error_label}: {e}")
 
 
+def _unpack_files(files: list[dict[str, Any]]) -> Iterator[dict[str, Any] | None]:
+    for file in files:
+        try:
+            yield unpack_audio_file(file)
+        except InvalidPackedSpans:
+            yield None
+
+
 def precache_audio_files(
-    uid: str, conversation_id: str, audio_files: list[dict[str, Any]], *, playback_epoch: str | None = None
+    uid: str,
+    conversation_id: str,
+    audio_files: list[dict[str, Any]],
+    *,
+    playback_epoch: str | None = None,
+    _recursive: bool = False,
 ) -> dict[str, Any]:
+    playable = [file for file in _unpack_files(audio_files) if file is not None]
+    if audio_files and not playable:
+        return {'status': 'unavailable', 'message': 'sound unavailable'}
+    audio_files = playable
+    if not _recursive and read_mode() != 'off':
+        snapshot = conversations_db.get_conversation_raw_snapshot(
+            uid, conversation_id, field_paths=['audio_files', 'recording_pieces', 'deleted']
+        ) or {'audio_files': audio_files}
+        derive_on_open(uid, conversation_id, snapshot, 'precache')
+        audio_files = snapshot.get('audio_files') or audio_files
     if any(af.get('recording_id') for af in audio_files):
         from utils.conversations.v3.audio import resolve
-        from database import conversations as conversations_db
 
         owner = conversations_db.get_conversation(uid, conversation_id)
         if not owner or owner.get('deleted') or owner.get('is_locked'):
             raise HTTPException(404, 'Conversation not found')
+        count = 0
         for alias in audio_files:
-            rid, original, recording = resolve(uid, owner, alias)
+            try:
+                rid, original, recording = resolve(uid, owner, alias)
+            except InvalidPackedSpans:
+                continue
+            count += 1
             precache_audio_files(
                 uid,
                 rid,
                 [original],
+                _recursive=True,
                 **(
                     {'playback_epoch': recording['playback_eager_epoch']}
                     if recording.get('playback_eager_epoch')
                     else {}
                 ),
             )
-        return {'status': 'started', 'audio_file_count': len(audio_files)}
+        if not count:
+            return {'status': 'unavailable', 'message': 'sound unavailable'}
+        return {'status': 'started', 'audio_file_count': count}
     if not audio_files:
         return {"status": "no_audio", "message": "No audio files in conversation"}
 
@@ -301,6 +338,8 @@ def _get_audio_urls_via_artifacts(
     conversation_id: str,
     audio_files: list[dict[str, Any]],
     conversation: dict[str, Any] | None = None,
+    *,
+    combined: bool = True,
 ) -> dict[str, Any]:
     """Artifact-backed /urls: a pure metadata read that never merges in-request.
 
@@ -364,7 +403,11 @@ def _get_audio_urls_via_artifacts(
             **({'playback_epoch': epoch} if epoch else {}),
         )
 
-    conversation_audio = _conversation_audio_urls_entry(uid, conversation_id, audio_files, conversation)
+    conversation_audio = (
+        _conversation_audio_urls_entry(uid, conversation_id, audio_files, conversation)
+        if combined
+        else {'status': 'unavailable'}
+    )
 
     return {
         "audio_files": result,
@@ -450,6 +493,10 @@ def get_audio_signed_urls(
     audio_files: list[dict[str, Any]],
     conversation: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    derived = None
+    if conversation is not None:
+        derived = derive_on_open(uid, conversation_id, conversation, 'urls')
+        audio_files = conversation.get('audio_files') or audio_files
     if _has_recording_pieces(conversation) or any(af.get('recording_id') for af in audio_files):
         from utils.conversations.v3.audio import playback_snapshot
         from database import conversations as conversations_db
@@ -458,6 +505,36 @@ def get_audio_signed_urls(
         if not owner or owner.get('deleted'):
             raise HTTPException(404, 'Conversation not found')
         owner = playback_snapshot(uid, owner)
+        parts = owner['_v3_playback_parts']
+        if any(part.get('damaged') for part in parts) or (
+            not parts and any(f is None for f in _unpack_files(owner.get('audio_files') or []))
+        ):
+            # Only the window-trimmed artifact is safe on a card. Never sign the covering source file.
+            usable = {(p['recording_id'], p['source']['id']) for p in parts if p.get('intervals')}
+            entry = (
+                _conversation_audio_urls_entry(uid, conversation_id, owner['audio_files'], owner)
+                if usable
+                else {'status': 'unavailable'}
+            )
+            result = []
+            for af in owner.get('audio_files') or []:
+                key = (af.get('recording_id') or conversation_id, af.get('recording_file_id') or af['id'])
+                if key in usable and entry['status'] == 'cached':
+                    continue  # The client plays the trimmed artifact once, using its own timeline.
+                item = entry if key in usable else {}
+                result.append(
+                    {
+                        'id': af['id'],
+                        'status': item.get('status', 'unavailable'),
+                        'signed_url': None,
+                        'duration': af.get('duration', 0),
+                    }
+                )
+            return {
+                'audio_files': result,
+                'conversation_audio': entry,
+                'poll_after_ms': AUDIO_URLS_POLL_AFTER_MS if entry.get('status') == 'pending' else None,
+            }
         entry = _conversation_audio_urls_entry(uid, conversation_id, owner.get('audio_files') or [], owner)
         return {
             'audio_files': (
@@ -472,6 +549,8 @@ def get_audio_signed_urls(
             'poll_after_ms': AUDIO_URLS_POLL_AFTER_MS if entry['status'] == 'pending' else None,
         }
     if not audio_files:
+        if read_mode() == 'serve' and derived == 'pending':
+            return {'audio_files': [], 'poll_after_ms': 5000}
         if (
             close_fast_path_enabled()
             and conversation
@@ -498,10 +577,29 @@ def get_audio_signed_urls(
         if not audio_files:
             return {"audio_files": []}
 
-    if is_audio_merge_dispatch_enabled():
-        return _get_audio_urls_via_artifacts(uid, conversation_id, audio_files, conversation)
-
-    return _get_audio_urls_inline(uid, conversation_id, audio_files)
+    expanded = list(_unpack_files(audio_files))
+    playable = [f for f in expanded if f is not None]
+    damaged = len(playable) != len(audio_files)
+    if not playable:
+        result = {'audio_files': []}
+    elif is_audio_merge_dispatch_enabled():
+        result = _get_audio_urls_via_artifacts(uid, conversation_id, playable, conversation, combined=not damaged)
+    else:
+        result = _get_audio_urls_inline(uid, conversation_id, playable)
+    if damaged:
+        # Reinsert placeholders at their original positions, including for duplicate IDs.
+        entries = iter(result['audio_files'])
+        ordered = [
+            (
+                next(entries)
+                if logical is not None
+                else {'id': file['id'], 'status': 'unavailable', 'duration': file.get('duration', 0)}
+            )
+            for file, logical in zip(audio_files, expanded, strict=True)
+            if file.get('id')
+        ]
+        result = {**result, 'audio_files': ordered, 'conversation_audio': {'status': 'unavailable'}}
+    return result
 
 
 def _get_artifact_download_payload(
@@ -559,6 +657,11 @@ def _get_inline_download_payload(
     return audio_data, "application/octet-stream", "pcm"
 
 
+async def _iter_pcm_chunks(audio_data: bytes, start: int, stop: int) -> AsyncIterator[bytes]:
+    for offset in range(start, stop, PCM_STREAM_CHUNK_SIZE):
+        yield audio_data[offset : min(offset + PCM_STREAM_CHUNK_SIZE, stop)]
+
+
 def _stream_audio_response(
     audio_data: bytes,
     content_type: str,
@@ -571,12 +674,14 @@ def _stream_audio_response(
     filename = f"conversation_{conversation_id}_audio_{audio_file_id}.{extension}"
     file_size = len(audio_data)
 
-    base_headers = {
+    headers = {
         "Content-Disposition": f"attachment; filename={filename}",
         "Accept-Ranges": "bytes",
-        "Cache-Control": "public, max-age=3600",
+        "Cache-Control": "private, no-store",
     }
 
+    start, stop = 0, file_size
+    status_code = 200
     if range_header:
         # Parse the range request
         range_tuple = parse_range_header(range_header, file_size)
@@ -586,33 +691,40 @@ def _stream_audio_response(
                 status_code=416,
                 headers={
                     "Content-Range": f"bytes */{file_size}",
-                    **base_headers,
+                    **headers,
                 },
             )
 
         start, end = range_tuple
-        content_length = end - start + 1
+        stop = end + 1
+        status_code = 206
+        headers["Content-Range"] = f"bytes {start}-{end}/{file_size}"
 
-        # Return partial content
-        return StreamingResponse(
-            io.BytesIO(audio_data[start : end + 1]),
-            status_code=206,
-            media_type=content_type,
-            headers={
-                "Content-Length": str(content_length),
-                "Content-Range": f"bytes {start}-{end}/{file_size}",
-                **base_headers,
-            },
-        )
-
+    content_length = stop - start
+    if extension == "pcm" and content_length > PCM_FIXED_LENGTH_LIMIT:
+        # Without Content-Length, Uvicorn uses chunked HTTP/1 framing, which
+        # bypasses Cloud Run's fixed-length response limit.
+        body = _iter_pcm_chunks(audio_data, start, stop)
+    else:
+        headers["Content-Length"] = str(content_length)
+        body = io.BytesIO(audio_data[start:stop])
     return StreamingResponse(
-        io.BytesIO(audio_data),
-        status_code=200,
+        body,
+        status_code=status_code,
         media_type=content_type,
-        headers={
-            "Content-Length": str(file_size),
-            **base_headers,
-        },
+        headers=headers,
+    )
+
+
+def original_audio_response(pcm: bytes, request: Request, audio_format: str) -> Response:
+    wav = audio_format == 'wav'
+    return _stream_audio_response(
+        pcm_to_wav(pcm) if wav else pcm,
+        'audio/wav' if wav else 'application/octet-stream',
+        audio_format,
+        'phone',
+        'original',
+        request.headers.get('range'),
     )
 
 
@@ -629,6 +741,12 @@ def download_audio_file_response(
     *,
     playback_epoch: str | None = None,
 ) -> Response:
+    try:
+        audio_file = unpack_audio_file(audio_file)
+    except InvalidPackedSpans:
+        return JSONResponse(
+            status_code=202, content={'status': 'unavailable', 'poll_after_ms': AUDIO_URLS_POLL_AFTER_MS}
+        )
     if audio_file.get('recording_id'):
         from database import conversations as conversations_db
 
@@ -637,6 +755,8 @@ def download_audio_file_response(
             raise HTTPException(404, 'Conversation not found')
         response = get_audio_signed_urls(uid, conversation_id, owner.get('audio_files') or [], owner)
         entry = response['conversation_audio']
+        if entry['status'] == 'unavailable':
+            entry = next((part for part in response['audio_files'] if part['id'] == audio_file_id), entry)
         if url := entry.get('signed_url'):
             # Redirect only to a Cloud Storage signed URL, never to a location from anywhere else.
             parts = urlsplit(url)
@@ -714,11 +834,12 @@ def build_playback_artifact(
     raw_memo = ReadMemo()
     if source_fingerprint:
         selected = resolve_sources(
-            source[0], list_audio_chunks(uid, conversation_id, source_identity=True, raw_memo=raw_memo)
+            source[0],
+            list_audio_chunks(uid, conversation_id, source_identity=True, raw_memo=raw_memo, playback_sources=source),
         )
     pcm_data = _merge_playback_sources(uid, conversation_id, timestamps, selected, raw_memo=raw_memo)
     if source_fingerprint:
-        validate_sources(source, list_audio_chunks(uid, conversation_id, source_identity=True))
+        validate_sources(source, list_audio_chunks(uid, conversation_id, source_identity=True, strict_refresh=True))
     if not pcm_data:
         return b''
     segment = AudioSegment(data=pcm_data, sample_width=2, frame_rate=AUDIO_SAMPLE_RATE, channels=1)
@@ -743,7 +864,8 @@ def build_conversation_playback_artifact(
     wall_offset relative to started_at_ts (TranscriptSegment.start basis).
 
     Audio-timeline v2 parts are one contiguous run by construction — grouping
-    splits at any real gap or overlap larger than 1 ms — so one span per part
+    splits at any real gap or overlap larger than 1 ms, or 1 s in a long list
+    (``join_near_groups``), which the merge fills or trims — so one span per part
     stays truthful; wall_offset and len keep the same projected chunk wall key
     the released clients' strict seek already uses.
 
@@ -758,7 +880,9 @@ def build_conversation_playback_artifact(
     resolved: list[list[dict[str, Any]] | None] = [None] * len(parts)
     raw_memo = ReadMemo()
     if verified:
-        listing = list_audio_chunks(uid, conversation_id, source_identity=True, raw_memo=raw_memo)
+        listing = list_audio_chunks(
+            uid, conversation_id, source_identity=True, raw_memo=raw_memo, playback_sources=parts
+        )
         resolved = [resolve_sources(af, listing) if af.get('source_fingerprint') else None for af in parts]
     pcm_buf = bytearray()
     spans: list[dict] = []
@@ -794,7 +918,7 @@ def build_conversation_playback_artifact(
         pcm_buf.extend(pcm)
         del pcm
     if verified:
-        validate_sources(parts, list_audio_chunks(uid, conversation_id, source_identity=True))
+        validate_sources(parts, list_audio_chunks(uid, conversation_id, source_identity=True, strict_refresh=True))
     if not pcm_buf:
         raise FileNotFoundError(f'No chunks found for conversation {conversation_id}')
     segment = AudioSegment(data=bytes(pcm_buf), sample_width=2, frame_rate=AUDIO_SAMPLE_RATE, channels=1)

@@ -633,6 +633,19 @@ def test_controller_reads_with_the_operator_budget(tmp_path, monkeypatch):
     assert client.timeouts and set(client.timeouts) == {store.OPERATOR_READ_TIMEOUT_SECONDS}
 
 
+def test_staging_ramp_commands_ignore_the_shell_database(tmp_path, monkeypatch):
+    monkeypatch.setenv('FIRESTORE_DATABASE_ID', '(default)')
+    client_factory = Mock(return_value=_TimeoutRecordingClient())
+
+    assert ramp_set.main(['--env', 'staging', '--show'], client_factory=client_factory) == 0
+    client_factory.assert_called_once_with(project='based-hardware-dev', database='staging')
+    client_factory.reset_mock()
+
+    argv = ['--env', 'staging', '--gate-cmd', 'true', '--no-anx', '--state-file', str(tmp_path / 'STATE.md')]
+    rc.main(argv, client_factory=client_factory, runner=lambda argv, timeout: (0, ''))
+    client_factory.assert_called_once_with(project='based-hardware-dev', database='staging')
+
+
 # ---------------------------------------------------------------------------
 # Lessons from the 5% record-lane ramps (lessons/batch-rollout-and-staging-traps.md #2-#5).
 # ---------------------------------------------------------------------------

@@ -21,7 +21,7 @@ from tests.unit.test_batch_pipeline_owner_chain_projection import BURST, ResultL
 from tests.unit.test_batch_pipeline_sweep_owner_chain import Recording
 
 from contextlib import contextmanager
-from utils.batch_pipeline import projection, projection_followup
+from utils.batch_pipeline import projection, projection_followup, push_pace
 from tests.unit.test_batch_pipeline_quarantine import projection_fixture
 from database.firestore_index_registry import firebase_index_manifest
 import math
@@ -60,6 +60,7 @@ def isolated(monkeypatch):
     def claim(*_):
         yield True
 
+    monkeypatch.setattr(push_pace, 'SCAN_PACE_SECONDS', 0.0)  # every sweep here is a pass whose stock read is due
     monkeypatch.setattr(projection, 'projection_claim', claim)
     monkeypatch.setattr(projection_followup, 'projection_claim', claim)
     monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_STRIPING_ENABLED', 'off')
@@ -620,5 +621,6 @@ def test_held_ready_settlement_keeps_pinned_finish_policy(monkeypatch, group_rea
     for now in (100.0, 101.0):
         assert store.hold_for_quarantine('good', binding, now)
         assert entry[PROJECTION_FINISH_DUE_FIELD] == (-1.0 if async_projection else now)
-        assert entry[FOLLOWUP_DUE] == now
+        # #27410: a ready row keeps its follow-up stamp; a sync finish clock is still repaired to now.
+        assert entry[FOLLOWUP_DUE] == 100.0
         assert entry['projection'] == receipt

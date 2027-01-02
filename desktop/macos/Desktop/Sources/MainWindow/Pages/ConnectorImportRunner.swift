@@ -11,7 +11,8 @@ import Foundation
 /// starts, so an error landing while the sheet is closed still surfaces on
 /// reopen. A succeeded run's state is retained only until it has been shown
 /// and dismissed (see `acknowledgeSuccess`); after that the persisted
-/// connector snapshot is the source of truth.
+/// connector snapshot is the source of truth. All of it ends with the session
+/// the runs were started in.
 @MainActor
 final class ConnectorImportRunner: ObservableObject {
   static let shared = ConnectorImportRunner()
@@ -81,13 +82,29 @@ final class ConnectorImportRunner: ObservableObject {
   /// telemetry boundary for imports, so onboarding must retain its identity
   /// through completion instead of being reported as an Apps-tab import.
   private var runSurfaces: [String: IntegrationConnectTelemetry.Surface] = [:]
+  private var ownerChanges: AnyCancellable?
+
+  init() {
+    ownerChanges = NotificationCenter.default.publisher(for: .runtimeOwnerDidChange).sink { [weak self] _ in
+      MainActor.assumeIsolated { self?.endAllRuns() }
+    }
+  }
+
+  private func endAllRuns() {
+    for task in tasks.values { task.cancel() }
+    tasks.removeAll()
+    runTokens.removeAll()
+    runStartedAt.removeAll()
+    runSurfaces.removeAll()
+    runs.removeAll()
+  }
 
   func isRunning(_ connectorID: String) -> Bool {
     tasks[connectorID] != nil
   }
 
   /// Starts a run for the connector and owns its task. Ignored when a run
-  /// for the same connector is already in flight. Returns the run's task
+  /// for the same connector is in flight or nobody is signed in. Returns the run's task
   /// so callers (and tests) can await completion, or nil when deduplicated.
   @discardableResult
   func start(
@@ -97,7 +114,9 @@ final class ConnectorImportRunner: ObservableObject {
     surface: IntegrationConnectTelemetry.Surface = .apps,
     operation: @escaping @MainActor (ProgressSink) async -> RunOutcome
   ) -> Task<Void, Never>? {
-    guard tasks[connectorID] == nil else { return nil }
+    guard tasks[connectorID] == nil, let account = RecordingOwnerScope.session,
+      RecordingOwnerScope.isAuthorized
+    else { return nil }
 
     let token = UUID()
     runTokens[connectorID] = token
@@ -122,8 +141,20 @@ final class ConnectorImportRunner: ObservableObject {
 
     let sink = ProgressSink(runner: self, connectorID: connectorID, runToken: token)
     let task = Task { [weak self] in
-      let outcome = await operation(sink)
-      self?.finish(connectorID: connectorID, runToken: token, outcome: outcome)
+      guard self?.runTokens[connectorID] == token else { return }
+      await RecordingOwnerScope.$authorization.withValue(account) {
+        guard RecordingOwnerScope.isAuthorized else {
+          self?.endAllRuns()
+          return
+        }
+        let outcome = await operation(sink)
+        guard self?.runTokens[connectorID] == token else { return }
+        guard RecordingOwnerScope.isAuthorized else {
+          self?.endAllRuns()
+          return
+        }
+        self?.finish(connectorID: connectorID, runToken: token, outcome: outcome)
+      }
     }
     tasks[connectorID] = task
     return task

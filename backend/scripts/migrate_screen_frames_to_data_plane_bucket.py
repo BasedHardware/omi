@@ -64,10 +64,15 @@ import fcntl
 import json
 import os
 import re
+import sys
 from collections import Counter as Tally
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from database.operator_firestore import operator_firestore_database
 
 # Mirrors database/screen_frames.py (pinned by tests/unit/test_migrate_screen_frames_bucket.py).
 # Not imported: that module needs ENCRYPTION_SECRET and app clients, which an operator run must not.
@@ -606,7 +611,8 @@ def run_purge(
 def _clients(project: str, need_storage: bool):
     from google.cloud import firestore, storage
 
-    return firestore.Client(project=project), (storage.Client(project=project) if need_storage else None)
+    client = firestore.Client(project=project, database=operator_firestore_database(project))
+    return client, (storage.Client(project=project) if need_storage else None)
 
 
 def main(argv: Optional[List[str]] = None) -> int:

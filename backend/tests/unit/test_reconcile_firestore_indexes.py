@@ -1042,6 +1042,82 @@ def test_check_only_blocks_on_a_missing_field_override_alone(tmp_path):
     assert validated == proposal
 
 
+@pytest.mark.parametrize(
+    ('blocker', 'becomes_ready', 'expected_sleeps'),
+    [
+        ('field', True, [2]),
+        ('composite', True, [2]),
+        ('field', False, [2, 1]),
+        ('field_and_missing_composite', False, []),
+    ],
+)
+def test_check_only_waits_only_for_indexes_already_creating(tmp_path, blocker, becomes_ready, expected_sleeps):
+    proposal_path = tmp_path / 'proposal.json'
+    manifest_path = Path(__file__).resolve().parents[3] / 'firestore.indexes.json'
+    sleeps = []
+    reads = []
+    field_api = _field_request()
+
+    def runner(command, **_kwargs):
+        assert command[:5] == ['gcloud', 'firestore', 'indexes', 'composite', 'list']
+        reads.append(command)
+        indexes = _ready_indexes()
+        if not sleeps and blocker == 'composite':
+            indexes[-1]['state'] = 'CREATING'
+        if blocker == 'field_and_missing_composite':
+            indexes.pop()
+        return SimpleNamespace(returncode=0, stdout=json.dumps(indexes))
+
+    def request(method, url, payload):
+        assert method == 'GET'
+        response = field_api(method, url, payload)
+        if (
+            blocker.startswith('field')
+            and url.endswith('/conversations/fields/record_pushd_tokens_held')
+            and not (becomes_ready and sleeps)
+        ):
+            response['indexConfig']['indexes'][-1]['state'] = 'CREATING'
+        return response
+
+    def run_check():
+        reconcile_firestore_indexes.reconcile(
+            project='dev-project',
+            database='(default)',
+            manifest_path=manifest_path,
+            timeout_seconds=30,
+            poll_interval_seconds=2,
+            check_only=True,
+            creating_wait_seconds=3,
+            proposal_output=proposal_path,
+            source_commit=SOURCE_COMMIT,
+            runner=runner,
+            field_request=request,
+            sleep=sleeps.append,
+            monotonic=lambda: sum(sleeps),
+        )
+
+    if becomes_ready:
+        run_check()
+        assert not proposal_path.exists()
+    else:
+        with pytest.raises(RuntimeError, match=r'conversations\.record_pushd_tokens_held=CREATING'):
+            run_check()
+        proposal = reconcile_firestore_indexes.validate_schema_proposal(
+            proposal_path=proposal_path,
+            manifest_path=manifest_path,
+            project='dev-project',
+            database='(default)',
+            source_commit=SOURCE_COMMIT,
+            ttl_seconds=3600,
+        )
+        assert proposal['create_field_indexes'] == []
+        assert [entry['state'] for entry in proposal['blocking_field_indexes']] == ['CREATING']
+        assert bool(proposal['create_indexes']) == (blocker == 'field_and_missing_composite')
+
+    assert sleeps == expected_sleeps
+    assert len(reads) == 1 + len(expected_sleeps)
+
+
 def test_schema_proposal_rejects_tampered_and_destructive_field_overrides(tmp_path):
     proposal_path = tmp_path / 'proposal.json'
     with pytest.raises(RuntimeError, match='proposal written'):
@@ -1299,6 +1375,28 @@ def test_source_root_check_only_uses_target_registry_and_stays_read_only(tmp_pat
     )
     assert len(runner_calls) == 1
     assert runner_calls[0][:4] == ['gcloud', 'firestore', 'indexes', 'composite']
+
+
+def test_source_root_registry_sees_no_cloud_credentials(tmp_path, monkeypatch):
+    """W8D: the source commit's registry is foreign code, so the job's credentials must not reach it."""
+    source_root = _write_source_root(tmp_path, _TARGET_MANIFEST)
+    registry = source_root / 'backend' / 'database' / 'firestore_index_registry.py'
+    registry.write_text(
+        'import os\n\n\ndef firebase_index_manifest():\n    return dict(os.environ)\n', encoding='utf-8'
+    )
+    secrets = (
+        'ACTIONS_ID_TOKEN_REQUEST_TOKEN',
+        'ACTIONS_ID_TOKEN_REQUEST_URL',
+        'GOOGLE_APPLICATION_CREDENTIALS',
+        'GOOGLE_GHA_CREDS_PATH',
+        'CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE',
+        'CLOUDSDK_CONFIG',
+    )
+    for name in (*secrets, 'KEPT'):
+        monkeypatch.setenv(name, 'value')
+    seen = reconcile_firestore_indexes._generated_manifest_at_source_root(source_root)
+    assert seen['KEPT'] == 'value'
+    assert not seen.keys() & set(secrets)
 
 
 def test_source_root_check_only_missing_and_nonready_write_validated_proposals(tmp_path):

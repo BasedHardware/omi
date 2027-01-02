@@ -23,6 +23,7 @@ from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from fastapi import HTTPException
 
 # Pre-import the real manual-assignment policy the router binds at import time;
 # its transitive imports need the real database.read_boundary, so this must run
@@ -44,6 +45,16 @@ _list_budget_path = _BACKEND / "utils" / "other" / "list_budget.py"
 _list_budget_spec = _importlib_util.spec_from_file_location("_omi_real_list_budget", str(_list_budget_path))
 list_budget_real = _importlib_util.module_from_spec(_list_budget_spec)
 _list_budget_spec.loader.exec_module(list_budget_real)
+_request_deadline_path = _BACKEND / "utils" / "other" / "request_deadline.py"
+_request_deadline_spec = _importlib_util.spec_from_file_location(
+    "_omi_real_request_deadline_action_item", str(_request_deadline_path)
+)
+request_deadline_real = _importlib_util.module_from_spec(_request_deadline_spec)
+_request_deadline_spec.loader.exec_module(request_deadline_real)
+_raise_site_path = _BACKEND / "utils" / "other" / "raise_site.py"
+_raise_site_spec = _importlib_util.spec_from_file_location("_omi_real_raise_site_action_item", str(_raise_site_path))
+raise_site_real = _importlib_util.module_from_spec(_raise_site_spec)
+_raise_site_spec.loader.exec_module(raise_site_real)
 
 
 def _pkg(name):
@@ -58,11 +69,27 @@ def router():
     client_mod.db = MagicMock(name="db")
     client_mod.get_firestore_client = lambda: client_mod.db
 
+    v3_fence = ModuleType("database.conversations_v3_fence")
+    v3_fence.ProcessingPersistenceFenced = type("ProcessingPersistenceFenced", (RuntimeError,), {})
+
+    gateway_error_contract = ModuleType("utils.llm.gateway_error_contract")
+    gateway_error_contract.BYOK_INVALID_KEY_ERROR_DETAIL = {"code": "byok_invalid_key"}
+    gateway_error_contract.BYOK_QUOTA_ERROR_DETAIL = {"code": "byok_quota"}
+    gateway_error_contract.RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL = {
+        "code": "conversation_processing_retryable"
+    }
+    gateway_error_contract.RETRYABLE_CONVERSATION_PROCESSING_RETRY_AFTER_SECONDS = "2"
+    conversation_markers = _pkg("database.conversation_markers")
+    conversation_markers.ConversationMarkersUnavailable = type("ConversationMarkersUnavailable", (RuntimeError,), {})
+    gateway_error_contract.reprocess_not_completed_http_exception = lambda _error: HTTPException(status_code=503)
+    gateway_error_contract.reprocess_request_budget_http_exception = lambda **kwargs: HTTPException(status_code=503)
+
     fa_auth = _pkg("firebase_admin.auth")
     fa_auth.InvalidIdTokenError = type("InvalidIdTokenError", (Exception,), {})
 
     endpoints = ModuleType("utils.other.endpoints")
     endpoints.get_current_user_uid = lambda: "test-uid"
+    endpoints.get_current_user_uid_readonly = endpoints.get_current_user_uid
     endpoints.with_rate_limit = lambda dependency, _policy: dependency
     endpoints.get_user = MagicMock()
 
@@ -99,8 +126,12 @@ def router():
         "typesense": _pkg("typesense"),
         "database": _pkg("database"),
         "database._client": client_mod,
+        "database.conversations_v3_fence": v3_fence,
         "database.conversations": _pkg("database.conversations"),
         "database.conversation_scan": _pkg("database.conversation_scan"),
+        "database.conversation_disclosure": _pkg("database.conversation_disclosure"),
+        "database.conversation_markers": conversation_markers,
+        "database.conversation_merge_policy": _pkg("database.conversation_merge_policy"),
         "database.hidden_noise_counts": _pkg("database.hidden_noise_counts"),
         "database.account_deletion_marker": _pkg("database.account_deletion_marker"),
         "database.legal_holds": _pkg("database.legal_holds"),
@@ -144,12 +175,15 @@ def router():
         "utils.other": _pkg("utils.other"),
         "utils.other.endpoints": endpoints,
         "utils.other.list_budget": list_budget_real,
+        "utils.other.request_deadline": request_deadline_real,
+        "utils.other.raise_site": raise_site_real,
         "utils.other.storage": _pkg("utils.other.storage"),
-        "utils.episodes.member_notes": _pkg("utils.episodes.member_notes"),
         **package_submodule_stubs("utils.conversations"),
         "utils.llm": _pkg("utils.llm"),
         "utils.llm.conversation_processing": _pkg("utils.llm.conversation_processing"),
+        "utils.llm.gateway_error_contract": gateway_error_contract,
         "utils.speaker_identification": _pkg("utils.speaker_identification"),
+        "utils.speech_profile_deletion": _pkg("utils.speech_profile_deletion"),
         "utils.speaker_tag_prompts.service": _pkg("utils.speaker_tag_prompts.service"),
         "utils.subscription": _pkg("utils.subscription"),
         "utils.app_integrations": _pkg("utils.app_integrations"),
@@ -165,6 +199,9 @@ def router():
         "utils.retrieval.tools.google_utils": _pkg("utils.retrieval.tools.google_utils"),
         "utils.request_validation": request_validation,
     }
+
+    fakes["utils.conversations.v3.manual_cuts"].ENDED_AT_HEADER = "X-Omi-Ended-At"
+    fakes["utils.conversations.v3.end_requests"].TAPPED_AT_HEADER = "X-Omi-End-Tapped-At"
 
     with stub_modules(fakes):
         conv = load_module_fresh(

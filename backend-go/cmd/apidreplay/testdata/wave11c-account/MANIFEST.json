@@ -1,0 +1,22 @@
+{
+  "cases": [
+    {
+      "id": "wave11c-account-control",
+      "sha256": "065394f883a24dee8a9f8d71ccdb9a9b1e3d15edf6064b42ffae887364d2a33d"
+    },
+    {
+      "id": "wave11c-account-deletion-status",
+      "sha256": "5c2c928b60f2adfe73ccbba9824477146da6fb9867ac83c4a03b82c9bfe97bbb"
+    }
+  ],
+  "python": {
+    "commit": "73c3a152131a78ba36af5df964e851f6478752c9",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/routers/account_cutover.py": "0a8ad5063e92658f4068fbfb6b02c99f3bc9653109941b1675b4d31fd0f66574",
+    "backend/routers/account_deletion.py": "75189b9aee6b17a93b98912d6c9ffc2f5fb9abd42b7d5a8446b34966af4e62a3"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave11c-account"
+}

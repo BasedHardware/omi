@@ -54,6 +54,10 @@ class AppleIdentityTokenMissing implements Exception {
 bool isSignInCancellation(Object error) =>
     error is SignInWithAppleAuthorizationException && error.code == AuthorizationErrorCode.canceled;
 
+/// iOS's error 1000: it refused the native Apple sheet without saying why.
+bool isAppleRefusal(Object error) =>
+    error is SignInWithAppleAuthorizationException && error.code == AuthorizationErrorCode.unknown;
+
 /// Closed class for `Sign In Failed`. Raw exception text never leaves this function.
 SignInFailedErrorClass classifySignInFailure(Object error) {
   if (error is SignInWithAppleAuthorizationException) {

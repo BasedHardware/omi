@@ -14,6 +14,8 @@ import 'package:omi/providers/phone_call_provider.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
+import '../helpers/fake_time.dart';
+
 class _RecordingAnalyticsAdapter implements AnalyticsAdapter {
   final List<(String, Map<String, Object>?)> events = [];
 
@@ -186,7 +188,7 @@ void main() {
     PhoneCallProvider.headerBuilderForTesting = null;
   });
 
-  test('WS connected with zero audio frames surfaces noAudio instead of silence', () async {
+  testFakeTime('WS connected with zero audio frames surfaces noAudio instead of silence', () async {
     final socket = _FakeWebSocketChannel();
     PhoneCallProvider.socketFactoryForTesting = (_, __) => socket;
     PhoneCallProvider.headerBuilderForTesting = (_) async => <String, String>{};
@@ -218,7 +220,7 @@ void main() {
     expect(stall.$2?['reason'], 'no_audio_stall');
   });
 
-  test('hangup with zero frames still reports the transcript session with zeros', () async {
+  testFakeTime('hangup with zero frames still reports the transcript session with zeros', () async {
     final socket = _FakeWebSocketChannel();
     PhoneCallProvider.socketFactoryForTesting = (_, __) => socket;
     PhoneCallProvider.headerBuilderForTesting = (_) async => <String, String>{};
@@ -249,7 +251,7 @@ void main() {
     expect(session.$2?['transcription_status_final'], 'active', reason: 'status at the moment of hangup');
   });
 
-  test('audio resuming after a stall restores the active status', () async {
+  testFakeTime('audio resuming after a stall restores the active status', () async {
     final socket = _FakeWebSocketChannel();
     PhoneCallProvider.socketFactoryForTesting = (_, __) => socket;
     PhoneCallProvider.headerBuilderForTesting = (_) async => <String, String>{};
@@ -278,7 +280,7 @@ void main() {
     expect(socket.sent.length, 1);
   });
 
-  test('a still-connecting socket is never reported as noAudio', () async {
+  testFakeTime('a still-connecting socket is never reported as noAudio', () async {
     final socket = _FakeWebSocketChannel();
     PhoneCallProvider.socketFactoryForTesting = (_, __) => socket;
     PhoneCallProvider.headerBuilderForTesting = (_) async => <String, String>{};
@@ -296,7 +298,7 @@ void main() {
     expect(analytics.events.map((event) => event.$1), isNot(contains('Phone Call Transcript Session')));
   });
 
-  test('double hangup still emits Phone Call Transcript Session exactly once', () async {
+  testFakeTime('double hangup still emits Phone Call Transcript Session exactly once', () async {
     final socket = _FakeWebSocketChannel();
     PhoneCallProvider.socketFactoryForTesting = (_, __) => socket;
     PhoneCallProvider.headerBuilderForTesting = (_) async => <String, String>{};
@@ -319,9 +321,10 @@ void main() {
 
     final sessionEvents = analytics.events.where((event) => event.$1 == 'Phone Call Transcript Session').toList();
     expect(sessionEvents.length, 1);
+    expect(analytics.events.where((event) => event.$1 == 'Phone Call Ended'), hasLength(1));
   });
 
-  test('reconnect-buffered frames count toward the session stats when flushed', () async {
+  testFakeTime('reconnect-buffered frames count toward the session stats when flushed', () async {
     final socket = _FakeWebSocketChannel();
     PhoneCallProvider.socketFactoryForTesting = (_, __) => socket;
     PhoneCallProvider.headerBuilderForTesting = (_) async => <String, String>{};
@@ -366,7 +369,7 @@ void main() {
     expect(session.$2?['audio_bytes_sent'], 3 * 5 /* 4-byte payload + 1 prefix byte */);
   });
 
-  test('immediate socket close does not reset ws reconnect counter; accepted message resets it', () async {
+  testFakeTime('immediate socket close does not reset ws reconnect counter; accepted message resets it', () async {
     final socket1 = _FakeWebSocketChannel();
     final socket2 = _FakeWebSocketChannel();
     var socketsCreated = 0;
@@ -414,7 +417,7 @@ void main() {
     expect(provider.transcriptionStatus, TranscriptionStatus.active);
   });
 
-  test('reconnect attempts give up with failed status after max attempts reached', () async {
+  testFakeTime('reconnect attempts give up with failed status after max attempts reached', () async {
     final socket = _FakeWebSocketChannel();
     PhoneCallProvider.socketFactoryForTesting = (_, __) => socket;
     PhoneCallProvider.headerBuilderForTesting = (_) async => <String, String>{};

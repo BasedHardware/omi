@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:omi/backend/http/shared.dart' as http;
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/sockets/listen_reconnect.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/capture_committed_event.dart';
 import 'package:omi/backend/schema/geolocation.dart';
@@ -16,16 +17,19 @@ import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/experiments/wal_source_positions.dart';
 import 'package:omi/services/on_device/on_device_usage.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/sockets/on_device_apple_provider.dart';
 import 'package:omi/services/sockets/on_device_whisper_provider.dart';
 import 'package:omi/services/sockets/pure_socket.dart';
+import 'package:omi/services/sockets/transcript_payload.dart';
 import 'package:omi/services/sockets/transcription_service.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/hard_secret_detector.dart';
 import 'package:omi/utils/logger.dart';
+import 'package:omi/utils/reliability_experiments.dart';
 
 export 'package:omi/utils/audio/audio_transcoder.dart';
 export 'package:omi/services/sockets/composite_transcription_socket.dart';
@@ -104,6 +108,13 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
   /// Access to the underlying socket (for composite service creation)
   IPureSocket get socket => _socket;
 
+  ListenReconnect? get _report => switch (_socket) {
+        PureSocket socket => socket.reconnect,
+        _ => null,
+      };
+
+  void observeSourceAudio() => _report?.audio();
+
   SocketServiceState get state =>
       _socket.status == PureSocketStatus.connected ? SocketServiceState.connected : SocketServiceState.disconnected;
 
@@ -166,6 +177,7 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
     this.geolocation,
     this.clientConversationId,
     this.localPreview = false,
+    ListenReconnect? reconnect,
     AuthSessionSnapshot? custodyOwner,
   }) {
     final uid = SharedPreferencesUtil().uid;
@@ -218,10 +230,14 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
         // Use the same authority check as buildHeaders for runtime overrides.
         // ignore: invalid_use_of_visible_for_testing_member
         (!Env.hasApiBaseUrlOverride || http.shouldAttachOmiCredentials(url));
-    if (audioCustodyEnabled) url += '&audio_custody=1';
+    if (audioCustodyEnabled) {
+      url += '&audio_custody=1';
+      if (ReliabilityExperiments.enabled('shared_capture_receipts')) url += '&capture_receipts=1';
+    }
 
     _socket = PureSocket(
       url,
+      reconnect: reconnect,
       headersProvider: audioCustodyEnabled
           ? () => http.buildHeaders(
                 requireAuthCheck: true,
@@ -302,6 +318,13 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
     _liveRecording = null;
     _detachClientState();
     if (userStop) _sendUserStopReason();
+    final cause = switch (reason) {
+      'device disconnected' => 'bluetooth',
+      'device capture paused' => 'user',
+      'microphone interrupted' => 'local',
+      _ => userStop ? 'user' : 'local',
+    };
+    _report?.retire(cause: cause);
     await _socket.stop();
     _listeners.clear();
 
@@ -315,7 +338,7 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
     final List<int>? audioFrame = message is List<int> ? message : null;
     final connectedOnEntry = audioFrame != null && _socket.status == PureSocketStatus.connected;
     _socket.send(message);
-    if (connectedOnEntry && _socket.status == PureSocketStatus.connected) {
+    if (connectedOnEntry && _socket.status == PureSocketStatus.connected && deliversToOmi) {
       _binaryAudioBytesSent += audioFrame.length;
     }
     return;
@@ -338,6 +361,11 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
       'capture_root': root,
       'clock_epoch': epoch,
       'source_frame': ordinal,
+      if (frame.ringMark != null && WalSourcePositions.enabled) 'ring_mark': frame.ringMark,
+      if (frame.micSampleStart != null && WalSourcePositions.enabled) ...{
+        'mic_sample': frame.micSampleStart,
+        'mic_epoch': frame.micEpoch
+      },
       'byte_length': frame.payload.length,
     });
     final socket = _socket;
@@ -345,9 +373,10 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
       socket.sendEvidenceAudioFrame(evidence, frame.payload);
     } else {
       socket.send(evidence);
+      if (socket.status != PureSocketStatus.connected) return;
       socket.send(frame.payload);
     }
-    if (_socket.status == PureSocketStatus.connected) {
+    if (_socket.status == PureSocketStatus.connected && deliversToOmi) {
       _binaryAudioBytesSent += frame.payload.length;
     }
   }
@@ -360,6 +389,17 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
     } catch (e) {
       Logger.debug('finalization_reason send failed: $e');
     }
+  }
+
+  /// End barriers must resolve in the same turn, before more audio is sent.
+  bool trySendControl(String message) {
+    final socket = _socket;
+    bool available() =>
+        socket.status == PureSocketStatus.connected &&
+        !(socket is CompositeTranscriptionSocket && socket.secondaryDegraded);
+    if (!available()) return false;
+    socket.send(message);
+    return available();
   }
 
   Future sendText(String message) async {
@@ -419,30 +459,31 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
     dynamic jsonEvent;
     try {
       jsonEvent = jsonDecode(event);
-    } on FormatException catch (e) {
-      Logger.debug(e.toString());
-      DebugLogManager.logWarning('transcription_socket_parse_error', {'error': e.toString()});
+    } on FormatException {
+      // The exception quotes the frame, which can be transcript text.
+      DebugLogManager.logWarning('transcription_socket_parse_error', {if (event is String) 'length': event.length});
     }
     if (jsonEvent == null) {
-      Logger.debug("Can not decode message event json $event");
+      Logger.debug('transcription_socket_parse_error${event is String ? ' (length=${event.length})' : ''}');
       return;
     }
 
     // Transcript segments
     if (jsonEvent is List) {
-      var segments = _dropSecretSegments(jsonEvent);
+      final segments = parseTranscriptSegments(_dropSecretSegments(jsonEvent));
       if (segments.isEmpty) {
         return;
       }
       _listeners.forEach((k, v) {
-        v.onSegmentReceived(segments.map((e) => TranscriptSegment.fromJson(e)).toList());
+        v.onSegmentReceived(segments);
       });
       return;
     }
 
     // Message event
     if (jsonEvent is Map<String, dynamic> && jsonEvent.containsKey('type')) {
-      final event = MessageEvent.fromJson(jsonEvent);
+      final event = parseTranscriptEvent(jsonEvent);
+      if (event == null) return;
       if (jsonEvent['type'] == 'audio_custody' || jsonEvent['type'] == 'capture_committed') {
         _dispatchCustodyReceipt(event);
         return;
@@ -461,8 +502,13 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
       return;
     }
 
-    Logger.debug(event.toString());
-    DebugLogManager.logInfo('transcription_socket_unhandled_message: ${event.toString()}');
+    // Key names and type only: the values can be transcript text.
+    final shape = <String, Object?>{
+      'type': jsonEvent.runtimeType.toString(),
+      if (jsonEvent is Map) 'keys': jsonEvent.keys.map((k) => k.toString()).toList()..sort(),
+    };
+    Logger.debug('transcription_socket_unhandled_message: $shape');
+    DebugLogManager.logInfo('transcription_socket_unhandled_message', shape);
   }
 
   void _dispatchCustodyReceipt(MessageEvent event) {
@@ -527,6 +573,10 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
     _binaryAudioBytesSent = 0;
     _stoppedIntentionally = false;
     _attachClientState();
+    if (state != SocketServiceState.connected) {
+      _detachClientState();
+      return;
+    }
     _listeners.forEach((k, v) {
       v.onConnected();
     });
@@ -577,6 +627,7 @@ class TranscriptSocketServiceFactory {
     Geolocation? geolocation,
     String? clientConversationId,
     bool localPreview = false,
+    ListenReconnect? reconnect,
     AuthSessionSnapshot? custodyOwner,
   }) {
     return TranscriptSegmentSocketService.create(
@@ -589,6 +640,7 @@ class TranscriptSocketServiceFactory {
       geolocation: geolocation,
       clientConversationId: clientConversationId,
       localPreview: localPreview,
+      reconnect: reconnect,
       custodyOwner: custodyOwner,
     );
   }

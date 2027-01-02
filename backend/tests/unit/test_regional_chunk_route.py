@@ -19,6 +19,13 @@ from utils.other import storage
 UID = 'owner'
 PRIVATE = storage.private_cloud_sync_bucket
 DERIVED = 'derived-uc1'
+SKIP = 'AUDIO_DERIVED_CHUNKS_SKIP_ENABLED'
+
+
+@pytest.fixture(autouse=True)
+def dual_bucket_route(monkeypatch):
+    # These tests cover the dual-bucket chunk route, which is now the rollback mode.
+    monkeypatch.setenv(SKIP, 'false')
 
 
 class _Blob:
@@ -27,6 +34,10 @@ class _Blob:
 
     def exists(self):
         return self.name in self.bucket.objects
+
+    def reload(self):
+        if not self.exists():
+            raise NotFound(self.name)
 
     def download_as_bytes(self, **kwargs):
         if self.name not in self.bucket.objects:
@@ -76,7 +87,6 @@ def buckets(monkeypatch):
     for name in (
         'AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED',
         'AUDIO_ARCHIVE_REGIONAL_CHUNKS_PERCENT',
-        'AUDIO_ARCHIVE_STOP_PCM_ENABLED',
         'AUDIO_ARCHIVE_UID_ALLOWLIST',
     ):
         monkeypatch.delenv(name, raising=False)
@@ -253,3 +263,55 @@ def test_replay_reconcile_reads_a_listed_derived_generation_from_its_bucket():
     )
     assert reads == [DERIVED]
     assert verified == len(pcm) and proven == [path]
+
+
+@pytest.mark.parametrize('value', [None, 'true', 'bogus'])
+def test_default_keeps_admitted_owner_chunks_out_of_the_derived_bucket(monkeypatch, value):
+    # SCA-6215: no writer routes chunks to the derived bucket, so readers stop
+    # looking there. Writers share the gate, so a ramp cannot strand a chunk.
+    if value is None:
+        monkeypatch.delenv(SKIP, raising=False)
+    else:
+        monkeypatch.setenv(SKIP, value)
+    monkeypatch.setenv('BUCKET_AUDIO_DERIVED', DERIVED)
+    _admit(monkeypatch)
+    assert audio_archive.derived_chunk_bucket() == ''
+    assert audio_archive.regional_chunk_bucket(UID, PRIVATE) == PRIVATE
+
+
+def test_default_upload_never_touches_the_derived_bucket(buckets, monkeypatch):
+    monkeypatch.delenv(SKIP)
+    _admit(monkeypatch)
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError('derived bucket used for chunks')
+
+    buckets[DERIVED].blob = buckets[DERIVED].list_blobs = refuse
+    paths = _upload(_chunks())
+    assert buckets[PRIVATE].writes == [(paths[0], 0)]
+
+
+def test_default_delete_still_sweeps_a_legacy_derived_chunk(buckets, monkeypatch):
+    # SCA-6215: the read gate hides the derived bucket, but erasure must still reach it.
+    monkeypatch.delenv(SKIP)
+    buckets[DERIVED].objects['chunks/owner/conv/200.000.bin'] = b'y'
+    storage.delete_audio_chunks(UID, 'conv', [200.0])
+    assert buckets[DERIVED].objects == {}
+
+
+def test_default_listing_reads_only_the_private_bucket(monkeypatch):
+    monkeypatch.delenv(SKIP)
+    monkeypatch.setenv('BUCKET_AUDIO_DERIVED', DERIVED)
+    listed = []
+
+    class Listed:
+        def __init__(self, name):
+            self.name = name
+
+        def list_blobs(self, *, prefix, **_kwargs):
+            listed.append((self.name, prefix))
+            return []
+
+    client = SimpleNamespace(bucket=Listed)
+    assert storage.list_audio_chunks(UID, 'conv', include_archive=False, client=client) == []
+    assert listed == [(PRIVATE, f'chunks/{UID}/conv/')]

@@ -36,6 +36,11 @@ REPOSITORY_ROOT = SCRIPTS_DIR.parents[1]
 REGISTRY_PATH = REPOSITORY_ROOT / "backend" / "runtime_images.json"
 ROLE_DOCKERFILE = "backend/Dockerfile.roles"
 BASELINE = {"name": "backend", "dockerfile": "backend/Dockerfile", "entrypoints": ["main"]}
+# The Dockerfile.roles default, named here so a build of an older source SHA still gets a pinned base.
+DEFAULT_PYTHON_BASE = (
+    "gcr.io/based-hardware-dev/python:3.11-slim-forky"
+    "@sha256:c03d17c563e917ae01d419ee176cafcd15768b5b2c08f114707018401d8f97c7"
+)
 # Import-time guards in first-party modules (runtime_image_contracts.IMPORT_TIME_REQUIRED_ENVIRONMENT)
 # need a non-production placeholder; the cold-start import runs with no network.
 COLD_START_ENVIRONMENT = {
@@ -44,11 +49,16 @@ COLD_START_ENVIRONMENT = {
 }
 COLD_START_TIMEOUT_SECONDS = 300
 NATIVE_READY_TIMEOUT_SECONDS = 60
+# BuildKit fetches base-image layers lazily when a build step first needs them.
+# mirror.gcr.io can serve the manifest while one layer blob briefly 404s until its
+# cache fills (SCA-9763); retrying asks the mirror again instead of failing the job.
+BUILD_ATTEMPTS = 4
+BUILD_RETRY_DELAYS_SECONDS = (10, 30, 60)
+TRANSIENT_BUILD_ERROR_MARKERS = ("httpReadSeeker: failed open: could not fetch content descriptor",)
 # Services deploy-backend-stack can move onto a role image by digest (service_images).
 STACK_SERVICES = (
     "backend",
     "backend-sync",
-    "backend-sync-backfill",
     "backend-integration",
     "backend-listen",
     "llm-gateway",
@@ -114,17 +124,37 @@ def image_tag(name: str, sha: str, registry: str | None) -> str:
     return f"omi-role-{name}:{sha[:12]}"
 
 
-def build_command(entry: dict[str, Any], tag: str, sha: str, base: str | None) -> list[str]:
-    command = ["docker", "build", "--file", entry["dockerfile"]]
+def build_command(
+    entry: dict[str, Any], tag: str, sha: str, base: str | None, registry: str | None = None
+) -> list[str]:
+    command = ["docker", "buildx", "build", "--load", "--file", entry["dockerfile"]]
+    # Only the authenticated train can import the runtime builder's dependency layers.
+    if registry and entry["kind"] != "native":
+        command += ["--cache-from", f"type=registry,ref={registry.rstrip('/')}/backend:buildcache"]
     if entry.get("target"):
         command += ["--target", entry["target"]]
     command += ["--build-arg", f"OMI_RELEASE_SHA={sha}"]
-    if base and entry["kind"] != "native":
+    if entry["kind"] != "native":
+        base = base or DEFAULT_PYTHON_BASE
+        if not re.search(r"@sha256:[0-9a-f]{64}$", base):
+            raise RoleImageError(f"--base must be pinned by digest (<image>@sha256:<64 hex>), got {base!r}")
         command += ["--build-arg", f"PYTHON_BASE_IMAGE={base}"]
     return command + ["--tag", tag, entry["context"]]
 
 
-def build(args: argparse.Namespace, run: Runner = _run) -> dict[str, Any]:
+def _build_failure_is_transient(result: subprocess.CompletedProcess) -> bool:
+    output = f"{result.stdout or ''}\n{result.stderr or ''}".casefold()
+    return any(marker.casefold() in output for marker in TRANSIENT_BUILD_ERROR_MARKERS)
+
+
+def _emit_build_output(result: subprocess.CompletedProcess) -> None:
+    for stream, text in ((sys.stdout, result.stdout), (sys.stderr, result.stderr)):
+        if text:
+            stream.write(text)
+            stream.flush()
+
+
+def build(args: argparse.Namespace, run: Runner = _run, sleep: Callable[[float], None] = time.sleep) -> dict[str, Any]:
     if not re.fullmatch(r"[0-9a-f]{40}", args.sha):
         raise RoleImageError("--sha must be a full 40-character commit SHA")
     entries = role_image_entries(load_registry())
@@ -139,10 +169,22 @@ def build(args: argparse.Namespace, run: Runner = _run) -> dict[str, Any]:
     manifest = {"sha": args.sha, "registry": args.registry, "base": args.base, "images": []}
     for entry in entries:
         tag = image_tag(entry["name"], args.sha, args.registry if entry["kind"] != "baseline" else None)
+        command = build_command(entry, tag, args.sha, args.base, args.registry)
         started = time.monotonic()
-        result = run(build_command(entry, tag, args.sha, args.base), cwd=args.context)
-        if result.returncode:
-            raise RoleImageError(f"docker build failed for {entry['name']} (exit {result.returncode})")
+        for attempt in range(1, BUILD_ATTEMPTS + 1):
+            result = run(command, cwd=args.context, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            _emit_build_output(result)
+            if not result.returncode:
+                break
+            if attempt == BUILD_ATTEMPTS or not _build_failure_is_transient(result):
+                raise RoleImageError(f"docker build failed for {entry['name']} (exit {result.returncode})")
+            delay = BUILD_RETRY_DELAYS_SECONDS[attempt - 1]
+            print(
+                f"{entry['name']}: transient registry layer fetch failed on attempt {attempt}/{BUILD_ATTEMPTS}; "
+                f"retrying in {delay}s",
+                flush=True,
+            )
+            sleep(delay)
         manifest["images"].append({**entry, "tag": tag, "build_seconds": round(time.monotonic() - started, 1)})
     return manifest
 
@@ -370,7 +412,7 @@ def summary(manifest: dict[str, Any]) -> str:
     lines = [
         f"### Role images at `{manifest['sha']}`",
         "",
-        f"Base: `{manifest.get('base') or 'Dockerfile default (private forky base)'}`",
+        f"Base: `{manifest.get('base') or DEFAULT_PYTHON_BASE}`",
         "",
         "| Image | Role | Size (MB) | Cold start: container s / import s | Probe | Digest |",
         "|---|---|---|---|---|---|",
@@ -421,7 +463,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     build_parser = sub.add_parser("build")
     build_parser.add_argument("--sha", required=True)
     build_parser.add_argument("--registry", help="gcr.io/<project>: tag <registry>/<image>:<short sha> for publish")
-    build_parser.add_argument("--base", help="PYTHON_BASE_IMAGE override (PRs: public python:3.11-slim)")
+    build_parser.add_argument("--base", help="digest-pinned PYTHON_BASE_IMAGE override (PRs: public python:3.11-slim)")
     build_parser.add_argument("--images", help="comma-separated subset of role image names")
     build_parser.add_argument("--baseline", action="store_true", help="also build and measure backend/Dockerfile")
     build_parser.add_argument("--context", default=".", help="repository root of the source being built")

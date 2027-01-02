@@ -138,7 +138,7 @@ def _company_title_call(uid: str, prompt: str) -> Any:
     from utils.llm.clients import get_llm
 
     # Operator work never bills or routes through a user's own key: with no
-    # BYOK key in scope get_llm stays on the company gpt-5-nano lane.
+    # BYOK key in scope get_llm stays on the company gpt-6-luna lane.
     set_byok_keys({})
     return get_llm('sync_redrive_title', uid=uid).invoke(prompt)
 

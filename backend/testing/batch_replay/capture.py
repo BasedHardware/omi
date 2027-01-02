@@ -13,9 +13,13 @@ import math
 import os
 from pathlib import Path
 import secrets
+import sys
 
 import google.auth
 from google.auth.transport.requests import AuthorizedSession
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from database.firestore_target import PROD_PROJECT, resolve_database_id  # noqa: E402
 
 RESULT_FIELDS = (
     'owner_key',
@@ -120,9 +124,9 @@ def decode_dict(fields):
 class ReadOnlyFirestore:
     """REST avoids keeping a gRPC stream open during related-document reads."""
 
-    root = 'https://firestore.googleapis.com/v1/projects/based-hardware/databases/(default)/documents'
-
-    def __init__(self):
+    def __init__(self, *, database=None):
+        database = resolve_database_id(PROD_PROJECT, database)
+        self.root = f'https://firestore.googleapis.com/v1/projects/{PROD_PROJECT}/databases/{database}/documents'
         credentials, _ = google.auth.default(scopes=['https://www.googleapis.com/auth/datastore'])
         self.session = AuthorizedSession(credentials)
 
@@ -245,9 +249,10 @@ def sanitize(job, entry, owner, target, digest):
     }
 
 
-def capture(output, limit):
+def capture(output, limit, *, database=None):
     if os.environ.get('GCP_AGENT_TIER') != 'ro-prod' or os.environ.get('FIRESTORE_EMULATOR_HOST'):
         raise RuntimeError('capture requires explicit ro-prod identity and no emulator')
+    database = resolve_database_id(PROD_PROJECT, database)
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
     os.chmod(output, 0o700)
     salt = secrets.token_bytes(32)
@@ -255,7 +260,7 @@ def capture(output, limit):
     def digest(value):
         return hmac.new(salt, str(value).encode(), hashlib.sha256).hexdigest() if value else None
 
-    client = ReadOnlyFirestore()
+    client = ReadOnlyFirestore(database=database)
     prefix = 'batch_pipeline_prod_'
     units = []
     snapshots = client.latest(RESULT_FIELDS, limit)
@@ -326,12 +331,13 @@ def capture(output, limit):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--database')
     parser.add_argument('--limit', type=int, default=2000)
     args = parser.parse_args()
     if not 1 <= args.limit <= 2000:
         parser.error('limit must be in [1, 2000]')
     try:
-        capture(args.output, args.limit)
+        capture(args.output, args.limit, database=args.database)
     except Exception as error:
         print(json.dumps({'capture': 'failed', 'exception_type': type(error).__name__}))
         raise SystemExit(1) from None

@@ -34,6 +34,7 @@ PREPARE_SECONDS = 0.15
 PREFETCH_SECONDS = 1.0
 FENCE_SECONDS = 0.15
 REFRESH_SECONDS = 60
+REFRESH_CONCURRENCY = 8
 _REFRESHING = set()
 logger = logging.getLogger(__name__)
 _preparation: ContextVar[Any] = ContextVar('shaped_context_preparation', default=None)
@@ -173,11 +174,55 @@ def _prepared_result(state, digest, *, pending=False):
         )
     )
     CONTEXT_TURNS.labels(context_surface(), outcome).inc()
-    return {
+    result: dict[str, Any] = {
         'summary': summary[:SUMMARY_CHARS] if isinstance(summary, str) else '',
-        # A failed owner/link/generation guard also discards the independent digest.
         'digest': digest if readable and isinstance(digest, str) else '',
     }
+    if readable and state.get('anchor'):
+        result.update(anchor=state['anchor'], cursor=state.get('cursor'))
+    return result
+
+
+async def cover_dropped_span(context, uid, session_id, message_ids, *, store=None):
+    """Carry messages that just left the history window until the background refresh summarizes them.
+
+    One source page only, never persisted. A longer backlog is left to ``schedule_refresh``.
+    """
+    anchor = context.get('anchor')
+    if not session_id or not message_ids or not anchor or anchor == message_ids[0]:
+        return context
+    try:
+
+        async def read():
+            # The isolated zero-queue pool: a read abandoned on timeout cannot starve turn setup.
+            reader = store or await run_blocking(get_context_executor(), ChatContextStore)
+            return await run_blocking(
+                get_context_executor(),
+                reader.source_page,
+                uid,
+                session_id,
+                message_ids[0],
+                context.get('cursor'),
+                timeout=PREFETCH_SECONDS,
+            )
+
+        rows, _, more = await measured('dropped_span', read(), timeout=PREFETCH_SECONDS)
+        if more or not rows:
+            return context
+        span = '\n'.join(r['role'] + ': ' + r['content'] for r in rows)
+        summary = context.get('summary', '')
+        # A full summary must not crowd out the span: reserve up to half for its newest text.
+        span = span[-max(SUMMARY_CHARS - len(summary) - 1, SUMMARY_CHARS // 2) :]
+        if summary:
+            span = summary[: max(SUMMARY_CHARS - len(span) - 1, 0)] + '\n' + span
+        return dict(context, summary=span[:SUMMARY_CHARS])
+    except PermissionError as error:
+        # Access ended after the prepared context was sampled: inject none of it.
+        degraded(error, phase='dropped_span')
+        return {'summary': '', 'digest': ''}
+    except Exception as error:
+        degraded(error, phase='dropped_span')
+        return context
 
 
 class ContextPreparation:
@@ -305,7 +350,7 @@ async def prepare(uid, session_id, message_ids, *, store=None):
 def schedule_refresh(uid, session_id, message_ids):
     """One tracked job per session, bounded global concurrency and independent deadline."""
     identity = (uid, session_id)
-    if not session_id or not message_ids or identity in _REFRESHING or len(_REFRESHING) >= 2:
+    if not session_id or not message_ids or identity in _REFRESHING or len(_REFRESHING) >= REFRESH_CONCURRENCY:
         return
     _REFRESHING.add(identity)
 

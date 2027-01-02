@@ -1,16 +1,19 @@
 import 'dart:async';
 
 import 'package:omi/utils/platform/platform_manager.dart';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import 'package:calendar_date_picker2/calendar_date_picker2.dart';
 import 'package:provider/provider.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:uuid/uuid.dart';
 
 import 'package:omi/backend/http/api/action_items.dart' as action_items_api;
 import 'package:omi/backend/schema/schema.dart';
+import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/http/api/task_projects.dart';
+import 'package:omi/pages/action_items/widgets/task_projects_sheet.dart';
 import 'package:omi/pages/action_items/task_delete_undo.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/ui/ui.dart';
@@ -65,6 +68,11 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
   late final DateTime? _initialDueDate;
   bool _isSaving = false;
   bool _saveFailed = false;
+  bool _pickedProject = false;
+  String? _projectId;
+  String? _savedProject;
+  String? _draftProjectName;
+  final _createKey = const Uuid().v4();
 
   @override
   void initState() {
@@ -79,6 +87,8 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
       _isCompleted = false;
       _selectedDueDate = widget.defaultDueDate;
     }
+    _savedProject = _projectId = widget.actionItem?.workstreamId;
+    if (_projectId != null) context.read<ActionItemsProvider>().loadProjects();
     _initialDescription = _textController.text;
     _initialDueDate = _selectedDueDate;
   }
@@ -90,7 +100,11 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
   }
 
   /// Unsaved text or date. Completion is not part of it: it saves the moment it is ticked.
-  bool get _isDirty => _textController.text.trim() != _initialDescription.trim() || _selectedDueDate != _initialDueDate;
+  bool get _isDirty =>
+      _draftProjectName != null ||
+      _savedProject != _projectId ||
+      _textController.text.trim() != _initialDescription.trim() ||
+      _selectedDueDate != _initialDueDate;
 
   Future<void> _saveActionItem() async {
     if (_isSaving || _textController.text.trim().isEmpty) return;
@@ -102,17 +116,40 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
       _saveFailed = false;
     });
     var saved = false;
+    final current = provider.projectSession();
+    ProjectDetail? automatic;
+    bool projectFailed = false;
+    ActionItemWithMetadata? created;
     try {
       if (widget.isEditing) {
         final item = widget.actionItem!;
         final descriptionChanged = _textController.text.trim() != item.description;
         final dateChanged = _selectedDueDate != item.dueAt;
         saved = true;
-        if (descriptionChanged) {
-          saved = await provider.updateActionItemDescription(item, _textController.text.trim()) && saved;
+        // Check an existing anchor before sending any edits from this save.
+        final draft = _draftProjectName;
+        if (draft != null) {
+          final id = await provider.createProjectForTask(item.id, draft, current);
+          if (!current()) return;
+          if (id == null) {
+            if (mounted) OmiFeedback.error(context, l10n.taskProjectCreateFailed);
+            saved = false;
+          } else {
+            _savedProject = _projectId = id;
+            _draftProjectName = null;
+          }
         }
-        if (dateChanged) {
-          saved = await provider.updateActionItemDueDate(item, _selectedDueDate) && saved;
+        if (saved) {
+          if (descriptionChanged) {
+            saved = await provider.updateActionItemDescription(item, _textController.text.trim());
+          }
+          if (dateChanged && current()) {
+            saved = await provider.updateActionItemDueDate(item, _selectedDueDate) && saved;
+          }
+        }
+        if (saved && _savedProject != _projectId) {
+          saved = await provider.moveToProject(item.id, _projectId, current: current);
+          if (saved) _savedProject = _projectId;
         }
         if (saved && (descriptionChanged || dateChanged)) {
           PlatformManager.instance.analytics.actionItemEdited(
@@ -122,12 +159,38 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
           );
         }
       } else {
+        final text = _textController.text.trim();
+        if (!_pickedProject && hasProjectHint(text)) {
+          await provider.loadProjects();
+          if (!current()) return;
+          final match = matchingProject(text, provider.projects.values);
+          if (match != null && !provider.projectsFailed) {
+            final response = await provider.projectsApi.detail(match.entityId, current);
+            final detail = response is ApiSuccess<ProjectDetail> ? response.data : null;
+            if (detail != null &&
+                detail.status == 'open' &&
+                detail.goalId == null &&
+                matchingProject(text, [detail.ref]) != null) {
+              automatic = detail;
+            }
+          }
+        }
+        if (!current()) return;
         final item = await provider.createActionItem(
-          description: _textController.text.trim(),
+          description: text,
+          workstreamId: _projectId ?? automatic?.ref.entityId,
           dueAt: _selectedDueDate,
           completed: _isCompleted,
+          // Saving the same task again after a lost answer must not add a second one.
+          idempotencyKey: const Uuid().v5(_createKey, '$text|$_selectedDueDate|$_projectId|$_isCompleted'),
         );
+        created = item;
         saved = item != null;
+        final draft = _draftProjectName;
+        if (item != null && draft != null && current()) {
+          projectFailed = await provider.createProjectForTask(item.id, draft, current) == null;
+          if (!current()) return;
+        }
         if (item != null) {
           PlatformManager.instance.analytics.actionItemManuallyAdded(actionItemId: item.id, timestamp: DateTime.now());
         }
@@ -145,9 +208,25 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
       Navigator.pop(context);
       widget.onRefresh?.call();
       if (hostContext.mounted) {
-        OmiFeedback.confirm(hostContext, widget.isEditing ? l10n.actionItemUpdated : l10n.actionItemCreated);
+        final assigned = automatic?.ref;
+        final task = created;
+        if (projectFailed) {
+          OmiFeedback.error(hostContext, '${l10n.actionItemCreated}. ${l10n.taskProjectCreateFailed}');
+        } else if (assigned != null && task != null && task.workstreamId == assigned.entityId) {
+          unawaited(OmiFeedback.undo(hostContext, l10n.taskProjectAuto(assigned.name),
+              onUndo: () => _undoProject(hostContext, provider, task, current)));
+        } else {
+          OmiFeedback.confirm(hostContext, widget.isEditing ? l10n.actionItemUpdated : l10n.actionItemCreated);
+        }
       }
     }
+  }
+
+  static Future<void> _undoProject(
+      BuildContext host, ActionItemsProvider provider, ActionItemWithMetadata task, bool Function() current) async {
+    if (!current()) return;
+    final ok = await provider.undoAutomaticProject(task, current: current);
+    if (!ok && current() && host.mounted) OmiFeedback.error(host, host.l10n.taskProjectError);
   }
 
   /// Completion is instant everywhere (the list, Home, here): no Save needed.
@@ -213,8 +292,12 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
   }
 
   Future<void> _openDateTimePicker() async {
-    final DateTime? result = await showCupertinoModalPopup<DateTime>(
+    final DateTime? result = await showOmiSurfaceSheet<DateTime>(
       context: context,
+      // The picker draws its own surface and leaves by Cancel, Done or a tap outside.
+      surface: () => Colors.transparent,
+      enableDrag: false,
+      showDragHandle: false,
       builder: (context) => DateTimePickerSheet(
         initialDateTime: _selectedDueDate,
         minimumDate: widget.isEditing ? widget.actionItem!.createdAt : DateTime.now(),
@@ -352,6 +435,39 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
                     side: BorderSide(color: OmiColors.border),
                   ),
               ],
+            ),
+            ListTile(
+              key: const Key('task_project_picker'),
+              contentPadding: EdgeInsets.zero,
+              minLeadingWidth: 20,
+              horizontalTitleGap: OmiSpacing.md,
+              leading: Icon(Icons.folder_outlined, size: 20, color: OmiColors.textSecondary),
+              trailing: Icon(Icons.chevron_right_rounded, color: OmiColors.textSecondary),
+              title: Text(
+                  _projectId == null
+                      ? _draftProjectName ?? l10n.tasksNoProject
+                      : context.watch<ActionItemsProvider>().projects[_projectId]?.name ?? l10n.taskProjectUnknown,
+                  style: OmiType.callout.copyWith(
+                      color: _projectId == null && _draftProjectName == null
+                          ? OmiColors.textTertiary
+                          : OmiColors.textPrimary),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis),
+              onTap: _isSaving
+                  ? null
+                  : () async {
+                      FocusScope.of(context).unfocus();
+                      final choice = await showTaskProjects(context,
+                          tasks: [if (widget.actionItem != null) widget.actionItem!],
+                          selected: _projectId,
+                          deferCreate: true);
+                      if (!mounted || choice == null) return;
+                      setState(() {
+                        _pickedProject = true;
+                        _projectId = choice.id;
+                        _draftProjectName = choice.draftName;
+                      });
+                    },
             ),
             // The counter only matters near the limit: it shows in the last 10%.
             if (_textController.text.characters.length >= _kTaskCounterThreshold)
@@ -547,10 +663,12 @@ class _DateTimePickerSheetState extends State<DateTimePickerSheet> {
                     size: OmiButtonSize.compact,
                     onPressed: () => Navigator.pop(context),
                   ),
-                  Flexible(
+                  Expanded(
                     child: Text(
                       dates.date(_selectedDateTime),
                       style: OmiType.headline,
+                      textAlign: TextAlign.center,
+                      textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.6),
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
@@ -568,32 +686,35 @@ class _DateTimePickerSheetState extends State<DateTimePickerSheet> {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.start,
                   children: [
-                    CalendarDatePicker2(
-                      config: getDefaultCalendarConfig(
-                        firstDate: now,
-                        currentDate: now,
-                        lastDate: (widget.initialDateTime ?? now).add(const Duration(days: 365 * 5)),
-                        yearBuilder: yearBuilder,
-                      ).copyWith(
-                        // Neutral selection (INV-UI-1): white day, black numeral.
-                        selectedDayHighlightColor: OmiColors.accent,
-                        selectedDayTextStyle: OmiType.subhead.copyWith(
-                          color: OmiColors.onAccent,
-                          fontWeight: FontWeight.w600,
-                        ),
-                        todayTextStyle: OmiType.subhead.copyWith(fontWeight: FontWeight.w700),
-                      ),
-                      value: [_selectedDateTime],
-                      onValueChanged: (dates) => setState(() {
-                        _selectedDateTime = DateTime(
-                          dates[0].year,
-                          dates[0].month,
-                          dates[0].day,
-                          _selectedDateTime.hour,
-                          _selectedDateTime.minute,
-                        );
-                      }),
-                    ),
+                    // The calendar's cells are a fixed size, so its numbers stop growing before they clip.
+                    MediaQuery.withClampedTextScaling(
+                        maxScaleFactor: 1.6,
+                        child: CalendarDatePicker2(
+                          config: getDefaultCalendarConfig(
+                            firstDate: now,
+                            currentDate: now,
+                            lastDate: (widget.initialDateTime ?? now).add(const Duration(days: 365 * 5)),
+                            yearBuilder: yearBuilder,
+                          ).copyWith(
+                            // Neutral selection (INV-UI-1): white day, black numeral.
+                            selectedDayHighlightColor: OmiColors.accent,
+                            selectedDayTextStyle: OmiType.subhead.copyWith(
+                              color: OmiColors.onAccent,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            todayTextStyle: OmiType.subhead.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                          value: [_selectedDateTime],
+                          onValueChanged: (dates) => setState(() {
+                            _selectedDateTime = DateTime(
+                              dates[0].year,
+                              dates[0].month,
+                              dates[0].day,
+                              _selectedDateTime.hour,
+                              _selectedDateTime.minute,
+                            );
+                          }),
+                        )),
                     InkWell(
                       onTap: _pickTime,
                       child: ConstrainedBox(
@@ -604,10 +725,18 @@ class _DateTimePickerSheetState extends State<DateTimePickerSheet> {
                             children: [
                               Icon(Icons.access_time, color: OmiColors.textSecondary, size: 20),
                               const SizedBox(width: OmiSpacing.sm),
-                              Expanded(child: Text(context.l10n.time, style: OmiType.callout)),
-                              Text(
-                                dates.time(_selectedDateTime),
-                                style: OmiType.callout.copyWith(fontWeight: FontWeight.w600),
+                              // The time goes under its label when both do not fit a line.
+                              Expanded(
+                                child: Wrap(
+                                  alignment: WrapAlignment.spaceBetween,
+                                  children: [
+                                    Text(context.l10n.time, style: OmiType.callout),
+                                    Text(
+                                      dates.time(_selectedDateTime),
+                                      style: OmiType.callout.copyWith(fontWeight: FontWeight.w600),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ],
                           ),

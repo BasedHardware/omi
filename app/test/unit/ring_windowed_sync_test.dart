@@ -3,13 +3,24 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
+import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/recording_transfer_coordinator.dart';
+import 'package:omi/services/wals/sync_rate_limiter.dart';
+import 'package:omi/services/wals/sync_transfer_keep_alive.dart';
+import 'package:omi/services/wals/sync_upload_gate.dart';
+import 'package:omi/services/wals/wal_syncs.dart';
+import 'package:omi/utils/wal_file_manager.dart';
 import 'package:omi/services/wals/device_capture_clock.dart';
 import 'package:omi/services/wals/ring_storage_sync.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -53,12 +64,18 @@ class _FakeLocalSync implements LocalWalSync {
 
 const _framesPerRecord = 100;
 
-List<int> _record(int seq, {int? timestamp}) {
+List<int> _record(int seq, {int? timestamp, bool celt = false}) {
   final audio = <int>[];
-  for (var i = 0; i < _framesPerRecord; i++) {
-    audio
-      ..add(1)
-      ..add(seq & 0xFF);
+  if (celt) {
+    for (var i = 0; i < 7; i++) {
+      audio.addAll([60, 0xb8, ...List.filled(59, seq & 0xff)]);
+    }
+  } else {
+    for (var i = 0; i < _framesPerRecord; i++) {
+      audio
+        ..add(1)
+        ..add(seq & 0xFF);
+    }
   }
   audio.addAll(List<int>.filled(440 - audio.length, 0));
   final ts = ByteData(4)..setUint32(0, timestamp ?? 1700000000 + seq, Endian.big);
@@ -98,7 +115,7 @@ class _RingModel implements DeviceConnection {
   int readSeq;
   int writeSeq;
   final int caps;
-  final int ringId = 42;
+  int ringId = 42;
   int epoch = 7;
 
   final reads = <(int, int?)>[];
@@ -113,6 +130,8 @@ class _RingModel implements DeviceConnection {
 
   /// Drop the link after this many records of the next read (then clears).
   int? dropAfterRecords;
+  void Function()? beforeRead;
+  Future<void>? readGate;
 
   /// Whether the pendant's clock has been set. When it has not, records carry
   /// no usable time and the phone estimates one.
@@ -121,6 +140,15 @@ class _RingModel implements DeviceConnection {
 
   void Function(List<int>)? _onBytes;
   StreamController<List<int>> _controller = StreamController<List<int>>.broadcast();
+
+  @override
+  BtDevice get device =>
+      BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -40, firmwareRevision: '3.0.25');
+
+  @override
+  Future<BleAudioCodec> getAudioCodec() async => codec;
+
+  BleAudioCodec codec = BleAudioCodec.opus;
 
   RingInfo get info => RingInfo(
         readSeq: readSeq,
@@ -145,7 +173,10 @@ class _RingModel implements DeviceConnection {
       RingStatus(usedBytes: 0, unreadPackets: writeSeq - readSeq, freeBytes: 0, rtcValid: rtcValid ? 1 : 0);
 
   @override
-  Future<bool> readRingFromSeq(int startSeq, {int? packetCount}) async {
+  Future<bool> readRingFromSeq(int startSeq, {int? packetCount, bool Function()? canStart}) async {
+    beforeRead?.call();
+    if (readGate case final gate?) await gate;
+    if (canStart?.call() == false) return false;
     reads.add((startSeq, packetCount));
     final available = writeSeq - startSeq;
     final count = (packetCount == null || packetCount > available) ? available : packetCount;
@@ -162,7 +193,8 @@ class _RingModel implements DeviceConnection {
           return;
         }
         delivered.add(startSeq + i);
-        _onBytes?.call(_record(startSeq + i, timestamp: timestampFor?.call(startSeq + i)));
+        _onBytes?.call(
+            _record(startSeq + i, timestamp: timestampFor?.call(startSeq + i), celt: codec == BleAudioCodec.opusFS320));
         if (i % 50 == 49) await Future<void>.delayed(Duration.zero);
       }
       _onBytes?.call(_done(startSeq + count));
@@ -266,7 +298,7 @@ void main() {
 
   Wal ringWal(_RingModel ring) => Wal(
         timerStart: 1000,
-        codec: BleAudioCodec.opus,
+        codec: ring.codec,
         seconds: 60,
         totalFrames: (ring.writeSeq - ring.readSeq) * _framesPerRecord,
         status: WalStatus.miss,
@@ -282,15 +314,457 @@ void main() {
     final sync = RingStorageSyncImpl(_Listener(), clock: clock, transferTimer: transferTimer)
       ..testConnection = ring
       ..testCustody = custody ?? newCustody()
-      ..testWals = [wal]
       ..testWindowRecords = 120
       ..testLiveMarkSettle = Duration.zero;
     sync.setLocalSync(local);
     sync.setDevice(BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -40));
+    sync.testWals = [wal];
     return sync;
   }
 
   int framesStored(_FakeLocalSync local) => local.added.fold(0, (sum, w) => sum + w.totalFrames);
+
+  /// Records [from, to) hold live packets [firstPacket, firstPacket + to - from), one per record.
+  Future<PendantRingCustody> liveRun(_RingModel ring, int from, int to, {bool durable = false}) async {
+    final custody = newCustody(trustAll: true);
+    await custody.beginConnection('pendant-1', ring.epoch, ring.info, effectiveCaps: 0x0F);
+    custody.setLivePersistEnabled('pendant-1', ring.epoch, true);
+    for (var i = 0; i < to - from; i++) {
+      custody.observeLiveFrame('pendant-1', ring.epoch, i, 0);
+    }
+    for (final seq in [from, to]) {
+      custody.observeLiveMark(
+          'pendant-1', ring.epoch, LiveMarkNotification(ringId: 42, ringSeq: seq, liveIndex: seq - from));
+    }
+    if (durable) {
+      await custody.recordDurableLiveFrames('pendant-1', ring.epoch, 0, to - from,
+          const CustodyWalRef(fileName: 'live.bin', bytes: 1, frames: 1, liveRingId: 42));
+    }
+    return custody;
+  }
+
+  test('a broken live counter before READ does not shrink every healthy window', () async {
+    final ring = _RingModel(readSeq: 100, writeSeq: 460);
+    final custody = newCustody();
+    await custody.beginConnection('pendant-1', ring.epoch, ring.info, effectiveCaps: 0x0F);
+    custody.setLivePersistEnabled('pendant-1', ring.epoch, true);
+    custody.observeLiveFrame('pendant-1', ring.epoch, 0, 1);
+    expect(custody.liveGaps('pendant-1', ring.epoch), 1);
+    ring.beforeRead = () {
+      expect(custody.observeLiveFrame('pendant-1', ring.epoch, 1, 0), isNull);
+    };
+    final sync = syncFor(ring, _FakeLocalSync(), ringWal(ring), custody: custody);
+    await sync.syncAll();
+    expect(custody.liveGaps('pendant-1', ring.epoch), 1);
+    expect(ring.reads, [(100, 120), (220, 120), (340, 120)]);
+  });
+
+  test('status discovery reuses observed packing only for the current ring', () async {
+    final ring = _RingModel(readSeq: 100, writeSeq: 110)..codec = BleAudioCodec.opusFS320;
+    final sync = syncFor(ring, _FakeLocalSync(), ringWal(ring));
+    await sync.syncAll();
+    expect(ring.readSeq, 110);
+    ring.writeSeq = 181;
+    await sync.refreshWalsFromDevice();
+    expect(await sync.getMissingWals(), isEmpty);
+    ring.writeSeq++;
+    await sync.refreshWalsFromDevice();
+    expect((await sync.getMissingWals()).single.totalFrames, 504);
+    ring.ringId++;
+    await sync.refreshWalsFromDevice();
+    expect(await sync.getMissingWals(), isEmpty);
+  });
+
+  test('observed CELT records move the 10 second discovery boundary from 250 to 72 records', () async {
+    final ring = _RingModel(readSeq: 100, writeSeq: 110)..codec = BleAudioCodec.opusFS320;
+    final sync = syncFor(ring, _FakeLocalSync(), ringWal(ring))..independentDiscovery = true;
+    await sync.syncAll();
+    expect(ring.readSeq, 110);
+    ring.writeSeq = 181;
+    await sync.refreshWalsFromDevice();
+    expect(sync.freshBacklog, (seconds: 9, bytes: 71 * 444));
+    expect(await sync.getMissingWals(), isEmpty);
+    ring.writeSeq++;
+    await sync.refreshWalsFromDevice();
+    expect(sync.freshBacklog, (seconds: 10, bytes: 72 * 444));
+    expect((await sync.getMissingWals()).single.totalFrames, 504);
+  });
+
+  test('discovery reads even a tiny stretch that holds back the live proof', () async {
+    // Two records, far below the 10 s floor, before the first live mark: skipping them left the pendant's
+    // read pointer behind the live run for the whole connection, and native park refused every time.
+    final ring = _RingModel(readSeq: 8, writeSeq: 14);
+    final custody = await liveRun(ring, 10, 14, durable: true);
+    final local = _FakeLocalSync();
+    final sync = syncFor(ring, local, ringWal(ring), custody: custody)
+      ..testWals = []
+      ..independentDiscovery = true;
+    await sync.refreshWalsFromDevice();
+    expect(await sync.getMissingWals(), hasLength(1));
+    expect(sync.freshBacklog?.bytes, 2 * 444);
+    await sync.syncAll();
+    expect(ring.reads, [(8, 2)]);
+    expect(ring.readSeq, 14);
+    expect(custody.canHandLiveToNativePark('pendant-1'), isTrue);
+  });
+
+  test('a tiny unread stretch that blocks nothing is still skipped', () async {
+    final ring = _RingModel(readSeq: 8, writeSeq: 10);
+    final custody = newCustody(trustAll: true);
+    await custody.beginConnection('pendant-1', ring.epoch, ring.info, effectiveCaps: 0x0F);
+    final sync = syncFor(ring, _FakeLocalSync(), ringWal(ring), custody: custody)
+      ..testWals = []
+      ..independentDiscovery = true;
+    await sync.refreshWalsFromDevice();
+    expect(await sync.getMissingWals(), isEmpty);
+  });
+
+  test('a read of the hole before proven audio stops where the proof begins', () async {
+    final ring = _RingModel(readSeq: 0, writeSeq: 70);
+    final custody = await liveRun(ring, 5, 65, durable: true);
+    final local = _FakeLocalSync();
+    // The write head is past the last mark, so the live run alone does not bound the read.
+    final sync = syncFor(ring, local, ringWal(ring), custody: custody);
+    await sync.syncAll();
+    expect(ring.reads, [(0, 5), (65, 5)]);
+    expect(ring.readSeq, 70);
+  });
+
+  test('nothing reads the ring while the native park writes the live audio', () async {
+    final ring = _RingModel(readSeq: 0, writeSeq: 500);
+    final custody = await liveRun(ring, 490, 500);
+    final sync = syncFor(ring, _FakeLocalSync(), ringWal(ring), custody: custody)..independentDiscovery = true;
+    custody.beginNativeLive('pendant-1');
+    expect(sync.liveTailOnly, isTrue, reason: 'no probe is armed for marks that arrive meanwhile');
+    expect(await sync.hasFilesToSync(), isFalse);
+    await sync.refreshWalsFromDevice();
+    expect(await sync.syncAll(), isNull);
+    expect(ring.infoRequests, 0);
+    expect(ring.reads, isEmpty);
+    custody.endNativeLive();
+    await sync.syncAll();
+    expect(ring.reads, isNotEmpty);
+  });
+
+  test('battery-RC4 covered ring waits for a persistent gap', () async {
+    final ring = _RingModel(readSeq: 10, writeSeq: 10);
+    final custody = newCustody();
+    await custody.beginConnection('pendant-1', ring.epoch, ring.info, effectiveCaps: 0x0F);
+    custody.setLivePersistEnabled('pendant-1', ring.epoch, true);
+    custody.observeLiveMark('pendant-1', ring.epoch, const LiveMarkNotification(ringId: 42, ringSeq: 10, liveIndex: 0));
+    await custody.flush();
+    final listener = _Listener();
+    final storage = RingStorageSyncImpl(listener)
+      ..testConnection = ring
+      ..testLiveMarkSettle = Duration.zero
+      ..testCustody = custody;
+    final foreground = ValueNotifier(false);
+    final syncs = WalSyncs(listener, ringSync: storage);
+    fakeAsync((time) {
+      syncs.configureRingDrain(() => true, foregroundState: foreground);
+      syncs.setDevice(ring.device);
+      time.elapse(const Duration(minutes: 2));
+      expect(ring.infoRequests, 1);
+      ring.writeSeq++;
+      custody.noteInfo('pendant-1', ring.epoch, ring.info);
+      for (var i = 0; i < 8; i++) {
+        unawaited(syncs.wakeRingDrain(fromBle: true));
+      }
+      time.elapse(const Duration(seconds: 14));
+      expect(ring.infoRequests, 1);
+      time.elapse(const Duration(seconds: 1));
+      expect(ring.infoRequests, 2);
+      syncs.disableRingDrain();
+      foreground.dispose();
+    });
+  });
+
+  test('ring reclaims during real 503 backoff and continues after upload pass timeout', () async {
+    SharedPreferences.setMockInitialValues({'uid': 'ring-test-owner'});
+    await SharedPreferencesUtil.init();
+    await WalFileManager.init();
+    final now = DateTime.now();
+    final ring = _RingModel(readSeq: 1000, writeSeq: 1240);
+    final listener = _Listener();
+    final storage = RingStorageSyncImpl(listener)
+      ..testConnection = ring
+      ..testCustody = newCustody()
+      ..testWindowRecords = 120;
+    final sleeping = Completer<void>();
+    final resumeUpload = Completer<void>();
+    final deadlines = <void Function()>[];
+    final uploads = <String>[];
+    final gate = SyncUploadGate(
+      limiter: SyncRateLimiter.instance,
+      fairUseStatusLoader: () async => null,
+      uploader: (files,
+          {onUploadProgress,
+          conversationId,
+          captureEvidence,
+          recordingSessionId,
+          audioStartSeconds,
+          audioEndSeconds,
+          claimLiveCapture = false,
+          geolocation}) async {
+        uploads.addAll(files.map((file) => file.uri.pathSegments.last));
+        throw const SyncUploadHttpException(503, 'Test backend unavailable');
+      },
+    );
+    SyncRateLimiter.instance.clear();
+    final phone = LocalWalSyncImpl(
+      listener,
+      now: () => now,
+      freeDiskBytes: () async => 1024 * 1024 * 1024,
+      persistWals: (_) async {},
+      uploadGate: gate,
+      sleep: (duration) async {
+        if (!sleeping.isCompleted) sleeping.complete();
+        await resumeUpload.future;
+      },
+    );
+    final start = now.millisecondsSinceEpoch ~/ 1000;
+    phone.testWals = [
+      for (final (name, time) in [('live.bin', start - 120), ('history.bin', start - 60 * 60)])
+        Wal(
+          filePath: name,
+          timerStart: time,
+          codec: BleAudioCodec.opus,
+          storage: WalStorage.disk,
+          status: WalStatus.miss,
+          conversationId: name,
+          seconds: 75,
+          device: 'phone',
+        ),
+    ];
+    for (final wal in phone.testWals) {
+      await File('${tempDir.path}/${wal.filePath}').writeAsBytes([1, 0, 0, 0, 42]);
+    }
+    final syncs = WalSyncs(listener, phoneSync: phone, ringSync: storage);
+    syncs.configureRingDrain(() => true);
+    final timedOut = Completer<void>();
+    final uploadExited = Completer<void>();
+    final coordinator = RecordingTransferCoordinator(
+      reconcile: () async {},
+      discover: () async {},
+      refreshPending: () async {},
+      drain: () async {
+        try {
+          await syncs.syncAll();
+          return const RecordingTransferDrainResult.skipped();
+        } finally {
+          uploadExited.complete();
+        }
+      },
+      autoUploadEnabled: () => true,
+      scheduleTimeout: (_, fire) => deadlines.add(fire),
+      scheduleCooldown: (_, __) {},
+      onPassTimedOut: (_, __) {
+        syncs.cancelUploadPass();
+        timedOut.complete();
+      },
+    )..onRingWake = syncs.wakeRingDrain;
+    try {
+      final upload = coordinator.wake(WakeTrigger.startup);
+      await sleeping.future;
+      expect(uploads, ['live.bin']);
+
+      syncs.setDevice(ring.device);
+      await syncs.wakeRingDrain();
+      expect(ring.readSeq, 1240, reason: 'the uploader is still in its 503 backoff');
+      expect(ring.reads, [(1000, 120), (1120, 120)]);
+
+      deadlines.single();
+      await timedOut.future;
+      await upload;
+      expect(uploadExited.isCompleted, isFalse);
+      ring.writeSeq = 1480;
+      coordinator.setForeground(false);
+      unawaited(coordinator.wake(WakeTrigger.deviceConnected));
+      await syncs.wakeRingDrain();
+      expect(ring.readSeq, 1480, reason: 'the abandoned uploader still has not exited');
+      expect(ring.reads, [(1000, 120), (1120, 120), (1240, 120), (1360, 120)]);
+
+      resumeUpload.complete();
+      await uploadExited.future;
+      expect(uploads, ['live.bin'], reason: 'the stale upload cannot enter Phase 2');
+    } finally {
+      if (!resumeUpload.isCompleted) resumeUpload.complete();
+      syncs.disableRingDrain();
+      coordinator.dispose();
+      SyncRateLimiter.instance.clear();
+    }
+  }, skip: !ringDrainRecoveryEnabled);
+
+  test('one manual sync uploads ring audio that becomes durable after its first upload with Auto Sync off', () async {
+    SharedPreferences.setMockInitialValues({'uid': 'ring-test-owner', 'autoSyncOfflineRecordings': false});
+    await SharedPreferencesUtil.init();
+    await WalFileManager.init();
+    SyncRateLimiter.instance.clear();
+    addTearDown(SyncRateLimiter.instance.clear);
+
+    final releaseRead = Completer<void>();
+    addTearDown(() {
+      if (!releaseRead.isCompleted) releaseRead.complete();
+    });
+    final pendant = _RingModel(readSeq: 1000, writeSeq: 1240)..readGate = releaseRead.future;
+    final listener = _Listener();
+    final storage = RingStorageSyncImpl(listener)
+      ..testConnection = pendant
+      ..testCustody = newCustody()
+      ..testWindowRecords = 120;
+    final uploads = <String>[];
+    final phone = LocalWalSyncImpl(
+      listener,
+      freeDiskBytes: () async => 1024 * 1024 * 1024,
+      persistWals: (_) async {},
+      uploadGate: SyncUploadGate(
+        limiter: SyncRateLimiter.instance,
+        fairUseStatusLoader: () async => null,
+        uploader: (files,
+            {onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation}) async {
+          uploads.addAll(files.map((file) => file.uri.pathSegments.last));
+          return UploadFilesResult.queued('ring-job');
+        },
+      ),
+    );
+    final firstUpload = Completer<void>();
+    final syncs = WalSyncs(listener, phoneSync: phone, ringSync: storage);
+    final coordinator = RecordingTransferCoordinator(
+      reconcile: () async {},
+      discover: () async {},
+      refreshPending: () async {},
+      drain: () async {
+        await syncs.syncAll();
+        if (!firstUpload.isCompleted) firstUpload.complete();
+        return const RecordingTransferDrainResult.skipped();
+      },
+      autoUploadEnabled: () => SharedPreferencesUtil().autoSyncOfflineRecordings,
+    )
+      ..onRingWake = syncs.wakeRingDrain
+      ..onManualRingWake = syncs.wakeManualRingDrain;
+    addTearDown(coordinator.dispose);
+    addTearDown(syncs.disableRingDrain);
+    expect(SharedPreferencesUtil().autoSyncOfflineRecordings, isFalse);
+    syncs.configureRingDrain(() => false, onDurableChunk: coordinator.wakeForRingChunk);
+    syncs.setDevice(pendant.device);
+    await syncs.wakeRingDrain(); // Settle the connection's discovery-only pass.
+
+    var manualCompleted = false;
+    final manual = coordinator.wake(WakeTrigger.userRetry).then((_) => manualCompleted = true);
+    await firstUpload.future;
+    expect(uploads, isEmpty);
+    expect(manualCompleted, isFalse);
+    releaseRead.complete();
+    await manual;
+
+    expect(pendant.readSeq, 1240);
+    final ringFiles = (await phone.getAllWals()).map((wal) => wal.filePath).toSet();
+    expect(ringFiles, isNotEmpty);
+    expect(uploads, unorderedEquals(ringFiles), reason: 'the same manual request submits each newly durable chunk');
+  }, skip: !ringDrainRecoveryEnabled);
+
+  test('cancelled upload releases leave the reconnected Android reader lease active', () async {
+    SharedPreferences.setMockInitialValues({'uid': 'ring-test-owner'});
+    await SharedPreferencesUtil.init();
+    await WalFileManager.init();
+    final nativeCalls = <String>[];
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SyncTransferKeepAlive.channel, (call) async {
+      nativeCalls.add(call.method);
+      return call.method == 'start' ? true : null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SyncTransferKeepAlive.channel, null));
+    final keepAlive = SyncTransferKeepAlive(isAndroid: () => true);
+    final uploadEntered = Completer<void>();
+    final uploadMayExit = Completer<void>();
+    final readerEntered = Completer<void>();
+    final readerMayExit = Completer<void>();
+    addTearDown(() {
+      if (!uploadMayExit.isCompleted) uploadMayExit.complete();
+      if (!readerMayExit.isCompleted) readerMayExit.complete();
+    });
+
+    final pendant = _RingModel(readSeq: 1000, writeSeq: 1000)
+      ..readGate = readerMayExit.future
+      ..beforeRead = () {
+        if (!readerEntered.isCompleted) readerEntered.complete();
+      };
+    final listener = _Listener();
+    final storage = RingStorageSyncImpl(listener)
+      ..testConnection = pendant
+      ..testCustody = newCustody()
+      ..testWindowRecords = 120;
+    final phone = LocalWalSyncImpl(listener, freeDiskBytes: () async => 1024 * 1024 * 1024, persistWals: (_) async {});
+    final syncs = WalSyncs(listener, phoneSync: phone, ringSync: storage, keepAlive: keepAlive);
+    final coordinator = RecordingTransferCoordinator(
+      reconcile: () async {},
+      discover: () async {},
+      refreshPending: () async {},
+      drain: () async {
+        final release = await keepAlive.acquireScoped();
+        try {
+          uploadEntered.complete();
+          await uploadMayExit.future;
+          return const RecordingTransferDrainResult.skipped();
+        } finally {
+          await release();
+        }
+      },
+      autoUploadEnabled: () => true,
+      acquireTransferLease: keepAlive.acquireScoped,
+    );
+    addTearDown(coordinator.dispose);
+    addTearDown(syncs.disableRingDrain);
+    syncs.configureRingDrain(() => true);
+    syncs.setDevice(pendant.device);
+    await syncs.wakeRingDrain();
+
+    final upload = coordinator.wake(WakeTrigger.startup);
+    await uploadEntered.future;
+    expect(keepAlive.refCount, 2);
+    syncs.cancelSync();
+    await keepAlive.releaseAll();
+    expect(nativeCalls, ['start', 'stop']);
+
+    syncs.setDevice(null);
+    pendant.epoch++;
+    pendant.writeSeq = 1240;
+    syncs.setDevice(pendant.device);
+    final reader = syncs.wakeRingDrain();
+    await readerEntered.future;
+    expect(nativeCalls, ['start', 'stop', 'start']);
+    uploadMayExit.complete();
+    await upload;
+    expect(keepAlive.refCount, 1, reason: 'only the reconnected reader still owns the service');
+    expect(nativeCalls, ['start', 'stop', 'start']);
+
+    readerMayExit.complete();
+    await reader;
+    expect(pendant.readSeq, 1240);
+    expect(nativeCalls, ['start', 'stop', 'start', 'stop']);
+  }, skip: !ringDrainRecoveryEnabled);
+
+  test('cancellation at radio admission sends no next read window', () async {
+    final ring = _RingModel(readSeq: 1000, writeSeq: 1240);
+    final local = _FakeLocalSync();
+    final sync = syncFor(ring, local, ringWal(ring));
+    ring.beforeRead = () {
+      if (ring.reads.isNotEmpty) sync.cancelSync();
+    };
+
+    await sync.syncAll();
+
+    expect(ring.reads, [(1000, 120)]);
+    expect(ring.readSeq, 1120);
+    expect(framesStored(local), 120 * _framesPerRecord);
+  }, skip: !ringDrainRecoveryEnabled);
 
   for (final confirmation in ['live ACK', 'device INFO']) {
     test('delayed reclaim confirmed by $confirmation resumes without downloading twice', () async {

@@ -24,6 +24,7 @@ import asyncio
 import time
 
 import pytest
+from fastapi import HTTPException
 
 import routers.payment as payment
 from utils import apps as apps_utils
@@ -93,7 +94,7 @@ def test_an_invoice_with_no_subscription_is_left_alone(webhook):
     assert rearmed == []
 
 
-def test_an_unreadable_subscription_does_not_fail_the_webhook(webhook, monkeypatch):
+def test_an_unreadable_subscription_retries_the_webhook(webhook, monkeypatch):
     rearmed = webhook(_invoice_event('invoice.paid', 'sub_1'), {'uid': 'user-1', 'app_id': 'app-1'})
 
     def _boom(sub_id):
@@ -101,7 +102,9 @@ def test_an_unreadable_subscription_does_not_fail_the_webhook(webhook, monkeypat
 
     monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', staticmethod(_boom))
 
-    assert _run_webhook() == {"status": "success"}
+    with pytest.raises(HTTPException) as error:
+        _run_webhook()
+    assert error.value.status_code == 503
     assert rearmed == []
 
 
@@ -155,6 +158,7 @@ def test_a_purchase_keeps_the_entitlement_through_a_31_day_first_period(monkeypa
         lambda sub_id, **kwargs: {'id': sub_id, 'metadata': kwargs['metadata'], 'current_period_end': period_end},
     )
     monkeypatch.setattr(payment, 'set_user_app_sub_customer_id', lambda app_id, uid, customer_id: None)
+    monkeypatch.setattr(payment.apps_db, 'record_paid_app_subscription_id', lambda uid, app_id, subscription_id: None)
     ttls = _record_entitlement_ttls(monkeypatch)
 
     assert _run_webhook() == {"status": "success"}
@@ -174,25 +178,25 @@ def test_an_elapsed_period_still_gets_the_renewal_grace(monkeypatch):
 def test_a_live_subscription_can_be_cancelled_when_the_entitlement_cache_is_cold(monkeypatch):
     cancelled = []
 
-    class _Updated:
-        @staticmethod
-        def to_dict():
-            return {'cancel_at_period_end': True, 'current_period_end': 1800000000}
-
     def _modify(sub_id, **kwargs):
         cancelled.append((sub_id, kwargs))
-        return _Updated()
+        return {'status': 'active', 'cancel_at_period_end': True, 'current_period_end': 1800000000}
 
     monkeypatch.setattr(
-        payment,
-        'find_app_subscription',
-        lambda app_id, uid, status_filter='all': {'id': 'sub_1', 'status': 'active'},
+        payment, 'find_app_subscription', lambda app_id, uid, status_filter='all': {'id': 'sub_1', 'status': 'active'}
     )
-    monkeypatch.setattr(payment.stripe_utils, 'modify_subscription', _modify)
+    monkeypatch.setattr(payment.stripe_utils, 'find_app_subscription_ids', lambda app_id, uid: [])
+    monkeypatch.setattr(
+        payment.stripe.Subscription,
+        'retrieve',
+        lambda sub_id: {'status': 'active', 'metadata': {'uid': 'user-1', 'app_id': 'app-1'}},
+    )
+    monkeypatch.setattr(payment.stripe.Subscription, 'modify', _modify)
+    monkeypatch.setattr(payment.apps_db, 'get_paid_app_subscription_ids', lambda uid, app_id: [])
 
     result = payment.cancel_app_subscription('app-1', uid='user-1')
 
-    assert cancelled == [('sub_1', {'cancel_at_period_end': True})]
+    assert cancelled == [('sub_1', {'cancel_at_period_end': True, 'proration_behavior': 'none'})]
     assert result['status'] == 'success'
     assert result['cancel_at_period_end'] is True
 
@@ -215,3 +219,27 @@ def test_a_live_subscription_is_reported_when_the_entitlement_cache_is_cold(monk
     assert result['subscription'] is not None
     assert result['subscription']['id'] == 'sub_1'
     assert result['subscription']['status'] == 'active'
+
+
+@pytest.mark.parametrize('kind', ['invoice.paid', 'invoice.payment_succeeded'])
+@pytest.mark.parametrize('failure', ['resource_missing', 'invalid_request', 'storage'])
+def test_only_a_confirmed_missing_subscription_is_acknowledged(webhook, monkeypatch, caplog, kind, failure):
+    webhook(_invoice_event(kind, 'sub_1'), {'uid': 'user-1', 'app_id': 'app-1'})
+
+    def fail(*args):
+        if failure == 'storage':
+            raise RuntimeError('private provider detail')
+        raise payment.stripe.error.InvalidRequestError('private provider detail', 'id', code=failure)
+
+    if failure == 'storage':
+        monkeypatch.setattr(payment, 'paid_app', fail)
+    else:
+        monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', fail)
+    if failure == 'resource_missing':
+        assert _run_webhook() == {'status': 'success'}
+    else:
+        with pytest.raises(HTTPException) as error:
+            _run_webhook()
+        assert error.value.status_code == 503
+        assert error.value.detail == 'Invoice paid handling must be retried'
+    assert 'private provider detail' not in caplog.text

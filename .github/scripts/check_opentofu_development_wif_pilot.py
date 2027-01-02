@@ -357,7 +357,7 @@ def check_workflow(text: str) -> list[str]:
         "environment: development",
         "contents: read",
         "id-token: write",
-        "google-github-actions/auth@v3",
+        "google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77",
         "workload_identity_provider: projects/1031333818730/locations/global/workloadIdentityPools/omi-opentofu-9842-dev/providers/github",
         "service_account: omi-tofu-plan-dev-9842@based-hardware-dev.iam.gserviceaccount.com",
         "ref: main",

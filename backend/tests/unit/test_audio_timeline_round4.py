@@ -200,6 +200,7 @@ async def test_v2_persist_exception_requeues_pristine_batch():
     processor._v2_photos_requeued = False
     processor._v2_photo_failures = 0
     processor.host = SimpleNamespace(
+        request=SimpleNamespace(owner_persistence_blocked=asyncio.Event()),
         state=SimpleNamespace(active=False, capture_timeline_v2=True, current_conversation_id='conv-a'),
         wait=lambda seconds: asyncio.sleep(min(seconds, 0.01), result=False),
         speakers=SimpleNamespace(tasks=[], drain=lambda **kwargs: asyncio.sleep(0)),
@@ -237,6 +238,7 @@ async def test_failing_fallback_does_not_starve_v2_text_or_photos():
     processor._v2_photo_failures = 0
     processor._flush_backoff_until = 0.0
     processor.host = SimpleNamespace(
+        request=SimpleNamespace(owner_persistence_blocked=asyncio.Event()),
         state=SimpleNamespace(
             active=False, capture_timeline_v2=True, current_conversation_id='conv', speaker_map_dirty=False
         ),

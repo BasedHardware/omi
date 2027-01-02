@@ -12,9 +12,11 @@ import 'package:omi/services/capture/optimistic_processing.dart';
 import 'package:omi/pages/conversations/conversations_page.dart';
 import 'package:omi/pages/conversations/home_rows.dart';
 
+import '../helpers/fake_time.dart';
+
 void main() {
   setUp(() async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'uid': 'fixture-owner'});
     await SharedPreferencesUtil.init();
   });
 
@@ -64,6 +66,34 @@ void main() {
         await provider.forceRefreshConversations();
 
         expect(provider.processingConversations.map((row) => row.id), homeStep == 'failed' ? isEmpty : ['c1']);
+        // A failure leaves the processing list for the conversation list, where Activity lists it with
+        // Try Again: Home no longer shows failed rows (SCA-5226), so it must not vanish from both.
+        if (homeStep == 'failed') {
+          expect(provider.conversations.map((row) => row.id), ['c1']);
+          expect(homeStepOf(provider.conversations.single), HomeStep.failed);
+        }
+      });
+    }
+
+    for (final read in ['fetch', 'recent']) {
+      test('${status.name} probe with a failed Home step keeps the row listable after a $read read', () async {
+        final provider = ConversationProvider(
+          conversationListFetcher: () async => (items: <ServerConversation>[], ok: true),
+          conversationLifecycleFetcher: (_) async =>
+              (item: _conversation('c1', status: status, homeStep: 'failed'), ok: true),
+          isSignedIn: () => true,
+        );
+        addTearDown(provider.dispose);
+        provider.addProcessingConversation(_conversation('c1', status: status));
+
+        if (read == 'fetch') {
+          await provider.fetchConversations();
+        } else {
+          await provider.refreshRecentConversations(DateTime.now().subtract(const Duration(days: 1)));
+        }
+
+        expect(provider.processingConversations, isEmpty);
+        expect(provider.conversations.map((row) => row.id), ['c1'], reason: 'Activity lists it from here');
       });
     }
 
@@ -123,6 +153,7 @@ void main() {
   for (final ok in [true, false]) {
     test('cache restore keeps known failure when initial fetch ok=$ok', () async {
       final cached = _conversation('c1', status: ConversationStatus.processing);
+      await SharedPreferencesUtil().cacheConversations([cached]);
       final provider = ConversationProvider(
         conversationListFetcher: () async => (items: <ServerConversation>[], ok: ok),
         conversationCacheLoader: () async => [cached],
@@ -142,10 +173,11 @@ void main() {
   }
 
   test('cache restore respects its own failed projection without a remembered id', () async {
+    final cached = _conversation('cached', status: ConversationStatus.processing, homeStep: 'failed');
+    await SharedPreferencesUtil().cacheConversations([cached]);
     final provider = ConversationProvider(
       conversationListFetcher: () async => (items: <ServerConversation>[], ok: true),
-      conversationCacheLoader: () async =>
-          [_conversation('cached', status: ConversationStatus.processing, homeStep: 'failed')],
+      conversationCacheLoader: () async => [cached],
       isSignedIn: () => true,
     );
     addTearDown(provider.dispose);
@@ -542,7 +574,7 @@ void main() {
     expect(provider.processingConversations.map((c) => c.id), ['c1']);
   });
 
-  test('timed-out tracked page lookup preserves the local processing card', () async {
+  testFakeTime('timed-out tracked page lookup preserves the local processing card', () async {
     final lifecycle = Completer<({ServerConversation? item, bool ok})>();
     final provider = ConversationProvider(
       conversationListFetcher: () async =>
@@ -561,7 +593,7 @@ void main() {
     lifecycle.complete((item: _conversation('c1', status: ConversationStatus.completed), ok: true));
   });
 
-  test('lifecycle probes stop dequeuing after the deadline', () async {
+  testFakeTime('lifecycle probes stop dequeuing after the deadline', () async {
     final pending = <Completer<({ServerConversation? item, bool ok})>>[];
     var calls = 0;
     final provider = ConversationProvider(
@@ -1265,7 +1297,7 @@ void main() {
     expect(provider.isLoadingConversations, isFalse);
   });
 
-  test('load-more filter key changes when short or discarded filters change', () {
+  test('load-more filter key changes when the discarded filter changes', () {
     final base = conversationLoadMoreFilterKey(
       query: '',
       folderId: null,
@@ -1274,8 +1306,6 @@ void main() {
       endDate: null,
       starredOnly: false,
       discarded: false,
-      shortOnly: false,
-      shortThreshold: 0,
     );
     expect(
       conversationLoadMoreFilterKey(
@@ -1286,22 +1316,6 @@ void main() {
         endDate: null,
         starredOnly: false,
         discarded: true,
-        shortOnly: false,
-        shortThreshold: 0,
-      ),
-      isNot(base),
-    );
-    expect(
-      conversationLoadMoreFilterKey(
-        query: '',
-        folderId: null,
-        speakerId: null,
-        startDate: null,
-        endDate: null,
-        starredOnly: false,
-        discarded: false,
-        shortOnly: true,
-        shortThreshold: 30,
       ),
       isNot(base),
     );

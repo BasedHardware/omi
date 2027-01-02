@@ -24,6 +24,7 @@ import batch_pipeline_held_disposition as held
 from google.cloud import firestore, storage
 from google.api_core.exceptions import GoogleAPICallError
 from google.cloud.firestore_v1.base_query import FieldFilter
+from database.operator_firestore import operator_firestore_database
 from database.batch_pipeline_artifact_missing import ArtifactMissingStore, fingerprint
 from database.batch_pipeline_quarantine_recovery import RecoveryStore
 from database.batch_pipeline_projection import held_without_recovery
@@ -118,7 +119,7 @@ def main():
     require(cutoff.utcoffset() is not None and cutoff.utcoffset().total_seconds() == 0, 'utc_cutoff_required')
     bucket = os.getenv('BUCKET_BATCH_PIPELINE', '')
     require(bool(bucket), 'batch_bucket_required')
-    client = firestore.Client(project='based-hardware')
+    client = firestore.Client(project='based-hardware', database=operator_firestore_database('based-hardware'))
     store = FirestoreStore('batch_pipeline_prod', firestore_client=client)
 
     def authorize(item):

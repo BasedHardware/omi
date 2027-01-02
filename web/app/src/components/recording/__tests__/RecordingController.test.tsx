@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ToastProvider } from '@/components/ui/Toast';
 import { LiveTranscript, LiveTranscriptCompact } from '../LiveTranscript';
 import { RecordingController } from '@/components/recording/RecordingController';
 import {
@@ -8,6 +9,7 @@ import {
 } from '@/components/recording/RecordingContext';
 
 const doubles = vi.hoisted(() => ({
+  recorder: { uid: 'recorder' },
   channel: {
     onmessage: null as null | ((event: MessageEvent) => void),
     postMessage: vi.fn(),
@@ -54,13 +56,15 @@ vi.mock('@/lib/audioCapture', () => ({
   }),
 }));
 
-vi.mock('@/lib/transcriptionSocket', () => ({
+vi.mock('@/lib/transcriptionSocket', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/transcriptionSocket')>()),
   createTranscriptionSocket: vi.fn((options) => {
     doubles.socketOptions = options;
     return doubles.socket;
   }),
 }));
 
+vi.mock('@/lib/firebase', () => ({ auth: { currentUser: doubles.recorder } }));
 vi.mock('@/lib/api', () => ({
   getTranscriptionPreferences: vi.fn().mockResolvedValue({ language: 'en' }),
   processInProgressConversation: vi.fn().mockResolvedValue(undefined),
@@ -103,8 +107,10 @@ describe('RecordingController realtime flow', () => {
   it('forwards audio, applies live segments, and stops the active recording', async () => {
     render(
       <RecordingProvider>
-        <RecordingController />
-        <RecordingHarness />
+        <ToastProvider>
+          <RecordingController />
+          <RecordingHarness />
+        </ToastProvider>
       </RecordingProvider>,
     );
 
@@ -142,8 +148,10 @@ describe('RecordingController server batch flow', () => {
   it('shows processing copy, keeps forwarding audio, finalizes by id, and rejects stale mode callbacks', async () => {
     render(
       <RecordingProvider>
-        <RecordingController />
-        <RecordingHarness />
+        <ToastProvider>
+          <RecordingController />
+          <RecordingHarness />
+        </ToastProvider>
       </RecordingProvider>,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Start' }));
@@ -180,6 +188,7 @@ describe('RecordingController server batch flow', () => {
     expect(screen.getByText('live')).toBeInTheDocument();
     expect(doubles.finalizeConversationById).toHaveBeenLastCalledWith(
       'server-web-conversation',
+      doubles.recorder,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Start' }));
     await waitFor(() => expect(screen.getByText('recording')).toBeInTheDocument());

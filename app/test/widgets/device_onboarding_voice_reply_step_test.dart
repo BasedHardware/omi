@@ -228,9 +228,9 @@ void main() {
 
     await tester.pumpWidget(_app(provider: provider, child: AllSetStep(onComplete: () {})));
 
-    expect(find.text("You're All Set"), findsOneWidget);
+    expect(find.text("You're all set"), findsOneWidget);
     expect(find.text('Headphones only'), findsOneWidget);
-    expect(find.text('Star Ongoing Conversation'), findsOneWidget);
+    expect(find.text('Star ongoing conversation'), findsOneWidget);
     expect(
       find.text('Replay this tour anytime in Settings › Device Settings › How to Use Your Omi'),
       findsOneWidget,
@@ -251,6 +251,22 @@ void main() {
       await tester.tap(find.byKey(Key(key)));
       expect(provider.currentStep, step);
     }
+  });
+
+  testWidgets('All Set never displays Ask Omi (single tap off) for double tap', (tester) async {
+    SharedPreferences.setMockInitialValues({'voiceResponseMode': 1, 'doubleTapAction': 3});
+    await SharedPreferencesUtil.init();
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final provider = DeviceOnboardingProvider()
+      ..startOnboarding()
+      ..goToStep(DeviceOnboardingProvider.allSetStep);
+
+    await tester.pumpWidget(_app(provider: provider, child: AllSetStep(onComplete: () {})));
+
+    expect(find.text('Ask Omi (single tap off)'), findsNothing);
+    expect(find.text('Mute / unmute'), findsOneWidget);
   });
 
   test('tutorial has six ordered steps and preserves the answer for voice preview', () {

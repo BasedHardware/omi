@@ -5,11 +5,13 @@ import httpx
 import pytest
 
 from routers import desktop_realtime
+from utils.other import endpoints as auth
 
 
 class _Client:
-    def __init__(self, response):
+    def __init__(self, response, sent=None):
         self.response = response
+        self.sent = sent
 
     async def __aenter__(self):
         return self
@@ -17,17 +19,20 @@ class _Client:
     async def __aexit__(self, *_):
         return None
 
-    async def post(self, *_args, **_kwargs):
+    async def post(self, *_args, **kwargs):
+        if self.sent is not None:
+            self.sent.append(kwargs["json"])
         return self.response
 
 
 @pytest.mark.asyncio
 async def test_openai_mint_returns_ephemeral_token_and_persists_no_secret(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "platform-key")
+    sent = []
     monkeypatch.setattr(
         desktop_realtime.httpx,
         "AsyncClient",
-        lambda **_: _Client(httpx.Response(200, json={"value": "ek_secret", "expires_at": 123})),
+        lambda **_: _Client(httpx.Response(200, json={"value": "ek_secret", "expires_at": 123}), sent),
     )
     persisted = {}
 
@@ -47,6 +52,7 @@ async def test_openai_mint_returns_ephemeral_token_and_persists_no_secret(monkey
     assert response.status_code == 200
     assert json.loads(response.body) == {"provider": "openai", "token": "ek_secret", "expires_at": "123"}
     assert persisted["args"] == ("user-1", "ek_secret", "openai", "gpt-realtime-2", "123")
+    assert sent[0]["expires_after"] == {"anchor": "created_at", "seconds": 600}
 
 
 @pytest.mark.asyncio
@@ -70,7 +76,7 @@ async def test_mint_classifies_provider_quota_error(monkeypatch):
 
     assert response.status_code == 429
     assert json.loads(response.body) == {
-        "error": "Quota exhausted",
+        "error": "Realtime provider quota is exhausted",
         "reason": "provider_quota_exceeded",
         "backend_route": "/v2/realtime/session",
         "retryable": True,
@@ -78,6 +84,57 @@ async def test_mint_classifies_provider_quota_error(monkeypatch):
         "code": "RESOURCE_EXHAUSTED",
         "upstream_status_code": 429,
     }
+
+
+@pytest.mark.parametrize("failure", ["transport", "upstream", "invalid_json"])
+def test_gemini_mint_never_returns_upstream_details(monkeypatch, failure):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    synthetic = "synthetic-provider-marker"
+    client_class = httpx.AsyncClient
+    call_count = 0
+
+    def handle(request):
+        nonlocal call_count
+        call_count += 1
+        assert request.url.query == b""
+        assert request.headers["x-goog-api-key"] == synthetic
+        if failure == "transport":
+            raise httpx.ReadError(f"unexpected upstream detail: {synthetic}", request=request)
+        if failure == "upstream":
+            return httpx.Response(403, json={"error": {"message": synthetic, "code": synthetic}})
+        return httpx.Response(200, content=b"\xff" + synthetic.encode("ascii"))
+
+    async def run(_executor, function, *_args, **_kwargs):
+        assert function is desktop_realtime.enforce_desktop_chat_quota
+
+    monkeypatch.setenv("GEMINI_API_KEY", synthetic)
+    monkeypatch.setattr(desktop_realtime, "generated_compute_configured", lambda: False)
+    monkeypatch.setattr(desktop_realtime, "run_blocking", run)
+    monkeypatch.setattr(
+        desktop_realtime.httpx,
+        "AsyncClient",
+        lambda **kwargs: client_class(transport=httpx.MockTransport(handle), **kwargs),
+    )
+    monkeypatch.setattr(auth, "check_rate_limit", lambda *args: (True, 1, 0))
+    app = FastAPI()
+    app.include_router(desktop_realtime.router)
+    app.dependency_overrides[desktop_realtime.get_current_user_uid] = lambda: "synthetic-owner"
+
+    with TestClient(app) as client:
+        response = client.post("/v2/realtime/session", json={"provider": "gemini"})
+
+    assert call_count == 1
+    assert synthetic not in response.text
+    if failure == "upstream":
+        assert response.status_code == 403
+        assert response.json()["reason"] == "provider_auth_failed"
+        assert "code" not in response.json()
+    else:
+        assert response.status_code == 502
+        assert response.json()["reason"] == "provider_mint_transport_error"
+        assert response.json()["retryable"] is True
 
 
 @pytest.mark.asyncio

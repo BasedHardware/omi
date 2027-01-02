@@ -9,7 +9,7 @@ from database import batch_pipeline_projection_claim as claims
 from database import batch_pipeline_projection_outbox as outbox_rows
 from database.batch_pipeline_projection import ProjectionBlocked
 from database.batch_pipeline_projection_session import ProjectionSession
-from utils.batch_pipeline import projection, projection_followup
+from utils.batch_pipeline import projection, projection_followup, push_pace
 from utils.batch_pipeline.projection_outbox import ProjectionOutbox
 from utils.sync import reprocess
 import fakeredis
@@ -316,6 +316,8 @@ async def test_followup_timeout_replays_enrichment_without_duplicate_debt_or_usa
     monkeypatch.setattr(claims, '_redis_client', lambda: redis)
     monkeypatch.setattr(projection_followup, 'FOLLOWUP_TIMEOUT_SECONDS', 2)
     monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_BACKOFF_SECONDS', '120')
+    monkeypatch.delenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', raising=False)
+    monkeypatch.setattr(push_pace, 'SCAN_PACE_SECONDS', 0.0)  # only the backoff decides when the row is tried again
     now = [1000.0]
     monkeypatch.setattr(projection_followup, '_monotonic', lambda: now[0])
     batch = lane.seed()
@@ -397,6 +399,9 @@ async def test_projection_discovery_drains_beyond_101_ready_rows_without_reproje
     monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PENDING_PAGE_ENABLED', 'false')
     monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED', 'true')
     monkeypatch.setattr(claims, '_redis_client', lambda: fakeredis.FakeRedis())
+    # Every sweep and schedule here stands for a pass whose stock and discovery reads are due.
+    monkeypatch.delenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', raising=False)
+    monkeypatch.setattr(push_pace, 'SCAN_PACE_SECONDS', 0.0)
     # All commit timestamps tie. Document-ID ordering must still cross pages.
     batch = lane.seed(tuple(f'a{i:03}' for i in range(101)) + ('z-sibling',))
     for i in range(len(batch.ids)):
@@ -482,11 +487,14 @@ async def test_async_assignment_supersession_drains_all_sibling_receipts(lane, m
 
 
 @pytest.mark.asyncio
-async def test_excluded_async_finish_rows_still_schedule_and_complete(lane, monkeypatch):
+@pytest.mark.parametrize('reuse', [False, True])
+async def test_excluded_async_finish_rows_still_schedule_and_complete(lane, monkeypatch, reuse):
 
     monkeypatch.setenv('BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PROJECTION_FINISH_ASYNC_SKIP_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_STRIPING_ENABLED', 'off')
+    monkeypatch.setenv('BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED', 'false')
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', f'{{"projection_attempt_hint_reuse":{100 if reuse else 0}}}')
     monkeypatch.setattr(claims, '_redis_client', lambda: fakeredis.FakeRedis())
     batch = lane.seed()
     lane.finish(batch)
@@ -521,6 +529,8 @@ async def test_excluded_async_finish_rows_still_schedule_and_complete(lane, monk
         assert batch.ledger.get().to_dict()['status'] == 'completed'
         assert lane.projector.store.ref('results', sid).get().to_dict()['projection_state'] == 'completed'
         assert len(lane.published) == 1
+        assert lane.projector.store.read.call_count == (0 if reuse else 1)
+        assert not runner.hints
     finally:
         if lane.projector.followups:
             await asyncio.gather(*list(lane.projector.followups.tasks.values()), return_exceptions=True)

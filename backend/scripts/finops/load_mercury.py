@@ -6,6 +6,7 @@ import datetime as dt
 import json
 import pathlib
 
+import finops_config
 from mercury_costs import (
     CATEGORIES,
     SYNTHETIC_VENDORS,
@@ -127,13 +128,18 @@ def load(raw: pathlib.Path, run_id: str, computed_at: str, ensure_table, load_re
         if row['category'] not in CATEGORIES | {'unmapped'}:
             raise MercuryError('invalid stored Mercury aggregate category')
     window = days(start, end)
-    cost_rows = saas_rows(history + snapshot['rows'], window, config)
-    infra_cost_rows = infra_rows(history + snapshot['rows'], window, config)
+    retained_rows = history + snapshot['rows']
+    cost_rows = saas_rows(retained_rows, window, config)
+    infra_cost_rows = infra_rows(retained_rows, window, config)
     if derived is not None:
+        rule = finops_config.load_json('spend_basis.json')['adjustments']['saas_classes']
         derived.mkdir(parents=True, exist_ok=True)
         (derived / 'mercury_run_rates.json').write_text(
             json.dumps(
-                {'saas': spend_saas_rows(history + snapshot['rows'], window, config), 'infra': infra_cost_rows},
+                {
+                    'saas': spend_saas_rows(retained_rows, window, config, rule),
+                    'infra': infra_cost_rows,
+                },
                 indent=1,
             )
             + '\n'

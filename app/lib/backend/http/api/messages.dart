@@ -5,11 +5,14 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:http/http.dart' as http;
 
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/schema/gen/messages_wire.g.dart' as wire;
+import 'package:omi/backend/schema/agent_delivery.dart';
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/services/chat_video_sampler.dart';
+import 'package:omi/services/chat_location_service.dart';
 import 'package:omi/services/device_tools/device_tool_dispatcher.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
@@ -31,6 +34,10 @@ class ChatPageContext {
     this.startDate,
     this.endDate,
   });
+
+  /// Address the reserved session explicitly, even on a backend that predates
+  /// conversation threads. An unknown session must fail instead of returning Home.
+  String? get conversationSessionId => type == 'conversation' && (id?.isNotEmpty ?? false) ? 'conv_$id' : null;
 
   Map<String, dynamic> toJson() => {
         'type': type,
@@ -77,6 +84,16 @@ Future<List<ServerMessage>> parseMessageHistory(String body) {
   );
 }
 
+/// The history could not be read. An empty list means the thread really is empty.
+class ChatHistoryUnavailable implements Exception {
+  const ChatHistoryUnavailable(this.problem);
+  final ApiProblem problem;
+
+  @override
+  String toString() => 'ChatHistoryUnavailable($problem)';
+}
+
+/// Throws [ChatHistoryUnavailable] when the server did not answer or refused.
 Future<List<ServerMessage>> getMessagesServer({
   String? appId,
   bool dropdownSelected = false,
@@ -91,7 +108,7 @@ Future<List<ServerMessage>> getMessagesServer({
     method: 'GET',
     body: '',
   );
-  if (response == null) return [];
+  if (response == null) throw const ChatHistoryUnavailable(ApiProblem(ApiProblemKind.transport));
   if (response.statusCode == 200) {
     var body = utf8.decode(response.bodyBytes);
     var messages = await parseMessageHistory(body);
@@ -109,7 +126,7 @@ Future<List<ServerMessage>> getMessagesServer({
     }
     return messages;
   }
-  return [];
+  throw ChatHistoryUnavailable(ApiProblem(ApiProblemKind.server, statusCode: response.statusCode));
 }
 
 Future<List<ServerMessage>> clearChatServer({String? appId, String? chatSessionId}) async {
@@ -250,6 +267,37 @@ ServerMessageChunk? parseVoiceMessageStreamChunk(String line, String messageId) 
     }
   }
 
+  if (line.startsWith('routed: ')) {
+    // The frame itself says the agent has the question; its details are only for display.
+    Object? details;
+    try {
+      details = jsonDecode(decodeBase64(line.substring('routed: '.length)));
+    } catch (e) {
+      Logger.debug('Lead Agent frame without readable details: ${e.runtimeType}');
+    }
+    final fields = details is Map ? details : const {};
+    final routedId = fields['message_id'];
+    final agentName = fields['agent_name'];
+    ServerMessage? reply;
+    try {
+      if (fields['reply'] case final Map<String, dynamic> json) reply = ServerMessage.fromResponseJson(json);
+    } catch (e) {
+      Logger.debug('Lead Agent frame without a readable reply: ${e.runtimeType}');
+    }
+    return ServerMessageChunk(
+      routedId is String ? routedId : messageId,
+      agentName is String ? agentName : '',
+      MessageChunkType.routedToAgent,
+      message: reply,
+      delivery: AgentDelivery.fromMessageJson({
+        'routed_to_agent_key_id': fields['agent_key_id'],
+        'routed_to_agent_name': agentName,
+        'delivery_status': fields['delivery_status'],
+        'delivery_error': fields['delivery_error'],
+      }),
+    );
+  }
+
   return parseMessageChunk(line, messageId);
 }
 
@@ -281,17 +329,24 @@ Stream<ServerMessageChunk> sendMessageStreamServer(
     // Omit time_zone when device timezone is unavailable so chat send is not blocked.
   }
   final dispatcher = DeviceToolDispatcher();
+  ChatLocationSnapshot? chatLocation;
+  try {
+    chatLocation = await ChatLocationService.instance.snapshotForSend();
+  } catch (_) {
+    // Omit location when unavailable so chat send is never blocked.
+  }
   final body = <String, dynamic>{
     'text': text,
     'file_ids': filesId,
     'device_tools': await dispatcher.declaredToolNames(),
     if (deviceTimeZone != null) 'time_zone': deviceTimeZone,
+    if (chatLocation != null) 'location': chatLocation.toJson(),
     if (context != null) 'context': context.toJson(),
   };
 
   await for (var line in makeStreamingApiCall(
     url: url,
-    headers: const {'X-Omi-Chat-Failure-Protocol': '1'},
+    headers: const {'X-Omi-Chat-Failure-Protocol': '1', ..._agentQuestionHeader},
     body: jsonEncode(body),
     seams: seams,
     cancelSignal: cancelSignal,
@@ -335,14 +390,35 @@ Future<ServerMessage> getInitialAppMessage(String? appId) {
   });
 }
 
+/// This app shows "Send this to ChatGPT?" with its two buttons, so Omi may ask it.
+const _agentQuestionHeader = {'X-Omi-Agent-Question': '1'};
+
 Stream<ServerMessageChunk> sendVoiceMessageStreamServer(List<File> files,
-    {String? language, ApiStreamingSeams? seams, Future<void>? abort}) async* {
+    {String? language, String? source, ApiStreamingSeams? seams, Future<void>? abort}) async* {
   var messageId = "1000"; // Default new message
+  String? deviceTimeZone;
+  try {
+    deviceTimeZone = (await FlutterTimezone.getLocalTimezone()).identifier;
+  } catch (_) {
+    // Omit time_zone when device timezone is unavailable so voice send is not blocked.
+  }
+  ChatLocationSnapshot? chatLocation;
+  try {
+    chatLocation = await ChatLocationService.instance.snapshotForSend();
+  } catch (_) {
+    // Omit location when unavailable so voice send is never blocked.
+  }
 
   await for (var line in makeMultipartStreamingApiCall(
     url: '${Env.apiBaseUrl}v2/voice-messages',
     files: files,
-    fields: language != null ? {'language': language} : {},
+    headers: _agentQuestionHeader,
+    fields: {
+      if (language != null) 'language': language,
+      if (source != null) 'source': source,
+      if (deviceTimeZone != null) 'time_zone': deviceTimeZone,
+      if (chatLocation != null) 'location': jsonEncode(chatLocation.toJson()),
+    },
     seams: seams,
     abort: abort,
   )) {
@@ -350,7 +426,7 @@ Stream<ServerMessageChunk> sendVoiceMessageStreamServer(List<File> files,
     var messageChunk = parseVoiceMessageStreamChunk(line, messageId);
     if (messageChunk != null) {
       yield messageChunk;
-      if (messageChunk.type == MessageChunkType.error) return;
+      if (messageChunk.type == MessageChunkType.error || messageChunk.type == MessageChunkType.routedToAgent) return;
     } else {
       yield ServerMessageChunk.failedMessage();
       return;
@@ -449,17 +525,16 @@ Future<List<MessageFile>?> _uploadFilesBatch(List<File> files, {String? appId}) 
     var response = await makeMultipartApiCall(url: url, files: files);
 
     if (response.statusCode == 200) {
-      Logger.debug('uploadFileServer response body: ${response.body}');
       return (jsonDecode(response.body) as List<dynamic>)
           .map((file) => MessageFile.fromGenerated(wire.GeneratedFileChat.fromJson(file as Map<String, dynamic>)))
           .toList();
     } else {
-      Logger.debug('Failed to upload file. Status code: ${response.statusCode} ${response.body}');
+      Logger.debug('Failed to upload file. Status code: ${response.statusCode}');
       throw Exception('Failed to upload file. Status code: ${response.statusCode}');
     }
   } catch (e) {
-    Logger.debug('An error occurred uploadFileServer: $e');
-    throw Exception('An error occurred uploadFileServer: $e');
+    Logger.debug('An error occurred uploadFileServer: ${e.runtimeType}');
+    throw Exception('An error occurred uploadFileServer: ${e.runtimeType}');
   }
 }
 

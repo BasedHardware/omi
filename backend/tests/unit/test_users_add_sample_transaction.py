@@ -15,7 +15,7 @@ from unittest.mock import MagicMock
 import pytest
 from google.api_core import retry as api_retry
 
-from testing.import_isolation import load_module_fresh, stub_modules
+from testing.import_isolation import load_module_fresh, stub_import_gaps, stub_modules
 
 _BACKEND = Path(__file__).resolve().parents[2]
 
@@ -38,6 +38,8 @@ def users_db():
         name="get_data_plane_firestore_client", return_value=client_stub.db
     )
     client_stub.data_plane_db = client_stub.db
+    client_stub.run_transactional = MagicMock()
+    client_stub.is_expired_transaction_error = lambda error: False
 
     firestore_stub = ModuleType("google.cloud.firestore")
     google_pkg = ModuleType("google")
@@ -59,6 +61,7 @@ def users_db():
     fv1_stub = ModuleType("google.cloud.firestore_v1")
     fv1_stub.FieldFilter = MagicMock()
     fv1_stub.transactional = lambda func: func
+    client_stub.transactional = fv1_stub.transactional
 
     fakes = {
         "database.transcript_pointer": transcript_pointer,
@@ -73,11 +76,11 @@ def users_db():
         "firebase_admin": MagicMock(),
         "firebase_admin.auth": MagicMock(),
     }
+    users_path = os.path.join(str(_BACKEND), "database", "users.py")
+    # Name every import the hand-built stubs above stop serving, instead of an ImportError at setup.
+    assert stub_import_gaps("database.users", users_path, fakes) == []
     with stub_modules(fakes):
-        module = load_module_fresh(
-            "database.users",
-            os.path.join(str(_BACKEND), "database", "users.py"),
-        )
+        module = load_module_fresh("database.users", users_path)
         yield module
 
 
@@ -197,13 +200,15 @@ def test_add_sample_transaction_already_aligned_transcripts(users_db):
     assert transaction.updated_data["speech_samples_version"] == 3
 
 
-def test_byok_activation_replaces_existing_provider_fingerprints(users_db):
+def test_byok_activation_replaces_existing_provider_fingerprints(users_db, monkeypatch):
+    monkeypatch.setattr(users_db, 'require_active_account', lambda *_: None)
     user_ref = _FakePersonRef(
         {'byok': {'fingerprints': {'openai': 'openai-fingerprint', 'gemini': 'gemini-fingerprint'}}}
     )
+    user_ref.id = 'u'
     transaction = _FakeTransaction()
 
-    users_db._set_byok_active_transaction(transaction, user_ref, {'openrouter': 'openrouter-fingerprint'})
+    users_db._set_byok_active_transaction(transaction, object(), user_ref, {'openrouter': 'openrouter-fingerprint'})
 
     assert transaction.updated_ref is user_ref
     assert transaction.merge is True

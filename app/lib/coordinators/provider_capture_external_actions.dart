@@ -19,6 +19,7 @@ import 'package:omi/providers/people_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/capture/capture_external_actions.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
+import 'package:omi/services/capture/optimistic_processing.dart';
 
 class ProviderCaptureExternalActions implements CaptureExternalActions {
   ProviderCaptureExternalActions({
@@ -76,6 +77,7 @@ class ProviderCaptureExternalActions implements CaptureExternalActions {
     required Future<void> Function() onNoSpeech,
     required BleAudioCodec codec,
     required bool playResponseAudio,
+    String? source,
   }) {
     return messageProvider.sendVoiceMessageStreamToServer(
       data,
@@ -83,11 +85,14 @@ class ProviderCaptureExternalActions implements CaptureExternalActions {
       onNoSpeech: onNoSpeech,
       codec: codec,
       playResponseAudio: playResponseAudio,
+      source: source,
     );
   }
 
   @override
   void addProcessingConversation(ServerConversation conversation) {
+    // Every End shows this phone's placeholder first, also the one the setup sends before Home exists.
+    if (conversation.id == OptimisticProcessingPlaceholder.id) conversationsV3?.noteEnd();
     conversationProvider.addProcessingConversation(conversation);
   }
 
@@ -168,8 +173,10 @@ class ProviderCaptureExternalActions implements CaptureExternalActions {
   void onEndAccepted(ServerConversation saved, {String? liveConversationId}) {
     final v3 = conversationsV3;
     if (v3 == null || saved.discarded || saved.status == ConversationStatus.in_progress) return;
-    v3.awaitSummaryAfterEnd(
-        summaryWaitTarget(saved, liveConversationId, v3.liveWindowIdFor, openConversationId: v3.openConversationId),
+    final target =
+        summaryWaitTarget(saved, liveConversationId, v3.liveWindowIdFor, openConversationId: v3.openConversationId);
+    v3.rememberEndTitle(saved, conversationId: target);
+    v3.awaitSummaryAfterEnd(target,
         refreshRows: conversationProvider.forceRefreshConversations,
         showRow: (row) => conversationProvider.upsertConversation(row, preserveHomeStep: false));
   }
@@ -201,7 +208,7 @@ class ProviderCaptureExternalActions implements CaptureExternalActions {
 
   @override
   Future<bool> assignSpeaker(String conversationId, List<String> segmentIds, String personId,
-      {int? speakerId, (String, String)? voice}) async {
+      {int? speakerId, (String, String)? voice, String? tappedSegmentId}) async {
     final result = await assignRecordingSpeakers(
         conversationId,
         [
@@ -213,7 +220,10 @@ class ProviderCaptureExternalActions implements CaptureExternalActions {
           },
         ],
         personId: personId,
-        wholeRecording: speakerId != null);
+        wholeRecording: speakerId != null,
+        tappedLine: speakerId != null && segmentIds.contains(tappedSegmentId)
+            ? {'conversation_id': conversationId, 'segment_id': tappedSegmentId!}
+            : null);
     if (result is ApiFailure<int> && result.problem.statusCode == 413) throw const RecordingSpeakerLimitException();
     if (result is ApiFailure<int> && result.problem.statusCode == 409) throw const StaleSpeakerException();
     lastSpeakerCoverageComplete = result is ApiSuccess<int> && !result.truncated;

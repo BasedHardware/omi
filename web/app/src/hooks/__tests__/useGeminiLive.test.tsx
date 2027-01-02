@@ -6,6 +6,8 @@ const doubles = vi.hoisted(() => ({
     callbacks: {
       onReady: () => void;
       onClose: () => void;
+      onExchange: (human: string, ai: string) => void;
+      onUsage: (report: unknown) => void;
     };
     connect: ReturnType<typeof vi.fn>;
     stop: ReturnType<typeof vi.fn>;
@@ -30,6 +32,8 @@ vi.mock('@/lib/geminiLive', () => ({
       readonly callbacks: {
         onReady: () => void;
         onClose: () => void;
+        onExchange: (human: string, ai: string) => void;
+        onUsage: (report: unknown) => void;
       },
     ) {
       doubles.clients.push(this);
@@ -38,6 +42,8 @@ vi.mock('@/lib/geminiLive', () => ({
 }));
 
 const { useGeminiLive } = await import('@/hooks/useGeminiLive');
+const { createGeminiLiveSession, reportGeminiLiveUsage } = await import('@/lib/api');
+const { setCacheOwner } = await import('@/lib/cache');
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -67,5 +73,47 @@ describe('useGeminiLive session ownership', () => {
 
     expect(result.current.state).toBe('listening');
     expect(replacement.connect).toHaveBeenCalledWith('session-token');
+  });
+
+  it('saves an exchange only within the sign-in that spoke it', async () => {
+    setCacheOwner('first');
+    const onExchange = vi.fn(async () => undefined);
+    const { result } = renderHook(() => useGeminiLive({ messages: [], onExchange }));
+    await act(async () => {
+      await result.current.start();
+    });
+    const { callbacks } = doubles.clients[0]!;
+    callbacks.onExchange('question', 'answer');
+    expect(onExchange).toHaveBeenCalledOnce();
+
+    setCacheOwner('second');
+    callbacks.onExchange('late question', 'late answer');
+    callbacks.onUsage({});
+    expect(onExchange).toHaveBeenCalledOnce();
+    expect(reportGeminiLiveUsage).not.toHaveBeenCalled();
+  });
+
+  it('does not start once its sign-in has ended', async () => {
+    setCacheOwner('first');
+    type Session = Awaited<ReturnType<typeof createGeminiLiveSession>>;
+    let answer = (_session: Session) => {};
+    vi.mocked(createGeminiLiveSession).mockReturnValueOnce(
+      new Promise((done) => (answer = done)) as ReturnType<
+        typeof createGeminiLiveSession
+      >,
+    );
+    const { result, unmount } = renderHook(() =>
+      useGeminiLive({ messages: [], onExchange: vi.fn(async () => undefined) }),
+    );
+    let started = Promise.resolve();
+    act(() => {
+      started = result.current.start();
+    });
+    setCacheOwner(null);
+    unmount();
+    answer({ token: 'session-token' } as Session);
+    await started;
+    expect(doubles.clients[0]!.stop).toHaveBeenCalled();
+    expect(doubles.clients[0]!.connect).not.toHaveBeenCalled();
   });
 });

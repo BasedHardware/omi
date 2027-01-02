@@ -49,6 +49,9 @@ func TestWorkerdFinalizationGatewayIsOptIn(t *testing.T) {
 	if err != nil || cfg.gateway.ServiceToken != "preferred-token" {
 		t.Fatalf("opt-in did not prefer the canonical service token: %v", err)
 	}
+	if err = runtime.bindFinalizationGateway(cfg.gateway, clock.System{}); err != nil || runtime.family.Gateway == nil || workerdHandlers(runtime.family) != nil {
+		t.Fatalf("transport alone must leave the consumer unregistered: %v", err)
+	}
 	delete(env, "OMI_LLM_GATEWAY_URL")
 	if _, err := readConfig(envLookup(env), false); err == nil {
 		t.Fatal("opt-in accepted a missing gateway URL")
@@ -296,7 +299,7 @@ func gatewayTestJob(t *testing.T) (*queuetest.Harness, *finalizationRuntime, que
 	if _, err := bench.Raw.Doc("users/"+ref.Owner+"/conversations/"+ref.ID).Set(t.Context(), row); err != nil {
 		t.Fatal(err)
 	}
-	h := queuetest.Open(t, queuetest.Policy(), workerdKinds()...)
+	h := queuetest.OpenCopy(t, queueSchema, queuetest.Policy(), workerdKinds()...)
 	effects := syntheticEffects{}
 	family := &finalization.Service{
 		Queue: h.Store, Meeting: effects, Effects: effects, Targets: effects, Batch: effects, Integrations: effects,

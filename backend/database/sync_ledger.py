@@ -10,12 +10,12 @@ from typing import Any, Dict, Optional, cast
 from google.cloud import firestore
 
 from config.sync_telemetry import SYNC_REPEAT_FAILURE_PERSISTENCE_FINGERPRINTS
-from database._client import get_firestore_client
+from database._client import get_firestore_client, transactional
 from database.sync_jobs import get_sync_job
+from database.sync_content_documents import LEDGER_RETENTION_DAYS as LEDGER_RETENTION_DAYS
+from database.sync_content_documents import sync_content_document
 from database.sync_ledger_ownership import ledger_owner_matches
-from utils.sync import stage as sync_stage
 
-LEDGER_RETENTION_DAYS = 45
 # Terminal batch_v1 ledger state: every failed unit is held with no recovery
 # path left; projected siblings are published, the held span is counted.
 BATCH_PARTIAL_STATUS = 'partial'
@@ -102,8 +102,7 @@ class SyncContentRunBinding:
 
 
 def _ledger_ref(client: Any, uid: str, content_id: str) -> Any:
-    collection = sync_stage.collection_name('sync_content_ledger')
-    return client.collection('users').document(uid).collection(collection).document(content_id)
+    return sync_content_document(client, uid, content_id)
 
 
 def sync_content_reference(client: Any, uid: str, content_id: str) -> Any:
@@ -220,12 +219,14 @@ def _processing_claim_updates(
     return updates
 
 
-@firestore.transactional
+@transactional
 def _claim_transaction(
     transaction: Any, ref: Any, job_id: str, lane: str, now: datetime, missing_owner: Optional[str] = None
 ) -> Dict[str, Any]:
     snapshot = ref.get(transaction=transaction)
     existing = cast(Dict[str, Any], snapshot.to_dict() or {}) if getattr(snapshot, 'exists', False) else {}
+    if existing.get('status') == 'owner_cancelled':
+        return {'outcome': 'owner_cancelled', 'job_id': existing.get('job_id')}
     if existing.get('dispatch_protocol') == 'stt_cap_hold_v1' and existing.get('status') == 'held':
         if is_valid_held_sync_content_result(existing.get('result')):
             return {'outcome': 'held', 'result': existing['result'], 'job_id': existing.get('job_id')}
@@ -312,7 +313,7 @@ def claim_sync_content(
     return claim
 
 
-@firestore.transactional
+@transactional
 def _bind_run_token_transaction(
     transaction: Any,
     ref: Any,
@@ -416,7 +417,7 @@ _SIDE_EFFECT_FIELDS = {
 }
 
 
-@firestore.transactional
+@transactional
 def _side_effect_transaction(
     transaction: Any,
     ref: Any,
@@ -512,55 +513,12 @@ def get_sync_content_partial_result(
     return cast(Dict[str, Any], partial) if isinstance(partial, dict) else {}
 
 
-@firestore.transactional
-def _checkpoint_partial_result_transaction(
-    transaction: Any,
-    ref: Any,
-    job_id: str,
-    partial_result: Dict[str, Any],
-    now: datetime,
-    run_token: str | None = None,
-    run_epoch: int | None = None,
-) -> bool:
-    """Checkpoint only while the same ledger job still owns the content."""
-    snapshot = ref.get(transaction=transaction)
-    existing = cast(Dict[str, Any], snapshot.to_dict() or {}) if getattr(snapshot, 'exists', False) else {}
-    if not ledger_owner_matches(existing, job_id, run_token, run_epoch):
-        return False
-    transaction.set(ref, {'partial_result': partial_result, 'updated_at': now}, merge=True)
-    return True
-
-
-def checkpoint_sync_content_partial_result(
-    uid: str,
-    content_id: str,
-    job_id: str,
-    partial_result: Dict[str, Any],
-    *,
-    run_token: str | None = None,
-    run_epoch: int | None = None,
-    firestore_client: Any = None,
-) -> bool:
-    """Atomically checkpoint a partial result for its current ledger owner."""
-    client = firestore_client if firestore_client is not None else get_firestore_client()
-    ref = _ledger_ref(client, uid, content_id)
-    return _checkpoint_partial_result_transaction(
-        client.transaction(),
-        ref,
-        job_id,
-        partial_result,
-        datetime.now(timezone.utc),
-        run_token,
-        run_epoch,
-    )
-
-
 SEGMENT_MARKED = 'marked'
 SEGMENT_ALREADY_PROCESSED = 'already_processed'
 SEGMENT_FOREIGN_OWNER = 'foreign_owner'
 
 
-@firestore.transactional
+@transactional
 def _checkpoint_and_mark_transaction(
     transaction: Any,
     ref: Any,
@@ -626,7 +584,7 @@ def checkpoint_and_mark_sync_segment(
     )
 
 
-@firestore.transactional
+@transactional
 def _processed_segment_transaction(
     transaction: Any,
     ref: Any,
@@ -673,7 +631,7 @@ def add_processed_sync_segment_id(
     )
 
 
-@firestore.transactional
+@transactional
 def _mark_completed_transaction(
     transaction: Any,
     ref: Any,
@@ -740,7 +698,7 @@ def mark_sync_content_completed(
     )
 
 
-@firestore.transactional
+@transactional
 def _release_claim_transaction(
     transaction: Any,
     ref: Any,
@@ -803,7 +761,7 @@ def release_sync_content_claim(
     )
 
 
-@firestore.transactional
+@transactional
 def _release_claim_after_job_retired_transaction(
     transaction: Any,
     ref: Any,

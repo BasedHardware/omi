@@ -48,14 +48,16 @@ an approved installed/restoration state. Never wire-flash stock MCUboot.
    ```
 
    The run must belong to this repository and workflow, have completed
-   successfully as a manual build-only run, and have the exact SHA of the main
-   ref being published. Artifacts bind the run attempt, version, network opt-in
+   successfully as a manual build-only run, and come from a commit on main whose
+   `omi/firmware` tree and `firmware_release.yml` are identical at the main SHA
+   being published. Artifacts bind the run attempt, version, network opt-in
    and asset checksums. Missing/expired/old-format artifacts fail closed. A
    rerun cannot replace a tested attempt: promotion queries the exact attempt
    and downloads only its run-and-attempt-scoped artifact name. It never falls
    back to the old run-wide artifact name. Older artifacts need a new QA build
    and bench receipt. A mismatched bench signed-image hash fails closed.
-   Advancing main requires a new QA build at that SHA. No rebuild, signing,
+   Any later change to either one on main, docs included, requires a new QA build and
+   bench receipt; unrelated merges do not. The tag points at the tested SHA. No rebuild, signing,
    repackaging or renaming occurs on publish. Only the tested zip, qualified merged app-core HEX and separate CPUNET
    HEX are attached. The git refs API atomically creates the tag at the
    tested SHA and refuses existing tags. A release is created as a draft and its
@@ -81,6 +83,30 @@ an approved installed/restoration state. Never wire-flash stock MCUboot.
 - **G4 publish.** Step 4 with all three provenance inputs; the promoted
   attempt's simulator report is revalidated by code.
 
+### G0 evidence for the 3.0.24 baseline
+
+From the candidate checkout, with the public 3.0.24 commit available locally:
+
+```sh
+python3 omi/firmware/scripts/ci/cv1_g0_report.py --output /path/to/new-g0-report.json
+```
+
+The report runs the actual BLE connection-parameter and storage host probes against
+both revisions and replays the tagged and candidate workflow's release-body step
+offline. The replay uses 3.0.24 for the public tag and the version in the candidate's
+`omi.conf` for its replay. Each software check requires the observed 3.0.24 behavior
+and a candidate pass. Add `--sim-report /path/to/sim-report.json` to include the full simulator
+receipt from the same clean candidate SHA and version, with at least 40 fuzz seeds.
+On a shared host, use `omi-heavy run --` for both commands.
+
+Exit 1 means a software check or supplied simulator receipt failed. Exit 2 is
+a command-line usage error. Exit 3 means a receipt was written with the software
+checks passing and G0 remains blocked pending the stock-loader
+rejection evidence. Record that evidence separately with the boot-region hash,
+the signed payload hash, and pending and active image observations from the
+stock loader and qualified control. Review it alongside this report, the
+simulator receipt and the isolation result before closing G0.
+
 ## Rollout plan: new releases start at 1%, and David expands
 
 The workflow writes `rollout_percent:1` and `blocked:false` in the existing
@@ -103,15 +129,22 @@ is available, the parameter is omitted.
 
 `/v2/firmware/latest` hashes the supplied `device_id` again with SHA-256, takes the
 first eight digest bytes as a big-endian integer modulo 100, and admits buckets
-below `rollout_percent`. The hash excludes the release version, so cohorts are
+below `rollout_percent`. A request without `device_id` is bucketed the same way by
+its verified account: the identifier is `account:` followed by the hex SHA-256 of
+the Firebase uid, so accounts and devices are bucketed independently. The update
+check verifies the token only when such a request could fall into a partial
+cohort or a release has a uid allowlist. The hash excludes the release version, so cohorts are
 stable and nested. Selection retains publication order, firmware minimums and
 newer-version checks; an excluded device receives its newest eligible release,
 or the existing 404/no-update response. Missing `rollout_percent` means 100%,
 preserving existing releases. Invalid explicit policies exclude the release.
 
-New releases start at 1% of devices on an app build that sends `device_id`.
-Older app builds and devices without a usable DIS serial receive a new release
-only at 100%, retaining an earlier eligible release during the ramp. David
+New releases start at 1% of devices on an app build that sends `device_id`, and
+1% of signed-in accounts whose pendant reports no usable DIS serial (CV1 3.0.21
+and older). A request with neither a serial nor a valid token receives a new
+release only at 100%, retaining an earlier eligible release during the ramp. A
+pendant bucketed by account moves to its serial's bucket once it runs firmware
+that reports a serial, so its cohort for the next release can differ. David
 expands each cohort after the health checks above; there is no automatic ramp.
 
 ### Tester audiences
@@ -156,11 +189,17 @@ promoting that QA run. Do not re-serve a lower-version zip. In particular older
 retained artifacts used a `0.0.0+0` signed header; their BLE version alone is not
 a sufficient rollback receipt. A revert candidate needs a reviewed source
 commit carrying the last good changes and the higher version; QA and publish
-must still share the exact main SHA. Set `emergency_revert=true` explicitly in
+must still share the same firmware tree and release workflow on main. Set `emergency_revert=true` explicitly in
 both dispatches and retain the 1%/David expansion plan or explicitly record the
 reason for overriding it. After a 3.0.9x revert, future releases also need a
 higher signed version (for example 3.1.0). These ten numbers are finite; never
 claim they provide automatic recovery or recover a device that cannot do OTA.
+
+**Sync the pendant before going back to firmware without `date_records_for_read`
+(#29322, `sd_card.c`).** Older firmware sends unsynced recordings from before a
+phone set the clock with the uptime flag. On an account that has never paired
+that pendant, new or not, the app can delete those unread. A fleet revert cannot
+rely on a sync first, so keep that function in the revert candidate.
 
 ## Packaging evidence and local verification
 
@@ -192,8 +231,6 @@ Run offline policy/packaging tests with:
 python3 -m unittest discover -s omi/firmware/scripts/ci -p 'test_cv1_release.py'
 ```
 
-Backend policy tests live in `backend/tests/unit/test_firmware_rollout.py`;
-use the selected-file `BACKEND_UNIT_TEST_FILE_LIST` convention in
-`backend/test.sh`. Route tests and preflight through `omi-heavy run --` on shared
+Route tests and preflight through `omi-heavy run --` on shared
 hosts. No secrets, workflow dispatch, release mutation or device flashing is
 needed for these tests.

@@ -7,7 +7,7 @@ from copy import deepcopy
 from types import SimpleNamespace
 from config.policy import BatchUnitPolicy, ProjectionPolicy, resolve_batch_policy, resolve_stage_policy
 import logging
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 from google.api_core.exceptions import Aborted, InvalidArgument
 import pytest
@@ -187,7 +187,7 @@ def test_production_result_cannot_invent_vad_groups_from_transcript_gaps():
 
 def test_assignment_held_without_recovery_matrix():
     """Which quarantined-receipt rows the held-partial scan may treat as held."""
-    from database.batch_pipeline_projection import assignment_held_without_recovery
+    from utils.batch_pipeline.held_terminal import assignment_held_without_recovery
 
     quarantined = {'projection': {'state': 'quarantined'}}
     assert assignment_held_without_recovery({'recovery_state': 'held'}, quarantined)
@@ -256,6 +256,36 @@ def test_projection_enrichment_and_receipt_share_transaction_on_unbound_host(bin
         .to_dict()['version']
         == 1
     )
+
+
+def test_late_follow_up_does_not_reopen_parked_notes_for_old_text(binding, monkeypatch):
+    """Week-old text leaves the age-gated row parked; new text still reopens it with a full window."""
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+    from utils.sync import reprocess
+
+    monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '72')
+    written, now = 1_000_000.0, 1_000_000.0 + 7 * 86400
+    client = StrictFirestore()
+    store = ProjectionStore(Mock(client=client))
+    row_id = reprocess.key(binding.owner_id, 'c')
+    parked = {'uid': binding.owner_id, 'conversation_id': 'c', 'version': 1, 'dormant': True, 'age_gate_parked': True}
+    client.collection(reprocess.COLLECTION).document(row_id).create(parked)
+    session = Mock(job={'priority': 0}, ledger={})
+    monkeypatch.setattr(store, 'session', lambda *a, **k: session)
+    monkeypatch.setattr(store, 'run', lambda operation, **kwargs: operation(client.transaction()))
+    monkeypatch.setattr(reprocess, 'owns_runtime', lambda: True)
+    wake = Mock()
+    monkeypatch.setattr(reprocess, '_enqueue', wake)
+
+    def follow_up(persisted_at):
+        session.receipt.return_value = {'state': 'persisted', 'persisted_at': persisted_at}
+        store.mark_enrichment('segment', binding, now, 'c', 'en', policy=ProjectionPolicy())
+        return client.collection(reprocess.COLLECTION).document(row_id).get().to_dict()
+
+    assert follow_up(written) == parked
+    wake.assert_not_called()
+    row = follow_up(now - 3600)
+    assert row['version'] == 2 and not row['age_gate_parked'] and row['age_gate_reopened_at'] == now
 
 
 @pytest.mark.parametrize('invalid_field', ['audience', 'invoker_sa'])
@@ -813,7 +843,17 @@ def test_supersession_cannot_bypass_privacy_fence(binding):
 
 
 @pytest.mark.parametrize(
-    'source', ['live', 'donor_only', 'output_only', 'direct_deleted', 'redirect_deleted', 'soft_deleted']
+    'source',
+    [
+        'live',
+        'donor_only',
+        'output_only',
+        'direct_deleted',
+        'redirect_deleted',
+        'soft_deleted',
+        'retained',
+        'retained_sync',
+    ],
 )
 def test_privacy_disposition_requires_transactional_input_tombstone_proof(binding, source, monkeypatch):
     monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_SOURCE_DELETED_ENABLED', 'false')
@@ -823,6 +863,14 @@ def test_privacy_disposition_requires_transactional_input_tombstone_proof(bindin
     user = client.collection('users').document(binding.owner_id)
     user.create({'data_protection_level': 'standard'})
     cid = chunk_identity(binding.owner_id, binding.source, binding.client_device_id, binding.is_locked, 1000)
+    if source in {'retained', 'retained_sync'}:
+        binding = replace(
+            binding,
+            native_record=source == 'retained',
+            record_origin=source == 'retained_sync',
+            target_conversation_id='capture',
+        )
+        user.collection('conversations').document('capture').create({'retained_without_transcription_at': None})
     if source == 'direct_deleted':
         user.collection('deleted_conversations').document(cid).create({'deleted': True})
     elif source == 'redirect_deleted':
@@ -865,6 +913,11 @@ def test_privacy_disposition_requires_transactional_input_tombstone_proof(bindin
     session = store.session('segment', binding, 10000, policy=ProjectionPolicy())
     transaction = client.transaction()
     before = deepcopy(client.rows)
+    if source in {'retained', 'retained_sync'}:
+        with pytest.raises(projection.ProjectionBlocked, match='retained without transcription'):
+            session.prepare(transaction)
+        assert client.rows == before
+        return
     if source == 'output_only':
         session.prepare(transaction)
         assert client.rows == before
@@ -1210,53 +1263,20 @@ def test_transcription_writer_is_fail_open_and_needs_a_capture_identity(monkeypa
     store._observe_transcription(_recording_binding(), 2.0, {'seconds': 4.5}, {'outcome': 'success'})
 
 
-def test_committed_transcript_signals_episode_before_playback_or_enrichment(binding, monkeypatch):
-    from utils.batch_pipeline.contracts import WorkItem, Priority
-    from utils.episodes import transcript_receipts
-    from utils.capture import batch_coverage
-
-    events = []
-    item = WorkItem('segment', binding.owner_id, 0, 'gs://synthetic/audio', 1, Priority.DEEP)
-    payload = {
-        'words': [{'word': 'Fixture.', 'timestamp': [0, 1]}],
-        'audio_seconds': 1,
-        'speech_seconds': 1,
-        'diarization': {'turns': []},
-    }
-    projector = projection.Projector(Mock(), Mock(return_value=payload))
-    projector.store = Mock()
-    session = projector.store.session.return_value
-    receipt = {'state': 'persisted', 'conversation_id': 'record'}
-    session.persist.return_value = receipt
-    row = {'id': 'record', 'transcript_segments': [{'text': 'Recovered decision.', 'speaker_id_scope': 'sync:fixture'}]}
-    monkeypatch.setattr(
-        projection,
-        'build_incoming',
-        lambda *a, **kw: {**row, 'started_at': Mock(timestamp=lambda: 0), 'finished_at': Mock(timestamp=lambda: 1)},
-    )
-    monkeypatch.setattr(projection.conversations_db, 'get_closest_conversation_to_timestamps', lambda *a: None)
-
-    def assign(uid, incoming, **kwargs):
-        kwargs['after_assign'](Mock(), (row, False, []))
-        events.append('commit')
-        return row, False, []
-
-    monkeypatch.setattr(projection.conversations_db, 'assign_sync_conversation', assign)
-    monkeypatch.setattr(batch_coverage, 'record_projection', Mock())
-
-    def signal(uid, committed, **kwargs):
-        assert committed is row
-        assert kwargs['firestore_client'] is projector.store.client
-        events.append('signal')
-
-    monkeypatch.setattr(transcript_receipts, 'enqueue', signal)
-    projector.finish_part = lambda *a, **kw: events.append('finish')
-    projector.assign_parts(item, {'result': {'result_uri': 'fixture'}}, binding)
-    assert events == ['commit', 'signal', 'finish']
-
-
 def native_finish_completion(
-    monkeypatch, db, uid, cid, unit_count, *, empty_outcome=None, native_record=True, settle_allowance=None
+    monkeypatch,
+    db,
+    uid,
+    cid,
+    unit_count,
+    *,
+    empty_outcome=None,
+    native_record=True,
+    settle_allowance=None,
+    admitted_binding=None,
+    run=None,
+    namespace='synthetic',
+    job=None,
 ):
     """Supply ready sibling fixtures; use the real completion transaction and ledger writer."""
     from contextlib import nullcontext
@@ -1267,9 +1287,8 @@ def native_finish_completion(
     monkeypatch.setattr(completion, 'writing', lambda *_: nullcontext())
     monkeypatch.setattr(completion, 'record_notes_eager_enabled', lambda: False)
     monkeypatch.setattr(completion.capture_end, 'enabled', lambda: False)
-    namespace = 'synthetic'
     content, first = record_identity(uid, cid)
-    binding = ProjectionBinding(
+    binding = admitted_binding or ProjectionBinding(
         uid,
         'bp_' + content,
         content,
@@ -1278,13 +1297,16 @@ def native_finish_completion(
         record_origin=native_record,
         native_record=native_record,
     )
-    ledger = sync_content_ledger_ref(db, uid, content)
-    db.rows[ledger.path] = {
-        'status': 'processing',
-        'dispatch_protocol': 'batch_v1',
-        'job_id': binding.job_id,
-        'batch_pipeline': {'segment_ids': list(binding.segment_ids)},
-    }
+    ledger = sync_content_ledger_ref(db, uid, binding.content_id)
+    db.rows.setdefault(
+        ledger.path,
+        {
+            'status': 'processing',
+            'dispatch_protocol': 'batch_v1',
+            'job_id': binding.job_id,
+            'batch_pipeline': {'segment_ids': list(binding.segment_ids)},
+        },
+    )
     for sid in binding.segment_ids:
         db.rows[f'{namespace}_jobs', sid] = {'projection_binding': asdict(binding), 'duration_seconds': 3.0}
         db.rows[f'{namespace}_results', sid] = {
@@ -1298,24 +1320,180 @@ def native_finish_completion(
         }
 
     store = _ledger_completion_store(db)
-    session = Mock(job={}, ledger_ref=ledger)
+    store.store.namespace = namespace
+    session = Mock(job=job or {}, ledger_ref=ledger)
     session.prepare.side_effect = lambda tx, **_: setattr(session, 'ledger', ledger.get(transaction=tx).to_dict())
     monkeypatch.setattr(store, 'session', lambda *a, **k: session)
     monkeypatch.setattr(store, '_observe_transcription', Mock())
     monkeypatch.setattr(store, '_settle_allowance', settle_allowance if settle_allowance is not None else Mock())
-    monkeypatch.setattr(store, 'run', lambda operation, **_: operation(db.transaction()))
+    monkeypatch.setattr(store, 'run', run or (lambda operation, **_: operation(db.transaction())))
     accounting = {'seconds': 0.0 if empty_outcome else float(unit_count), 'updates': {}}
 
     def complete(now):
-        return store.complete(first, binding, now, accounting)
+        return store.complete(binding.segment_ids[0], binding, now, accounting)
 
     return complete, ledger.path, [db.rows[f'{namespace}_results', sid]['projection'] for sid in binding.segment_ids]
+
+
+@pytest.mark.parametrize(
+    'lane,partial,missing_stamp,lose_commit',
+    [
+        ('gpu', False, False, False),
+        ('soniox', False, False, False),
+        ('gpu', True, False, False),
+        ('soniox', False, True, False),
+        ('gpu', False, False, True),
+    ],
+)
+def test_native_finish_receipt_at_canonical_commit(monkeypatch, lane, partial, missing_stamp, lose_commit):
+    from database import native_finish_transcript as metric
+    from config.record_audio import record_identity
+    from prometheus_client import REGISTRY
+    from utils.conversations.v3.finish_stamp import FINISH_STAMP_FIELD
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
+    monkeypatch.setattr('utils.conversations.v3.triggers.wake_native_manual_ready', Mock())
+    uid, cid = 'synthetic-owner', 'native-capture'
+    content, sid = record_identity(uid, cid)
+    started = datetime.fromtimestamp(100, timezone.utc)
+    seal = 115.0
+    finish = {'job_id': 'finish-job', 'revision': 4}
+    stamp = None if missing_stamp else {'at': started, 'path': 'finalization_job'}
+    source_path = ('users', uid, 'conversations', cid)
+    job_path = ('conversation_finalization_jobs', finish['job_id'])
+    db = StrictFirestore(
+        {
+            source_path: {
+                'id': cid,
+                'recording': True,
+                'status': 'completed',
+                'finished_at': started,
+                'record_projection_revision': 2,
+                'private_cloud_sync_enabled': True,
+                'data_protection_level': 'standard',
+                'record_lane_owner': 'batch_live_v1',
+                'record_audio_closed': True,
+                'record_upload_revision': 7,
+                'record_sealed_at': seal,
+                'finalization_revision': 4,
+                'finalization_job_id': finish['job_id'],
+                'v3_native_manual_stop': {**finish, 'finished_at': started},
+                # Summary state does not affect the transcript milestone.
+                'summary_output_present': True,
+                FINISH_STAMP_FIELD: stamp,
+            },
+            job_path: {
+                'uid': uid,
+                'conversation_id': cid,
+                'finalization_revision': 4,
+                'finalization_outcome': 'server_batch_capture',
+                metric.FIELD: metric.pending(stamp, started),
+            },
+        }
+    )
+
+    def run(operation, **_):
+        # Model two callback executions with the first transaction rolled back.
+        # No observations may escape either callback before the final commit.
+        transaction = db.transaction()
+        snapshot = deepcopy(db.rows)
+        operation(transaction)
+        db.rows.clear()
+        db.rows.update(snapshot)
+        transaction = db.transaction()
+        transaction.commit_time = datetime.fromtimestamp(175, timezone.utc)
+        result = operation(transaction)
+        if lose_commit and result[1]:
+            raise RuntimeError('synthetic commit acknowledgement lost')
+        return result
+
+    binding = ProjectionBinding(
+        uid,
+        'bp_' + content,
+        content,
+        (sid, 'sibling'),
+        target_conversation_id=cid,
+        native_record=True,
+        record_origin=True,
+        partial_record=partial,
+    )
+    proof = {
+        'v3_native_manual_input_revision': 7,
+        'record_sealed_at': seal,
+        metric.UNIT_IDENTITY: finish,
+        'priority': 0,
+    }
+    complete, ledger, _ = native_finish_completion(
+        monkeypatch,
+        db,
+        uid,
+        cid,
+        2,
+        admitted_binding=binding,
+        job=proof,
+        run=run,
+    )
+    for segment in binding.segment_ids:
+        result = {'outcome': 'success'}
+        vendor = (
+            {'provider_intent': {'service': 'soniox', 'settled_at': 140}, 'provider_attempts': [{'outcome': 'ok'}]}
+            if lane == 'soniox'
+            else {}
+        )
+        db.rows['synthetic_jobs', segment].update(
+            {**proof, **vendor},
+            owner_id=uid,
+            privacy_generation=binding.privacy_generation,
+            result=result,
+            capture_at=101,
+        )
+        db.rows['synthetic_results', segment].update(
+            owner_key=owner_key(uid),
+            segment_id=segment,
+            capture_at=101,
+            projection_state='ready',
+        )
+
+    samples = 'omi_native_finish_to_durable_transcript_seconds'
+    labels = {'lane': lane, 'outcome': 'transcript', 'priority': 'fresh'}
+    expected_state = 'pending' if partial else 'missing_intent_stamp' if missing_stamp else 'transcript'
+    coverage = 'omi_native_finish_transcript_settlements_total'
+    coverage_labels = {'outcome': expected_state}
+
+    def value(name, sample_labels):
+        return REGISTRY.get_sample_value(name, sample_labels) or 0
+
+    count_before = value(samples + '_count', labels)
+    sum_before = value(samples + '_sum', labels)
+    coverage_before = value(coverage, coverage_labels)
+    # One unit has finished; whole-record proof is still pending.
+    db.rows['synthetic_results', 'sibling']['projection']['state'] = 'persisted'
+    assert complete(155) is None
+    assert value(samples + '_count', labels) == count_before
+    db.rows['synthetic_results', 'sibling']['projection']['state'] = 'ready'
+    if lose_commit:
+        with pytest.raises(RuntimeError, match='acknowledgement lost'):
+            complete(160)
+    else:
+        assert complete(160)['outcome'] == 'success'
+
+    assert db.rows[ledger]['status'] == 'completed'
+    assert db.rows[job_path][metric.FIELD]['state'] == expected_state
+    winner_receipt = deepcopy(db.rows[job_path][metric.FIELD])
+    assert complete(210)['outcome'] == 'success'
+    assert not db.transactions[-1].updates
+    assert db.rows[job_path][metric.FIELD]['state'] == winner_receipt['state']
+    sampled = expected_state == 'transcript' and not lose_commit
+    assert value(samples + '_count', labels) - count_before == int(sampled)
+    assert value(samples + '_sum', labels) - sum_before == (75 if sampled else 0)
+    assert value(coverage, coverage_labels) - coverage_before == int(not (partial or lose_commit))
 
 
 def test_ordinary_upload_observes_first_durable_transcript_only(monkeypatch):
     from database import batch_pipeline_upload_metrics as metrics
 
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    monkeypatch.setattr(completion, 'time', lambda: 175.0)
     uid, cid = 'synthetic-owner', 'synthetic-conversation'
     db = StrictFirestore({('users', uid, 'conversations', cid): {'status': 'completed'}})
     settle_allowance = Mock(side_effect=[RuntimeError('synthetic post-commit failure'), None])
@@ -1323,7 +1501,12 @@ def test_ordinary_upload_observes_first_durable_transcript_only(monkeypatch):
         monkeypatch, db, uid, cid, 2, native_record=False, settle_allowance=settle_allowance
     )
     db.rows[ledger_path].update(
-        upload_arrived_at=100.0, upload_entitlement='free', upload_hold_state='bg300', upload_recovered=True
+        upload_arrived_at=100.0,
+        upload_entitlement='free',
+        upload_hold_state='bg300',
+        upload_recovered=True,
+        upload_app_platform='ios',
+        upload_wal_seal_age_ms=300_500,
     )
     delivered = Mock()
     monkeypatch.setattr(metrics, 'DELIVERED', delivered)
@@ -1332,8 +1515,11 @@ def test_ordinary_upload_observes_first_durable_transcript_only(monkeypatch):
         complete(172.0)
     assert db.rows[ledger_path]['status'] == 'completed'
     assert complete(200.0) is not None
-    delivered.labels.assert_called_once_with('free', 'bg300', 'true')
-    delivered.labels.return_value.observe.assert_called_once_with(72.0)
+    assert delivered.labels.call_args_list == [
+        call('free', 'bg300', 'true', 'ios', ''),
+        call('free', 'bg300', 'true', 'ios', 'wal_seal'),
+    ]
+    assert delivered.labels.return_value.observe.call_args_list == [call(72.0), call(375.5)]
 
 
 @pytest.mark.parametrize('marker_mode', ['on', 'off'])
@@ -1375,7 +1561,7 @@ def test_full_multi_unit_completion_consumes_late_v3_finish_once(monkeypatch, ma
     assert db.rows[ledger_path]['status'] == 'completed'
     if marker_mode == 'on':
         assert db.rows[path]['v3_manual_end'] and db.rows[path]['v3_pending']
-        enqueue.assert_called_once_with(uid, manual_end_id=cid)
+        enqueue.assert_called_once_with(uid, source='manual_end', manual_end_id=cid)
     else:
         assert db.rows[path]['v3_manual_end_requested'] and 'v3_manual_end' not in db.rows[path]
         enqueue.assert_not_called()
@@ -1428,3 +1614,192 @@ def test_native_completion_resolves_recording_finish_on_the_redirect_donor(monke
     counter.labels.assert_called_once_with('whole_record_redirected')
     counter.labels.return_value.inc.assert_called_once_with()
     enqueue.assert_not_called()
+
+
+@pytest.fixture(params=[1, 2])
+def recovered_capture(monkeypatch, request):
+    from config.record_audio import record_identity
+    from database.conversation_finalization_jobs import derive_job_id
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
+    uid, cid, sid = 'synthetic-owner', 'capture', 'rollover'
+    content, first = record_identity(uid, cid)
+    finalization = derive_job_id(uid, cid, 2)
+    ended = datetime.fromtimestamp(110, timezone.utc)
+    producer = dict(
+        version=1,
+        origin_id='original',
+        recording_session_id=sid,
+        token='owner',
+        phase='ended',
+        drained=True,
+        deadline_at=ended,
+        lease_expires_at=ended + timedelta(minutes=5),
+    )
+    row = dict(
+        id=cid,
+        recording=True,
+        status='completed',
+        finished_at=ended,
+        private_cloud_sync_enabled=True,
+        source='omi',
+        client_platform='android',
+        client_device_id='phone',
+        external_data=dict(server_batch_only=True, recording_origin_id='original', recording_session_id=sid),
+        listen_batch_producer=producer,
+        server_batch_audio_start=100.0,
+        server_batch_audio_end=110.0,
+        has_content=True,
+        server_batch_audio_closed=True,
+        record_lane_owner='batch_live_v1',
+        record_audio_closed=True,
+        record_upload_revision=3,
+        record_projection_revision=request.param,
+        record_sealed_at=111.0,
+        finalization_revision=2,
+        finalization_job_id=finalization,
+        finalization_status='completed',
+    )
+    session = dict(
+        schema_version=1,
+        uid=uid,
+        conversation_id=cid,
+        recording_session_id=sid,
+        lifecycle_phase='in_progress',
+        lifecycle_sequence=0,
+        lifecycle_version=1,
+        listen_producer_token='owner',
+        lease_expires_at=ended,
+    )
+    job = dict(
+        uid=uid,
+        conversation_id=cid,
+        processing_trigger='server_recovery',
+        finalization_revision=2,
+        status='completed',
+        terminal_outcome='success',
+        finalization_outcome='server_batch_capture',
+        lease_epoch=1,
+        fanout_lease_epoch=1,
+        fanout_status='completed',
+        dispatch_generation=1,
+    )
+    row_path = ('users', uid, 'conversations', cid)
+    session_path = ('users', uid, 'recording_sessions', sid)
+    job_path = ('conversation_finalization_jobs', finalization)
+    db = StrictFirestore({row_path: row, session_path: session, job_path: job})
+    binding = ProjectionBinding(
+        uid,
+        'bp_' + content,
+        content,
+        (first, 'second')[: request.param],
+        target_conversation_id=cid,
+        native_record=True,
+        record_origin=True,
+        private_cloud_sync_enabled=True,
+        client_platform='android',
+        client_device_id='phone',
+    )
+    complete, ledger, receipts = native_finish_completion(
+        monkeypatch, db, uid, cid, request.param, admitted_binding=binding, job={'record_sealed_at': 111.0}
+    )
+    for unit in binding.segment_ids:
+        db.rows['synthetic_jobs', unit].update(
+            owner_id=uid,
+            segment_id=unit,
+            record_lane_owner='batch_live_v1',
+            record_origin=True,
+            capture_at=101,
+            privacy_generation=0,
+            result={'outcome': 'success'},
+            record_sealed_at=111.0,
+        )
+        db.rows['synthetic_results', unit].update(
+            owner_key=owner_key(uid),
+            segment_id=unit,
+            capture_at=101,
+            projection_state='ready',
+        )
+    return SimpleNamespace(
+        db=db,
+        complete=complete,
+        row=row_path,
+        session=session_path,
+        job=job_path,
+        ledger=ledger,
+        receipts=receipts,
+        unit=('synthetic_jobs', binding.segment_ids[-1]),
+    )
+
+
+@pytest.mark.parametrize('phase,sequence', [('in_progress', 0), ('processing', 3)])
+def test_recovered_capture_completes_bound_session_with_last_speech_unit(recovered_capture, phase, sequence):
+    from database import recording_sessions
+
+    case = recovered_capture
+    db = case.db
+    db.rows[case.session].update(lifecycle_phase=phase, lifecycle_sequence=sequence)
+    before = deepcopy(db.rows[case.session])
+    case.receipts[-1]['state'] = 'persisted'
+    assert case.complete(130) is None
+    assert db.rows[case.session] == before
+    case.receipts[-1]['state'] = 'ready'
+    assert case.complete(150)['outcome'] == 'success'
+    assert db.rows[case.ledger]['status'] == 'completed'
+    assert db.rows[case.session] == dict(
+        before,
+        lifecycle_phase='completed',
+        lifecycle_sequence=sequence + 1,
+        updated_at=datetime.fromtimestamp(150, timezone.utc),
+    )
+    assert 'v3_manual_end' not in db.rows[case.row]
+    assert case.complete(151)['outcome'] == 'success'
+    assert not db.transactions[-1].updates
+    ref = db.collection('users').document('synthetic-owner').collection('recording_sessions').document('rollover')
+    for callback in ('processing', 'completed'):
+        event = recording_sessions._record_lifecycle_event_txn(db.transaction(), ref, 'rollover', 'capture', callback)
+        assert event['accepted'] == (callback == 'completed')
+        assert event['lifecycle_sequence'] == sequence + 1
+
+
+@pytest.mark.parametrize(
+    'document,patch',
+    [
+        ('session', {'conversation_id': 'successor'}),
+        ('session', {'mapping_conflict': True}),
+        ('session', {'uid': 'different-user'}),
+        ('session', {'lifecycle_sequence': -1}),
+        ('session', {'lifecycle_phase': 'discarded'}),
+        ('session', {'lifecycle_phase': 'failed'}),
+        ('session', {'lifecycle_phase': 'completed'}),
+        ('session', {'listen_producer_token': 'replacement'}),
+        ('session', {'lease_expires_at': datetime.fromtimestamp(155, timezone.utc)}),
+        ('job', {'processing_trigger': 'capture_end'}),
+        ('job', {'processing_trigger': 'client_finalize'}),
+        ('job', {'status': 'leased'}),
+        ('job', {'terminal_outcome': 'stale'}),
+        ('job', {'fanout_lease_epoch': 2}),
+        ('job', {'finalization_revision': 3}),
+        ('row', {'record_audio_partial': True}),
+        ('row', {'record_upload_sessions': {'tail': True}}),
+        ('row', {'record_upload_failed': True}),
+        ('row', {'server_batch_audio_closed': False}),
+        ('row', {'record_sealed_at': 120.0}),
+        ('row', {'discarded': True}),
+        ('row', {'is_locked': True}),
+        ('producer', {'phase': 'active', 'drained': False}),
+        ('producer', {'phase': 'disconnected', 'deadline_at': datetime.fromtimestamp(160, timezone.utc)}),
+        ('unit', {'engine': 'go'}),
+        ('unit', {'recovery_state': 'held'}),
+        ('unit', {'record_sealed_at': 109.0}),
+        ('unit', {'record_input_upload_revision': 1}),
+    ],
+)
+def test_projection_leaves_other_sessions_alone(recovered_capture, document, patch):
+    case = recovered_capture
+    rows = case.db.rows
+    target = rows[case.row]['listen_batch_producer'] if document == 'producer' else rows[getattr(case, document)]
+    target.update(patch)
+    before = deepcopy(rows[case.session])
+    assert case.complete(150)['outcome'] == 'success'
+    assert rows[case.session] == before

@@ -77,6 +77,7 @@ type Request struct {
 	UsageFeature Feature
 	AppPlatform  string
 	BYOK         *BYOK
+	NotesV2Key   string
 }
 
 // Config is supplied by the binary. ServiceToken is the resolved Omi gateway bearer token.
@@ -93,8 +94,15 @@ type Config struct {
 type Replayable interface {
 	Complete(ctx context.Context, g queue.Guarded, in Request) (string, error)
 	Recover(ctx context.Context, g queue.Guarded, step string) (string, error)
+	LookupNotesV2(ctx context.Context, caller LiveCaller, key string) (string, error)
 	// Close releases idle connections at shutdown.
 	Close()
+}
+
+// LiveCaller is a queue guard or the tenant scope of an operator action.
+type LiveCaller interface {
+	Err() error
+	Tenant() string
 }
 
 const (
@@ -142,6 +150,7 @@ func New(cfg Config, c clock.Clock) (Replayable, error) {
 				MaxIdleConnsPerHost:   idle,
 				IdleConnTimeout:       90 * time.Second,
 				TLSHandshakeTimeout:   10 * time.Second,
+				ResponseHeaderTimeout: 30 * time.Second,
 				ExpectContinueTimeout: time.Second,
 			},
 			CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -177,7 +186,7 @@ func (c *client) Complete(ctx context.Context, g queue.Guarded, in Request) (str
 	if err != nil {
 		return "", err
 	}
-	text, err := c.send(g, req, req.Header.Get(idempotencyHeader), false)
+	text, err := c.send(g, req, req.Header.Get(idempotencyHeader), false, in.NotesV2Key != "")
 	if guardErr := g.Err(); guardErr != nil {
 		return "", guardErr
 	}
@@ -189,6 +198,9 @@ func (c *client) Complete(ctx context.Context, g queue.Guarded, in Request) (str
 
 // ErrNotCommitted means the gateway has no recoverable completion for this operation.
 var ErrNotCommitted = errors.New("llmgateway: no recoverable completion")
+
+// ErrNotesV2Absent is an authoritative absence in the authenticated v2 scope.
+var ErrNotesV2Absent = errors.New("llmgateway: v2 notes operation absent")
 
 // Recover fetches the committed result for the same guarded job and step.
 // A lookup never submits work to a provider.
@@ -202,15 +214,28 @@ func (c *client) Recover(ctx context.Context, g queue.Guarded, step string) (str
 	if strings.TrimSpace(step) == "" {
 		return "", classify(CauseRejected, 0, 0)
 	}
-	key := OperationID(g, step)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.endpoint+"/"+key, nil)
+	return c.lookup(ctx, g, c.endpoint, OperationID(g, step), false)
+}
+
+func (c *client) LookupNotesV2(ctx context.Context, caller LiveCaller, key string) (string, error) {
+	if err := caller.Err(); err != nil {
+		return "", err
+	}
+	if !validNotesV2Key(key) {
+		return "", classify(CauseRejected, 0, 0)
+	}
+	return c.lookup(ctx, caller, c.endpoint+"-v2", key, true)
+}
+
+func (c *client) lookup(ctx context.Context, caller LiveCaller, endpoint, key string, v2 bool) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/"+key, nil)
 	if err != nil {
 		return "", classify(CauseRejected, 0, 0)
 	}
-	c.authorize(req, g.Tenant())
+	c.authorize(req, caller.Tenant())
 	req.Header.Set("X-Omi-Request-Id", key)
-	text, err := c.send(g, req, key, true)
-	if guardErr := g.Err(); guardErr != nil {
+	text, err := c.send(caller, req, key, true, v2)
+	if guardErr := caller.Err(); guardErr != nil {
 		return "", guardErr
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {

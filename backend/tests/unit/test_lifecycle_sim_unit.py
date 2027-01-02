@@ -10,7 +10,7 @@ import shlex
 import subprocess
 import sys
 import io
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 from types import SimpleNamespace
 
 import pytest
@@ -19,7 +19,6 @@ from google.api_core.exceptions import PreconditionFailed
 from testing.lifecycle_sim.clock import age_job_row, aged_job_fields
 from testing.lifecycle_sim.faults import BoundaryFault, InjectedLifecycleFault, validate_fault_selector
 from testing.lifecycle_sim.preflight import HermeticRefusal, preflight
-from testing.lifecycle_sim import listener_faults
 from testing.lifecycle_sim import run as simulator_runner
 from testing.lifecycle_sim.storage import LifecycleBucket
 from testing.lifecycle_sim.producers import CaptureRefused, begin_capture
@@ -38,6 +37,21 @@ def environment(tmp_path):
 
 def test_preflight_accepts_only_isolated_loopback(environment, tmp_path):
     preflight(tmp_path, environ=environment)
+
+
+def test_lifecycle_ports_skip_parent_redis_before_it_binds(monkeypatch):
+    monkeypatch.setenv('FIRESTORE_EMULATOR_HOST', '127.0.0.1:8081')
+    monkeypatch.setenv('REDIS_DB_PORT', '45843')
+    # The fourth probe would give the pusher the parent's still-unbound Redis port.
+    candidates = [41001, 41002, 41003, 45843, 8081, 41004, 41005]
+    probes = [Mock() for _ in candidates]
+    for probe, port in zip(probes, candidates):
+        probe.getsockname.return_value = ('127.0.0.1', port)
+    monkeypatch.setattr(stack_runner.socket, 'socket', Mock(side_effect=probes))
+
+    assert stack_runner._free_ports(5) == [41001, 41002, 41003, 41004, 41005]
+    for probe in probes:
+        probe.close.assert_called_once_with()
 
 
 def test_isolated_children_bound_numerical_pools_after_dropping_ambient_environment(monkeypatch, tmp_path):
@@ -177,8 +191,8 @@ def test_shell_routes_retained_diagnostics_to_its_own_subdirectory(tmp_path, onl
     The emulator supervisor builds the inner command, so the shell's routing is
     observed through the `inner:` line it prints. Each attempt is additionally
     nested under `<state>/attempt-<n>`, so a retry never inherits a half-run
-    lifecycle state; the lifecycle sim still gets its own `lifecycle-sim`
-    subdirectory when the full gauntlet runs.
+    lifecycle state. The full gauntlet leaves the lifecycle scenarios to the
+    emulator proofs.
     """
     executables = tmp_path / 'bin'
     executables.mkdir()
@@ -210,11 +224,11 @@ def test_shell_routes_retained_diagnostics_to_its_own_subdirectory(tmp_path, onl
     inner_lines = [line for line in completed.stdout.splitlines() if ' inner: ' in line]
     assert len(inner_lines) == 1, completed.stdout + completed.stderr
     assert '--state-dir' in inner_lines[0]
-    lifecycle_command = shlex.split(inner_lines[0].split(' inner: ', 1)[1].split('&&')[-1])
-    assert '--keep' in lifecycle_command
-    assert lifecycle_command[lifecycle_command.index('--state-dir') + 1] == str(
-        attempt_state if only else attempt_state / 'lifecycle-sim'
-    )
+    inner = inner_lines[0].split(' inner: ', 1)[1].split('&&')
+    assert ('testing.lifecycle_sim.run' in inner_lines[0]) == only
+    runner = shlex.split(inner[0])
+    assert '--keep' in runner
+    assert runner[runner.index('--state-dir') + 1] == str(attempt_state)
     # Diagnostics stay under the caller's root instead of the emulator's temp dir.
     assert (state / 'emulator' / 'emulator-attempt-1.log').is_file()
 
@@ -277,55 +291,15 @@ def test_fault_targets_one_operation_once_even_when_concurrent(boundary):
     assert fault.fired
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize('boundary', ['seal', 'register', 'admit'])
-async def test_listener_installer_fails_the_real_callsite_once(monkeypatch, tmp_path, boundary):
-    seal, register, admit = Mock(return_value=None), Mock(return_value=True), AsyncMock(return_value='admitted')
-    monkeypatch.setattr(listener_faults.record_audio, 'seal_record_audio', seal)
-    monkeypatch.setattr(listener_faults.live, 'register_recording', register)
-    monkeypatch.setattr(listener_faults.finalizer, 'register_recording', register)
-    monkeypatch.setattr(listener_faults.live, 'admit_recording', admit)
-    selector = {'phase': boundary, 'uid': 'synthetic', 'conversation_id': 'capture'}
-    listener_faults.install_boundary_fault(selector, state_dir=tmp_path)
-    if boundary == 'seal':
-        with pytest.raises(InjectedLifecycleFault):
-            listener_faults.record_audio.seal_record_audio('synthetic', 'capture')
-        listener_faults.record_audio.seal_record_audio('synthetic', 'capture')
-        seal.assert_called_once_with('synthetic', 'capture')
-    elif boundary == 'register':
-        with pytest.raises(InjectedLifecycleFault):
-            listener_faults.finalizer.register_recording('synthetic', {'id': 'capture'})
-        listener_faults.live.register_recording('synthetic', {'id': 'capture'})
-        register.assert_called_once_with('synthetic', {'id': 'capture'})
-    else:
-        pending = {'owner_id': 'synthetic', 'conversation_id': 'capture'}
-        with pytest.raises(InjectedLifecycleFault):
-            await listener_faults.live.admit_recording(None, pending)
-        assert await listener_faults.live.admit_recording(None, pending) == 'admitted'
-        admit.assert_awaited_once_with(None, pending)
-    events = [json.loads(line) for line in (tmp_path / 'recording_lifecycle_fault.jsonl').read_text().splitlines()]
-    assert events == [{'event': 'write_failed', 'scope': 'conversation', **selector}]
-
-
-def test_boundary_selector_refuses_to_silently_widen_a_session_scope():
-    with pytest.raises(ValueError, match='exactly'):
-        listener_faults.install_boundary_fault(
-            {'phase': 'seal', 'uid': 'synthetic', 'conversation_id': 'capture', 'recording_session_id': 'session'}
-        )
-
-
-@pytest.mark.parametrize(
-    'phase', ['seal', 'register', 'admit', 'in_progress', 'processing', 'completed', 'failed', 'discarded']
-)
-def test_selector_preserves_conversation_and_legacy_session_identity(phase):
-    selector = {'uid': 'synthetic', 'conversation_id': 'capture', 'phase': phase}
-    if phase not in {'seal', 'register', 'admit'}:
-        selector['recording_session_id'] = 'session'
+def test_selector_requires_the_exact_session_identity():
+    selector = {
+        'uid': 'synthetic',
+        'conversation_id': 'capture',
+        'recording_session_id': 'session',
+        'phase': 'processing',
+    }
     validate_fault_selector(selector)
-    if 'recording_session_id' in selector:
-        selector.pop('recording_session_id')
-    else:
-        selector['recording_session_id'] = 'session'
+    selector.pop('recording_session_id')
     with pytest.raises(ValueError, match='exactly'):
         validate_fault_selector(selector)
 

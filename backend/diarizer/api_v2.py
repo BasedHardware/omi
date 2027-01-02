@@ -5,12 +5,34 @@ import asyncio
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from admission import AdmissionQueue, CapacityExceeded
-from metrics import DEPTH, REQUESTS
+from metrics import DEPTH, OFFERED_AUDIO, OFFERED_UNSIZED, REQUESTS
 
 MAX_AUDIO_SECONDS = 7200
+PCM_BYTES_PER_SECOND = 32000
+# A stalled upload holds an admission slot while the GPU worker idles; three
+# such bodies would turn every later request into a 429. Bound the gap between
+# body chunks, not the whole upload, so slow but progressing uploads still fit.
+BODY_IDLE_SECONDS = 30.0
 
 
-def create_router(worker, queue=None):
+def offered_seconds(request: Request) -> float | None:
+    """Audio seconds the caller declared, before any body is read."""
+    try:
+        size = int(request.headers.get('content-length', ''))
+    except ValueError:
+        return None
+    return size / PCM_BYTES_PER_SECOND if size >= 0 else None
+
+
+def record_offer(request: Request, outcome: str) -> None:
+    seconds = offered_seconds(request)
+    if seconds is None:
+        OFFERED_UNSIZED.labels(outcome).inc()
+    else:
+        OFFERED_AUDIO.labels(outcome).inc(seconds)
+
+
+def create_router(worker, queue=None, body_idle_seconds=BODY_IDLE_SECONDS):
     queue = queue or AdmissionQueue()
     router = APIRouter()
 
@@ -26,10 +48,14 @@ def create_router(worker, queue=None):
         try:
             queue.reserve()
             admitted = True
+            record_offer(request, 'admitted')
             DEPTH.set(queue.depth)
             body = bytearray()
             while True:
-                message = await request.receive()
+                try:
+                    message = await asyncio.wait_for(request.receive(), body_idle_seconds)
+                except asyncio.TimeoutError:
+                    raise HTTPException(408, 'upload stalled') from None
                 if message['type'] == 'http.disconnect':
                     raise HTTPException(400, 'upload disconnected')
                 chunk = message.get('body', b'')
@@ -54,6 +80,7 @@ def create_router(worker, queue=None):
             REQUESTS.labels(outcome='ok').inc()
             return result
         except CapacityExceeded:
+            record_offer(request, 'rejected')
             REQUESTS.labels(outcome='rejected').inc()
             raise HTTPException(429, 'diarization queue full', headers={'Retry-After': '30'}) from None
         except Exception:

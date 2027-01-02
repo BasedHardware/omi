@@ -56,7 +56,7 @@ class DeviceStorageCard extends StatelessWidget {
             child: LinearProgressIndicator(
               value: fraction,
               minHeight: 6,
-              backgroundColor: OmiColors.active == OmiPalette.light ? OmiColors.surface3 : Colors.grey.shade800,
+              backgroundColor: OmiColors.isLight ? OmiColors.surface3 : Colors.grey.shade800,
               valueColor: AlwaysStoppedAnimation<Color>(barColor),
             ),
           ),
@@ -64,7 +64,7 @@ class DeviceStorageCard extends StatelessWidget {
           Text(
             '${l.deviceStorageUsedOfTotal(WavBytesUtil.formatBytes(used, decimals: 0), WavBytesUtil.formatBytes(total, decimals: 0))}  ·  ${l.deviceStorageFree(WavBytesUtil.formatBytes(free, decimals: 0))}',
             style: OmiType.footnote.copyWith(
-              color: OmiColors.active == OmiPalette.light ? OmiColors.textSecondary : Colors.grey.shade500,
+              color: OmiColors.isLight ? OmiColors.textSecondary : Colors.grey.shade500,
             ),
           ),
           if (nearlyFull) ...[

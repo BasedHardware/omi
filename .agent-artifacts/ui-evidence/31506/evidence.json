@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-device-last-seen-dark.png",
+      "platform": "mobile-ios",
+      "description": "Disconnected Device Settings in dark mode showing the last known location map preview, timestamp, battery level, Open in Maps button, and Connect Device row.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-device-last-seen-light.png",
+      "platform": "mobile-ios",
+      "description": "Disconnected Device Settings in light mode showing the monochrome last known location card and Open in Maps button.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-device-last-seen-no-location.png",
+      "platform": "mobile-ios",
+      "description": "Disconnected Device Settings when no location has been saved yet, showing last-seen time and battery plus the opt-in Save Last Location row.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "voice-proxy",
+  "id": "voice-proxy-voice-set-no-auth",
+  "rules": [
+    "vp-voice-set"
+  ],
+  "given": {
+    "clock": "2026-01-02T03:04:05.125Z",
+    "id_seed": 1,
+    "firestore": {},
+    "redis": {},
+    "providers": []
+  },
+  "when": {
+    "method": "PATCH",
+    "path": "/v1/users/voice",
+    "headers": [],
+    "json": {
+      "voice_id": "Puck"
+    }
+  },
+  "normalize": [],
+  "then": null
+}

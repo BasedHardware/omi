@@ -21,6 +21,15 @@ Distance <0.50, owner/person margin >=0.10 and >=5 measured seconds remain the
 shared naming policy. There are no added STT, diarization or final-pass calls,
 capacity changes or larger embedding-attempt/time budgets.
 
+When the time limit runs out, the units finished so far are kept as a partial
+result, but only if every decoded unit passes a complete re-check before the
+deadline; otherwise nothing is saved. Reference lookups and re-checks run one
+read per unit on two shared pools, with the calling thread reading too. Decoding
+stops early to leave room for the re-checks, sized from how long the same reads
+took per parallel round during the lookups. If the cache upload and the second
+re-check it requires no longer fit, the upload is skipped and the re-check that
+just passed is the last step before publication.
+
 `input_membership_sha256` identifies the transcript used by the latest resolver.
 Late append/merge revokes the completed-owner retry shortcut; the canonical
 processing transaction refuses a stale membership. The current processing owner

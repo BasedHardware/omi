@@ -53,7 +53,6 @@ import {
   SAAS_MONTHLY_USD,
   sonioxBalanceInputs,
   SONIOX_GAP_FLAG,
-  SONIOX_UNAVAILABLE_REASON,
   sonioxSeriesBroken,
   STT_MONTHLY_USD,
   STT_SOURCE,
@@ -90,10 +89,15 @@ export const WALL_DEFINITIONS = [
     "USD/customer/30d",
     "Health",
   ],
-  ["cost.gross_margin_pct", "Gross margin · goal 60%", "percent", "Revenue"],
+  [
+    "cost.gross_margin_pct",
+    "Blended gross margin · diagnostic",
+    "percent",
+    "Revenue",
+  ],
   [
     "cost.variable_margin_pct",
-    "Variable margin · goal 50%",
+    "Variable margin · diagnostic",
     "percent",
     "Revenue",
   ],
@@ -265,7 +269,7 @@ const NULL_REASONS: Partial<Record<MetricId, string>> = {
   "revenue.payer_churn":
     "Payer month/lapse history missing; distinct-payer snapshots required",
   "cost.gross_margin_pct":
-    "Revenue/cost coverage incomplete; recognized revenue, STT and fees required; 60% is a goal",
+    "Revenue/cost coverage incomplete; recognized revenue, STT and fees required; a unit-economics diagnostic, not Margin 50 (trial-adjusted gross margin, basis 2026-12-18.1)",
   "cost.variable_margin_pct":
     "Snapshot stat not built; the wall computes it (health series frame variableMargin): MRR vs the trailing-7d variable-cost run rate, D−2",
   "health.crash_free":
@@ -326,13 +330,16 @@ export function aggregatePeriod(
     denominatorIndex == null
       ? null
       : subset.reduce((a, r) => a + Number(r[denominatorIndex]), 0);
+  // Bounded proportion rates (denominatorIndex != null) clamp at 100% so 2%-sampled
+  // capture numerators cannot exceed 100% on small platform cohorts.
+  const ratePct = (n: number, d: number) => Math.min(100, (100 * n) / d);
   const value =
     subset.length === 0
       ? null
       : den == null
       ? num
       : den > 0
-      ? (100 * num) / den
+      ? ratePct(num, den)
       : null;
   const counts = {
     macos: { numerator: 0, denominator: 0 },
@@ -357,7 +364,7 @@ export function aggregatePeriod(
       den == null
         ? counts[key].numerator
         : counts[key].denominator
-        ? (100 * counts[key].numerator) / counts[key].denominator
+        ? ratePct(counts[key].numerator, counts[key].denominator)
         : null;
   return { value, num, den, counts, split, observed: subset.length > 0 };
 }
@@ -680,9 +687,13 @@ export async function computeWall(
           : finopsResult.status === "rejected"
           ? (finopsResult.reason as Error)
           : null;
-      // Latest complete-day book: never today's half-written snapshot.
+      // Latest complete-day book: never today's half-written snapshot, and
+      // never a day the board carried a neighbour's book onto.
       const snapshotDays = Object.keys(finops?.mrr || {})
-        .filter((day) => day <= isoDay(shiftDay(end, -1)))
+        .filter(
+          (day) =>
+            day <= isoDay(shiftDay(end, -1)) && !finops?.carriedFrom?.[day]
+        )
         .sort();
       const snap = snapshotDays.at(-1);
       windowFinops = finops;
@@ -829,7 +840,7 @@ export async function computeWall(
           // missing lines; the stack keeps its labelled fallbacks.
           const sonioxUnavailable =
             vendorBalanceResult.status === "rejected"
-              ? SONIOX_UNAVAILABLE_REASON
+              ? wallFailure("Soniox vendorBalance", vendorBalanceResult.reason)
               : null;
           const modulateUnavailable =
             modulateResult.status === "rejected"

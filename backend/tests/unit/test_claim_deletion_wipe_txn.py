@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
+from google.cloud.firestore_v1 import transactional
 
 os.environ.setdefault('ENCRYPTION_SECRET', 'test-secret-for-ci')
 
@@ -49,6 +50,9 @@ setattr(_fake_client_mod, 'delete_collection_recursive', MagicMock())
 setattr(_fake_client_mod, 'document_id_from_seed', MagicMock())
 setattr(_fake_client_mod, 'get_firestore_client', MagicMock())
 setattr(_fake_client_mod, 'get_data_plane_firestore_client', MagicMock())
+setattr(_fake_client_mod, 'is_expired_transaction_error', MagicMock(return_value=False))
+setattr(_fake_client_mod, 'run_transactional', MagicMock())
+setattr(_fake_client_mod, 'transactional', transactional)
 setattr(_fake_client_mod, 'data_plane_db', getattr(_fake_client_mod, 'db'))
 _install_stub('database._client', _fake_client_mod)
 
@@ -259,11 +263,28 @@ def test_mark_completed_refuses_outstanding_late_vm_cleanup():
     assert sets[0][1]['wipe_status'] == 'failed'
 
 
+def test_mark_completed_waits_for_chat_files_still_at_the_provider():
+    result, sets = _run_mark_completed({'wipe_status': 'running', 'pending_chat_provider_files': ['file-1']})
+
+    assert result is False
+    assert sets[0][1]['wipe_status'] == 'failed'
+    assert 'wipe_attempts' in sets[0][1], 'the next attempt backs off'
+
+
 def test_mark_completed_commits_without_late_vm_cleanup():
+    from google.cloud.firestore_v1 import DELETE_FIELD
+
     result, sets = _run_mark_completed({'wipe_status': 'running'})
 
     assert result is True
-    assert sets[0][1]['wipe_status'] == 'completed'
+    payload = sets[0][1]
+    assert payload['wipe_status'] == 'completed'
+    assert payload['post_delete_t7_status'] == 'pending'
+    assert payload['post_delete_t7_attempts'] == 0
+    assert payload['post_delete_t7_due_at'] > payload['wipe_completed_at']
+    assert payload['post_delete_t0_check'] is DELETE_FIELD
+    assert payload['post_delete_t7_check'] is DELETE_FIELD
+    assert payload['post_delete_t7_pending_residual_since'] is DELETE_FIELD
 
 
 def test_record_late_cleanup_persists_numeric_instance_fence():
@@ -362,7 +383,7 @@ def test_claim_txn_claims_stale_pending_marker():
 
 
 def test_claim_txn_claims_failed_marker():
-    """A failed marker is always claimable regardless of age."""
+    """An ordinary failed marker is claimable regardless of age."""
     now = datetime.now(timezone.utc)
     data = {
         'uid': 'uid1',
@@ -612,6 +633,13 @@ def test_claim_txn_skips_running_marker_near_stale_boundary():
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _reconcile_cursors_start_at_the_head():
+    users_db._RECONCILE_LANE_CURSORS.clear()
+    yield
+    users_db._RECONCILE_LANE_CURSORS.clear()
+
+
 class _FakeDocSnapshot:
     def __init__(self, data):
         self._data = data
@@ -632,17 +660,64 @@ class _FakeCollection:
     def where(self, field, op, value):
         # Only equality filters are used in get_pending_deletion_wipes.
         assert op == '=='
-        self._status = value
+        self._status, self._ordered, self._after, self._limit = value, False, None, None
         return self
 
+    def order_by(self, field):
+        # Document-id order on the equality index (SCA-7909): a bounded page per status.
+        assert field == '__name__'
+        self._ordered = True
+        return self
+
+    def start_after(self, cursor):
+        self._after = cursor['__name__'].id
+        return self
+
+    def document(self, uid):
+        return types.SimpleNamespace(id=uid)
+
     def limit(self, n):
-        # Should no longer be called for age-filtered queries after the fix.
-        # Record it but still return all docs so the test is robust.
+        self._limit = n
         return self
 
     def stream(self):
-        for data in self._docs_by_status.get(self._status, []):
+        docs = self._docs_by_status.get(self._status, [])
+        if self._ordered:
+            docs = sorted(docs, key=lambda data: data['uid'])
+        docs = [data for data in docs if self._after is None or data['uid'] > self._after]
+        for data in docs[: self._limit]:
             yield _FakeDocSnapshot(data)
+
+
+@pytest.mark.parametrize('legacy', [False, True])
+def test_legal_hold_recheck_isolated_from_other_failed_jobs(monkeypatch, legacy):
+    monkeypatch.setenv(users_db.guarded_scan.LEGACY_ENV, users_db.DELETION_RECONCILE_LOOP if legacy else '')
+    now = datetime.now(timezone.utc) - timedelta(minutes=1)
+    blocked = {
+        'wipe_status': 'failed',
+        'wipe_blocked_at': now,
+        'wipe_failed_at': now,
+        'wipe_blocked_class': 'LegalHoldActive',
+        'wipe_attempts': 10,
+    }
+    # A rolled-back worker writes a newer failure time, leaving the old block fields in place.
+    newer = {**blocked, 'uid': 'newer', 'wipe_failed_at': now + timedelta(seconds=1), 'wipe_attempts': 1}
+    released = {**blocked, 'uid': 'released'}
+    rows = [{**blocked, 'uid': 'held'}, {**blocked, 'uid': 'unreadable'}, newer, released]
+    monkeypatch.setattr(users_db, 'account_deletion_collection', lambda: _FakeCollection({'failed': rows}))
+    reads = []
+
+    def read_hold(uid, **kwargs):
+        reads.append(uid)
+        if uid == 'unreadable':
+            raise users_db.legal_holds.LegalHoldAuthorityUnavailable()
+        return {'active': uid == 'held'}
+
+    monkeypatch.setattr(users_db.legal_holds, 'read_legal_hold', read_hold)
+    assert [row['uid'] for row in users_db.get_pending_deletion_wipes()] == ['newer', 'released']
+    assert sorted(reads) == ['held', 'released', 'unreadable']
+    assert _run_task_claim(released)[0] == 'claimed'
+    assert _run_task_claim(rows[0]) == ('not_actionable', [])
 
 
 def test_get_pending_deletion_wipes_finds_stale_after_fresh_window():
@@ -719,9 +794,11 @@ def test_get_pending_deletion_wipes_selects_incomplete_grace_and_due_completed_m
     assert [row['uid'] for row in result] == ['due', 'unfinished']
 
 
-def test_get_pending_deletion_wipes_respects_limit_with_over_fetch():
+def test_get_pending_deletion_wipes_respects_limit_with_over_fetch(monkeypatch):
     """The limit is still honoured even when over-fetching: only ``limit``
-    actionable records are returned (failed first, then stale pending)."""
+    actionable records are returned. Statuses share the limit round-robin
+    (SCA-7909), so a stale pending record is not starved by failed records;
+    the kill switch restores the old status-order fill (failed first)."""
     now = datetime.now(timezone.utc)
     stale_after = timedelta(minutes=10)
 
@@ -740,12 +817,15 @@ def test_get_pending_deletion_wipes_respects_limit_with_over_fetch():
     fake_db = types.SimpleNamespace()
     fake_db.collection = lambda name: fake_collection
 
+    monkeypatch.delenv('OMI_GUARDED_SCAN_LEGACY', raising=False)
     with patch.object(users_db, 'account_deletion_collection', lambda **_kwargs: fake_collection):
         result = users_db.get_pending_deletion_wipes(limit=2, stale_after=stale_after)
+    assert [r['uid'] for r in result] == ['fail1', 'stale1']
 
-    uids = {r['uid'] for r in result}
-    assert uids == {'fail1', 'fail2'}
-    assert len(result) == 2
+    monkeypatch.setenv('OMI_GUARDED_SCAN_LEGACY', 'account_deletion_reconcile')
+    with patch.object(users_db, 'account_deletion_collection', lambda **_kwargs: fake_collection):
+        result = users_db.get_pending_deletion_wipes(limit=2, stale_after=stale_after)
+    assert [r['uid'] for r in result] == ['fail1', 'fail2']
 
 
 def test_get_pending_deletion_wipes_includes_stale_running():
@@ -877,6 +957,10 @@ class _StatusEqualityCollection:
         matched = _StatusEqualityCollection([d for d in self._docs if d.get('wipe_status') == value])
         matched.queried = self.queried
         return matched
+
+    def order_by(self, field):
+        assert field == '__name__'
+        return self
 
     def limit(self, n):
         return self

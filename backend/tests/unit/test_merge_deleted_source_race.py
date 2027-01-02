@@ -54,7 +54,7 @@ def test_merge_aborts_when_a_source_is_deleted_after_admission(monkeypatch):
     create.assert_not_called()
 
 
-def test_merge_does_not_abort_when_no_source_is_deleted(monkeypatch):
+def test_merge_does_not_abort_when_no_source_is_deleted(monkeypatch, no_regional_merge_routes):
     # The guard must not reject a legitimate merge: two live sources reach the build step
     # (create_processing_conversation) rather than _handle_merge_failure. Downstream build
     # is stubbed to raise right there so the test stays on the guard boundary.
@@ -77,7 +77,7 @@ def test_merge_does_not_abort_when_no_source_is_deleted(monkeypatch):
     create.assert_called_once()  # got past the deleted guard into the build step
 
 
-def test_merge_renews_processing_lease_during_live_processing(monkeypatch):
+def test_merge_renews_processing_lease_during_live_processing(monkeypatch, no_regional_merge_routes):
     """A merged conversation admitted to processing must keep its admission lease
     fresh while process_conversation runs (#10461 ownership fence for every live
     producer). Behavioral test through perform_merge_async, not the context manager."""

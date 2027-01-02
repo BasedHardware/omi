@@ -25,7 +25,10 @@ import pytest
 
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
+from prometheus_client import REGISTRY
+
 from database import conversation_finalization_jobs as jobs
+from database import conversation_terminal_effects as terminal_effects
 from database import conversation_terminal_title as terminal_title
 from database import conversations as conversations_db
 from database import processing_attention as attention
@@ -80,6 +83,7 @@ class _Transaction:
         self.strict = self.database.transaction()
         self.updates: list[tuple[_Ref, dict]] = []
         self.sets = []
+        self.merges = []
 
     def document(self, ref):
         path = tuple(ref.path.split('/'))
@@ -97,9 +101,9 @@ class _Transaction:
         self.strict.update(self.document(ref), data)
         self.updates.append((ref, data))
 
-    def set(self, ref, data):
-        self.strict.set(ref, data)
-        self.sets.append((ref, data))
+    def set(self, ref, data, merge=False):
+        self.strict.set(ref, data, merge=merge)
+        (self.merges if merge else self.sets).append((ref, data))
 
 
 def _job() -> _Ref:
@@ -141,19 +145,20 @@ def _dead_letter(conversation: _Ref, failure_code: str = 'final_attempt_failed',
         zone_calls.append(uid)
         return time_zone
 
-    assert jobs._mark_finalization_dead_letter_txn(
-        transaction,
-        _job(),
-        3,
-        1,
-        5,
-        _NOW,
-        lambda uid, conversation_id: conversation,
-        None,
-        failure_code,
-        zone_for,
-        terminal_title.prepare_calendar_probe(_UID, conversation.data),
-    )
+    with terminal_effects.terminal_title_drop_after_commit(terminal_title.publish_terminal_title_drops):
+        assert jobs._mark_finalization_dead_letter_txn(
+            transaction,
+            _job(),
+            3,
+            1,
+            5,
+            _NOW,
+            lambda uid, conversation_id: conversation,
+            None,
+            failure_code,
+            zone_for,
+            terminal_title.prepare_calendar_probe(_UID, conversation.data),
+        )
     conversation_writes = [patch for ref, patch in transaction.updates if ref is conversation]
     assert len(conversation_writes) == 1
     patch = conversation_writes[0]
@@ -167,6 +172,9 @@ def _dead_letter(conversation: _Ref, failure_code: str = 'final_attempt_failed',
     )
     assert item['conversation_id'] == conversation.id
     assert item['retryable'] == bool(patch.get('summary_retryable'))
+    # A retryable dead letter arms its one automatic summary retry in the same transaction (SCA-6950).
+    armed = [ref.path for ref, _data in transaction.merges if ref.path[2] == 'summary_auto_retry']
+    assert armed == ([('users', _UID, 'summary_auto_retry', conversation.id)] if item['retryable'] else [])
     patch['_zone_calls'] = zone_calls
     return patch
 
@@ -430,25 +438,38 @@ def _near_limit_segments(slack: int) -> list[dict]:
     return _segments('Near the ceiling. ' + 'x' * filler)
 
 
-def test_dead_letter_at_the_document_limit_still_terminalizes_without_growth():
+def test_dead_letter_at_the_document_limit_still_terminalizes_without_growth(capsys):
     conversation = _conversation({'transcript_segments': _near_limit_segments(slack=8)})
+    metric = 'omi_conversation_terminal_title_dropped_total'
+    before = REGISTRY.get_sample_value(metric, {'path': 'dead_letter'}) or 0
 
     patch = _dead_letter(conversation)
-    patch.pop('_zone_calls')
+    events = [json.loads(line) for line in capsys.readouterr().out.strip().splitlines() if line.strip()]
 
-    # Title is optional, but the decision must survive the headroom guard.
+    # The drop is never silent: the row terminalizes untitled, and the counter
+    # plus the revision-attributed event both fire exactly once.
     assert patch['status'] == 'completed'
     assert patch['relevance_decision']['reason'] == 'dead_letter_default'
     assert 'structured' not in patch
+    assert REGISTRY.get_sample_value(metric, {'path': 'dead_letter'}) == before + 1
+    assert {
+        'event': 'terminal_title',
+        'outcome': 'dropped',
+        'path': 'dead_letter',
+        'conversation_id': 'conversation-1',
+    } in events
 
 
-def test_dead_letter_with_room_below_the_limit_keeps_title_and_retry():
+def test_dead_letter_with_room_below_the_limit_keeps_title_and_no_drop_count(capsys):
     conversation = _conversation({'transcript_segments': _near_limit_segments(slack=512)})
+    metric = 'omi_conversation_terminal_title_dropped_total'
+    before = REGISTRY.get_sample_value(metric, {'path': 'dead_letter'}) or 0
 
     patch = _dead_letter(conversation)
 
     assert patch['structured']['title'] == 'Near the ceiling.'
     assert patch['summary_retryable'] is True
+    assert REGISTRY.get_sample_value(metric, {'path': 'dead_letter'}) == before
 
 
 def test_orphan_at_the_document_limit_still_terminalizes_without_growth():

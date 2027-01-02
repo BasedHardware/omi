@@ -66,7 +66,7 @@ def webhook(monkeypatch):
     async def run_blocking(executor, function, *args, **kwargs):
         return function(*args, **kwargs)
 
-    def write(uid, data):
+    def write(uid, data, **kwargs):
         state['stored'] = Subscription.model_validate(data)
 
     def unlock(kind):
@@ -78,11 +78,16 @@ def webhook(monkeypatch):
     monkeypatch.setattr(payment, 'run_blocking', run_blocking)
     monkeypatch.setattr(payment.stripe_utils, 'parse_event', lambda payload, signature: state['event'])
     monkeypatch.setattr(payment, 'record_subscription_event', lambda **kwargs: None)
+    monkeypatch.setattr(payment.stripe_checkout, 'claim', lambda uid, token, incoming: (set(), set()))
+    monkeypatch.setattr(payment.stripe_checkout, 'finish', lambda uid, token, completed: None)
     monkeypatch.setattr(payment.users_db, 'get_user_profile', lambda uid: {'uid': uid})
     # Production re-reads the row _update_subscription_from_session just wrote.
     # A missing row is a new checkout; an open paid period unlocks.
     monkeypatch.setattr(payment.users_db, 'get_user_valid_subscription', lambda uid: state['stored'])
-    monkeypatch.setattr(payment.users_db, 'get_existing_user_subscription', lambda uid: state['stored'])
+    monkeypatch.setattr(payment, 'stripe_binding_guard_state', lambda uid: 'legacy')
+    monkeypatch.setattr(
+        payment.users_db, 'get_existing_user_subscription_and_fields', lambda uid, fields: (state['stored'], {})
+    )
     monkeypatch.setattr(payment.users_db, 'get_user_subscription', lambda uid: state['stored'])
     monkeypatch.setattr(payment.users_db, 'update_user_subscription', write)
     monkeypatch.setattr(payment.users_db, 'set_stripe_customer_id', lambda uid, customer_id: None)

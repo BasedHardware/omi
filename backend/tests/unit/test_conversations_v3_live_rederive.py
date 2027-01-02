@@ -40,6 +40,7 @@ from tests.unit.fixtures.strict_firestore_transaction import (
     StrictFirestoreSnapshot,
 )
 from tests.unit.test_conversations_v3_transactions import strict  # noqa: F401
+from tests.unit.fixtures.card_cut import cut_card
 
 UID = 'synthetic'
 RUN = 'run-live-1'
@@ -229,8 +230,14 @@ def set_event_created(strict, monkeypatch):
         tx.update(ref, patch)
 
     monkeypatch.setattr(
-        StrictFirestoreDocument, 'update', lambda ref, patch: write(strict.transaction(), ref, patch), raising=False
+        StrictFirestoreDocument,
+        'update',
+        lambda ref, patch, option=None: write(strict.transaction(), ref, patch),
+        raising=False,
     )
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', None, raising=False)
+    monkeypatch.setattr(strict, 'write_option', lambda *, last_update_time: last_update_time, raising=False)
+    monkeypatch.setattr(conversations_db, 'get_firestore_client', lambda: strict)
     monkeypatch.setattr(conversations_db, 'db', strict)
     monkeypatch.setattr(conversations_db, 'invalidate_people_stats_cache', lambda uid: None)
     monkeypatch.setattr(conversations_db, '_sync_conversation_search_index', lambda uid, cid: None)
@@ -262,12 +269,7 @@ def claims_by_row(rows):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('mode,hidden', [(None, False), ('off', True)])
-async def test_manual_end_home_switch_reaches_the_planner_through_reconcile(owner, strict, monkeypatch, mode, hidden):
-    if mode is None:
-        monkeypatch.delenv('CONVERSATIONS_V3_MANUAL_END_HOME_VISIBLE', raising=False)
-    else:
-        monkeypatch.setenv('CONVERSATIONS_V3_MANUAL_END_HOME_VISIBLE', mode)
+async def test_reconcile_keeps_manually_finished_media_visible(owner, strict, monkeypatch):
     media = reply({'first_line': 1, 'title': 'A podcast', 'line': 'Playback.', 'kind': 'media'})
     monkeypatch.setattr(service.models, 'outline', lambda uid, messages: media)
     sources, rows = lunch()
@@ -276,7 +278,7 @@ async def test_manual_end_home_switch_reaches_the_planner_through_reconcile(owne
     assert outcome == 'committed'
     card = conversations(strict)['c0']
     assert card['manual_end'] is True and card['kind'] == card['outline_kind'] == 'media'
-    assert card['home_hidden'] is hidden and card['home_hidden_reason'] == 'media'
+    assert card['home_hidden'] is False and card['home_hidden_reason'] == 'media'
 
 
 @pytest.mark.asyncio
@@ -501,6 +503,8 @@ def test_protection_reasons():
     }
     for reason, patch in cases.items():
         assert rederive_store.live_row_protection({**base, **patch}, **window) == reason
+    # A first summary deferred until a GUI open (SCA-3655) is still owed.
+    assert rederive_store.live_row_protection({**base, 'v3_unopened': True}, **window) == 'notes_pending'
     # A row an earlier live re-derive rebuilt is backfilled but may be rebuilt again.
     assert (
         rederive_store.live_row_protection({**base, 'backfilled': True, 'v3_rederive_live_run': 'old'}, **window)
@@ -563,14 +567,35 @@ def ledger(strict, monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('set_aside', [False, True, pytest.param(None, id='clean')])
+async def test_a_recording_its_owner_deleted_does_not_block_the_rebuild(owner, strict, set_aside):
+    """Its words are in a card already. Once it is set aside, that card stays as it is."""
+    sources, rows = lunch()
+    sources[5].update({'v3_owner_deleted': True} if set_aside else {})
+    owner(*sources, *rows)
+    marked = set_aside is not None
+    if marked:
+        strict.rows['users', UID, 'deleted_conversations', 'r5'] = {'client_session_id': 's'}
+    before = conversations(strict)
+    outcome, report = await rederive()
+    after = conversations(strict)
+    assert outcome == 'committed' and after['c0']['v3_rederive_live_run'] == RUN
+    assert report.get('protected_source_blocked', 0) == marked
+    assert (after['c5'] == before['c5']) == marked
+    assert after['c0']['v3_recording_ids'] == [f'r{i}' for i in range(5 if marked else 6)]
+
+
+@pytest.mark.asyncio
 async def test_undo_restores_every_row_and_claim_exactly(owner, strict, ledger):
     sources, rows = lunch()
+    rows[0]['action_item_refresh'] = {'generation': 0, 'removed': {'old': {'at': 1}}}
     rows[3]['user_title'] = 'Kept'
     extra = source('r9', AT + timedelta(minutes=30), words=400)
     owner(*sources, *rows, extra)
     before = conversations(strict)
     await rederive()
     changed = conversations(strict)
+    assert changed['c0']['action_item_refresh'] == before['c0']['action_item_refresh']
     assert changed != before and any(row.get('sync_merged_into') for row in changed.values())
     assert not any('r9' in (row.get('v3_recording_ids') or []) for row in before.values())
     assert any(row.get('v3_recording_ids') == ['r9'] for row in changed.values())
@@ -605,7 +630,15 @@ async def test_undo_refuses_after_the_owner_deleted_a_rebuilt_row(owner, strict,
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('edit', [{'user_title': 'Renamed'}, {'starred': True}, {'has_photos': True}])
+@pytest.mark.parametrize(
+    'edit',
+    [
+        {'user_title': 'Renamed'},
+        {'starred': True},
+        {'has_photos': True},
+        {'action_item_refresh': {'removed': {'t': {'at': 1}}}},
+    ],
+)
 async def test_undo_refuses_after_the_owner_edited_a_rebuilt_or_created_row(owner, strict, ledger, edit):
     sources, rows = lunch(count=3)
     extra = source('r9', AT + timedelta(minutes=30), words=400)
@@ -973,14 +1006,23 @@ async def test_undo_of_a_later_run_over_an_earlier_runs_rows_can_be_rerun(owner,
 
 
 @pytest.mark.asyncio
-async def test_undo_refuses_once_the_owner_account_deletion_began(owner, strict, ledger):
+@pytest.mark.parametrize('wipe_status', ['cancelled', 'billing_failed', 'pending'])
+async def test_undo_respects_owner_account_deletion_marker(owner, strict, ledger, wipe_status):
     sources, rows = lunch(count=3)
     owner(*sources, *rows)
+    original = conversations(strict)
     await rederive()
     after = conversations(strict)
-    strict.rows[account_deletion_document(UID, firestore_client=strict).path] = {'status': 'pending'}
-    assert backfill.undo_run(UID, RUN) == {'outcome': 'busy', 'reason': 'account_deletion'}
-    assert conversations(strict) == after
+    strict.rows[account_deletion_document(UID, firestore_client=strict).path] = {'wipe_status': wipe_status}
+    outcome = backfill.undo_run(UID, RUN)
+    if wipe_status == 'pending':
+        assert outcome == {'outcome': 'busy', 'reason': 'account_deletion'}
+        assert conversations(strict) == after
+        assert priors(strict)
+    else:
+        assert outcome['outcome'] == 'undone'
+        assert conversations(strict) == original
+        assert not priors(strict)
 
 
 @pytest.mark.asyncio
@@ -1023,7 +1065,9 @@ async def test_a_deleted_or_reprotected_conversation_keeps_no_undo_copy(
 @pytest.fixture
 def migration_client(strict, monkeypatch):
     monkeypatch.setattr(
-        strict, 'get_all', lambda refs, **kw: [SimpleNamespace(exists=True, id=r.id, reference=r) for r in refs]
+        strict,
+        'get_all',
+        lambda refs, **kw: [SimpleNamespace(exists=True, id=r.id, reference=r, to_dict=r.get().to_dict) for r in refs],
     )
     monkeypatch.setattr(strict, 'batch', MagicMock, raising=False)
     monkeypatch.setattr(
@@ -1228,6 +1272,8 @@ async def test_app_delete_purges_a_stopped_attempt_prior(
     ):
         monkeypatch.setattr(conversation_frame_evidence.frame_requests_db, method, MagicMock(return_value=[]))
     monkeypatch.setattr(lake_wipe, 'purge_conversation_lake_objects', MagicMock())
+    monkeypatch.setattr(merge_conversations, 'delete_voice_samples_taught_from', MagicMock())
+    monkeypatch.setattr(merge_conversations.conversation_tombstones, 'erases_voice_samples', lambda *_a: True)
     monkeypatch.setattr(merge_conversations, 'record_survivor_deleted', MagicMock())
 
     conversation_frame_evidence.delete_conversation_and_frame_evidence(UID, 'c1')
@@ -1475,7 +1521,7 @@ async def test_deleting_a_retired_bridge_releases_none_of_the_survivors_claims(o
     owner(*sources, *rows)
     await rederive()
     before = conversations(strict)
-    store.release_claims(UID, before['c1'], firestore_client=strict)
+    cut_card(UID, before['c1'], firestore_client=strict)
     after = conversations(strict)
     assert all(after[s['id']] == before[s['id']] for s in sources)
     assert not any(after[s['id']].get('v3_audio_purge_pending') for s in sources)
@@ -1555,6 +1601,21 @@ async def test_a_range_too_large_for_one_pass_blocks_with_its_own_reason(owner, 
     assert conversations(strict) == before and not priors(strict)
 
 
+@pytest.mark.asyncio
+async def test_a_locked_closure_owner_keeps_the_derived_limit(owner, strict, monkeypatch):
+    # The locked-claimant allowance (SCA-2918) is for builder passes only: a listed owner's re-derive is
+    # bounded by DERIVED_LIMIT exactly as before.
+    sources, rows = lunch(count=3)
+    owner(*sources, *rows)
+    before = conversations(strict)
+    monkeypatch.setenv('CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS', '*')
+    monkeypatch.setattr(store, 'LOCKED_DERIVED_ALLOWANCE', 2048)
+    monkeypatch.setattr(store, 'DERIVED_LIMIT', 2)
+    outcome, report = await rederive()
+    assert outcome == 'blocked' and report['blocked_reason'] == 'v3_derived_budget'
+    assert conversations(strict) == before and not priors(strict)
+
+
 def test_a_resumed_attempt_keeps_the_first_copy_of_a_row(strict):
     first = {'id': 'c0', 'raw': {'id': 'c0', 'title': 'before'}, 'claims': [{'recording_id': 'r0', 'index': 0}]}
     later = {'id': 'c0', 'raw': {'id': 'c0', 'title': 'later'}, 'claims': [{'recording_id': 'r0', 'index': 3}]}
@@ -1564,11 +1625,17 @@ def test_a_resumed_attempt_keeps_the_first_copy_of_a_row(strict):
     assert kept['raw'] == first['raw'] and kept['claims'] == first['claims']
 
 
-def test_priors_are_never_written_once_the_owner_account_deletion_began(strict, monkeypatch):
-    strict.rows[account_deletion_document(UID, firestore_client=strict).path] = {'status': 'pending'}
-    with pytest.raises(store.Conflict, match='account_deletion'):
-        runs.save_priors(UID, RUN, [{'id': 'c0', 'raw': {'id': 'c0'}, 'claims': []}], firestore_client=strict)
-    assert not priors(strict)
+@pytest.mark.parametrize('wipe_status', ['cancelled', 'billing_failed', 'pending'])
+def test_priors_respect_owner_account_deletion_marker(strict, wipe_status):
+    strict.rows[account_deletion_document(UID, firestore_client=strict).path] = {'wipe_status': wipe_status}
+    entry = {'id': 'c0', 'raw': {'id': 'c0'}, 'claims': []}
+    if wipe_status == 'pending':
+        with pytest.raises(store.Conflict, match='account_deletion'):
+            runs.save_priors(UID, RUN, [entry], firestore_client=strict)
+        assert not priors(strict)
+    else:
+        assert runs.save_priors(UID, RUN, [entry], firestore_client=strict) == 1
+        assert len(priors(strict)) == 1
 
 
 def test_the_window_classifier_counts_each_kind_once():
@@ -1846,8 +1913,9 @@ async def test_live_rederive_timing_reaches_the_outline_and_planner(owner, stric
     assert outcome == 'committed'
     if historical:
         assert len(outlined) == 1
-        assert 'Find the sit-downs first' in outlined[0][0][1]
-        assert '10 min without speech' in outlined[0][1][1]
+        prompt = '\n'.join(text for _, text in outlined[0])  # the cache prefix splits the rules across messages
+        assert 'Find the sit-downs first' in prompt
+        assert '10 min without speech' in prompt
         assert report['windows_after'] == 1 and report['rows_retired'] == 1
         assert conversations(strict)['c2']['sync_merged_into'] == 'c1'
     else:

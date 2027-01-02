@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import threading
 import time
 
-from utils.episodes import composer_context
+from utils.summary_context import composer_context
 from utils.conversations.meeting_context_render import MeetingContextPack, render_meeting_context_pack
 from utils.executors import get_context_executor, submit_with_context
 from utils.other.list_budget import ListReadBudget
@@ -42,19 +42,25 @@ def summary(uid, conversation, language, tz):
 
 
 def outline_sources(uid, groups):
-    """One second and at most 53 documents per reconcile, no queued work."""
+    """One second and at most 53 documents per reconcile, no queued work.
+
+    Reads run in order profile, people, titles. When the budget runs out part way, the sources already read
+    are kept (SCA-8153): the outline loses only what did not arrive, not the whole background."""
     from database import conversations_v3_context as sources
 
     if not groups or os.getenv('CONVERSATIONS_V3_OUTLINE_CONTEXT', 'on').strip().lower() == 'off':
         return {}, [], []
     deadline = time.monotonic() + 1
     done = threading.Event()
-    result = []
+    loaded = {}
 
     def load():
+        stage = 'profile'
         try:
             budget = ListReadBudget(deadline_monotonic=deadline, max_documents=53, strict_documents=True)
             profile = sources.profile(uid, budget)
+            loaded['profile'] = profile
+            stage = 'people'
             ids = sorted(
                 {
                     str(line['segment']['person_id'])
@@ -63,18 +69,22 @@ def outline_sources(uid, groups):
                     if line['segment'].get('person_id') and '/' not in str(line['segment']['person_id'])
                 }
             )[:20]
-            people = sources.bound_people(uid, ids, budget)
+            loaded['people'] = sources.bound_people(uid, ids, budget)
+            stage = 'titles'
             start = min(g['lines'][0]['start'] for g in groups)
             end = max(g['lines'][0]['start'] for g in groups)
             zone = context_zone(profile)
             day_start = (
                 start.astimezone(zone).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
             )
-            titles = sources.earlier_titles(uid, day_start, end, budget)
-            budget.check()
-            result.append((profile, people, titles))
+            loaded['titles'] = sources.earlier_titles(uid, day_start, end, budget)
         except Exception as error:
-            logger.warning('event=v3_outline_context exception_type=%s', type(error).__name__)
+            logger.warning(
+                'event=v3_outline_context exception_type=%s reason=%s stage=%s',
+                type(error).__name__,
+                getattr(error, 'reason', 'none'),
+                stage,
+            )
         finally:
             done.set()
 
@@ -83,7 +93,9 @@ def outline_sources(uid, groups):
         done.wait(max(0, deadline - time.monotonic()))
     except Exception:
         pass
-    if not done.is_set() or time.monotonic() >= deadline or not result:
+    # What arrived by the deadline; a read still running after it is not waited for.
+    snapshot = dict(loaded)
+    if 'profile' not in snapshot:
         record_fallback(
             component='conversation_notes',
             from_mode='v3_outline_context',
@@ -92,11 +104,21 @@ def outline_sources(uid, groups):
             outcome='degraded',
         )
         return {}, [], []
-    return result[0]
+    if 'titles' not in snapshot:
+        record_fallback(
+            component='conversation_notes',
+            from_mode='v3_outline_context',
+            to_mode='partial_context',
+            reason='context_unavailable',
+            outcome='degraded',
+        )
+    return snapshot['profile'], snapshot.get('people', []), snapshot.get('titles', [])
 
 
 def outline_block(group, sources, prior=()):
     profile, people, titles = sources
+    if group.get('_restricted'):
+        titles, prior = [], ()
     ids = {line['segment'].get('person_id') for line in group['lines']}
     # People rows were fetched only by this batch's bound IDs; caller supplies IDs
     # alongside hydration to filter them again per stretch.
@@ -125,6 +147,17 @@ def context_zone(profile):
         return ZoneInfo(str(profile.get('_timezone') or 'UTC'))
     except (KeyError, ValueError):
         return timezone.utc
+
+
+def lines_key(group, messages, preceding):
+    """Key of a stretch's outline by what was said alone: its lines and the conversation before it.
+
+    Everything here is also part of ``cache_key``'s input, so an outline stored under both keys that matches
+    by fingerprint always matches by lines. The account background (``outline_block``) is left out, which
+    is what lets a stored outline be found without reading it (experiment outline_context_on_demand)."""
+    return hashlib.sha256(
+        json.dumps([CONTEXT_VERSION, 'lines', group['fingerprint'], messages, preceding], ensure_ascii=False).encode()
+    ).hexdigest()
 
 
 def cache_key(group, messages):

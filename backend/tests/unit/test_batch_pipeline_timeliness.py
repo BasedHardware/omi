@@ -28,9 +28,9 @@ class _Count:
 
 
 class _Doc:
-    def __init__(self, data):
+    def __init__(self, data, fields=None):
         self.id = data['id']
-        self._data = data
+        self._data = data if fields is None else {key: data[key] for key in fields if key in data}
 
     def to_dict(self):
         return dict(self._data)
@@ -42,22 +42,26 @@ class _Ref:
 
 
 class _Query:
-    """The slice of the Firestore query API the sample uses: where, order_by, limit, stream, count, document."""
+    """The slice of the Firestore query API the sample uses: where, select, order_by, limit, stream, count, document."""
 
-    def __init__(self, rows, filters=(), order=None, limit=None, after=None):
+    def __init__(self, rows, filters=(), order=None, limit=None, after=None, fields=None):
+        self.fields = fields
         self.rows, self.filters, self.order, self._limit, self.after = rows, filters, order, limit, after
 
     def where(self, field, op, value):
-        return _Query(self.rows, self.filters + ((field, op, value),), self.order, self._limit, self.after)
+        return _Query(self.rows, self.filters + ((field, op, value),), self.order, self._limit, self.after, self.fields)
+
+    def select(self, fields):
+        return _Query(self.rows, self.filters, self.order, self._limit, self.after, fields)
 
     def order_by(self, field):
-        return _Query(self.rows, self.filters, field, self._limit, self.after)
+        return _Query(self.rows, self.filters, field, self._limit, self.after, self.fields)
 
     def limit(self, n):
-        return _Query(self.rows, self.filters, self.order, n, self.after)
+        return _Query(self.rows, self.filters, self.order, n, self.after, self.fields)
 
     def start_after(self, doc):
-        return _Query(self.rows, self.filters, self.order, self._limit, doc.id)
+        return _Query(self.rows, self.filters, self.order, self._limit, doc.id, self.fields)
 
     def document(self, doc_id):
         return _Ref(self.rows, doc_id)
@@ -66,6 +70,8 @@ class _Query:
         ops = {
             '==': lambda a, b: a == b,
             'in': lambda a, b: a in b,
+            '>': lambda a, b: a is not None and a > b,
+            '<=': lambda a, b: a is not None and a <= b,
             '>=': lambda a, b: a is not None and a >= b,
             '<': lambda a, b: a is not None and a < b,
         }
@@ -87,8 +93,8 @@ class _Query:
             rows = rows[offset:]
         return rows[: self._limit] if self._limit is not None else rows
 
-    def stream(self):
-        return [_Doc(r) for r in self._selected()]
+    def stream(self, *, timeout=None, retry=None):
+        return [_Doc(r, self.fields) for r in self._selected()]
 
     def count(self):
         return Mock(get=lambda: [[_Count(len(self._selected()))]])
@@ -337,6 +343,25 @@ def test_gauges_counter_and_cadence(monkeypatch):
     assert store.timeliness.call_count == 2
 
 
+def test_deferred_replay_gauges_count_only_held_jobs_in_the_window(monkeypatch):
+    monkeypatch.delenv('FIRESTORE_READ_LEVERS', raising=False)
+    registry = CollectorRegistry()
+    metrics = QueueMetrics(registry, timeliness_leader=Mock())
+    job = {'state': 'allowance_held', 'enqueued_at': NOW, 'capture_at': NOW - 300, 'local_replay_refused_at': NOW}
+    client = _Client(
+        jobs=[
+            job,
+            {**job, 'state': 'ready'},
+            {**job, 'local_replay_refused_at': NOW - 86400},
+            {**job, 'local_replay_refused_at': NOW + 61},
+        ]
+    )
+    metrics.refresh_timeliness(Mock(client=client, namespace='ns'), NOW)
+    assert registry.get_sample_value('omi_batch_timeliness_held_replay_units') == 1
+    assert registry.get_sample_value('omi_batch_timeliness_held_replay_oldest_age_seconds') == 300
+    assert registry.get_sample_value('omi_batch_timeliness_held_replay_observed_at_seconds') == NOW
+
+
 def test_failed_sample_keeps_values_and_freshness(monkeypatch):
     monkeypatch.delenv('BATCH_TIMELINESS_ALARM_ENABLED', raising=False)
     registry = CollectorRegistry()
@@ -362,7 +387,7 @@ def test_kill_switch_skips_firestore_and_counts_disabled(monkeypatch):
     assert not registry.get_sample_value('omi_batch_timeliness_observed_at_seconds')
 
 
-def test_rules_page_on_new_delivery_breach_and_keep_diagnostics_agent_tier():
+def test_rules_page_on_delivery_breach_and_stale_sample_and_keep_scan_blind_agent_tier():
     rules = {rule['uid']: rule for rule in json.loads(PENDING.read_text(encoding='utf-8'))}
     alarm = rules['omi-batch-unit-unpublished-2h']
     exprs = [q['model'].get('expr') or q['model'].get('expression') for q in alarm['data']]
@@ -376,7 +401,7 @@ def test_rules_page_on_new_delivery_breach_and_keep_diagnostics_agent_tier():
     gate = json.loads((BACKEND / 'charts/monitoring/live-alert-gate.json').read_text())
     for uid, rule in rules.items():
         assert uid in gate['uids']
-        if uid == 'omi-batch-unit-unpublished-2h':
+        if uid in ('omi-batch-unit-unpublished-2h', 'omi-batch-timeliness-sample-stale'):
             assert rule['labels']['tier'] == 'page'
             assert rule['labels']['audience'] == 'human'
             assert not rule['notification_settings']['mute_time_intervals']
@@ -804,3 +829,328 @@ def test_held_oldest_rejects_nonnumeric_or_boolean_record_pending_clocks(bad_clo
     assert (
         _sample(jobs=[{'state': 'record_pending', 'enqueued_at': bad_clock}])['held_oldest']['record_pending'] is None
     )
+
+
+def test_staged_input_accounts_for_allowance_held_and_exhausted_retry_but_excludes_non_allowance():
+    from utils.batch_pipeline.input_retention import STAGING_BUCKET
+
+    staged_uri = f'gs://{STAGING_BUCKET}/batch-pipeline/ns/session-staging/synthetic/audio#1'
+    base_now = EPOCH + 70 * 86400
+    oldest_allowance = base_now - 60 * 86400
+    older_retry = base_now - 55 * 86400
+    newer_restage = base_now - 5 * 86400
+    sample = _sample(
+        jobs=[
+            # Non-allowance retries / decisionless / allowed rows must not count toward staged_input.
+            {
+                'state': 'retry',
+                'compute_decision': {'outcome': 'held', 'reason': 'fair_use_restricted'},
+                'audio_uri': staged_uri,
+                'input_age_deleted': True,
+                'enqueued_at': oldest_allowance - 86400,
+            },
+            {
+                'state': 'retry',
+                'compute_decision': {'outcome': 'allowed', 'reason': 'funded'},
+                'last_policy_hold': {'reason': 'allowance_exhausted'},
+                'audio_uri': staged_uri,
+                'input_age_deleted': True,
+                'enqueued_at': oldest_allowance - 86400,
+            },
+            # Restaged allowance_held uses audio_staged_at without masking older un-restaged exhausted retry.
+            {
+                'state': 'allowance_held',
+                'audio_uri': staged_uri,
+                'input_age_deleted': True,
+                'enqueued_at': oldest_allowance - 10,
+                'audio_staged_at': newer_restage,
+            },
+            {
+                'state': 'retry',
+                'compute_decision': {'outcome': 'held', 'reason': 'allowance_exhausted'},
+                'audio_uri': staged_uri,
+                'input_age_deleted': True,
+                'enqueued_at': older_retry,
+            },
+            {
+                'state': 'allowance_held',
+                'audio_uri': staged_uri,
+                'input_age_deleted': True,
+                'enqueued_at': oldest_allowance,
+            },
+        ],
+        now=base_now,
+    )
+    assert sample['held_oldest']['staged_input'] == oldest_allowance
+
+    retry_only = _sample(
+        jobs=[
+            {
+                'state': 'retry',
+                'compute_decision': {'outcome': 'held', 'reason': 'allowance_exhausted'},
+                'audio_uri': staged_uri,
+                'input_age_deleted': True,
+                'enqueued_at': older_retry,
+            }
+        ],
+        now=base_now,
+    )
+    assert retry_only['held_oldest']['staged_input'] == older_retry
+
+
+def test_staged_input_counts_allowance_holds_that_kept_a_quarantine_recovery_state():
+    # Review F1 on #26512: a requeued quarantine unit keeps recovery_state='held'.
+    from utils.batch_pipeline.input_retention import STAGING_BUCKET
+
+    staged_uri = f'gs://{STAGING_BUCKET}/batch-pipeline/ns/session-staging/synthetic/audio#1'
+    base_now = EPOCH + 70 * 86400
+    oldest = base_now - 50 * 86400
+    sample = _sample(
+        jobs=[
+            {
+                'state': 'allowance_held',
+                'recovery_state': 'held',
+                'audio_uri': staged_uri,
+                'input_age_deleted': True,
+                'enqueued_at': oldest,
+            }
+        ],
+        now=base_now,
+    )
+    assert sample['held_oldest']['staged_input'] == oldest
+
+
+def test_staged_input_index_not_ready_degrades_only_staged_input(monkeypatch, caplog):
+    from google.api_core.exceptions import FailedPrecondition
+    from utils.batch_pipeline.input_retention import STAGING_BUCKET
+
+    staged_uri = f'gs://{STAGING_BUCKET}/batch-pipeline/ns/session-staging/synthetic/audio#1'
+    base_now = EPOCH + 70 * 86400
+    held_at = base_now - 40 * 86400
+    jobs = [
+        {
+            'state': 'quarantined',
+            'quarantine_reason': 'worker_failed',
+            'recovery_state': 'held',
+            'audio_uri': staged_uri,
+            'input_age_deleted': True,
+            'enqueued_at': held_at,
+        },
+        {
+            'state': 'allowance_held',
+            'audio_uri': staged_uri,
+            'input_age_deleted': True,
+            'enqueued_at': base_now - 50 * 86400,
+        },
+        {'state': 'quarantined', 'recovery_state': 'failed_held', 'enqueued_at': EPOCH + 600},
+    ]
+    stream = _Query.stream
+
+    def failing(message, selector):
+        def raising(self):
+            if any(selector(f) for f in self.filters):
+                raise FailedPrecondition(message)
+            return stream(self)
+
+        return raising
+
+    def allowance(f):
+        return f in [('state', '==', 'allowance_held'), ('compute_decision.reason', '==', 'allowance_exhausted')]
+
+    healthy = _sample(jobs=jobs, now=base_now)
+    monkeypatch.setattr(_Query, 'stream', failing('The query requires an index. It is building.', allowance))
+    caplog.set_level('WARNING')
+    degraded = _sample(jobs=jobs, now=base_now)
+    # The other held stream and every other series still publish.
+    assert degraded['held_oldest']['staged_input'] == held_at
+    assert degraded['truncated']['staged_input'] is True
+    assert healthy['truncated']['staged_input'] is False
+    assert degraded['new_over_sla'] == healthy['new_over_sla']
+    assert degraded['backlog'] == healthy['backlog']
+    assert degraded['new_oldest'] == healthy['new_oldest']
+    assert 'stream=allowance_held reason=index_not_ready' in caplog.text
+    assert 'stream=allowance_retry reason=index_not_ready' in caplog.text
+
+    # Unbuilt index on quarantined/committed held streams also degrades only staged_input.
+    caplog.clear()
+    monkeypatch.setattr(
+        _Query,
+        'stream',
+        failing('The query requires an index.', lambda f: f == ('input_age_deleted', '==', True)),
+    )
+    all_degraded = _sample(jobs=jobs, now=base_now)
+    assert all_degraded['held_oldest']['staged_input'] is None
+    assert all_degraded['truncated']['staged_input'] is True
+    assert all_degraded['new_over_sla'] == healthy['new_over_sla']
+    assert all_degraded['backlog'] == healthy['backlog']
+    assert 'stream=quarantined_held reason=index_not_ready' in caplog.text
+    assert 'stream=committed_held reason=index_not_ready' in caplog.text
+
+    # Any non-index FailedPrecondition still fails the sample.
+    monkeypatch.setattr(_Query, 'stream', failing('bad filter expression', allowance))
+    with pytest.raises(FailedPrecondition, match='bad filter'):
+        _sample(jobs=jobs, now=base_now)
+
+
+def test_staged_input_excludes_kept_owners_audio_with_one_rpc_per_stream(monkeypatch):
+    from utils.batch_pipeline.input_retention import STAGING_BUCKET
+
+    kept_uri = f'gs://{STAGING_BUCKET}/batch-pipeline/ns/owners/synthetic/audio#1'
+    base_now = EPOCH + 100 * 86400
+    old = base_now - 80 * 86400
+    jobs = [
+        *[{'state': 'allowance_held', 'audio_uri': kept_uri, 'enqueued_at': old + i} for i in range(135)],
+        {
+            'state': 'quarantined',
+            'recovery_state': 'held',
+            'quarantine_reason': 'worker_failed',
+            'audio_uri': kept_uri,
+            'enqueued_at': old,
+        },
+        {'state': 'committed', 'recovery_state': 'held', 'audio_uri': kept_uri, 'enqueued_at': old + 1},
+        {
+            'state': 'retry',
+            'compute_decision': {'outcome': 'held', 'reason': 'allowance_exhausted'},
+            'audio_uri': kept_uri,
+            'enqueued_at': old + 2,
+        },
+    ]
+    staged_rpcs = []
+    original_stream = _Query.stream
+
+    def counting_stream(self):
+        if any(f == ('input_age_deleted', '==', True) for f in self.filters):
+            staged_rpcs.append(self.filters)
+        return original_stream(self)
+
+    monkeypatch.setattr(_Query, 'stream', counting_stream)
+    sample = _sample(jobs=jobs, now=base_now)
+    assert sample['held_oldest']['staged_input'] is None
+    assert sample['truncated']['staged_input'] is False
+    assert len(staged_rpcs) == 4
+
+
+def test_staged_input_ignores_historical_settled_and_dead_rows_to_find_live_hold():
+    from utils.batch_pipeline.input_retention import STAGING_BUCKET
+
+    kept_uri = f'gs://{STAGING_BUCKET}/batch-pipeline/ns/owners/synthetic/audio#1'
+    session_uri = f'gs://{STAGING_BUCKET}/batch-pipeline/ns/session-staging/owners/synthetic/audio#1'
+    base_now = EPOCH + 100 * 86400
+    historical_committed = [
+        {
+            'state': 'committed',
+            'recovery_state': None,
+            'audio_uri': session_uri,
+            'input_age_deleted': True,
+            'enqueued_at': base_now - 90 * 86400 + i,
+        }
+        for i in range(130)
+    ]
+    historical_dead = [
+        {
+            'state': 'dead',
+            'dead_letter_reason': 'input_expiring',
+            'audio_uri': session_uri,
+            'input_age_deleted': True,
+            'enqueued_at': base_now - 85 * 86400 + i,
+        }
+        for i in range(130)
+    ]
+    kept_jobs = [
+        {'state': 'allowance_held', 'audio_uri': kept_uri, 'enqueued_at': base_now - 80 * 86400 + i} for i in range(135)
+    ]
+    live_hold_at = base_now - 52 * 86400
+    sample = _sample(
+        jobs=[
+            *historical_committed,
+            *historical_dead,
+            *kept_jobs,
+            {
+                'state': 'committed',
+                'recovery_state': 'held',
+                'audio_uri': session_uri,
+                'input_age_deleted': True,
+                'enqueued_at': live_hold_at,
+            },
+        ],
+        now=base_now,
+    )
+    assert sample['held_oldest']['staged_input'] == live_hold_at
+    assert sample['truncated']['staged_input'] is False
+
+
+def test_staged_input_orders_by_enqueued_at_even_when_younger_holds_have_lower_owner_hashes():
+    from utils.batch_pipeline.input_retention import STAGING_BUCKET
+
+    base_now = EPOCH + 100 * 86400
+    fresh_holds = [
+        {
+            'state': 'quarantined',
+            'recovery_state': 'held',
+            'quarantine_reason': 'worker_failed',
+            'audio_uri': f'gs://{STAGING_BUCKET}/batch-pipeline/ns/session-staging/owners/{i:03d}/audio#1',
+            'input_age_deleted': True,
+            'enqueued_at': base_now - 86400 + i,
+        }
+        for i in range(135)
+    ]
+    older_at = base_now - 52 * 86400
+    sample = _sample(
+        jobs=[
+            *fresh_holds,
+            {
+                'state': 'quarantined',
+                'recovery_state': 'held',
+                'quarantine_reason': 'worker_failed',
+                'audio_uri': f'gs://{STAGING_BUCKET}/batch-pipeline/ns/session-staging/owners/zzz/audio#1',
+                'input_age_deleted': True,
+                'enqueued_at': older_at,
+            },
+        ],
+        now=base_now,
+    )
+    assert sample['held_oldest']['staged_input'] == older_at
+    assert sample['truncated']['staged_input'] is False
+
+
+def test_write_paths_stamp_and_clear_input_age_deleted():
+    from database.batch_pipeline_store import FirestoreTransaction
+    from tests.unit.test_batch_pipeline_scheduler import MemoryStore
+    from utils.batch_pipeline.input_retention import INPUT_AGE_DELETED_FIELD, STAGING_BUCKET, sync_input_age_deleted
+    from utils.batch_pipeline.scheduler import Scheduler
+
+    session_uri = f'gs://{STAGING_BUCKET}/batch-pipeline/ns/session-staging/owners/u/audio#1'
+    kept_uri = f'gs://{STAGING_BUCKET}/batch-pipeline/ns/owners/u/audio#1'
+
+    tx = FirestoreTransaction(Mock(), 'batch_pipeline_dev', Mock())
+    tx.put('jobs', 'seg-1', {'segment_id': 'seg-1', 'audio_uri': session_uri})
+    assert tx.get('jobs', 'seg-1')[INPUT_AGE_DELETED_FIELD] is True
+
+    tx.put('jobs', 'seg-1', {'segment_id': 'seg-1', 'audio_uri': kept_uri, INPUT_AGE_DELETED_FIELD: True})
+    assert INPUT_AGE_DELETED_FIELD not in tx.writes[('jobs', 'seg-1')]
+
+    # Replacing a session-staging URI with a kept URI via restore_audio_in_transaction clears the marker.
+    sim = MemoryStore()
+    restored = {
+        'segment_id': 'seg-2',
+        'owner_key': '0' * 16,
+        'priority': 0,
+        'duration_seconds': 5,
+        'state': 'quarantined',
+        'recovery_state': 'failed_held',
+        'artifact_disposition': {'state': 'restored'},
+        'merge_pending': False,
+        'token': '',
+        'lease_until': 0.0,
+        'audio_uri': kept_uri,
+        INPUT_AGE_DELETED_FIELD: True,
+    }
+    sim.run(lambda mtx: Scheduler.restore_audio_in_transaction(mtx, restored, NOW))
+    assert INPUT_AGE_DELETED_FIELD not in sim.rows[('jobs', 'seg-2')]
+
+    row = {'segment_id': 'seg-3', 'audio_uri': session_uri}
+    sync_input_age_deleted(row)
+    assert row[INPUT_AGE_DELETED_FIELD] is True
+    row['audio_uri'] = kept_uri
+    sync_input_age_deleted(row)
+    assert INPUT_AGE_DELETED_FIELD not in row

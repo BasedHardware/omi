@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
@@ -115,6 +116,109 @@ void main() {
       liveOrdinalStart: 0,
       liveOrdinalEnd: 1,
       fileSha256: sha256.convert([1, 17]).toString());
+
+  test('concurrent proofs share a decode and match legacy first/last duplicate decisions', () async {
+    addTearDown(() => custodyLookupOverride = null);
+    final valid = await row();
+    final corrupt = await row(status: WalStatus.corrupted);
+    for (final entries in [
+      [valid, corrupt],
+      [corrupt, valid]
+    ]) {
+      await WalFileManager.saveWals(entries);
+      Future<List<bool>> decisions(bool enabled) async {
+        custodyLookupOverride = enabled;
+        final snapshot = await PendantRingCustody().createReadValidator();
+        return [
+          ...await Future.wait([
+            walFileManagerCustodyValidator(liveRef()),
+            walFileManagerCustodyValidator(liveRef(owner: null)),
+            walFileManagerCustodyValidator(liveRef(device: 'other')),
+          ]),
+          await snapshot(liveRef()),
+        ];
+      }
+
+      final baseline = await decisions(false);
+      final before = WalFileManager.custodyLoads;
+      expect(await decisions(true), baseline);
+      expect(baseline, [identical(entries.first, valid), false, false, identical(entries.last, valid)]);
+      expect(WalFileManager.custodyLoads - before, 1);
+    }
+  });
+
+  test('init revokes a warm lookup and concurrent standalone validations rebuild once', () async {
+    await WalFileManager.saveWals([await row()]);
+    expect(await walFileManagerCustodyValidator(liveRef()), isTrue);
+    final before = WalFileManager.custodyLoads;
+    await WalFileManager.init();
+    expect(await Future.wait(List.generate(5, (_) => walFileManagerCustodyValidator(liveRef()))), everyElement(true));
+    expect(WalFileManager.custodyLoads, before + 1);
+  });
+
+  test('worker removal, init and partial-index repair revoke cached reads', () async {
+    final wal = await row();
+    await WalFileManager.saveWals([wal]);
+    final original = await PendantRingCustody().createReadValidator();
+    expect(await original(liveRef()), isTrue);
+    final worker = await WalFileManager.createIndexWorker(seedFromDisk: true);
+    addTearDown(worker.close);
+    await worker.apply({}, [0]);
+    expect(await original(liveRef()), isFalse);
+    expect(await walFileManagerCustodyValidator(liveRef()), isFalse);
+    await File('${dir.path}/wals.json').writeAsString(jsonEncode({
+      'wals': [wal.toJson(), 'invalid']
+    }));
+    await WalFileManager.init();
+    final before = WalFileManager.indexRevision;
+    await WalFileManager.loadIndexedWals();
+    expect(WalFileManager.indexRevision, greaterThan(before));
+    expect(await walFileManagerCustodyValidator(liveRef()), isTrue);
+  });
+
+  test('repair racing a queued save cannot publish its rows into the new revision', () async {
+    final valid = await row();
+    final corrupt = await row(status: WalStatus.corrupted);
+    await File('${dir.path}/wals.json').writeAsString(jsonEncode({
+      'wals': [valid.toJson(), null]
+    }));
+    final entered = Completer<void>();
+    final resume = Completer<void>();
+    WalFileManager.quarantineRenameForTesting = (file) async {
+      entered.complete();
+      await resume.future;
+      await file.rename('${file.path}.archived');
+    };
+    addTearDown(() => WalFileManager.quarantineRenameForTesting = null);
+    final loading = WalFileManager.loadCustodyIndex();
+    await entered.future;
+    final save = WalFileManager.saveWals([corrupt]);
+    resume.complete();
+    final old = await loading;
+    await save;
+    expect(old.revision, lessThan(WalFileManager.indexRevision));
+    expect(await walFileManagerCustodyValidator(liveRef()), isFalse);
+    await WalFileManager.saveWals([valid]);
+    expect(await walFileManagerCustodyValidator(liveRef()), isTrue);
+    await WalFileManager.clearAll();
+    expect(await walFileManagerCustodyValidator(liveRef()), isFalse);
+  });
+
+  test('write racing file verification revokes proof even while bytes still match', () async {
+    await WalFileManager.saveWals([await row()]);
+    final entered = Completer<void>();
+    final resume = Completer<String>();
+    final validator = await PendantRingCustody(fileDigest: (_) {
+      entered.complete();
+      return resume.future;
+    }).createReadValidator();
+    final checking = validator(liveRef());
+    await entered.future;
+    await WalFileManager.saveWals([await row(status: WalStatus.corrupted)]);
+    resume.complete(liveRef().fileSha256!);
+    expect(await checking, isFalse);
+    expect(await walFileManagerCustodyValidator(liveRef()), isFalse);
+  });
 
   test('R16 indexed digest is authority only for current owner and exact device', () async {
     await WalFileManager.saveWals([await row()]);

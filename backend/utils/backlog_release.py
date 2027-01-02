@@ -24,6 +24,7 @@ from config.backlog_release import (
     enabled,
 )
 from config.batch_pipeline import Priority
+from config.batch_ready_count_cap import above
 from config.rate_card import recording_units_per_hour
 
 logger = logging.getLogger(__name__)
@@ -44,11 +45,24 @@ class Decision:
 
 
 class IdleGate:
-    """Counts the HPA's own ready units. No sample, or a stale one, reads as not idle."""
+    """Checks whether claimable ready work stays below the idle limits.
 
-    def __init__(self, count: Callable[[int, float], int], *, clock: Callable[[], float] = time.time) -> None:
+    Uses the capped raw ready count as a fast path, and falls back to a bounded
+    claimable-queue probe when raw counts exceed the limit (for example, queues
+    parked behind privacy-refused heads, #27923). No sample, or a stale one,
+    reads as not idle.
+    """
+
+    def __init__(
+        self,
+        count: Callable[..., int],
+        *,
+        clock: Callable[[], float] = time.time,
+        claimable_idle: Callable[[float], bool] | None = None,
+    ) -> None:
         self._count = count
         self._clock = clock
+        self._claimable_idle = claimable_idle
         self._lock = Lock()
         self._sampled_at = float('-inf')
         self._answer = False
@@ -59,9 +73,16 @@ class IdleGate:
             if now - self._sampled_at < IDLE_SAMPLE_SECONDS:
                 return self._answer
         try:
-            ahead = self._count(int(Priority.FRESH), now) + self._count(int(Priority.RECENT), now)
-            deep = self._count(int(Priority.DEEP), now)
+            # Each count is capped strictly above its threshold (SCA-6363). A capped FRESH or RECENT
+            # count alone already exceeds IDLE_MAX_FRESH_RECENT_READY, so the sum's comparison is exact.
+            ahead_cap = above(IDLE_MAX_FRESH_RECENT_READY)
+            ahead = self._count(int(Priority.FRESH), now, cap=ahead_cap) + self._count(
+                int(Priority.RECENT), now, cap=ahead_cap
+            )
+            deep = self._count(int(Priority.DEEP), now, cap=above(IDLE_MAX_DEEP_READY))
             answer = ahead < IDLE_MAX_FRESH_RECENT_READY and deep < IDLE_MAX_DEEP_READY
+            if not answer and self._claimable_idle is not None:
+                answer = bool(self._claimable_idle(now))
         except Exception as error:
             logger.warning('event=backlog_release_idle outcome=unavailable exception_type=%s', type(error).__name__)
             with self._lock:
@@ -79,9 +100,19 @@ def idle() -> bool:
     try:
         if _gate is None:
             from database.batch_pipeline_store import FirestoreStore
+            from utils.batch_pipeline import claimable_ready
             from utils.sync.stage import current_stage
 
-            _gate = IdleGate(FirestoreStore(f'batch_pipeline_{current_stage()}').ready_for_capacity)
+            store = FirestoreStore(f'batch_pipeline_{current_stage()}')
+            _gate = IdleGate(
+                store.ready_for_capacity,
+                claimable_idle=lambda now: claimable_ready.within_limits(
+                    store,
+                    now,
+                    max_ahead=IDLE_MAX_FRESH_RECENT_READY,
+                    max_deep=IDLE_MAX_DEEP_READY,
+                ),
+            )
         return _gate.idle()
     except Exception as error:
         logger.warning('event=backlog_release_idle outcome=unavailable exception_type=%s', type(error).__name__)

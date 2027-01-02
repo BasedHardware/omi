@@ -1,9 +1,9 @@
 import os
-import shutil
+import threading
 import uuid
 import wave
 from functools import lru_cache
-from typing import Any, Dict, List, cast
+from typing import Any, BinaryIO, Dict, List, cast
 
 import torch  # type: ignore[reportMissingImports]  # torch not installed in dev venv
 import torchaudio  # type: ignore[reportMissingImports]  # torchaudio not installed in dev venv
@@ -13,6 +13,20 @@ from pyannote.audio import Model, Inference  # type: ignore[reportMissingImports
 # Minimum audio duration (seconds) for speaker embedding extraction.
 # Audio shorter than this crashes wespeaker fbank (see issue #4572).
 MIN_EMBEDDING_AUDIO_DURATION = float(os.getenv("MIN_EMBEDDING_AUDIO_DURATION", "0.5"))
+
+_MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+_UPLOAD_COPY_CHUNK_BYTES = 1024 * 1024
+# Endpoint threads share one model per version; run one forward pass at a time.
+_INFERENCE_LOCK = threading.Lock()
+
+
+def _save_upload_bounded(src: BinaryIO, dst: BinaryIO, max_bytes: int = _MAX_UPLOAD_BYTES) -> None:
+    total = 0
+    while chunk := src.read(_UPLOAD_COPY_CHUNK_BYTES):
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(status_code=413, detail="Audio file exceeds maximum size of 50 MiB")
+        dst.write(chunk)
 
 
 def _get_audio_duration_from_file(file_path: str) -> float:
@@ -74,11 +88,13 @@ def initialize_embeddings(*, batch_only: bool = False) -> None:
 
 
 def embedding_inference(audio: Dict[str, Any]) -> Any:
-    return _get_inference(1)(audio)
+    with _INFERENCE_LOCK:
+        return _get_inference(1)(audio)
 
 
 def embedding_inference_v2(audio: Dict[str, Any]) -> Any:
-    return _get_inference(2)(audio)
+    with _INFERENCE_LOCK:
+        return _get_inference(2)(audio)
 
 
 os.makedirs('_temp', exist_ok=True)
@@ -108,7 +124,7 @@ def embedding_endpoint(file: UploadFile) -> List[float]:
     try:
         # Save uploaded file in chunks to avoid high memory usage
         with open(file_path, 'wb') as f:
-            shutil.copyfileobj(file.file, f)
+            _save_upload_bounded(file.file, f)
 
         # Validate audio duration before inference (issue #4572)
         _validate_audio_duration(file_path)
@@ -143,7 +159,7 @@ def embedding_endpoint_v2(file: UploadFile) -> List[float]:
     try:
         # Save uploaded file in chunks to avoid high memory usage
         with open(file_path, 'wb') as f:
-            shutil.copyfileobj(file.file, f)
+            _save_upload_bounded(file.file, f)
 
         # Validate audio duration before inference (issue #4572)
         _validate_audio_duration(file_path)

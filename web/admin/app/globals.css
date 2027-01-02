@@ -80,3 +80,49 @@
     @apply bg-background text-foreground;
   }
 }
+
+/* Scope the console palette to the signed-in dashboard and its login.
+   Public displays, user pages and embedded boards have separate themes. */
+@layer base {
+  .admin-workspace {
+    --background: 210 22% 97%;
+    --foreground: 220 29% 14%;
+    --card: 0 0% 100%;
+    --card-foreground: var(--foreground);
+    --primary: 218 33% 17%;
+    --primary-foreground: 0 0% 100%;
+    --muted: 214 23% 94%;
+    --muted-foreground: 216 14% 40%;
+    --secondary: var(--muted);
+    --secondary-foreground: var(--foreground);
+    --accent: 167 42% 91%;
+    --accent-foreground: 175 82% 20%;
+    --border: 214 22% 88%;
+    --input: 215 20% 80%;
+    --ring: 175 75% 30%;
+    --radius: 0.75rem;
+  }
+
+  .dark .admin-workspace {
+    --background: 218 23% 8%;
+    --foreground: 212 24% 95%;
+    --card: 219 20% 11%;
+    --primary: 210 21% 94%;
+    --primary-foreground: 220 30% 12%;
+    --muted: 218 16% 17%;
+    --muted-foreground: 216 13% 70%;
+    --accent: 176 44% 16%;
+    --accent-foreground: 163 68% 76%;
+    --border: 218 16% 21%;
+    --input: 218 15% 30%;
+    --ring: 169 57% 58%;
+  }
+
+  .admin-workspace table {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .admin-workspace thead {
+    @apply bg-muted/50;
+  }
+}

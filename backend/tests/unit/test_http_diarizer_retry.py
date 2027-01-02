@@ -59,6 +59,17 @@ def test_server_error_retries_once_and_succeeds(pyannote, monkeypatch):
     assert len(calls) == 2
 
 
+def test_admission_429_retries_once_without_durable_retry(pyannote, monkeypatch):
+    full = httpx.Response(
+        429,
+        headers={'Retry-After': '60'},
+        request=httpx.Request('POST', 'http://diarizer/v2/diarization'),
+    )
+    calls = posts_recorder(monkeypatch, [full, _ok_response()])
+    pyannote.diarize(b'pcm', deadline=time.monotonic() + 60)
+    assert len(calls) == 2
+
+
 def test_client_error_is_not_retried(pyannote, monkeypatch):
     calls = posts_recorder(monkeypatch, [_status_response(404)])
     with pytest.raises(httpx.HTTPStatusError):

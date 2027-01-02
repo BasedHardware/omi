@@ -20,8 +20,8 @@ Tuning knobs:
         event boost should widen 100x. Those policies are listed here and always
         serve their base limit.
 
-        Default: "action_items:list,action_items:list_hot_client". Read from env
-        at startup, so the exemption is operator-escapable without a code change:
+        Defaults to _BOOST_EXEMPT_DEFAULT. An explicit environment list replaces
+        the defaults at startup, including the per-account generation limits:
         set RATE_LIMIT_BOOST_EXEMPT="" to put every policy back under the boost.
         Unknown names are ignored (a typo must not take the process down).
 
@@ -79,8 +79,11 @@ _BOOST_EXEMPT_DEFAULT = (
     "storefront:plans,import:upload,action_items:list,action_items:list_hot_client,static_map:get,"
     "dev:memories,dev:memories_write_burst,dev:conversations,dev:conversations_from_segments,"
     "mcp:oauth_url_client,mcp:oauth_url_client_global,screen_task:gate,screen_task:gate_daily,users:budget_choice,"
-    "conversations:task-presence,google_calendar:selection,"
-    "conversations:historical_summary_open,conversations:historical_summary_open_daily"
+    "conversations:task-presence,google_calendar:selection,diagnostics:chunk-upload,"
+    "conversations:historical_summary_open,conversations:historical_summary_open_daily,phone:verify,"
+    "realtime:session,connectors:synthesize,knowledge_graph:extract,"
+    "apps:generate,apps:generate_description,apps:generate_description_emoji,"
+    "speech_profile:upload,x:sync,search:overview,conversations:reprocess,tools:search"
 )
 _RATE_LIMIT_BOOST_EXEMPT_RAW: str = os.getenv("RATE_LIMIT_BOOST_EXEMPT", _BOOST_EXEMPT_DEFAULT)
 
@@ -105,13 +108,20 @@ RATE_POLICIES: dict[str, tuple[int, int]] = {
     "spaces:mutations": (120, 3600),
     "users:surface_state": (60, 60),  # Multiple devices plus foreground transitions; metadata only.
     "users:budget_choice": (6, 60),  # Shared GET/PUT ceiling before monthly usage reads.
+    # One phone lists its stretches once a day and sends at most about 50 of them.
+    "sync:audio_resend": (240, 3600),
+    "users:lead_agent_test": (10, 60),  # Each call may post once to the agent's webhook.
+    "sync:held_local_replay": (120, 60),  # Owner-authenticated local replay of allowance-held units.
     # A plans sheet opens on user intent; bound accidental polling before provider reads.
     "storefront:plans": (12, 60),
     # Each attempt looks up a promotion code; a low ceiling stops code guessing.
     "payments:redeem_code": (10, 3600),
     # No-card prepaid code redemption: a low per-uid ceiling stops code guessing.
     "payments:prepaid_code": (10, 3600),
+    "payments:shopify_grant_claim": (10, 3600),
     "payments:play_verify": (30, 3600),
+    "payments:play_restore_count": (30, 3600),
+    "payments:superwall_transaction": (20, 3600),
     "proactivity:api": (120, 60),
     # Conversations — each triggers ~22 OpenAI calls
     "conversations:create": (10, 3600),
@@ -138,6 +148,8 @@ RATE_POLICIES: dict[str, tuple[int, int]] = {
     "users:desktop_usage_daily": (600, 3600),
     # Chat — 2-6 LLM calls per message
     "chat:send_message": (120, 3600),
+    # One budget for both providers, with room for warm sessions, reconnects and failover.
+    "realtime:session": (360, 3600),
     "chat:initial": (60, 3600),
     # Device tool results carry no LLM cost — one cheap Redis write per tool the
     # model calls on the user's own device. Bounded well above chat:send_message
@@ -208,6 +220,11 @@ RATE_POLICIES: dict[str, tuple[int, int]] = {
     # pages is tens of requests per session; this cap only exists to stop a
     # hot loop.
     "static_map:get": (240, 3600),
+    "phone:verify": (5, 3600),
+    # Each upload runs VAD and a speaker embedding.
+    "speech_profile:upload": (10, 3600),
+    # Each manual sync calls the X API and extracts memories with an LLM.
+    "x:sync": (5, 3600),
     # Memories — single LLM call each
     "memories:create": (60, 3600),
     # Memory batch writes — each request can create up to 100 memories, so the
@@ -217,6 +234,7 @@ RATE_POLICIES: dict[str, tuple[int, int]] = {
     # server-owned and rate-limited separately by worker scheduling.
     "memory_imports:batch": (60, 3600),
     # Memory mutations — lightweight Firestore writes
+    "diagnostics:chunk-upload": (96, 3600),
     "memories:modify": (120, 3600),
     # Memory review queue — lightweight read/resolve workflow over review artifacts
     "memories:review": (120, 3600),
@@ -233,6 +251,8 @@ RATE_POLICIES: dict[str, tuple[int, int]] = {
     "goals:extract": (30, 3600),
     # Search
     "conversations:search": (60, 3600),
+    # Each overview load runs one count aggregation per tile and per folder.
+    "search:overview": (30, 60),
     # Batches only mounted rows (at most 100 IDs); canonical membership is
     # short-lived/version-cached and contains no task content.
     "conversations:task-presence": (120, 3600),
@@ -260,6 +280,17 @@ RATE_POLICIES: dict[str, tuple[int, int]] = {
     # Integration (key = app_id:uid)
     "integration:conversations": (10, 3600),
     "integration:memories": (60, 3600),
+    "integration:memories_read": (120, 3600),
+    "integration:conversations_read": (60, 3600),
+    "integration:search": (60, 3600),
+    "integration:tasks_read": (120, 3600),
+    # App-wide integration ceilings (key = app:app_id)
+    "integration:conversations_app": (100, 3600),
+    "integration:memories_app": (600, 3600),
+    "integration:memories_read_app": (1200, 3600),
+    "integration:conversations_read_app": (600, 3600),
+    "integration:search_app": (600, 3600),
+    "integration:tasks_read_app": (1200, 3600),
     # Phone verification uses IP-based rate_limit_dependency (pre-auth, no UID).
     # Not migrated to per-UID Lua limiter intentionally.
     # Dev API. Read limits are intentionally separate from write limits so a
@@ -312,16 +343,23 @@ RATE_POLICIES: dict[str, tuple[int, int]] = {
     "mcp:oauth_url_client_global": (600, 60),
     # MCP REST data API
     "mcp:read": (300, 3600),
+    # An agent that takes the pendant button polls every 5 seconds all day (720/h), plus its reads and acks.
+    "mcp:voice_inbox": (1500, 3600),
     "mcp:memories_read": (120, 3600),
     "mcp:memories_write": (120, 3600),
     # Test
     "test:prompt": (30, 3600),
     # Apps
     "apps:generate_prompts": (30, 3600),
+    "apps:generate": (30, 3600),
+    "apps:generate_description": (30, 3600),
+    "apps:generate_description_emoji": (30, 3600),
     # Persona intro message is a billable LLM call (Features.PERSONA) with no
     # quota gate, unlike its sibling generate_prompts. Same bound as that
     # sibling until a quota-gate policy decision is made (see #12781).
     "apps:twitter_initial_message": (30, 3600),
+    # Each change of what a persona may use rebuilds it with LLM calls.
+    "apps:persona_sources": (20, 3600),
     # TTS read-aloud proxy. Coarse outer ring; fine-grained burst + daily
     # char caps are enforced in database.redis_db.check_tts_rate_limit.
     "tts:synthesize": (300, 3600),

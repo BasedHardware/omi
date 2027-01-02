@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:connectivity_plus_platform_interface/connectivity_plus_platform_interface.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -9,12 +10,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/gen/pigeon_communicator.g.dart' show BleService;
 import 'package:omi/providers/device_provider.dart';
+import 'package:omi/services/bridges/ble_bridge.dart';
+import 'package:omi/utils/analytics/device_health_telemetry.dart';
+import 'package:omi/services/devices/battery_display_policy.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
 import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/fully_charged_alert_gate.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
+import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/services/services.dart';
 
 class _ChargingTransport implements DeviceTransport {
@@ -114,6 +120,48 @@ void main() {
       // Ignore if another suite already initialized the singleton.
     }
   });
+
+  test('CV1 daily health sees live charging and discovery without extra reads', () async {
+    final today = DateTime.now();
+    final day = DateTime(today.year, today.month, today.day, 12);
+    final transport = _ChargingTransport();
+    final provider = _provider(transport, [], now: () => day);
+    addTearDown(transport.notifications.close);
+    addTearDown(provider.dispose);
+    final device = _device('cv1-live');
+    BleBridge.instance.onDeviceReady(device.id, [
+      BleService(uuid: storageDataStreamServiceUuid, characteristicUuids: ['30295783-4301-EABD-2904-2849ADFEAE43']),
+    ]);
+    provider.connectedDevice = device;
+    provider.setIsConnected(true);
+    await provider.initiateChargingStatusListener();
+    provider.updateBatteryLevelForTesting(42, now: day);
+    provider.updateBatteryLevelForTesting(1, now: day.add(const Duration(seconds: 10)));
+    expect(transport.batteryReads, 0);
+    final rows = <String, Map<String, dynamic>>{};
+    await DeviceHealthTelemetry.maybeEmit(
+      device,
+      now: DateTime(day.year, day.month, day.day + 1),
+      emissionContext: {},
+      loadDiagnostics: (_) async => jsonEncode({
+        'battery_history_v2': [
+          {'ts': day.millisecondsSinceEpoch, 'level': 42}
+        ],
+      }),
+      emit: (name, row) => rows[name] = row,
+    );
+    expect(rows.keys, unorderedEquals(['Mobile Device Health Daily', 'Mobile CV1 Charging Health Daily']));
+    expect(rows['Mobile Device Health Daily'], isNot(contains('charging_soc_drop_count')));
+    expect(rows['Mobile CV1 Charging Health Daily'], {
+      'charging_soc_drop_count': 1,
+      'rapid_soc_drop_count': 1,
+      'stuck_low_while_charging_count': 0,
+      'disconnect_soon_after_undock_count': 0,
+      'legacy_wifi_char_present': true,
+    });
+  });
+
+  group('battery display guard', _batteryDisplayGuardTests);
 
   testWidgets('first charge rechecks after settling and keeps the latest reading', (tester) async {
     final pendingStatus = Completer<List<int>>();
@@ -248,6 +296,40 @@ void main() {
 
     transport.batteryNotifications.add([80]);
     expect(provider.settingsBatteryLevel, 80);
+  });
+
+  testWidgets('the low-battery alert fires below 20%, or below the tuned percent', (tester) async {
+    final transport = _ChargingTransport()..value = [0];
+    final provider = _provider(transport, []);
+    addTearDown(transport.notifications.close);
+    addTearDown(transport.batteryNotifications.close);
+    addTearDown(provider.dispose);
+    addTearDown(() async {
+      await SharedPreferencesUtil().remove('uid');
+      await SharedPreferencesUtil().remove(RetentionTuning.cacheKey);
+      RetentionTuning.resetForTesting();
+    });
+    provider.connectedDevice = _device();
+    provider.setIsConnected(true);
+    await provider.initiateChargingStatusListener();
+    await provider.initiateBleBatteryListener();
+    await tester.pump();
+
+    transport.batteryNotifications.add([40]);
+    transport.batteryNotifications.add([20]);
+    expect(provider.hasLowBatteryAlertedForTesting, isFalse);
+    transport.batteryNotifications.add([19]);
+    expect(provider.hasLowBatteryAlertedForTesting, isTrue);
+
+    await SharedPreferencesUtil().saveString('uid', 'owner');
+    RetentionTuning.resetForTesting();
+    RetentionTuning.apply({'low_battery_percent': 10}, report: (_) {});
+    transport.batteryNotifications.add([40]);
+    expect(provider.hasLowBatteryAlertedForTesting, isFalse);
+    transport.batteryNotifications.add([12]);
+    expect(provider.hasLowBatteryAlertedForTesting, isFalse);
+    transport.batteryNotifications.add([9]);
+    expect(provider.hasLowBatteryAlertedForTesting, isTrue);
   });
 
   testWidgets('charging again drops an in-flight check and restarts the settle wait', (tester) async {
@@ -492,4 +574,313 @@ DeviceProvider _provider(
     fullyChargedNotification: notifications.add,
     fullyChargedLevelMismatch: onMismatch,
   );
+}
+
+void _batteryDisplayGuardTests() {
+  DeviceProvider guarded(
+    _ChargingTransport transport,
+    _Clock clock, {
+    bool allowed = true,
+    List<BatteryHideReason>? reported,
+    List<(BatteryReadingReveal, String?)>? revealed,
+    BatteryStuckStore? store,
+  }) =>
+      DeviceProvider(
+        chargingConnectionLoader: (_) async => OmiDeviceConnection(_device(), transport),
+        clock: () => clock.wall,
+        monotonicNow: () => clock.mono,
+        fullyChargedNotification: (_) {},
+        batteryDisplayGuardAllowed: () async => allowed,
+        batteryStuckStore: store ?? InMemoryBatteryStuckStore(),
+        batteryHiddenReporter: reported?.add,
+        batteryRevealedReporter:
+            revealed == null ? null : (r, {String? firmwareRevision}) => revealed.add((r, firmwareRevision)),
+      );
+
+  testWidgets('a low reading while charging shows no percentage until charging stops', (tester) async {
+    final transport = _ChargingTransport()..value = [1];
+    final clock = _Clock();
+    final provider = guarded(transport, clock);
+    addTearDown(transport.notifications.close);
+    addTearDown(transport.batteryNotifications.close);
+    addTearDown(provider.dispose);
+    provider.connectedDevice = _device();
+    provider.setIsConnected(true);
+    await provider.initiateChargingStatusListener();
+    await provider.initiateBleBatteryListener();
+    transport.batteryNotifications.add([1]);
+    expect(provider.batteryLevel, 1, reason: 'the raw reading is kept for firmware gating');
+    expect(provider.displayBatteryLevel, -1);
+    expect(provider.batteryHideReason, BatteryHideReason.chargingLow);
+    expect(provider.batteryReadingStuck, isFalse);
+
+    transport.notifications.add([0]);
+    transport.batteryNotifications.add([100]);
+    expect(provider.displayBatteryLevel, 100);
+    expect(provider.batteryHideReason, isNull);
+    await tester.pump(const Duration(minutes: 1));
+  });
+
+  testWidgets('a near-empty reading is hidden at once and turns into a stuck reading after ten minutes',
+      (tester) async {
+    final transport = _ChargingTransport()..value = [0];
+    final clock = _Clock();
+    final provider = guarded(transport, clock);
+    addTearDown(transport.notifications.close);
+    addTearDown(transport.batteryNotifications.close);
+    addTearDown(provider.dispose);
+    provider.connectedDevice = _device();
+    provider.setIsConnected(true);
+    await provider.initiateChargingStatusListener();
+    await provider.initiateBleBatteryListener();
+    transport.batteryNotifications.add([1]);
+    expect(provider.displayBatteryLevel, -1, reason: 'a near-empty reading waits for a fall on this connection');
+    expect(provider.batteryHideReason, BatteryHideReason.unconfirmed);
+    expect(provider.batteryReadingStuck, isFalse, reason: 'no restart advice before it has stayed flat');
+
+    var notified = 0;
+    provider.addListener(() => notified++);
+    clock.advance(const Duration(minutes: 10, seconds: 1));
+    await tester.pump(const Duration(minutes: 10, seconds: 1));
+    expect(provider.displayBatteryLevel, -1);
+    expect(provider.batteryHideReason, BatteryHideReason.flat);
+    expect(provider.batteryReadingStuck, isTrue);
+    expect(notified, greaterThan(0), reason: 'the UI wakes for the restart hint although the number stays hidden');
+
+    transport.batteryNotifications.add([93]);
+    expect(provider.displayBatteryLevel, 93);
+    expect(provider.batteryReadingStuck, isFalse);
+  });
+
+  testWidgets('an unchanged sample just past the flat threshold still wakes the UI', (tester) async {
+    final transport = _ChargingTransport()..value = [0];
+    final clock = _Clock();
+    final provider = guarded(transport, clock);
+    addTearDown(transport.notifications.close);
+    addTearDown(transport.batteryNotifications.close);
+    addTearDown(provider.dispose);
+    provider.connectedDevice = _device();
+    provider.setIsConnected(true);
+    await provider.initiateChargingStatusListener();
+    await provider.initiateBleBatteryListener();
+    transport.batteryNotifications.add([1]);
+    var notified = 0;
+    provider.addListener(() => notified++);
+    clock.advance(const Duration(minutes: 10, milliseconds: 500));
+    transport.batteryNotifications.add([1]);
+    expect(provider.displayBatteryLevel, -1);
+    expect(notified, 1, reason: 'the sample that lands before the timer publishes the change itself');
+    await tester.pump(const Duration(minutes: 11));
+    expect(notified, 1, reason: 'the timer does not publish it twice');
+  });
+
+  testWidgets('first pairing hides a stuck near-empty reading and holds the low-battery alert', (tester) async {
+    final transport = _ChargingTransport()..value = [0];
+    final clock = _Clock();
+    final provider = guarded(transport, clock);
+    addTearDown(transport.notifications.close);
+    addTearDown(transport.batteryNotifications.close);
+    addTearDown(provider.dispose);
+    final device = _device();
+    final finish = provider.prepareFirstChargeCheck(device.id);
+    await provider.setConnectedDevice(device);
+    provider.setIsConnected(true);
+    await provider.initiateChargingStatusListener();
+    await provider.initiateBleBatteryListener();
+    finish();
+    transport.battery = [1];
+    await tester.pump(const Duration(seconds: 13));
+    expect(provider.batteryLevel, 1);
+    expect(provider.displayBatteryLevel, -1);
+    expect(provider.settingsBatteryLevel, -1);
+    expect(provider.batteryHideReason, BatteryHideReason.firstPairing);
+    expect(provider.batteryReadingStuck, isFalse, reason: 'a new pendant may really be empty: no restart advice');
+    expect(provider.hasLowBatteryAlertedForTesting, isFalse);
+  });
+
+  testWidgets('a near-empty reading stays hidden and defers the low-battery alert until it falls', (tester) async {
+    final transport = _ChargingTransport()..value = [0];
+    final clock = _Clock();
+    final provider = guarded(transport, clock);
+    addTearDown(transport.notifications.close);
+    addTearDown(transport.batteryNotifications.close);
+    addTearDown(provider.dispose);
+    provider.connectedDevice = _device();
+    provider.setIsConnected(true);
+    await provider.initiateChargingStatusListener();
+    await provider.initiateBleBatteryListener();
+    transport.batteryNotifications.add([4]);
+    expect(provider.displayBatteryLevel, -1);
+    expect(provider.hasLowBatteryAlertedForTesting, isFalse, reason: 'it may still turn out stuck');
+    transport.batteryNotifications.add([3]);
+    expect(provider.displayBatteryLevel, 3);
+    expect(provider.hasLowBatteryAlertedForTesting, isTrue);
+    transport.batteryNotifications.add([15]);
+    await tester.pump(const Duration(minutes: 11));
+  });
+
+  testWidgets('a low first reading stays hidden until the charging status is known', (tester) async {
+    final pending = Completer<List<int>>();
+    final transport = _ChargingTransport()..pendingRead = pending;
+    final clock = _Clock();
+    final reported = <BatteryHideReason>[];
+    final provider = guarded(transport, clock, reported: reported);
+    addTearDown(transport.notifications.close);
+    addTearDown(transport.batteryNotifications.close);
+    addTearDown(provider.dispose);
+    provider.connectedDevice = _device();
+    provider.setIsConnected(true);
+    provider.batteryLevel = 1;
+    expect(provider.displayBatteryLevel, -1, reason: '3.0.24 may be on the charger with a frozen 1%');
+    final listening = provider.initiateChargingStatusListener();
+    pending.complete([1]);
+    await listening;
+    expect(provider.batteryHideReason, BatteryHideReason.chargingLow);
+    expect(reported, [BatteryHideReason.chargingLow]);
+  });
+
+  testWidgets('each hide reason is reported once per connection', (tester) async {
+    final transport = _ChargingTransport()..value = [1];
+    final clock = _Clock();
+    final reported = <BatteryHideReason>[];
+    final provider = guarded(transport, clock, reported: reported);
+    addTearDown(transport.notifications.close);
+    addTearDown(transport.batteryNotifications.close);
+    addTearDown(provider.dispose);
+    provider.connectedDevice = _device();
+    provider.setIsConnected(true);
+    await provider.initiateChargingStatusListener();
+    await provider.initiateBleBatteryListener();
+    transport.batteryNotifications.add([1]);
+    transport.batteryNotifications.add([2]);
+    transport.batteryNotifications.add([1]);
+    expect(reported, [BatteryHideReason.chargingLow]);
+    await tester.pump(const Duration(minutes: 1));
+  });
+
+  testWidgets('a falling near-empty reading is real: it shows and alerts', (tester) async {
+    final transport = _ChargingTransport()..value = [0];
+    final clock = _Clock();
+    final provider = guarded(transport, clock);
+    addTearDown(transport.notifications.close);
+    addTearDown(transport.batteryNotifications.close);
+    addTearDown(provider.dispose);
+    final device = _device();
+    final finish = provider.prepareFirstChargeCheck(device.id);
+    await provider.setConnectedDevice(device);
+    provider.setIsConnected(true);
+    await provider.initiateChargingStatusListener();
+    await provider.initiateBleBatteryListener();
+    finish();
+    transport.battery = [4];
+    await tester.pump(const Duration(seconds: 13));
+    expect(provider.displayBatteryLevel, -1);
+    transport.batteryNotifications.add([3]);
+    expect(provider.displayBatteryLevel, 3);
+    expect(provider.hasLowBatteryAlertedForTesting, isTrue);
+  });
+
+  testWidgets('ordinary percentage changes keep the level throttle', (tester) async {
+    final transport = _ChargingTransport()..value = [0];
+    final clock = _Clock();
+    final provider = guarded(transport, clock);
+    addTearDown(transport.notifications.close);
+    addTearDown(transport.batteryNotifications.close);
+    addTearDown(provider.dispose);
+    provider.connectedDevice = _device();
+    provider.setIsConnected(true);
+    await provider.initiateChargingStatusListener();
+    await provider.initiateBleBatteryListener();
+    transport.batteryNotifications.add([80]);
+    var notified = 0;
+    provider.addListener(() => notified++);
+    transport.batteryNotifications.add([79]);
+    expect(provider.displayBatteryLevel, 79);
+    expect(notified, 0, reason: 'a one-point change is throttled as before');
+  });
+
+  testWidgets('the kill switch shows the pendant reading as reported', (tester) async {
+    final transport = _ChargingTransport()..value = [1];
+    final clock = _Clock();
+    final provider = guarded(transport, clock, allowed: false);
+    addTearDown(transport.notifications.close);
+    addTearDown(transport.batteryNotifications.close);
+    addTearDown(provider.dispose);
+    provider.connectedDevice = _device();
+    provider.setIsConnected(true);
+    await provider.initiateChargingStatusListener();
+    await provider.initiateBleBatteryListener();
+    await tester.pump();
+    transport.batteryNotifications.add([1]);
+    expect(provider.displayBatteryLevel, 1);
+    expect(provider.batteryHideReason, isNull);
+  });
+
+  testWidgets('non-Omi devices are never guarded', (tester) async {
+    final transport = _ChargingTransport()..value = [1];
+    final clock = _Clock();
+    final provider = guarded(transport, clock);
+    addTearDown(provider.dispose);
+    provider.connectedDevice = BtDevice(id: 'glass', name: 'OmiGlass', type: DeviceType.openglass, rssi: -50);
+    provider.isCharging = true;
+    provider.batteryLevel = 1;
+    expect(provider.displayBatteryLevel, 1);
+    expect(provider.awaitingFirstBatteryReading, isFalse);
+  });
+
+  testWidgets('first-charge pending persists across restart and emits reveal on first believable reading',
+      (tester) async {
+    final store = InMemoryBatteryStuckStore();
+    final transport1 = _ChargingTransport()..value = [1];
+    final clock = _Clock();
+    final revealed = <(BatteryReadingReveal, String?)>[];
+    final device = BtDevice(
+      id: 'omi-1',
+      name: 'Omi',
+      type: DeviceType.omi,
+      rssi: -40,
+      firmwareRevision: '3.0.26',
+    );
+    final provider1 = guarded(transport1, clock, store: store, revealed: revealed);
+    addTearDown(transport1.notifications.close);
+    addTearDown(transport1.batteryNotifications.close);
+    addTearDown(provider1.dispose);
+
+    final finish = provider1.prepareFirstChargeCheck(device.id);
+    await provider1.setConnectedDevice(device);
+    provider1.setIsConnected(true);
+    await provider1.initiateChargingStatusListener();
+    await provider1.initiateBleBatteryListener();
+    finish();
+    transport1.batteryNotifications.add([1]);
+    expect(provider1.awaitingFirstBatteryReading, isTrue);
+    expect(provider1.batteryHideReason, BatteryHideReason.chargingLow);
+    expect(revealed, isEmpty);
+
+    // Simulate app restart after 25 minutes on charger, then unplug with a real reading.
+    clock.advance(const Duration(minutes: 25));
+    final transport2 = _ChargingTransport()..value = [1];
+    final provider2 = guarded(transport2, clock, store: store, revealed: revealed);
+    addTearDown(transport2.notifications.close);
+    addTearDown(transport2.batteryNotifications.close);
+    addTearDown(provider2.dispose);
+    await provider2.setConnectedDevice(device);
+    provider2.setIsConnected(true);
+    await provider2.initiateChargingStatusListener();
+    await provider2.initiateBleBatteryListener();
+    transport2.batteryNotifications.add([1]);
+    expect(provider2.awaitingFirstBatteryReading, isTrue);
+
+    transport2.notifications.add([0]);
+    transport2.batteryNotifications.add([62]);
+    expect(provider2.displayBatteryLevel, 62);
+    expect(provider2.awaitingFirstBatteryReading, isFalse);
+    expect(revealed, hasLength(1));
+    expect(revealed.single.$1.reason, BatteryHideReason.chargingLow);
+    expect(revealed.single.$1.elapsed, const Duration(minutes: 25));
+    expect(revealed.single.$1.firstCharge, isTrue);
+    expect(revealed.single.$1.wasCharging, isFalse);
+    expect(revealed.single.$2, '3.0.26');
+    await tester.pump(const Duration(minutes: 1));
+  });
 }

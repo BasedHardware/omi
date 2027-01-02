@@ -17,10 +17,13 @@ this file only pins the code-enforced steps. Run the commands from `backend/`.
 2. **Re-pin `BODY_DIGEST` when a pinned function body changes.**
    `expect_observed=False` covered-by entries and skip entries pin the
    reviewed body's digest; an intentional edit must recompute it and update
-   the `BODY_DIGEST` map in `tests/support/firestore_query_driver_registry.py`:
+   the `BODY_DIGEST` map in `tests/support/firestore_query_driver_registry.py`.
+   Use the same Python minor version as the Firestore index guard (currently 3.11).
+   Python 3.12 adds `type_params` to function ASTs and produces different digests
+   even for unchanged source. Check the interpreter before computing the pin.
 
    ```bash
-   .venv/bin/python -c "from tests.support.firestore_serving_query_inventory import serving_function_body_digest; print(serving_function_body_digest('database.conversations._collect_cursor_conversation_page'))"
+   .venv/bin/python -c "import sys; assert sys.version_info[:2] == (3, 11), sys.version; from tests.support.firestore_serving_query_inventory import serving_function_body_digest; print(serving_function_body_digest('database.conversations._collect_cursor_conversation_page'))"
    ```
 
    Enforced by `tests/unit/test_firestore_query_shapes.py::test_digest_pinned_entries_unchanged`

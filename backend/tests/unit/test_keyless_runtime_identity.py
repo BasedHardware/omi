@@ -11,6 +11,7 @@ its project from ``GOOGLE_CLOUD_PROJECT``.
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import google.auth
 import google.auth.credentials as google_auth_credentials
 import pytest
 
@@ -26,6 +27,7 @@ def _clear_credential_env(monkeypatch):
         "FIREBASE_AUTH_CREDENTIALS_PATH",
         "FIRESTORE_EMULATOR_HOST",
         "FIRESTORE_DATABASE_ID",
+        "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID",
         "OMI_FIRESTORE_DATA_PLANE_PROJECT",
         "OMI_CUSTOMER_DATA_PROJECT",
         "FIREBASE_AUTH_PROJECT_ID",
@@ -38,13 +40,58 @@ def test_firestore_client_follows_the_customer_pin_not_the_compute_project(monke
     _clear_credential_env(monkeypatch)
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "based-hardware-dev")
     monkeypatch.setenv("OMI_CUSTOMER_DATA_PROJECT", "based-hardware")
+    monkeypatch.setenv("FIRESTORE_DATABASE_ID", "omi-uc1")
     ctor = MagicMock(return_value=SimpleNamespace())
     monkeypatch.setattr(client_module.firestore, "Client", ctor)
 
     client_module._build_firestore_client()
 
     # No ``credentials`` kwarg: the runtime identity comes from ADC.
-    ctor.assert_called_once_with(project="based-hardware")
+    ctor.assert_called_once_with(project="based-hardware", database="omi-uc1")
+
+
+@pytest.mark.parametrize("database", [None, "(default)"])
+@pytest.mark.parametrize("project_source", ["pin", "GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT", "adc"])
+def test_root_client_refuses_default_for_resolved_prod_project(monkeypatch, database, project_source):
+    _clear_credential_env(monkeypatch)
+    monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
+    monkeypatch.delenv("GCLOUD_PROJECT", raising=False)
+    if project_source == "pin":
+        monkeypatch.setenv("OMI_CUSTOMER_DATA_PROJECT", "based-hardware")
+    elif project_source == "adc":
+        monkeypatch.setattr(google.auth, "default", lambda: (None, "based-hardware"))
+    else:
+        monkeypatch.setenv(project_source, "based-hardware")
+    if database is not None:
+        monkeypatch.setenv("FIRESTORE_DATABASE_ID", database)
+    ctor = MagicMock()
+    monkeypatch.setattr(client_module.firestore, "Client", ctor)
+
+    with pytest.raises(RuntimeError, match="requires FIRESTORE_DATABASE_ID"):
+        client_module._build_firestore_client()
+    ctor.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "project, emulator, database, expected",
+    [
+        ("based-hardware", "", "omi-uc1", {"database": "omi-uc1"}),
+        ("based-hardware-dev", "", "", {}),
+        ("based-hardware", "127.0.0.1:8081", "(default)", {"database": "(default)"}),
+    ],
+)
+def test_root_client_builds_on_the_resolved_target(monkeypatch, project, emulator, database, expected):
+    _clear_credential_env(monkeypatch)
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", project)
+    if emulator:
+        monkeypatch.setenv("FIRESTORE_EMULATOR_HOST", emulator)
+    if database:
+        monkeypatch.setenv("FIRESTORE_DATABASE_ID", database)
+    ctor = MagicMock()
+    monkeypatch.setattr(client_module.firestore, "Client", ctor)
+
+    assert client_module._build_firestore_client() is ctor.return_value
+    ctor.assert_called_once_with(project=project, **expected)
 
 
 def test_customer_and_data_plane_clients_share_the_pin(monkeypatch):
@@ -52,13 +99,14 @@ def test_customer_and_data_plane_clients_share_the_pin(monkeypatch):
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "based-hardware-dev")
     monkeypatch.setenv("OMI_CUSTOMER_DATA_PROJECT", "based-hardware")
     monkeypatch.setenv("OMI_FIRESTORE_DATA_PLANE_PROJECT", "based-hardware")
+    monkeypatch.setenv("FIRESTORE_DATABASE_ID", "omi-uc1")
     ctor = MagicMock(return_value=SimpleNamespace())
     monkeypatch.setattr(client_module.firestore, "Client", ctor)
 
     client_module._build_customer_firestore_client()
     client_module._build_data_plane_firestore_client()
 
-    assert [call.kwargs for call in ctor.call_args_list] == [{"project": "based-hardware"}] * 2
+    assert [call.kwargs for call in ctor.call_args_list] == [{"project": "based-hardware", "database": "omi-uc1"}] * 2
 
 
 def test_data_plane_refuses_a_pin_for_another_project(monkeypatch):

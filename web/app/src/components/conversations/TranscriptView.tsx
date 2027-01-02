@@ -2,7 +2,9 @@
 
 import { useMemo, useRef, useEffect, useState, useCallback } from 'react';
 import { Tag, HelpCircle, Play, Pencil, Check, Loader2 } from 'lucide-react';
+import { formatTimestamp } from './formatTimestamp';
 import { cn } from '@/lib/utils';
+import { anonymousSpeakerName } from '@/lib/speakerLabel';
 import type { TranscriptSegment } from '@/types/conversation';
 import type { Person } from '@/types/user';
 
@@ -33,15 +35,6 @@ interface TranscriptViewProps {
 }
 
 /**
- * Format seconds to MM:SS
- */
-function formatTimestamp(seconds: number): string {
-  const mins = Math.floor(seconds / 60);
-  const secs = Math.floor(seconds % 60);
-  return `${mins}:${secs.toString().padStart(2, '0')}`;
-}
-
-/**
  * Get speaker display name
  */
 function getSpeakerName(
@@ -68,7 +61,7 @@ function getSpeakerName(
   }
 
   // Default: untagged speaker
-  return { name: `Speaker ${(segment.speaker_id ?? 0) + 1}`, isTagged: false };
+  return { name: anonymousSpeakerName(segment), isTagged: false };
 }
 
 // Speaker avatar colors matching mobile app

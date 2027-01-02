@@ -36,10 +36,11 @@ class ProjectionIndex:
         with self.lock:
             return owner_id in self.pending
 
-    def defer(self, uid: str, conversation_id: str, donors: list[str]) -> None:
+    def defer(self, uid: str, conversation_id: str | None, donors: list[str]) -> None:
         with self.lock:
             conversations, absorbed, _ = self.pending.setdefault(uid, ({}, {}, self.clock()))
-            conversations[conversation_id] = None
+            if conversation_id is not None:
+                conversations[conversation_id] = None
             absorbed.update(dict.fromkeys(donors))
 
     def flush(self, owner_id: str | None = None) -> int:

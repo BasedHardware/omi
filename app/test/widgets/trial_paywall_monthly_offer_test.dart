@@ -34,9 +34,7 @@ UserSubscriptionResponse _subscription({PlanType plan = PlanType.basic, bool tri
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 18000,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       showSubscriptionUi: true,
     );
 
@@ -278,7 +276,7 @@ void main() {
 
     await _chooseMonthlyCard(tester);
     expect(_terms(tester), '7 days free, then US\$29.99/month');
-    expect(find.text('7 days free, then US\$269.91/year'), findsNothing, reason: 'no stale yearly line remains');
+    expect(find.textContaining('billed yearly'), findsNothing, reason: 'no stale yearly line remains');
 
     await _tapCta(tester);
     expect(checkout.opened, hasLength(1));

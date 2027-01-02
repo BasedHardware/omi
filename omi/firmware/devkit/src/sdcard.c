@@ -1,15 +1,18 @@
 #include "sdcard.h"
 
+#include <errno.h>
 #include <ff.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/fs/fs.h>
-#include <zephyr/fs/fs_sys.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/pm/device.h>
 #include <zephyr/storage/disk_access.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/check.h>
+
+#include "transport.h"
 
 LOG_MODULE_REGISTER(sdcard, CONFIG_LOG_DEFAULT_LEVEL);
 
@@ -79,69 +82,63 @@ int mount_sd_card(void)
 
     if (res == FR_OK) {
         LOG_INF("audio directory created successfully");
-        initialize_audio_file(1);
     } else if (res == FR_EXIST) {
         LOG_INF("audio directory already exists");
     } else {
         LOG_INF("audio directory creation failed: %d", res);
     }
 
-    struct fs_dir_t audio_dir_entry;
-    fs_dir_t_init(&audio_dir_entry);
-    err = fs_opendir(&audio_dir_entry, "/SD:/audio");
+    err = initialize_audio_file(1);
     if (err) {
-        LOG_ERR("error while opening directory ", err);
-        return -1;
+        return err;
     }
-    LOG_INF("result of opendir: %d", err);
-    initialize_audio_file(1);
-    struct fs_dirent file_count_entry;
-    file_count = get_file_contents(&audio_dir_entry, &file_count_entry);
+
+    /* The two status words are byte length and resume offset for a01.txt.
+     * Other directory entries are not audio slots. */
     file_count = 1;
-    if (file_count < 0) {
-        LOG_ERR(" error getting file count");
-        return -1;
-    }
-
-    fs_closedir(&audio_dir_entry);
-    // file_count++;
-    LOG_INF("new num files: %d", file_count);
-
     res = move_write_pointer(file_count);
     if (res) {
         LOG_ERR("error while moving the write pointer");
         return -1;
     }
 
-    move_read_pointer(file_count);
-
+    res = move_read_pointer(file_count);
     if (res) {
         LOG_ERR("error while moving the reader pointer\n");
         return -1;
     }
     LOG_INF("file count: %d", file_count);
 
-    struct fs_dirent info_file_entry; // check if the info file exists. if not, generate new info file
-    const char *info_path = "/SD:/info.txt";
-    res = fs_stat(info_path, &info_file_entry); // for later
-    if (res) {
-        res = create_file("info.txt");
-        save_offset(0);
-        LOG_INF("result of info.txt creation: %d ", res);
+    struct fs_dirent info;
+    res = fs_stat("/SD:/info.txt", &info);
+    if (res == -ENOENT) {
+        res = save_offset(0);
     }
-
-    LOG_INF("result of check: %d", res);
-
+    if (res < 0) {
+        return res;
+    }
+    update_file_size();
     return 0;
+}
+
+static int audio_path(char *path, size_t size, uint8_t num)
+{
+    if (num > 99) {
+        return -EINVAL;
+    }
+    int n = snprintf(path, size, "audio/a%02u.txt", (unsigned int) num);
+    return n < 0 || (size_t) n >= size ? -EINVAL : 0;
 }
 
 uint32_t get_file_size(uint8_t num)
 {
-    char *ptr = generate_new_audio_header(num);
+    char ptr[sizeof("audio/a00.txt")];
+    if (audio_path(ptr, sizeof(ptr), num) < 0) {
+        return 0;
+    }
     snprintf(current_full_path, sizeof(current_full_path), "%s%s", disk_mount_pt, ptr);
-    k_free(ptr);
     struct fs_dirent entry;
-    int res = fs_stat(&current_full_path, &entry);
+    int res = fs_stat(current_full_path, &entry);
     if (res) {
         LOG_ERR("invalid file in get file size\n");
         return 0;
@@ -151,11 +148,13 @@ uint32_t get_file_size(uint8_t num)
 
 int move_read_pointer(uint8_t num)
 {
-    char *read_ptr = generate_new_audio_header(num);
+    char read_ptr[sizeof("audio/a00.txt")];
+    if (audio_path(read_ptr, sizeof(read_ptr), num) < 0) {
+        return -1;
+    }
     snprintf(read_buffer, sizeof(read_buffer), "%s%s", disk_mount_pt, read_ptr);
-    k_free(read_ptr);
     struct fs_dirent entry;
-    int res = fs_stat(&read_buffer, &entry);
+    int res = fs_stat(read_buffer, &entry);
     if (res) {
         LOG_ERR("invalid file in move read ptr\n");
         return -1;
@@ -165,11 +164,13 @@ int move_read_pointer(uint8_t num)
 
 int move_write_pointer(uint8_t num)
 {
-    char *write_ptr = generate_new_audio_header(num);
+    char write_ptr[sizeof("audio/a00.txt")];
+    if (audio_path(write_ptr, sizeof(write_ptr), num) < 0) {
+        return -1;
+    }
     snprintf(write_buffer, sizeof(write_buffer), "%s%s", disk_mount_pt, write_ptr);
-    k_free(write_ptr);
     struct fs_dirent entry;
-    int res = fs_stat(&write_buffer, &entry);
+    int res = fs_stat(write_buffer, &entry);
     if (res) {
         LOG_ERR("invalid file in move write pointer\n");
         return -1;
@@ -186,10 +187,9 @@ int create_file(const char *file_path)
     ret = fs_open(&data_file, current_full_path, FS_O_WRITE | FS_O_CREATE);
     if (ret) {
         LOG_ERR("File creation failed %d", ret);
-        return -2;
+        return ret;
     }
-    fs_close(&data_file);
-    return 0;
+    return fs_close(&data_file);
 }
 
 int read_audio_data(uint8_t *buf, int amount, int offset)
@@ -212,91 +212,59 @@ int read_audio_data(uint8_t *buf, int amount, int offset)
     return rc;
 }
 
-int write_to_file(uint8_t *data, uint32_t length)
+int write_to_file(uint8_t *data, uint32_t length, uint32_t *accepted)
 {
+    *accepted = 0;
     struct fs_file_t write_file;
     fs_file_t_init(&write_file);
-    uint8_t *write_ptr = data;
-    fs_open(&write_file, write_buffer, FS_O_WRITE | FS_O_APPEND);
-    fs_write(&write_file, write_ptr, length);
-    fs_close(&write_file);
-    return 0;
+    int rc = fs_open(&write_file, write_buffer, FS_O_WRITE | FS_O_APPEND);
+    if (rc < 0) {
+        return rc;
+    }
+
+    uint32_t written = 0;
+    while (written < length) {
+        ssize_t n = fs_write(&write_file, data + written, length - written);
+        if (n <= 0) {
+            rc = n < 0 ? (int) n : -EIO;
+            break;
+        }
+        written += n;
+    }
+    *accepted = written;
+    int close_rc = fs_close(&write_file);
+    if (rc < 0) {
+        return rc;
+    }
+    return close_rc < 0 ? close_rc : (int) written;
 }
 
 int initialize_audio_file(uint8_t num)
 {
-    char *header = generate_new_audio_header(num);
-    if (header == NULL) {
-        return -1;
-    }
-    k_free(header);
-    create_file(header);
-    return 0;
+    char header[sizeof("audio/a00.txt")];
+    int rc = audio_path(header, sizeof(header), num);
+    return rc < 0 ? rc : create_file(header);
 }
 
-char *generate_new_audio_header(uint8_t num)
-{
-    if (num > 99)
-        return NULL;
-    char *ptr_ = k_malloc(14);
-    ptr_[0] = 'a';
-    ptr_[1] = 'u';
-    ptr_[2] = 'd';
-    ptr_[3] = 'i';
-    ptr_[4] = 'o';
-    ptr_[5] = '/';
-    ptr_[6] = 'a';
-    ptr_[7] = 48 + (num / 10);
-    ptr_[8] = 48 + (num % 10);
-    ptr_[9] = '.';
-    ptr_[10] = 't';
-    ptr_[11] = 'x';
-    ptr_[12] = 't';
-    ptr_[13] = '\0';
-
-    return ptr_;
-}
-
-int get_file_contents(struct fs_dir_t *zdp, struct fs_dirent *entry)
-{
-    if (zdp->mp->fs->readdir(zdp, entry)) {
-        return -1;
-    }
-    if (entry->name[0] == 0) {
-        return 0;
-    }
-    int count = 0;
-    file_num_array[count] = entry->size;
-    LOG_INF("file numarray %d %d ", count, file_num_array[count]);
-    LOG_INF("file name is %s ", entry->name);
-    count++;
-    while (zdp->mp->fs->readdir(zdp, entry) == 0) {
-        if (entry->name[0] == 0) {
-            break;
-        }
-        file_num_array[count] = entry->size;
-        LOG_INF("file numarray %d %d ", count, file_num_array[count]);
-        LOG_INF("file name is %s ", entry->name);
-        count++;
-    }
-    return count;
-}
 // we should clear instead of delete since we lose fifo structure
-int clear_audio_file(uint8_t num)
+static int clear_audio_file_locked(uint8_t num)
 {
-    char *clear_header = generate_new_audio_header(num);
+    char clear_header[sizeof("audio/a00.txt")];
+    if (audio_path(clear_header, sizeof(clear_header), num) < 0) {
+        return -1;
+    }
     snprintf(current_full_path, sizeof(current_full_path), "%s%s", disk_mount_pt, clear_header);
-    k_free(clear_header);
     int res = fs_unlink(current_full_path);
     if (res) {
         LOG_ERR("error deleting file");
         return -1;
     }
 
-    char *create_file_header = generate_new_audio_header(num);
+    storage_reset_pending_append();
+    file_num_array[0] = 0;
+    file_num_array[1] = 0;
     k_msleep(10);
-    res = create_file(create_file_header);
-    k_free(create_file_header);
+    res = create_file(clear_header);
     if (res) {
         LOG_ERR("error creating file");
         return -1;
@@ -305,11 +273,21 @@ int clear_audio_file(uint8_t num)
     return 0;
 }
 
-int delete_audio_file(uint8_t num)
+int clear_audio_file(uint8_t num)
 {
-    char *ptr = generate_new_audio_header(num);
+    k_mutex_lock(&write_sdcard_mutex, K_FOREVER);
+    int rc = clear_audio_file_locked(num);
+    k_mutex_unlock(&write_sdcard_mutex);
+    return rc;
+}
+
+static int delete_audio_file_locked(uint8_t num)
+{
+    char ptr[sizeof("audio/a00.txt")];
+    if (audio_path(ptr, sizeof(ptr), num) < 0) {
+        return -1;
+    }
     snprintf(current_full_path, sizeof(current_full_path), "%s%s", disk_mount_pt, ptr);
-    k_free(ptr);
     int res = fs_unlink(current_full_path);
     if (res) {
         LOG_PRINTK("error deleting file in delete\n");
@@ -319,7 +297,7 @@ int delete_audio_file(uint8_t num)
     return 0;
 }
 // the nuclear option.
-int clear_audio_directory()
+static int clear_audio_directory_locked(void)
 {
     if (file_count == 1) {
         return 0;
@@ -329,13 +307,16 @@ int clear_audio_directory()
     //  clear_audio_file(file_count);
     int res = 0;
     for (uint8_t i = file_count; i > 0; i--) {
-        res = delete_audio_file(i);
+        res = delete_audio_file_locked(i);
         k_msleep(10);
         if (res) {
             LOG_PRINTK("error on %d\n", i);
             return -1;
         }
     }
+    storage_reset_pending_append();
+    file_num_array[0] = 0;
+    file_num_array[1] = 0;
     res = fs_unlink("/SD:/audio");
     if (res) {
         LOG_ERR("error deleting file");
@@ -354,57 +335,64 @@ int clear_audio_directory()
     LOG_ERR("done with clearing");
 
     file_count = 1;
-    move_write_pointer(1);
-    return 0;
-    // if files are cleared, then directory is oked for destrcution.
+    return move_write_pointer(1);
+}
+
+int clear_audio_directory(void)
+{
+    k_mutex_lock(&write_sdcard_mutex, K_FOREVER);
+    int rc = clear_audio_directory_locked();
+    k_mutex_unlock(&write_sdcard_mutex);
+    return rc;
 }
 
 int save_offset(uint32_t offset)
 {
-    uint8_t buf[4] = {offset & 0xFF, (offset >> 8) & 0xFF, (offset >> 16) & 0xFF, (offset >> 24) & 0xFF};
-
-    struct fs_file_t write_file;
-    fs_file_t_init(&write_file);
-    int res = fs_open(&write_file, "/SD:/info.txt", FS_O_WRITE | FS_O_CREATE);
-    if (res) {
-        LOG_ERR("error opening file %d", res);
-        return -1;
+    uint8_t buf[4];
+    sys_put_le32(offset, buf);
+    struct fs_file_t file;
+    fs_file_t_init(&file);
+    /* A short overwrite must not retain the previous cursor's high bytes. */
+    int rc = fs_open(&file, "/SD:/info.txt", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC);
+    if (rc < 0) {
+        return rc;
     }
-    res = fs_write(&write_file, &buf, 4);
-    if (res < 0) {
-        LOG_ERR("error writing file %d", res);
-        return -1;
+    ssize_t n = fs_write(&file, buf, sizeof(buf));
+    int close_rc = fs_close(&file);
+    if (n != sizeof(buf)) {
+        LOG_ERR("Offset write failed: %d", (int) n);
+        return n < 0 ? (int) n : -EIO;
     }
-    fs_close(&write_file);
-    return 0;
+    return close_rc;
 }
 
-int get_offset()
+uint32_t get_offset(void)
 {
     uint8_t buf[4];
-    struct fs_file_t read_file;
-    fs_file_t_init(&read_file);
-    int rc = fs_open(&read_file, "/SD:/info.txt", FS_O_READ | FS_O_RDWR);
+    struct fs_file_t file;
+    fs_file_t_init(&file);
+    int rc = fs_open(&file, "/SD:/info.txt", FS_O_READ);
     if (rc < 0) {
-        LOG_ERR("error opening file %d", rc);
-        return -1;
+        LOG_ERR("Offset open failed: %d", rc);
+        return 0;
     }
-    rc = fs_seek(&read_file, 0, FS_SEEK_SET);
-    if (rc < 0) {
-        LOG_ERR("error seeking file %d", rc);
-        return -1;
+    /* A fresh non-append handle starts at byte zero. Replay rather than
+     * skip audio when the saved cursor cannot be read in full. */
+    ssize_t n = fs_read(&file, buf, sizeof(buf));
+    int close_rc = fs_close(&file);
+    if (n != sizeof(buf) || close_rc < 0) {
+        LOG_ERR("Offset read failed: %d, close: %d", (int) n, close_rc);
+        return 0;
     }
-    rc = fs_read(&read_file, &buf, 4);
-    if (rc < 0) {
-        LOG_ERR("error reading file %d", rc);
-        return -1;
-    }
-    fs_close(&read_file);
-    uint32_t *offset_ptr = (uint32_t *) buf;
-    LOG_INF("get offset is %d", offset_ptr[0]);
-    fs_close(&read_file);
+    return sys_get_le32(buf);
+}
 
-    return offset_ptr[0];
+void update_file_size(void)
+{
+    uint32_t size = get_file_size(1);
+    uint32_t offset = get_offset();
+    file_num_array[0] = size;
+    file_num_array[1] = offset <= size ? offset : 0;
 }
 
 void sd_off()

@@ -1,8 +1,6 @@
-"""Experiment ``batch_frame_outcomes``: source-frame verdicts for a completed batch upload.
+"""Source-frame verdicts for a completed batch upload.
 
-Off (the default) intake writes no extra field, projection writes nothing and
-the status result is the ledger's own result. On, a completed upload that
-carried capture-evidence claims reports ``frame_outcomes_v1``: ``text`` where a
+A completed upload that carried capture-evidence claims reports ``frame_outcomes_v1``: ``text`` where a
 committed part's transcript segments lie, ``empty`` for the other frames of a
 settled unit, and no verdict for a held, reused or unattributable unit.
 
@@ -30,12 +28,10 @@ from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.repair_lineage import lineage_record
 from utils.batch_pipeline.scheduler import owner_key
 from utils.capture import batch_coverage
-from utils.episodes import transcript_receipts
 from utils.stt import batch_language
 from utils.sync import legacy_dark
 from utils.sync.assignment_errors import SyncAssignmentSuperseded
 
-EXPERIMENT = 'batch_frame_outcomes'
 OWNER, JOB = 'synthetic-owner', 'bp_first'
 FRAME = 320  # samples in one 20 ms source frame at 16 kHz
 COMPLETED = {'new_memories': ['c1'], 'updated_memories': [], 'failed_segments': 0, 'total_segments': 1, 'errors': []}
@@ -43,7 +39,7 @@ COMPLETED = {'new_memories': ['c1'], 'updated_memories': [], 'failed_segments': 
 
 @pytest.fixture
 def experiment(monkeypatch):
-    def set_state(on: bool, name: str = EXPERIMENT) -> None:
+    def set_state(on: bool, name: str) -> None:
         if on:
             monkeypatch.setenv(reliability_experiments.ENV, name)
         else:
@@ -145,34 +141,19 @@ def verdicts(store):
     return [(r['capture_root'], r['clock_epoch'], r['start'], r['end'], r['status']) for r in ranges]
 
 
-def test_experiment_is_registered_and_off_by_default(monkeypatch):
-    monkeypatch.delenv(reliability_experiments.ENV, raising=False)
-    assert not reliability_experiments.enabled(EXPERIMENT)
-    monkeypatch.setenv(reliability_experiments.ENV, EXPERIMENT)
-    assert reliability_experiments.enabled(EXPERIMENT) and not reliability_experiments.unknown()
-    assert 'batch' in reliability_experiments.EXPERIMENTS['receipt_long_poll']
-
-
 # --- status read -----------------------------------------------------------------------------
 
 
-def test_off_the_completed_result_is_the_baseline_result(experiment):
+def test_verdicts_are_the_only_addition_to_the_ledger_result():
     file = claim(100, 50)
     store = MemoryStore()
     upload(store, {'a.bin': file}, {'u1': runs(file)})
     settle(store, 'u1')
     text(store, 'u1', [0, 50 * FRAME])
     complete(store)
-    baseline = MemoryStore()
-    upload(baseline, {'a.bin': file}, {'u1': runs(file)}, recorded=False)
-    settle(baseline, 'u1')
-    complete(baseline)
-
-    experiment(False)
-    off = status(store)
-    assert off == status(baseline)
-    assert off['result'] == COMPLETED and frame_outcomes.FIELD not in off['result']
-    assert off == {
+    found = status(store)
+    assert {k: v for k, v in found['result'].items() if k != frame_outcomes.FIELD} == COMPLETED
+    assert {k: v for k, v in found.items() if k != 'result'} == {
         'job_id': JOB,
         'status': 'completed',
         'lane': 'fresh',
@@ -182,20 +163,14 @@ def test_off_the_completed_result_is_the_baseline_result(experiment):
         'successful_segments': 1,
         'failed_segments': 0,
         'errors': [],
-        'result': COMPLETED,
         'poll_after_ms': 0,
         'completed_at': None,
     }
-
-    experiment(True)
-    on = status(store)
-    assert {**on, 'result': {k: v for k, v in on['result'].items() if k != frame_outcomes.FIELD}} == off
     # The ledger's stored result is never rewritten by a status read.
     assert store.rows['content', f'{OWNER}/content']['result'] == COMPLETED
 
 
-def test_all_text(experiment):
-    experiment(True)
+def test_all_text():
     file = claim(100, 50)
     store = MemoryStore()
     upload(store, {'a.bin': file}, {'u1': runs(file)})
@@ -205,8 +180,7 @@ def test_all_text(experiment):
     assert verdicts(store) == [('root-a', 0, 100, 150, 'text')]
 
 
-def test_text_with_empty_remainder_marks_every_touched_frame_as_text(experiment):
-    experiment(True)
+def test_text_with_empty_remainder_marks_every_touched_frame_as_text():
     file = claim(100, 50)
     store = MemoryStore()
     upload(store, {'a.bin': file}, {'u1': runs(file)})
@@ -223,8 +197,7 @@ def test_text_with_empty_remainder_marks_every_touched_frame_as_text(experiment)
     ]
 
 
-def test_parts_of_one_unit_join_and_a_missing_part_withholds_the_unit(experiment):
-    experiment(True)
+def test_parts_of_one_unit_join_and_a_missing_part_withholds_the_unit():
     file = claim(0, 40)
     store = MemoryStore()
     upload(store, {'a.bin': file}, {'u1': runs(file)})
@@ -241,8 +214,7 @@ def test_parts_of_one_unit_join_and_a_missing_part_withholds_the_unit(experiment
 
 
 @pytest.mark.parametrize('outcome,recovery_state', [('silence', None), ('no_recoverable_speech', 'recovered')])
-def test_unit_settled_without_speech_is_empty(experiment, outcome, recovery_state):
-    experiment(True)
+def test_unit_settled_without_speech_is_empty(outcome, recovery_state):
     file = claim(100, 50)
     store = MemoryStore()
     upload(store, {'a.bin': file}, {'u1': runs(file)})
@@ -251,8 +223,7 @@ def test_unit_settled_without_speech_is_empty(experiment, outcome, recovery_stat
     assert verdicts(store) == [('root-a', 0, 100, 150, 'empty')]
 
 
-def test_one_file_split_across_two_units_merges_and_text_wins(experiment):
-    experiment(True)
+def test_one_file_split_across_two_units_merges_and_text_wins():
     file = claim(100, 50)
     store = MemoryStore()
     upload(store, {'a.bin': file}, {'u1': runs(file, count=25), 'u2': runs(file, first=25)})
@@ -269,8 +240,7 @@ def test_one_file_split_across_two_units_merges_and_text_wins(experiment):
     ]
 
 
-def test_files_packed_into_one_unit_use_each_run_sample_origin_and_sort_by_key(experiment):
-    experiment(True)
+def test_files_packed_into_one_unit_use_each_run_sample_origin_and_sort_by_key():
     first, second = claim(0, 10, root='root-b'), claim(500, 10, root='root-a', epoch=2)
     # The second file starts one second into the unit, after inserted silence.
     packed = (*runs(first), *runs(second, unit_start=16000))
@@ -287,8 +257,7 @@ def test_files_packed_into_one_unit_use_each_run_sample_origin_and_sort_by_key(e
     ]
 
 
-def test_job_with_a_held_unit_is_not_completed_and_carries_no_verdicts(experiment):
-    experiment(True)
+def test_job_with_a_held_unit_is_not_completed_and_carries_no_verdicts():
     one, two = claim(0, 10), claim(10, 10)
     store = MemoryStore()
     upload(store, {'a.bin': one, 'b.bin': two}, {'u1': runs(one), 'u2': runs(two)})
@@ -327,8 +296,7 @@ def test_job_with_a_held_unit_is_not_completed_and_carries_no_verdicts(experimen
         {'state': 'committed', 'result': None},
     ],
 )
-def test_unsettled_unit_never_gets_a_verdict_while_its_siblings_keep_theirs(experiment, unsettled):
-    experiment(True)
+def test_unsettled_unit_never_gets_a_verdict_while_its_siblings_keep_theirs(unsettled):
     one, two = claim(0, 10), claim(10, 10)
     store = MemoryStore()
     upload(store, {'a.bin': one, 'b.bin': two}, {'u1': runs(one), 'u2': runs(two)})
@@ -343,8 +311,7 @@ def test_unsettled_unit_never_gets_a_verdict_while_its_siblings_keep_theirs(expe
     assert frame_outcomes.completed_ranges(row, jobs[:1]) == frame_outcomes.completed_ranges(row, jobs)
 
 
-def test_completed_job_withholds_a_unit_whose_recovery_is_still_held(experiment):
-    experiment(True)
+def test_completed_job_withholds_a_unit_whose_recovery_is_still_held():
     one, two = claim(0, 10), claim(10, 10)
     store = MemoryStore()
     upload(store, {'a.bin': one, 'b.bin': two}, {'u1': runs(one), 'u2': runs(two)})
@@ -355,8 +322,7 @@ def test_completed_job_withholds_a_unit_whose_recovery_is_still_held(experiment)
     assert verdicts(store) == [('root-a', 0, 0, 1, 'text'), ('root-a', 0, 1, 10, 'empty')]
 
 
-def test_text_record_of_another_result_or_no_record_withholds_the_unit(experiment):
-    experiment(True)
+def test_text_record_of_another_result_or_no_record_withholds_the_unit():
     file = claim(100, 50)
     store = MemoryStore()
     upload(store, {'a.bin': file}, {'u1': runs(file)})
@@ -372,8 +338,7 @@ def test_text_record_of_another_result_or_no_record_withholds_the_unit(experimen
         assert verdicts(store) == []
 
 
-def test_upload_without_claims_or_without_a_unit_record_omits_the_field(experiment):
-    experiment(True)
+def test_upload_without_claims_or_without_a_unit_record_omits_the_field():
     file = claim(100, 50)
     for claims, recorded in (({}, True), (None, True), ({'a.bin': file}, False)):
         store = MemoryStore()
@@ -402,8 +367,7 @@ def test_upload_without_claims_or_without_a_unit_record_omits_the_field(experime
         ['not', 'a', 'mapping'],
     ],
 )
-def test_malformed_claims_omit_the_field(experiment, claims):
-    experiment(True)
+def test_malformed_claims_omit_the_field(claims):
     store = MemoryStore()
     upload(store, claims, {'u1': runs(claim(100, 50))})
     settle(store, 'u1', 'silence')
@@ -412,8 +376,7 @@ def test_malformed_claims_omit_the_field(experiment, claims):
 
 
 @pytest.mark.parametrize('lineage', [None, '', 'not json', '[]', '{"capture_evidence_claims": {}}'])
-def test_malformed_stored_lineage_or_unit_record_omits_the_field(experiment, lineage):
-    experiment(True)
+def test_malformed_stored_lineage_or_unit_record_omits_the_field(lineage):
     file = claim(100, 50)
     store = MemoryStore()
     upload(store, {'a.bin': file}, {'u1': runs(file)})
@@ -427,8 +390,7 @@ def test_malformed_stored_lineage_or_unit_record_omits_the_field(experiment, lin
         assert verdicts(store) is None
 
 
-def test_a_malformed_claim_beside_a_valid_one_keeps_only_the_valid_file(experiment):
-    experiment(True)
+def test_a_malformed_claim_beside_a_valid_one_keeps_only_the_valid_file():
     good, bad = claim(0, 10), {**claim(50, 10), 'clock_epoch': None}
     store = MemoryStore()
     upload(store, {'a.bin': good, 'b.bin': bad}, {'u1': runs(good)})
@@ -437,8 +399,7 @@ def test_a_malformed_claim_beside_a_valid_one_keeps_only_the_valid_file(experime
     assert verdicts(store) == [('root-a', 0, 0, 10, 'empty')]
 
 
-def test_frames_outside_the_claims_or_held_by_two_units_give_no_verdict_at_all(experiment):
-    experiment(True)
+def test_frames_outside_the_claims_or_held_by_two_units_give_no_verdict_at_all():
     file = claim(100, 50)
     outside = MemoryStore()
     upload(outside, {'a.bin': claim(100, 40)}, {'u1': runs(file)})
@@ -453,8 +414,7 @@ def test_frames_outside_the_claims_or_held_by_two_units_give_no_verdict_at_all(e
     assert verdicts(twice) == []
 
 
-def test_a_fault_while_computing_verdicts_never_breaks_the_status_read(experiment, monkeypatch):
-    experiment(True)
+def test_a_fault_while_computing_verdicts_never_breaks_the_status_read(monkeypatch):
     file = claim(100, 50)
     store = MemoryStore()
     upload(store, {'a.bin': file}, {'u1': runs(file)})
@@ -464,9 +424,7 @@ def test_a_fault_while_computing_verdicts_never_breaks_the_status_read(experimen
     assert status(store)['result'] == COMPLETED
 
 
-@pytest.mark.parametrize('on', [False, True])
-def test_coalesced_member_never_receives_or_stores_its_target_verdicts(monkeypatch, experiment, on):
-    experiment(on)
+def test_coalesced_member_never_receives_or_stores_its_target_verdicts(monkeypatch):
     file = claim(100, 50)
     store = MemoryStore()
     upload(store, {'a.bin': file}, {'u1': runs(file)})
@@ -477,13 +435,13 @@ def test_coalesced_member_never_receives_or_stores_its_target_verdicts(monkeypat
     monkeypatch.setattr(upload_coalescing, 'member_status', lambda _store, _uid, _intake, read: readers.append(read))
     intake.durable_status(store, OWNER, 'bp_member')
     (read,) = readers
-    # Both readers carry the caller's poll flag; off, the reader is the ordinary status read.
+    # The reader carries the caller's poll flag.
     assert read.keywords == {'poll': False}
-    assert read.func is (intake._status_without_frame_outcomes if on else intake.durable_status)
+    assert read.func is intake._status_without_frame_outcomes
     target = read(store, OWNER, JOB)
     assert target['status'] == 'completed' and target['result'] == COMPLETED
     # The target's own poll still carries them.
-    assert (verdicts(store) is not None) is on
+    assert verdicts(store) is not None
 
 
 # --- intake ----------------------------------------------------------------------------------
@@ -506,10 +464,8 @@ def test_intake_record_keeps_only_whole_16k_frames_production_already_derived():
     assert frame_outcomes.intake_runs(huge) == {}
 
 
-@pytest.mark.parametrize('on', [False, True])
-async def test_accept_upload_records_unit_frames_only_with_the_experiment(monkeypatch, experiment, on):
+async def test_accept_upload_records_unit_frames(monkeypatch):
     # Same harness as test_batch_intake_outcome: a real accept_upload over a held-audio decoder.
-    experiment(on)
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     store = MemoryStore()
     store.namespace = 'batch_pipeline_dev'
@@ -581,15 +537,14 @@ async def test_accept_upload_records_unit_frames_only_with_the_experiment(monkey
         'total_files',
         'total_audio_seconds',
         'lane',
+        'raw_capture_paths',
         'repair_lineage',
         'repair_languages',
     }
-    if on:
-        assert set(admitted) == baseline_keys | {frame_outcomes.RUNS_FIELD}
-        first = admitted['segment_ids'][0]
-        assert admitted[frame_outcomes.RUNS_FIELD] == '{"%s":[["root-a",0,100,150,0,320]]}' % first
-    else:
-        assert set(admitted) == baseline_keys
+    assert admitted['raw_capture_paths'] == []
+    assert set(admitted) == baseline_keys | {frame_outcomes.RUNS_FIELD}
+    first = admitted['segment_ids'][0]
+    assert admitted[frame_outcomes.RUNS_FIELD] == '{"%s":[["root-a",0,100,150,0,320]]}' % first
 
 
 # --- projection ------------------------------------------------------------------------------
@@ -637,8 +592,7 @@ class IntakeRows:
         return SimpleNamespace(update=update)
 
 
-def test_projection_record_feeds_the_status_read_end_to_end(experiment):
-    experiment(True)
+def test_projection_record_feeds_the_status_read_end_to_end():
     file = claim(100, 50)
     store = MemoryStore()
     binding = upload(store, {'a.bin': file}, {'0123abc': runs(file)})
@@ -693,13 +647,10 @@ def projector_for(monkeypatch, segments, **payload_fields):
     )
     monkeypatch.setattr(projection.conversations_db, 'get_closest_conversation_to_timestamps', lambda *a: None)
     monkeypatch.setattr(batch_coverage, 'record_projection', Mock())
-    monkeypatch.setattr(transcript_receipts, 'enqueue', Mock())
     return projector, row
 
 
-@pytest.mark.parametrize('on', [False, True])
-def test_assign_parts_records_a_committed_part_only_with_the_experiment(monkeypatch, experiment, on):
-    experiment(on)
+def test_assign_parts_records_a_committed_part(monkeypatch):
     binding = ProjectionBinding(OWNER, JOB, 'content', ('segment',))
     unit = WorkItem('segment', OWNER, 0, 'gs://synthetic/audio', 1, Priority.DEEP)
     projector, row = projector_for(monkeypatch, [SEGMENT])
@@ -717,10 +668,6 @@ def test_assign_parts_records_a_committed_part_only_with_the_experiment(monkeypa
     projector.assign_parts(unit, {'result': {'result_uri': 'fixture'}}, binding)
     projector.finish_part.assert_called_once()
     assert projector.finish_part.call_args.args[2] is receipt
-    if not on:
-        projector.store.ref.assert_not_called()
-        assert order == ['commit']
-        return
     assert order == ['commit', 'record']
     projector.store.ref.assert_called_once_with('intakes', JOB)
     projector.store.ref.return_value.update.assert_called_once_with(
@@ -728,8 +675,7 @@ def test_assign_parts_records_a_committed_part_only_with_the_experiment(monkeypa
     )
 
 
-def test_assign_parts_leaves_no_record_for_a_superseded_or_failed_assignment(monkeypatch, experiment):
-    experiment(True)
+def test_assign_parts_leaves_no_record_for_a_superseded_or_failed_assignment(monkeypatch):
     binding = ProjectionBinding(OWNER, JOB, 'content', ('segment',))
     unit = WorkItem('segment', OWNER, 0, 'gs://synthetic/audio', 1, Priority.DEEP)
     projector, _ = projector_for(monkeypatch, [SEGMENT])
@@ -748,8 +694,7 @@ def test_assign_parts_leaves_no_record_for_a_superseded_or_failed_assignment(mon
     projector.store.ref.assert_not_called()
 
 
-def test_assign_parts_records_a_part_without_segments_as_no_text_and_survives_a_record_fault(monkeypatch, experiment):
-    experiment(True)
+def test_assign_parts_records_a_part_without_segments_as_no_text_and_survives_a_record_fault(monkeypatch):
     binding = ProjectionBinding(OWNER, JOB, 'content', ('segment',))
     unit = WorkItem('segment', OWNER, 0, 'gs://synthetic/audio', 1, Priority.DEEP)
     projector, _ = projector_for(monkeypatch, [])
@@ -804,11 +749,6 @@ def test_batch_wake_is_only_for_a_new_phone_completion_and_never_fails_it(monkey
     redis.publish.side_effect = RuntimeError('synthetic redis outage')
     assert broken.complete('segment', binding, 2.0, {'seconds': 4.5})['outcome'] == 'success'
     redis.publish.assert_called_once()
-    # The frame-outcome switch alone publishes nothing.
-    experiment(True, EXPERIMENT)
-    other, redis = completion_store(monkeypatch)
-    other.complete('segment', binding, 2.0, {'seconds': 4.5})
-    redis.publish.assert_not_called()
 
 
 def test_batch_wake_names_each_coalesced_member_handle(monkeypatch):
@@ -825,8 +765,7 @@ def test_batch_wake_names_each_coalesced_member_handle(monkeypatch):
     ]
 
 
-def test_assign_parts_records_every_part_including_one_without_words(monkeypatch, experiment):
-    experiment(True)
+def test_assign_parts_records_every_part_including_one_without_words(monkeypatch):
     binding = ProjectionBinding(OWNER, JOB, 'content', ('segment',))
     unit = WorkItem('segment', OWNER, 0, 'gs://synthetic/audio', 300, Priority.DEEP)
     # Two VAD groups more than two minutes apart; only the first holds a word.

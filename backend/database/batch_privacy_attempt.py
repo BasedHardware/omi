@@ -1,6 +1,7 @@
 """Bounded authorization decisions owned by one task attempt, never a process."""
 
 from collections import OrderedDict
+from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
@@ -8,14 +9,50 @@ import inspect
 from threading import RLock
 from datetime import datetime
 import re
+from typing import Any
 
 TOKEN_FIELD = 'memo_token'
 SCHEMA_FIELD = 'memo_schema'
 TOKEN_SCHEMA = 1
-# Shared with the sync writer: unchanged authority fields must not become writes.
+# Sync and projection writers omit unchanged values from this same set.
+# Routine projection updates rewrite claims. They are outside this fence.
 CONVERSATION_AUTHORITY_FIELDS = frozenset(
-    {'deleted', 'sync_merged_into', 'record_lane_owner', 'uses_custom_stt', 'private_cloud_sync_enabled'}
+    {
+        'deleted',
+        'sync_merged_into',
+        'record_lane_owner',
+        'uses_custom_stt',
+        'private_cloud_sync_enabled',
+        'deleted_spans',
+        'send_blocked_spans',
+        'v3_audio_erased',
+        'v3_audio_purge_pending',
+        'v3_text_erased',
+        'v3_recording_text_erased',
+        'v3_owner_deleted',
+        'is_deleted',
+        'is_locked',
+        'v3_claims_transferred_to',
+        'pre_pairing_quarantined',
+        'home_hidden_reason',
+        'data_protection_level',
+        'owner_uid',
+        'capture_time_trust',
+    }
 )
+
+
+def omit_unchanged_conversation_authority(payload: dict, current: Mapping[str, Any]) -> None:
+    """Avoid rotating the memo when a transactional update leaves authority intact.
+
+    The current row must be read in the same transaction. Missing fields remain
+    in the payload because an explicit setting can change the privacy decision.
+    """
+    for field in CONVERSATION_AUTHORITY_FIELDS:
+        if field in payload and field in current:
+            value, stored = payload[field], current[field]
+            if type(value) is type(stored) and value == stored:
+                del payload[field]
 
 
 def token_version(snapshot):
@@ -158,3 +195,43 @@ def with_batch_privacy_attempt(function):
                 return function(*args, **kwargs)
 
     return wrapped
+
+
+# This holds raw snapshots, including NOT_FOUND, never authorization decisions.
+# The batch store creates a new scope inside each SDK callback, after a retry has
+# opened a new transaction. References must belong to the same customer client.
+_TRANSACTION_READS: ContextVar[tuple[Any, Any, dict[str, Any]] | None] = ContextVar(
+    'batch_transaction_reads', default=None
+)
+_TRANSACTION_READ_LIMIT = 512
+
+
+@contextmanager
+def batch_transaction_reads(client, transaction):
+    token = _TRANSACTION_READS.set((client, transaction, {}))
+    try:
+        yield
+    finally:
+        _TRANSACTION_READS.reset(token)
+
+
+def transaction_snapshot(reference, transaction, read):
+    scope = _TRANSACTION_READS.get()
+    if scope is None or transaction is not scope[1] or getattr(reference, '_client', None) is not scope[0]:
+        return read()
+    # Never bypass the SDK's read-after-write check if an existing caller has
+    # written directly to the raw transaction instead of staging via the store.
+    if not getattr(transaction, 'in_progress', True) or getattr(transaction, '_write_pbs', ()):
+        return read()
+    snapshots = scope[2]
+    path = reference.path
+    # Authority tokens and account deletion markers must be read afresh on each
+    # check. In particular, certificate acceptance times the actual token RPC.
+    if not path.startswith('users/'):
+        return read()
+    if path in snapshots:
+        return snapshots[path]
+    snapshot = read()
+    if len(snapshots) < _TRANSACTION_READ_LIMIT:
+        snapshots[path] = snapshot
+    return snapshot

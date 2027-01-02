@@ -1,10 +1,9 @@
-"""Recording-wide speaker naming, available without episode cohort admission."""
+"""Recording-wide speaker naming."""
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 
 from config.recording_speakers import enabled, RecordingLimitExceeded
 from config.app_channel import APP_CHANNEL_HEADER
-from config.episodes import client_channel_admitted, episodes_enabled_for
 from models.recording_speakers import (
     RecordingSpeakerRequest,
     RecordingSpeakerResponse,
@@ -13,16 +12,17 @@ from models.recording_speakers import (
     RecordingSpeakerLimit,
 )
 from utils import recording_speakers
+from utils.observability.speaker_edits import observe_edit
 from utils.other import endpoints as auth
 
 router = APIRouter(tags=['conversations'])
 
 
-def edit(uid, conversation_id, body, background_tasks, *, episode_id=None):
+def edit(uid, conversation_id, body, background_tasks):
     if not enabled():
         raise HTTPException(409, detail='recording_speaker_rename_disabled')
     try:
-        return recording_speakers.assign(uid, conversation_id, body, background_tasks, episode_id=episode_id)
+        return recording_speakers.assign(uid, conversation_id, body, background_tasks)
     except RecordingLimitExceeded as error:
         raise HTTPException(413, detail='recording_speaker_limit_exceeded') from error
     except LookupError as error:
@@ -46,10 +46,7 @@ def get_recording_speakers(
     channel: str | None = Header(None, alias=APP_CHANNEL_HEADER),
 ):
     try:
-        result = recording_speakers.transcript(uid, conversation_id)
-        if not (episodes_enabled_for(uid) and client_channel_admitted(channel)):
-            result['episode_id'] = None
-        return result
+        return recording_speakers.transcript(uid, conversation_id)
     except RecordingLimitExceeded as error:
         raise HTTPException(413, detail='recording_speaker_limit_exceeded') from error
     except LookupError as error:
@@ -65,6 +62,7 @@ def get_recording_speakers(
         409: {'model': RecordingSpeakerConflict, 'description': 'Recording rename disabled or speaker selection stale'},
         413: {'model': RecordingSpeakerLimit, 'description': 'Recording exceeds the member or segment limit'},
     },
+    dependencies=[Depends(observe_edit)],
 )
 def assign_recording_speakers(
     conversation_id: str,

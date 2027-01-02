@@ -93,6 +93,7 @@ gateway_lanes:
   service: llm-gateway
   why: utils/conversations/v3/models.py calls these feature lanes only through the gateway
   lanes:
+    - omi:auto:conversation-v3-early-name
     - omi:auto:conversation-v3-live-title
     - omi:auto:conversation-v3-outline
     - omi:auto:conversation-v3-summary
@@ -103,7 +104,7 @@ env:
   - id: v3-task-binding
     why: >-
       utils/conversations/v3/triggers.py enqueue -> utils/cloud_tasks.enqueue_named_task; a missing key raises and the
-      owner waits for the 5-minute sweeper (pusher, 2026-11-17). Writer: deploy/runtime_env + charts.
+      owner waits for the 30-minute sweeper (pusher, 2026-11-17). Writer: deploy/runtime_env + charts.
     keys: [SYNC_TASKS_PROJECT, SYNC_TASKS_LOCATION, SYNC_TASKS_INVOKER_SA]
     runtimes: &v3_writers [backend, backend-sync, backend-sync-backfill, backend-integration, pusher, backend-listen]
     equal: true
@@ -122,6 +123,44 @@ env:
     keys: [CONVERSATIONS_V3]
     default: 'on'
     runtimes: *v3_writers
+    equal: true
+  - id: v3-locked-closure-rows
+    why: >-
+      database/conversations_v3.load runs on every runtime that runs builder passes: the on-open builder (backend,
+      backend-integration) and builder tasks (backend-sync, and backend-sync-backfill, which the task handler can
+      target). pusher and backend-listen only mark pending and enqueue. The locked-claimant row allowance must agree
+      across them, or loaders load different closures for one owner (SCA-2918). The owner list is
+      v3-locked-closure-owners below.
+    keys: [CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE]
+    default: '2048'
+    runtimes: &v3_closure_loaders [backend, backend-integration, backend-sync, backend-sync-backfill]
+    equal: true
+  - id: v3-locked-closure-bytes
+    why: the locked-claimant byte allowance; loaders that disagree load different closures for one owner
+    keys: [CONVERSATIONS_V3_LOCKED_DERIVED_BYTES]
+    default: '8388608'
+    runtimes: *v3_closure_loaders
+    equal: true
+  - id: v3-locked-closure-batches
+    why: the commit batch cap that bounds a locked-closure pass's reads; one value on every loader
+    keys: [CONVERSATIONS_V3_LOCKED_MAX_BATCHES]
+    default: '6'
+    runtimes: *v3_closure_loaders
+    equal: true
+  - id: v3-locked-closure-daily-passes
+    why: the per-owner daily budget of locked-closure attempts, charged on the builder lease before each load; one value on every loader
+    keys: [CONVERSATIONS_V3_LOCKED_DAILY_PASSES]
+    default: '20'
+    runtimes: *v3_closure_loaders
+    equal: true
+  - id: v3-locked-closure-owners
+    why: >-
+      the owners admitted to the locked-claimant allowance (Secret Manager, owner tags never in Git); a loader on another
+      version keeps parking a listed owner, so every loader must read the same secret version (#27655)
+    keys: [CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS]
+    # The code default: empty admits nobody.
+    default: ''
+    runtimes: *v3_closure_loaders
     equal: true
   - id: v3-gateway-endpoint
     why: >-
@@ -145,7 +184,7 @@ scheduler_jobs:
   - name: conversations-v3-sweep
     location: us-central1
     state: ENABLED
-    why: '5-minute sweeper: the only recovery for a failed enqueue; deploy/scheduler/jobs.yaml; missing on 2026-11-17'
+    why: '30-minute sweeper: the only recovery for a failed enqueue; deploy/scheduler/jobs.yaml; missing on 2026-11-17'
   - name: conversations-v3-legacy-users
     location: us-central1
     state: ENABLED
