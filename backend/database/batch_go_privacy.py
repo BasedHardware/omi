@@ -168,10 +168,12 @@ def _send(target: tuple[str, str], body: dict, *, read_timeout: float = 2) -> No
                 raise NoticeRejected(response.status_code)
 
 
-def account_session_erased(uid: str) -> bool | None:
+def account_session_erased(uid: str, *, require_configured: bool = False) -> bool | None:
     """Return True when workerd reports no session rows or unfinished purges, False on 409, None when unconfigured."""
     target = _target()
     if target is None:
+        if require_configured and bool(workerd_url()):
+            raise RuntimeError('Go session verification disabled')
         return None
     url, audience = target
     try:
@@ -219,13 +221,13 @@ def push_owner_privacy(client, uid: str, *, require_deleting_ack: bool = False) 
     required = require_deleting_ack and bool(workerd_url())
     try:
         target = _target()
-        if target is None:
-            if required:
-                raise RuntimeError('Go deletion notice disabled')
+        if target is None and not required:
             return
         row = _privacy_reference(client, uid).get(timeout=2, retry=None).to_dict() or {}
-        if not required and not _step0_privacy_scope(uid) and row.get(GO_BATCH_CUSTODY) is not True:
+        if not _step0_privacy_scope(uid) and row.get(GO_BATCH_CUSTODY) is not True:
             return
+        if target is None:
+            raise RuntimeError('Go deletion notice disabled')
         revision = row.get('go_revision')
         deleting = row.get('blocked') is True or row.get('go_deleting') is True
         if required and (revision is None or not deleting):

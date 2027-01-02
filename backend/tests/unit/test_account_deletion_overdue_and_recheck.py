@@ -1037,6 +1037,7 @@ def test_session_recheck_distinguishes_residual_and_unreadable(stores, monkeypat
             raise batch_go_privacy.NoticeRejected(status)
 
     monkeypatch.setattr(recheck, 'legacy_projection_enabled', lambda: True)
+    monkeypatch.setattr(recheck, 'in_privacy_scope', lambda _uid, client=None: True)
     monkeypatch.setattr(batch_go_privacy, '_target', lambda: ('https://fixture.invalid', 'audience'))
     monkeypatch.setattr(batch_go_privacy, '_send', send)
     result = recheck.verify_account_deletion(UID, firestore_client=_UserTree())
@@ -1047,3 +1048,21 @@ def test_session_recheck_distinguishes_residual_and_unreadable(stores, monkeypat
     db = StrictFirestore({('account_deletions', UID): {'wipe_status': 'completed'}})
     assert recheck_db.record_t0_recheck(UID, result, firestore_client=db, now=NOW)
     assert db.rows[('account_deletions', UID)]['post_delete_t0_check'] == result
+
+
+def test_session_recheck_fails_closed_when_in_scope_but_push_disabled(stores, monkeypatch):
+    monkeypatch.setenv('GO_BATCH_WORKERD_URL', 'https://fixture.invalid')
+    monkeypatch.setenv('BATCH_GO_PRIVACY_PUSH_ENABLED', 'false')
+    monkeypatch.setattr(recheck, 'in_privacy_scope', lambda _uid, client=None: True)
+    result = recheck.verify_account_deletion(UID, firestore_client=_UserTree())
+    assert result['clean'] is False
+    assert result['probe_errors'] == ['go_session:RuntimeError']
+
+
+def test_session_recheck_skips_out_of_cohort_non_go_account(stores, monkeypatch):
+    monkeypatch.setenv('GO_BATCH_WORKERD_URL', 'https://fixture.invalid')
+    monkeypatch.setattr(recheck, 'in_privacy_scope', lambda _uid, client=None: False)
+    result = recheck.verify_account_deletion(UID, firestore_client=_UserTree())
+    assert result['clean'] is True
+    assert result['go_session_residual'] is False
+    assert result['probe_errors'] == []

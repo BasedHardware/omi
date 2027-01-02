@@ -1044,5 +1044,11 @@ def test_people_export_requires_per_clip_sources_and_never_exports_voiceprints()
     safe = {'id': 'friend', 'speech_samples': ['clip'], 'speech_sample_transcripts': ['words']}
     assert list(sources.people([{**person, 'speech_sample_source': live}])) == [{**safe, 'speech_sample_source': live}]
     entry = {'source': live, 'sample_path': 'clip', 'transcript': 'words'}
-    pooled = {**person, 'person_voice_confirmations': [{**entry, 'embedding': [3]}]}
-    assert list(sources.people([pooled])) == [{**safe, 'person_voice_confirmations': [entry]}]
+    pooled = {
+        **person,
+        'person_voice_base': {**entry, 'embedding': [4]},
+        'person_voice_confirmations': [{**entry, 'embedding': [3]}],
+    }
+    assert list(sources.people([pooled])) == [
+        {**safe, 'person_voice_base': entry, 'person_voice_confirmations': [entry]}
+    ]

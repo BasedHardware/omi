@@ -81,6 +81,7 @@ from database.firestore_retry import FIRESTORE_NO_RETRY
 from database.batch_privacy_masked_writes import masked_writes_enabled
 from database.batch_go_privacy import (
     account_session_erased,
+    in_privacy_scope,
     legacy_projection_enabled,
     push_owner_privacy,
 )
@@ -684,9 +685,9 @@ def mark_user_deletion_wipe_completed(uid: str) -> bool:
     client = account_deletion_firestore_client()
     pending = False
     try:
-        if legacy_projection_enabled():
+        if legacy_projection_enabled() and in_privacy_scope(uid, client=client):
             push_owner_privacy(client, uid, require_deleting_ack=True)
-            pending = account_session_erased(uid) is False
+            pending = account_session_erased(uid, require_configured=True) is False
     except Exception as error:
         logger.warning('Go session wipe verification failed (%s)', type(error).__name__)
         pending = True
