@@ -134,8 +134,11 @@ def test_unlisted_tester_cannot_install_a_private_app(db, monkeypatch, install):
     assert redis_db.is_app_enabled('listed', 'one')
 
 
-def test_oauth_token_refuses_a_disabled_app(db, monkeypatch):
+@pytest.mark.parametrize('already_enabled', [False, True])
+def test_oauth_token_refuses_a_disabled_app(db, monkeypatch, already_enabled):
     db.rows[PARENT].update(disabled=True, disabled_at='2026-01-02T00:00:00Z')
+    if already_enabled:
+        redis_db.enable_app('other', 'one')
     enable = Mock()
     monkeypatch.setattr(oauth, 'enable_app', enable)
     with pytest.raises(HTTPException) as error:

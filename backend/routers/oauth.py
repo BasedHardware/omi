@@ -203,6 +203,8 @@ async def oauth_token(
     app = AppModel.deserialize_safe(await run_blocking(db_executor, get_available_app_by_id, app_id, uid, fresh=True))
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
+    if app.disabled:
+        raise HTTPException(status_code=400, detail=disabled_app_install_detail(app, uid))
 
     if not app.external_integration or not is_web_url(app.external_integration.app_home_url):
         raise HTTPException(status_code=400, detail="App not configured for OAuth or app home URL not set")
@@ -216,8 +218,6 @@ async def oauth_token(
 
     # Validate if the user has enabled this app, if not, try to enable it automatically
     if not await run_blocking(db_executor, is_user_app_enabled, uid, app_id):
-        if app.disabled:
-            raise HTTPException(status_code=400, detail=disabled_app_install_detail(app, uid))
         if app.private is not None:
             if (
                 app.private
