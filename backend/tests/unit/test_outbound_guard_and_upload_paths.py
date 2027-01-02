@@ -286,7 +286,37 @@ def test_oauth_metadata_redirect_to_private_address_is_not_followed(monkeypatch)
         'https://93.184.216.34/.well-known/oauth-protected-resource',
     ]
     assert all(url.startswith('https://93.184.216.34/') for url in requested)
-    assert resolved_hosts.count('internal.example') == 3
+    # Cross-origin redirect is rejected before DNS resolution of internal.example.
+    assert resolved_hosts.count('internal.example') == 0
+
+
+def test_oauth_metadata_same_origin_redirect_to_private_address_is_not_followed(monkeypatch):
+    answers = iter(['93.184.216.34', '10.0.0.9'])
+    resolved_hosts = []
+
+    def resolve(host, port):
+        resolved_hosts.append(host)
+        ip = next(answers, '10.0.0.9')
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, '', (ip, 0))]
+
+    monkeypatch.setattr('utils.http_client.socket.getaddrinfo', resolve)
+    requested = []
+
+    class _Client(_NoNetwork):
+        @asynccontextmanager
+        async def stream(self, method, url, **kwargs):
+            requested.append(url)
+            yield httpx.Response(
+                302,
+                headers={'location': 'https://mcp.example/metadata'},
+                request=httpx.Request(method, url),
+            )
+
+    monkeypatch.setattr(mcp_client.httpx, 'AsyncClient', _Client)
+
+    assert asyncio.run(mcp_client.discover_oauth_metadata('https://mcp.example/mcp', uid='owner')) is None
+    assert requested == ['https://93.184.216.34/.well-known/oauth-authorization-server']
+    assert resolved_hosts[:2] == ['mcp.example', 'mcp.example']
 
 
 # --- upload staging paths ----------------------------------------------------------

@@ -82,7 +82,8 @@ _BOOST_EXEMPT_DEFAULT = (
     "conversations:task-presence,google_calendar:selection,diagnostics:chunk-upload,"
     "conversations:historical_summary_open,conversations:historical_summary_open_daily,phone:verify,"
     "realtime:session,connectors:synthesize,knowledge_graph:extract,"
-    "apps:generate,apps:generate_description,apps:generate_description_emoji"
+    "apps:generate,apps:generate_description,apps:generate_description_emoji,"
+    "speech_profile:upload,x:sync,search:overview,conversations:reprocess,tools:search"
 )
 _RATE_LIMIT_BOOST_EXEMPT_RAW: str = os.getenv("RATE_LIMIT_BOOST_EXEMPT", _BOOST_EXEMPT_DEFAULT)
 
@@ -220,6 +221,10 @@ RATE_POLICIES: dict[str, tuple[int, int]] = {
     # hot loop.
     "static_map:get": (240, 3600),
     "phone:verify": (5, 3600),
+    # Each upload runs VAD and a speaker embedding.
+    "speech_profile:upload": (10, 3600),
+    # Each manual sync calls the X API and extracts memories with an LLM.
+    "x:sync": (5, 3600),
     # Memories — single LLM call each
     "memories:create": (60, 3600),
     # Memory batch writes — each request can create up to 100 memories, so the
@@ -246,6 +251,8 @@ RATE_POLICIES: dict[str, tuple[int, int]] = {
     "goals:extract": (30, 3600),
     # Search
     "conversations:search": (60, 3600),
+    # Each overview load runs one count aggregation per tile and per folder.
+    "search:overview": (30, 60),
     # Batches only mounted rows (at most 100 IDs); canonical membership is
     # short-lived/version-cached and contains no task content.
     "conversations:task-presence": (120, 3600),

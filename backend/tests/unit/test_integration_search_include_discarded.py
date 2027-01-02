@@ -6,8 +6,7 @@ and no flag. That helper defaults include_discarded=False and skips discarded do
 discarded conversation could match the search and then be dropped during hydration. The search
 window has already advanced past it, so the row is unreachable on any page.
 
-SearchRequest.include_discarded defaults to True (models/conversation.py), so the two gates
-disagree by default rather than only in an unusual configuration.
+A caller that sends include_discarded=True must get both gates open.
 
 The sibling desktop endpoint had the same defect and a maintainer fixed it the same way in #9175
 (routers/conversations.py now passes include_discarded into its hydration call); the integration

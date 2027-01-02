@@ -445,7 +445,13 @@ Future _init() async {
     // Restore onboarding state from server if not already set locally
     // This handles the case where cached credentials are used on startup
     if (!SharedPreferencesUtil().onboardingCompleted) {
-      await PhysicalQualification.startupStage('restore_onboarding', AuthService.instance.restoreOnboardingState);
+      await PhysicalQualification.startupStage(
+        'restore_onboarding',
+        () => launch.run(() => awaitStartupOnboardingRestore(
+              AuthService.instance.restoreOnboardingState,
+              timeout: startupTimeLeft(waiting),
+            )),
+      );
     }
     // Fail-closed cutover gate before product traffic / offline uploads.
     // Anonymous Firebase sessions are not cutover product owners.
@@ -634,6 +640,20 @@ final _preparedUpdates = PatchUpdates.prepare(
   },
   onError: (error) => Logger.warning('Patch check failed: ${error.runtimeType}'),
 );
+
+/// Let the restore finish in the background once the shared startup budget runs out.
+@visibleForTesting
+Future<void> awaitStartupOnboardingRestore(Future<bool> Function() restore, {required Duration timeout}) async {
+  if (timeout <= Duration.zero) {
+    unawaited(restore());
+    return;
+  }
+  try {
+    await restore().timeout(timeout);
+  } on TimeoutException {
+    debugPrint('Startup onboarding restore timed out');
+  }
+}
 
 /// The account check when the app comes back on screen. It replaces one that is still running, so it needs the same
 /// limit: without it, coming back during a slow start keeps Home closed until the request gives up.

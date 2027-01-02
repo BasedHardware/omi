@@ -1,0 +1,7 @@
+{
+  "version": "0.12.630",
+  "date": "2027-01-02",
+  "changes": [
+    "Fixed recordings sounding distorted on some audio devices and the microphone staying active when stopping during a device change"
+  ]
+}

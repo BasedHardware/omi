@@ -22,7 +22,8 @@ class AppUpdatedReceiver : BroadcastReceiver() {
         val saved = savedDeviceToRestore(app)
         Log.i(TAG, "App updated; restoring saved device: ${saved != null}")
         if (saved != null) {
-            OmiBleForegroundService.startService(app, saved.first, requiresBond = saved.second, caller = "AppUpdated")
+            val started = OmiBleForegroundService.startService(app, saved.first, saved.second, caller = "AppUpdated")
+            if (!started && savedDeviceToRestore(app) == saved) showReconnectNotice(app)
         } else if (updateCutLink(app)) {
             showReconnectNotice(app)
         }

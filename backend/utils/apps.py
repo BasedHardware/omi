@@ -4,6 +4,7 @@ import hashlib
 import math
 import os
 import secrets
+import time
 from collections import defaultdict
 from datetime import datetime, timezone
 from functools import partial
@@ -13,6 +14,9 @@ import httpx
 from fastapi import HTTPException
 from pydantic import ValidationError
 from database import redis_db as app_state
+from database.redis_claims import claim_key
+from utils.observability.fallback import record_fallback
+from utils.other.request_deadline import request_deadline_remaining_seconds
 from models.app_access import permitted_app
 from database.cache import get_memory_cache, get_pubsub_manager
 from database.redis_db import delete_generic_cache
@@ -56,6 +60,7 @@ from config.pusher_creator_filter import creator_filter_first_enabled
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversations import get_conversations
 from database._client import db as firestore_db
+from utils.async_tasks import gather_safe
 from utils.memory.memory_service import MemoryService
 from database.redis_db import (
     get_app_cache_by_id,
@@ -851,10 +856,66 @@ def set_app_review(app_id: str, uid: str, review: Dict[str, Any]) -> Dict[str, s
 # Review reads. Redis holds a TTL'd copy of plugins_data/{app_id}/reviews; a missing key
 # is unknown, not empty, so it is rebuilt from Firestore. An app with no reviews is cached
 # as {} too, so catalog builds do not re-read every review-less app.
-def _load_app_reviews(app_id: str) -> Dict[str, Any]:
-    reviews: Dict[str, Any] = get_app_reviews_from_db(app_id)
-    fill_app_reviews_cache(app_id, reviews)
-    return reviews
+def _load_app_reviews(app_id: str, *, wait_budget: Optional[List[Optional[float]]] = None) -> Dict[str, Any]:
+    key = f'plugins:{app_id}:reviews:fill'
+    token = secrets.token_hex(16)
+    claimed = False
+    try:
+        try:
+            client = app_state.request_deadline_redis_client()
+            claimed = claim_key(client, key, 30, value=token)
+            # A previous holder may have filled and released since the caller's MGET.
+            owner = None if claimed else client.get(key)
+            deadline: Optional[float] = None
+            while True:
+                cached = get_app_reviews_or_none(app_id)
+                if cached is not None:
+                    return cached
+                if claimed or owner is None:
+                    break
+                now = time.monotonic()
+                if deadline is None:
+                    if wait_budget is not None:
+                        if wait_budget[0] is None:
+                            wait_budget[0] = now + 2.0
+                        deadline = wait_budget[0]
+                    else:
+                        deadline = now + 2.0
+                remaining = deadline - now
+                req_remaining = request_deadline_remaining_seconds()
+                if req_remaining is not None:
+                    remaining = min(remaining, req_remaining)
+                if remaining <= 0:
+                    break
+                time.sleep(min(0.05, remaining))
+                current_owner = client.get(key)
+                if current_owner is None or current_owner != owner:
+                    cached = get_app_reviews_or_none(app_id)
+                    if cached is not None:
+                        return cached
+                    break
+        except Exception:
+            record_fallback(
+                component='firestore_read',
+                from_mode='cached',
+                to_mode='uncached',
+                reason='unavailable',
+                outcome='degraded',
+                log=logger,
+            )
+
+        reviews: Dict[str, Any] = get_app_reviews_from_db(app_id)
+        try:
+            fill_app_reviews_cache(app_id, reviews)
+        except Exception:
+            logger.warning('Failed to cache app reviews', exc_info=True)
+        return reviews
+    finally:
+        if claimed:
+            try:
+                app_state.release_token_lock(key, token)
+            except Exception:
+                logger.warning('Failed to release app reviews fill claim', exc_info=True)
 
 
 def get_app_reviews(app_id: str) -> Dict[str, Any]:
@@ -864,7 +925,11 @@ def get_app_reviews(app_id: str) -> Dict[str, Any]:
 
 def get_apps_reviews(app_ids: List[str]) -> Dict[str, Any]:
     cached = get_apps_reviews_or_none(app_ids)
-    return {app_id: reviews if reviews is not None else _load_app_reviews(app_id) for app_id, reviews in cached.items()}
+    wait_budget: List[Optional[float]] = [None]
+    return {
+        app_id: reviews if reviews is not None else _load_app_reviews(app_id, wait_budget=wait_budget)
+        for app_id, reviews in cached.items()
+    }
 
 
 def get_specific_user_review(app_id: str, uid: str) -> Dict[str, Any]:
@@ -1258,7 +1323,6 @@ def update_personas_async(uid: str):
     if not can_update_persona(uid):
         logger.info(f"[PERSONAS] Rate limited - uid={uid} already updated today")
         return
-
     logger.info(f"[PERSONAS] Starting persona updates in background thread for uid={uid}")
     personas = get_omi_personas_by_uid_db(uid)
     if personas:
@@ -1269,17 +1333,15 @@ def update_personas_async(uid: str):
 
         async def _batch():
             # Read once, before anything is generated: a failed read then costs no generation and not the day.
-            private = any(
-                persona.get('private_sources') != 'public_only' and _prompt_is_refreshed(persona)
-                for persona in personas
-            )
+            private = any(p.get('private_sources') != 'public_only' and _prompt_is_refreshed(p) for p in personas)
             try:
                 recent = await _recent_conversations(uid) if private else None
             except ConversationMarkersUnavailable:
                 await run_blocking(db_executor, clear_persona_update_timestamp, uid, mark)
                 logger.warning(f"[PERSONAS] Conversations could not be read for uid={uid}")
                 return
-            await asyncio.gather(*[update_persona_prompt(persona, recent=recent) for persona in personas])
+            updates = (update_persona_prompt(p, recent=recent) for p in personas)
+            await gather_safe(*updates, label='persona_refresh', max_concurrency=4)
 
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)

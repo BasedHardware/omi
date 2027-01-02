@@ -59,14 +59,17 @@ type Attempt struct {
 }
 
 // NewAttempt fills the usage status the way the trace does: an explicit status wins (a
-// failed or cancelled attempt is indeterminate whatever it reported), else usage that was
-// reported is confirmed and usage that was not is not reported.
+// failed or cancelled attempt is indeterminate whatever it reported), else reported usage is
+// confirmed when complete and indeterminate when not, and usage that was not reported is not
+// reported.
 func NewAttempt(a Attempt, explicit UsageStatus) Attempt {
 	switch {
 	case explicit != "":
 		a.Status = explicit
-	case a.Receipt.HasUsage:
+	case a.Receipt.HasUsage && a.Receipt.Complete:
 		a.Status = UsageConfirmed
+	case a.Receipt.HasUsage:
+		a.Status = UsageIndeterminate
 	default:
 		a.Status = UsageNotReported
 	}

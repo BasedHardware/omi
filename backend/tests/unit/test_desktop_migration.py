@@ -509,9 +509,16 @@ class TestAssistantSettingsWireCompat:
                 'task': {'enabled': False},
             },
         }
-        snap = self._mock_user_doc(existing_data)
-        mock_db.collection.return_value.document.return_value.get.return_value = snap
-        result = users_db.update_assistant_settings('test-uid', {'focus': {'enabled': False}})
+        mock_ref = mock_db.collection.return_value.document.return_value
+        mock_ref.get.return_value = self._mock_user_doc(existing_data)
+
+        def apply_update(data):
+            for path, value in data.items():
+                _, section, key = path.split('.')
+                existing_data['assistant_settings'][section][key] = value
+
+        with patch.object(mock_ref, 'update', side_effect=apply_update):
+            result = users_db.update_assistant_settings('test-uid', {'focus': {'enabled': False}})
 
         # focus.enabled should be updated, but focus.cooldown_interval preserved
         assert result['focus']['enabled'] is False

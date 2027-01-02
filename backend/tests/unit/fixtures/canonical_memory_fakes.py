@@ -158,8 +158,21 @@ class _CollectionRef:
             cursor=self._cursor,
         )
 
+    def select(self, field_paths):
+        clone = self.__class__(
+            self._db,
+            self.path,
+            filters=self._filters,
+            order_fields=self._order_fields,
+            limit_count=self._limit_count,
+            cursor=self._cursor,
+        )
+        clone._selected_fields = tuple(field_paths)
+        return clone
+
     def stream(self):
         prefix = f"{self.path}/"
+        selected = getattr(self, "_selected_fields", None)
         rows = []
         for path, data in sorted(self._db.docs.items()):
             if not path.startswith(prefix) or "/" in path[len(prefix) :]:
@@ -177,7 +190,7 @@ class _CollectionRef:
             rows = rows[: self._limit_count]
         return [
             _Snapshot(
-                data,
+                data if selected is None else {k: data[k] for k in selected if k in data},
                 exists=True,
                 doc_id=doc_id,
                 reference=_DocRef(self._db, f"{self.path}/{doc_id}"),

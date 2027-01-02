@@ -35,7 +35,7 @@ func decodeSearch(in apix.Input) (appRequest[searchRequest], *apix.Error) {
 }
 
 func searchQuery(body map[string]any) (searchRequest, []apix.Issue) {
-	out := searchRequest{IncludeDiscarded: true}
+	out := searchRequest{}
 	var issues []apix.Issue
 	for _, field := range []struct {
 		name   string

@@ -95,7 +95,7 @@ def _install_route_stubs(monkeypatch):
 
     endpoints_mod = types.ModuleType('utils.other.endpoints')
     endpoints_mod.get_current_user_uid = MagicMock(return_value='uid-route')
-    endpoints_mod.with_rate_limit = lambda dependency, policy: dependency
+    endpoints_mod.with_rate_limit = lambda dependency, policy, **kwargs: dependency
     monkeypatch.setitem(sys.modules, 'utils.other.endpoints', endpoints_mod)
 
     conversations_mod = types.ModuleType('utils.conversations.transcript_chunks')

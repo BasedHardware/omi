@@ -776,6 +776,7 @@ class TestMeetingContextPack:
             'limit': 60,
         }
         assert calls['conversations'] == {
+            'fields': pack_module.PRIOR_MEETING_FIELDS,
             'limit': 60,
             'start_date': START - timedelta(days=180),
             'end_date': START,
@@ -789,7 +790,8 @@ class TestMeetingContextPack:
         """Run the gather over a store that filters by date, newest first, like the database."""
         import utils.conversations.meeting_context_pack as pack_module
 
-        def read(uid, *, limit, start_date, end_date):
+        def read(uid, *, limit, start_date, end_date, fields):
+            assert fields == pack_module.PRIOR_MEETING_FIELDS
             rows = [row for row in conversations if start_date <= row['created_at'] <= end_date]
             return sorted(rows, key=lambda row: row['created_at'], reverse=True)[:limit]
 

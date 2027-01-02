@@ -176,7 +176,7 @@ def list_x_posts(
 
 
 @router.post('/v1/x/sync', tags=['x'], response_model=XSyncResponse)
-async def x_sync(uid: str = Depends(auth.get_current_user_uid)):
+async def x_sync(uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "x:sync", fail_closed=True))):
     return await x_connector.sync_x_for_user(uid)
 
 

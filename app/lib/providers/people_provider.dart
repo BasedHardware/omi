@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:just_audio/just_audio.dart';
 
 import 'package:omi/backend/http/api/users.dart';
@@ -47,14 +49,14 @@ class PeopleProvider extends BaseProvider {
 
   /// True when the last load failed; the list then shows what was cached, or an error state.
   bool loadFailed = false;
-  bool _listening = false;
+  StreamSubscription<PlayerState>? _playerStateSubscription;
+  bool _disposed = false;
   bool _confidenceLoaded = false;
 
   Future<void> initialize() {
     loading = true;
     notifyListeners();
-    if (!_listening) {
-      _listening = true;
+    if (_playerStateSubscription == null) {
       _setupAudioPlayerListeners();
     }
     return setPeople();
@@ -130,7 +132,8 @@ class PeopleProvider extends BaseProvider {
   }
 
   void _setupAudioPlayerListeners() {
-    (_samplePlayerStates ?? _audioPlayer.playerStateStream).listen((playerState) {
+    _playerStateSubscription = (_samplePlayerStates ?? _audioPlayer.playerStateStream).listen((playerState) {
+      if (_disposed) return;
       if (playerState.processingState == ProcessingState.completed) {
         currentPlayingPersonIndex = null;
         currentPlayingIndex = null;
@@ -286,6 +289,7 @@ class PeopleProvider extends BaseProvider {
       });
       SharedPreferencesUtil().replaceCachedPerson(_confirmedPerson(people[personIdx]));
       await setPeople();
+      if (generation != _sessionGeneration) return;
       notifyListeners();
     } else {
       Logger.debug('Failed to delete speech sample at index: $sentIdx');
@@ -500,7 +504,12 @@ class PeopleProvider extends BaseProvider {
 
   @override
   void dispose() {
-    _audioPlayer.dispose();
+    _disposed = true;
+    _sessionGeneration++;
+    _refreshPins = null;
+    unawaited(_playerStateSubscription?.cancel());
+    _playerStateSubscription = null;
+    unawaited(_audioPlayer.dispose());
     super.dispose();
   }
 }

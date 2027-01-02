@@ -1,3 +1,0 @@
-{
-  "change": "Fixed recordings sounding distorted on some audio devices and the microphone staying active when stopping during a device change"
-}

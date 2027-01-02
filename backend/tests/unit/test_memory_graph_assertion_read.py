@@ -609,3 +609,68 @@ def test_load_fenced_assertions_ignores_miskeyed_memory_item_documents():
         )
         == []
     )
+
+
+def test_hard_deleted_canonical_item_fences_legacy_graph_before_projection_prune():
+    memory_id = "mem-hard-deleted-before-kg-prune"
+    db = _FakeDb(
+        {
+            f"users/{UID}/memory_state/apply_control": {
+                "uid": UID,
+                "head_commit_id": "commit-delete",
+                "account_generation": 1,
+                "source_generation": 1,
+                "commit_sequence": 9,
+            },
+            f"users/{UID}/knowledge_nodes/private-deleted-node": {
+                "id": "private-deleted-node",
+                "label": "Deleted private fact",
+                "node_type": "concept",
+                "memory_ids": [memory_id],
+            },
+            f"users/{UID}/knowledge_edges/private-deleted-edge": {
+                "id": "private-deleted-edge",
+                "source_id": "private-deleted-node",
+                "target_id": "private-deleted-node",
+                "label": "about",
+                "memory_ids": [memory_id],
+            },
+        }
+    )
+
+    graph = kg_db.get_knowledge_graph(UID, db_client=db)
+
+    assert graph["nodes"] == [] and graph["edges"] == []
+
+
+def test_mixed_account_preserves_live_unmigrated_legacy_memory_citations():
+    live_legacy_id = "mem-live-legacy"
+    deleted_id = "mem-hard-deleted"
+    db = _FakeDb(
+        {
+            f"users/{UID}/memory_state/apply_control": {
+                "uid": UID,
+                "head_commit_id": "commit-mixed",
+                "account_generation": 1,
+                "source_generation": 1,
+                "commit_sequence": 3,
+            },
+            f"users/{UID}/memories/{live_legacy_id}": {
+                "id": live_legacy_id,
+                "content": "Lives in Seattle",
+                "deleted": False,
+            },
+            f"users/{UID}/knowledge_nodes/seattle": {
+                "id": "seattle",
+                "label": "Seattle",
+                "node_type": "place",
+                "memory_ids": [live_legacy_id, deleted_id],
+            },
+        }
+    )
+
+    graph = kg_db.get_knowledge_graph(UID, db_client=db)
+
+    assert len(graph["nodes"]) == 1
+    assert graph["nodes"][0]["id"] == "seattle"
+    assert graph["nodes"][0]["memory_ids"] == [live_legacy_id]

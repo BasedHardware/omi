@@ -96,6 +96,10 @@ async def async_with_retry(operation_name: str, func: Callable[[], Awaitable[Any
         try:
             return await func()
         except Exception as e:
+            if isinstance(e, httpx.HTTPStatusError):
+                status = e.response.status_code
+                if 400 <= status < 500 and status not in (408, 429):
+                    raise
             delay = base_delay * (2**attempt)
             if attempt == max_retries - 1:
                 raise

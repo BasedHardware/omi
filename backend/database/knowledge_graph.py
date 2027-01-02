@@ -552,12 +552,15 @@ def _authoritative_legacy_citation_ids(
     legacy_edges: Iterable[Dict[str, Any]],
     db_client: Any,
 ) -> Tuple[set[str], bool]:
-    """Fence legacy citations that already belong to canonical item state.
+    """Fence legacy citations that belong to canonical state or were hard-deleted.
 
-    Projection cleanup is asynchronous. A tombstoned canonical item therefore
-    has to suppress its old shared-graph citation at read time, before the
-    retryable prune succeeds. Legacy-only users avoid the citation probes
-    entirely because they have no canonical apply-control document.
+    Projection cleanup is asynchronous. A tombstoned canonical item or a
+    hard-deleted memory (absent from both ``memory_items`` and legacy
+    ``memories``) therefore suppresses its old shared-graph citation at read
+    time, before retryable prune succeeds. Unmigrated live legacy memories on
+    mixed accounts (still present and not deleted in ``memories``) stay visible.
+    Legacy-only users avoid the citation probes entirely because they have no
+    canonical apply-control document.
     """
 
     cited_ids = sorted(
@@ -583,11 +586,24 @@ def _authoritative_legacy_citation_ids(
     if not bounded_ids:
         return authoritative_ids, bool(authoritative_ids)
     item_refs = [user_ref.collection(memory_items_collection).document(memory_id) for memory_id in bounded_ids]
-    for snapshot in db_client.get_all(item_refs):
+    missing_canonical_ids: List[str] = []
+    for memory_id, snapshot in zip(bounded_ids, db_client.get_all(item_refs)):
         if getattr(snapshot, 'exists', False):
             snapshot_id = getattr(snapshot, 'id', None)
-            if isinstance(snapshot_id, str) and snapshot_id:
-                authoritative_ids.add(snapshot_id)
+            authoritative_ids.add(snapshot_id if isinstance(snapshot_id, str) and snapshot_id else memory_id)
+        else:
+            missing_canonical_ids.append(memory_id)
+
+    if missing_canonical_ids:
+        legacy_refs = [user_ref.collection('memories').document(memory_id) for memory_id in missing_canonical_ids]
+        for memory_id, snapshot in zip(missing_canonical_ids, db_client.get_all(legacy_refs)):
+            if not getattr(snapshot, 'exists', False):
+                authoritative_ids.add(memory_id)
+                continue
+            payload = snapshot.to_dict() if hasattr(snapshot, 'to_dict') else {}
+            if isinstance(payload, dict) and payload.get('deleted'):
+                authoritative_ids.add(memory_id)
+
     return authoritative_ids, len(cited_ids) > len(bounded_ids)
 
 
@@ -891,15 +907,15 @@ def _citation_nodes(nodes_ref: Any, memory_ids: List[str]) -> List[Any]:
     Materialize all queries before mutations, so fallback cannot repeat writes.
     """
     if not kg_citation_index_enabled():
-        return list(nodes_ref.stream())
+        return list(nodes_ref.select(['memory_ids']).stream())
     ids = set(memory_ids)
     # A node can match every chunk of a large retraction. Keep the original
     # single scan for bulk work rather than multiply billed reads for it.
     if len(ids) > 30 or not all(indexed_string_value_safe(value) for value in ids):
-        return list(nodes_ref.stream())
+        return list(nodes_ref.select(['memory_ids']).stream())
     try:
         query = nodes_ref.where(filter=FieldFilter('memory_ids', 'array_contains_any', sorted(ids)))
-        return list(query.stream())
+        return list(query.select(['memory_ids']).stream())
     except FailedPrecondition as error:
         if 'index' not in str(error).lower():
             raise
@@ -911,7 +927,7 @@ def _citation_nodes(nodes_ref: Any, memory_ids: List[str]) -> List[Any]:
             outcome='recovered',
             log=logger,
         )
-        return list(nodes_ref.stream())
+        return list(nodes_ref.select(['memory_ids']).stream())
 
 
 @transactional
@@ -994,9 +1010,9 @@ def prune_memory_citations_from_kg(uid: str, memory_ids: List[str], *, db_client
         if not retracted.isdisjoint(node_doc.get("memory_ids") or []):
             pruned += run_transactional(client, _prune_citations_from_row, client, uid, doc.reference, retracted)
 
-    surviving_node_ids: set[str] = {cast(str, doc.id) for doc in nodes_ref.stream()}
+    surviving_node_ids: set[str] = {cast(str, doc.id) for doc in nodes_ref.select([]).stream()}
 
-    for doc in edges_ref.stream():
+    for doc in edges_ref.select(['source_id', 'target_id', 'memory_ids']).stream():
         edge_doc: KnowledgeEdgeDoc = cast(KnowledgeEdgeDoc, _typed_doc(doc))
         source_id = edge_doc.get("source_id")
         target_id = edge_doc.get("target_id")

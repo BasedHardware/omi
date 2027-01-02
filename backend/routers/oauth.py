@@ -1,4 +1,6 @@
+import hashlib
 import hmac
+import json
 import logging
 import os
 import secrets
@@ -66,6 +68,12 @@ templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
 # server-side" gap without depending on the third-party app's own `state`
 # handling, which Omi's server has no way to verify.
 OAUTH_CSRF_COOKIE_NAME = 'omi_oauth_csrf'
+OAUTH_ACCESS_COOKIE_NAME = 'omi_oauth_access'
+
+
+def _oauth_access_digest(app_id: str, access: set[str]) -> str:
+    payload = json.dumps({'app_id': app_id, 'access': sorted(access)}, separators=(',', ':'))
+    return hashlib.sha256(payload.encode('utf-8')).hexdigest()
 
 
 @router.get("/v1/oauth/authorize", response_class=HTMLResponse)
@@ -164,19 +172,19 @@ def oauth_authorize(
         secure=True,
         samesite='strict',
     )
+    access_digest = _oauth_access_digest(app_id, requested_access(app.model_dump(mode='json')))
+    response.set_cookie(
+        OAUTH_ACCESS_COOKIE_NAME, access_digest, max_age=600, httponly=True, secure=True, samesite='strict'
+    )
     return response
 
 
 def _setup_completed_from_payload(payload: object) -> bool:
-    """Read `is_setup_completed` from a third-party setup_completed_url body.
+    """Only boolean `true` in the setup response object confirms completion.
 
-    Mirrors `routers.apps._setup_completed_from_response`: the body is
-    developer-controlled, so a JSON scalar or array is as likely as the documented
-    object. Anything that is not an object carrying a truthy `is_setup_completed`
-    means setup is not completed. A non-JSON body still raises ValueError out of
-    `res.json()` and is answered with the 503 below.
+    The caller handles non-JSON bodies as invalid upstream responses (503).
     """
-    return isinstance(payload, dict) and bool(payload.get('is_setup_completed', False))
+    return isinstance(payload, dict) and payload.get('is_setup_completed') is True
 
 
 @router.post("/v1/oauth/token", response_model=OAuthTokenResponse)
@@ -186,6 +194,7 @@ async def oauth_token(
     state: Optional[str] = Form(None),
     csrf_token: str = Form(...),
     oauth_csrf_cookie: Optional[str] = Cookie(default=None, alias=OAUTH_CSRF_COOKIE_NAME),
+    oauth_access_cookie: Optional[str] = Cookie(default=None, alias=OAUTH_ACCESS_COOKIE_NAME),
 ):
     if not oauth_csrf_cookie or not hmac.compare_digest(csrf_token, oauth_csrf_cookie):
         raise HTTPException(
@@ -208,7 +217,8 @@ async def oauth_token(
 
     await run_blocking(db_executor, enforce_account_deletion_http_access, uid)
 
-    app = AppModel.deserialize_safe(await run_blocking(db_executor, get_available_app_by_id, app_id, uid, fresh=True))
+    raw_app = await run_blocking(db_executor, get_available_app_by_id, app_id, uid, fresh=True)
+    app = AppModel.deserialize_safe(raw_app)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
     if app.disabled:
@@ -290,6 +300,21 @@ async def oauth_token(
                 status_code=403, detail='This is a paid app. Please purchase the app before authorizing.'
             )
 
+        consent_app = app
+        if isinstance(raw_app, dict) and raw_app.get('has_draft'):
+            published_app = AppModel.deserialize_safe(
+                await run_blocking(db_executor, get_available_app_by_id, app_id, None, fresh=True)
+            )
+            if published_app is not None:
+                consent_app = published_app
+        access = requested_access(consent_app.model_dump(mode='json'))
+        expected_access = _oauth_access_digest(app_id, access)
+        if not isinstance(oauth_access_cookie, str) or not hmac.compare_digest(oauth_access_cookie, expected_access):
+            raise HTTPException(
+                status_code=409,
+                detail='App permissions changed. Please restart the connection from the app.',
+            )
+
         try:
             counted = bool(
                 app.approved
@@ -297,7 +322,6 @@ async def oauth_token(
                 and app.uid != uid
                 and not await run_blocking(db_executor, can_tester_access_app, uid, app_id)
             )
-            access = requested_access(app.model_dump(mode='json'))
             await run_blocking(db_executor, enable_app, uid, app_id, counted, access)
         except Exception as e:
             raise HTTPException(

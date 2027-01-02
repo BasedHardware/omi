@@ -21,6 +21,7 @@ from types import SimpleNamespace
 from typing import Any, Iterable, List, Optional, Protocol, Sequence
 
 from config.memory_l1_admission import memory_l1_owner_inference_enabled
+from utils.conversations.prompt_budget import CompactTurn, bound_llm_text, bounded_turns, render_turns
 from utils.conversations.transcript_repeats import canonical_prompt_segments
 from database.auth import get_user_name
 from models.other import Person
@@ -87,6 +88,7 @@ class SpeakerMap(dict[str, Optional[str]]):
         super().__init__(*args, **kwargs)
         self.owner_name = owner_name
         self.source_segment_ids: Optional[frozenset[str]] = None
+        self.compact_turns: list[CompactTurn] = []
         self.role_evidence_authoritative = False
         self.clusters: tuple[SpeakerCluster, ...] = tuple(clusters)
 
@@ -346,11 +348,11 @@ def conversation_transcript_for_llm(
         text = TranscriptSegment.segments_as_string(
             safe, include_timestamps=include_timestamps, people=people, user_name=user_name
         )
-        return f'{note}\n{text}' if note else text
-    return conversation.get_transcript(include_timestamps, people=people, user_name=user_name)
-
-
-_UNSET = object()
+        if note:
+            text = f'{note}\n{text}'
+    else:
+        text = conversation.get_transcript(include_timestamps, people=people, user_name=user_name)
+    return bound_llm_text(text)
 
 
 def conversation_transcript_and_speaker_map(
@@ -388,23 +390,28 @@ def conversation_transcript_and_speaker_map(
     )
     speaker_map = _speaker_map(segments, profile_name or 'You', people_map, owner_name=profile_name, display=display)
     wake_word_segment_ids = find_wake_word_segment_ids(segments) if mark_wake_words else frozenset()
-    lines: list[str] = []
-    previous_speaker: Any = _UNSET
+    turns: list[CompactTurn] = []
     for segment in segments:
         segment_id = getattr(segment, 'id', None)
         if not segment_id:
             continue
-        segment_id = str(segment_id)
+        raw_segment_id = str(segment_id)
+        segment_id = raw_segment_id
         marker = f'{WAKE_WORD_MARKER} ' if segment_id in wake_word_segment_ids else ''
         segment_text = segment.text.strip()
         if mark_wake_words:
             segment_id = escape_spoken_wake_word_marker(segment_id)
             segment_text = escape_spoken_wake_word_marker(segment_text)
-        speaker_key = display.for_segment(segment).key
-        header = f'[{segment_id}]' if speaker_key == previous_speaker else f'[{segment_id} {speaker_key}]'
-        lines.append(f'{header} {marker}{segment_text}')
-        previous_speaker = speaker_key
-    return '\n\n'.join(lines), speaker_map
+        turns.append(
+            CompactTurn(
+                segment_id, display.for_segment(segment).key, marker + segment_text, raw_segment_id=raw_segment_id
+            )
+        )
+    selected = bounded_turns(turns)
+    if len(selected) != len(turns):
+        speaker_map.source_segment_ids = frozenset(turn.source_id for turn in selected)
+    speaker_map.compact_turns = selected
+    return render_turns(selected), speaker_map
 
 
 def conversation_transcript_for_action_items(
