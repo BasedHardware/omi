@@ -38,6 +38,8 @@ def _typed_transactional(func: Callable[..., Any]) -> Callable[..., Any]:
     def invoke(transaction: Any, *args: Any, **kwargs: Any) -> Any:
         return firestore.transactional(func)(transaction, *args, **kwargs)
 
+    # Preserve access to the undecorated body for transaction adapters.
+    setattr(invoke, 'to_wrap', func)
     return invoke
 
 

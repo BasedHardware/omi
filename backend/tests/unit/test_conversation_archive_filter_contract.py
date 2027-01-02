@@ -212,6 +212,7 @@ def conversations_db():
     database_client.delete_collection_recursive = MagicMock()
     database_client.get_firestore_client = MagicMock()
     database_client.run_transactional = MagicMock()
+    database_client.transactional = _decorator
     firestore_read_metrics = ModuleType("database.firestore_read_metrics")
     firestore_read_metrics.FirestoreReadOutcome = SimpleNamespace(HIT="hit", MISS="miss")
     firestore_read_metrics.FirestoreReadSite = SimpleNamespace(UNATTRIBUTED="unattributed")

@@ -8,12 +8,11 @@ would invalidate the snapshot the attempt legitimately published against.
 
 from typing import Any, Optional
 
-from database._client import transactional
 
 from database.people_generation import bump_people_generation
 from models.other import VoiceReadiness, voice_readiness
 
-from ._client import get_firestore_client, run_transactional
+from ._client import get_firestore_client, run_transactional, transactional
 
 
 @transactional

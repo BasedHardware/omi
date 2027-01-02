@@ -8,9 +8,8 @@ import json
 import re
 from typing import Any, cast
 
-from database._client import transactional
 
-from database._client import get_firestore_client
+from database._client import get_firestore_client, transactional
 from database.desktop_update_cache import fence_beta_pointer
 from database.desktop_update_channels import (
     BETA_ADMISSION_COLLECTION,

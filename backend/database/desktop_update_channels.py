@@ -5,9 +5,8 @@ import re
 from typing import Any, cast
 
 from google.api_core.exceptions import AlreadyExists
-from database._client import transactional
 
-from database._client import get_firestore_client
+from database._client import get_firestore_client, transactional
 from desktop_release_manifest import ManifestError, validate_manifest
 
 CHANNELS_COLLECTION = "desktop_update_channels"

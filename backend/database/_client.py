@@ -72,6 +72,8 @@ def transactional(func: F) -> F:
             factory = firestore_v1.transactional
         return factory(func)(transaction, *args, **kwargs)
 
+    # Preserve access to the undecorated body for transaction adapters.
+    setattr(invoke, 'to_wrap', func)
     return cast(F, invoke)
 
 

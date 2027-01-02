@@ -5,10 +5,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from database._client import transactional
 
 from config.batch_pipeline_language import PROFILE_FIELD as FIELD
-from database._client import get_data_plane_firestore_client
+from database._client import get_data_plane_firestore_client, transactional
 from database.firestore_cache import CachePolicy, get_or_fetch, invalidate
 
 MAX_SESSIONS = 20

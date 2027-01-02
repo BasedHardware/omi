@@ -13,9 +13,8 @@ import re
 from typing import Any, cast
 from urllib.parse import urlparse
 
-from database._client import transactional
 
-from database._client import get_firestore_client
+from database._client import get_firestore_client, transactional
 
 PREVIEW_MANIFESTS_COLLECTION = "desktop_preview_manifests"
 PREVIEW_POINTERS_COLLECTION = "desktop_preview_pointers"
