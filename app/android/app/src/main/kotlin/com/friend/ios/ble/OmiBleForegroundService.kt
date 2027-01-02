@@ -61,7 +61,6 @@ class OmiBleForegroundService : Service() {
         private const val PREFS_USER_DISCONNECTED = "user_disconnected"
         private const val DFU_SERVICE_UUID = "00001530-1212-efde-1523-785feabcd123"
         private const val PREFS_DIAGNOSTICS = "ble_diagnostics"
-        private const val SERVER_RETRY_MS = 10 * 60_000L
         private const val ACTION_RETRY_SERVER = "com.friend.ios.ble.RETRY_SERVER"
         private const val KEY_DISCONNECT_HISTORY = "disconnect_history"
         private const val KEY_RECONNECT_COUNT = "reconnect_count"
@@ -229,9 +228,9 @@ class OmiBleForegroundService : Service() {
             prefs.edit().putBoolean("flutter.nativeBleStreamingEnabled", streaming).apply()
         }
     }
-    // Main thread, like every read and write of these two.
+    // Network callbacks and retry decisions run on the main thread.
     private var online = true
-    private var serverUnreachable = false
+    private val serverRetry = BackgroundServerRetry(SystemClock::elapsedRealtime, { handler.post(it) }, ::resumeServer)
     private val alarms by lazy { getSystemService(AlarmManager::class.java) }
     private val retryServerAlarm by lazy {
         PendingIntent.getBroadcast(
@@ -240,16 +239,13 @@ class OmiBleForegroundService : Service() {
     }
     private val retryServerReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            // The phone may sleep again when this returns, before the subscription has been written.
-            getSystemService(PowerManager::class.java)
-                ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Omi:RetryServer")?.acquire(5_000L)
-            retryServer()
+            serverRetry.retryIfDue()
         }
     }
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(available: Network) {
             online = true
-            retryServer()
+            if (serverRetry.waiting) serverRetry.retryIfDue() else reconcileUnattendedCapture()
         }
 
         override fun onLost(lost: Network) {
@@ -421,7 +417,7 @@ class OmiBleForegroundService : Service() {
         // so native keeps receiving audio after the Flutter engine is gone. Never deferred
         // to Dart: enabling notifications is idempotent, and waiting on an engine that is
         // gone left the characteristic subscribed by nobody (issue #10847).
-        unattendedCapture.reconcile(online && !serverUnreachable)
+        unattendedCapture.reconcile(online && !serverRetry.waiting)
         val target = backgroundAudioStreamer.configuredAudioTargetFor(address)
             ?: batchAudioWriter.configuredAudioTargetFor(address)
             ?: return
@@ -449,44 +445,48 @@ class OmiBleForegroundService : Service() {
 
     /** Main thread. Nobody takes the audio: let the pendant keep it and try the server again later. */
     private fun onServerUnreachable() {
-        serverUnreachable = true
-        if (!reconcileUnattendedCapture()) {
-            serverUnreachable = false
-            return
-        }
-        // Without audio packets the phone sleeps, and a Handler delay would sleep with it.
+        if (serverRetry.waiting) return
+        val address = reconcileUnattendedCapture(streaming = false) ?: return
+        // No other notification is guaranteed, especially after a Bluetooth reconnect.
+        val due = serverRetry.start(address)
         alarms.setAndAllowWhileIdle(
-            AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + SERVER_RETRY_MS, retryServerAlarm
+            AlarmManager.ELAPSED_REALTIME_WAKEUP, due, retryServerAlarm
         )
     }
 
-    private fun retryServer(engineEnded: Boolean = false) {
-        if (serverUnreachable) alarms.cancel(retryServerAlarm)
-        serverUnreachable = false
+    private fun resumeServer(engineEnded: Boolean) {
+        alarms.cancel(retryServerAlarm)
+        // Keep the phone awake until the subscription has been written.
+        getSystemService(PowerManager::class.java)
+            ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Omi:RetryServer")?.acquire(5_000L)
         reconcileUnattendedCapture(engineEnded)
     }
 
-    /** Main thread. The Flutter engine is gone, and with it whatever it knew about the server. */
-    fun onFlutterEngineEnded() = retryServer(engineEnded = true)
+    /** Dart may have changed the streaming switch. Reconcile it without shortening a server pause. */
+    fun onFlutterEngineEnded() {
+        if (!serverRetry.retryIfDue(engineEnded = true)) reconcileUnattendedCapture(engineEnded = true)
+    }
 
     /**
      * Main thread. Call when the network, the server or the Flutter engine changed under a connected
-     * pendant. Returns whether that changed what happens to its audio.
+     * pendant. Returns the address whose audio subscription changed.
      */
-    private fun reconcileUnattendedCapture(engineEnded: Boolean = false): Boolean {
-        if (isDestroying) return false
-        val streaming = online && !serverUnreachable
-        val config = unattendedCapture.reconcile(streaming, engineEnded) ?: return false
+    private fun reconcileUnattendedCapture(
+        engineEnded: Boolean = false,
+        streaming: Boolean = online && !serverRetry.waiting,
+    ): String? {
+        if (isDestroying) return null
+        val config = unattendedCapture.reconcile(streaming, engineEnded) ?: return null
         val address = config.deviceId
         Log.i(TAG, "Background capture without the app: streaming=$streaming online=$online")
         if (!streaming) backgroundAudioStreamer.stop("undeliverable")
-        if (!bleManager.isPeripheralConnected(address)) return true
+        if (!bleManager.isPeripheralConnected(address)) return address
         if (streaming) {
             bleManager.subscribeCharacteristic(address, config.serviceUuid, config.characteristicUuid)
         } else {
             bleManager.unsubscribeCharacteristic(address, config.serviceUuid, config.characteristicUuid)
         }
-        return true
+        return address
     }
 
     private fun mapGattServices(services: List<BluetoothGattService>): List<BleService> =
@@ -963,6 +963,7 @@ class OmiBleForegroundService : Service() {
                 characteristicUuid: String,
                 value: ByteArray
             ): Boolean {
+                serverRetry.onPacket(address)
                 if (characteristicUuid.equals(AUDIO_CHAR, ignoreCase = true)) recordAudioPacket(address, value)
                 if (characteristicUuid.equals(BATTERY_LEVEL_CHAR, ignoreCase = true) && value.isNotEmpty()) {
                     readFirmwareDiagnosticsIfDue(address)
@@ -1076,7 +1077,10 @@ class OmiBleForegroundService : Service() {
     override fun onDestroy() {
         Log.d(TAG, "Service destroying")
         isDestroying = true
-        if (serverUnreachable) alarms.cancel(retryServerAlarm)
+        if (serverRetry.waiting) {
+            serverRetry.cancel()
+            alarms.cancel(retryServerAlarm)
+        }
         backgroundAudioStreamer.stop("service_destroyed")
         batchAudioWriter.stop("service_destroyed")
         limitlessDrainEngine.stop("service_destroyed")
