@@ -120,6 +120,14 @@ def test_public_draft_is_previewed_only_by_owner_and_allowlisted_tester(db, monk
     assert _listed_apps(monkeypatch, db, uid) == [name]
 
 
+@pytest.mark.parametrize('uid', ['owner', 'listed'])
+def test_oauth_token_uses_published_consent_access_when_owner_or_tester_has_draft(db, monkeypatch, uid):
+    apps.update_app_in_db({'id': 'one', 'capabilities': ['chat', 'memories', 'external_integration']})
+    _token(monkeypatch, uid)
+    assert redis_db.is_app_enabled(uid, 'one')
+    assert redis_db.get_app_grants(uid, ['one']) == {'one': {'capability:chat', 'capability:external_integration'}}
+
+
 @pytest.mark.parametrize('install', ['enable', 'token'])
 @pytest.mark.parametrize('uid,counted', [('listed', 0), ('unlisted', 1)])
 def test_only_an_allowlisted_tester_skips_the_install_count(db, monkeypatch, install, uid, counted):

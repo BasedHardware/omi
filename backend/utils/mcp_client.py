@@ -113,12 +113,20 @@ def _url_origin_key(url: str) -> Optional[tuple[str, str, int]]:
     return parsed.scheme, parsed.hostname.lower(), port
 
 
+def _is_oauth_origin_allowed(origin: tuple[str, str, int]) -> bool:
+    return origin[0] == 'https'
+
+
 def oauth_endpoint_hosts_match(*urls: str) -> bool:
     """OAuth endpoints must share one HTTPS origin, which can differ from the resource."""
     if not urls:
         return False
     origin = _url_origin_key(urls[0])
-    return origin is not None and origin[0] == 'https' and all(_url_origin_key(url) == origin for url in urls[1:])
+    return (
+        origin is not None
+        and _is_oauth_origin_allowed(origin)
+        and all(_url_origin_key(url) == origin for url in urls[1:])
+    )
 
 
 async def _get_metadata(client: httpx.AsyncClient, url: str, *, uid: str) -> dict[str, Any]:
@@ -155,7 +163,7 @@ async def _get_authorization_server_metadata(
     client: httpx.AsyncClient, url: str, *, uid: str
 ) -> Optional[dict[str, Any]]:
     origin = _url_origin_key(url)
-    if origin is None or origin[0] != 'https':
+    if origin is None or not _is_oauth_origin_allowed(origin):
         return None
     data = await _get_metadata(client, url, uid=uid)
     for key in ("authorization_endpoint", "token_endpoint"):

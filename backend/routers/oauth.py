@@ -217,7 +217,8 @@ async def oauth_token(
 
     await run_blocking(db_executor, enforce_account_deletion_http_access, uid)
 
-    app = AppModel.deserialize_safe(await run_blocking(db_executor, get_available_app_by_id, app_id, uid, fresh=True))
+    raw_app = await run_blocking(db_executor, get_available_app_by_id, app_id, uid, fresh=True)
+    app = AppModel.deserialize_safe(raw_app)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
     if app.disabled:
@@ -299,7 +300,14 @@ async def oauth_token(
                 status_code=403, detail='This is a paid app. Please purchase the app before authorizing.'
             )
 
-        access = requested_access(app.model_dump(mode='json'))
+        consent_app = app
+        if isinstance(raw_app, dict) and raw_app.get('has_draft'):
+            published_app = AppModel.deserialize_safe(
+                await run_blocking(db_executor, get_available_app_by_id, app_id, None, fresh=True)
+            )
+            if published_app is not None:
+                consent_app = published_app
+        access = requested_access(consent_app.model_dump(mode='json'))
         expected_access = _oauth_access_digest(app_id, access)
         if not isinstance(oauth_access_cookie, str) or not hmac.compare_digest(oauth_access_cookie, expected_access):
             raise HTTPException(
