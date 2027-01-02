@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -37,4 +38,22 @@ func sessionFailureCause(err error) string {
 	}
 	_, cause := classifyProbe(err)
 	return string(cause)
+}
+
+// Keep the existing size alert and distinguish both typed Firestore limits
+// without inspecting the service message (which can name a document).
+func publicationSizeLimit(err error) string {
+	if errors.Is(err, batchconv.ErrPartsPreparation) {
+		return "multipart_prepare"
+	}
+	if errors.Is(err, batchconv.ErrPartsBudget) {
+		return "multipart_budget"
+	}
+	if errors.Is(err, docstore.ErrFieldSize) {
+		return "field_1048487"
+	}
+	if _, ok := errors.AsType[*docstore.DocumentSizeError](err); ok {
+		return "document_1048576"
+	}
+	return ""
 }

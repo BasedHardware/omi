@@ -55,7 +55,24 @@ func TestFailedFlushReportsItsSize(t *testing.T) {
 	if !ok || !errors.Is(err, errRefusedWrite) {
 		t.Fatalf("flush error: %v", err)
 	}
-	if failure.Chunks != 2 || failure.ResultBytes != stored || failure.Lag != 3 {
+	if failure.Kind != "external_upload" || failure.NeverFlushed || failure.Chunks != 2 || failure.ResultBytes != stored || failure.Lag != 3 {
 		t.Fatalf("flush size: %+v, want 2 chunks, %d result bytes and a lag of 3", *failure, stored)
+	}
+}
+
+func TestFlushClassification(t *testing.T) {
+	for _, tc := range []struct {
+		kind                                 session.Kind
+		protection, wantKind, wantProtection string
+	}{
+		{session.NativeRecord, "enhanced", "native_record", "enhanced"},
+		{session.WAL, "standard", "wal", "standard"},
+		{"", "", "external_upload", "unknown"},
+		{"private-owner", "private-text", "unknown", "unknown"},
+	} {
+		got := flushStats(session.Session{Kind: tc.kind, Protection: tc.protection})
+		if got.Kind != tc.wantKind || got.Protection != tc.wantProtection || !got.NeverFlushed {
+			t.Fatal("unexpected classification")
+		}
 	}
 }

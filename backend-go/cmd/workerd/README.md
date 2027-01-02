@@ -576,12 +576,27 @@ only, not for transcription or publication; without the field its answer is unch
 `omi_session_privacy_purge_failures_total` counts failed age reads and failed
 cleanup rows by stage (`age_read` or `cleanup`) and cause. Correct waits are not failures.
 `omi_go_batch_publication_failures_total` counts deferred publication attempts
-by cause. Handoffs and erased or absent sessions are excluded. Neither counter
-measures distinct owners or proves that objects remain in storage. `size` is a
-Firestore document or field size rejection. Each failed attempt also logs
+by cause. A failed flush also logs its session kind, protection level and
+`never_flushed` (no session revision acknowledged yet). A live conversation can
+already have text even then. The level comes from the session and can differ
+from the current document. Handoffs and erased or absent sessions are excluded. Neither counter
+measures distinct owners or proves that objects remain in storage. The existing
+`size` cause covers Firestore limits (`size_limit=document_1048576` and
+`size_limit=field_1048487`) and local checks before any write
+(`multipart_prepare` for encoding or validation and `multipart_budget` for a
+document or transaction budget). Each failed attempt also logs
 `go_batch_publication_failed` with its cause, the chunks and stored result bytes
 it read, and how many revisions the conversation lags, never an identifier or
 text (`TestPublicationFailureLogNamesCauseAndSizeOnly`, `TestFailedFlushReportsItsSize`).
+
+`omi_go_batch_publication_size_sessions` counts distinct sessions in this
+replica's retry cache at the start of a publication pass whose latest failure
+was a size rejection. The disjoint bins separate `native_record` from other
+kinds and split both by `never_flushed`. Failures without classification
+are in the unknown bin. Sum bins within one replica only, and report the
+unknown count with either fraction. Do not sum replicas. A session last seen by another
+replica can linger for an hour after its retry deadline. Restarts clear the
+cache. This measures sessions, and cannot identify distinct conversations.
 
 An oversized transcript keeps its place in the retry schedule when more words
 arrive, since they cannot make it smaller. Other failures start again with new words
