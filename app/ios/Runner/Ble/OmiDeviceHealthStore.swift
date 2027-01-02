@@ -2,14 +2,15 @@ import Foundation
 
 /// Durable evidence for a connection whose process may die without a callback.
 final class OmiDeviceHealthStore {
+    // All manager writes, including both defaults suites, use this FIFO.
+    let diagnosticsQueue = DispatchQueue(label: "com.omi.ble.diagnostics", qos: .utility)
     private let defaults: UserDefaults
     private var live = Set<String>()
     /// Bumps when the audio-outage keys may have changed. Packet accounting
     /// reads those keys from UserDefaults only after a bump.
     private(set) var outageRevision: Int = 0
-    /// The policy keys are read on every audio packet on the main queue, so
-    /// they are cached here. Only `setPolicy` writes them; it refreshes the
-    /// cache from what UserDefaults actually stored.
+    /// After manager initialization, only the diagnostics queue uses this cache.
+    /// Main keeps its own callback policy while a transition is queued.
     private var _enabled = false
     private var _epoch: Int64 = 0
     init(defaults: UserDefaults = .standard) {
@@ -54,12 +55,30 @@ final class OmiDeviceHealthStore {
         return defaults.object(forKey: "ble_reconnect_event_\(device)") as? Int64
     }
     func connectedBefore(_ device: String) -> Bool {
-        guard enabled else { return false }
+        enabled && hasConnectionEvidence(device)
+    }
+    // Reads only thread-safe defaults. The manager checks its main-queue policy.
+    func hasConnectionEvidence(_ device: String) -> Bool {
         return defaults.bool(forKey: "ble_ever_connected_\(device)") ||
             defaults.object(forKey: "ble_session_\(device)") != nil ||
             defaults.object(forKey: "ble_audio_outage_\(device)") != nil ||
             defaults.integer(forKey: "ble_diagnostics_reconnect_count_\(device)") > 0
     }
+    /// Backfill and consume the marker in one turn, before opening the next session.
+    func enqueueConnection(_ device: String, at: Int64, knownInProcess: Bool,
+                           backfill: @escaping (Bool, Int64?) -> Void) {
+        diagnosticsQueue.async { [self] in
+            guard enabled else { return }
+            backfill(knownInProcess || connectedBefore(device), reconnectEvent(device))
+            recordConnected(device)
+            start(device, at: at)
+            let key = "ble_diagnostics_counters_since_\(device)"
+            if defaults.object(forKey: key) == nil {
+                try? SafeDefaults.store(.int64(at), forKey: key, in: defaults)
+            }
+        }
+    }
+
     func recordConnected(_ device: String) {
         guard enabled else { return }
         try? SafeDefaults.store(.bool(true), forKey: "ble_ever_connected_\(device)", in: defaults)

@@ -183,6 +183,9 @@ final class ManagerHarness {
     var peripherals: [String: TestPeripheral] = [:]
     var manuallyDisconnected: Set<String> = []
     var everConnected: Set<String> = []
+    var diagnosticsEnabled: Bool { healthStore.enabled }
+    var pendingErasures = 0
+    func startHealthSession(_ uuid: String) { healthStore.start(uuid, at: 0) }
     lazy var healthStore = OmiDeviceHealthStore(defaults: UserDefaults(suiteName: defaultsSuite)!)
     var pairingRecoveryInFlight: Set<String> = []
     var pairingLostBlocked: Set<String> = []

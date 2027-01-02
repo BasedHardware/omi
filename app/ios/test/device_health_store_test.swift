@@ -58,6 +58,58 @@ struct DeviceHealthStoreTest {
         restarted.end("device", at: 17000)
         precondition(defaults.object(forKey: "ble_session_device") == nil)
         precondition(defaults.object(forKey: "ble_audio_outage_device") == nil)
-        print("Device health store: 19 assertions passed")
+        checkConnectionOrdering(restarted, defaults)
+        print("Device health store and reconnect ordering passed")
+    }
+
+    static func checkConnectionOrdering(_ store: OmiDeviceHealthStore, _ defaults: UserDefaults) {
+        let queue = store.diagnosticsQueue
+        let entered = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let retired = DispatchSemaphore(value: 0)
+        let fresh = DispatchSemaphore(value: 0)
+        queue.async {
+            store.setPolicy(enabled: true, epoch: 9, retire: true)
+            store.recordConnected("device")
+            store.end("device", at: 1000)
+            store.recordDisconnect("device", at: 15000)
+        }
+        store.enqueueConnection("device", at: 17000, knownInProcess: false) { previous, marker in
+            dispatchPrecondition(condition: .onQueue(queue))
+            precondition(!Thread.isMainThread && previous && marker == 15000)
+            precondition(store.openSince("device") == 1000)
+            entered.signal()
+            precondition(release.wait(timeout: .now() + 5) == .success)
+            // Retirement must not interleave between capture and consumption.
+            precondition(store.epoch == 9 && store.reconnectEvent("device") == marker)
+        }
+        precondition(entered.wait(timeout: .now() + 5) == .success)
+        queue.async {
+            precondition(store.reconnectEvent("device") == nil)
+            precondition(store.connectedBefore("device"))
+            store.setPolicy(enabled: true, epoch: 10, retire: true)
+            retired.signal()
+        }
+        // Submit while the prior connection is still paused. The old persisted
+        // connected flag must not turn this identity's first link into a reconnect.
+        store.enqueueConnection("device", at: 18000, knownInProcess: false) { previous, marker in
+            precondition(store.epoch == 10 && !previous && marker == nil)
+            precondition(store.openSince("device") == nil)
+            fresh.signal()
+        }
+        precondition(retired.wait(timeout: .now()) == .timedOut)
+        release.signal()
+        precondition(fresh.wait(timeout: .now() + 5) == .success)
+        queue.sync {
+            precondition(defaults.integer(forKey: "ble_diagnostics_counters_since_device") == 18000)
+            store.setPolicy(enabled: false, epoch: 11, retire: true)
+        }
+        store.enqueueConnection("device", at: 19000, knownInProcess: true) { _, _ in
+            preconditionFailure("disabled callback must not backfill")
+        }
+        queue.sync {
+            precondition(defaults.object(forKey: "ble_session_device") == nil)
+            precondition(defaults.object(forKey: "ble_ever_connected_device") == nil)
+        }
     }
 }

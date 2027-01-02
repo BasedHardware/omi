@@ -101,7 +101,7 @@ final class BleHostApiImpl: BleHostApi {
     }
 
     func getDeviceDiagnostics(uuid: String, completion: @escaping (Result<BleDeviceDiagnostics, Error>) -> Void) {
-        completion(.success(bleManager.getDeviceDiagnostics(uuid: uuid)))
+        bleManager.getDeviceDiagnostics(uuid: uuid, completion: completion)
     }
 
     func getExtendedDeviceDiagnostics(uuid: String, completion: @escaping (Result<String, Error>) -> Void) {
@@ -109,7 +109,7 @@ final class BleHostApiImpl: BleHostApi {
     }
 
     func getBatteryHistory(uuid: String, completion: @escaping (Result<[BleBatteryPoint], Error>) -> Void) {
-        completion(.success(bleManager.getBatteryHistory(uuid: uuid)))
+        bleManager.getBatteryHistory(uuid: uuid, completion: completion)
     }
 
     func hasCompanionDeviceAssociation() throws -> Bool {
