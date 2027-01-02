@@ -59,19 +59,12 @@ func TestVoiceMatches(t *testing.T) {
 }
 
 func TestVoiceSettings(t *testing.T) {
-	// Only speakers-settings-one intermittently missed both Redis writes in parallel.
-	// Run it inline while the other cases wait for this parent to return.
-	begin := func(t *testing.T) {
-		if !strings.HasSuffix(t.Name(), "/speakers-settings-one") {
-			t.Parallel()
-		}
-	}
-	replayCases(t, unpackCases(t, "speakers-settings"), begin, func(t *testing.T, e env) apix.Unit {
+	t.Parallel()
+	replay(t, unpackCases(t, "speakers-settings"), func(t *testing.T, e env) apix.Unit {
 		t.Helper()
 		s := replayMetadata(e)
 		s.CheckGate = usercontentstore.CheckDestructiveGate
 		s.StageConversation = conversations.StageSyncBind
 		return speakerstail.Mounted(&speakerstailstore.Store{Clock: e.Clock, Docs: e.Docs, CheckGate: s.CheckGate, Scrub: s.ScrubTranscript})
-	}, nil)
-	t.Parallel() // Release the remaining cases alongside the package's parallel tests.
+	})
 }
