@@ -77,6 +77,10 @@ func (f FirestoreTokens) Remove(ctx context.Context, uid string, refused map[str
 		if scanErr != nil {
 			return scanErr
 		}
+		var profile map[string]any
+		if _, getErr := tx.Get(user, &profile); getErr != nil {
+			return getErr
+		}
 		var doomed []docstore.Ref
 		for _, row := range rows {
 			if !removable(row, refused, freshSince) {
@@ -88,6 +92,13 @@ func (f FirestoreTokens) Remove(ctx context.Context, uid string, refused map[str
 				return refErr
 			}
 			doomed = append(doomed, ref)
+		}
+		if legacy, ok := profile["fcm_token"].(string); ok && legacy != "" {
+			if _, listed := refused[legacy]; listed {
+				if updateErr := tx.Update(user, map[string]any{"fcm_token": docstore.DeleteField}); updateErr != nil {
+					return updateErr
+				}
+			}
 		}
 		for _, ref := range doomed {
 			if delErr := tx.Delete(ref); delErr != nil {
@@ -103,7 +114,7 @@ func (f FirestoreTokens) Remove(ctx context.Context, uid string, refused map[str
 func removable(row docstore.ScanRow, refused map[string]string, freshSince time.Time) bool {
 	token, ok := row.Fields["token"].(string)
 	code, listed := refused[token]
-	if !ok || !listed {
+	if !ok || token == "" || !listed {
 		return false
 	}
 	created, isTime := row.Fields["created_at"].(time.Time)

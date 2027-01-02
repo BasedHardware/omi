@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import math
+import os
 import time
 import uuid
 from datetime import datetime
@@ -74,7 +75,7 @@ def _build_android_config(tag: str, priority: str = 'normal', is_data_only: bool
     }
     # Only add notification config if not data-only (Android shows empty notification otherwise)
     if not is_data_only:
-        config_kwargs['notification'] = messaging.AndroidNotification(tag=tag)
+        config_kwargs['notification'] = messaging.AndroidNotification(tag=tag, channel_id='channel')
     return messaging.AndroidConfig(**config_kwargs)
 
 
@@ -144,14 +145,13 @@ def _build_webpush_config(
             'Topic': tag,  # For deduplication
             'Urgency': 'high',
         },
-        'notification': messaging.WebpushNotification(
-            title=title,
-            body=body,
-            icon='/logo.png',
-        ),
     }
+    if title or body:
+        config_kwargs['notification'] = messaging.WebpushNotification(title=title, body=body, icon='/logo.png')
 
-    # Only include fcm_options if link is a valid HTTPS URL
+    if link and link.startswith('/') and not link.startswith('//'):
+        origin = os.getenv('WEB_APP_ORIGIN', 'https://app.omi.me').rstrip('/')
+        link = f'{origin}{link}'
     if link and link.startswith('https://'):
         config_kwargs['fcm_options'] = messaging.WebpushFCMOptions(link=link)
 

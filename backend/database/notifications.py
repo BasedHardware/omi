@@ -484,8 +484,17 @@ def remove_bulk_tokens(refused: Mapping[str, str]) -> int:
 
         for doc in query.stream():
             data = _typed_doc(doc)
+            token_val = data.get('token')
+            if not isinstance(token_val, str) or not token_val or token_val not in refused:
+                continue
             created_at = data.get('created_at')
-            if refused[data['token']] in _NOT_REGISTERED_CODES and created_at and created_at > fresh_since:
+            if isinstance(created_at, datetime) and created_at.tzinfo is None:
+                created_at = created_at.replace(tzinfo=timezone.utc)
+            if (
+                refused[token_val] in _NOT_REGISTERED_CODES
+                and isinstance(created_at, datetime)
+                and created_at > fresh_since
+            ):
                 platform = doc.id.split('_', 1)[0]
                 logger.warning('fresh push token kept platform=%s', platform if platform in _PLATFORMS else 'other')
                 continue
@@ -499,7 +508,25 @@ def remove_bulk_tokens(refused: Mapping[str, str]) -> int:
                 batch = db.batch()
                 count = 0
 
-        # Commit remaining deletes
+        if count:
+            batch.commit()
+
+        # The legacy field has no registration timestamp. Never clear a rotated token.
+        users = db.collection('users').where(filter=FieldFilter('fcm_token', 'in', chunk))
+        batch = db.batch()
+        count = 0
+        for doc in users.stream():
+            legacy = _typed_doc(doc).get('fcm_token')
+            if not isinstance(legacy, str) or not legacy or legacy not in refused:
+                continue
+            batch.update(doc.reference, {'fcm_token': DELETE_FIELD}, option=firestore.LastUpdateOption(doc.update_time))
+            removed += 1
+            count += 1
+            if count == 500:
+                batch.commit()
+                batch = db.batch()
+                count = 0
+
         if count > 0:
             batch.commit()
 
