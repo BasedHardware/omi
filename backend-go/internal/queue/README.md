@@ -14,7 +14,7 @@ own causes, and the queue supplies everything about when and whether work runs.
 | Lease and settle work held by an external process | `Store.LeaseExternal`, `Store.RenewExternal`, `Store.SettleExternal` |
 | Limit an external pull to jobs within an audio duration ceiling | `Store.LeaseExternalWithOptions` |
 | Report what happened in `Work` | one of the sealed outcomes: `Done`, `DoneWith`, `DoneAt`, `Retry`, `Fail`, `Yield`, `Hold`, `Fence`, `Activate`, `BlockForSecret`, `Abort` |
-| Report what had already happened in `Exhausted` | one of the sealed resolutions: `Resolved`, `ResolvedWith`, `Fenced`, `Park`, `Later`, `Dropped` |
+| Report what had already happened in `Exhausted` | one of the sealed resolutions: `Resolved`, `ResolvedWith`, `Fenced`, `Park`, `Later`, `RecoverInitialization`, `Dropped` |
 | Turn an error into an outcome | `FromError`, `LaterOnError`; adapters wrap with `Classify` |
 | Save progress under the lease | `Run.Save`, `Run.SetStep` |
 | Call anything outside the database | `Run.Guard`, which hands the call a `Guarded` |
@@ -57,6 +57,7 @@ against Postgres, each test in its own database (`internal/platform/pgtest`).
 | What a claim does: work, reconcile, or return a gated job to waiting | `rules.OnClaim` | `TestOnClaim` |
 | A gated job past initialization reaches `Work` only with its secret | `rules.OnClaim`, `Store.reblock` | `TestOnClaimNeverWorksAGatedJobWithoutItsSecret`, `TestGatedJobNeverWorksWithoutItsSecret`, `TestResumeRunsAGatedJobWithItsSecret` |
 | A resume cannot win after the gate's timeout; the database clock decides | `direct` in `claim.go` | `TestResumeAfterTheGateTimedOutIsRefused`, `TestResumeDeadlineWhileWaitingForRow` |
+| An initialization whose outside decision stays unknown spends the reconciliation budget, then parks for repair; a redrive resumes the decision | `RecoverInitialization` | `TestUndecidedInitializationIsBoundedAndRedriveResumesIt` |
 | Late activation leaves deferred initialization recovery to its worker | `Scope.Activate` | `TestLateActivationPreservesInitializationRecovery` |
 | Reconciliation has its own budget; when it is spent the job parks with its intent and checkpoint kept, releases its lane, and a redrive resumes the reconciliation | `rules.AfterLater`, `Run.repair`, `Store.Redrive` | `TestAfterLaterBoundsReconciliation`, `TestReconciliationIsBoundedAndRepairKeepsTheIntent` |
 | A lane runs one job at a time in `(OrderAt, SortKey, Key)` order; a retrying head holds its successors; parking releases them | `candidate` in `claim.go` | `TestOrderedLaneProperty`, `TestFairnessAndOrderedHold` |

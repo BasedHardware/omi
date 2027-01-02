@@ -2,7 +2,6 @@ package shadow
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"time"
 
@@ -22,27 +21,37 @@ func (s *Service) ingestOwner(ctx context.Context, owner string, progress *owner
 	if err != nil {
 		return err
 	}
-	for i, row := range rows {
-		if err := s.ingestRow(ctx, owner, row, pass); err != nil {
-			return err
+	// The stored cursor is only a timestamp, so it moves to one when every row there is
+	// recorded: a later row, or the end of the walk, shows the timestamp is finished.
+	settle := func(at time.Time) error {
+		if !at.After(cursor) {
+			return nil
 		}
-		if !endsTimestampGroup(rows, i) {
-			continue
-		}
-		if row.CreatedAt.After(cursor) {
-			cursor = row.CreatedAt
-			if err := s.Queue.Tenant(ctx, owner, func(sc *queue.Scope) error {
-				return s.Sink.SetCursor(ctx, sc.Admitting(), owner, cursor)
-			}); err != nil {
+		cursor = at
+		return s.Queue.Tenant(ctx, owner, func(sc *queue.Scope) error {
+			return s.Sink.SetCursor(ctx, sc.Admitting(), owner, at)
+		})
+	}
+	recorded := progress.ingest.after.At
+	for _, row := range rows {
+		if row.CreatedAt.After(recorded) {
+			if err := settle(recorded); err != nil {
 				return err
 			}
 		}
+		if err := s.ingestRow(ctx, owner, row, pass); err != nil {
+			return err
+		}
+		recorded = row.CreatedAt
 		if full {
-			progress.ingest.after = row.CreatedAt
+			progress.ingest.after = LedgerCursor{At: row.CreatedAt, ContentKey: row.ContentKey}
 		}
 	}
 	if !full {
-		progress.ingest.after = time.Time{}
+		if err := settle(recorded); err != nil {
+			return err
+		}
+		progress.ingest.after = LedgerCursor{}
 		// Once the page walk catches up, age out the overlap even if no
 		// new ledger row advances the stored cursor.
 		progress.ingestOverlapFloor = progress.ingestStarted.Add(-overlap)
@@ -54,11 +63,8 @@ func (s *Service) ingestOwner(ctx context.Context, owner string, progress *owner
 	return nil
 }
 
-// A timestamp-only cursor must never skip another row with the same timestamp.
-func endsTimestampGroup(rows []LedgerRow, i int) bool {
-	return i+1 == len(rows) || !rows[i].CreatedAt.Equal(rows[i+1].CreatedAt)
-}
-
+// ledgerPage reads the next page of a walk. The row cursor carries the content key, so a page
+// may end inside a run of equal timestamps.
 func (s *Service) ledgerPage(
 	ctx context.Context, owner string, progress *ledgerProgress, floor time.Time, scanLookback bool,
 ) (time.Time, []LedgerRow, bool, error) {
@@ -72,13 +78,13 @@ func (s *Service) ledgerPage(
 			return err
 		}
 		after := progress.after
-		if after.IsZero() {
-			after = s.Clock.Now().Add(-lookback)
+		if after.At.IsZero() {
+			after.At = s.Clock.Now().Add(-lookback)
 			if !scanLookback && !cursor.IsZero() {
-				after = cursor.Add(-overlap)
+				after.At = cursor.Add(-overlap)
 			}
-			if floor.After(after) {
-				after = floor
+			if floor.After(after.At) {
+				after.At = floor
 			}
 		}
 		// Reserve the query's upper bound, including the minimum charge for an
@@ -97,16 +103,7 @@ func (s *Service) ledgerPage(
 		return cursor, rows, false, nil
 	}
 	progress.limit = min(500, limit*2)
-	// Keep the final timestamp for the next page in case the page split a tie.
-	last := rows[len(rows)-1].CreatedAt
-	end := len(rows) - 1
-	for end > 0 && rows[end-1].CreatedAt.Equal(last) {
-		end--
-	}
-	if end == 0 && limit == 500 {
-		return cursor, nil, false, errors.New("shadow: ledger page has no distinct cursor boundary")
-	}
-	return cursor, rows[:end], true, nil
+	return cursor, rows, true, nil
 }
 
 func (s *Service) ingestRow(ctx context.Context, owner string, row LedgerRow, pass *Pass) error {
@@ -162,7 +159,7 @@ func (s *Service) recordIngestJobs(ctx context.Context, owner string, jobs []Pyt
 func (s *Service) observeUsage(ctx context.Context, owner string, progress *ownerProgress) error {
 	now := s.Clock.Now()
 	if !now.Before(progress.usageRescanAt) {
-		progress.usage.after = now.Add(-lookback)
+		progress.usage.after = LedgerCursor{At: now.Add(-lookback)}
 		progress.usageRescanAt = now.Add(rescanPeriod)
 	}
 	_, rows, _, err := s.ledgerPage(ctx, owner, &progress.usage, time.Time{}, true)
@@ -173,7 +170,8 @@ func (s *Service) observeUsage(ctx context.Context, owner string, progress *owne
 		return err
 	}
 	if len(rows) != 0 {
-		progress.usage.after = rows[len(rows)-1].CreatedAt
+		last := rows[len(rows)-1]
+		progress.usage.after = LedgerCursor{At: last.CreatedAt, ContentKey: last.ContentKey}
 	}
 	return nil
 }
