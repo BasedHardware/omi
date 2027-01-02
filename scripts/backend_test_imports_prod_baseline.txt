@@ -231,7 +231,6 @@ test_monitoring_preflight.py
 test_monitoring_stt_metric_zero_init.py
 test_monitoring_values_chart_keys.py
 test_no_stripe_calls_at_import.py
-test_notification_async_boundaries.py
 test_notification_text.py
 test_notification_token_cleanup.py
 test_notifications_job_import.py
