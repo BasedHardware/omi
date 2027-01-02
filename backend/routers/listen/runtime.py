@@ -311,8 +311,12 @@ class ListenSessionRuntime:
         if not self.state.active:
             return False
         try:
-            await self.request.websocket.send_json(event.to_json())
+            async with asyncio.timeout(WS_WRITE_TIMEOUT_SECONDS):
+                await self.request.websocket.send_json(event.to_json())
             return True
+        except asyncio.TimeoutError:
+            self._phone_gone()
+            logger.warning('Listen event delivery timed out')
         except WebSocketDisconnect:
             self._phone_gone()
         except RuntimeError as error:

@@ -53,6 +53,7 @@ from models.transcript_segment import (
 )
 from routers.listen.persistence import ConversationCache
 from routers.listen.contracts import WS_WRITE_TIMEOUT_SECONDS, persisted_started_seconds
+from routers.listen.producer_wait import early_packets_pending
 from utils.app_integrations import trigger_realtime_integrations
 from utils.enrichment import outbox as enrichment, tail_repair
 from utils.audio_timeline import UNPLACED_SEGMENT_OFFSET
@@ -980,7 +981,8 @@ class TranscriptProcessor:
                 )
             return True
         except asyncio.TimeoutError:
-            self.host.state.active = False
+            if not early_packets_pending(self.host):
+                self.host.state.active = False
             logger.warning('Listen segment delivery timed out')
         except WebSocketDisconnect:
             self.host.state.active = False

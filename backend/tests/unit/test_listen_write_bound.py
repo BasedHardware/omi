@@ -13,6 +13,8 @@ from routers.listen.contracts import ListenRequest, ListenSessionState
 from routers.listen.receiver import ListenReceiver
 from routers.listen.runtime import ListenSessionRuntime
 from routers.listen.transcripts import TranscriptProcessor
+from utils.batch_pipeline.source_audio import fetch_decode_failure_reason
+from utils.observability.reasons import FetchDecodeFailureReason
 
 SHORT = 0.05
 
@@ -96,3 +98,53 @@ async def test_edge_control_write_cannot_hang_the_receive_loop(monkeypatch):
     receive.assert_not_called()
     assert teardown == [True]
     assert state.close_code != 1011
+
+
+@pytest.mark.asyncio
+async def test_asend_event_times_out_without_pinning_early_packet_drain(monkeypatch):
+    monkeypatch.setattr(runtime_module, 'WS_WRITE_TIMEOUT_SECONDS', SHORT)
+    runtime = ListenSessionRuntime.__new__(ListenSessionRuntime)
+    runtime.request = ListenRequest(_socket(), 'synthetic')
+    runtime.state = ListenSessionState()
+    runtime.early_packets = SimpleNamespace(pending=True)
+    event = SimpleNamespace(to_json=lambda: {'type': 'capture_committed'})
+
+    assert await asyncio.wait_for(runtime.asend_event(event), timeout=2) is False
+    assert runtime.state.active is True
+    runtime.early_packets.pending = False
+    assert await asyncio.wait_for(runtime.asend_event(event), timeout=2) is False
+    assert runtime.state.active is False
+    assert runtime.state.close_code != 1011
+
+
+@pytest.mark.asyncio
+async def test_segment_delivery_timeout_preserves_pending_early_packets(monkeypatch):
+    monkeypatch.setattr(transcripts_module, 'WS_WRITE_TIMEOUT_SECONDS', SHORT)
+    monkeypatch.setattr(transcripts_module, 'transcript_segment_for_client', lambda segment: segment)
+    transcripts = TranscriptProcessor.__new__(TranscriptProcessor)
+    state = ListenSessionState()
+    early = SimpleNamespace(pending=True)
+    transcripts.host = SimpleNamespace(state=state, request=SimpleNamespace(websocket=_socket()), early_packets=early)
+
+    assert await asyncio.wait_for(transcripts._deliver_segments([{'text': 'synthetic'}]), timeout=2) is False
+    assert state.active is True
+    early.pending = False
+    assert await asyncio.wait_for(transcripts._deliver_segments([{'text': 'synthetic'}]), timeout=2) is False
+    assert state.active is False
+    assert state.close_code != 1011
+
+
+@pytest.mark.parametrize(
+    ('message', 'expected'),
+    [
+        ('Opus packet count 400000 exceeds 360000', FetchDecodeFailureReason.OPUS_PACKET_INVALID.value),
+        ('Invalid PCM16 length in Opus header: 3', FetchDecodeFailureReason.OPUS_PACKET_INVALID.value),
+        (
+            'Opus header length 640 is too short for 100 packets',
+            FetchDecodeFailureReason.RETAINED_PCM_LENGTH_MISMATCH.value,
+        ),
+        ('Opus header claims 2000 PCM bytes, decoded 640', FetchDecodeFailureReason.RETAINED_PCM_LENGTH_MISMATCH.value),
+    ],
+)
+def test_audio_opus_header_errors_classify_in_fetch_decode_reasons(message, expected):
+    assert fetch_decode_failure_reason(ValueError(message)) == expected
