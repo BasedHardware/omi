@@ -1001,6 +1001,16 @@ class TestGetActionItemsText:
         assert "Buy groceries" in result
         assert "Pending" in result
         assert "ai-1" in result
+        assert "(1 total)" in result
+
+    def test_full_page_is_not_reported_as_the_total(self):
+        action_items_db.get_action_items.return_value = [
+            {'id': f'ai-{n}', 'description': f'Task {n}', 'completed': False} for n in range(3)
+        ]
+        result = action_items_svc.get_action_items_text(uid="test-uid", limit=3)
+        assert "(3 shown; more may exist)" in result
+        result = action_items_svc.get_action_items_text(uid="test-uid", limit=50, offset=50)
+        assert "(3 shown; more may exist)" in result
 
     def test_filters_locked_items(self):
         action_items_db.get_action_items.return_value = [

@@ -141,7 +141,8 @@ def get_action_items_text(
     # Render timestamps in the user's local timezone with an explicit label, matching
     # get_action_items_tool: an unlabelled UTC wall clock makes the agent state the wrong
     # time of day (issue #6214). A timezone lookup failure must never abort retrieval.
-    result = f"User Action Items ({len(action_items)} total):\n\n"
+    count = f"{len(action_items)} shown; more may exist" if more_in_db or offset else f"{len(action_items)} total"
+    result = f"User Action Items ({count}):\n\n"
     if source_sink is not None:
         # Structured client source metadata; not model-facing prose.
         for item in action_items[:128]:
