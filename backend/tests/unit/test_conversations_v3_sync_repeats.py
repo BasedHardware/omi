@@ -846,6 +846,38 @@ def batch_live_rec(*lines, rid='live', scope='final:batch:live-seg-1', **extra):
     return rec(rid, *(seg(a, b, text, scope, i) for i, (a, b, text) in enumerate(lines)), **defaults)
 
 
+def test_large_live_target_scans_batch_scopes_once_per_outline_and_retained_build(monkeypatch):
+    # Without a lane owner the last segment can decide whether every batch unit is a sync copy.
+    row = batch_live_rec(*((i, i + 0.75, f'Line {i}') for i in range(2000)), record_lane_owner=None)
+    row['finished_at'] = T0 + timedelta(seconds=2000)
+    row['transcript_segments'][0]['text'] = LIVE_LINE
+    original = deepcopy(row)
+    recordings = {'live': row}
+    classify = sync_repeats._is_batch_sync_recording
+    scans = []
+
+    def counted(recording):
+        scans.append(recording['id'])
+        return classify(recording)
+
+    monkeypatch.setattr(sync_repeats, '_is_batch_sync_recording', counted)
+    window = window_of(row)
+    assert scans == ['live']
+    stored = dict(planner.build('synthetic', window, recordings), status='completed', v3_unlocked=False)
+    scans.clear()
+    rebuilt = planner.build('synthetic', window, recordings, stored)
+    assert scans == ['live']
+    assert rebuilt['transcript_segments'] == original['transcript_segments']
+    assert row == original
+
+    # The same recording now has a live line. Reclassify it and hide only the batch copy.
+    row['transcript_segments'].append(seg(0, 0.75, LIVE_LINE, 'socket:0'))
+    scans.clear()
+    lines = projected_lines(row)
+    assert scans == ['live']
+    assert [line['segment']['id'] for line in lines if line.get(sync_repeats.HIDDEN)] == ['live-0']
+
+
 @pytest.mark.parametrize('malformed_shape', ['string-element', 'mapping-field'])
 def test_present_in_skips_malformed_recording_transcript_segments(malformed_shape):
     sync_row = batch_sync_rec((0.0, 6.0, LIVE_LINE))

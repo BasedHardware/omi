@@ -117,13 +117,25 @@ def _is_batch_sync_recording(recording: Mapping[str, Any]) -> bool:
     )
 
 
-def is_sync(segment: Mapping[str, Any], recording: Optional[Mapping[str, Any]] = None) -> bool:
+# Kept only for one pass over a fixed set of recording objects. Never put this on a recording:
+# its transcript can change between passes, including when a live target absorbs a sync upload.
+BatchCache = dict[int, bool]
+
+
+def is_sync(
+    segment: Mapping[str, Any], recording: Optional[Mapping[str, Any]] = None, *, batch_cache: BatchCache | None = None
+) -> bool:
     scope = _scope(segment)
     if scope.startswith(SYNC_SCOPE):
         return True
-    if _is_batch_unit_scope(scope) and recording is not None:
+    if not _is_batch_unit_scope(scope) or recording is None:
+        return False
+    if batch_cache is None:
         return _is_batch_sync_recording(recording)
-    return False
+    key = id(recording)
+    if key not in batch_cache:
+        batch_cache[key] = _is_batch_sync_recording(recording)
+    return batch_cache[key]
 
 
 def has_sync(recording: Mapping[str, Any]) -> bool:
@@ -138,8 +150,10 @@ def has_sync(recording: Mapping[str, Any]) -> bool:
     return batch and _is_batch_sync_recording(recording)
 
 
-def covers(segment: Mapping[str, Any], recording: Optional[Mapping[str, Any]] = None) -> bool:
-    return not is_sync(segment, recording) and not _scope(segment).startswith(NOT_COVERING)
+def covers(
+    segment: Mapping[str, Any], recording: Optional[Mapping[str, Any]] = None, *, batch_cache: BatchCache | None = None
+) -> bool:
+    return not is_sync(segment, recording, batch_cache=batch_cache) and not _scope(segment).startswith(NOT_COVERING)
 
 
 # Set on a projection line whose words another capture already shows: kept for grouping, ownership and audio,
@@ -382,6 +396,7 @@ def hide(
     spent: Iterable[dict] = (),
     report: Optional[dict] = None,
     recordings: Optional[Mapping[str, Any]] = None,
+    batch_cache: BatchCache | None = None,
 ) -> list[dict]:
     """``lines`` with each sync line's repeat of other lines hidden: the line marked ``HIDDEN`` when nothing new
     is left, else its text trimmed to the new words.
@@ -396,8 +411,12 @@ def hide(
     ``trimmed`` lines. Each phrase lookup reads only its own ``WINDOW`` (``_Index``).
     """
 
+    if batch_cache is None:
+        batch_cache = {}
+
     def line_is_sync(line: Mapping[str, Any]) -> bool:
-        return is_sync(line['segment'], recordings.get(line.get('conversation_id', '')) if recordings else None)
+        recording = recordings.get(line.get('conversation_id', '')) if recordings else None
+        return is_sync(line['segment'], recording, batch_cache=batch_cache)
 
     # The outline passes a lazy iterable so live-only stretches never tokenize covering lines.
     if not any(line_is_sync(line) for line in lines):
@@ -445,7 +464,7 @@ def _utc(value: Any) -> Optional[datetime]:
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
 
 
-def _deleted_covering(recordings: Mapping[str, Any], paired: Mapping[str, Any]) -> list[Cover]:
+def _deleted_covering(recordings: Mapping[str, Any], paired: Mapping[str, Any], batch_cache: BatchCache) -> list[Cover]:
     """Covering segments the user deleted from their recording: absent from ``lines``, still covering any copy."""
     out: list[Cover] = []
     for rid, rec in recordings.items():
@@ -467,7 +486,7 @@ def _deleted_covering(recordings: Mapping[str, Any], paired: Mapping[str, Any]) 
         if not spans:
             continue
         for seg in rec.get('transcript_segments') or ():
-            if not isinstance(seg, Mapping) or not covers(seg, rec):
+            if not isinstance(seg, Mapping) or not covers(seg, rec, batch_cache=batch_cache):
                 continue
             text = str(seg.get('text') or '').strip()
             if not text:
@@ -481,7 +500,13 @@ def _deleted_covering(recordings: Mapping[str, Any], paired: Mapping[str, Any]) 
     return out
 
 
-def stored_segments(existing: Mapping[str, Any], lines: list[dict], recordings: Mapping[str, Any]) -> list[dict]:
+def stored_segments(
+    existing: Mapping[str, Any],
+    lines: list[dict],
+    recordings: Mapping[str, Any],
+    *,
+    batch_cache: BatchCache | None = None,
+) -> list[dict]:
     """A finished conversation's stored segments (a copy), with each sync line it stored whole hidden again or
     trimmed against the covering lines of this conversation's own window (``lines``) and any covering segments the
     user deleted from their recording (``deleted_spans``).
@@ -497,9 +522,13 @@ def stored_segments(existing: Mapping[str, Any], lines: list[dict], recordings: 
         return segments
     from utils.conversations.v3 import receipt_copy
 
+    if batch_cache is None:
+        batch_cache = {}
     paired = receipt_copy.paired_sources(recordings.values())
     rids = {
-        line['conversation_id'] for line in lines if is_sync(line['segment'], recordings.get(line['conversation_id']))
+        line['conversation_id']
+        for line in lines
+        if is_sync(line['segment'], recordings.get(line['conversation_id']), batch_cache=batch_cache)
     } - set(paired)
     if not rids:
         return segments
@@ -507,7 +536,7 @@ def stored_segments(existing: Mapping[str, Any], lines: list[dict], recordings: 
         s['id']: (rid, s.get('text'))
         for rid in rids
         for s in (recordings.get(rid) or {}).get('transcript_segments') or []
-        if s.get('id') and is_sync(s, recordings.get(rid))
+        if s.get('id') and is_sync(s, recordings.get(rid), batch_cache=batch_cache)
     }
     candidates = [
         (index, s)
@@ -520,9 +549,10 @@ def stored_segments(existing: Mapping[str, Any], lines: list[dict], recordings: 
     covering = [
         Cover(line['start'], line['end'], line['text'])
         for line in lines
-        if covers(line['segment'], recordings.get(line['conversation_id'])) and line['conversation_id'] not in paired
+        if covers(line['segment'], recordings.get(line['conversation_id']), batch_cache=batch_cache)
+        and line['conversation_id'] not in paired
     ]
-    covering.extend(_deleted_covering(recordings, paired))
+    covering.extend(_deleted_covering(recordings, paired, batch_cache))
     if not candidates or not covering:
         return segments
     stored = [
@@ -530,7 +560,9 @@ def stored_segments(existing: Mapping[str, Any], lines: list[dict], recordings: 
          'text': s['text'], 'segment': s, 'conversation_id': whole[s['id']][0]}
         for _, s in candidates
     ]  # fmt: skip
-    judged = {line['segment']['id']: line for line in hide(stored, covering, recordings=recordings)}
+    judged = {
+        line['segment']['id']: line for line in hide(stored, covering, recordings=recordings, batch_cache=batch_cache)
+    }
     hidden, shrunk = set(), {}
     for index, s in candidates:
         line = judged[s['id']]
