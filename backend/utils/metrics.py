@@ -978,6 +978,7 @@ FINALIZATION_DEAD_LETTER_CAUSES = (  # closed set; mirror smart_merge._INCOMPLET
     'worker_failed',
     'invalid_job',
     'recovery_structure_unavailable',
+    'document_size_limit',
     'final_attempt_failed',
     'unknown',
 )
