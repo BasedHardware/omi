@@ -73,6 +73,26 @@ spec:
             - {name: GO_RECORDING_SHADOW, value: {{ .Values.GO_RECORDING_SHADOW | quote }}}
             - {name: SYNC_PART_CUSTODY, value: {{ .Values.SYNC_PART_CUSTODY | quote }}}
             - {name: SYNC_PART_TRANSCRIBE, value: {{ .Values.SYNC_PART_TRANSCRIBE | quote }}}
+            {{- $offWords := dict
+              "AUDIO_DERIVED_CHUNKS_SKIP_ENABLED" "false"
+              "BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED" "false"
+              "CONVERSATION_LLM_INPUT_DEDUPE_ENABLED" "false"
+              "GO_BATCH_SESSION_BYOK" "off"
+              "PIPELINE_LEDGER" "off"
+            }}
+            {{- range $name := .Values.switchedOff | uniq }}
+            {{- if not (hasKey $offWords $name) }}{{ fail (printf "switchedOff: workerd has no kill switch named %q" $name) }}{{ end }}
+            - {name: {{ $name }}, value: {{ get $offWords $name | quote }}}
+            {{- end }}
+            {{- if .Values.recordRepairHold.enabled }}
+            - name: RECORD_REPAIR_HOLD_REVISION
+              value: {{ required "recordRepairHold.revision required" .Values.recordRepairHold.revision | quote }}
+            - name: RECORD_REPAIR_HOLD_MANIFEST_JSON
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "recordRepairHold.secretName required" .Values.recordRepairHold.secretName | quote }}
+                  key: RECORD_REPAIR_HOLD_MANIFEST_JSON
+            {{- end }}
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:

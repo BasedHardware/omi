@@ -503,6 +503,50 @@ def test_ops_kill_without_reader_still_fails(results: Results) -> None:
     assert any(violation.key == f'kill-switch-reader|prod|gke/backend-listen/{key}' for violation in violations)
 
 
+def _off_word_violations(results: Results, key: str, value: str, readers=None) -> list[contract.Violation]:
+    deployment = contract.Deployment(id='gke/backend-listen', entrypoint='main', env={key: value})
+    model = replace(results.baseline.models['prod'], deployments={deployment.id: deployment})
+    context = replace(results.baseline, models={'prod': model}, readers=readers or results.baseline.readers)
+    return contract.check_ignored_off_words(context)
+
+
+@pytest.mark.parametrize(
+    'key,ignored,obeyed',
+    [
+        # Live in prod from 2026-11-19: 'false' was meant to stop intake parking on two roles and never did.
+        ('BATCH_ALLOWANCE_INTAKE_PARK_ENABLED', 'false', 'off'),
+        ('BATCH_VENDOR_OVERFLOW_ENABLED', '0', 'false'),  # inline os.getenv(...) != 'false'
+        ('PUSHER_ABANDON_EVICTED_TOKENS', 'false', 'off'),  # inline os.getenv(...) != 'off'
+    ],
+)
+def test_off_word_the_reader_ignores_fails(results: Results, key: str, ignored: str, obeyed: str) -> None:
+    assert [v.key for v in _off_word_violations(results, key, ignored)] == [
+        f'ignored-off-word|prod|gke/backend-listen/{key}'
+    ]
+    assert not _off_word_violations(results, key, obeyed)
+
+
+def test_off_word_semantics_of_each_reader_shape(tmp_path: Path) -> None:
+    rel = 'backend/config/synthetic_switches.py'
+    source = OverlaySource(
+        tmp_path,
+        {
+            rel: (
+                "import os\n"
+                "_OFF = frozenset({'false', '0', 'off', 'no'})\n"
+                "a = os.getenv('SYNTHETIC_ONE_WORD_ENABLED', 'true').strip().lower() != 'false'\n"
+                "b = os.getenv('SYNTHETIC_ALL_WORDS_ENABLED', 'true').strip().lower() not in _OFF\n"
+                "c = os.getenv('SYNTHETIC_OPT_IN_ENABLED', '').strip().lower() == 'true'\n"
+                "d = os.getenv('SYNTHETIC_MODE', 'serve').strip().lower() != 'shadow'\n"
+            )
+        },
+    )
+    reads = contract.scan_env_reads(source, [rel])
+    assert reads['SYNTHETIC_ONE_WORD_ENABLED'].ignored_off == {'0', 'off', 'no'}
+    for key in ('SYNTHETIC_ALL_WORDS_ENABLED', 'SYNTHETIC_OPT_IN_ENABLED', 'SYNTHETIC_MODE'):
+        assert not reads[key].ignored_off, key
+
+
 # Real pre-fix commits from the 2026-10-18 rollout, each with the invariant that must catch it and its fix:
 # #22098 → #22138, #22121's first commit → its fix, #22149's FIX-FIRST head → its fix. Commit SHAs, not secrets.
 REPLAYS = (

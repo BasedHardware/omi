@@ -232,8 +232,10 @@ BATCH_STAGE_ENV_RATCHET_PREFIXES = (
 GO_RUNTIME_CONTRACT_TESTS = ('tests/unit/test_go_runtime_contract.py',)
 GO_RUNTIME_CONTRACT_PREFIXES = (
     '.github/workflows/gcp_backend.yml',
-    'backend-go/cmd/workerd/session_config.go',
-    'backend-go/cmd/workerd/session_runtime.go',
+    'backend-go/cmd/internal/captureconfig/',
+    'backend-go/cmd/pushd/',
+    'backend-go/cmd/workerd/',
+    'backend-go/deploy/pushd/',
     'backend-go/deploy/workerd/',
     'backend-go/internal/session/session.go',
     'backend/charts/batch-pipeline-worker/',
@@ -243,6 +245,7 @@ GO_RUNTIME_CONTRACT_PREFIXES = (
     'backend/deploy/runtime_env.yaml',
     'backend/scripts/go_runtime_contract.py',
     'backend/services/users/go_queue_erase.py',
+    'config/feature-flags.yaml',
 )
 
 # Flag budget (ADR 0006): a new env read anywhere in the pipeline env surface, or an edit to the

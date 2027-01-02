@@ -1,5 +1,18 @@
 # Workerd deployment
 
+## Turn a default-on switch off
+
+Add its name to `switchedOff` in `values-prod.yaml` and run `workerd-install`:
+
+```yaml
+switchedOff: [PIPELINE_LEDGER]
+```
+
+The chart writes the off word that switch's reader accepts and refuses a name it does not know. The names are in
+`$offWords` in `templates/deployment.yaml`. `backend/scripts/go_runtime_contract.py` fails when workerd reads a kill
+switch that neither the chart nor the install preflight lets through. Enable `recordRepairHold` here whenever the
+pusher, pushd and batch-pipeline-worker charts enable it: workerd also seals recordings.
+
 ## Session log privacy and staging retention
 
 The Python privacy writers send one best-effort HTTPS notice after commit.

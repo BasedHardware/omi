@@ -7,6 +7,12 @@ keepProducerPodsRole: false
 GO_RECORDING_SHADOW: "false"
 SYNC_PART_CUSTODY: "false"
 SYNC_PART_TRANSCRIBE: "false"
+# Names of default-on kill switches to turn off, such as [PIPELINE_LEDGER]. The chart writes the off word each
+# reader accepts and refuses a name it does not know. Empty renders nothing and leaves every switch on.
+switchedOff: []
+# The same incident hold as the pushd, pusher and batch-pipeline-worker charts. Enable it on all of them together:
+# a sealer without it seals the recordings the others are holding.
+recordRepairHold: {enabled: false, revision: "", secretName: ""}
 environment: dev
 image:
   digest: ""

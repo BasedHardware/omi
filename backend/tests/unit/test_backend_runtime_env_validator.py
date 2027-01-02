@@ -25,9 +25,9 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / 'scripts/validate-backend-runtime-env.py'
 RENDERER_SCRIPT = ROOT / 'scripts/render_backend_runtime_env.py'
 ALLOWANCE_INTAKE_PARK_BY_SERVICE = {
-    'backend': 'false',
+    'backend': 'off',
     'backend-sync': 'true',
-    'backend-sync-backfill': 'false',
+    'backend-sync-backfill': 'off',
     'backend-integration': 'true',
 }
 READINESS_PROPOSAL_ARGS = (

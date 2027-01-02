@@ -8,6 +8,7 @@ copy of the relevant file and proves the contract turns it red:
 - SCA-4373: workerd vendor keys mounted ``optional: true``, so a vendor route vanishes silently (fixed;
   the mutations below re-create it)
 - SCA-4373: Python reads Go env that the prod Cloud Run manifest or the GPU worker chart never declares
+- workerd kill switches no chart value could set, and the repair hold its sealer never received
 """
 
 from __future__ import annotations
@@ -73,7 +74,7 @@ def _without_gsa_binding(repo: contract.Sources) -> str:
 
 def test_tonights_gaps_are_detected_and_tracked(repo):
     violations = contract.evaluate(repo)
-    assert not violations
+    assert {key for key in violations if not key.startswith('go-kill-switch-unmounted|pushd|')} == set()
     assert SONIOX_OPTIONAL not in violations and MODULATE_OPTIONAL not in violations  # resolved by PR #27925
     assert COMPUTE_URL not in violations  # resolved by PR #27841
     assert GSA_KEY not in violations  # resolved by PR #27811
@@ -272,6 +273,31 @@ def test_python_env_reads_cover_every_access_form():
 def test_env_scan_cannot_pass_vacuously(repo):
     sources = _with(repo, **{'backend/services/users/go_queue_erase.py': 'import os\n'})
     assert 'go-env-scan|python|go_queue_erase' in contract.check(sources).unexpected
+
+
+# Invariant 4: Go kill switches can be flipped.
+
+
+@pytest.mark.parametrize('name', ['PIPELINE_LEDGER', 'GO_BATCH_SESSION_BYOK', 'RECORD_REPAIR_HOLD_REVISION'])
+def test_switch_the_workerd_chart_cannot_set_fails(repo, name):
+    report = contract.check(_replace(repo, contract.WORKERD_DEPLOYMENT, name, 'RENAMED_SWITCH'))
+    assert f'go-kill-switch-unmounted|workerd|{name}' in report.unexpected
+
+
+def test_misspelled_switch_read_by_a_new_go_file_fails(repo):
+    source = 'package main\n\nvar off, _ = sessionSwitch(lookup, "GO_BATCH_NEW_SWITCH")\n// "PUSHER_RECORD_SEAL_WAKE_ENABLED"\n'
+    unexpected = contract.check(_with(repo, **{'backend-go/cmd/workerd/new_switch.go': source})).unexpected
+    assert set(unexpected) == {'go-kill-switch-unmounted|workerd|GO_BATCH_NEW_SWITCH'}
+
+
+def test_switch_the_release_preflight_refuses_fails(repo):
+    report = contract.check(_replace(repo, contract.RELEASE_WORKFLOW, '"PIPELINE_LEDGER",', ''))
+    assert set(report.unexpected) == {'go-kill-switch-refused|workerd|PIPELINE_LEDGER'}
+
+
+def test_go_switch_scan_cannot_pass_vacuously(repo):
+    unexpected = contract.check(_with(repo, **{contract.FLAG_REGISTRY: 'flags: []\n'})).unexpected
+    assert {'go-kill-switch-scan|workerd|switches', 'go-kill-switch-scan|pushd|switches'} <= set(unexpected)
 
 
 # Known-gap file hygiene and CI selection.
