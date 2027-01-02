@@ -123,9 +123,11 @@ Future<void> unregisterPushTokenForSignOut({
     }));
   }
 
+  var finished = false;
   try {
     await (() async {
       final token = await (readToken ?? FirebaseMessaging.instance.getToken)();
+      if (finished) return;
       final serverDelete = token != null && token.isNotEmpty ? deleteOnServer(token) : null;
       startDeviceDelete();
       if (serverDelete != null) await serverDelete;
@@ -134,6 +136,8 @@ Future<void> unregisterPushTokenForSignOut({
   } catch (error) /* omi-ux-allow: silent-catch -- best effort; sign-out must finish offline */ {
     Logger.debug('Push unregister on sign-out skipped: ${error.runtimeType}');
     startDeviceDelete();
+  } finally {
+    finished = true;
   }
 }
 

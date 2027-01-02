@@ -84,4 +84,26 @@ void main() {
     expect(deviceDeleteStarted, isTrue);
     expect(stopwatch.elapsedMilliseconds, lessThan(150));
   });
+
+  test('a late readToken completion after timeout does not call deleteOnServer', () async {
+    final tokenCompleter = Completer<String?>();
+    var serverCalled = false;
+    var deviceDeleteCalls = 0;
+
+    await unregisterPushTokenForSignOut(
+      stopRegistration: () {},
+      readToken: () => tokenCompleter.future,
+      deleteOnServer: (_) async {
+        serverCalled = true;
+        return true;
+      },
+      deleteOnDevice: () async => deviceDeleteCalls++,
+      timeout: const Duration(milliseconds: 10),
+    );
+
+    tokenCompleter.complete('late-token');
+    await Future<void>.delayed(Duration.zero);
+    expect(serverCalled, isFalse);
+    expect(deviceDeleteCalls, 1);
+  });
 }
