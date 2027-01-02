@@ -79,6 +79,7 @@ from utils import encryption
 from utils.conversation_page_cursor import BookmarkDict, decode_cursor, encode_cursor, query_scope
 from config.firestore_read_levers import lever_enabled
 from database import conversation_list_bookmarks as list_bookmarks
+from config import record_seal_owner
 from config.recording_speakers import stamp_scope_index, with_creation_scope_index
 from config.record_audio import record_identity
 from utils.sync.stage import current_stage
@@ -2085,6 +2086,8 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
                 write_data['record_lane_owner'] = existing['record_lane_owner']
             else:
                 write_data.pop('record_lane_owner', None)
+            # The sealer is chosen once, when the recording is created.
+            write_data.pop(record_seal_owner.FIELD, None)
             # The partial coordinator alone owns this receipt, including its
             # internal barrier fields omitted by the public response model.
             if existing.get('record_audio_partial'):
@@ -2159,7 +2162,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
                 transaction.update(conversation_ref, privacy_neutral_update(stamped, existing))
             else:
                 transaction.set(conversation_ref, stamped, merge=True)
-            recording_facts.summary(transaction, user_ref, conversation_data['id'], ledger_stages)
+            recording_facts.summary(transaction, user_ref, conversation_data['id'], ledger_stages, existing)
             return
 
         if idle_automatic:
@@ -2181,6 +2184,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         stamped = home_visibility_index.stamp(with_creation_scope_index(write_data))
         conversation_headroom.make_space(transaction, conversation_ref, uid, {}, stamped)
         transaction.set(conversation_ref, stamped)
+        recording_facts.opened(transaction, conversation_ref, stamped)
         fresh_recording = stamped.get('status') == 'in_progress' and stamped.get('recording') is True
         recording_facts.summary(transaction, user_ref, conversation_data['id'], ledger_stages)
 
@@ -2700,7 +2704,7 @@ def persist_processing_result_with_lifecycle(
             transaction.update(conversation_ref, privacy_neutral_update(write_data, existing))
         else:
             transaction.set(conversation_ref, write_data, merge=True)
-        recording_facts.summary(transaction, user_ref, conversation_data['id'], ledger_stages)
+        recording_facts.summary(transaction, user_ref, conversation_data['id'], ledger_stages, existing)
         if notes_refresh_state_write is not None:
             state_document, state_update = notes_refresh_state_write
             transaction.set(state_document, state_update)
@@ -2800,6 +2804,7 @@ def create_conversation_if_absent_with_lifecycle(uid: str, conversation_data: di
         if '_notes_identity' in data:
             _stage_notes_identity(transaction, user_ref, data, {})
         _offload_processing_transcript(uid, data)
+        recording_facts.opened(transaction, conversation_ref, data)
 
     created, summary_changed = transcript_pointer.run_preloaded_operation(
         conversation_recorded_time.create_if_absent,

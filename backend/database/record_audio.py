@@ -264,6 +264,8 @@ def set_record_upload_pending(
                 # must return the original late observation.
                 sessions[session]['append_late'] = bool(observed['late'])
             tx.update(ref, patch)
+            if patch.get('record_audio_closed') is False:
+                recording_facts.opened(tx, ref, {**row, **patch})
         elif session in sessions:
             if isinstance(sessions[session], dict) and 'abandoned_at' in sessions[session]:
                 return False  # Only repair's retained-tail proof may release this fence.

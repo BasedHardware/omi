@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 from uuid import uuid4
 
+from config.record_seal_owner import go_unsealed
 from config.refactor_modes import default_on
 
 
@@ -13,14 +14,16 @@ def enabled() -> bool:
     return default_on('GO_RECORDING_SHADOW')
 
 
-def emit(transaction, conversation_ref, state: str, *, origin_id: str = '') -> None:
+def emit(transaction, conversation_ref, state: str, *, origin_id: str = '', engine: str = 'python') -> None:
     """Never copy conversation data, keys, audio, transcript text or remote errors."""
     if not enabled():
         return
-    emit_for_owner(transaction, conversation_ref.parent.parent, conversation_ref.id, state, origin_id=origin_id)
+    emit_for_owner(
+        transaction, conversation_ref.parent.parent, conversation_ref.id, state, origin_id=origin_id, engine=engine
+    )
 
 
-def emit_for_owner(transaction, user, cid: str, state: str, *, origin_id: str = '') -> None:
+def emit_for_owner(transaction, user, cid: str, state: str, *, origin_id: str = '', engine: str = 'python') -> None:
     if not enabled():
         return
     ref = user.collection('recording_facts').document(uuid4().hex)
@@ -30,13 +33,22 @@ def emit_for_owner(transaction, user, cid: str, state: str, *, origin_id: str = 
             'conversation_id': cid,
             'origin_id': origin_id,
             'state': state,
-            'engine': 'python',
+            'engine': engine,
             'expires_at': datetime.now(timezone.utc) + timedelta(days=7),
         },
     )
 
 
-def summary(transaction, user, cid, stages) -> None:
+def opened(transaction, conversation_ref, row: Optional[Mapping[str, Any]]) -> None:
+    """Queue the seal Go owes. Workerd claims only Go facts, whichever pusher holds the audio."""
+    if go_unsealed(row):
+        emit(transaction, conversation_ref, 'open', engine='go')
+
+
+def summary(transaction, user, cid, stages, row: Optional[Mapping[str, Any]] = None) -> None:
+    # Python's words or silence would retire the seal Go still owes.
+    if go_unsealed(row):
+        return
     if 'done' in stages:
         emit_for_owner(transaction, user, cid, 'visible')
     elif 'noise' in stages:
@@ -78,9 +90,10 @@ def project(
     if not enabled():
         return
     key = _projected_key(row)
-    if key is None:
+    if key is None or go_unsealed(row):
         return
-    if previous is not None and _projected_key(previous) == key:
+    # Words held back before the seal are still unreported after it.
+    if previous is not None and not go_unsealed(previous) and _projected_key(previous) == key:
         return
     emit(transaction, conversation_ref, key[0])
 

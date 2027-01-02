@@ -199,6 +199,18 @@ Overlap rollback must set `RECORD_SEAL_OVERLAP_TRIM_ENABLED=false` on every CPU 
 `privateSecretEnv` is set (#25660). In dev the `privateEnv.RECORD_SEAL_OVERLAP_TRIM_ENABLED=false` override still emits exactly one env
 entry.
 
+## Recording seal owner
+
+`record_seal_engine` names the only sealer of a recording. `go` means workerd; anything else means the pusher and the
+Python repairs. It is written once, when the row is created, and no later write changes it.
+
+A new `batch_live_v1` row gets `go` when `GO_RECORD_SEAL_OWNER_ENABLED` is on (default off), `GO_RECORD_SEAL` and
+`GO_RECORDING_SHADOW` are on, and the owner's `go_record_seal_owner_v1` bucket is below `GO_RECORD_SEAL_OWNER_PERCENT`
+(default 0, whole numbers to 100). `config/record_seal_owner.py` and listend share those rules and their test cases. A row
+that workerd would refuse, such as custom STT or cloud sync off, is never marked. Creation also writes an `open` Go fact in
+the same transaction, because workerd claims only those. After a failed upload the proof-backed Python repair may still
+seal a marked row.
+
 ## Record drain pacing
 
 `RECORD_DRAIN_IDLE_WITHOUT_PROGRESS` defaults to `on`. Only `off` after

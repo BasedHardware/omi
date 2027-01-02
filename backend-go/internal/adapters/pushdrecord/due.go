@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/audiospans"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
@@ -83,6 +84,11 @@ func tailEnd(f row, uid, cid string) float64 {
 		if !ok || file["uid"] != uid || file["conversation_id"] != cid || !truthy(file["id"]) {
 			continue
 		}
+		// A damaged span list proves no tail.
+		file, err := audiospans.File(file, nil)
+		if err != nil {
+			continue
+		}
 		spans := ledgerField[[]any](file, "chunk_spans")
 		for _, raw := range spans {
 			span, valid := raw.(row)
@@ -116,7 +122,8 @@ func decideDue(f row, uid, cid string, p PodProof, now time.Time, bytes int64) s
 		if tail <= 0 {
 			return "missing"
 		}
-		if tail < end {
+		// Stored spans are rounded to a millisecond, the finish is not.
+		if tail+0.001 < end {
 			if epoch(now)-end >= 86400 {
 				return "partial"
 			}

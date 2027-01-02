@@ -2,6 +2,7 @@ package listenbatch
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"log/slog"
 	"time"
@@ -148,7 +149,21 @@ func (p *Producer) stageFresh(tx *docstore.Tx, s *snapshot, now time.Time) error
 	if err = tx.Create(s.job, wake); err != nil {
 		return err
 	}
+	if capture["record_seal_engine"] == "go" {
+		if err = oweSeal(tx, b, now); err != nil {
+			return err
+		}
+	}
 	return dirtyHome(tx, b)
+}
+
+// oweSeal is recording_facts.opened: workerd claims only recordings with a Go fact.
+func oweSeal(tx *docstore.Tx, b Binding, now time.Time) error {
+	fact, err := docstore.Doc("users", b.Owner, "recording_facts", rand.Text())
+	if err != nil {
+		return err
+	}
+	return tx.Create(fact, row{"conversation_id": b.Conversation, "origin_id": b.Recording, "state": "open", "engine": "go", "expires_at": now.Add(7 * 24 * time.Hour)})
 }
 
 func dirtyHome(tx *docstore.Tx, b Binding) error {
