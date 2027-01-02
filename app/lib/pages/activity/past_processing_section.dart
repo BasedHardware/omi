@@ -106,7 +106,10 @@ List<ServerConversation> failedActivityConversations({
                   !c.isAdmittedForTranscription &&
                   // A finished conversation whose summary failed is listed here too: Home shows it as a
                   // plain row (David, 2026-12-06), so this is where Try Again is.
-                  ((isFailedConversation(c) && (!v3Only || c.v3?.tileState == ConversationTileState.failed)) ||
+                  ((isFailedConversation(c) &&
+                          (!v3Only ||
+                              c.v3?.tileState == ConversationTileState.failed ||
+                              serverStepFailedWhileInProgress(c))) ||
                       c.showsSummaryRetry))))
       .toList()
     ..sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));

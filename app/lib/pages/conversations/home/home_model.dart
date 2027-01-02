@@ -19,7 +19,13 @@ import 'package:omi/models/local_recording.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/utils/conversations/conversation_title.dart' show transcriptFallbackTitle;
 import 'package:omi/pages/conversations/home_rows.dart'
-    show HomeStep, homeStepOf, isFailedConversation, isHomeNoise, serverTranscribingTitle;
+    show
+        HomeStep,
+        homeStepOf,
+        isFailedConversation,
+        isHomeNoise,
+        serverStepFailedWhileInProgress,
+        serverTranscribingTitle;
 
 /// The capture the live row stands for.
 enum HomeLiveKind {
@@ -220,10 +226,12 @@ HomeLiveKind? homeLiveKind({
   return null;
 }
 
-/// Where a conversation is in the pipeline, for its tile and status line. The v3 tile state wins;
-/// a row without one (a server holdout or rollback serves legacy-shaped rows) falls back to the
-/// server's Home step, so its progress still shows.
+/// Where a conversation is in the pipeline, for its tile and status line. The v3 tile state wins,
+/// except when the server's Home step already failed while the tile is still in-progress; a row
+/// without one (a server holdout or rollback serves legacy-shaped rows) falls back to the server's
+/// Home step, so its progress still shows.
 ConversationTileState? homeTileState(ServerConversation c) {
+  if (serverStepFailedWhileInProgress(c)) return ConversationTileState.failed;
   final tile = c.v3?.tileState;
   if (tile != null) return tile;
   if (c.status == ConversationStatus.in_progress) return null;
@@ -260,7 +268,9 @@ HomeModel buildHome(HomeInputs i) {
   for (final c in i.listed) {
     final at = index++;
     if (c.id == liveId) {
-      if (c.v3?.tileState == null || c.v3?.tileState == ConversationTileState.live) continue;
+      if (!isFailedConversation(c) && (c.v3?.tileState == null || c.v3?.tileState == ConversationTileState.live)) {
+        continue;
+      }
       liveId = null;
     }
     if (!seen.add(c.id) || i.hiddenIds.contains(c.id) || !listedOnHome(c, showFiltered: i.showFiltered)) {

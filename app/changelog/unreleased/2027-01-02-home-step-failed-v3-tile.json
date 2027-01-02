@@ -1,0 +1,4 @@
+{
+  "change": "Failed conversations whose server status already timed out no longer stay stuck in progress on Home.",
+  "platforms": ["ios", "android"]
+}
