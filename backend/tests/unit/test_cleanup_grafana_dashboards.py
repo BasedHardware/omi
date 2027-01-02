@@ -2,10 +2,11 @@
 
 import copy
 import json
-import re
+import shlex
 from pathlib import Path
 
 import pytest
+import yaml
 
 
 @pytest.fixture
@@ -144,7 +145,8 @@ def test_board_missing_from_search_is_still_deleted(cleanup, tmp_path, capsys):
     for commit in (False, True):
         cleanup.run(api, 'apply', tmp_path / 'apply', SHA, '1', commit=commit)
     assert ZOMBIE not in api.boards
-    assert ZOMBIE in json.loads((tmp_path / 'apply').read_text())['boards']
+    with open(tmp_path / 'apply') as stream:
+        assert ZOMBIE in json.load(stream)['boards']
 
 
 def test_unreadable_board_is_reported_and_never_called_absent(cleanup, tmp_path, capsys):
@@ -180,12 +182,17 @@ REPO = Path(__file__).resolve().parents[3]
 def test_git_and_the_workflow_cannot_bring_a_deleted_board_back(cleanup):
     sources = {}
     for path in (REPO / 'backend/charts/monitoring/dashboards').rglob('*.json'):
-        sources[json.loads(path.read_text())['uid']] = path.name
+        with path.open() as stream:
+            sources[json.load(stream)['uid']] = path.name
     assert not sources.keys() & cleanup.DELETE.keys()
     assert not cleanup.DELETE.keys() & cleanup.DESTINATIONS.keys()
 
-    workflow = (REPO / '.github/workflows/grafana_dashboard_provisioning.yml').read_text()
-    dispatch = re.search(r"DASHBOARD_ALLOWLIST: .*?'prod' && '([^']+)'", workflow).group(1).split(',')
-    push = re.search(r"--allowlist '([^']+)'", workflow).group(1).split(',')
+    with open(REPO / '.github/workflows/grafana_dashboard_provisioning.yml') as stream:
+        jobs = yaml.safe_load(stream)['jobs']
+    expressions = [step.get('env', {}).get('DASHBOARD_ALLOWLIST') for step in jobs['provision']['steps']]
+    dispatch = next(filter(None, expressions)).split("'")[3].split(',')
+    steps = {step.get('name'): step for step in jobs['provision-prod-ops-dashboards']['steps']}
+    command = shlex.split(steps['Provision prod Ops dashboards (dashboard JSON only)']['run'], comments=True)
+    push = command[command.index('--allowlist') + 1].split(',')
     assert dispatch == push and len(push) == len(set(push))
     assert set(push) <= set(sources.values())

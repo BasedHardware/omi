@@ -274,11 +274,13 @@ def test_reports_carry_no_token_value_or_label(monkeypatch, tmp_path, capsys):
     api = FakeGrafana(replies, [board(panel(1), panel(2, title='Broken | panel'))])
     assert run_cli(monkeypatch, tmp_path, api, '--concurrency', '1') == 1
     captured = capsys.readouterr()
-    written = (tmp_path / 'out.json').read_text() + (tmp_path / 'out.md').read_text() + captured.out + captured.err
+    with open(tmp_path / 'out.json') as report, open(tmp_path / 'out.md') as table:
+        panels, rows = report.read(), table.read()
+    written = panels + rows + captured.out + captured.err
     for secret in (TOKEN, '987654', 'customer-7'):
         assert secret not in written
-    assert 'duplicate series' in written and 'Broken \\| panel' in (tmp_path / 'out.md').read_text()
-    assert json.loads((tmp_path / 'out.json').read_text())['counts'] == {'LIVE': 1, 'ERROR': 1}
+    assert 'duplicate series' in written and 'Broken \\| panel' in rows
+    assert json.loads(panels)['counts'] == {'LIVE': 1, 'ERROR': 1}
 
 
 def test_cloud_monitoring_error_text_survives_redaction():
