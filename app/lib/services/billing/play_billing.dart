@@ -112,11 +112,10 @@ class PlayBilling {
       PlayVerifier? verify,
       PlayPendingTokenStore? store,
       this.purchaseTimeout = playPurchaseTimeout,
-      DateTime Function()? now})
+      this.queryTimeout = playQueryTimeout})
       : _platform = platform ?? androidPlayPlatform,
         _verify = verify ?? ((token, product) => verifyPlayPurchase(purchaseToken: token, productId: product)),
-        _store = store ?? _PrefsPendingTokenStore(),
-        _now = now ?? DateTime.now;
+        _store = store ?? _PrefsPendingTokenStore();
 
   static PlayBilling instance = PlayBilling();
 
@@ -144,22 +143,19 @@ class PlayBilling {
   final PlayVerifier _verify;
   final PlayPendingTokenStore _store;
   final Duration purchaseTimeout;
-  final DateTime Function() _now;
+  final Duration queryTimeout;
 
   StreamSubscription<List<PurchaseDetails>>? _subscription;
   Completer<PlayPurchaseResult>? _purchase;
   String _purchaseProductId = '';
-  int _purchaseStartedAtMs = 0;
   Timer? _purchaseTimer;
   void Function()? _onSubscriptionGranted;
-  final Set<String> _timedOutProducts = {};
   final Set<Future<PlayPurchaseResult>> _deliveries = {};
   final Set<String> _delivering = {};
-  bool _reconciling = false;
   String _accountId = '';
 
   /// A purchase is on Play's sheet or a token is being confirmed with the server.
-  bool get busy => _purchase != null || _delivering.isNotEmpty || _reconciling;
+  bool get busy => _purchase != null || _delivering.isNotEmpty;
 
   void _listen() {
     _subscription ??= _platform().purchaseStream.listen(_onPurchases, onError: (Object error) {
@@ -180,8 +176,8 @@ class PlayBilling {
   Future<PlayOffers?> loadOffers(PlayBillingConfig config) async {
     final platform = _platform();
     // A Play client that never answers ends in the error state with Retry, not a skeleton forever.
-    if (!await platform.isAvailable().timeout(playQueryTimeout)) return null;
-    final response = await platform.queryProductDetails({config.productId}).timeout(playQueryTimeout);
+    if (!await platform.isAvailable().timeout(queryTimeout)) return null;
+    final response = await platform.queryProductDetails({config.productId}).timeout(queryTimeout);
     if (response.error != null) Logger.debug('Play product query error: ${response.error}');
     PlayPlanOffer? monthly;
     PlayPlanOffer? yearly;
@@ -248,32 +244,11 @@ class PlayBilling {
     _accountId = obfuscatedAccountId;
     _listen();
     final details = withTrial && offer.trial != null ? offer.trial! : offer.base;
-    if (_timedOutProducts.contains(details.id)) {
-      // A prior sheet for this product timed out without answering; reconcile owned purchases
-      // via restore so an already-completed purchase refreshes the real server entitlement via
-      // _onSubscriptionGranted without reporting this newly selected offer as purchased, and
-      // refuse to open a second sheet while the timed-out attempt can still emit updates.
-      _reconciling = true;
-      late final PlayPurchaseResult restored;
-      try {
-        restored = await restore(obfuscatedAccountId: obfuscatedAccountId);
-      } finally {
-        _reconciling = false;
-      }
-      if (restored.outcome == PlayPurchaseOutcome.purchased) {
-        _timedOutProducts.remove(details.id);
-        _onSubscriptionGranted?.call();
-      }
-      return const PlayPurchaseResult(PlayPurchaseOutcome.failed);
-    }
     final completer = Completer<PlayPurchaseResult>();
     _purchase = completer;
     _purchaseProductId = details.id;
-    _purchaseStartedAtMs = _now().millisecondsSinceEpoch;
     _purchaseTimer = Timer(purchaseTimeout, () {
-      if (_finishFor(completer, const PlayPurchaseResult(PlayPurchaseOutcome.failed))) {
-        _timedOutProducts.add(details.id);
-      }
+      unawaited(_onPurchaseTimeout(completer, obfuscatedAccountId));
     });
     try {
       final launched = await _platform().buyNonConsumable(
@@ -306,7 +281,7 @@ class PlayBilling {
     _listen();
     _deliveries.clear();
     try {
-      await _platform().restorePurchases(applicationUserName: obfuscatedAccountId);
+      await _platform().restorePurchases(applicationUserName: obfuscatedAccountId).timeout(queryTimeout);
     } catch (error) {
       Logger.debug('Play restore failed: $error');
       return const PlayPurchaseResult(PlayPurchaseOutcome.failed);
@@ -328,12 +303,19 @@ class PlayBilling {
     return PlayPurchaseResult(PlayPurchaseOutcome.cancelled, code: refused.isEmpty ? null : refused.first);
   }
 
-  void _clearTimedOutProduct(String productId) {
-    if (productId.isEmpty) {
-      _timedOutProducts.clear();
-    } else {
-      _timedOutProducts.remove(productId);
+  Future<void> _onPurchaseTimeout(Completer<PlayPurchaseResult> completer, String obfuscatedAccountId) async {
+    if (!identical(_purchase, completer) || completer.isCompleted) return;
+    PlayPurchaseResult restored;
+    try {
+      restored = await restore(obfuscatedAccountId: obfuscatedAccountId).timeout(queryTimeout);
+    } catch (error) {
+      Logger.debug('Play timeout restore failed: $error');
+      restored = const PlayPurchaseResult(PlayPurchaseOutcome.failed);
     }
+    final result = restored.outcome == PlayPurchaseOutcome.purchased || restored.outcome == PlayPurchaseOutcome.pending
+        ? restored
+        : const PlayPurchaseResult(PlayPurchaseOutcome.failed);
+    _finishFor(completer, result);
   }
 
   Future<void> _onPurchases(List<PurchaseDetails> purchases) async {
@@ -341,25 +323,19 @@ class PlayBilling {
     Future<PlayPurchaseResult>? previous;
     for (final purchase in purchases) {
       final activeCompleter = _purchase;
-      final txMs = int.tryParse(purchase.transactionDate ?? '');
-      final predatesSheet = txMs != null && txMs > 0 && txMs < _purchaseStartedAtMs;
       // Play's cancel and error updates usually name no product: they answer the open sheet.
-      final answersSheet = activeCompleter != null &&
-          !predatesSheet &&
-          (purchase.productID.isEmpty || purchase.productID == _purchaseProductId);
+      final answersSheet =
+          activeCompleter != null && (purchase.productID.isEmpty || purchase.productID == _purchaseProductId);
       switch (purchase.status) {
         case PurchaseStatus.pending:
           // Hand the token over now: the server records it (no access yet) and grants when Google clears
-          // the payment, even if the app is never opened again. Do not clear _timedOutProducts here:
-          // a pending payment can still emit a delayed purchased update later.
+          // the payment, even if the app is never opened again.
           final token = purchase.verificationData.serverVerificationData;
           if (token.isNotEmpty) unawaited(_deliver(token, purchase.productID));
           if (answersSheet) _finishFor(activeCompleter, const PlayPurchaseResult(PlayPurchaseOutcome.pending));
         case PurchaseStatus.canceled:
-          if (activeCompleter == null) _clearTimedOutProduct(purchase.productID);
           if (answersSheet) _finishFor(activeCompleter, const PlayPurchaseResult(PlayPurchaseOutcome.cancelled));
         case PurchaseStatus.error:
-          if (activeCompleter == null) _clearTimedOutProduct(purchase.productID);
           if (!answersSheet) break;
           if ((purchase.error?.message ?? '').contains('itemAlreadyOwned')) {
             _purchaseTimer?.cancel();
@@ -383,9 +359,6 @@ class PlayBilling {
               _purchaseTimer?.cancel();
             }
             unawaited(delivery.then((result) {
-              if (result.outcome == PlayPurchaseOutcome.purchased) {
-                _clearTimedOutProduct(purchase.productID);
-              }
               final settledSheet = answersSheet && _finishFor(activeCompleter, result);
               if (!settledSheet && result.outcome == PlayPurchaseOutcome.purchased) {
                 _onSubscriptionGranted?.call();
