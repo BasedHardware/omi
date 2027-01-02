@@ -68,6 +68,35 @@ async def test_server_session_list_tools() -> None:
 
 
 @pytest.mark.anyio
+async def test_failed_tool_call_is_answered_and_server_keeps_running(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*args, **kwargs):
+        raise RuntimeError("401 Client Error: Unauthorized")
+
+    monkeypatch.setenv("OMI_API_KEY", "test-key")
+    monkeypatch.setattr("mcp_server_omi.server.get_memories", refuse)
+    server = create_server()
+    client_send, server_receive = anyio.create_memory_object_stream(10)
+    server_send, client_receive = anyio.create_memory_object_stream(10)
+
+    async def run_like_serve() -> None:
+        await server.run(
+            server_receive, server_send, server.create_initialization_options(), raise_exceptions=True
+        )
+
+    with anyio.fail_after(10):
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(run_like_serve)
+            async with ClientSession(client_receive, client_send) as session:
+                await session.initialize()
+                for _ in range(2):
+                    result = await session.call_tool(OmiTools.GET_MEMORIES, {})
+                    assert result.model_dump(by_alias=True)["isError"] is True
+                    assert result.content[0].text == "401 Client Error: Unauthorized"
+                assert len((await session.list_tools()).tools) == 8
+                tg.cancel_scope.cancel()
+
+
+@pytest.mark.anyio
 async def test_execute_tool_redacts_api_key_in_logs(monkeypatch: pytest.MonkeyPatch) -> None:
     mock_logger = MagicMock(spec=logging.Logger)
     monkeypatch.setattr("mcp_server_omi.server.get_memories", lambda *args, **kwargs: [])
