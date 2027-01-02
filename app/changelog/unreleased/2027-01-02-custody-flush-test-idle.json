@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Test-only change: drains the deferred custody checkpoint in test setup so the flush test starts with an idle store. No user-facing behavior changes."
+}
