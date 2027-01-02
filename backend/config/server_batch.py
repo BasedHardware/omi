@@ -181,6 +181,18 @@ def has_audio(capture: Mapping) -> bool:
     return bool(capture.get('has_content')) and has_retained_audio(capture)
 
 
+def producer_drained(row: Mapping) -> bool:
+    # A terminating producer attests its last writer only after storage I/O settles.
+    # A new socket advances the revision. Missing tokens or a stale lease prove nothing.
+    revision = row.get('listen_audio_revision')
+    return bool(
+        revision
+        and row.get('live_archive_drained_revision') == revision
+        and row.get('listen_audio_writers') == {}
+        and not row.get('record_upload_sessions')
+    )
+
+
 def live_audio_uncommitted(capture: Mapping) -> bool:
     """A live capture holding audio whose first archive window has not committed yet.
 

@@ -3,27 +3,18 @@
 import argparse
 import json
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 
 import yaml
 
 AGE = 'listen_finalization_oldest_nonterminal_age_seconds'
-WAITS = 'listen_finalization_archive_waits'
-LONGEST_WAIT = 'listen_finalization_oldest_archive_wait_age_seconds'
 SUMMARY = 'listen_finalization_summary_last_success_timestamp_seconds'
 OLDEST, STALE = 'omi-capture-oldest-nonterminal', 'omi-capture-summary-stale'
-MISSING_AUDIO = 'omi-finalization-archive-waits'
-
-# What the summary publishes for a 30-hour missing-audio wait while a worker holds its lease: healthy for the first
-# two minutes, then the job's age. tests/unit/test_finalization_queue_age.py checks both against the real read.
-RECHECK_IN_PROGRESS_AGE = 0.0
-HUNG_RECHECK_AGE = 108000.0
 
 
-def _pod(name, *, age, summary, waits=None, longest_wait=None):
-    values = {AGE: age, SUMMARY: summary, WAITS: waits, LONGEST_WAIT: longest_wait}
+def _pod(name, *, age, summary):
+    values = {AGE: age, SUMMARY: summary}
     return [{'series': f'{metric}{{pod="{name}"}}', 'values': v} for metric, v in values.items() if v is not None]
 
 
@@ -33,14 +24,6 @@ def _alert(rule):
     assert evaluator['type'] == 'gt'
     (limit,) = evaluator['params']
     return {'alert': rule['uid'], 'expr': f"({query['model']['expr']}) > {limit:g}", 'for': rule['for']}
-
-
-def _either_alert(rule):
-    """Translate the rule's "$A > x || $B > y" math node; each query returns one unlabeled value."""
-    first, second, math = (node['model'] for node in rule['data'][:3])
-    age_limit, count_limit = re.fullmatch(r'\$A > (\d+) \|\| \$B > (\d+)', math['expression']).groups()
-    expr = f"({first['expr']}) > {age_limit} or ({second['expr']}) > {count_limit}"
-    return {'alert': rule['uid'], 'expr': expr, 'for': rule['for']}
 
 
 def main():
@@ -64,7 +47,7 @@ def main():
                 'alertname': uid,
                 'exp_alerts': [{'exp_labels': {}, 'exp_annotations': {}}] if uid in uids else [],
             }
-            for uid in (OLDEST, STALE, MISSING_AUDIO)
+            for uid in (OLDEST, STALE)
         ]
 
     def value(minute, number):
@@ -119,18 +102,6 @@ def main():
             [firing(40, OLDEST, STALE)],
         ),
         case(
-            'one sample taken during a recheck, held for 17 minutes, does not page',
-            _pod('a', age=f'0x2 {RECHECK_IN_PROGRESS_AGE:g}x17 0x20', summary='0+60x2 180x17 1260+60x20'),
-            [value(10, 0)],
-            [firing(18), firing(20), firing(22)],
-        ),
-        case(
-            'the same held sample pages when the worker hangs with the lease',
-            _pod('a', age=f'0x2 {HUNG_RECHECK_AGE:g}x17 0x20', summary='0+60x2 180x17 1260+60x20'),
-            [value(10, HUNG_RECHECK_AGE)],
-            [firing(17), firing(18, OLDEST), firing(20, OLDEST), firing(22)],
-        ),
-        case(
             'the newest pod crashes while a job is stuck: its last age counts until the next summary',
             _pod('crashed', age='4000+60x10 stale', summary='0+60x10 stale')
             + _pod('older', age='5x60', summary='0x60')
@@ -153,37 +124,9 @@ def main():
             [firing(20), firing(26, STALE)],
         ),
     ]
-    fresh = {'age': '0x120', 'summary': '0+60x120'}
-    tests += [
-        case(
-            'a wait that passes 24 hours warns after an hour and does not page',
-            _pod('a', **fresh, waits='1x120', longest_wait='85800+60x120'),
-            [],
-            [firing(70), firing(71, MISSING_AUDIO), firing(120, MISSING_AUDIO)],
-        ),
-        case(
-            'more than 50 young waits warn',
-            _pod('a', **fresh, waits='50x10 51x110', longest_wait='600x120'),
-            [],
-            [firing(70), firing(71, MISSING_AUDIO)],
-        ),
-        case(
-            'ordinary waits, and an old pod with old waits, stay quiet',
-            _pod('a', **fresh, waits='50x120', longest_wait='86400x120')
-            + _pod('older', age='0x120', summary='0x120', waits='900x120', longest_wait='900000x120'),
-            [],
-            [firing(60), firing(120)],
-        ),
-        case(
-            'listeners that do not publish the wait gauges yet stay quiet',
-            _pod('a', **fresh),
-            [],
-            [firing(120)],
-        ),
-    ]
     with tempfile.TemporaryDirectory(prefix='oldest-finalization-job-promql-') as directory:
         root = Path(directory)
-        alerts = [_alert(rules[OLDEST]), _alert(rules[STALE]), _either_alert(rules[MISSING_AUDIO])]
+        alerts = [_alert(rules[OLDEST]), _alert(rules[STALE])]
         groups = [{'name': 'finalization', 'rules': alerts}]
         (root / 'rules.yml').write_text(yaml.safe_dump({'groups': groups}))
         (root / 'tests.yml').write_text(

@@ -13,7 +13,9 @@ from uuid import uuid4
 
 from google.cloud import firestore
 
+from config import server_batch
 from database import record_projection_rebuild
+from utils.stt.pod_drain import is_draining
 from database._client import get_firestore_client, run_transactional
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
 from database.legal_holds import DestructiveOperationInProgress, LegalHoldAuthorityUnavailable, external_write_fence
@@ -122,7 +124,11 @@ def settle(uid, cid, token, *, retry_projection=False, firestore_client=None) ->
         if writers.get(token) != process:
             return False
         restored = retry_projection and _restore_projection(client, tx, uid, cid, row)
-        tx.update(ref, {WRITERS: {key: value for key, value in writers.items() if key != token}})
+        remaining = {key: value for key, value in writers.items() if key != token}
+        patch = {WRITERS: remaining}
+        if not remaining and is_draining() and server_batch.owned(row) and row.get(REVISION):
+            patch['live_archive_drained_revision'] = row[REVISION]
+        tx.update(ref, patch)
         return restored
 
     return run_transactional(client, commit)
