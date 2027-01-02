@@ -62,6 +62,7 @@ PROD_WORKER_RETAINED_LEVERS = {
     'bpp_decision_cache': 0,
     'privacy_checks_shadow': 0,
     'bpp_owner_memo_enforce': 0,
+    'disclosure_memo_shadow': 0,
     # SCA-6348: the worker runs no late-sweep reconciler or purge consumer; it stays closed.
 }
 README_TRAIN_LEVERS = ('memory_list_index_window', 'people_scan_dedupe', 'finjob_candidate_queries')

@@ -1692,6 +1692,8 @@ def test_firestore_train_preserves_monthly_reader_scope_and_cloud_run_overrides(
                     usage_month_total=100,
                     lifecycle_record_pending_head=100,
                     batch_timeliness_leader=100,
+                    # SCA-12002: compare the disclosure memo with live reads; disclosure_memo itself stays 0.
+                    disclosure_memo_shadow=100,
                 )
             if name in {'cloud_run/backend', 'cloud_run/backend-integration'}:
                 # SCA-6364: count-verified list bookmarks serve on the list-serving API roles; shadow off.

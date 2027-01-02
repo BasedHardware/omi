@@ -3962,8 +3962,11 @@ def test_generated_read_lever_manifest_is_current_and_records_unresolved_sources
         assert lever in notes
     prod_worker = generated['surfaces']['chart/prod/batch-pipeline-worker']
     integration = generated['surfaces']['runtime/prod/cloud_run/services/backend-integration']
+    # The shadow comparison covers the three API roles only. The worker keeps the default of 0.
+    assert integration['explicit']['disclosure_memo_shadow'] == 100
+    assert prod_worker['effective']['disclosure_memo_shadow'] == 0
     assert prod_worker['explicit'] == dict(
-        integration['explicit'],
+        {lever: value for lever, value in integration['explicit'].items() if lever != 'disclosure_memo_shadow'},
         usage_month_cache=0,
         usage_month_total=0,
         bpp_decision_cache=0,
