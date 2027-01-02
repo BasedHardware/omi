@@ -18,7 +18,7 @@ CustodyShadowReport _report(int remaining) => (
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  late List<({bool? on, bool take})> passes;
+  late List<({bool? on, bool read, bool take})> passes;
   late List<RegisteredEvent> events;
 
   setUp(() async {
@@ -30,8 +30,8 @@ void main() {
 
   Future<void> run(List<CustodyShadowReport?> reports, {Object? flag, bool foreground = true, int day = 20000}) =>
       CustodyShadow.run(
-        ({on, required takeCounts}) async {
-          passes.add((on: on, take: takeCounts));
+        ({on, required read, required takeCounts}) async {
+          passes.add((on: on, read: read, take: takeCounts));
           return reports.length > 1 ? reports.removeAt(0) : reports.single;
         },
         readFlag: (_) async => flag is Exception ? throw flag : flag as bool?,
@@ -56,6 +56,7 @@ void main() {
   test('a background launch reads no more history, and a pass without progress ends', () async {
     await run([_report(900)], foreground: false);
     expect(passes.where((p) => !p.take), hasLength(1));
+    expect(passes.where((p) => p.read), isEmpty);
     passes.clear();
     await run([_report(900)]);
     expect(passes.where((p) => !p.take), hasLength(2));
@@ -70,7 +71,21 @@ void main() {
     expect(passes.first.on, isNull);
   });
 
+  test('an account change during the run sends nothing', () async {
+    await CustodyShadow.run(
+      ({on, required read, required takeCounts}) async {
+        if (!takeCounts) await SharedPreferencesUtil.init();
+        return _report(0);
+      },
+      readFlag: (_) async => false,
+      emit: events.add,
+      foreground: () => true,
+    );
+    expect(events, isEmpty);
+  });
+
   test('a failing pass is swallowed', () async {
-    await CustodyShadow.run(({on, required takeCounts}) => throw StateError('locked'), readFlag: (_) async => false);
+    await CustodyShadow.run(({on, required read, required takeCounts}) => throw StateError('locked'),
+        readFlag: (_) async => false);
   });
 }

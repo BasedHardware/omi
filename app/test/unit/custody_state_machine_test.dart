@@ -159,6 +159,7 @@ void main() {
     expect(of(503), ServerVerdict.unavailable);
     expect(of(429), ServerVerdict.unavailable);
     expect(of(413), ServerVerdict.tooLarge);
+    expect(of(400, reason: 'too_many_parts'), ServerVerdict.tooLarge);
     expect(of(400), ServerVerdict.refused);
     expect(of(400, reason: 'audio_decode_failed'), ServerVerdict.undecodable);
     expect(of(401), ServerVerdict.signedOut);
@@ -205,6 +206,7 @@ void main() {
         {'synced_at': 5},
         {'synced_at': 5, 'audio_evidence': 'transcript_only', 'custody_sha256': _digest},
         {'synced_at': 5, 'audio_evidence': 'server_audio'},
+        {'synced_at': 5, 'audio_evidence': 'server_audio', 'custody_sha256': _digest, 'file_sha256': _other},
         {'synced_at': 5, 'audio_evidence': 'server_audio', 'custody_sha256': 'short'},
         {'synced_at': 5, 'custody_sha256': _digest, 'job_id': 'j', 'uploaded_at': 4},
         {'synced_at': 0, 'audio_evidence': 'server_audio', 'custody_sha256': _digest},
@@ -267,7 +269,7 @@ void main() {
       final gone = {'status': 'synced', 'synced_at': 5, 'audio_reclaimed': true, 'file_path': null};
       expect(
           walk([
-            {'storage': 'mem'},
+            {'storage': 'sdcard'},
             {},
             {'record_wait_copy': true},
             {'status': 'uploaded', 'job_id': 'j'},

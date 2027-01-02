@@ -188,7 +188,7 @@ enum ServerVerdict {
         return keptOnDevice;
       case 'audio_decode_failed':
         return undecodable;
-      case 'too_large':
+      case 'too_large' || 'too_many_parts':
         return tooLarge;
       case 'conversation_deleted':
         return conversationDeleted;
@@ -317,7 +317,7 @@ class CustodyTransition {
 const _shortWaitSeconds = 30;
 const _daySeconds = 24 * 60 * 60;
 
-bool isCustodyDigest(String? digest) => digest != null && RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(digest);
+bool isCustodyDigest(String? digest) => digest != null && RegExp(r'^[0-9a-f]{64}$').hasMatch(digest);
 
 /// The next custody of [row] after [event]. Total: every state answers every event, and an illegal
 /// one changes nothing.
@@ -392,7 +392,7 @@ CustodyTransition transition(CustodyRow row, CustodyEvent event) {
       final held = state == CustodyState.phoneOnly;
       return CustodyTransition(
           CustodyRow(held ? state : CustodyState.queued,
-              reason: held ? row.reason : CustodyReason.bytesChanged, route: row.route),
+              reason: held ? row.reason : CustodyReason.bytesChanged, route: held ? row.route : CustodyRoute.cloud),
           held ? CustodyEffect.none : CustodyEffect.upload);
 
     case ReclaimRequested():

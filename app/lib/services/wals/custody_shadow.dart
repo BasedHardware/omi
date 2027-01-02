@@ -11,7 +11,9 @@ import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 
 /// One bounded pass on the SQLite worker; [on] null leaves the stored switch as it is.
-typedef CustodyShadowPass = Future<CustodyShadowReport?> Function({bool? on, required bool takeCounts});
+/// [read] false reads no unseen rows.
+typedef CustodyShadowPass = Future<CustodyShadowReport?> Function(
+    {bool? on, required bool read, required bool takeCounts});
 
 abstract final class CustodyShadow {
   /// Operational kill switch. True stops the shadow columns and pendant ranges from being written;
@@ -27,6 +29,8 @@ abstract final class CustodyShadow {
     DateTime Function() now = DateTime.now,
   }) async {
     try {
+      final prefs = SharedPreferencesUtil();
+      final session = prefs.accountSession, identity = AnalyticsManager.identityEpoch;
       bool? killed;
       try {
         killed = await (readFlag ??
@@ -36,25 +40,27 @@ abstract final class CustodyShadow {
         // Unresolved: the store keeps its last answer.
       }
       final resumed = foreground ?? () => WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
-      var report = await pass(on: killed == null ? null : !killed, takeCounts: false);
+      var report = await pass(on: killed == null ? null : !killed, read: resumed(), takeCounts: false);
       // History is read only in the foreground. What is left waits for the next launch.
       while (report != null && report.remaining > 0 && resumed()) {
         final before = report.remaining;
-        report = await pass(on: null, takeCounts: false);
+        report = await pass(on: null, read: true, takeCounts: false);
         if (report == null || report.remaining >= before) break; // switched off, or no progress
       }
       if (killed == true || report == null) return;
 
-      final prefs = SharedPreferencesUtil();
       final day = now().millisecondsSinceEpoch ~/ Duration.millisecondsPerDay;
-      if (!AnalyticsManager.trackingEnabled ||
+      // One account's totals never go out under another's identity.
+      bool sameAccount() => session == prefs.accountSession && identity == AnalyticsManager.identityEpoch;
+      if (!sameAccount() ||
+          !AnalyticsManager.trackingEnabled ||
           !prefs.getBool('product_analytics_enabled', defaultValue: true) ||
           prefs.getInt(_lastDayKey) >= day ||
           !await prefs.saveInt(_lastDayKey, day)) {
         return;
       }
-      report = await pass(on: null, takeCounts: true);
-      if (report == null) return;
+      report = await pass(on: null, read: false, takeCounts: true);
+      if (report == null || !sameAccount()) return;
       DebugLogManager.logEvent('wal_custody_shadow', {
         'checked': report.checked,
         'mismatched': report.mismatched,
@@ -67,13 +73,14 @@ abstract final class CustodyShadow {
   }
 
   /// The `WalSqliteOp.custodyShadow` arguments for the signed-in account and its paired pendant.
-  static List<Object?> arguments(bool? on, bool takeCounts) {
+  static List<Object?> arguments(bool? on, bool read, bool takeCounts) {
     final prefs = SharedPreferencesUtil();
-    final uid = prefs.uid, device = prefs.btDevice.id;
+    final uid = prefs.uid, device = prefs.accountSavedDevice.id;
     return [
       on,
       uid.isEmpty ? null : uid,
       [if (device.isNotEmpty) device],
+      read,
       takeCounts,
     ];
   }

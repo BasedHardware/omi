@@ -179,7 +179,11 @@ Object? walSqliteWorkerHandle(Object? message) {
           path, (store) => store.stampOwnerlessCold(m[2] as int?, m[3] as String, exclude: _strings(m[4]).toSet()));
     case WalSqliteOp.custodyShadow:
       return walSqliteCustodyShadowSync(path,
-          on: m[2] as bool?, owner: m[3] as String?, pairedDevices: _strings(m[4]).toSet(), takeCounts: m[5] as bool);
+          on: m[2] as bool?,
+          owner: m[3] as String?,
+          pairedDevices: _strings(m[4]).toSet(),
+          read: m[5] as bool,
+          takeCounts: m[6] as bool);
     case WalSqliteOp.batchJournals:
       return walBatchJournals(m[2] as String);
     case WalSqliteOp.coldRows:
@@ -278,12 +282,17 @@ WalSqliteCommit walSqliteCommitSync(String path, List<Object?> changePairs, List
 
 /// One custody shadow pass (SCA-9544); null when the store is not the index or the shadow is off.
 CustodyShadowReport? walSqliteCustodyShadowSync(String path,
-    {required bool? on, required String? owner, required Set<String> pairedDevices, required bool takeCounts}) {
+    {required bool? on,
+    required String? owner,
+    required Set<String> pairedDevices,
+    required bool read,
+    required bool takeCounts}) {
   return withWalSqliteStore(path, (store) {
     if (!store.authoritative) return null;
     if (on != null) store.setCustodyShadow(on: on);
     if (!store.custodyShadowOn) return null;
-    return store.custodyShadowPass(owner: owner, pairedDevices: pairedDevices, takeCounts: takeCounts);
+    return store.custodyShadowPass(
+        owner: owner, pairedDevices: pairedDevices, limit: read ? 500 : 0, takeCounts: takeCounts);
   });
 }
 

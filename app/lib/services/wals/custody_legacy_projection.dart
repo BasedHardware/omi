@@ -9,7 +9,11 @@ CustodyRow custodyFromLegacy(Map<String, dynamic> row) {
   final path = row['file_path'];
   final job = row['job_id'] is String ? row['job_id'] as String : null;
   final digest = row['custody_sha256'];
-  final proved = row['audio_evidence'] == 'server_audio' && digest is String && isCustodyDigest(digest);
+  final fileDigest = row['file_sha256'];
+  final proved = row['audio_evidence'] == 'server_audio' &&
+      digest is String &&
+      isCustodyDigest(digest) &&
+      (fileDigest == null || fileDigest == digest);
   final onPhoneRoute = row['on_device_only'] == true;
   int seconds(String key) => row[key] is int ? row[key] as int : 0;
 
@@ -176,7 +180,9 @@ CustodyShadowStep shadowCustodyStep(CustodyRow? prior, Map<String, dynamic>? bef
     row = step.next;
   }
   // `legacySynced` and `socketSent` name what an old row cannot say; the machine has a reason.
+  // A queued reason is only history: leaving the pendant's storage is a download, not a dispute.
   final sameReason = row.reason == target.reason ||
+      target.state == CustodyState.queued ||
       target.reason == CustodyReason.legacySynced ||
       target.reason == CustodyReason.socketSent ||
       row.reason == CustodyReason.jobExpired ||

@@ -252,9 +252,9 @@ class WalFileManager {
   static Future<bool> _readSqliteStoreGate() {
     unawaited(Future<void>.delayed(const Duration(minutes: 1), () async {
       await WalSqliteStoreGate.remember();
-      await CustodyShadow.run(({on, required takeCounts}) async => _sqlitePath == null
+      await CustodyShadow.run(({on, required read, required takeCounts}) async => _sqlitePath == null
           ? null
-          : _sqliteIsolate(WalSqliteOp.custodyShadow, _sqlitePath!, CustodyShadow.arguments(on, takeCounts)));
+          : _sqliteIsolate(WalSqliteOp.custodyShadow, _sqlitePath!, CustodyShadow.arguments(on, read, takeCounts)));
     }));
     return WalSqliteStoreGate.sqliteStoreAllowed();
   }

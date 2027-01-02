@@ -1069,11 +1069,11 @@ class WalSqliteStore {
           for (final entry in counts.entries)
             if (entry.key.contains('>')) entry.key: entry.value
         },
-        // Every recording the legacy pages call waiting on the phone.
+        // What the legacy pages call waiting to leave the phone: not held, not for on-device use.
         legacyPhoneSeconds: _db
             .select(
                 "SELECT TOTAL(MAX(seconds, 0)) s FROM wals WHERE owner_uid IS ? AND resident=1 AND status='miss' "
-                "AND storage='disk' AND hold_for_user=0",
+                "AND storage='disk' AND hold_for_user=0 AND route IS NOT 'phone'",
                 [owner])
             .single['s']
             .toInt(),
@@ -1181,11 +1181,15 @@ class _CustodyShadow {
 
   /// Call once, last, inside the same transaction.
   void save() {
-    if (_nextId case final next?) _store._setMeta(WalSqliteStore._nextIdKey, '$next');
-    if (_counts.isEmpty) return;
-    final total = _store._shadowCounts();
-    _counts.forEach((key, n) => total.update(key, (sum) => sum + n, ifAbsent: () => n));
-    _store._setMeta(WalSqliteStore._shadowCountsKey, jsonEncode(total));
+    try {
+      if (_nextId case final next?) _store._setMeta(WalSqliteStore._nextIdKey, '$next');
+      if (_counts.isEmpty) return;
+      final total = _store._shadowCounts();
+      _counts.forEach((key, n) => total.update(key, (sum) => sum + n, ifAbsent: () => n));
+      _store._setMeta(WalSqliteStore._shadowCountsKey, jsonEncode(total));
+    } catch (_) {
+      // Lost counts. If SQLite itself gave up on the transaction, its COMMIT still fails.
+    }
   }
 }
 
