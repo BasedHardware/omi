@@ -12,7 +12,7 @@ import pytest
 from database import conversation_sources
 from database.conversation_markers import ConversationMarkersUnavailable
 from database._client import get_firestore_client
-from routers import action_items, conversations, folders
+from routers import action_items, conversations, folders, users
 from testing.firestore_read_budget import snapshot_reads, delta_reads
 from tests.integration.test_merge_own_audio_firestore import world as world
 from tests.integration.test_realtime_disclosure_emulator import delivery as delivery
@@ -22,6 +22,7 @@ from utils import entity_pages, review
 from utils.action_item_visibility import visible_action_items
 from utils.conversations import media_disclosure
 from utils.mcp_server.handlers import other
+from utils.other.account_gate_app import register_account_gate_handlers
 from utils.other.list_budget import ListReadBudget
 from utils.summary_context import composer_default_context as composer, composer_default_context_io as context
 from utils.sync.assignment import _donor_redirect_patch
@@ -212,6 +213,101 @@ def test_sparse_page_cost(world, api):
         assert len(read()) == 50
         # The six sparse withdrawal fields each need an independent range query.
         assert delta_reads(before).reads <= baseline + 12
+
+
+@pytest.fixture
+def recap_api(world):
+    app = FastAPI()
+    register_account_gate_handlers(app)
+    app.include_router(users.router)
+    app.dependency_overrides[users.auth.get_current_user_uid] = lambda: world.uid
+    with TestClient(app) as client:
+        yield client
+
+
+def test_recap_page_checks_live_recording_changes(world, recap_api, monkeypatch):
+    recaps = world.documents.parent.collection('daily_summaries')
+    for i in range(31):
+        key = f'card{i}'
+        store(world, key, derived=True)
+        refs = [{'id': key}, {'id': 'shared'}]
+        recaps.document(key).set(
+            dict(id=key, date=(DAY - timedelta(days=i)).date().isoformat(), conversation_refs=refs)
+        )
+    store(world, 'shared', derived=True)
+    client = get_firestore_client()
+    original = client.get_all
+    transcripts = []
+
+    def read(refs, **kwargs):
+        if 'transcript_segments' in (kwargs.get('field_paths') or ()):
+            transcripts.extend(ref.id for ref in refs)
+        return original(refs, **kwargs)
+
+    monkeypatch.setattr(client, 'get_all', read)
+
+    def page():
+        transcripts.clear()
+        response = recap_api.get('/v1/users/daily-summaries?limit=30&offset=0')
+        assert response.status_code == 200
+        return [row['id'] for row in response.json()['summaries']]
+
+    before = snapshot_reads()
+    assert page() == [f'card{i}' for i in range(30)]
+    assert delta_reads(before).reads <= 30 + 13
+    store(world, 'older', v3_audio_erased=DAY)
+    assert page() == [f'card{i}' for i in range(30)]
+    assert not transcripts
+    backing = world.documents.document('audio-card0')
+    backing.update({'is_locked': True})
+    assert page() == [f'card{i}' for i in range(1, 31)]
+    backing.update({'is_locked': False, 'v3_text_erased': DAY})
+    before = snapshot_reads()
+    assert page() == [f'card{i}' for i in range(1, 31)]
+    assert delta_reads(before).reads < 60
+    assert set(transcripts) == {'card0', 'card30', 'shared'}
+
+    markers = world.documents.parent.collection('deleted_conversations')
+    markers.document('old').set({'deleted': True})
+    assert page() == [f'card{i}' for i in range(1, 31)]
+    assert set(transcripts) == {'card0', 'card30', 'shared'}
+    world.documents.document('audio-card1').update({'claims': [span(0, 20, 'card1'), span(0, 20, 'old')]})
+    world.documents.document('card2').update({'id': 'old'})
+    assert page() == [f'card{i}' for i in range(3, 31)]
+    assert set(transcripts) == {'card0', 'card1', 'card2', 'card30', 'shared'}
+    markers.document('audio-shared').set({'deleted': True})
+    assert page() == []
+
+
+@pytest.mark.parametrize('cause', ['DeadlineExceeded', 'KeyError', 'short_once'])
+def test_recap_recording_batch_retry(world, recap_api, monkeypatch, caplog, cause):
+    store(world, 'one', derived=True)
+    world.documents.parent.collection('daily_summaries').document('one').set(
+        dict(id='one', date=DAY.date().isoformat(), conversation_refs=[{'id': 'one'}])
+    )
+    client = get_firestore_client()
+    original = client.get_all
+    attempts = []
+
+    def read(refs, **kwargs):
+        if any(ref.id == 'audio-one' for ref in refs):
+            attempts.append(kwargs['timeout'])
+            if cause == 'DeadlineExceeded':
+                raise DeadlineExceeded('private provider detail')
+            if cause != 'short_once' or len(attempts) == 1:
+                return []
+        return original(refs, **kwargs)
+
+    monkeypatch.setattr(client, 'get_all', read)
+    response = recap_api.get('/v1/users/daily-summaries?limit=30&offset=0')
+    assert attempts == [2, 2]
+    if cause == 'short_once':
+        assert response.status_code == 200
+        assert [row['id'] for row in response.json()['summaries']] == ['one']
+        return
+    assert response.status_code == 503
+    assert f'recap recording batch unavailable cause={cause}' in caplog.messages
+    assert 'private provider detail' not in caplog.text and 'audio-one' not in caplog.text
 
 
 @pytest.mark.parametrize(
