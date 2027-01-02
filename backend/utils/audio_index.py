@@ -14,11 +14,12 @@ from database import conversations as conversations_db
 from database import record_projection_rebuild as jobs
 from config import audio_archive
 from config.playback_index import read_mode
+from database.audio_timeline import COVERAGE_TOLERANCE_SECONDS, chunk_span
 from database.conversations import AudioFilesChanged
 from utils.executors import playback_inventory_executor, run_blocking
 from utils.other.audio_frame_table import io_timeout
 from utils.observability.fallback import record_fallback
-from utils.other import storage
+from utils.other import raw_audio_read, storage
 from utils.other.playback_identity import PlaybackSourceChanged, resolve_sources
 from models.playback_spans import InvalidPackedSpans, unpack_audio_file
 from utils.conversations.v3 import triggers as v3_triggers
@@ -48,6 +49,7 @@ PUBLISHED = frozenset({'filled', 'grew', 'match', 'unstamped'})
 MAX_CARD_SOURCES = 4
 LISTING_BUDGET_SECONDS = 8.0
 REGIONAL_WINDOW = 12
+NEWEST_CHUNKS = 8
 
 
 def _regional_map(project, reads, *, deadline):
@@ -169,6 +171,81 @@ def compare(stored, files, sources):
     return 'lost', 'coverage' if files else 'empty_derived'
 
 
+def _holds_all_audio(parts, files):
+    """Whether the derived parts hold every second the stored parts claim, however either is split."""
+    claimed, held = _coverage(parts)[1], _coverage(files)[1]
+    if not claimed or any(not part.get('chunk_spans') for part in parts):
+        return False
+    union = []
+    for start, end in held:
+        if union and start <= union[-1][1] + COVERAGE_TOLERANCE_SECONDS:
+            union[-1][1] = max(union[-1][1], end)
+        else:
+            union.append([start, end])
+    # Saved spans are rounded to a millisecond, so allow that much at either edge.
+    slack = COVERAGE_TOLERANCE_SECONDS * 1.5
+    return all(any(lo - slack <= start and end <= hi + slack for lo, hi in union) for start, end in claimed)
+
+
+def _superseded(uid, cid, stored, files, sources, deadline):
+    """Whether a lost list's exact old sources are all still stored behind chunks with the same time.
+
+    A list saved before encoding names raw packs. Encoding hides those packs from
+    the listing and cuts the same audio differently, so neither the keys nor the
+    fingerprint can match again. This only explains a loss. It never permits a
+    write: an ordinary sync upload can put different sound under the same time,
+    and nothing here ties the encoded bytes to the saved raw source.
+    """
+    parts = [part for part in map(_unpacked, stored) if part is not None]
+    if len(parts) != len(stored) or not _holds_all_audio(parts, files) or not audio_archive.admitted(uid, 'READ'):
+        return False
+    if deadline is None:
+        deadline = time.monotonic() + LISTING_BUDGET_SECONDS
+    # A refused pack is left out, so a list that needs it stays lost.
+    packs = raw_audio_read.list_packs(
+        storage.get_private_cloud_sync_bucket(),
+        uid,
+        cid,
+        fresh=True,
+        deadline=deadline,
+        max_count=4096,
+        refusals=[],
+        regional_map=partial(_regional_map, deadline=deadline),
+    )
+    saved_spans = set(_coverage(parts)[1])
+    encoded = []
+    for chunk in sources:
+        span = None if chunk['path'].startswith('raw-live/') else chunk_span(chunk)
+        if span:
+            end = span['start'] + span['samples'] / span['sample_rate']
+            if (round(span['start'], 3), round(end, 3)) in saved_spans:
+                encoded.append(chunk)
+    # Chunks arrive in capture order, and a new one can span exactly what an old pack
+    # did. So also try the listing before each of the newest few, and the packs alone.
+    views = []
+    for count in dict.fromkeys([*range(len(encoded), max(0, len(encoded) - NEWEST_CHUNKS), -1), 0]):
+        kept = encoded[:count]
+        fragments = raw_audio_read.uncovered_raw_packs(packs, kept)
+        views.append(sorted([*kept, *fragments], key=lambda chunk: chunk['timestamp']))
+
+    def stored_still(part, view):
+        try:
+            return bool(resolve_sources(part, view))
+        except (PlaybackSourceChanged, KeyError, TypeError, ValueError):
+            return False
+
+    return all(any(stored_still(part, view) for view in views) for part in parts)
+
+
+def _loss_reason(uid, cid, stored, files, sources, deadline, reason):
+    """Label a shadow loss. A failed diagnosis keeps the loss and its first reason."""
+    try:
+        return 'superseded_unproven' if _superseded(uid, cid, stored, files, sources, deadline) else reason
+    except Exception as error:
+        logger.warning('event=playback_index operation=diagnose exception_type=%s', _bounded_exception_type(error))
+        return reason
+
+
 def refresh(uid, cid, mode, caller, *, card_id=None, rearm=False, owner=None, deadline=None):
     """Return the disposition and only committed or previously stored metadata.
 
@@ -196,8 +273,16 @@ def refresh(uid, cid, mode, caller, *, card_id=None, rearm=False, owner=None, de
                 outcome = 'held'
                 result = row.get('audio_files') or []
                 break
+            prior = row.get('audio_files') or []
             try:
                 sources = list_sources(uid, cid, deadline=deadline)
+                files = [
+                    part.model_dump()
+                    for part in conversations_db.create_audio_files_from_chunks(uid, cid, listed_chunks=sources)
+                ]
+                comparison, compared = compare(prior, files, sources)
+                if mode == 'shadow' and compared in {'coverage', 'source_identity'}:
+                    compared = _loss_reason(uid, cid, prior, files, sources, deadline, compared)
             except (ValueError, OSError, DeadlineExceeded) as error:
                 if isinstance(error, ValueError):
                     reason = 'validation'
@@ -213,14 +298,9 @@ def refresh(uid, cid, mode, caller, *, card_id=None, rearm=False, owner=None, de
                 else:
                     raise
                 outcome = 'partial'
-                result = row.get('audio_files') or []
+                result = prior
                 break
-            files = [
-                part.model_dump()
-                for part in conversations_db.create_audio_files_from_chunks(uid, cid, listed_chunks=sources)
-            ]
-            prior = row.get('audio_files') or []
-            comparison, reason = compare(prior, files, sources)
+            reason = compared
             if mode == 'serve' and comparison in {'filled', 'grew'}:
                 try:
                     result = jobs.apply_index(uid, cid, row, generation, files)

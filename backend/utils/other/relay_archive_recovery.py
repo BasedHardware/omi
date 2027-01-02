@@ -53,8 +53,18 @@ _lock = threading.Lock()
 def validated_uncovered_packs(bucket, uid, cid, chunks, *, deadline=None, regional_map: Callable = map):
     if deadline is None:
         deadline = time.monotonic() + 20
+    # Only uncovered audio needs a proof. A pack that encoded chunks already hold in
+    # full must neither cost its manifest reads nor fail everything else if it is broken.
     packs = raw_audio_read.list_packs(
-        bucket, uid, cid, fresh=True, deadline=deadline, max_count=4096, strict=True, regional_map=regional_map
+        bucket,
+        uid,
+        cid,
+        fresh=True,
+        deadline=deadline,
+        max_count=4096,
+        strict=True,
+        regional_map=regional_map,
+        covered=raw_audio_read.covers_interval(chunks),
     )
     candidates = raw_audio_read.uncovered_raw_packs(packs, chunks)
     decoded_bytes = new_packs = 0

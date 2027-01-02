@@ -191,6 +191,12 @@ def test_regional_custody_retry_and_inventory_without_bucket_listing(remote, mon
         )
 
     assert parallel_packs() == packs
+    with monkeypatch.context() as patch:
+        for name in ('reload', 'download_as_bytes'):
+            patch.setattr(regional.blob(receipt.manifest_path), name, lambda **kwargs: pytest.fail('manifest read'))
+        everything = {'start': 999.0, 'samples': 16000 * 10, 'sample_rate': 16000}
+        covered = raw_audio_read.covers_interval([{'timestamp': 999.0, 'span': everything}])
+        assert raw_audio_read.list_packs(remote, uid, cid, fresh=True, strict=True, covered=covered) == []
     media_blob = regional.blob(receipt.path)
     digest = media_blob.stored_metadata['sha256']
     media_blob.stored_metadata['sha256'] = 'changed'
