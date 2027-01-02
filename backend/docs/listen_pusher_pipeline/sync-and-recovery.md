@@ -1150,3 +1150,5 @@ The optional string `audio_disposition` on a synchronous result or a completed j
 cleanup only for `stored` (retained originals), `covered` (committed coverage) or `silence_proved`
 (all units proven silent). An empty transcript alone is `unproved`. Missing, null and unknown
 values convey no authority to delete. Legacy transcript IDs can still acknowledge transcription.
+The phone is stricter and cleans up only after `stored`, because `covered` can rest on transcript
+coverage alone: see [Upload receipts](../../../app/lib/services/wals/CUSTODY.md#upload-receipts-sca-7843).

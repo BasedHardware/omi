@@ -88,10 +88,11 @@ Set `CONVERSATIONS_V3_PASS_BUDGET=off` on backend-sync to roll back the pass bud
 
 ## Fewer database requests per pass
 
-Two per-account experiments (default off) reduce builder work. `lean_builder_pass` batches reads and
-reduces lease bookkeeping. `outline_context_on_demand` reads account background only when needed for
-an outline. Both paths check deletion markers for every planned row, including unchanged conversations.
-See [planned row deletion checks](../listen_pusher_pipeline/changes/2027-01-02-v3-planned-row-deletion-checks.md).
+The live builder pass reads the back-off state inside its lease claim, renews the lease by age, reads the
+pending rows once and batches its source reads. One per-account experiment (default off),
+`outline_context_on_demand`, reads account background only when an outline needs it. Every pass checks
+deletion markers for every planned row, including unchanged conversations. See
+[planned row deletion checks](../listen_pusher_pipeline/changes/2027-01-02-v3-planned-row-deletion-checks.md).
 
 - Watch shares and rates per committed pass, never raw counts. These counters grow with traffic and carry no
   account label, so admitted accounts cannot be picked out: compare the whole fleet with the same hours before
@@ -232,11 +233,11 @@ than 24 hours on Home through a rebuild. The row keeps its reason (`below_word_m
 `uncertain_background_below_word_minimum`), gets the same notes as when it was hidden and owes no
 conversation-created delivery. Media and recognized background stay hidden. To roll back, set the five
 prod overlay entries to `off`; deleting them leaves the value on the service.
-Flag-store rule `pending_audio_card` (per account, default off): while the owner has audio on the server
+For an owner on v3 Home in the iOS or Android app, while audio is on the server
 that is not a conversation yet, the first default Home page of the phone app starts with one unstored
-`processing` / `transcribing` row, and `GET /v1/conversations/{id}` answers it for its id. Design, limits
-and rollout: `backend/docs/listen_pusher_pipeline/changes/2026-12-02-home-pending-audio-card.md`.
-Rollback: deactivate the rule.
+`processing` / `transcribing` row, and `GET /v1/conversations/{id}` answers it for its id. Design and
+limits: `backend/docs/listen_pusher_pipeline/changes/2026-12-02-home-pending-audio-card.md`. There is no live switch:
+to roll it back, revert and redeploy the serving image.
 A mobile capture is audio-only when the user finishes it: the transcript is produced by the
 batch pipeline afterwards. The finalization worker closes such a recording through
 `complete_server_batch_capture`, which stores `v3_manual_end_requested` for a `client_finalize` job.

@@ -41,8 +41,12 @@ A clean completion with `reason_code: conversation_deleted` ends retries and kee
 Non-storage receipts preserve existing evidence and never authorize retention or Free up space cleanup.
 
 Flutter verifies the dispatched digest before cleanup. Native Android verifies it under the batch lock.
-A 409 `record_capture_conflict` defers that file for 24 hours. Dead or expired jobs and 404/410
-clear both native job handles and leave the audio for a fresh upload.
+In the Android background worker a 409 defers that file for 24 hours across restarts, even with an
+unreadable body. Only `sync_content_in_progress` keeps the normal short retry. Dead or expired jobs and 404/410 clear both native job handles and leave the audio for a
+fresh upload. A polled `kept_on_device` also clears them and keeps the file for on-device transcription.
+
+`covered` is not proof of stored bytes: the server also sends it when only the transcript covers the
+audio. That is why `stored` alone allows cleanup.
 
 There are exactly three audio paths:
 

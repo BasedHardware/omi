@@ -4,7 +4,7 @@ from copy import copy
 import hashlib
 import json
 from datetime import datetime, timedelta, timezone
-from math import isfinite
+from math import ceil, isfinite
 
 from google.api_core.exceptions import GoogleAPICallError, RetryError
 from google.cloud.firestore_v1 import FieldFilter
@@ -16,9 +16,10 @@ from database.conversation_disclosure import DECISIONS, cut_windows, own_windows
 from database.recording_cuts import SEND_BLOCKED, recording_ids, shows_deletion
 from utils.conversations.disclosure_probes import PROBE_FIELDS, Probes
 from utils.conversations.v3 import Conflict, sync_offset, sync_repeats
-from utils.other.list_budget import ListReadBudgetExhausted
+from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 
 _MASK = (*PROBE_FIELDS, 'started_at', 'finished_at', 'owner_uid', 'recording', 'claims', 'data_protection_level')
+_MEMORY_MASK = tuple(field for field in _MASK if field != 'claims')
 _TRANSCRIPT = ('transcript_segments', 'transcript_segments_compressed')
 READ_ERRORS = (GoogleAPICallError, RetryError, TimeoutError)
 _LIMIT = 129
@@ -297,13 +298,39 @@ def evidence(
         for state in recheck['near'].values():
             fields.update(kind for (kind, _), _ in state['cuts'])
 
+    # Decoded memory sources need both cut fields. Their target windows
+    # already include claims. A prefetched 65-row probe must keep its own cap.
+    memory_budget = None
+    if (
+        isinstance(budget, ListReadBudget)
+        and budget.route == 'memories'
+        and not budget.scan_cap_enabled
+        and not cards
+        and versions is None
+        and transaction is None
+        and prefetched is None
+    ):
+        memory_budget = budget
+    probe_limit = _LIMIT if memory_budget is not None else 65
+
     def read(query, limit, field=None):
         mask = (*_MASK, *_TRANSCRIPT) if fields and (field is None or field in fields) else _MASK
+        allowed = limit
+        if memory_budget is not None:
+            mask = _MEMORY_MASK
+            allowed = min(limit, memory_budget.remaining_documents)
+            if not allowed:
+                memory_budget.mark_exhausted('documents')
+                raise ListReadBudgetExhausted('documents')
         timeout = min(2.0, budget.rpc_timeout()) if budget else 2.0
         options = {} if transaction is None else {'transaction': transaction}
-        docs = list(query.select(mask).limit(limit).stream(timeout=timeout, retry=None, **options))
+        docs = list(query.select(mask).limit(allowed).stream(timeout=timeout, retry=None, **options))
         if budget:
             budget.charge(max(1, len(docs)))
+            if len(docs) == allowed < limit:
+                # A budget-shortened full page cannot prove the end of a scan.
+                budget.mark_exhausted('documents')
+                raise ListReadBudgetExhausted('documents')
         return docs
 
     loaded = None
@@ -339,7 +366,7 @@ def evidence(
                 if prefetched is not None and versions is None and transaction is None and field in prefetched:
                     docs = prefetched[field]
                 else:
-                    docs = read(coll.where(filter=FieldFilter(field, '!=', [])), 65, field)
+                    docs = read(coll.where(filter=FieldFilter(field, '!=', [])), probe_limit, field)
             except _READ_ERRORS as error:
                 diagnostics.note_read(error)
                 if transaction is not None:
@@ -347,7 +374,7 @@ def evidence(
                 loaded.incomplete = loaded.retryable = True
                 continue
             probes.append(field)
-            overflow |= len(docs) == 65
+            overflow |= len(docs) == probe_limit
             found.update((doc.id, doc) for doc in docs)
         if not found and versions is None:
             if memo is not None:
@@ -372,6 +399,10 @@ def evidence(
                 scans[at - 1 : at + 1] = [(scans[at - 1][0], scans[at][1])]
             # Each split can cost one extra partial page, even for an empty scan.
             cap = _PAGES + len(scans) - 1
+            if memory_budget is not None:
+                # Each continuation consumes a full page. Allow one final
+                # short page per scan, all charged to the same request budget.
+                cap = ceil(memory_budget.remaining_documents / _LIMIT) + len(scans) - 1
             pages = recheck['pages'] if recheck else cap
             used = 0
             for left, right in scans:
@@ -388,8 +419,16 @@ def evidence(
                         pages = used
                         break
                     used += 1
-                    window_ids.update(doc.id for doc in docs)
-                    found.update((doc.id, doc) for doc in docs)
+                    if versions is not None:
+                        window_ids.update(doc.id for doc in docs)
+                    for doc in docs:
+                        if memory_budget is not None:
+                            # Do not retain a dense window of unrelated rows.
+                            # Keep malformed values for cut_windows to reject.
+                            data = doc.to_dict()
+                            if all(data.get(key, []) == [] for key in PROBE_FIELDS):
+                                continue
+                        found[doc.id] = doc
                     if len(docs) < _LIMIT:
                         covered += 1
                         break

@@ -130,17 +130,11 @@ def test_acquire_and_acquire_observed_allow_active_or_restored_account(strict, m
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('lean', [False, True])
-async def test_reconcile_returns_blocked_without_resurrecting_lease_or_409_retry(strict, monkeypatch, lean):
+async def test_reconcile_returns_blocked_without_resurrecting_lease_or_409_retry(strict, monkeypatch):
     strict.rows[(ACCOUNT_DELETION_COLLECTION, UID)] = {'wipe_status': 'completed'}
     monkeypatch.setattr(service.reliability_experiments, 'warm', AsyncMock())
-    monkeypatch.setattr(
-        service.reliability_experiments,
-        'enabled',
-        lambda key, _uid: lean if key == service.reliability_experiments.LEAN_BUILDER_PASS_FLAG_KEY else False,
-    )
-    monkeypatch.setattr(end_priority, 'roles', lambda *args, **kwargs: (None, None))
-    monkeypatch.setattr(store, 'backoff_state', lambda _uid: (None, None))
+    monkeypatch.setattr(service.reliability_experiments, 'enabled', lambda _key, _uid: False)
+    monkeypatch.setattr(end_priority, 'roles', lambda *args, **kwargs: (False, None))
     record_blocked = Mock()
     release = Mock()
     monkeypatch.setattr(store, 'record_blocked', record_blocked)
@@ -164,8 +158,7 @@ async def test_builder_task_returns_200_blocked_across_reconcile_branches(strict
     strict.rows[(ACCOUNT_DELETION_COLLECTION, UID)] = {'wipe_status': 'completed'}
     monkeypatch.setattr(service.reliability_experiments, 'warm', AsyncMock())
     monkeypatch.setattr(service.reliability_experiments, 'enabled', lambda _key, _uid: False)
-    monkeypatch.setattr(end_priority, 'roles', lambda *args, **kwargs: (None, None))
-    monkeypatch.setattr(store, 'backoff_state', lambda _uid: (None, None))
+    monkeypatch.setattr(end_priority, 'roles', lambda *args, **kwargs: (False, None))
     monkeypatch.setattr(service, 'background_outline_flex_enabled', lambda: True)
     monkeypatch.setattr(v3_tasks, 'settle_older_enabled', lambda _uid: True)
 

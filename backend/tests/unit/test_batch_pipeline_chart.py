@@ -676,7 +676,7 @@ def test_dispatch_grant_window_reviewed_at_60_in_production_and_only_the_cas_wri
 
 
 def test_production_workers_read_the_flag_store_the_serving_roles_read():
-    # commit_wake is decided per owner on the worker and on the serving backend: both must read one store.
+    # A rule read on the worker and on the serving backend must come from one store.
     result = render_prod()
     assert result.returncode == 0, result.stderr
     overlay = yaml.safe_load((CHART.parents[1] / 'deploy/runtime_env/prod.overlay.yaml').read_text())['overlay']

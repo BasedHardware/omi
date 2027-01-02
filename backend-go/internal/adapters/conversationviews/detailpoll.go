@@ -75,8 +75,7 @@ func (s *Store) detailBody(ctx context.Context, call apix.Call, q conversations.
 			return nil, refusal{reasonPendingAudioCard, conversations.ErrUnsupported}
 		}
 		platform := strings.ToLower(strings.TrimSpace(q.Platform))
-		enabled := s.list.cfg.ExperimentEnabled
-		if (platform == "ios" || platform == "android") && enabled != nil && enabled(ctx, call, reasonPendingAudioCard) {
+		if platform == "ios" || platform == "android" {
 			if body, err := s.pendingAudio(ctx, call, q.ID); body != nil || err != nil {
 				return body, err
 			}

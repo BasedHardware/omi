@@ -188,9 +188,9 @@ worker:
   prepareFlightEnabled: true
   projectionOutbox: true
   shadowRecoveryApiUrl: ""
-  # Omi flag store the worker reads per-owner rules from (reliability experiment
-  # commit_wake, docs/runbooks/omi-flags.md). An empty project leaves the store
-  # unconfigured: every rule reads off and the worker sends no commit wake.
+  # Omi flag store the worker reads per-owner rules from
+  # (docs/runbooks/omi-flags.md). An empty project leaves the store unconfigured:
+  # every rule reads off.
   flagStoreProject: ""
   flagStoreDatabase: ""
   # CPU strict-VAD shadow sampling percent; 0 disables the shadow (retired after workerSilenceDispositionEnabled shipped at 100%), 10/100 restore sampling.
