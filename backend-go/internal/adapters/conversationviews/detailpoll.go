@@ -7,9 +7,7 @@ import (
 	"maps"
 	"math"
 	"net/http"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -255,22 +253,17 @@ func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner s
 	if !unreadable && detailread.OwesEnrichment(row, q) {
 		return nil, false, refusal{reasonEnrichmentOwed, conversations.ErrUnsupported}
 	}
-	return s.presentDetail(tx, owner, q, row, now, unreadable)
+	return s.presentDetail(owner, q, row, now, unreadable)
 }
 
-func (s *Store) presentDetail(tx docstore.TenantReadTx, owner string, q readmodel.DetailQuery, row readmodel.Row, now time.Time, unreadable bool) (readmodel.Row, bool, error) {
+func (s *Store) presentDetail(owner string, q readmodel.DetailQuery, row readmodel.Row, now time.Time, unreadable bool) (readmodel.Row, bool, error) {
 	l := s.list
 	recap := row["id"] == any(q.ID) && detailread.LiveRecap(owner, l.cfg.LiveRecapCohort)
 	if !l.cfg.LiveRecapSet && row["id"] == any(q.ID) && cohortDecides(row, s.codec, owner) {
 		return nil, false, refuse(reasonLiveRecapUnset)
 	}
-	var admit func(readmodel.Row) (readmodel.Admission, error)
-	// read_admissions reads jobs only on the prod and dev stages (utils/sync/stage.py, OMI_ENV_STAGE).
-	if s.batchStage == "prod" || s.batchStage == "dev" {
-		admit = func(r readmodel.Row) (readmodel.Admission, error) { return s.readAdmission(tx, r, now, l.cfg.Home) }
-	}
-	row, err := detailTail(row, s.codec, owner, recap, admit, func(r readmodel.Row, a *readmodel.Admission) (readmodel.Row, error) {
-		return homeproject.DetailHold(r, a, now, l.cfg.Home)
+	row, err := detailTail(row, s.codec, owner, recap, func(r readmodel.Row) (readmodel.Row, error) {
+		return homeproject.DetailHold(r, now, l.cfg.Home)
 	})
 	return row, unreadable, err
 }
@@ -301,104 +294,17 @@ func shownCard(cards *disclosure.Cards, row readmodel.Row, q readmodel.DetailQue
 }
 
 // detailTail is the end of get_conversation_by_id (routers/conversations.py 1916-1928): the
-// live-summary block, the admission read (admit, nil off the prod and dev stages), the hold and
-// historical projection (hold), then the note-citation cleanup. No single earlier or later
+// live-summary block, the placeholder title and historical projection (hold), then the note-citation cleanup. No single earlier or later
 // position of the cleanup matches Python.
 func detailTail(r readmodel.Row, c crypt.Codec, owner string, recap bool,
-	admit func(readmodel.Row) (readmodel.Admission, error),
-	hold func(readmodel.Row, *readmodel.Admission) (readmodel.Row, error),
+	hold func(readmodel.Row) (readmodel.Row, error),
 ) (readmodel.Row, error) {
 	r = detailread.LiveSummary(r, c, owner, recap)
-	depends, err := admissionDecides(r, hold)
+	r, err := hold(r)
 	if err != nil {
-		return nil, err
-	}
-	var a *readmodel.Admission
-	if depends && admit != nil {
-		state, readErr := admit(r)
-		if readErr != nil {
-			return nil, readErr
-		}
-		if state != "" {
-			a = &state
-		}
-	}
-	if r, err = hold(r, a); err != nil {
 		return nil, err
 	}
 	return detailread.PresentNoteSections(r), nil
-}
-
-// admissionDecides reports whether the hold answers differently for an admitted row, which is
-// where Python's answer reads the row's batch jobs. The hold applies an admission only where
-// transcribing_hold._pending_admission holds, so Go reads at most where Python reads.
-// Python evaluates that predicate on every stage (read_admissions, before its stage check), so
-// a raise there is the request's raise on every stage.
-func admissionDecides(r readmodel.Row, hold func(readmodel.Row, *readmodel.Admission) (readmodel.Row, error)) (bool, error) {
-	plain, err := hold(r, nil)
-	if err != nil {
-		return false, err
-	}
-	want, err := json.Marshal(plain)
-	if err != nil {
-		return false, err
-	}
-	for _, state := range []readmodel.Admission{"processing", "allowance_held"} {
-		admitted, err := hold(r, &state)
-		if err != nil {
-			return false, err
-		}
-		have, err := json.Marshal(admitted)
-		if err != nil {
-			return false, err
-		}
-		if string(have) != string(want) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-// readAdmission is transcribing_hold.read_admissions for one detail row: the owner's batch jobs
-// for it (database/batch_pipeline_admission_view.read_jobs, at most 256), then _admission over
-// them. Where Python degrades on a failed read Go refuses: Go's failure does not prove Python's.
-func (s *Store) readAdmission(tx docstore.TenantReadTx, r readmodel.Row, now time.Time, cfg readmodel.HomeConfig) (readmodel.Admission, error) {
-	const maxJobReads = 256
-	// Go reads a job clock Firestore lacks as 0, which Python's _recent tells apart only when the
-	// window reaches back to the epoch; there Go cannot prove the answer.
-	window := maxAgeSeconds(cfg)
-	id, ok := r["id"].(string)
-	if !ok || id == "" || window >= float64(now.Unix()) {
-		return "", refuse(reasonAdmissionUnread)
-	}
-	jobs, err := tx.BatchAdmissionJobs(s.batchStage, []string{id}, maxJobReads)
-	if err != nil {
-		return "", refuse(reasonAdmissionUnread)
-	}
-	if len(jobs) == maxJobReads {
-		// A truncated chunk cannot establish that all matching siblings were considered.
-		return "", nil
-	}
-	return readmodel.Admission(admission(jobs, now, window)), nil
-}
-
-// pyIntLiteral is what Python's int() accepts from an environment string.
-var pyIntLiteral = regexp.MustCompile(`^[+-]?[0-9]+(_[0-9]+)*$`)
-
-// maxAgeSeconds is config/home.py home_transcription_max_age_seconds: an int above 0, else 86400.
-// Python's int has no bound, so a value past int64 stays large rather than falling back.
-func maxAgeSeconds(cfg readmodel.HomeConfig) float64 {
-	const fallback = 86400
-	raw, set := cfg["HOME_TRANSCRIPTION_MAX_AGE_SECONDS"]
-	raw = strings.TrimSpace(raw)
-	if !set || !pyIntLiteral.MatchString(raw) {
-		return fallback
-	}
-	// The literal is valid, so the only error is range, where ParseFloat answers ±Inf.
-	if n, err := strconv.ParseFloat(strings.ReplaceAll(raw, "_", ""), 64); (err == nil || math.IsInf(n, 1)) && n > 0 {
-		return n
-	}
-	return fallback
 }
 
 func orMissing(err error) error {

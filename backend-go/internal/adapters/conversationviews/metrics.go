@@ -52,11 +52,11 @@ func routeReasons() map[string][]string {
 		routeList: append([]string{
 			conversations.ReasonQueryInvalid, conversations.ReasonDateOffset, conversations.ReasonCursorPartial,
 			conversations.ReasonCompactRows, reasonCutoffMissing, reasonPendingAudioList, reasonRedisUnset,
-			reasonAdmissionUnread, reasonTranscript, reasonRowprepRaises,
+			reasonTranscript, reasonRowprepRaises,
 		}, classifiedReasons()...),
 		routeDetail: append([]string{
 			reasonPendingAudioCard, reasonPendingAudioRead, reasonEnrichmentOwed, reasonPaidLockHeal, reasonLiveRecapUnset,
-			reasonAdmissionUnread, reasonIDUnaddressable, reasonSubscription, reasonSubscriptionUnread,
+			reasonIDUnaddressable, reasonSubscription, reasonSubscriptionUnread,
 			reasonTranscript, reasonRowprepRaises, reasonDeletionUnread, reasonPairingUnknown,
 		}, classifiedReasons()...),
 	}

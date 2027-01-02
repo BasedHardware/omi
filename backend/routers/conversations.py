@@ -66,7 +66,7 @@ from config.firestore_read_levers import lever_enabled
 from config.refactor_modes import default_on
 from config import reliability_experiments
 from config import play_billing as play_billing_config
-from utils.conversations import historical_projection, home_step, transcribing_hold, transcript_preview, wider_delete
+from utils.conversations import historical_projection, home_step, home_titles, transcript_preview, wider_delete
 from utils.conversations.list_filters import aware_datetime, reject_oversized_filter
 from database.vector_db import (
     delete_action_item_vector,
@@ -1478,9 +1478,7 @@ def _prepare_reprocess(
         raise HTTPException(status_code=409, detail='Conversation finalization is in progress')
     if app_id and historical_tier.is_historical(conversation):
         raise HTTPException(status_code=400, detail='Historical conversations can only be reprocessed with Omi notes')
-    pending = conversation_retry.pending_transcript(conversation)
-    if pending is not None:
-        return pending
+    conversation_retry.pending_transcript(conversation)
     try:
         card = read_card(uid, conversation_id, conversation, for_notes=True)
         cut = cut_view(card)
@@ -1498,7 +1496,6 @@ def _prepare_reprocess(
                 raise _restore_retry_http_exception() from error
         _release_reprocess_slot(uid, rate_limit_expiry)
         return cut
-    from database import processing_attention as attention_db
 
     explicit_app = _validate_reprocess_app_selection(uid, app_id) if app_id else None
     historical_slots = historical_projection.admit_reprocess(uid, conversation_id, conversation)
@@ -2131,7 +2128,6 @@ def get_conversations(
                     log=logger,
                 )
         check_finish_deadline()
-        admissions = transcribing_hold.read_admissions(uid, rows, budget=finish_budget)
         history = history_gate.HistoryGate(uid)
         # Take deletion evidence at disclosure time, never from an earlier account snapshot.
         prefetched = {}
@@ -2167,15 +2163,12 @@ def get_conversations(
             row = views.get(stored.get('id'), stored)
             if row is None:
                 continue
-            projected = history.row(
-                historical_projection.project(
-                    transcribing_hold.project(
-                        home_step.project(v3_sync_repeats.as_served(row), show_held=show_held),
-                        home_list=True,
-                        admission=admissions.get(row.get('id')),
-                    )
-                )
+            wire = home_step.project(v3_sync_repeats.as_served(row), show_held=show_held)
+            wire = home_titles.placeholder_title_wire(
+                wire,
+                label_recording=home_step.home_step_projection_enabled() and wire.get('home_step') == home_step.READY,
             )
+            projected = history.row(historical_projection.project(wire))
             if wall_budget:
                 redact_conversations_for_list([projected])
                 check_finish_deadline()
@@ -2572,11 +2565,8 @@ def _present_detail(uid: str, conversation_id: str, conversation: dict) -> dict:
     conversation.pop(v3_policy.EARLY_NAME, None)
     if preview:
         conversation['live_summary'] = preview
-    admission = transcribing_hold.read_admissions(uid, [conversation]).get(conversation.get('id'))
     return present_generated_note_sections(
-        historical_projection.project(
-            transcribing_hold.project(v3_sync_repeats.as_served(conversation), admission=admission)
-        )
+        historical_projection.project(home_titles.placeholder_title_wire(v3_sync_repeats.as_served(conversation)))
     )
 
 
@@ -4190,7 +4180,9 @@ def set_conversation_starred(conversation_id: str, starred: bool, uid: str = Dep
             raise HTTPException(status_code=404, detail='Conversation not found')
     return {
         "status": "Ok",
-        "conversation": transcribing_hold.project(v3_sync_repeats.as_served(_mutation_view(uid, conversation_id))),
+        "conversation": home_titles.placeholder_title_wire(
+            v3_sync_repeats.as_served(_mutation_view(uid, conversation_id))
+        ),
     }
 
 
@@ -4222,7 +4214,7 @@ def get_shared_conversation_by_id(conversation_id: str, response: Response):
     visibility = conversation.get('visibility', ConversationVisibility.private)
     if not visibility or visibility == ConversationVisibility.private:
         raise HTTPException(status_code=404, detail="Conversation is private")
-    conversation = deserialize_conversation(transcribing_hold.project(v3_sync_repeats.as_served(conversation)))
+    conversation = deserialize_conversation(home_titles.placeholder_title_wire(v3_sync_repeats.as_served(conversation)))
 
     # Fetch people data for speaker names
     person_ids = conversation.get_person_ids()
@@ -4331,7 +4323,7 @@ async def _search_exact_conversation_reference(
     if exact_page != 1:
         conversations = []
     if not candidates_only:
-        conversations = [transcribing_hold.project(v3_sync_repeats.as_served(row)) for row in conversations]
+        conversations = [home_titles.placeholder_title_wire(v3_sync_repeats.as_served(row)) for row in conversations]
         redact_conversations_for_list(conversations)
     return {
         'items': conversations[:exact_per_page],
@@ -4412,7 +4404,7 @@ async def _browse_speaker_conversations(
             browse_results['total_pages'] = browse_page
     except paid_lock_recovery.RecoveryUnavailable as error:
         raise tag_raise_site(_PaidLockRecoveryUnavailable(), 'conversation_search_recovery_unavailable') from error
-    browse_results['items'] = [transcribing_hold.project(row) for row in browse_results['items']]
+    browse_results['items'] = [home_titles.placeholder_title_wire(row) for row in browse_results['items']]
     redact_conversations_for_list(browse_results['items'])
     return browse_results
 
@@ -4731,7 +4723,7 @@ async def _search_conversation_page(
         conversations = attach_match_snippets_to_conversations(conversations, search_request.query)
     if candidates_only:
         return {**search_results, 'items': conversations}
-    conversations = [transcribing_hold.project(row) for row in conversations]
+    conversations = [home_titles.placeholder_title_wire(row) for row in conversations]
     redact_conversations_for_list(conversations)
     search_results['items'] = conversations
     # Recompute total_pages from the effective (clamped) pagination the search actually ran with, not the

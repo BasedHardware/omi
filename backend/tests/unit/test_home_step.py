@@ -41,7 +41,7 @@ def minimum(title='Mm-hmm.', **updates):
         (minimum(starred=True, summary_blocked_reason='content_below_floor'), 'ready'),
         (minimum(finalization_status='dead_letter'), 'failed'),
         (minimum(summary_retryable=True), 'failed'),
-        (row(structured={'title': '', 'overview': ''}), 'transcribing'),
+        (row(structured={'title': '', 'overview': ''}), 'noise'),
         (row(status='processing', structured={'title': '', 'overview': ''}), 'transcribing'),
         (row(status='processing'), 'writing_notes'),
         (row(status='in_progress'), None),
@@ -161,22 +161,6 @@ def test_davids_settled_junk_rows_are_noise(title, seconds):
     assert home_step.classify(home_titles.neutralize_minimum_title(data)) == 'noise'
 
 
-@pytest.mark.parametrize('age_hours,expected', [(1, 'transcribing'), (3, 'transcribing'), (25, 'failed')])
-@pytest.mark.parametrize('queue_hold', ['true', 'false'])
-def test_unstamped_empty_capture_cannot_stay_processing_forever(monkeypatch, age_hours, expected, queue_hold):
-    monkeypatch.setenv('HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED', queue_hold)
-    if queue_hold == 'false' and age_hours >= 2:
-        expected = 'failed'
-    finished = NOW - timedelta(hours=age_hours)
-    data = row(
-        structured={'title': '', 'overview': ''},
-        created_at=finished,
-        started_at=finished - timedelta(seconds=11),
-        finished_at=finished,
-    )
-    assert home_step.classify(data) == expected
-
-
 EMPTY_REASONS = sorted(EMPTY_BLOCKED_REASONS)
 
 
@@ -264,20 +248,6 @@ def test_summary_output_stays_visible_with_kill_switch_off(monkeypatch, reason):
         summary_blocked_reason=reason,
     )
     assert home_step.classify(data) == 'ready'
-
-
-@pytest.mark.parametrize('hours,expected', [(1, 'transcribing'), (-1, 'failed')])
-@pytest.mark.parametrize('queue_hold', ['true', 'false'])
-def test_stamped_batch_capture_follows_its_deadline(monkeypatch, hours, expected, queue_hold):
-    monkeypatch.setenv('HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED', queue_hold)
-    if queue_hold == 'true':
-        expected = 'transcribing'
-    data = row(
-        structured={'title': '', 'overview': ''},
-        record_lane_owner='batch_sync_v1',
-        home_transcription_deadline_at=NOW + timedelta(hours=hours),
-    )
-    assert home_step.classify(data) == expected
 
 
 @pytest.mark.parametrize('value', ['off', 'false', '0', 'no'])
@@ -482,33 +452,9 @@ def test_processing_kill_switch_omits_field_and_does_not_count(monkeypatch):
     assert metric._value.get() == before
 
 
-@pytest.mark.parametrize('presentation', ['on', 'off'])
-def test_legacy_capture_heals_without_presentation_gate(monkeypatch, presentation):
-    monkeypatch.setenv('HOME_TRANSCRIPTION_PRESENTATION_GATE', presentation)
-    empty = row(structured={'title': '', 'overview': ''}, finished_at=NOW - timedelta(hours=3))
-    assert home_step.classify(empty) == 'transcribing'
-    monkeypatch.setenv('HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED', 'off')
-    assert home_step.classify(empty) == 'failed'
-
-
 def test_terminal_batch_row_still_fails():
     empty = row(status='failed', structured={'title': '', 'overview': ''}, finished_at=NOW)
     assert home_step.classify(empty) == 'failed'
-
-
-@pytest.mark.parametrize('finished', [None, 'invalid'])
-def test_queue_hold_off_keeps_the_original_finished_at_only_legacy_bound(monkeypatch, finished):
-    monkeypatch.setenv('HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED', 'false')
-    empty = row(structured={'title': '', 'overview': ''}, finished_at=finished, created_at=NOW - timedelta(hours=3))
-    assert home_step.classify(empty) == 'transcribing'
-
-
-@pytest.mark.parametrize('age,expected', [(3, 'transcribing'), (25, 'failed')])
-@pytest.mark.parametrize('clock', ['created_at', 'home_transcription_pending_at'])
-def test_unstamped_wait_uses_server_clock_not_offline_capture_age(age, expected, clock):
-    empty = row(structured={'title': '', 'overview': ''}, finished_at=NOW - timedelta(days=16), created_at=None)
-    empty[clock] = (NOW - timedelta(hours=age)).isoformat()
-    assert home_step.classify(empty) == expected
 
 
 @pytest.fixture(scope='module')
@@ -587,3 +533,80 @@ def test_a_blocked_row_level_stand_in_stays_noise(monkeypatch, blocked, empty_no
     )
     assert home_step.classify(stamped) == 'noise'
     assert home_step.classify({**stamped, 'summary_blocked_reason': None}) == 'ready'
+
+
+@pytest.mark.parametrize(
+    "fields,hidden",
+    [
+        ({}, True),
+        ({"transcript_segments": [{"text": " "}]}, True),
+        ({"transcript_segments": [{"text": "hello"}]}, False),
+        ({"structured": {"title": "Meeting"}}, False),
+        ({"user_title": "My recording"}, False),
+        ({"go_recording_state": "transcribing"}, False),
+        ({"structured": {"title": "Discussion notes"}}, True),
+        ({"structured": {"action_items": [{"description": "Call Ana"}]}}, False),
+        ({"starred": True}, False),
+        ({"has_photos": True}, False),
+        ({"folder_user_set": True}, False),
+    ],
+)
+def test_legacy_recording_visibility(fields, hidden):
+    data = {"status": "completed", "record_lane_owner": "batch_live_v1", **fields}
+    assert home_titles.hidden_legacy_recording(data) is hidden
+
+
+_PLACEHOLDER_AT = datetime.now(timezone.utc) - timedelta(hours=25)
+
+
+def _expired_placeholder(**changes):
+    return {
+        'id': 'empty',
+        'status': 'in_progress',
+        'record_lane_owner': 'batch_live_v1',
+        'has_content': False,
+        'server_batch_audio_received': True,
+        'created_at': _PLACEHOLDER_AT,
+        'episode_transcription_pending_at': _PLACEHOLDER_AT,
+        'episode_transcription_deadline_at': _PLACEHOLDER_AT + timedelta(hours=2),
+        'transcript_segments': [],
+        'structured': {'title': '', 'overview': ''},
+        **changes,
+    }
+
+
+@pytest.mark.parametrize('owner', ['batch_live_v1', 'batch_sync_v1'])
+def test_expired_legacy_placeholder_is_hidden_from_lists_and_settled_elsewhere(owner):
+    from database.conversations import is_visible_conversation
+
+    row = _expired_placeholder(record_lane_owner=owner)
+    before = {**row, 'structured': dict(row['structured'])}
+    assert not is_visible_conversation(row, presentation=True)
+    assert home_step.classify(row) == 'noise'
+    for wire in (home_step.project(row), home_titles.placeholder_title_wire(row)):
+        assert (wire['status'], wire['home_step'], wire['structured']['title']) == ('completed', 'noise', 'No summary')
+        assert wire['summary_retryable'] is False
+    assert row == before
+
+
+@pytest.mark.parametrize('state', ['open', 'sealed', 'transcribing', 'held', 'words_saved'])
+@pytest.mark.parametrize('reads', ['true', 'false'])
+def test_go_owned_in_progress_row_is_never_settled_as_a_legacy_placeholder(monkeypatch, state, reads):
+    from database.conversations import is_visible_conversation
+
+    monkeypatch.setenv('GO_RECORDING_STATE_READS', reads)
+    row = _expired_placeholder(go_recording_state=state)
+    assert not home_titles.expired_legacy_placeholder(row)
+    assert is_visible_conversation(row, presentation=True)
+    for wire in (home_step.project(row), home_titles.placeholder_title_wire(row)):
+        assert wire['status'] == 'in_progress' and wire['structured'] == row['structured']
+
+
+def test_legacy_placeholder_reads_every_field_its_rule_needs():
+    used = {'go_recording_state', 'status', 'record_lane_owner', 'has_content', 'finalization_status'}
+    used |= {'server_batch_audio_start', 'server_batch_audio_end', 'server_batch_audio_received'}
+    used |= {'server_batch_audio_closed', 'summary_due_at'}
+    used |= {f'{p}_transcription_{s}' for p in ('home', 'episode') for s in ('pending_at', 'deadline_at')}
+    # List masks carry these three themselves, and leave out the transcript.
+    used |= set(home_titles._LEGACY_WORK_FIELDS) - {'transcript_segments', 'deleted', 'discarded', 'sync_merged_into'}
+    assert used <= set(home_titles.READ_FIELDS)

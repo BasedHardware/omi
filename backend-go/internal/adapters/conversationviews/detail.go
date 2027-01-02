@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"log/slog"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
@@ -42,7 +41,6 @@ type Store struct {
 	speechHistory func(context.Context, apix.Call) (string, bool)
 	docs          *docstore.Store
 	batchStage    string
-	log           *slog.Logger
 	codec         crypt.Codec
 	shares        ShareIndex
 	recordings    RecordingObjects
@@ -123,7 +121,7 @@ type storedDetail struct {
 	assignments           any
 	assignmentsCompressed any
 
-	wait      captureWait
+	failed    bool
 	retryable *bool
 	coverage  string
 	client    any
@@ -171,25 +169,19 @@ func (s *Store) readDetail(ctx context.Context, call apix.Call, query conversati
 		if err != nil {
 			return err
 		}
-		wait := row.wait
-		row.wait = captureWait{}
 		detail, err = s.decodeOwnerDetail(owner, row, version, includeDiscarded)
 		if err != nil {
 			return err
 		}
-		row.ownerFields(&detail, wait)
+		row.ownerFields(&detail)
 		if row.readablePhotos() {
 			detail.Photos, err = readPhotos(tx, []string{"conversations", id}, min(500, budget.MaxDocuments-budget.Charged), row.photoAllowed)
 		}
 		if err != nil {
 			return err
 		}
-		if wait.present(&detail, row, query.Now) {
-			rows := []Detail{detail}
-			s.admissions(tx, rows, map[string]string{id: row.UserTitle}, query.Now)
-			detail = rows[0]
-		}
-		return err
+		applyHoldTitle(&detail, row)
+		return nil
 	})
 	if err != nil {
 		return Detail{}, err
@@ -406,8 +398,7 @@ func (s *Store) decodeListRow(owner string, row storedDetail, version time.Time,
 }
 
 func (s *Store) project(owner string, row storedDetail, version time.Time) (Detail, error) {
-	if row.BridgePending != nil ||
-		row.RelevanceDecision != nil || !row.wait.deadline.IsZero() {
+	if row.BridgePending != nil || row.RelevanceDecision != nil {
 		return Detail{}, ErrUnsupported
 	}
 	return s.projectFields(owner, row, version)

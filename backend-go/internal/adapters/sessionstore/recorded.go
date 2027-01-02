@@ -34,7 +34,7 @@ const setAside = `(c.state='failed' AND c.authorized_at IS NULL AND c.allowance_
 const oneIPhone = `COALESCE(c.metadata->>'client_device_id' ~ '^ios_[0-9a-f]{8}$' AND c.metadata->>'client_device_id'<>'ios_e3b0c442',false)`
 
 const dated = `(c.kind='external_upload' AND ` + oneIPhone + ` AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false)
- AND NOT COALESCE(c.metadata ?| ARRAY['already_recorded','journal_generation','journal_content','hold_content'],false))`
+ AND NOT COALESCE(c.metadata ?| ARRAY['already_recorded','journal_content','hold_content'],false))`
 
 // setAsideSQL settles repeats as an ended hold does, so that nothing waits for them.
 // Unlike an ended hold they stay closed.

@@ -112,7 +112,7 @@ func TestEnhancedPartsParity(t *testing.T) {
 					return decodeErr
 				}
 				want.Protection, want.Compressed = "enhanced", true
-				row.ownerFields(&want, row.wait)
+				row.ownerFields(&want)
 				if !sameProjection(t, got, want) {
 					t.Fatal("enhanced owner detail differs from inline")
 				}

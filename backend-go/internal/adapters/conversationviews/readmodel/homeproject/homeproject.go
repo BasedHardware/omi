@@ -1,11 +1,11 @@
 // Package homeproject is the Home presentation of a prepared conversation row (SCA-9191, C10).
 //
 // ListRow is the list route's per-row finish step in Python's order: home_step.project,
-// transcribing_hold.project (home_list=True), historical_projection.project,
+// home_titles.placeholder_title_wire (home_list=True), historical_projection.project,
 // render.redact_conversation_for_list, then the router's locked-row
 // home_list_transcript_evidence pop. DetailHold is the detail route's
-// transcribing_hold.project and historical_projection.project. Both are pure: they read
-// only the row, the admission, the clock value and the environment map they are given,
+// home_titles.placeholder_title_wire and historical_projection.project. Both are pure: they read
+// only the row, the clock value and the environment map they are given,
 // and never change the row they receive.
 //
 // Python's datetimes carry microseconds, so every time this package compares is truncated
@@ -49,8 +49,6 @@ const (
 	// LEGACY_TRANSCRIPTION_SECONDS and SETTLING_MAX_HOLD_SECONDS.
 	legacyTranscriptionSeconds = 2 * 60 * 60
 	settlingMaxHoldSeconds     = 2 * 60 * 60
-	// The largest POSIX second datetime.fromtimestamp accepts (9999-12-31T23:59:59Z).
-	maxPythonTimestamp = 253402300799
 )
 
 // ConfigKeys are the environment variables ListRow and DetailHold read from HomeConfig.
@@ -93,7 +91,7 @@ func ListRow(r readmodel.Row, in readmodel.ListRowInputs) (readmodel.Served, err
 	p := newProjector(in.Config, in.Now)
 	row := cloneMap(r)
 	p.homeStep(row, in.ShowHeld)
-	p.holdProject(row, true, in.Admission)
+	p.titleProject(row, p.cfg.stepEnabled && row[keyHomeStep] == stepReady)
 	p.historical(row)
 	p.redactForList(row)
 	if p.err != nil {
@@ -110,6 +108,9 @@ func (p *projector) homeStep(row map[string]any, showHeld bool) {
 	if p.projectRecording(row) {
 		return
 	}
+	if p.settleLegacyPlaceholder(row) {
+		return
+	}
 	step := p.classify(row, showHeld)
 	if step == stepReady {
 		// home_latency.observe tests record_lane_owner against a set.
@@ -118,31 +119,28 @@ func (p *projector) homeStep(row map[string]any, showHeld bool) {
 	if step != "" {
 		row[keyHomeStep] = step
 	}
-	p.emptyCaptureProject(row)
 	p.legacyEmptyWire(row, step == stepNoise)
 }
 
-// CardHold applies transcribing_hold.project to a caller-owned card and its
+// CardHold applies home_titles.placeholder_title_wire to a caller-owned card and its
 // structured map. Cards do not run detail history or load job admissions.
 func CardHold(row readmodel.Row, now time.Time, cfg readmodel.HomeConfig) error {
-	// Cards only share the recording switch with the list and detail projections.
-	p := newProjector(nil, now)
-	p.cfg.recordingReads = defaultOn(cfg, "GO_RECORDING_STATE_READS")
-	p.holdProject(row, false, nil)
+	p := newProjector(cfg, now)
+	p.titleProject(row, false)
 	if p.err != nil {
 		return p.err
 	}
 	return nil
 }
 
-// DetailHold is the detail route's transcribing hold and historical projection. It returns
+// DetailHold is the detail route's placeholder title and historical projection. It returns
 // a *RaiseError where Python raises.
 func DetailHold(
-	r readmodel.Row, a *readmodel.Admission, now time.Time, cfg readmodel.HomeConfig,
+	r readmodel.Row, now time.Time, cfg readmodel.HomeConfig,
 ) (readmodel.Row, error) {
 	p := newProjector(cfg, now)
 	row := cloneMap(r)
-	p.holdProject(row, false, a)
+	p.titleProject(row, false)
 	p.historical(row)
 	if p.err != nil {
 		return nil, p.err
@@ -266,9 +264,6 @@ func (p *projector) classify(row map[string]any, showHeld bool) string {
 	if !p.cfg.stepEnabled {
 		return ""
 	}
-	if p.emptyCaptureApplies(row) {
-		return stepNoise
-	}
 	status := row[keyStatus]
 	structured := p.structuredGet(row)
 	titled := strNonBlank(structured[keyTitle])
@@ -283,13 +278,6 @@ func (p *projector) classify(row map[string]any, showHeld bool) string {
 	}
 	if strNonBlank(row["user_title"]) || userCurated(row) {
 		return stepReady
-	}
-	if p.holdApplies(row) {
-		// Python evaluates deadline(row) before it looks at failed(row).
-		if deadline := p.deadline(row); holdFailed(row) || !p.now.Before(deadline) {
-			return stepFailed
-		}
-		return stepTranscribing
 	}
 	return p.classifyCompleted(row, structured, titled, showHeld)
 }
@@ -324,16 +312,7 @@ func (p *projector) classifyCompleted(row, structured map[string]any, titled, sh
 		return p.classifyProvisional(row, structured, showHeld)
 	}
 	if !titled && !strNonBlank(structured["overview"]) && !truthy(row[keyTranscripts]) {
-		seconds := float64(legacyTranscriptionSeconds)
-		anchor, ok := asTime(row["finished_at"])
-		if p.cfg.queueHold {
-			seconds = float64(p.cfg.transcriptionMaxAge)
-			anchor, ok = p.waitStartedAt(row, homePrefix)
-		}
-		if ok && p.olderThan(anchor, seconds) {
-			return stepFailed
-		}
-		return stepTranscribing
+		return stepNoise
 	}
 	return stepReady
 }

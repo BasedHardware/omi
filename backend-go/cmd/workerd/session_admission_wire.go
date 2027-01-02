@@ -48,7 +48,7 @@ func (wire sessionAdmissionWire) validRepeat() bool {
 		}
 	}
 	return !slices.ContainsFunc(wire.Chunks, func(c sessionAudioWire) bool {
-		return c.Meta.EngineEpoch != wire.Epoch || c.Meta.JournalGeneration != nil || c.Meta.HoldContent != ""
+		return c.Meta.EngineEpoch != wire.Epoch || c.Meta.HoldContent != ""
 	})
 }
 

@@ -206,7 +206,6 @@ def reprocess_refusal(monkeypatch):
     monkeypatch.setattr(conv_router, '_get_valid_conversation_by_id', lambda *a, **kw: dict(row))
     monkeypatch.setattr(conv_router.conversations_db, 'is_soft_deleted', lambda conversation: False)
     monkeypatch.setattr(conv_router, 'python_owns_finalization', lambda conversation: True)
-    monkeypatch.setattr(conv_router.transcribing_hold, 'retry_pending', lambda conversation: False)
     monkeypatch.setattr(conv_router.historical_projection, 'admit_reprocess', lambda *a, **kw: [])
     monkeypatch.setattr(conv_router.historical_projection, 'release', lambda *a, **kw: None)
     monkeypatch.setattr(conv_router, 'deserialize_conversation', lambda conversation: SimpleNamespace(language='en'))

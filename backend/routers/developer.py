@@ -126,7 +126,7 @@ from utils import external_list_reads as external_lists
 from utils import external_polling_cache as polling_cache
 from utils.developer_item_reads import project_structured_defaults, read_conversation_item, redact_developer_summaries
 from utils.batch_pipeline.realtime_webhooks import dispatch_uploaded_transcript
-from utils.conversations import history_gate, media_disclosure, search_disclosure, transcribing_hold
+from utils.conversations import history_gate, media_disclosure, search_disclosure, home_titles
 from utils.conversations.retry_unreadable import retry_if_unreadable
 from utils.conversations.cloud_sync import setting_at_creation
 from utils.conversations.deleted_upload import remove_deleted_upload_or_retry
@@ -1681,7 +1681,7 @@ def get_conversations(
                         "source",
                         "geolocation",
                         "folder_id",
-                        *transcribing_hold.READ_FIELDS,
+                        *home_titles.READ_FIELDS,
                     ],
                     **budget_kwargs,
                 )
@@ -1753,7 +1753,7 @@ def get_conversations(
             and (not include_transcript or readable_list_transcript(conv, 'developer'))
         ]
 
-        unlocked_conversations = [transcribing_hold.project(row) for row in unlocked_conversations]
+        unlocked_conversations = [home_titles.placeholder_title_wire(row) for row in unlocked_conversations]
         for conv in unlocked_conversations:
             conv.update(conversation_participants(conv, include_display=False))
             conv['transcript_included'] = include_transcript

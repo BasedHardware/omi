@@ -5089,17 +5089,6 @@ FIELD_SITES = {
     ],
     'utils/workers/consumer.py': [('http_response', 'status', 'result.outcome.value', ('reason', 'status'))],
     'utils/workers/retry.py': [('retry_response', 'status', "'retry'", ('reason', 'status'))],
-    'utils/conversations/transcribing_hold.py': [
-        ('project', 'status', "'completed' if status == 'failed' else status", ('status', 'structured')),
-        # Current same-owner job evidence changes only the list/detail wire copy.
-        ('project', 'status', "'processing'", ('status', 'structured', 'summary_retryable', 'transcription_admission')),
-        # API response only; never sent to a lifecycle persistence helper.
-        ('retry_wire', 'status', "'processing'", ('home_step', 'status', 'structured', 'summary_retryable')),
-    ],
-    'utils/conversations/empty_capture.py': [
-        # Expired-placeholder wire copy, not a stored terminal transition.
-        ('project', 'status', "'completed'", ('status', 'structured', 'summary_retryable')),
-    ],
     'utils/conversations/pre_pairing_quarantine.py': [
         # Pre-pairing quarantine settles a V3-derived row in one pass with zero derived effects.
         ('stamp_quarantine', 'status', "'completed'", ('status',)),

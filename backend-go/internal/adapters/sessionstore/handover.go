@@ -128,14 +128,11 @@ func (s *Store) Reopenable(ctx context.Context, a queue.Admitting, key session.I
 }
 
 func (s *Store) checkedReopenable(ctx context.Context, a queue.Admitting, key session.IdempotencyKey) error {
-	var generation *int64
-	err := s.pool.QueryRow(ctx, `SELECT s.journal_generation FROM session_chunks c,sessions s
-		WHERE c.uid=$1 AND c.chunk_key=$2 AND `+reopenable, a.Tenant(), key).Scan(&generation)
+	var active bool
+	err := s.pool.QueryRow(ctx, `SELECT TRUE FROM session_chunks c,sessions s
+		WHERE c.uid=$1 AND c.chunk_key=$2 AND `+reopenable, a.Tenant(), key).Scan(&active)
 	if err != nil {
 		return err
-	}
-	if generation != nil {
-		return session.ErrInvalid
 	}
 	return nil
 }

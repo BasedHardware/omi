@@ -128,5 +128,6 @@ def test_stt_empty_receipt_needs_no_summary_failure_to_fix_both_wires():
 def test_stt_only_noise_classification_rolls_back_with_wire_switch(monkeypatch):
     row = empty(summary_blocked_reason=None)
     monkeypatch.setenv('HOME_SETTLED_EMPTY_WIRE_ENABLED', 'false')
-    assert home_step.classify(row) == 'transcribing'
+    # A legacy row with no words settles as noise either way; the switch governs only the old-client title.
+    assert home_step.classify(row) == 'noise'
     assert old_awaiting(home_step.project(row))

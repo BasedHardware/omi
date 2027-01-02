@@ -11,7 +11,6 @@ from tests.unit.fixtures.strict_firestore_transaction import (
     StrictFirestoreDocument,
     StrictFirestoreSnapshot,
 )
-from utils.conversations import transcribing_hold
 
 ROW = ('users', 'synthetic', 'conversations', 'capture')
 JOB = ('batch_pipeline_prod_jobs', 'job')
@@ -67,14 +66,12 @@ def test_dry_run_has_no_writes_and_apply_is_one_shot(source):
     assert source.rows[JOB] == before[JOB]
     row = source.rows[ROW]
     assert row == {**before[ROW], repair.OBSERVED_FIELD: T0.timestamp() + 30 * 3600}
-    assert transcribing_hold.deadline(row) == T0 + timedelta(hours=54)
     # A repeated operator invocation can never extend the display wait.
     ref = source.collection(JOB[0]).document(JOB[1])
     assert (
         repair.observe_legacy_queue(source, 'synthetic', 'capture', [ref], T0.timestamp() + 50 * 3600, apply=True)
         == 'already_stamped'
     )
-    assert transcribing_hold.deadline(row) == T0 + timedelta(hours=54)
     assert not source.transactions[-1].updates
 
 

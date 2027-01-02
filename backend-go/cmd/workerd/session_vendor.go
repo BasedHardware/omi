@@ -138,9 +138,7 @@ func (s sessionGPU) executeVendor(serving, ctx, call context.Context, held sessi
 		if err != nil {
 			return err
 		}
-		if m.JournalGeneration != nil {
-			return session.ErrInvalid
-		}
+
 		audio, err := s.objects.Open(call, a, c.Key, c.Object)
 		if errors.Is(err, session.ErrCopyGone) {
 			_, closeErr := s.store.CloseCopyGone(ctx, a, held)

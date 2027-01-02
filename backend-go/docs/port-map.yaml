@@ -137,7 +137,6 @@ finalization:
   - backend/utils/conversations/sync_hold_completion.py
   - backend/utils/conversations/terminal_calendar.py
   - backend/utils/conversations/terminal_relevance.py
-  - backend/utils/conversations/transcribing_hold.py
   - backend/utils/conversations/transcript_for_llm.py
   - backend/utils/conversations/transcript_hash.py
   - backend/utils/conversations/typesense_index.py

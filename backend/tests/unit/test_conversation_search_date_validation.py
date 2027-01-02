@@ -323,9 +323,9 @@ conv.attach_match_snippets_to_conversations = lambda conversations, _query: [
     dict(c) if isinstance(c, dict) else c for c in conversations
 ]
 conv.redact_conversations_for_list = MagicMock()
-# Presentation is covered by test_home_transcribing_hold; the module auto-stub
+# Presentation is covered by test_home_home_titles; the module auto-stub
 # must preserve rows so this suite still exercises search/date/speaker behavior.
-conv.transcribing_hold.project = lambda row: row
+conv.home_titles.placeholder_title_wire = lambda row: row
 conv.v3_sync_repeats.as_served = lambda row: row
 # `_get_valid_conversation_by_id` now 404s tombstones via is_soft_deleted. The
 # AutoMock stub is truthy, which would 404 every live fixture. Bind the real

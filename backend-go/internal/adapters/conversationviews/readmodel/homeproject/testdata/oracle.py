@@ -3,7 +3,7 @@
 Runs the real Python functions on synthetic rows with a frozen clock and prints the
 cases as JSON. Nothing here reads a store: the list projection is the router's
 finish_page composition (routers/conversations.py) without the heal, and the detail
-projection is get_conversation_by_id's transcribing_hold + historical_projection step.
+projection is get_conversation_by_id's home_titles + historical_projection step.
 
 Usage, from a backend checkout at the oracle ref (origin/main), with no credentials:
 
@@ -44,15 +44,14 @@ class FrozenDatetime(_real_datetime, metaclass=_Meta):
 time.time = lambda: NOW.timestamp()
 
 from utils.conversations import (  # noqa: E402
-    empty_capture,
     historical_projection,
     home_step,
-    transcribing_hold,
+    home_titles,
 )
 from utils.conversations import fragment_visibility  # noqa: E402
 from utils.conversations.render import redact_conversations_for_list  # noqa: E402
 
-for module in (home_step, transcribing_hold, empty_capture, fragment_visibility):
+for module in (home_step, home_titles, fragment_visibility):
     module.datetime = FrozenDatetime
 
 ENV_KEYS = (
@@ -239,10 +238,9 @@ def full_row(locked):
 
 def list_row(row, show_held, admission):
     projected = historical_projection.project(
-        transcribing_hold.project(
+        home_titles.placeholder_title_wire(
             home_step.project(row, show_held=show_held),
-            home_list=True,
-            admission=admission,
+            label_recording=home_step.home_step_projection_enabled() and home_step.classify(row) == home_step.READY,
         )
     )
     redact_conversations_for_list([projected])
@@ -252,7 +250,7 @@ def list_row(row, show_held, admission):
 
 
 def detail_hold(row, admission):
-    return historical_projection.project(transcribing_hold.project(row, admission=admission))
+    return historical_projection.project(home_titles.placeholder_title_wire(row))
 
 
 LIST_CASES = [
@@ -595,6 +593,17 @@ LIST_CASES = [
         None,
         {},
     ),
+    ('empty-capture-sync-owner', stale_capture(record_lane_owner='batch_sync_v1'), None, {}),
+    ('empty-capture-go-transcribing', stale_capture(go_recording_state='transcribing'), None, {}),
+    ('empty-capture-go-open', stale_capture(go_recording_state='open'), None, {}),
+    (
+        'empty-capture-go-reads-off',
+        stale_capture(go_recording_state='transcribing'),
+        None,
+        {'GO_RECORDING_STATE_READS': 'false'},
+    ),
+    ('empty-capture-longer-bound', stale_capture(), None, {'HOME_TRANSCRIPTION_DEADLINE_SECONDS': '14400'}),
+    ('empty-capture-structured-string', stale_capture(structured='x'), None, {}),
     ('empty-capture-switch-off', stale_capture(), None, {'HOME_STALE_EMPTY_CAPTURE_NOISE_ENABLED': 'false'}),
     (
         'historical-on-open',
@@ -834,6 +843,7 @@ DETAIL_CASES = [
         {},
     ),
     ('detail-empty-capture-stale', stale_capture(), None, {}),
+    ('detail-empty-capture-go-transcribing', stale_capture(go_recording_state='transcribing'), None, {}),
     (
         'detail-historical',
         done(processing_tier='historical', structured={'title': 'Recording · 3:14 PM'}),

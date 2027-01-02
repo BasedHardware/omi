@@ -36,7 +36,7 @@ from utils.notification_dispatch import (
 )
 from utils.conversations.location import get_google_maps_location
 from utils.conversations.render import redact_conversation_for_integration
-from utils.conversations import history_gate, media_disclosure, transcribing_hold
+from utils.conversations import history_gate, media_disclosure, home_titles
 from utils.conversations.memories import process_external_integration_memory
 from utils.conversations.process_conversation import process_conversation
 from utils.conversations.search import ConversationSearchUnavailableError, search_conversations
@@ -410,7 +410,7 @@ def get_conversations_via_integration(
     history = history_gate.HistoryGate(uid)
     for conv in [*found.values()][:limit]:
         try:
-            conv = history.row(transcribing_hold.project(conv))
+            conv = history.row(home_titles.placeholder_title_wire(conv))
             redact_conversation_for_integration(conv)
             item = integration_models.ConversationItem.model_validate(conv)
 

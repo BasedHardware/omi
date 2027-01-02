@@ -4,18 +4,18 @@
 //
 // Oracle (BasedHardware/omi backend, origin/main): database/conversations.py
 // is_visible_conversation and _Scout.hidden; utils/conversations/fragment_visibility.py;
-// utils/sync/bridge_pending.py; utils/conversations/transcribing_hold.py applies(stored=True);
+// utils/sync/bridge_pending.py; utils/conversations/home_titles.py hidden_legacy_recording;
 // routers/conversations.py _assert_detail_visible.
 //
-// Python reads four default-on kill switches here: HOME_HIDE_BELOW_FLOOR_ROWS,
-// HOME_TRANSCRIPTION_PRESENTATION_GATE, HOME_TRANSCRIPTION_SEAL_WAIT_ENABLED and
-// HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED. backend/deploy/runtime_env.yaml sets none of them off,
-// so this port holds all four on. A switch turned off in Python makes the two disagree.
+// Python reads two default-on kill switches here, HOME_HIDE_BELOW_FLOOR_ROWS and
+// HOME_STALE_EMPTY_CAPTURE_NOISE_ENABLED, and two wait bounds (legacyWaitBounds). No deploy
+// config changes them, so this port holds their defaults. Changed in Python, the two disagree.
 package rowvisible
 
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
@@ -52,21 +52,14 @@ func Visible(fields map[string]any, o readmodel.Visibility) (bool, error) {
 	if truthy(fields["dream_duplicate_of"]) || bridgeHidden(fields, now) {
 		return false, nil
 	}
-	hidden, err := settlingHidden(fields, now, o)
+	if o.Presentation && HiddenLegacyRecording(fields, o.Now) {
+		return false, nil
+	}
+	hidden, err := settlingFragment(fields, now, o.ShowHeld)
 	if err != nil || hidden {
 		return false, err
 	}
 	return !truthy(fields["discarded"]) && !completedRuleDiscard(fields), nil
-}
-
-// settlingHidden is `is_settling_fragment(...) and not (presentation and transcribing_hold.applies(...))`.
-func settlingHidden(fields map[string]any, now float64, o readmodel.Visibility) (bool, error) {
-	settling, err := settlingFragment(fields, now, o.ShowHeld)
-	if err != nil || !settling || !o.Presentation {
-		return settling, err
-	}
-	held, err := transcribingHold(fields, true)
-	return !held, err
 }
 
 // ScoutHidden is _Scout.hidden: the stored-flag clauses a lean refill reads before a full row.
@@ -235,38 +228,74 @@ func settlingFragment(d map[string]any, now float64, showHeld bool) (bool, error
 	return serverMinimum || batchShort, nil
 }
 
-// --- transcribing_hold.applies(stored=...) ---
+// --- home_titles.hidden_legacy_recording ---
 
-// transcribingHold is applies(row, stored=stored). The read path calls it with stored=True,
-// where only a non-empty list counts as a transcript; stored=False counts any truthy value.
-func transcribingHold(row map[string]any, stored bool) (bool, error) {
-	segments, isList := row["transcript_segments"].([]any)
-	hasTranscript := isList && len(segments) > 0
-	if !stored {
-		hasTranscript = truthy(row["transcript_segments"])
+// legacyWaitBounds returns the defaults of HOME_TRANSCRIPTION_DEADLINE_SECONDS and
+// HOME_TRANSCRIPTION_MAX_AGE_SECONDS.
+func legacyWaitBounds() WaitBounds {
+	return WaitBounds{Closed: 2 * time.Hour, Open: 24 * time.Hour}
+}
+
+// WaitBounds is how long an empty legacy placeholder may wait for audio. Open applies while
+// received audio has not closed, because it could still commit.
+type WaitBounds struct{ Closed, Open time.Duration }
+
+// ExpiredLegacyPlaceholder is home_titles.expired_legacy_placeholder: an in-progress batch row
+// from before Go checkpoints whose audio never came and whose wait has run out.
+func ExpiredLegacyPlaceholder(row map[string]any, now time.Time, bounds WaitBounds) bool {
+	if row["go_recording_state"] != nil || row["status"] != "in_progress" || !legacyBatchOwner(row) ||
+		row["has_content"] != false || row["finalization_status"] == "dead_letter" ||
+		row["server_batch_audio_start"] != nil || row["server_batch_audio_end"] != nil || userCurated(row) ||
+		row["summary_due_at"] != nil || !notesPending(row["structured"]) {
+		return false
 	}
-	// home_transcription_presentation_gate_enabled(): held on.
-	if row["status"] != "completed" {
-		return false, nil
+	for _, key := range []string{
+		"transcript_segments", "record_projection_revision", "record_audio_partial", "record_upload_failed",
+		"record_upload_sessions", "record_admitted_at", "home_transcription_queue_observed_at", "deleted",
+		"discarded", "is_locked", "sync_merged_into", "summary_output_present", "summary_completed_at",
+		"sync_content_revision",
+	} {
+		if truthy(row[key]) {
+			return false
+		}
 	}
-	owner, err := batchRecordOwner(row["record_lane_owner"])
-	if err != nil || !owner || truthy(row["record_projection_revision"]) || hasTranscript {
-		return false, err
+	now = now.Truncate(time.Microsecond)
+	var started time.Time
+	for _, prefix := range []string{"home", "episode"} {
+		if deadline, ok := row[prefix+"_transcription_deadline_at"].(time.Time); ok && deadline.After(now) {
+			return false
+		}
+		if pending, ok := row[prefix+"_transcription_pending_at"].(time.Time); ok && pending.After(started) {
+			started = pending
+		}
 	}
-	_, home := row["home_transcription_deadline_at"].(time.Time)
-	// seal_wait_enabled() and home_transcription_queue_hold_enabled(): held on.
-	_, episode := row["episode_transcription_deadline_at"].(time.Time)
-	if !home && !episode {
-		return false, nil
+	bound := bounds.Closed
+	if row["server_batch_audio_received"] == true && row["server_batch_audio_closed"] != true {
+		bound = bounds.Open
 	}
-	if strNonBlank(row["user_title"]) {
-		return false, nil
+	return !started.IsZero() && now.Sub(started) >= bound
+}
+
+func legacyBatchOwner(row map[string]any) bool {
+	owner := row["record_lane_owner"]
+	return owner == any("batch_live_v1") || owner == any("batch_sync_v1")
+}
+
+// HiddenLegacyRecording reports a batch recording from before Go checkpoints that has no
+// words or notes and nothing its owner kept. Nothing will ever fill it in.
+func HiddenLegacyRecording(row map[string]any, now time.Time) bool {
+	if ExpiredLegacyPlaceholder(row, now, legacyWaitBounds()) {
+		return true
 	}
-	structured := row["structured"]
-	if !truthy(structured) {
-		structured = map[string]any{}
+	if truthy(row["go_recording_state"]) || row["status"] != "completed" || !legacyBatchOwner(row) ||
+		truthy(row["record_projection_revision"]) || userCurated(row) || !notesPending(row["structured"]) {
+		return false
 	}
-	return untitledPending(structured), nil
+	segments, ok := row["transcript_segments"].([]any)
+	return !ok || !slices.ContainsFunc(segments, func(item any) bool {
+		segment, ok := item.(map[string]any)
+		return ok && strNonBlank(segment["text"])
+	})
 }
 
 // --- Python value semantics ---

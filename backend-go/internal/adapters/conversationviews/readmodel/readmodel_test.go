@@ -26,7 +26,6 @@ func TestShapes(t *testing.T) {
 	at := time.Date(2026, 12, 15, 4, 0, 0, 0, time.UTC)
 	tz, owner, mode := "UTC", "uid", "auto"
 	starred, discarded := true, false
-	admission := Admission("processing")
 	pos := Position{CreatedAt: at, ID: "c1"}
 	checkpoint := Checkpoint{StorageRows: 1, HiddenRows: 0, HasMore: true, NextCursor: "n", Branch: "recent"}
 	var src Source = stubSource{}
@@ -54,7 +53,7 @@ func TestShapes(t *testing.T) {
 		src,
 		Budget{MaxDocuments: 25000, ReadDeadline: at, FinishDeadline: at, Charged: 1},
 		PageResult{Rows: []Row{{}}, Checkpoints: []Checkpoint{checkpoint}, Checkpoint: checkpoint, Truncated: true},
-		ListRowInputs{ShowHeld: true, Admission: &admission, Now: at, Config: HomeConfig{"K": "v"}},
+		ListRowInputs{ShowHeld: true, Now: at, Config: HomeConfig{"K": "v"}},
 		DetailQuery{ID: "c1", Source: &owner, IncludeDiscarded: &discarded, StatusPoll: true},
 		Tap{Case: "capture-empty", Component: "rowvisible", Oracle: "is_visible_conversation",
 			Input: json.RawMessage(`{}`), Output: json.RawMessage(`true`), Error: ""},

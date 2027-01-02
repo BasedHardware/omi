@@ -20,7 +20,7 @@ const heldFailed = `c.state='failed' AND c.settled_at IS NOT NULL
  AND NOT (c.authorized_at IS NULL AND c.allowance_deadline IS NOT NULL
  AND c.settled_at>=c.allowance_deadline AND c.result IS NULL
  AND c.staging_purge_if_refused_at IS NULL
- AND NOT COALESCE(c.metadata ?| ARRAY['journal_generation','journal_content','hold_content'],false)
+ AND NOT COALESCE(c.metadata ?| ARRAY['journal_content','hold_content'],false)
  AND NOT COALESCE(c.metadata->>'vendor_resend'='second_error',false)
  AND NOT COALESCE((c.metadata->>'already_recorded')::float8>0,false))
  AND NOT (c.authorized_at IS NOT NULL AND c.result IS NULL AND c.result_revision IS NULL

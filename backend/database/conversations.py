@@ -108,7 +108,7 @@ from utils.conversations.home_titles import (
     project_home,
     title_for_stability,
 )
-from utils.conversations import home_step, transcribing_hold
+from utils.conversations import home_step, home_titles
 from database.mcp_read_queries import MCP_CONVERSATION_CARD_FIELD_PATHS, MCP_CONVERSATION_TRANSCRIPT_FIELD_PATHS
 from database.quiet_check_retirement import restore_quiet_check_in_transaction, stop_quiet_check_for_conversation
 from database import firestore_write_equality
@@ -1337,10 +1337,8 @@ def is_visible_conversation(
         if (
             conversation.get('dream_duplicate_of')
             or bridge_pending.hidden(conversation)
-            or (
-                is_settling_fragment(conversation, show_held=show_held)
-                and not (presentation and transcribing_hold.applies(conversation, stored=True))
-            )
+            or (presentation and home_titles.hidden_legacy_recording(conversation))
+            or (is_settling_fragment(conversation, show_held=show_held))
             or conversation.get('discarded')
             or is_completed_rule_discard(conversation)
         ):
@@ -3448,7 +3446,7 @@ def get_conversations_without_photos(
                 'v3_notes_written',
                 *SETTLING_FIELDS,
                 *SUMMARY_DEBT_FIELDS,
-                *transcribing_hold.READ_FIELDS,
+                *home_titles.READ_FIELDS,
             }
         )
         hydrate_fields = sorted(list_fields)
@@ -3917,8 +3915,7 @@ def get_mcp_conversations_by_id(
     field_paths = list(
         MCP_CONVERSATION_TRANSCRIPT_FIELD_PATHS if include_transcript else MCP_CONVERSATION_CARD_FIELD_PATHS
     )
-    if transcribing_hold.home_transcription_presentation_gate_enabled():
-        field_paths.extend(transcribing_hold.READ_FIELDS)
+    field_paths.extend(home_titles.READ_FIELDS)
     if extra_field_paths:
         field_paths.extend(extra_field_paths)
     deadline = transcript_multipart.ReadDeadline.start(

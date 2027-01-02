@@ -1009,7 +1009,7 @@ def test_finish_deadline_keeps_unprojected_rows_retryable(monkeypatch, routes):
     entered, release, exited = Event(), Event(), Event()
     fallbacks = []
     monkeypatch.setattr(routes, 'record_fallback', lambda **kwargs: fallbacks.append(kwargs))
-    original_admissions = routes.transcribing_hold.read_admissions
+    original_admissions = routes.home_step.project
 
     def blocked_admissions(*args, **kwargs):
         entered.set()
@@ -1019,7 +1019,7 @@ def test_finish_deadline_keeps_unprojected_rows_retryable(monkeypatch, routes):
             exited.set()
         return original_admissions(*args, **kwargs)
 
-    monkeypatch.setattr(routes.transcribing_hold, 'read_admissions', blocked_admissions)
+    monkeypatch.setattr(routes.home_step, 'project', blocked_admissions)
 
     try:
         result, response = call_route(routes, limit=3)

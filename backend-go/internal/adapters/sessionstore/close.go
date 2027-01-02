@@ -57,8 +57,8 @@ func successor(ctx context.Context, tx pgx.Tx, row session.Session) (string, err
 		var usable bool
 		// The no-op update takes the row lock.
 		err := tx.QueryRow(ctx, `INSERT INTO sessions
-			(uid,session_id,capture_start_s,capture_end_s,target_conversation_id,kind,journal_generation,last_chunk_at)
-			SELECT uid,$3,capture_start_s,capture_end_s,target_conversation_id,kind,journal_generation,last_chunk_at
+			(uid,session_id,capture_start_s,capture_end_s,target_conversation_id,kind,last_chunk_at)
+			SELECT uid,$3,capture_start_s,capture_end_s,target_conversation_id,kind,last_chunk_at
 			FROM sessions WHERE uid=$1 AND session_id=$2
 			ON CONFLICT (uid,session_id) DO UPDATE SET session_id=excluded.session_id
 			RETURNING deleted_at IS NULL AND closed_at IS NULL AND empty_at IS NULL

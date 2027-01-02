@@ -174,7 +174,6 @@
         "backend/models/conversation.py",
         "backend/utils/conversations/render.py",
         "backend/utils/conversations/media_disclosure.py",
-        "backend/utils/conversations/transcribing_hold.py",
         "backend/utils/conversations/list_filters.py",
         "backend/utils/conversations/projection_payload.py",
         "backend/database/conversation_scan.py",
@@ -577,7 +576,6 @@
         "backend/database/conversations.py",
         "backend/models/conversation.py",
         "backend/models/pre_pairing_quarantine.py",
-        "backend/utils/conversations/transcribing_hold.py",
         "backend/models/folder.py"
       ],
       "routes": [
@@ -1291,7 +1289,6 @@
         "backend/utils/conversations/history_gate.py",
         "backend/utils/conversations/paid_lock_recovery.py",
         "backend/utils/conversations/share_email.py",
-        "backend/utils/conversations/transcribing_hold.py",
         "backend/utils/conversations/typesense_index.py",
         "backend/utils/conversations/v3/capture_device.py",
         "backend/utils/conversations/v3/client_capability.py",
@@ -1773,7 +1770,6 @@
         "backend/database/conversations.py",
         "backend/models/conversation.py",
         "backend/models/pre_pairing_quarantine.py",
-        "backend/utils/conversations/transcribing_hold.py",
         "backend/models/folder.py"
       ],
       "routes": [

@@ -4,8 +4,6 @@ package homeproject
 // the exact point Python's own code would raise, and otherwise behaves as Python does.
 
 import (
-	"time"
-
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 )
 
@@ -81,23 +79,4 @@ func pyDict(v any) (map[string]any, bool) {
 		return map[string]any{}, len(x) == 0
 	}
 	return nil, false
-}
-
-// Python's timedelta holds at most 999,999,999 days, and a datetime years 1 to 9999.
-const (
-	maxTimedeltaSeconds = 999_999_999*86400 + 86399
-	minTimedeltaSeconds = -999_999_999 * 86400
-)
-
-// addSeconds is t + timedelta(seconds=secs): either one out of Python's range raises.
-func (p *projector) addSeconds(t time.Time, secs int64) time.Time {
-	if secs > maxTimedeltaSeconds || secs < minTimedeltaSeconds {
-		p.raise("datetime_overflow")
-		return t
-	}
-	out := time.Unix(t.Unix()+secs, int64(t.Nanosecond())).UTC()
-	if out.Year() < 1 || out.Year() > 9999 {
-		p.raise("datetime_overflow")
-	}
-	return out
 }

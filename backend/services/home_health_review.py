@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from config.home import home_step_projection_enabled
 from config.summary_guarantee import deadline_seconds
 from models.conversation_emoji import DEFAULT_EMOJI, NEUTRAL_EMOJI
-from utils.conversations import home_step, summary_delivery, transcribing_hold
+from utils.conversations import home_step, home_titles, recording_state, summary_delivery
 from utils.conversations.fragment_visibility import (
     held_for_notes,
     is_completed_below_floor,
@@ -37,7 +37,7 @@ CARD_FIELDS = (
 METADATA_FIELDS = tuple(
     dict.fromkeys(
         (
-            *(name for name in transcribing_hold.READ_FIELDS if name != 'user_title'),
+            *(name for name in home_titles.READ_FIELDS if name != 'user_title'),
             'started_at',
             'finished_at',
             *home_step.WAIT_FIELDS,
@@ -201,7 +201,7 @@ def _presented(row, step, now):
     structured = row.get('structured')
     if _has_text(manual_title):
         row = {**row, 'structured': {**(structured or {}), 'title': manual_title}}
-    projected = transcribing_hold.project({**row, 'home_step': step}, now=now, home_list=True)
+    projected = home_titles.placeholder_title_wire({**row, 'home_step': step}, label_recording=step == 'ready')
     return card_content.content(projected, 'conversation')
 
 
@@ -231,11 +231,7 @@ def needs_title_for_visibility(row):
 def hidden_for_review(row, *, show_held=False):
     # Keep lifecycle failures observable while honoring the list's discard,
     # bridge and settling policies. V3-owned products are outside this cohort.
-    return (
-        hidden_by_metadata(row)
-        or _hidden_by_rules(row)
-        or (is_settling_fragment(row, show_held=show_held) and not transcribing_hold.applies(row, stored=True))
-    )
+    return hidden_by_metadata(row) or _hidden_by_rules(row) or (is_settling_fragment(row, show_held=show_held))
 
 
 def protected_for_review(row):
@@ -293,9 +289,9 @@ def inspect_row(row, *, now: datetime) -> tuple[set[str], set[str]]:
     if empty_receipt:
         metrics.add('transcript_empty_receipt_present')
     landed = positive_revision(row.get('record_projection_revision')) and not empty_receipt
-    if status == 'completed' and (landed or transcribing_hold.applies(row, stored=True)):
+    if status == 'completed' and (landed or recording_state.owns_audio(row)):
         metrics.add('transcript_expected')
-        if not landed and (step == home_step.FAILED or transcribing_hold.failed(row)):
+        if not landed and step == home_step.FAILED:
             findings.add('transcript_wait_expired')
     if not landed and status == 'completed':
         metrics.add('transcript_receipt_absent')
