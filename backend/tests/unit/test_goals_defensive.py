@@ -129,6 +129,22 @@ class TestGoalAdviceNullSafety:
         assert advice == "Keep taking consistent action."
         assert "PROGRESS: 0 / 0" in prompts[0]
 
+    @pytest.mark.parametrize(
+        "current,target,line",
+        [
+            (2.5, 5.0, "PROGRESS: 2.5 / 5 (50.0%)"),
+            (72.25, 1200.0, "PROGRESS: 72.25 / 1,200 (6.0%)"),
+            (72.5, None, "PROGRESS: 72.5 (no numeric target set)"),
+            (None, 7.5, "PROGRESS: 0 / 7.5 (0.0%)"),
+        ],
+    )
+    def test_get_goal_advice_keeps_decimals(self, monkeypatch, current, target, line):
+        goal = {"id": "g1", "title": "Run", "is_active": True, "current_value": current, "target_value": target}
+        prompts = _setup_stub_goals(monkeypatch, {"g1": goal})
+
+        llm_goals.get_goal_advice("u1", "g1")
+        assert line in prompts[0]
+
     def test_get_goal_advice_with_current_value_only(self, monkeypatch):
         """Only current_value set (no numeric target)."""
         goal_data = {
