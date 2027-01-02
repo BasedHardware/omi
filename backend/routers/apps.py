@@ -2206,7 +2206,7 @@ async def generate_app_icon_endpoint(
     if not app_description:
         raise HTTPException(status_code=422, detail='App description is required')
 
-    # The provider retired the only image model in the gateway rate card.
+    # Off since the provider retired gpt-image-1, until its successor is confirmed in production.
     if not default_off('APP_ICON_GENERATION_ENABLED'):
         raise HTTPException(
             status_code=424,

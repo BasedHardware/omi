@@ -232,3 +232,4 @@ image_rate_cards:
   - {rate_card_id: openai.gpt-image-1.high.1024x1024.2026-07-17, provider: openai, model: gpt-image-1, size: 1024x1024, quality: high, micro_usd_per_image: 167000}
   - {rate_card_id: openai.gpt-image-1.high.1024x1536.2026-07-17, provider: openai, model: gpt-image-1, size: 1024x1536, quality: high, micro_usd_per_image: 250000}
   - {rate_card_id: openai.gpt-image-1.high.1536x1024.2026-07-17, provider: openai, model: gpt-image-1, size: 1536x1024, quality: high, micro_usd_per_image: 250000}
+  - {rate_card_id: openai.gpt-image-2.5-flare.medium.1024x1024.2027-01-02, provider: openai, model: gpt-image-2.5-flare, size: 1024x1024, quality: medium, micro_usd_per_image: 13170}
