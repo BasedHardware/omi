@@ -10,6 +10,39 @@ Held-choice API acceptance and its separate DEC-BTR-005 graduation schedule are
 tracked by the [hermetic acceptance and ramp protocol](held-content-acceptance.md).
 The dated dispatch-enforcement ramp below does not authorize that API rollout.
 
+## Staging cleanup rollout and rollback (#30430)
+
+Leave `CAP_HOLD_GUARDED_SYNC_READY` unset on listen. Only the exact value `true`
+opts new sessions into guarded cleanup. Missing, unreadable and malformed values
+keep the previous inline deletion behavior, including its risk to held originals.
+Both modes keep the same writer, 15-second custody bound and minute grouping.
+Leave the independent fragment kill switch at its normal setting. The new
+backend-sync sweep always uses guarded cleanup, including for older rows.
+
+1. Verify the guarded backend-sync revision serves 100% of production traffic and
+   every old handler and in-flight sweep has exited. A commit or flag alone is insufficient.
+2. Get separate release approval, then set the flag on listen. Drain old sessions.
+   Only then can all inline retries be assumed to honor holds. Retire the legacy
+   branch in a separate change. Leave independent preservation running.
+3. To roll back, disable the listen opt-in first and drain all sessions using it.
+   Keep guarded backend-sync running. Old cleanup can delete a held fragment and
+   clear its retry flag. Never return to old sync with staged files, unfinished
+   rows or cleanup flags. When in doubt, keep guarded sync and fix forward.
+
+Only with separate inventory authorization and all staging writers and in-flight
+work quiescent through the entire check and rollback, run from the repository root
+
+```sh
+(cd backend && .venv/bin/python -B -m scripts.check_cap_staging_rollback)
+```
+
+Require exit 0 and `clear`. Any other result or loss of quiescence prohibits rollback.
+This is a read-only, potentially fleet-wide metadata scan. It checks unfinished states
+and flags before and after listing every live and noncurrent held Opus generation.
+Each listed version needs an exact published manifest. Orphans and old versions
+also block rollback. Do not remove files, clear flags or stop preservation to pass.
+The command cannot verify service routing or drain sessions itself.
+
 ## Admission scope and original custody lane
 
 The [cohort/lane contract and dazheng-owned ramp](../stt-cap-dispatch.md#cohort-and-lane-rollout-david-2026-10-18)
@@ -127,7 +160,9 @@ created after cutoff remains excluded. Waiting-choice users are never processed.
 
 Each of three independent discovery streams (choices, staging/sealing, cleanup)
 reads a bounded page per sweep, ordered by full document name with a durable
-keyset cursor. Staging/sealing and cleanup stay at five rows; the choices page is
+keyset cursor. Staging/sealing stays at five rows and cleanup reads 50.
+Cleanup stops after 300 seconds and moves its cursor back to the last row it
+visited, so the next sweep continues there. The choices page is
 `CAP_HOLD_REDRIVE_CHOICES_PAGE` (default and ceiling 8) while
 `CAP_HOLD_REDRIVE_PARALLEL_DRAIN_ENABLED` is on (default), and five when it is
 off — the legacy drain shape. The eight-owner bound uses half of the shared
@@ -323,7 +358,8 @@ Cleanup never recreates a source. Purged receipts prevent late publication.
 
 Reserve 64 retained-source slots plus **one overlap slot** per writer block. Each
 slot is 128 KiB + 128 bytes; the extra covers four fragments coexisting with their
-composed source. A writer cannot advance until that group's cleanup succeeds.
+composed source. A writer advances once the group is sealed. Cleanup that stops early
+(a hold, slow storage) is left to the sweep, so an account on hold keeps both.
 Slots are consumed after durable stage/publication receipt, never before upload.
 Retries keep the same fragment and acquisition identities. An unresolved reply
 prevents refund. Clean close and block rollover refund every reserved byte beyond

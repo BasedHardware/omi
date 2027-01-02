@@ -367,3 +367,136 @@ async def test_journal_failure_at_bound_never_discards_owned_pcm(custody, monkey
     with pytest.raises(live.StagingDeferred):
         await custody.append_async(b'\2\0' * 160, 16000, 101, 'conversation')
     assert custody.pending_bytes == 32000 and custody.buffered_seconds() == 1
+
+
+@pytest.mark.parametrize('setting', [None, '', 'false', '1', 'TRUE', 'unreadable'])
+def test_fragment_rollout_fails_closed(custody, monkeypatch, setting):
+    if setting == 'unreadable':
+        get = live.os.getenv
+
+        def read(key, default=None):
+            if key == 'CAP_HOLD_GUARDED_SYNC_READY':
+                raise OSError('configuration unavailable')
+            return get(key, default)
+
+        monkeypatch.setattr(live.os, 'getenv', read)
+    elif setting is None:
+        monkeypatch.delenv('CAP_HOLD_GUARDED_SYNC_READY', raising=False)
+    else:
+        monkeypatch.setenv('CAP_HOLD_GUARDED_SYNC_READY', setting)
+    sink = live.LiveHeldAudio(custody.host)
+    assert not sink._guarded_cleanup and sink.fragmented and sink.bound == 15
+
+
+@pytest.fixture
+def minute_store(store, monkeypatch):
+    def upload(uid, data, rate, start, group, source, metadata, duration):
+        name = f'chunks/{uid}/cap-held/{source.identity}.opus.enc'
+        store.bucket.put(name, data)
+        return dict(
+            audio_path=name,
+            audio_generation=1,
+            audio_size=len(data) + 32,
+            metadata='encrypted',
+            audio_codec='ogg_opus',
+            sample_rate=rate,
+            source_frames=len(data) // 2,
+        )
+
+    monkeypatch.setattr(live, '_upload_audio', upload)
+    monkeypatch.setattr(live, '_encode_audio', lambda uid, data, rate, fragmented: data)
+    return store
+
+
+@pytest.mark.parametrize('ready', [False, True])
+async def test_sync_rollout_and_rollback_pin_each_open_session(custody, minute_store, monkeypatch, ready):
+    store = minute_store
+    seal = Mock(wraps=live_cap_staging.seal)
+    monkeypatch.setattr(live_cap_staging, 'seal', seal)
+    monkeypatch.setenv('CAP_HOLD_GUARDED_SYNC_READY', 'true' if ready else 'false')
+    first = live.LiveHeldAudio(custody.host)
+    pcm = [bytes([i, 0]) * 1500 for i in range(1, 5)]
+    await first.append_async(pcm[0], 100, 1000, 'conversation')
+    await first.flush()
+    monkeypatch.setenv('CAP_HOLD_GUARDED_SYNC_READY', 'false' if ready else 'true')
+    second = live.LiveHeldAudio(custody.host)
+    assert first._guarded_cleanup is ready and second._guarded_cleanup is not ready
+    assert first.bound == second.bound == 15
+    await first.append_async(pcm[1], 100, 1015, 'conversation')
+    await first.close()
+    await second.append_async(pcm[2] + pcm[3], 100, 1030, 'conversation')
+    await second.close()
+    rows = sorted((r for r in store.docs.values() if r.get('state') == 'held'), key=lambda r: r['started_at'])
+    assert [r['seconds'] for r in rows] == [30, 30]
+    assert not any(r.get('staging_cleanup') for r in rows)
+    assert b''.join(store.bucket.objects[r['audio_path']].payload for r in rows) == b''.join(pcm)
+    assert store.docs['summary']['seconds'] == 60
+    assert [call.kwargs['guarded'] for call in seal.call_args_list] == [ready, not ready]
+
+
+@pytest.mark.parametrize('ready', [False, True])
+async def test_day_of_continuous_capture_keeps_minute_sources(custody, minute_store, monkeypatch, ready):
+    """Real writer, sealer, listing and Python merge. Use a reduced sample rate and identity codec to bound RAM."""
+    from database import conversations, record_projection_rebuild
+    from utils.firestore_document_size import estimate_firestore_value_bytes
+    from utils.other import storage
+    from utils.other.playback_identity import validate_sources
+    from utils.sync import cap_hold_erasure
+
+    async def inline(pool, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    async def prepare(source, upload):
+        source.fields = upload()
+
+    monkeypatch.setattr(live, 'run_blocking', inline)
+    monkeypatch.setattr(live_cap_upload, 'prepare', prepare)
+    monkeypatch.setenv('CAP_HOLD_GUARDED_SYNC_READY', 'true' if ready else 'false')
+    sink = live.LiveHeldAudio(custody.host)
+    rate, start = 10, 1700000000
+    expected = bytearray()
+    for n in range(24 * 60 * 4):
+        part = (n + 1).to_bytes(2, 'little') * (15 * rate)
+        expected.extend(part)
+        await sink.append_async(part, rate, start + 15 * n, 'conversation')
+        assert sink.buffered_seconds() <= 15
+    await sink.close()
+    store = minute_store
+    rows = sorted(
+        ((key, r) for key, r in store.docs.items() if r.get('state') == 'held'), key=lambda pair: pair[1]['started_at']
+    )
+    assert len(rows) == 1440 and store.docs['summary']['seconds'] == 86400
+    chunks, audio = [], {}
+    for n, (key, row) in enumerate(rows):
+        stamp = row['started_at']
+        assert stamp == start + 60 * n and row['seconds'] == 60
+        assert len(row['opus_fragments']) == 4 and not row['staging_cleanup']
+        path = f'chunks/{UID}/conversation/{stamp:.3f}.opus'
+        audio[path] = store.bucket.blob(row['audio_path']).download_as_bytes()
+        chunks.append(
+            dict(
+                timestamp=stamp,
+                path=path,
+                generation=1,
+                size=len(audio[path]),
+                span=dict(start=stamp, samples=row['source_frames'], sample_rate=rate),
+            )
+        )
+    files = [
+        f.model_dump() for f in conversations.create_audio_files_from_chunks(UID, 'conversation', listed_chunks=chunks)
+    ]
+    validate_sources(files, chunks)
+    assert estimate_firestore_value_bytes(files) <= record_projection_rebuild.MAX_AUDIO_LIST_BYTES
+    assert [f['duration'] for f in files] == [86400]
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: SimpleNamespace(bucket=lambda _: None))
+    monkeypatch.setattr(storage, 'download_and_decode_chunk_blob', lambda bucket, path, *a, **kw: audio[path])
+    merged = storage.download_audio_chunks_and_merge(
+        UID, 'conversation', files[0]['chunk_timestamps'], sample_rate=rate, listed_chunks=chunks, strict_sources=True
+    )
+    assert merged == expected
+    monkeypatch.setattr(cap_hold_erasure.legal_holds, 'destructive_gate_active', lambda *a, **kw: True)
+    monkeypatch.setattr(cap_hold_erasure, '_check_authority', lambda uid: None)
+    for key, row in rows:
+        cap_hold_erasure.erase(UID, SimpleNamespace(reference=cap_hold.holds(UID).document(key)), row)
+        assert store.docs[key]['state'] == 'purged'
+    assert not any(blob.alive for blob in store.bucket.objects.values())
