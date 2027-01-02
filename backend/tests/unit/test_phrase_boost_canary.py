@@ -68,6 +68,15 @@ def env(spec):
     return {entry['name']: entry.get('value') for entry in spec['template']['spec']['containers'][0]['env']}
 
 
+def running_status():
+    return {
+        'conditions': [{'type': 'Ready', 'status': 'True'}],
+        'containerStatuses': [
+            {'name': 'worker', 'ready': True, 'containerID': 'test', 'restartCount': 0, 'state': {'running': {}}}
+        ],
+    }
+
+
 def test_single_canary_same_processes_hardware_and_image_no_surge_and_restoration():
     off = render(False)
     reserve = render(True, '--set', 'phraseBoostCanary.reserved=true')
@@ -346,7 +355,16 @@ def test_autonomous_stop_orders_real_rollback_commands_without_surge(monkeypatch
             if args[1] == 'pods':
                 count = trial['replicas'] if args[3].endswith(ops.PB) else 2
                 return json.dumps(
-                    {'items': [{'metadata': {'name': 'test'}, 'spec': trial['template']['spec']}] * count}
+                    {
+                        'items': [
+                            {
+                                'metadata': {'name': 'test', 'uid': 'fresh'},
+                                'status': running_status(),
+                                'spec': trial['template']['spec'],
+                            }
+                        ]
+                        * count
+                    }
                 )
             if args[1] == 'hpa':
                 return json.dumps({'spec': on[HPA], 'metadata': {'resourceVersion': '1'}})
@@ -385,7 +403,7 @@ def test_autonomous_stop_orders_real_rollback_commands_without_surge(monkeypatch
         canary, control, _ = evidence()
         return {'pb': (True, canary if active else Counter()), 'primary': (False, control if active else Counter())}
 
-    def scrape(_, boosted):
+    def scrape(_, boosted, **kwargs):
         nonlocal reads
         assert not boosted
         events.append('probe')
@@ -440,7 +458,7 @@ def cluster(monkeypatch):
             }
         )
 
-    def scrape(pod, boosted):
+    def scrape(pod, boosted, **kwargs):
         enabled = env({'template': pod})[ops.FLAG] == 'true'
         return gate.worker(page(int(enabled)), 1, boosted)
 
@@ -525,7 +543,7 @@ def test_snapshot_detects_runtime_drift_before_admission(cluster):
     canary = deepcopy(trial['template'])
     for i, pod in enumerate(controls + [canary]):
         pod['metadata']['uid'] = str(i)
-        pod['status'] = {'conditions': [{'type': 'Ready', 'status': 'True'}]}
+        pod['status'] = running_status()
     cluster.pods = {ops.MAIN: controls, ops.PB: [canary]}
     cluster.deployments = {ops.MAIN: main, ops.PB: trial}
     cluster.hpa = on[HPA]

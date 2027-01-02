@@ -193,6 +193,9 @@ def health_server(
 ) -> ThreadingHTTPServer:
     if python_scheduler_enabled():
         register_runtime_percent(registry)  # Scrapes refresh the rollout document in Firestore.
+    Gauge(
+        'omi_batch_worker_loop_age_seconds', 'Monotonic seconds since the last pump tick', registry=registry
+    ).set_function(lambda: time.monotonic() - state.ticked_at)
     register_probe_collectors(registry)  # Every child exports before the pod's merge_metrics.
     registry.register(FIRESTORE_BILLED_READS_BY_ORIGIN)
     registry.register(OBJECT_GETS)

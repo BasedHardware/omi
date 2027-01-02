@@ -13,18 +13,16 @@ import signal
 import subprocess
 import sys
 import time
+from typing import Any, Callable
 
 from scripts.diff_prod_adapter import CANARY_TARGETS
 from scripts.integration_canary_metrics import Refused, require
-from scripts.phrase_boost_gate import CAP, decision, server, worker
+from scripts.phrase_boost_gate import CAP, decision, server
+from scripts.phrase_boost_reader import FLAG, INSTANCE, MAIN, NS, PB, START, Request, incarnation
 
 CONTEXT = 'gke_based-hardware_us-central1_prod-omi-gke'
-NS = 'prod-omi-backend'
-MAIN = 'prod-omi-batch-pipeline-worker'
-PB = MAIN + '-pb'
-INSTANCE = 'app.kubernetes.io/instance'
-FLAG = 'BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED'
-START = 'BATCH_PIPELINE_PHRASE_CANARY_STARTED_AT'
+# No live transport until workload identity, route and isolated phase credentials are approved.
+private_read: Callable[[Request], Counter[str]] | None = None
 RULE = 'batch_parakeet_phrase_boost'
 
 
@@ -41,7 +39,7 @@ def rule(*args):
     return run(sys.executable, 'scripts/omi_flags.py', *args)
 
 
-def active_rule():
+def active_rule() -> dict[str, Any]:
     return json.loads(rule('show', RULE)) or {'active': False}
 
 
@@ -104,12 +102,10 @@ def settings(spec, boosted, start):
     return container['image'], spec['nodeSelector'], container['resources'], env
 
 
-def scrape(pod, boosted):
-    name = pod['metadata']['name']
-    (container,) = [c for c in pod['spec']['containers'] if c['name'] == 'worker']
-    (processes,) = [int(e['value']) for e in container['env'] if e['name'] == 'BATCH_PIPELINE_WORKER_PROCESSES']
-    page = kubectl('get', '--raw', f'/api/v1/namespaces/{NS}/pods/{name}:8080/proxy/metrics')
-    return worker(page, processes, boosted)
+def scrape(pod: dict[str, Any], boosted: bool, *, phase: str = 'qualify', start: int | None = None) -> Counter[str]:
+    if private_read is None:
+        raise Refused('private_reader_disabled')
+    return private_read(Request(phase, incarnation(pod), boosted, start))
 
 
 def ready(pod):
@@ -138,8 +134,8 @@ def snapshot(start):
     live = [p for p in controls + trial if ready(p)]
     require(any(p in controls for p in live), 'no_controls')
     with ThreadPoolExecutor(max_workers=6) as pool:
-        results = list(pool.map(lambda p: scrape(p, p in trial), live))
-    return {p['metadata']['uid']: (p in trial, result) for p, result in zip(live, results)}
+        results = list(pool.map(lambda p: scrape(p, p in trial, phase='watch', start=start), live))
+    return {incarnation(p): (p in trial, result) for p, result in zip(live, results)}
 
 
 def admission_time(ready_at):
@@ -185,7 +181,7 @@ def observe(start):
                     return 'missing_admission'
         if measured_from is not None:
             # Keep completed intervals even after scale-in. A new or returning
-            # UID establishes its own baseline without importing earlier work.
+            # worker incarnation establishes its own baseline without importing earlier work.
             for uid, (trial, counters) in rows.items():
                 if uid not in previous:
                     continue
@@ -241,10 +237,15 @@ def rollback():
         kubectl('scale', 'deployment', PB, '--current-replicas=0', '--replicas=1')
         kubectl('rollout', 'status', 'deployment/' + PB, '--timeout=1800s', timeout=1810)
         (pod,) = pods(PB)
-        before = scrape(pod, False)
+        original = incarnation(pod)
+        (container,) = [c for c in pod['spec']['containers'] if c['name'] == 'worker']
+        (epoch,) = [int(e['value']) for e in container['env'] if e['name'] == START]
+        before = scrape(pod, False, phase='rollback', start=epoch)
         for _ in range(60):
             time.sleep(5)
-            after = scrape(pod, False)
+            (pod,) = pods(PB)
+            require(incarnation(pod) == original, 'restart_changed')
+            after = scrape(pod, False, phase='rollback', start=epoch)
             if after['windows'] > before['windows'] and after['gpu_seconds'] > before['gpu_seconds']:
                 print('Verified fresh unboosted primary windows after restart', flush=True)
                 break
@@ -291,7 +292,7 @@ def execute(action, start, fleet):
             (container,) = [c for c in pod['spec']['containers'] if c['name'] == 'worker']
             env = {e['name']: e.get('value') for e in container['env']}
             require(env.get(FLAG) == 'true' and START not in env, 'primary_not_full')
-            scrape(pod, True)
+            scrape(pod, True, phase='cleanup', start=start)
         kubectl('delete', 'deployment/' + PB, 'podmonitoring/' + PB, '--ignore-not-found')
 
 
@@ -302,6 +303,8 @@ def main():
     parser.add_argument('--fleet', type=int, default=0, help='primary replicas immediately before reserve')
     parser.add_argument('--execute', action='store_true', required=True)
     args = parser.parse_args()
+    if private_read is None:
+        sys.exit('private_reader_disabled')
     if args.action == 'watch':
         signal.signal(signal.SIGTERM, lambda *_: sys.exit('watch interrupted'))
     try:
