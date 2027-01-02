@@ -161,11 +161,15 @@ class CreateCalendarEventRequest(BaseModel):
 def get_conversations(
     start_date: Optional[str] = Query(default=None, description="ISO date with timezone"),
     end_date: Optional[str] = Query(default=None, description="ISO date with timezone"),
-    limit: int = Query(default=20, ge=1, le=100),
-    offset: int = Query(default=0, ge=0, le=500),
+    limit: int = Query(default=20, ge=1, le=5000),
+    offset: int = Query(default=0, ge=0),
     include_transcript: bool = Query(default=True),
     uid: str = Depends(with_rate_limit(get_current_user_uid, "tools:search", fail_closed=True)),
 ):
+    # Clamp server-side rather than rejecting with 422 so released desktop builds
+    # that forward model-chosen limits/offsets remain compatible.
+    limit = min(limit, 100)
+    offset = min(offset, 500)
     sources: list[dict] = []
     result = get_conversations_text(
         uid=uid,
@@ -270,7 +274,7 @@ def search_conversation_chunks(
 
 @router.get("/v1/tools/memories", response_model=ToolResponse)
 def get_memories(
-    limit: int = Query(default=50, ge=1, le=100),
+    limit: int = Query(default=50, ge=1, le=5000),
     offset: int = Query(default=0, ge=0),
     start_date: Optional[str] = Query(default=None, description="ISO date with timezone"),
     end_date: Optional[str] = Query(default=None, description="ISO date with timezone"),
@@ -280,6 +284,10 @@ def get_memories(
     as_of: Optional[datetime] = Query(default=None, description='Optional timezone-aware traversal anchor'),
     uid: str = Depends(with_rate_limit(get_current_user_uid, "tools:search", fail_closed=True)),
 ):
+    # Clamp server-side rather than rejecting with 422 so released desktop builds
+    # that forward model-chosen limits/offsets remain compatible.
+    limit = min(limit, 100)
+    offset = min(offset, 500)
     sources: list[dict] = []
     result = get_memories_text(
         uid=uid,

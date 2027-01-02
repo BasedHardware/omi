@@ -21,11 +21,21 @@ def client(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    'url',
-    ['/v1/tools/conversations?limit=5000', '/v1/tools/conversations?offset=501', '/v1/tools/memories?limit=5000'],
+    'url,reader',
+    [
+        ('/v1/tools/conversations?limit=5000&offset=999', 'get_conversations_text'),
+        ('/v1/tools/memories?limit=5000&offset=999', 'get_memories_text'),
+    ],
 )
-def test_oversized_page_is_rejected(client, url):
-    assert client.get(url).status_code == 422
+def test_oversized_page_is_clamped_for_released_desktop_clients(client, monkeypatch, url, reader):
+    read = Mock(return_value='ok')
+    monkeypatch.setattr(tools, reader, read)
+
+    response = client.get(url)
+
+    assert response.status_code == 200
+    assert read.call_args.kwargs['limit'] == 100
+    assert read.call_args.kwargs['offset'] == 500
 
 
 @pytest.mark.parametrize(
@@ -42,11 +52,12 @@ def test_sixty_first_list_call_is_refused_without_a_read(client, monkeypatch, ur
     assert read.call_count == 60
 
 
-def test_deep_offset_returns_an_error_before_the_database_read(monkeypatch):
+@pytest.mark.parametrize('bad_offset', [-1, 501])
+def test_out_of_range_offset_returns_an_error_before_the_database_read(monkeypatch, bad_offset):
     read = Mock()
     monkeypatch.setattr(conversations_service.conversations_db, 'get_conversations', read)
 
-    result = conversations_service.get_conversations_text('uid1', offset=501)
+    result = conversations_service.get_conversations_text('uid1', offset=bad_offset)
 
     assert result.startswith('Error:')
     read.assert_not_called()

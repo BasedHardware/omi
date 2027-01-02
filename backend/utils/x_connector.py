@@ -81,6 +81,11 @@ _STATE_PREFIX = 'x_oauth_state:'
 _REGISTRY_COLLECTION = 'x_connector_users'
 _SYNC_JOB_USER_SPACING_SEC = 1.5  # gap between users to stay gentle on X limits
 _SYNC_STALE_AFTER = timedelta(hours=1)  # a `syncing` flag older than this is abandoned
+_SYNC_LOCK_PREFIX = 'x_sync_lock:'
+_SYNC_LOCK_TTL_SECONDS = int(_SYNC_STALE_AFTER.total_seconds())
+_RELEASE_SYNC_LOCK_LUA = (
+    "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
+)
 
 # Cap how much we pull per sync to stay well within X rate limits.
 MAX_TWEET_PAGES = 4  # ~4 * 100 = up to 400 recent tweets per sync
@@ -461,20 +466,76 @@ def _save_sync_state(uid: str, fields: Dict[str, Any]) -> None:
     users_db.set_integration(uid, INTEGRATION_KEY, fields, during_grace=True)
 
 
+def _acquire_sync_lock(uid: str) -> Optional[str]:
+    """Atomically claim a per-user sync lease in Redis so concurrent triggers cannot overlap."""
+    token = secrets.token_hex(16)
+    try:
+        acquired = redis_db.r.set(
+            f'{_SYNC_LOCK_PREFIX}{uid}',
+            token,
+            nx=True,
+            ex=_SYNC_LOCK_TTL_SECONDS,
+        )
+        return token if acquired else None
+    except Exception as exc:
+        logger.warning(
+            'x_connector: sync lock redis unavailable for uid=%s (error_type=%s)',
+            uid,
+            type(exc).__name__,
+        )
+        return ''
+
+
+def _release_sync_lock(uid: str, token: str) -> None:
+    if not token:
+        return
+    try:
+        redis_db.r.eval(_RELEASE_SYNC_LOCK_LUA, 1, f'{_SYNC_LOCK_PREFIX}{uid}', token)
+    except Exception as exc:
+        logger.warning(
+            'x_connector: failed to release sync lock for uid=%s (error_type=%s)',
+            uid,
+            type(exc).__name__,
+        )
+
+
 async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRunRouter] = None) -> Dict:
     """Pull new X posts, store raw, extract memories. Returns a summary dict."""
     if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
         return {'success': False, 'skipped': 'account_deletion', 'new_posts': 0, 'memories_created': 0}
     sync_context = IntegrationTelemetryContext(integration_name=X, operation='sync_posts', uid=uid)
     emit_sync_attempted(sync_context)
+    lock_token = await run_blocking(db_executor, _acquire_sync_lock, uid)
+    if lock_token is None:
+        return {'success': False, 'skipped': 'in_progress', 'new_posts': 0, 'memories_created': 0}
+    try:
+        return await _run_x_sync_for_user(uid, sync_context, background_flex=background_flex)
+    finally:
+        await run_blocking(db_executor, _release_sync_lock, uid, lock_token)
+
+
+async def _run_x_sync_for_user(
+    uid: str,
+    sync_context: IntegrationTelemetryContext,
+    *,
+    background_flex: Optional[PromotionFlexRunRouter] = None,
+) -> Dict:
     integ = await run_blocking(db_executor, users_db.get_integration, uid, INTEGRATION_KEY) or {}
-    # A process that dies mid-sync leaves the flag set, so an old flag no longer blocks.
-    updated_at = integ.get('updated_at')
-    if integ.get('syncing') and not (updated_at and datetime.now(timezone.utc) - updated_at > _SYNC_STALE_AFTER):
+    # A process that dies mid-sync leaves the flag set; measure staleness from
+    # sync_started_at (not updated_at, which token/disconnect writes refresh).
+    sync_started_at = integ.get('sync_started_at') or integ.get('updated_at')
+    if integ.get('syncing') and not (
+        sync_started_at and datetime.now(timezone.utc) - sync_started_at > _SYNC_STALE_AFTER
+    ):
         return {'success': False, 'skipped': 'in_progress', 'new_posts': 0, 'memories_created': 0}
     # Mark syncing so the desktop can show live progress while this runs in the
     # background (the OAuth callback kicks this off as a background task).
-    await run_blocking(db_executor, _save_sync_state, uid, {'syncing': True})
+    await run_blocking(
+        db_executor,
+        _save_sync_state,
+        uid,
+        {'syncing': True, 'sync_started_at': datetime.now(timezone.utc)},
+    )
     since_id = await run_blocking(db_executor, x_posts_db.get_newest_tweet_id, uid)
 
     new_posts: List[Dict] = []
@@ -677,7 +738,11 @@ def connection_status(uid: str) -> Dict:
 
 
 def disconnect(uid: str) -> None:
-    users_db.set_integration(uid, INTEGRATION_KEY, {'connected': False, 'access_token': '', 'refresh_token': ''})
+    users_db.set_integration(
+        uid,
+        INTEGRATION_KEY,
+        {'connected': False, 'syncing': False, 'access_token': '', 'refresh_token': ''},
+    )
     _unregister_user(uid)
 
 

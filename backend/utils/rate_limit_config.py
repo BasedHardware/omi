@@ -83,7 +83,7 @@ _BOOST_EXEMPT_DEFAULT = (
     "conversations:historical_summary_open,conversations:historical_summary_open_daily,phone:verify,"
     "realtime:session,connectors:synthesize,knowledge_graph:extract,"
     "apps:generate,apps:generate_description,apps:generate_description_emoji,"
-    "speech_profile:upload,x:sync,search:overview"
+    "speech_profile:upload,x:sync,search:overview,conversations:reprocess,tools:search"
 )
 _RATE_LIMIT_BOOST_EXEMPT_RAW: str = os.getenv("RATE_LIMIT_BOOST_EXEMPT", _BOOST_EXEMPT_DEFAULT)
 

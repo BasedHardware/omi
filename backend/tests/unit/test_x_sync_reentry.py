@@ -1,8 +1,11 @@
 """Manual X sync is rate limited and does not start over a run that is already going."""
 
+import asyncio
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import fakeredis
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -17,24 +20,42 @@ async def _inline_run_blocking(_executor, func, *args, **kwargs):
 
 
 @pytest.fixture
-def connection(monkeypatch):
-    row = {'syncing': True}
-    writes = []
+def sync_runtime(monkeypatch):
     monkeypatch.setattr(x_connector, 'run_blocking', _inline_run_blocking)
     monkeypatch.setattr(x_connector, 'account_deletion_blocks_user_work', lambda uid: False)
-    monkeypatch.setattr(x_connector.users_db, 'get_integration', lambda *a: row)
-    monkeypatch.setattr(x_connector.users_db, 'set_integration', lambda uid, key, data, **k: writes.append(data))
-    fetch, extract = AsyncMock(), Mock()
+
+
+@pytest.fixture
+def connection(monkeypatch, sync_runtime):
+    row = {'syncing': True}
+    writes = []
+    fake_users = SimpleNamespace(
+        get_integration=lambda *a: row,
+        set_integration=lambda uid, key, data, **k: writes.append(data),
+    )
+    fake_posts = SimpleNamespace(
+        get_newest_tweet_id=lambda uid: None,
+        save_x_posts=lambda uid, posts: 0,
+        get_pending_memory_extraction_posts=lambda uid, limit: [],
+        count_x_posts=lambda uid: 0,
+    )
+    token = AsyncMock(return_value=None)
+    fetch, extract = AsyncMock(return_value=[]), Mock(return_value=0)
+    monkeypatch.setattr(x_connector.redis_db, 'r', fakeredis.FakeRedis())
+    monkeypatch.setattr(x_connector, 'users_db', fake_users)
+    monkeypatch.setattr(x_connector, 'x_posts_db', fake_posts)
+    monkeypatch.setattr(x_connector, 'get_valid_access_token', token)
     monkeypatch.setattr(x_connector, 'fetch_tweets', fetch)
+    monkeypatch.setattr(x_connector, 'fetch_bookmarks', AsyncMock(return_value=[]))
     monkeypatch.setattr(x_connector, '_extract_and_index', extract)
-    return row, writes, fetch, extract
+    return row, writes, token, fetch, extract
 
 
 @pytest.mark.parametrize('age', [None, timedelta(minutes=5)])
 async def test_running_sync_is_not_started_again(connection, age):
-    row, writes, fetch, extract = connection
+    row, writes, _, fetch, extract = connection
     if age is not None:
-        row['updated_at'] = datetime.now(timezone.utc) - age
+        row['sync_started_at'] = datetime.now(timezone.utc) - age
 
     result = await x_connector.sync_x_for_user('uid1')
 
@@ -44,25 +65,57 @@ async def test_running_sync_is_not_started_again(connection, age):
     extract.assert_not_called()
 
 
-async def test_abandoned_syncing_flag_does_not_block_forever(connection, monkeypatch):
-    row, writes, _, _ = connection
-    row['updated_at'] = datetime.now(timezone.utc) - timedelta(hours=2)
-    monkeypatch.setattr(x_connector.x_posts_db, 'get_newest_tweet_id', lambda uid: None)
-    monkeypatch.setattr(x_connector, 'get_valid_access_token', AsyncMock(return_value=None))
+async def test_abandoned_syncing_flag_does_not_block_forever_even_if_updated_at_refreshed(connection):
+    row, writes, _, _, _ = connection
+    row['sync_started_at'] = datetime.now(timezone.utc) - timedelta(hours=2)
+    row['updated_at'] = datetime.now(timezone.utc)  # refreshed by token/disconnect write
 
     result = await x_connector.sync_x_for_user('uid1')
 
     assert result['error'] == 'not_connected'
-    assert writes == [{'syncing': True}, {'syncing': False}]
+    assert len(writes) == 2
+    assert writes[0]['syncing'] is True
+    assert 'sync_started_at' in writes[0]
+    assert writes[1] == {'syncing': False}
 
 
-async def test_scheduled_sweep_counts_a_running_sync_as_skipped(monkeypatch):
+async def test_concurrent_sync_calls_are_serialized_atomically(connection):
+    row, _, token, fetch, extract = connection
+    row.clear()
+    row.update({'connected': True, 'syncing': False, 'x_user_id': 'x1', 'handle': 'alice'})
+    token.return_value = 'tok'
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_fetch(tok, x_user_id, since_id):
+        started.set()
+        await release.wait()
+        return []
+
+    fetch.side_effect = slow_fetch
+
+    first = asyncio.create_task(x_connector.sync_x_for_user('uid1'))
+    await started.wait()
+    second_result = await x_connector.sync_x_for_user('uid1')
+    release.set()
+    first_result = await first
+
+    assert first_result['success'] is True
+    assert second_result == {'success': False, 'skipped': 'in_progress', 'new_posts': 0, 'memories_created': 0}
+    assert fetch.await_count == 1
+    assert extract.call_count == 1
+    # Lock was released on completion, so a subsequent sequential sync can acquire it again.
+    third_result = await x_connector.sync_x_for_user('uid1')
+    assert third_result['success'] is True
+    assert fetch.await_count == 2
+
+
+async def test_scheduled_sweep_counts_a_running_sync_as_skipped(monkeypatch, sync_runtime):
     registry = Mock()
     registry.collection.return_value.stream.return_value = [Mock(id='uid1')]
     monkeypatch.setattr(x_connector, 'db', registry)
     monkeypatch.setattr(x_connector, 'PromotionFlexRunRouter', Mock())
-    monkeypatch.setattr(x_connector, 'run_blocking', _inline_run_blocking)
-    monkeypatch.setattr(x_connector, 'account_deletion_blocks_user_work', lambda uid: False)
     monkeypatch.setattr(
         x_connector, 'sync_x_for_user', AsyncMock(return_value={'success': False, 'skipped': 'in_progress'})
     )

@@ -9,8 +9,9 @@ def install_counting_limiter(monkeypatch) -> Counter:
     counts: Counter = Counter()
 
     def check(key, policy_name, max_requests, window):
-        counts[policy_name] += 1
-        return counts[policy_name] <= max_requests, 0, window
+        bucket = (key, policy_name)
+        counts[bucket] += 1
+        return counts[bucket] <= max_requests, 0, window
 
     monkeypatch.setattr(endpoints, 'check_rate_limit', check)
     return counts
