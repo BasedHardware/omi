@@ -58,6 +58,9 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
 
   // Track high progress for handling device reboot/disconnection
   bool _reachedHighProgress = false;
+  bool _sawRebootDisconnect = false;
+  bool _checkingRevision = false;
+  OmiGlassConnection? _preRebootConnection;
   Timer? _confirmTimer;
   Timer? _revisionDeadline;
   Timer? _revisionRetry;
@@ -245,6 +248,7 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
       _reachedHighProgress = false;
     });
     _confirmTimer?.cancel();
+    _stopVerification();
 
     try {
       if (_connection == null) {
@@ -324,6 +328,9 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
     _revisionDeadline = null;
     _revisionRetry?.cancel();
     _revisionRetry = null;
+    _sawRebootDisconnect = false;
+    _checkingRevision = false;
+    _preRebootConnection = null;
   }
 
   void _unconfirmed() {
@@ -338,52 +345,83 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
   }
 
   void _handleConnectionLost() {
-    if (mounted && _reachedHighProgress && _isUpdating) _verifyAfterRestart();
+    if (!mounted || !_reachedHighProgress || !_isUpdating) return;
+    _sawRebootDisconnect = true;
+    _verifyAfterRestart(checkImmediately: true);
   }
 
-  void _verifyAfterRestart() {
+  void _verifyAfterRestart({bool checkImmediately = false}) {
     _confirmTimer?.cancel();
-    if (_revisionDeadline != null) return;
-    final deadline = _revisionDeadline = Timer(const Duration(minutes: 3), _unconfirmed);
+    if (_revisionDeadline == null) {
+      _preRebootConnection = _connection;
+      _revisionDeadline = Timer(const Duration(minutes: 3), _unconfirmed);
+    }
+    if (checkImmediately) {
+      _revisionRetry?.cancel();
+      _revisionRetry = null;
+      unawaited(_checkRevision());
+    } else if (_revisionRetry == null && !_checkingRevision) {
+      _revisionRetry = Timer(const Duration(seconds: 5), () => unawaited(_checkRevision()));
+    }
+  }
 
-    Future<void> checkRevision() async {
-      void scheduleRetry() {
-        if (deadline.isActive) _revisionRetry = Timer(const Duration(seconds: 5), checkRevision);
+  Future<void> _checkRevision() async {
+    final deadline = _revisionDeadline;
+    if (deadline == null || !deadline.isActive || _checkingRevision) return;
+    _checkingRevision = true;
+    final sawDisconnectBeforeRead = _sawRebootDisconnect;
+    void scheduleRetry() {
+      if (identical(_revisionDeadline, deadline) && deadline.isActive) {
+        _revisionRetry?.cancel();
+        _revisionRetry = Timer(const Duration(seconds: 5), () => unawaited(_checkRevision()));
       }
+    }
 
-      try {
-        final connection = await _connect();
-        if (!deadline.isActive) return;
-        if (connection is! OmiGlassConnection) {
-          scheduleRetry();
-          return;
-        }
-        final revision = DeviceUtils.normalizeFirmwareVersion(await connection.readFirmwareRevision());
-        if (!deadline.isActive) return;
-        if (!isKnownFirmwareVersion(revision)) {
-          scheduleRetry();
-          return;
-        }
-        _connection = connection;
-        if (revision != DeviceUtils.normalizeFirmwareVersion(_latestVersion)) {
-          _unconfirmed();
-          return;
-        }
+    var shouldRecheck = false;
+    try {
+      final connection = await _connect();
+      if (!identical(_revisionDeadline, deadline) || !deadline.isActive) return;
+      if (connection is! OmiGlassConnection) {
+        _sawRebootDisconnect = true;
+        scheduleRetry();
+        return;
+      }
+      final reconnectedLink = _preRebootConnection != null && !identical(connection, _preRebootConnection);
+      if (reconnectedLink) _sawRebootDisconnect = true;
+      final revision = DeviceUtils.normalizeFirmwareVersion(await connection.readFirmwareRevision());
+      if (!identical(_revisionDeadline, deadline) || !deadline.isActive) return;
+      if (!isKnownFirmwareVersion(revision)) {
+        scheduleRetry();
+        return;
+      }
+      _connection = connection;
+      if (revision == DeviceUtils.normalizeFirmwareVersion(_latestVersion)) {
         _stopVerification();
+        if (!mounted) return;
         setState(() {
           _currentVersion = revision;
           _isUpdating = false;
           _isSuccess = true;
           _isFailed = false;
         });
-      } catch (e) {
-        Logger.debug('OmiGlassOtaUpdate: waiting for firmware revision: $e');
+        return;
+      }
+      if (sawDisconnectBeforeRead || reconnectedLink) {
+        _unconfirmed();
+        return;
+      }
+      if (_sawRebootDisconnect) {
+        shouldRecheck = true;
+      } else {
         scheduleRetry();
       }
+    } catch (e) {
+      Logger.debug('OmiGlassOtaUpdate: waiting for firmware revision: $e');
+      scheduleRetry();
+    } finally {
+      _checkingRevision = false;
     }
-
-    // Allow the glasses to drop the old link before reading the running firmware.
-    _revisionRetry = Timer(const Duration(seconds: 5), checkRevision);
+    if (shouldRecheck) unawaited(_checkRevision());
   }
 
   Future<void> _cancelUpdate() async {

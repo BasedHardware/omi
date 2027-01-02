@@ -28,9 +28,16 @@ import java.util.concurrent.TimeUnit
 class LimitlessFlashDrainEngine(
     private val context: Context,
     private val writer: LimitlessBatchAudioWriter,
-    private val transmit: (String, String, String, ByteArray, (Result<Unit>) -> Unit) -> Unit =
-        { address, service, characteristic, data, reply ->
-            OmiBleManager.instance.writeCharacteristic(address, service, characteristic, data, reply)
+    private val transmit: (String, String, String, ByteArray, Boolean, (Result<Unit>) -> Unit) -> Unit =
+        { address, service, characteristic, data, requireResponse, reply ->
+            OmiBleManager.instance.writeCharacteristic(
+                address,
+                service,
+                characteristic,
+                data,
+                reply,
+                requireResponse = requireResponse,
+            )
         },
 ) {
     companion object {
@@ -234,7 +241,11 @@ class LimitlessFlashDrainEngine(
         pendingAck = token
         val through = lastAppendedPageIndex
         val count = pagesSinceAck
-        write(address, LimitlessProtocol.encodeAcknowledgeProcessedData(messageIndex++, ++requestId, through)) { result ->
+        write(
+            address,
+            LimitlessProtocol.encodeAcknowledgeProcessedData(messageIndex++, ++requestId, through),
+            requireResponse = true,
+        ) { result ->
             if (pendingAck !== token) return@write
             pendingAck = null
             if (result.isFailure) {
@@ -288,12 +299,18 @@ class LimitlessFlashDrainEngine(
 
     // ── IO helpers ──
 
-    private fun write(address: String, data: ByteArray, completion: ((Result<Unit>) -> Unit)? = null) {
+    private fun write(
+        address: String,
+        data: ByteArray,
+        requireResponse: Boolean = false,
+        completion: ((Result<Unit>) -> Unit)? = null,
+    ) {
         transmit(
             address,
             limitlessServiceUuid(),
             limitlessTxCharUuid(),
             data,
+            requireResponse,
         ) { result ->
             result.exceptionOrNull()?.let { Log.w(TAG, "TX write failed: ${it.message}") }
             if (completion != null) executor.execute { completion(result) }

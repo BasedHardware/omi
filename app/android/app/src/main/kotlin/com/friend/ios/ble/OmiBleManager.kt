@@ -134,6 +134,16 @@ class OmiBleManager private constructor(private val application: Application) {
         internal const val CCCD_TIMEOUT_STATUS = -2
         /** Distinct from BluetoothGatt.GATT_FAILURE (257) so discovery timeouts are visible separately in diagnostics. */
         internal const val DISCOVERY_TIMEOUT_STATUS = -3
+
+        internal fun resolveWriteType(properties: Int, requireResponse: Boolean): Int {
+            val supportsNoResponse = properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0
+            val supportsWrite = properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0
+            return if ((!requireResponse || !supportsWrite) && supportsNoResponse) {
+                BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            } else {
+                BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            }
+        }
     }
 
     // ── Listener for the foreground service ──
@@ -596,7 +606,8 @@ class OmiBleManager private constructor(private val application: Application) {
         serviceUuid: String,
         characteristicUuid: String,
         data: ByteArray,
-        completion: (Result<Unit>) -> Unit
+        completion: (Result<Unit>) -> Unit,
+        requireResponse: Boolean = false,
     ) {
         val addr = address.uppercase()
         val gatt = connectedGatts[addr]
@@ -606,12 +617,7 @@ class OmiBleManager private constructor(private val application: Application) {
             return
         }
 
-        val writeType = if (characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE == 0 &&
-            characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0) {
-            BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-        } else {
-            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-        }
+        val writeType = resolveWriteType(characteristic.properties, requireResponse)
 
         val key = "$addr:$serviceUuid:$characteristicUuid".lowercase()
         val serviceLower = serviceUuid.lowercase()

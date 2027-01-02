@@ -31,8 +31,10 @@ class LimitlessFlashDrainEngineTest {
         context.getSharedPreferences(BaseBatchAudioWriter.FLUTTER_PREFS, Context.MODE_PRIVATE)
             .edit().putString("flutter.batchAudioDir", folder.root.path).commit()
         val writer = LimitlessBatchAudioWriter(context)
-        val writes = mutableListOf<(Result<Unit>) -> Unit>()
-        val engine = LimitlessFlashDrainEngine(context, writer) { _, _, _, _, reply -> writes.add(reply) }
+        val writes = mutableListOf<Pair<Boolean, (Result<Unit>) -> Unit>>()
+        val engine = LimitlessFlashDrainEngine(context, writer) { _, _, _, _, requireResponse, reply ->
+            writes.add(requireResponse to reply)
+        }
         fun field(name: String) = engine.javaClass.getDeclaredField(name).apply { isAccessible = true }
         fun call(name: String, value: Any) {
             engine.javaClass.getDeclaredMethod(name, value.javaClass).apply { isAccessible = true }.invoke(engine, value)
@@ -46,7 +48,8 @@ class LimitlessFlashDrainEngineTest {
             }
             assertEquals(-1, field("lastAckedPageIndex").getInt(engine))
             assertEquals(2, writes.size) // download request and a single cumulative ACK
-            writes.last()(if (rejectAck) Result.failure(Exception("rejected")) else Result.success(Unit))
+            assertEquals(listOf(false, true), writes.map { it.first })
+            writes.last().second(if (rejectAck) Result.failure(Exception("rejected")) else Result.success(Unit))
             (field("executor").get(engine) as ScheduledExecutorService).submit {}.get()
             val confirmed = if (rejectAck) -1 else expected
             assertEquals(confirmed, field("lastAckedPageIndex").getInt(engine))
