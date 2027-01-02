@@ -383,6 +383,20 @@ class AssigneeMatchTests(unittest.TestCase):
     def test_a_name_shared_by_two_members_assigns_nobody(self):
         members = self.members + [{"id": 4, "username": "Dan Smith", "email": "dsmith@danube.io"}]
         self.assertEqual(self.assignees("Dan", members), [])
+        twins = [{"id": n, "username": "John Smith", "email": f"john{n}@danube.io"} for n in (1, 2)]
+        self.assertEqual(self.assignees("John Smith", twins), [])
+
+    def test_exact_handles_and_stray_punctuation(self):
+        members = [
+            {"id": 1, "username": "Dan Brown", "email": "dan@danube.io"},
+            {"id": 2, "username": "Dan Smith", "email": "dsmith@danube.io"},
+            {"id": 3, "username": "Lena"},
+            {"id": 4, "username": "J. Kowalski", "email": "jkowalski@danube.io"},
+        ]
+        self.assertEqual(self.assignees("Dan, Lena", members), ["1", "3"])
+        self.assertEqual(self.assignees("Smith., Kowalski", members), ["2", "4"])
+        self.assertEqual(self.assignees("-", members), [])
+        self.assertEqual(self.assignees("Smith", [{"id": 5, "username": "Jo", "email": "jsmith@danube.io"}]), [])
 
 
 class CreateTaskTests(unittest.TestCase):
