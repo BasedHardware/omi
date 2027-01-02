@@ -2,6 +2,22 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
+## Desktop recognition hints
+
+For `/v2/voice-message/transcribe-stream`, clients with recognition hints set
+`X-Omi-Recognition-Hints: 1` on upgrade and send one UTF-8 JSON text message
+such as `{"keywords":"Editor,Notebook"}` before any PCM or `finalize`.
+The message is limited to 64 KiB. A missing or invalid first message closes
+the connection with 1008 after at most five seconds, before provider setup
+and budget reservation. Without that header the server reads the legacy
+`keywords` query parameter and accepts audio immediately.
+
+For `POST /v2/voice-message/transcribe`, `application/vnd.omi.pcm-with-hints`
+uses the same JSON on one line, a single LF byte, then the original PCM.
+The existing request size limit includes that line. An invalid line or empty
+audio returns 400. Both new formats take precedence over query hints, even
+when the string is empty. Raw octet-stream and mobile multipart stay unchanged.
+
 ## Desktop idle heartbeat
 
 The Electron conversation socket (Windows and Linux, both reporting `windows`) offers

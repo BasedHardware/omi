@@ -98493,7 +98493,7 @@
     },
     "/v2/voice-message/transcribe": {
       "post": {
-        "description": "Transcribe audio and return the transcript text.\n\nAccepts two content types:\n- multipart/form-data: file upload with optional 'language' form field (mobile)\n- application/octet-stream: raw PCM bytes with query params (desktop PTT)\n\nReturns {\"transcript\": \"...\", \"language\": \"...\"}.",
+        "description": "Transcribe audio and return the transcript text.\n\nAccepts three content types:\n- multipart/form-data: file upload with optional 'language' form field (mobile)\n- application/octet-stream: raw PCM bytes with query params (desktop PTT)\n- application/vnd.omi.pcm-with-hints: UTF-8 JSON line followed by raw PCM\n\nReturns {\"transcript\": \"...\", \"language\": \"...\"}.",
         "operationId": "transcribe_voice_message_v2_voice_message_transcribe_post",
         "parameters": [
           {
