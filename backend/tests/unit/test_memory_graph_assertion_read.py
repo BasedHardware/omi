@@ -641,3 +641,36 @@ def test_hard_deleted_canonical_item_fences_legacy_graph_before_projection_prune
     graph = kg_db.get_knowledge_graph(UID, db_client=db)
 
     assert graph["nodes"] == [] and graph["edges"] == []
+
+
+def test_mixed_account_preserves_live_unmigrated_legacy_memory_citations():
+    live_legacy_id = "mem-live-legacy"
+    deleted_id = "mem-hard-deleted"
+    db = _FakeDb(
+        {
+            f"users/{UID}/memory_state/apply_control": {
+                "uid": UID,
+                "head_commit_id": "commit-mixed",
+                "account_generation": 1,
+                "source_generation": 1,
+                "commit_sequence": 3,
+            },
+            f"users/{UID}/memories/{live_legacy_id}": {
+                "id": live_legacy_id,
+                "content": "Lives in Seattle",
+                "deleted": False,
+            },
+            f"users/{UID}/knowledge_nodes/seattle": {
+                "id": "seattle",
+                "label": "Seattle",
+                "node_type": "place",
+                "memory_ids": [live_legacy_id, deleted_id],
+            },
+        }
+    )
+
+    graph = kg_db.get_knowledge_graph(UID, db_client=db)
+
+    assert len(graph["nodes"]) == 1
+    assert graph["nodes"][0]["id"] == "seattle"
+    assert graph["nodes"][0]["memory_ids"] == [live_legacy_id]

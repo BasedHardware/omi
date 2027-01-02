@@ -553,13 +553,15 @@ def _authoritative_legacy_citation_ids(
     legacy_edges: Iterable[Dict[str, Any]],
     db_client: Any,
 ) -> Tuple[set[str], bool]:
-    """Fence legacy citations once canonical item state owns the account.
+    """Fence legacy citations that belong to canonical state or were hard-deleted.
 
-    Projection cleanup is asynchronous. A tombstoned or hard-deleted canonical
-    item therefore has to suppress its old shared-graph citation at read time,
-    before the retryable prune succeeds. An existing and a missing item are both
-    suppressed, so no item needs to be read. Legacy-only users keep their
-    citations because they have no canonical apply-control document.
+    Projection cleanup is asynchronous. A tombstoned canonical item or a
+    hard-deleted memory (absent from both ``memory_items`` and legacy
+    ``memories``) therefore suppresses its old shared-graph citation at read
+    time, before retryable prune succeeds. Unmigrated live legacy memories on
+    mixed accounts (still present and not deleted in ``memories``) stay visible.
+    Legacy-only users avoid the citation probes entirely because they have no
+    canonical apply-control document.
     """
 
     cited_ids = sorted(
@@ -577,7 +579,33 @@ def _authoritative_legacy_citation_ids(
     if not getattr(control_snapshot, 'exists', False):
         return set(), False
 
-    return set(cited_ids), len(cited_ids) > MAX_KNOWLEDGE_GRAPH_CITATION_FENCES
+    bounded_ids = cited_ids[:MAX_KNOWLEDGE_GRAPH_CITATION_FENCES]
+    # If a legacy record carries more citations than can be authoritatively
+    # checked in one request, suppress the unchecked tail and mark the graph
+    # truncated. This is the privacy-safe failure mode.
+    authoritative_ids = set(cited_ids[MAX_KNOWLEDGE_GRAPH_CITATION_FENCES:])
+    if not bounded_ids:
+        return authoritative_ids, bool(authoritative_ids)
+    item_refs = [user_ref.collection(memory_items_collection).document(memory_id) for memory_id in bounded_ids]
+    missing_canonical_ids: List[str] = []
+    for memory_id, snapshot in zip(bounded_ids, db_client.get_all(item_refs)):
+        if getattr(snapshot, 'exists', False):
+            snapshot_id = getattr(snapshot, 'id', None)
+            authoritative_ids.add(snapshot_id if isinstance(snapshot_id, str) and snapshot_id else memory_id)
+        else:
+            missing_canonical_ids.append(memory_id)
+
+    if missing_canonical_ids:
+        legacy_refs = [user_ref.collection('memories').document(memory_id) for memory_id in missing_canonical_ids]
+        for memory_id, snapshot in zip(missing_canonical_ids, db_client.get_all(legacy_refs)):
+            if not getattr(snapshot, 'exists', False):
+                authoritative_ids.add(memory_id)
+                continue
+            payload = snapshot.to_dict() if hasattr(snapshot, 'to_dict') else {}
+            if isinstance(payload, dict) and payload.get('deleted'):
+                authoritative_ids.add(memory_id)
+
+    return authoritative_ids, len(cited_ids) > len(bounded_ids)
 
 
 def has_stored_memory_graph_assertions(uid: str, *, db_client: Any = None) -> bool:
