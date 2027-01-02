@@ -27,12 +27,69 @@ func (m *storeMeter) record(_, op, _ string) {
 	}
 }
 
-func (m *storeMeter) compare(want *outcome) error {
+func (m *storeMeter) compare(c parityCase) error {
+	want := c.Then
 	w, d := m.writes.Load(), m.deletes.Load()
+	if plan, ok := reminderCommits(c.ID); ok {
+		// Go writes and consumes candidate_resolution_claims/{id}.pending_reminder.
+		// Check both sides independently, even if the raw totals happen to match.
+		gw, gd := plan.sharedWrites+1, plan.sharedDeletes+1
+		pw, pd := plan.sharedWrites+plan.pythonOnlyWrites, plan.sharedDeletes
+		if w != int64(gw) || d != int64(gd) || want.Cost.Writes != pw || want.Cost.Deletes != pd {
+			return fmt.Errorf("Firestore writes/deletes: Go %d/%d (want %d/%d), Python %d/%d (want %d/%d)", w, d, gw, gd, want.Cost.Writes, want.Cost.Deletes, pw, pd)
+		}
+		return nil
+	}
 	if w != int64(want.Cost.Writes) || d != int64(want.Cost.Deletes) {
 		return fmt.Errorf("Firestore writes/deletes: Go %d/%d, Python %d/%d", w, d, want.Cost.Writes, want.Cost.Deletes)
 	}
 	return nil
+}
+
+type reminderPlan struct {
+	sharedWrites, sharedDeletes, pythonOnlyWrites int
+}
+
+// Pin the traced operations for fresh decisions in TestTaskRemindersPython.
+// Retries, refusals, duplicate promotions and new cases retain exact parity.
+func reminderCommits(id string) (reminderPlan, bool) {
+	const (
+		decision = 2            // action_items and candidates
+		create   = decision + 2 // pending and terminal candidate_integration_outbox
+		promote  = create + 3   // materialize candidate, idempotency alias and pending claim
+		dispatch = 3            // Python claims, refreshes the lease and records the provider outcome separately
+		edit     = 1            // Python meters the second writer; Go's REST fixture is outside docstore
+		receipt  = 1            // Python patches creation_receipt after creating the task
+	)
+	switch id {
+	case "candidate-accept-push-complete", "candidate-accept-push-legacy-bad", "candidate-accept-push-legacy-date",
+		"candidate-accept-push-legacy-minute", "candidate-accept-push-legacy-naive", "candidate-accept-push-legacy-offset":
+		return reminderPlan{decision, 0, 0}, true
+	case "candidate-accept-push-due", "candidate-accept-push-many", "candidate-accept-push-one", "candidate-accept-push-refused":
+		return reminderPlan{create, 0, dispatch}, true
+	case "candidate-accept-push-stale-token", "staged-promote-push-candidate":
+		return reminderPlan{create, 1, dispatch}, true // delete token or staged row
+	case "candidate-accept-edits-anchor", "candidate-accept-push-workstream":
+		return reminderPlan{create + 2, 0, dispatch}, true // workstream and event
+	case "candidate-accept-push-date":
+		return reminderPlan{create, 0, receipt + dispatch}, true
+	case "candidate-accept-push-reminder-disabled":
+		return reminderPlan{create, 0, receipt}, true
+	case "candidate-accept-edits-complete", "candidate-accept-edits-edit":
+		return reminderPlan{create, 0, edit + dispatch}, true
+	case "candidate-accept-edits-delete":
+		return reminderPlan{create, 0, edit + 1}, true // only claim before task_not_found
+	case "staged-promote-push-locked":
+		return reminderPlan{create - 1, 0, dispatch}, true // existing task, no retirement
+	case "staged-promote-push-due":
+		return reminderPlan{promote, 1, dispatch}, true
+	case "staged-promote-edits-complete", "staged-promote-edits-edit":
+		return reminderPlan{promote, 1, edit + dispatch}, true
+	case "staged-promote-edits-delete":
+		return reminderPlan{promote, 1, edit + 1}, true
+	default:
+		return reminderPlan{}, false
+	}
 }
 
 // These older ports have different commit shapes even on matching final
@@ -40,6 +97,11 @@ func (m *storeMeter) compare(want *outcome) error {
 // Limit gaps to the original recording revisions. A new recording cannot
 // inherit a relaxed count check just by sharing a unit name.
 func legacyCommitShape(c parityCase) bool {
+	// Enforce the reminder contract on the original archives as well.
+	if strings.HasPrefix(c.ID, "candidate-accept-push-") || strings.HasPrefix(c.ID, "candidate-accept-edits-") ||
+		strings.HasPrefix(c.ID, "staged-promote-push-") || strings.HasPrefix(c.ID, "staged-promote-edits-") {
+		return false
+	}
 	switch c.Python.Commit {
 	case "056be7f59d44345d572316cf63f4977cee486fc9":
 		return strings.HasPrefix(c.ID, "chat-data-save-")
@@ -88,7 +150,7 @@ func TestStoreWriteFaults(t *testing.T) {
 					}
 				}
 			}
-			if err := meter.compare(&want); (err == nil) != (copies == [2]int{1, 1}) {
+			if err := meter.compare(parityCase{Then: &want}); (err == nil) != (copies == [2]int{1, 1}) {
 				t.Fatalf("wrong comparator verdict for %v: %v", copies, err)
 			}
 		})
@@ -153,4 +215,50 @@ func descriptions(t *testing.T, doc any) []string {
 		out = append(out, s)
 	}
 	return out
+}
+
+func TestReminderCommitFaults(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		id                                       string
+		goWrites, goDeletes, pyWrites, pyDeletes int
+	}{
+		{"candidate-accept-push-due", 5, 1, 7, 0},
+		{"candidate-accept-push-stale-token", 5, 2, 7, 1},
+		{"candidate-accept-push-reminder-disabled", 5, 1, 5, 0},
+		{"staged-promote-edits-delete", 8, 2, 9, 1},
+		{"staged-promote-push-duplicate", 4, 1, 4, 1},
+		{"candidate-retry-push-one", 0, 0, 0, 0},
+	} {
+		c := parityCase{ID: tc.id, Then: &outcome{}}
+		for _, delta := range [][4]int{{}, {-1, 0, 0, 0}, {1, 0, 0, 0}, {0, -1, 0, 0}, {0, 1, 0, 0}, {0, 0, -1, 0}, {0, 0, 1, 0}, {0, 0, 0, -1}, {0, 0, 0, 1}} {
+			var meter storeMeter
+			meter.writes.Store(int64(tc.goWrites + delta[0]))
+			meter.deletes.Store(int64(tc.goDeletes + delta[1]))
+			c.Then.Cost.Writes = tc.pyWrites + delta[2]
+			c.Then.Cost.Deletes = tc.pyDeletes + delta[3]
+			if err := meter.compare(c); (err == nil) != (delta == [4]int{}) {
+				t.Fatalf("%s delta %v: wrong comparator verdict: %v", tc.id, delta, err)
+			}
+		}
+	}
+}
+
+func TestReminderCommitScope(t *testing.T) {
+	t.Parallel()
+	var meter storeMeter
+	meter.writes.Store(5)
+	meter.deletes.Store(1)
+	c := parityCase{ID: "candidate-accept-push-new", Then: &outcome{}}
+	c.Then.Cost.Writes = 7
+	if meter.compare(c) == nil {
+		t.Fatal("new fixture inherited a reminder adjustment")
+	}
+	c.ID = "candidate-accept-push-due"
+	c.Python.Commit = "69400005bb5f258e5367fdc50ce0ecfd237bde0c"
+	meter.writes.Store(7)
+	meter.deletes.Store(0)
+	if legacyCommitShape(c) || meter.compare(c) == nil {
+		t.Fatal("raw equality hid a missing claim delete and extra writes")
+	}
 }
