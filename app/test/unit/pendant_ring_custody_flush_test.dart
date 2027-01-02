@@ -80,6 +80,10 @@ void main() {
     await custody.recordDurableRingRange('omi-1', 1, _ringId, 0, 10, const [
       CustodyWalRef(fileName: 'a.bin', bytes: 1, frames: 1),
     ]);
+    // The setup range defers its checkpoint write. Drain it so every test
+    // starts with an idle store; otherwise "nothing is queued" races that
+    // deferred write's real disk I/O against its 20 ms budget.
+    await custody.flush();
   });
 
   tearDown(() async {
