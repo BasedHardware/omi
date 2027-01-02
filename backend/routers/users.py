@@ -1021,19 +1021,16 @@ def set_chat_message_analytics(
                 # Map value to score: 1 (thumbs up) -> 1.0, -1 (thumbs down) -> 0.0
                 score = 1.0 if value == 1 else (0.0 if value == -1 else 0.5)
 
-                # Build comment from reason if provided
-                comment = reason if reason else None
-
                 # Submit feedback to LangSmith (non-blocking, errors are logged)
                 submit_langsmith_feedback(
                     run_id=langsmith_run_id,
                     score=score,
                     key="chat_message_rating",
-                    comment=comment,
+                    comment=normalized_reason,
                 )
     except Exception as e:
         # Don't fail the request if LangSmith feedback fails
-        logger.error(f"⚠️  LangSmith feedback submission error (non-fatal): {e}")
+        logger.error("LangSmith feedback submission error (non-fatal): %s", type(e).__name__)
 
     return {'status': 'ok'}
 
