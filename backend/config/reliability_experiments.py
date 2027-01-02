@@ -57,7 +57,6 @@ OUTLINE_KEEP_STORED_FLAG_KEY = 'outline_keep_stored'
 LATE_ROLLOVER_UPLOAD_FLAG_KEY = 'late_rollover_upload'
 LEAN_BUILDER_PASS_FLAG_KEY = 'lean_builder_pass'
 OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY = 'outline_context_on_demand'
-TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY = 'tombstone_check_written_rows'
 PENDING_AUDIO_CARD_FLAG_KEY = 'pending_audio_card'
 SPEECH_FIRST_LID_FLAG_KEY = 'speech_first_lid'
 GPU_PAST_HELD_HEAD_FLAG_KEY = 'gpu_past_held_head'
@@ -374,14 +373,6 @@ EXPERIMENTS = {
         'difference in outcome: an outline whose lines are unchanged is kept when only the background changed '
         '(an earlier conversation renamed, the profile edited); off, that stretch is asked about again. Off, '
         'the background is read on every pass that has a stretch and outlines match by fingerprint only.'
-    ),
-    TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY: (
-        'The live builder\'s commit looks up a deletion tombstone only for conversations it is about to write '
-        '(and for absorbed, retired and settled ones, as before), not for planned conversations it leaves '
-        'unwritten because they equal what is stored. No tombstoned conversation is ever written, as before. '
-        'One difference in outcome: a pass that planned an unchanged conversation whose tombstone already '
-        'exists commits its other rows instead of parking the owner on target_deleted. Off, every planned '
-        'conversation is looked up.'
     ),
     PENDING_AUDIO_CARD_FLAG_KEY: (
         'The first default Home page of the phone app (GET /v1/conversations, X-App-Platform ios or android) '
