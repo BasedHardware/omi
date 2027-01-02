@@ -1,17 +1,24 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/app_globals.dart';
+import 'package:omi/backend/http/api/notifications.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/core/app_shell.dart';
 import 'package:omi/services/chat_location_service.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/experiments/pendant_absence.dart';
+import 'package:omi/services/notifications.dart';
 import 'package:omi/services/notifications/fcm_token_registration.dart' show fcmRegistrationOrderKey;
 import 'package:omi/ui/ui.dart';
 import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/utils/firmware_update_hold.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/utils/wal_file_manager.dart';
@@ -89,6 +96,51 @@ Future<void> confirmAndSignOut(BuildContext context, {VoidCallback? onSignedOut}
   await signOutToAuthScreen(onSignedOut: onSignedOut);
 }
 
+/// Stops this phone receiving the outgoing account's pushes. Call while that account is still signed
+/// in. Best effort: read + server unregister share one bounded deadline and local token rotation
+/// runs concurrently so an offline sign-out completes promptly.
+Future<void> unregisterPushTokenForSignOut({
+  void Function()? stopRegistration,
+  Future<String?> Function()? readToken,
+  Future<bool> Function(String token) deleteOnServer = deleteFcmTokenServer,
+  Future<void> Function()? deleteOnDevice,
+  Duration timeout = const Duration(seconds: 2),
+}) async {
+  // First, synchronously, or the refresh that deleteToken raises would register a new token to the
+  // outgoing account.
+  try {
+    (stopRegistration ?? NotificationService.instance.stopTokenRegistration)();
+  } catch (error) /* omi-ux-allow: silent-catch -- best effort; sign-out must finish offline */ {
+    Logger.debug('Push registration stop on sign-out skipped: ${error.runtimeType}');
+  }
+
+  var deviceDeleteStarted = false;
+  void startDeviceDelete() {
+    if (deviceDeleteStarted) return;
+    deviceDeleteStarted = true;
+    unawaited(Future<void>.sync(deleteOnDevice ?? FirebaseMessaging.instance.deleteToken).catchError((Object error) {
+      Logger.debug('Push device token delete on sign-out skipped: ${error.runtimeType}');
+    }));
+  }
+
+  var finished = false;
+  try {
+    await (() async {
+      final token = await (readToken ?? FirebaseMessaging.instance.getToken)();
+      if (finished) return;
+      final serverDelete = token != null && token.isNotEmpty ? deleteOnServer(token) : null;
+      startDeviceDelete();
+      if (serverDelete != null) await serverDelete;
+    })()
+        .timeout(timeout);
+  } catch (error) /* omi-ux-allow: silent-catch -- best effort; sign-out must finish offline */ {
+    Logger.debug('Push unregister on sign-out skipped: ${error.runtimeType}');
+    startDeviceDelete();
+  } finally {
+    finished = true;
+  }
+}
+
 /// Signs out and returns to the auth screen.
 Future<void> signOutToAuthScreen({VoidCallback? onSignedOut}) async {
   // The caller's context (often the Settings sheet) may be gone after this; route through the
@@ -96,6 +148,7 @@ Future<void> signOutToAuthScreen({VoidCallback? onSignedOut}) async {
   final rootCtx = globalNavigatorKey.currentContext;
   if (rootCtx != null && rootCtx.mounted) await rootCtx.read<AuthenticationProvider>().retireUserState(rootCtx);
   await ChatLocationService.instance.clearForSignOut();
+  await unregisterPushTokenForSignOut();
   await clearPreferencesForSignOut();
   await AuthService.instance.signOut();
   onSignedOut?.call();

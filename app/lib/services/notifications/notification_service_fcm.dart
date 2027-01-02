@@ -56,6 +56,7 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
 
   final AwesomeNotifications _awesomeNotifications = AwesomeNotifications();
   bool _registrationReady = false;
+  bool _registrationStopped = false;
   bool _registrationListenersInstalled = false;
   bool _messageListenersInstalled = false;
   late final FcmTokenRegistration _registration = FcmTokenRegistration(
@@ -123,6 +124,7 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
       });
       AuthService.instance.sessionGenerationEvents.listen((_) {
         _registrationReady = false;
+        _registrationStopped = false;
         _registration.invalidateSession();
         PausedPendantReminder.instance.sessionChanged();
         unawaited(KlaviyoPushService.instance.resetProfile());
@@ -260,6 +262,13 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
   }
 
   @override
+  void stopTokenRegistration() {
+    _registrationStopped = true;
+    _registrationReady = false;
+    _registration.invalidateSession();
+  }
+
+  @override
   Future<void> register() async {
     if (PhysicalQualification.enabled) return;
     // Existing sign-in/restored-shell/permission entry points admit the owner.
@@ -270,6 +279,7 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
       _registration.invalidateSession();
       return;
     }
+    _registrationStopped = false;
     _registrationReady = true;
     await _registration.refresh();
   }
@@ -289,7 +299,7 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
   /// registration in flight. Home only re-registers when notifications were off, so without this a
   /// signed-in reader who already allowed notifications keeps no push token for the whole session.
   Future<void> _recoverRegistration() async {
-    if (PhysicalQualification.enabled) return;
+    if (PhysicalQualification.enabled || _registrationStopped) return;
     final owner = AuthService.instance.captureSessionSnapshot();
     if (owner == null || !SharedPreferencesUtil().notificationsEnabled) return;
     try {
@@ -300,7 +310,7 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
       return;
     }
     // The permission read is async: an account that changed meanwhile is admitted by its own entry.
-    if (_registrationReady || !AuthService.instance.isSessionSnapshotCurrent(owner)) return;
+    if (_registrationStopped || _registrationReady || !AuthService.instance.isSessionSnapshotCurrent(owner)) return;
     await register();
   }
 

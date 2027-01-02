@@ -21,6 +21,9 @@ abstract class NotificationInterface {
 
   Future<bool> requestNotificationPermissions({bool onboarding = false});
   Future<void> register();
+
+  /// Ignores token refreshes until the next [register].
+  void stopTokenRegistration();
   Future<String> getTimeZone();
   Future<void> saveFcmToken(String? token);
   void saveNotificationToken();
