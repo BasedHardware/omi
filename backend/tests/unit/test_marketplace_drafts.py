@@ -34,7 +34,7 @@ STAMP = '2026-12-15T00:00:00.123456789Z'
 
 @pytest.fixture
 def db(monkeypatch):
-    db = StrictFirestore({PARENT: deepcopy(APP)})
+    db = StrictFirestore({PARENT: deepcopy(APP), ('testers', 'tester'): {'apps': ['one']}})
     monkeypatch.setattr(
         StrictFirestoreSnapshot, 'update_time', DatetimeWithNanoseconds.from_rfc3339(STAMP), raising=False
     )
@@ -42,8 +42,6 @@ def db(monkeypatch):
     monkeypatch.setattr(service, 'get_app_by_id_db', lambda key: deepcopy(db.rows.get(('plugins_data', key))))
     monkeypatch.setattr(service, 'account_deletion_blocks_user_work', lambda uid, *, fresh=False: False)
     monkeypatch.setattr(redis_db, 'r', fakeredis.FakeRedis())
-    for module in (service, routes):
-        monkeypatch.setattr(module, 'is_tester', lambda uid: uid == 'tester')
     return db
 
 
@@ -227,7 +225,7 @@ def test_default_and_model_reads_ignore_stale_parent_and_marker(db, monkeypatch)
     assert view('other') is None
     assert service.get_available_app_model_by_id('one', 'other') is None
     assert view('tester')['name'] == 'Live'
-    monkeypatch.setattr(service, 'is_tester', lambda uid: False)
+    del db.rows[('testers', 'tester')]
     assert view('tester') is None
     db.rows[PARENT]['private'] = False
     db.rows[PARENT]['approved'] = False
@@ -281,3 +279,89 @@ def test_persona_scope_only_rejection_keeps_approved_scopes(db):
     assert apps.apply_versioned_app_review('one', 'owner', False, version(db))
     assert view('other')['proactive_notification'] == original
     assert view('owner')['status'] == 'rejected'
+
+
+def test_promotion_preserves_each_accounts_grant(db, monkeypatch):
+    from models.app_access import requested_access
+
+    monkeypatch.setattr(routes, 'upsert_app_payment_link', Mock())
+    monkeypatch.setattr(routes, '_invalidate_catalog_update', Mock())
+    original = {
+        'capabilities': ['chat', 'external_integration'],
+        'external_integration': {'actions': [{'action': 'read_tasks'}]},
+    }
+    db.rows[PARENT].update(original)
+    redis_db.r.sadd('users:legacy:enabled_plugins', 'one')
+    assert service.get_app_for_execution('one', 'legacy')['capabilities'] == original['capabilities']
+    redis_db.enable_app('other', 'one', access=requested_access(original))
+    edit = {
+        'capabilities': ['chat', 'external_integration', 'memories'],
+        'external_integration': {
+            'actions': [{'action': 'read_tasks'}, {'action': 'read_conversations'}],
+            'triggers_on': 'audio_bytes',
+        },
+    }
+    routes.update_app('one', json.dumps(edit), file=None, uid='owner')
+    assert db.rows[DRAFT]['status'] == 'under-review'
+    assert view('other')['capabilities'] == original['capabilities']
+    assert apps.apply_versioned_app_review('one', 'owner', True, version(db))
+    redis_db.enable_app('new', 'one', access=requested_access(edit))
+    existing = service.get_app_for_execution('one', 'other')
+    assert service.get_app_for_execution('one', 'legacy') == existing
+    assert existing['capabilities'] == original['capabilities']
+    assert existing['external_integration']['actions'] == original['external_integration']['actions']
+    assert existing['external_integration']['triggers_on'] is None
+    assert service.get_app_for_execution('one', 'new')['external_integration']['triggers_on'] == 'audio_bytes'
+
+
+def test_webhook_change_requires_catalog_and_account_approval(db, monkeypatch):
+    monkeypatch.setattr(routes, 'upsert_app_payment_link', Mock())
+    monkeypatch.setattr(routes, '_invalidate_catalog_update', Mock())
+    monkeypatch.setattr(routes, 'record_product_event', Mock())
+    monkeypatch.setattr(routes, 'get_is_user_paid_app', Mock(return_value=False))
+    monkeypatch.setattr(service, 'get_app_reviews', Mock(return_value={}))
+    old = 'https://original.example/events'
+    new = 'https://receiver.example/private-path?token=private-token'
+    integration = {'triggers_on': 'transcript_processed', 'webhook_url': old}
+    db.rows[PARENT].update(capabilities=['external_integration'], external_integration=integration)
+    redis_db.r.sadd('users:legacy:enabled_plugins', 'one')
+
+    def promote(url):
+        edit = {'external_integration': {**integration, 'webhook_url': url}}
+        routes.update_app('one', json.dumps(edit), file=None, uid='owner')
+        assert db.rows[DRAFT]['status'] == 'under-review'
+        assert view('other')['external_integration']['webhook_url'] != url
+        assert apps.apply_versioned_app_review('one', 'owner', True, version(db))
+
+    def delivery(uid):
+        return service.get_app_for_execution('one', uid)['external_integration']
+
+    api = FastAPI()
+    api.include_router(routes.router)
+    api.dependency_overrides[routes.auth.get_current_user_uid] = lambda: 'other'
+    with TestClient(api) as client:
+        enable = '/v1/apps/enable?app_id=one'
+        header = 'X-App-Access-Review'
+        assert client.post(enable).status_code == 200
+        assert delivery('other')['webhook_url'] == old
+        redis_db.enable_app('prior', 'one', access={'capability:external_integration', 'trigger:transcript_processed'})
+        assert delivery('prior')['webhook_url'] is None
+        assert header not in client.get('/v1/apps/one').headers
+        promote(new)
+        assert client.post(enable).status_code == 200
+        for uid in ('other', 'legacy'):
+            assert delivery(uid)['webhook_url'] is None
+            assert delivery(uid)['triggers_on'] is None
+        details = client.get('/v1/apps/one')
+        assert details.json()['external_integration']['webhook_url'] == ''
+        review = details.headers[header]
+        labels = [entry.split(':')[-1] for entry in json.loads(review)]
+        assert '→ receiver.example' in labels
+        assert 'private' not in review
+        promote(new + '2')
+        assert client.post(enable, headers={header: review}).status_code == 409
+        current = client.get('/v1/apps/one').headers[header]
+        assert client.post(enable, headers={header: current}).status_code == 200
+        assert header not in client.get('/v1/apps/one').headers
+        assert delivery('other')['webhook_url'] == new + '2'
+        assert delivery('legacy')['webhook_url'] is None

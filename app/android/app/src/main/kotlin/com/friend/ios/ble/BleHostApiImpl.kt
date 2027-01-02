@@ -68,7 +68,9 @@ class BleHostApiImpl(private val getActivity: () -> Activity?) : BleHostApi {
         Log.i(TAG, "unmanageDevice: $uuid")
         if (bleManager.savedReconnect.isEnabled(uuid)) {
             bleManager.savedReconnect.block(uuid)
-            getActivity()?.applicationContext?.let { OmiBleForegroundService.setUserDisconnected(it, true) }
+            if (OmiBleForegroundService.instance == null) {
+                getActivity()?.applicationContext?.let { OmiBleForegroundService.setUserDisconnected(it, true) }
+            }
         }
         OmiBleForegroundService.instance?.unmanageDevice(uuid)
             ?: bleManager.closeGatt(uuid) // Fallback if service not running
@@ -268,6 +270,13 @@ class BleHostApiImpl(private val getActivity: () -> Activity?) : BleHostApi {
                 callback(Result.success(""))
                 return
             }
+        }
+
+        // Already associated: asking again would only reopen the system chooser.
+        if (cm.getMacAddresses().any { it.equals(deviceAddress, ignoreCase = true) }) {
+            cm.startObserving(deviceAddress)
+            callback(Result.success(deviceAddress))
+            return
         }
 
         companionAssociationCallback = callback

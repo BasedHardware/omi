@@ -6,14 +6,23 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 // The pinned webview_flutter plugin provides its public testing interface.
 // ignore: depend_on_referenced_packages
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/apps/widgets/omi_web_page.dart';
+import 'package:omi/pages/capture/connect.dart';
 import 'package:omi/pages/shop/omi_shop.dart';
+import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
+
+import '../../spine/c7_registry_test.dart' show RecordingAdapter;
 
 const _notAvailable = "This page isn't available in the app.";
 const _product = 'https://www.omi.me/products/omi?view=app-hardware&_ref=test';
@@ -180,7 +189,44 @@ void main() {
     expect(find.byType(OmiWebPage), findsOneWidget);
   });
 
-  group('Get Omi in the waiting room', () {
+  group('Get Omi attribution', () {
+    late RecordingAdapter analytics;
+
+    setUp(() async {
+      AnalyticsManager.resetForTesting();
+      SharedPreferences.setMockInitialValues({});
+      await SharedPreferencesUtil.init();
+      analytics = RecordingAdapter();
+      AnalyticsManager.configure(analytics);
+      await AnalyticsManager.init();
+    });
+    tearDown(AnalyticsManager.resetForTesting);
+
+    testWidgets('Connect opens the hardware-only store once while Android billing is unknown', (tester) async {
+      await tester.pumpWidget(ChangeNotifierProvider(
+        create: (_) => UsageProvider(),
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: const [Locale('en')],
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => openOmiStoreFor(context, source: GetOmiDeviceClickedSource.connectDevice),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('open'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await AnalyticsManager.flushPending(force: true);
+      expect(webView.controller.loaded, [omiHardwareUrl('omi_connect_device')]);
+      expect(analytics.events.map((e) => (e.$1, e.$2['source'])), [
+        ('Get Omi Device Clicked', 'connect_device'),
+        ('Omi Shop Opened', 'omi_connect_device'),
+      ]);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
     Future<(List<Uri>, List<bool>)> getOmi(WidgetTester tester, TargetPlatform platform, {bool opens = true}) async {
       final launched = <Uri>[];
       final orders = <bool>[];
@@ -207,12 +253,22 @@ void main() {
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }
+      await AnalyticsManager.flushPending(force: true);
+      expect(analytics.events.map((e) => (e.$1, e.$2['source'])), [
+        ('Get Omi Device Clicked', 'onboarding_waiting_room'),
+        ('Omi Shop Opened', 'onboarding_waiting_room'),
+      ]);
       return (launched, orders);
     }
 
     testWidgets('iPhone opens the browser, never a page inside the app', (tester) async {
       final (launched, orders) = await getOmi(tester, TargetPlatform.iOS);
-      expect(launched, [Uri.parse('https://www.omi.me/?_ref=onboarding_waiting_room')]);
+      expect(launched.single.queryParameters, {
+        '_ref': 'onboarding_waiting_room',
+        'utm_source': 'omi_app',
+        'utm_medium': 'in_app',
+        'utm_campaign': 'onboarding_waiting_room',
+      });
       expect(find.byType(OmiWebPage), findsNothing);
       expect(orders, [false], reason: 'the reader marks the order in the waiting room');
     });
@@ -227,6 +283,7 @@ void main() {
     testWidgets('Android keeps the store inside the app', (tester) async {
       final (launched, _) = await getOmi(tester, TargetPlatform.android);
       expect(launched, isEmpty);
+      expect(webView.controller.loaded, [omiShopUrl('onboarding_waiting_room')]);
       expect(find.byType(OmiWebPage), findsOneWidget);
     });
   });
@@ -241,7 +298,8 @@ void main() {
         supportedLocales: const [Locale('en')],
         home: Builder(
           builder: (context) => TextButton(
-            onPressed: () async => orders.add(await openOmiShop(context, source: 'test')),
+            onPressed: () async =>
+                orders.add(await openOmiShop(context, source: GetOmiDeviceClickedSource.onboardingWaitingRoom)),
             child: const Text('open'),
           ),
         ),

@@ -39,64 +39,32 @@ containing this PR; unset/invalid yields unknown and cannot qualify deletion evi
 
 ## Stage queues
 
-Rollout switch `stage_queues` (Omi flag store rule, per account, default off; one reader,
-`utils/conversations/v3/handoff.py`). It chooses whether background summaries and memories run in their own
-stage queues or inline; user-End wakes (`manual_end_id`, `native_manual_ready`, `finish_wake`) route onto
-`conversations-v3-user` regardless of `stage_queues` (falling back to `conversations-v3` on enqueue failure).
-Design and evidence: `backend/docs/listen_pusher_pipeline/changes/2026-11-30-v3-builder-stage-queues.md`.
+Keep the per-account `stage_queues` rule off (K-065). The builder groups the account and
+runs owed summaries and memory extraction inline. The queue resources in the production
+and staging ops overlays are enabled independently of this rule. Do not disable the queues
+or delete handlers as part of retiring the rollout.
 
-| Queue | Carries | Handler |
-|---|---|---|
-| `conversations-v3` | builder wakes: grouping, outline, title | `POST /v1/conversations-v3/reconcile` |
-| `conversations-v3-summary` | one conversation's first summary and derived effects | same route, payload `stage: summary`, `cid` |
-| `conversations-v3-memory` | the lowest priority, work nobody waits for: one conversation's memory extraction, and the rewrite of an automatic conversation's summary (`v3_rewrites` > 0, not user-ended) | `POST /v1/conversations-v3/memory`; a rewrite is a reconcile-route task with `stage: summary` |
-| `conversations-v3-user` | wakes that carry a user's End (grouping and that conversation's summary in one task), and the summary task, first or rewrite, of a user-ended conversation a background pass found owed | reconcile route, payload `lane: user` or `stage: summary` |
+User End wakes (`manual_end_id`, `native_manual_ready`, `finish_wake`) use
+`conversations-v3-user` and fall back to `conversations-v3` on enqueue failure.
+Opening a deferred summary can also enqueue work on the user queue. Outstanding
+summary tasks still use the reconcile handler. Speaker relabeling and redrive can
+still dispatch to `conversations-v3-memory`.
 
-Size the memory queue for both of its loads: one extraction per summarised conversation plus the rewrites
-(`omi_conversations_v3_summary_writes_total{kind="rewrite"}` against `kind="first"`).
-
-Order of a rollout:
-
-1. **Create the queues.** They are declared with `enabled: false` in `backend/deploy/ops/prod.yaml` (and
-   `staging.yaml`); set `enabled: true` and let the config-train create them. Until they exist every hand-off
-   to them fails and the stage runs in the task that tried, so an admitted account behaves as with the switch
-   off, and `omi_fallback_total{component="conversations_v3",from_mode="stage_queue"}` rises.
-2. **Confirm memory redrive readiness.** The production Firestore index for the `conversations` collection
-   group's `v3_memory_pending` field must be READY before deploying a revision with the memory sweep.
-3. **Deploy before admitting.** `backend-sync` must serve the memory route before any account is admitted.
-   An older revision answers 404 to memory tasks and runs a whole builder pass for a summary task. Deploy
-   the user-End producers (`backend`, `backend-listen`, `pusher`, `backend-integration`) with the stage
-   routing code so those wakes reach the user queue.
-4. **Admit accounts** with `scripts/omi_flags.py set stage_queues --active --allow <uid> --reason "<ticket>"`,
-   then use `--rollout` to increase the percentage.
-
-Watch: queue depth and oldest task age of the four queues; `omi_conversations_v3_stage_handoffs_total{stage,mode}`
-(`enqueue`, `run`, `run_after_refused_enqueue`); `omi_conversations_v3_memory_extractions_total{outcome}`
-(`extracted`, `superseded`, `retry`, `dropped_exhausted`, `dropped_ineligible`, `fenced`, `redriven`,
-`redrive_fallback`, `redrive_failed`);
-`omi_conversations_v3_end_to_summary_seconds` by `end`.
-
-Rollback by deactivating the rule. Existing summary and memory tasks still serve their committed obligations.
-The 30-minute sweep redrives old, unclaimed memory markers for active accounts and conversations
-regardless of the flag. Claims and stale sweeps retire markers transactionally while deletion still fences
-the source (`fenced`). Its task names are separate from normal hand-offs, so retention of an exhausted task
-name cannot block recovery.
+Watch queue depth and oldest task age, `omi_conversations_v3_end_to_summary_seconds`
+and `omi_conversations_v3_memory_extractions_total`. The sweep redrives unclaimed
+memory markers independently of the rule. Deletion still fences the source.
 The sweep tries the memory queue first (`redriven`) and uses the builder
 queue when the memory queue returns NotFound (`redrive_fallback`). Any other enqueue failure, including
 failure to create the fallback task, increments `redrive_failed` and leaves the marker for a later sweep.
 Repeated `redrive_failed` across sweep intervals warrants checking queue availability and dispatch errors.
 
-Before rolling back to an image older than the memory route, deactivate the rule, confirm there are no pending
+Before rolling back to an image older than the memory route, confirm there are no pending
 or retrying memory deliveries on either queue, and confirm the sweep is no longer redriving work. A pre-split
 revision answers 404 to memory tasks and runs a whole builder pass for a summary task. After an emergency
 rollback, return to a memory-capable image to resume recovery of outstanding markers.
 
-Both stage counters are exported from `backend-sync` (its sidecar keeps an allow-list,
-`backend/deploy/cloud_run_gmp_sync.yaml`).
-
-Memory extraction for a conversation is tried at most five times (`MEMORY_MAX_ATTEMPTS`), then the marker is
-dropped and counted (`dropped_exhausted`): unlike before the split, a memory failure no longer fails the
-conversation's summary.
+A redriven memory extraction is tried at most five times (`MEMORY_MAX_ATTEMPTS`)
+before its marker is dropped and counted (`dropped_exhausted`).
 
 ## Reconcile pass budget
 
@@ -120,17 +88,12 @@ Set `CONVERSATIONS_V3_PASS_BUDGET=off` on backend-sync to roll back the pass bud
 
 ## Fewer database requests per pass
 
-Three per-account experiments (Omi flag store rules, default off) make the live builder pass read and write
-less without changing what it plans: `lean_builder_pass` (lease bookkeeping, pending rows read once, batched
-reads), `outline_context_on_demand` (the outline prompt's account background is read only when the model is
-asked) and `tombstone_check_written_rows` (the commit looks up tombstones only for rows it writes, and for
-absorbed, retired and settled rows as before; a planned row it leaves unwritten is no longer looked up).
-Design, the two declared differences in outcome and the evidence:
-`backend/docs/listen_pusher_pipeline/changes/2026-12-01-v3-builder-fewer-requests.md`.
+The live builder pass reads the back-off state inside its lease claim, renews the lease by age, reads the
+pending rows once and batches its source reads. One per-account experiment (default off),
+`outline_context_on_demand`, reads account background only when an outline needs it. Every pass checks
+deletion markers for every planned row, including unchanged conversations. See
+[planned row deletion checks](../listen_pusher_pipeline/changes/2027-01-02-v3-planned-row-deletion-checks.md).
 
-- Admit accounts in that order. `tombstone_check_written_rows` changes the commit's deletion guard: no account
-  is admitted to it, the internal cohort included, before the owner of conversation deletion has reviewed and
-  agreed it.
 - Watch shares and rates per committed pass, never raw counts. These counters grow with traffic and carry no
   account label, so admitted accounts cannot be picked out: compare the whole fleet with the same hours before
   the rule, and expect a change in proportion to the admitted share of passes. Per committed pass
@@ -270,11 +233,11 @@ than 24 hours on Home through a rebuild. The row keeps its reason (`below_word_m
 `uncertain_background_below_word_minimum`), gets the same notes as when it was hidden and owes no
 conversation-created delivery. Media and recognized background stay hidden. To roll back, set the five
 prod overlay entries to `off`; deleting them leaves the value on the service.
-Flag-store rule `pending_audio_card` (per account, default off): while the owner has audio on the server
+For an owner on v3 Home in the iOS or Android app, while audio is on the server
 that is not a conversation yet, the first default Home page of the phone app starts with one unstored
-`processing` / `transcribing` row, and `GET /v1/conversations/{id}` answers it for its id. Design, limits
-and rollout: `backend/docs/listen_pusher_pipeline/changes/2026-12-02-home-pending-audio-card.md`.
-Rollback: deactivate the rule.
+`processing` / `transcribing` row, and `GET /v1/conversations/{id}` answers it for its id. Design and
+limits: `backend/docs/listen_pusher_pipeline/changes/2026-12-02-home-pending-audio-card.md`. There is no live switch:
+to roll it back, revert and redeploy the serving image.
 A mobile capture is audio-only when the user finishes it: the transcript is produced by the
 batch pipeline afterwards. The finalization worker closes such a recording through
 `complete_server_batch_capture`, which stores `v3_manual_end_requested` for a `client_finalize` job.
@@ -961,12 +924,13 @@ only scanned rows. Expired markers stay in place. The builder still loads the
 oldest recordings for a woken owner. Summary and created deliveries from a
 sweep are quiet after 24 hours, manual End included.
 
-The full sweep also has a transcript parts phase, so `conversations-v3-parts-sweep` stays paused while
-multipart writes are off for every account. Enable it for the first account that gets them, and only when backend-sync serves
-`POST /v1/conversations-v3/sweep-transcript-parts`, reclamation is on and you need
+In production `conversations-v3-sweep` is paused and `conversations-v3-parts-sweep` is enabled, as declared in
+`backend/deploy/scheduler/jobs.yaml`. The parts job runs independently and stays enabled when multipart writes
+are turned off, because it cleans up after them. It needs backend-sync to serve
+`POST /v1/conversations-v3/sweep-transcript-parts` and reclamation to be on. It reports
 [separate cleanup results](../listen_pusher_pipeline/changes/2026-12-27-v3-parts-sweep.md).
-Pause it again after the clean runs, on repeated failures or before rolling back the route,
-leaving the full sweep enabled.
+Pause it on repeated failures or before rolling back the route. Change either state in the manifest as well as in production,
+or the next Scheduler reconcile will undo the change.
 
 Watch `omi_conversations_v3_sweep_steps_total{phase,outcome}` across consecutive runs.
 

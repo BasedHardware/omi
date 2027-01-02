@@ -13,6 +13,7 @@ import (
 
 // A failed publication logs its cause and size, and nothing that identifies the session or its text.
 func TestPublicationFailureLogNamesCauseAndSizeOnly(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	p := recordPublisher{logger: slog.New(slog.NewTextHandler(&out, nil))}
 	p.logFailure(&sessionstore.FlushError{Chunks: 1733, ResultBytes: 4646912, Lag: 402,

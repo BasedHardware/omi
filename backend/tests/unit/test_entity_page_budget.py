@@ -17,6 +17,7 @@ from database.firestore_read_scope import budget_firestore_rpc, request_read_bud
 from models.product_memory import MemoryItem
 from routers import review
 from utils import entity_pages as pages
+from utils.conversations import media_disclosure
 from utils.other.list_budget import OMI_LIST_TRUNCATED_HEADER as HEADER
 
 AT = datetime(2026, 12, 1, tzinfo=timezone.utc)
@@ -80,13 +81,20 @@ def harness(monkeypatch):
                 raise ServiceUnavailable('down')
             db.batches[ref.parent.id] += 1
             db.docs += 1
-            yield db.snapshot((ref.parent.id, ref.id))
+            snap = db.snapshot((ref.parent.id, ref.id))
+            if ref.parent.id == 'conversations' and field_paths and snap.exists:
+                fields = {field.split('.')[0] for field in field_paths}
+                data = {k: v for k, v in snap.to_dict().items() if k in fields}
+                snap.to_dict = lambda data=data: data
+            yield snap
 
     monkeypatch.setattr(DocumentReference, 'get', budget_firestore_rpc(get))
     monkeypatch.setattr(firestore.Client, 'get_all', budget_firestore_rpc(get_all, stream=True, batch=True))
     monkeypatch.setattr(Query, 'stream', budget_firestore_rpc(stream, stream=True))
     db.rows['knowledge_nodes', 'root'] = dict(id='root', node_type='organization', merged_entity_ids=['alias'])
-    db.rows['conversations', 'c'] = dict(id='c', entity_ids=['person:s'], data_protection_level='standard')
+    db.rows['conversations', 'c'] = dict(
+        id='c', entity_ids=['person:s'], data_protection_level='standard', transcript_segments=[]
+    )
     db.rows['people', 's'] = dict(name='Sam')
     app = FastAPI()
     app.include_router(review.router)
@@ -112,6 +120,22 @@ def test_ordinary_projection(harness, url):
     else:
         assert [ref['entity_id'] for ref in result.json()['entities']] == ['root', 'person:s']
         assert not db.points['knowledge_nodes', 'root']
+
+
+@pytest.mark.parametrize('url, check', [(CHIPS, 'whole'), (PAGE, 'whole_page')])
+def test_unreadable_card_withholds_projection(harness, monkeypatch, url, check):
+    http, _ = harness
+
+    def unreadable(*args, **kwargs):
+        if check == 'whole':
+            assert kwargs['raise_on_unavailable'] is True
+        raise media_disclosure.CardUnreadable
+
+    monkeypatch.setattr(pages.generation_disclosure, check, unreadable)
+    result = http.get(url)
+    assert result.status_code == 503
+    assert result.json() == {'detail': 'Conversation temporarily unavailable'}
+    assert result.headers['Retry-After'] == '2'
 
 
 @pytest.mark.parametrize('url, ceiling', [(PAGE, 1536), (CHIPS, 768)])
@@ -200,6 +224,7 @@ def _conversation(cid, title):
     return dict(
         id=cid,
         entity_ids=['root'],
+        transcript_segments=[],
         data_protection_level='standard',
         created_at=AT,
         started_at=AT,
@@ -467,3 +492,33 @@ def test_the_agent_reader_of_an_entity_checks_every_source(harness):
     assert read() == {'One source', 'Two sources'}
     db.rows['deleted_conversations', 'd'] = dict(id='d')
     assert read() == {'One source'}
+
+
+@pytest.mark.parametrize('encoding', ['compressed', 'encrypted', 'pointer'])
+def test_entity_fact_and_recent_title_use_decoded_missing_source(harness, monkeypatch, encoding):
+    import zlib
+    from database import transcript_pointer
+    from utils import encryption
+
+    http, db = harness
+    monkeypatch.setattr(pages, '_entity_page_conversation_page', lambda uid: ({}, set()))
+    packed = zlib.compress(b'[{"text":"Example"}]')
+    blob = packed
+    if encoding == 'encrypted':
+        blob = encryption.encrypt(packed.hex(), 'owner')
+    if encoding == 'pointer':
+        blob = {'storage': 'gcs'}
+        monkeypatch.setattr(transcript_pointer, 'resolve_pointer', lambda uid, pointer: [{'text': 'Example'}])
+    db.rows['conversations', 'past'] = dict(
+        _conversation('past', 'Prior meeting'),
+        transcript_segments=blob,
+        transcript_segments_compressed=True,
+        data_protection_level='enhanced' if encoding == 'encrypted' else 'standard',
+    )
+    _fact(db, 'fact', 'Related fact', 'past', canonical=False)
+    response = http.get(PAGE)
+    assert _facts(response) == {'Related fact'}
+    assert 'Prior meeting' in _titles(response)
+    db.rows['conversations', 'past']['processing_deferred'] = True
+    response = http.get(PAGE)
+    assert not _facts(response) and not _titles(response)

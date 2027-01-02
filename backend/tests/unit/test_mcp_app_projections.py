@@ -74,6 +74,7 @@ class _MemoryCache:
 def marketplace(monkeypatch, app_doc):
     memory = _MemoryCache()
     redis = {}
+    monkeypatch.setattr(redis_db, 'get_app_grants', lambda uid, ids: {})
     monkeypatch.setattr(
         redis_db, 'r', SimpleNamespace(get=redis.get, set=lambda key, value, ex: redis.__setitem__(key, value))
     )
@@ -86,6 +87,7 @@ def marketplace(monkeypatch, app_doc):
     monkeypatch.setattr(apps_utils, 'get_private_apps', lambda uid: [])
     monkeypatch.setattr(apps_utils, 'get_public_unapproved_apps', lambda uid: [])
     monkeypatch.setattr(apps_utils, 'is_tester', lambda uid: False)
+    monkeypatch.setattr(apps_utils, 'can_tester_access_app', lambda uid, app_id: False)
     monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid, **_kw: False)
     for module in (apps_utils, apps_router):
         monkeypatch.setattr(module, 'get_enabled_apps', lambda uid: {'app-1'})
@@ -268,9 +270,10 @@ def test_owner_price_change_updates_payment_fields_and_preserves_integration(mar
     )
     monkeypatch.setattr(apps_utils, 'stripe', stripe)
     monkeypatch.setattr(apps_utils, 'get_stripe_connect_account_id', lambda uid: 'acct_calendar')
+    write_app = Mock(side_effect=app_doc.update)
     write_payment = Mock(side_effect=app_doc.update)
     monkeypatch.setattr(apps_utils, 'update_app_in_db', write_payment)
-    monkeypatch.setattr(apps_router, 'update_app_in_db', app_doc.update)
+    monkeypatch.setattr(apps_router, 'update_app_in_db', write_app)
     monkeypatch.setattr(apps_router, 'invalidate_approved_apps_cache', lambda: None)
     monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', lambda app_id: None)
 
@@ -283,7 +286,10 @@ def test_owner_price_change_updates_payment_fields_and_preserves_integration(mar
     assert app_doc['price'] == 8
     assert app_doc['external_integration'] == original_integration
     assert {field: app_doc[field] for field in payment_fields} == payment_fields
-    write_payment.assert_called_once_with({'id': 'app-1', **payment_fields})
+    write_payment.assert_not_called()
+    write_app.assert_called_once()
+    saved_update = write_app.call_args.args[0]
+    assert {field: saved_update[field] for field in payment_fields} == payment_fields
     stripe.create_app_monthly_recurring_price.assert_called_once_with('prod_calendar', 800)
 
 
@@ -372,6 +378,7 @@ async def test_owner_mcp_tool_uses_credentials_from_storage(app_doc, monkeypatch
     app_doc.update(private=True, approved=False)
     monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid, *, fresh: False)
     monkeypatch.setattr(apps_utils, 'is_tester', lambda uid: False)
+    monkeypatch.setattr(apps_utils, 'can_tester_access_app', lambda uid, app_id: False)
     monkeypatch.setattr(app_tools, 'get_enabled_apps', lambda uid: {'app-1'})
     monkeypatch.setattr(app_tools, 'get_app_by_id_db', lambda app_id: copy.deepcopy(app_doc))
     monkeypatch.setattr(app_tools, 'is_app_webhook_disabled', lambda app_id: False)
@@ -731,6 +738,7 @@ def test_an_app_that_is_not_published_is_shown_to_its_owner_alone(app_routes, ap
     app_doc.update(flags)
     app_doc.pop('external_integration')
     monkeypatch.setattr(apps_utils, 'is_tester', lambda uid: True)
+    monkeypatch.setattr(apps_utils, 'can_tester_access_app', lambda uid, app_id: True)
 
     assert _one_app(app_routes.read(_SUGGESTED, 'owner'))['id'] == 'app-1'
     assert _one_app(app_routes.read(_DETAIL, 'owner'))['id'] == 'app-1'

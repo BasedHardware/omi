@@ -30,7 +30,7 @@ from database.home_feed_queries import CONVERSATIONS
 from utils.encryption import ENCRYPTION_SECRET
 from utils.home_feed.projection import stamp, reveal_display, seal_display, utc
 from utils.home_feed.paging import decode_cursor, encode_cursor, merge_page
-from utils.conversations import home_step
+from utils.conversations import home_step, recording_state
 from utils.conversations.v3.policy import END_RECORD
 
 PREPARE_LIMIT = 50
@@ -152,6 +152,8 @@ def _visible(row):
         or is_relevance_discarded(row)
         or row.get('sync_merged_into')
     ):
+        return False
+    if recording_state.state(row) == 'failed':
         return False
     if row.get('v3_derived'):
         # The v3 planner owns Home visibility; failed tiles remain recoverable rows.

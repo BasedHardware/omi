@@ -15,7 +15,7 @@ import java.io.File
  * is appended to a local `.bin` file with the exact length-prefixed layout the
  * Omi offline-sync backend (`POST /v2/sync-local-files`) expects.
  *
- * Files are named `audio_omibatch_{codec}_{sampleRate}_{channel}_fs{frameSize}_{startSec}.bin`
+ * Files are named `audio_omibatch_{codec}_{sampleRate}_{channel}_fs{frameSize}_{startSec}_{cutId}_{startSec}.bin`
  * (the `omibatch` device marker distinguishes these from offline-sync WAL files,
  * which share this directory; the backend treats the device segment as a label.)
  * so the backend can parse the codec, frame size and start timestamp. Flutter later
@@ -202,9 +202,12 @@ class OmiBatchAudioWriter(
             // recordings apart from offline-sync WAL flushes, which share this directory
             // and the same audio_*.bin naming. The backend ignores this segment; keep it
             // in sync with Dart's `batchRecordingDevice`.
-            val marker = if (park != null) "omibatchpark" + UUID.randomUUID().toString().replace("-", "")
+            val cutId = UUID.randomUUID().toString().replace("-", "")
+            val marker = if (park != null) "omibatchpark$cutId"
                 else if (boolPref("onDeviceOverflowActive", false)) "omibatchoverflow" else "omibatch"
-            val name = "audio_${marker}_${config.codec}_${config.sampleRate}_1_fs${frameSize}_${startSec}.bin$PART_SUFFIX"
+            // Keep the timestamp in both reader positions, as on iOS. Park already has a unique marker.
+            val cut = if (park == null) "${startSec}_${cutId}_" else ""
+            val name = "audio_${marker}_${config.codec}_${config.sampleRate}_1_fs${frameSize}_$cut${startSec}.bin$PART_SUFFIX"
             upload?.let { args ->
                 val owner = JSONObject().put("uid", args.getString("uid"))
                 if (args.has("recordingSessionId")) owner.put("recordingSessionId", args.getString("recordingSessionId"))

@@ -4,6 +4,7 @@ import com.friend.ios.BleBatteryPoint
 import com.friend.ios.BleFlutterApi
 import com.friend.ios.BlePeripheral
 import com.friend.ios.BleService
+import com.friend.ios.FlutterError
 import com.friend.ios.ble.BleTransferPriority.Transfer
 import com.friend.ios.sync.SyncTransferForegroundService
 
@@ -17,6 +18,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -24,6 +26,8 @@ import android.os.ParcelUuid
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
+import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -42,6 +46,7 @@ class OmiBleManager private constructor(private val application: Application) {
 
     companion object {
         private const val TAG = "OmiBle"
+        private const val SCANNED_DEVICE_LIMIT = 128
         private const val RSSI_HISTORY_LIMIT = 120
         private const val BOND_TIMEOUT_MS = 15000L // 15s — bond request timeout
         private const val PREFS_BATTERY = "battery_history"
@@ -101,6 +106,23 @@ class OmiBleManager private constructor(private val application: Application) {
                 }
             }
         }
+
+        /**
+         * A scanned device keeps its advertised address type; an address alone does not carry it.
+         * Without one, API 34+ assumes random (Omi pendants), which autoConnect after a Bluetooth
+         * toggle needs. The framework rejects ADDRESS_TYPE_UNKNOWN here.
+         */
+        internal fun resolveRemoteDevice(
+            adapter: BluetoothAdapter,
+            address: String,
+            sdkInt: Int,
+            scannedDevice: BluetoothDevice?,
+        ): BluetoothDevice = scannedDevice
+            ?: if (sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                adapter.getRemoteLeDevice(address, BluetoothDevice.ADDRESS_TYPE_RANDOM)
+            } else {
+                adapter.getRemoteDevice(address)
+            }
 
         /** CCCD UUID for enabling/disabling notifications. */
         private val CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
@@ -188,7 +210,8 @@ class OmiBleManager private constructor(private val application: Application) {
     private var scanCallback: ScanCallback? = null
     private var scanTimeoutRunnable: Runnable? = null
 
-    private val gattQueue: ConcurrentLinkedQueue<Runnable> = ConcurrentLinkedQueue()
+    private class GattEntry(val address: String, val command: Runnable)
+    private val gattQueue = ConcurrentLinkedQueue<GattEntry>()
     @Volatile
     private var isProcessingCommand = false
 
@@ -243,24 +266,9 @@ class OmiBleManager private constructor(private val application: Application) {
             val address = device.address.uppercase()
 
             Log.i(TAG, "Bond state changed: $address → $bondState")
-            if (address != bondingAddress) return
             when (bondState) {
-                BluetoothDevice.BOND_BONDED -> {
-                    Log.i(TAG, "Bonding complete for $address")
-                    bondingAddress = null
-                    bondTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
-                    bondTimeoutRunnable = null
-                    bondCompletionCallback?.invoke(true)
-                    bondCompletionCallback = null
-                }
-                BluetoothDevice.BOND_NONE -> {
-                    Log.w(TAG, "Bonding failed/removed for $address")
-                    bondingAddress = null
-                    bondTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
-                    bondTimeoutRunnable = null
-                    bondCompletionCallback?.invoke(false)
-                    bondCompletionCallback = null
-                }
+                BluetoothDevice.BOND_BONDED -> finishBond(address, true)
+                BluetoothDevice.BOND_NONE -> finishBond(address, false)
             }
         }
     }
@@ -289,10 +297,19 @@ class OmiBleManager private constructor(private val application: Application) {
 
     // ── Scanning ──
 
-    private fun reportScanBlocked(reason: String) {
+    /** Last devices seen by a scan, by upper-case address. Survives stopScan() for the tap that follows. */
+    private val scannedDevices: MutableMap<String, BluetoothDevice> = Collections.synchronizedMap(
+        object : LinkedHashMap<String, BluetoothDevice>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, BluetoothDevice>?): Boolean =
+                size > SCANNED_DEVICE_LIMIT
+        },
+    )
+
+    private fun reportScanBlocked(reason: String): Nothing {
         Log.w(TAG, "startScan blocked: $reason")
-        if (!isFlutterAlive) return
-        mainHandler.post { flutterApi?.onScanBlocked(reason) {} }
+        if (isFlutterAlive) mainHandler.post { flutterApi?.onScanBlocked(reason) {} }
+        // A successful Pigeon reply means startScan actually reached the scanner.
+        throw FlutterError("scan_blocked", reason)
     }
 
     fun startScan(timeout: Int, serviceUuids: List<String>) {
@@ -302,19 +319,24 @@ class OmiBleManager private constructor(private val application: Application) {
         val adapter = bluetoothAdapter
         if (adapter == null) {
             reportScanBlocked("no_adapter")
-            return
         }
         if (!adapter.isEnabled) {
             Log.w(TAG, "Bluetooth not enabled, cannot scan")
             reportScanBlocked("bluetooth_off")
-            return
         }
 
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
             ContextCompat.checkSelfPermission(application, android.Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) {
             Log.w(TAG, "BLUETOOTH_SCAN permission not granted, cannot scan")
             reportScanBlocked("nearby_devices_denied")
-            return
+        }
+
+        // Android 11 and older return no scan results while system Location is off.
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.R) {
+            val locationManager = application.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            if (!LocationManagerCompat.isLocationEnabled(locationManager)) {
+                reportScanBlocked("location_services_off")
+            }
         }
 
         stopScan()
@@ -322,7 +344,6 @@ class OmiBleManager private constructor(private val application: Application) {
         val scanner = adapter.bluetoothLeScanner
         if (scanner == null) {
             reportScanBlocked("scanner_unavailable")
-            return
         }
 
         val filters = if (serviceUuids.isNotEmpty()) {
@@ -340,9 +361,20 @@ class OmiBleManager private constructor(private val application: Application) {
             .build()
 
         val callback = object : ScanCallback() {
+            override fun onScanFailed(errorCode: Int) {
+                mainHandler.post {
+                    // Android may deliver a callback after stop or a manual retry.
+                    if (scanCallback !== this) return@post
+                    Log.w(TAG, "BLE scan failed: $errorCode")
+                    stopScan()
+                    if (isFlutterAlive) flutterApi?.onScanFailed(errorCode.toLong()) {}
+                }
+            }
+
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val device = result.device
                 val address = device.address.uppercase()
+                scannedDevices[address] = device
                 val record = result.scanRecord
                 val name = discoveredPeripheralName(
                     advertisedName = record?.deviceName,
@@ -359,17 +391,18 @@ class OmiBleManager private constructor(private val application: Application) {
                     serviceUuids = advServiceUuids
                 )
                 mainHandler.post {
-                    flutterApi?.onPeripheralDiscovered(peripheral) {}
+                    if (scanCallback === this) flutterApi?.onPeripheralDiscovered(peripheral) {}
                 }
             }
         }
         scanCallback = callback
         isScanning = true
 
-        if (filters != null) {
+        try {
             scanner.startScan(filters, settings, callback)
-        } else {
-            scanner.startScan(null, settings, callback)
+        } catch (e: RuntimeException) {
+            stopScan()
+            throw FlutterError("scan_failed", e.message)
         }
 
         if (timeout > 0) {
@@ -402,12 +435,7 @@ class OmiBleManager private constructor(private val application: Application) {
         val addr = address.uppercase()
         discoveryReconnectPolicy.onConnectAttempt(addr)
         val adapter = bluetoothAdapter ?: return null
-        // Use getRemoteLeDevice with ADDRESS_TYPE_RANDOM to specify the correct address type.
-        val device = if (android.os.Build.VERSION.SDK_INT >= 34) {
-            adapter.getRemoteLeDevice(addr, BluetoothDevice.ADDRESS_TYPE_RANDOM)
-        } else {
-            adapter.getRemoteDevice(addr)
-        }
+        val device = resolveRemoteDevice(adapter, addr, Build.VERSION.SDK_INT, scannedDevices[addr])
         val callback = createGattCallback()
         val gatt = device.connectGatt(application, autoConnect, callback, BluetoothDevice.TRANSPORT_LE)
         if (gatt != null) {
@@ -443,38 +471,50 @@ class OmiBleManager private constructor(private val application: Application) {
 
     // ── Bonding ──
 
+    private fun finishBond(address: String, bonded: Boolean) {
+        if (!address.equals(bondingAddress, ignoreCase = true)) return
+        bondTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        bondTimeoutRunnable = null
+        bondingAddress = null
+        val reply = bondCompletionCallback
+        bondCompletionCallback = null
+        reply?.invoke(bonded)
+    }
+
     fun requestBond(address: String, completion: (Result<Boolean>) -> Unit) {
         val addr = address.uppercase()
         val device = connectedGatts[addr]?.device
+        val state = device?.bondState
+        if (bondingAddress != null) {
+            if (addr.equals(bondingAddress, ignoreCase = true) && state == BluetoothDevice.BOND_BONDED) {
+                finishBond(addr, true)
+                completion(Result.success(true))
+            } else {
+                completion(Result.failure(IllegalStateException("Bond already in progress")))
+            }
+            return
+        }
         if (device == null) {
             completion(Result.failure(Exception("Device not connected")))
             return
         }
-        val state = device.bondState
         if (state == BluetoothDevice.BOND_BONDED) {
-            Log.i(TAG, "requestBond: $addr already bonded")
             completion(Result.success(true))
             return
         }
         bondingAddress = addr
         bondCompletionCallback = { bonded -> completion(Result.success(bonded)) }
-        val timeoutRunnable = Runnable {
-            bondTimeoutRunnable = null
-            bondingAddress = null
-            Log.w(TAG, "requestBond: $addr bond timeout")
-            bondCompletionCallback?.invoke(false)
-            bondCompletionCallback = null
+        val timeout = Runnable { finishBond(addr, false) }
+        bondTimeoutRunnable = timeout
+        mainHandler.postDelayed(timeout, BOND_TIMEOUT_MS)
+        // A peripheral-initiated pairing already has its own system dialog.
+        if (state == BluetoothDevice.BOND_BONDING) return
+        try {
+            if (!device.createBond()) finishBond(addr, false)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Cannot initiate bond for $addr", e)
+            finishBond(addr, false)
         }
-        bondTimeoutRunnable = timeoutRunnable
-        mainHandler.postDelayed(timeoutRunnable, BOND_TIMEOUT_MS)
-        if (state == BluetoothDevice.BOND_BONDING) {
-            // Peripheral already initiated SMP (firmware's bt_conn_set_security).
-            // Don't call createBond() again — it can spawn a second pair dialog or restart SMP.
-            Log.i(TAG, "requestBond: $addr already bonding, awaiting completion")
-            return
-        }
-        Log.i(TAG, "requestBond: $addr initiating bond")
-        device.createBond()
     }
 
     // ── Characteristic operations ──
@@ -496,7 +536,7 @@ class OmiBleManager private constructor(private val application: Application) {
             lastDiagnosticsReadUptime[addr] = now
             outcome(FirmwareReadOutcome.ATTEMPTED, null)
             var failureOutcome = FirmwareReadOutcome.REJECTED
-            enqueueCommand(QueuedCharacteristicCommand(
+            enqueueCommand(addr, QueuedCharacteristicCommand(
                 address = addr,
                 key = key,
                 gatt = gatt,
@@ -531,7 +571,7 @@ class OmiBleManager private constructor(private val application: Application) {
         }
 
         val key = "$addr:$serviceUuid:$characteristicUuid".lowercase()
-        enqueueCommand(QueuedCharacteristicCommand(
+        enqueueCommand(addr, QueuedCharacteristicCommand(
             address = addr,
             key = key,
             gatt = gatt,
@@ -566,7 +606,8 @@ class OmiBleManager private constructor(private val application: Application) {
             return
         }
 
-        val writeType = if (characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0) {
+        val writeType = if (characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE == 0 &&
+            characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0) {
             BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
         } else {
             BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
@@ -575,13 +616,12 @@ class OmiBleManager private constructor(private val application: Application) {
         val key = "$addr:$serviceUuid:$characteristicUuid".lowercase()
         val serviceLower = serviceUuid.lowercase()
         val charLower = characteristicUuid.lowercase()
-        val noResponse = writeType == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
         var transfer: Transfer? = null
         val releaseFailedWrite = {
             transfer?.let { transferPriority.release(addr, gatt, it) }
             ringReadDiagnostics.rejected(addr, gatt, characteristicUuid, data)
         }
-        enqueueCommand(QueuedCharacteristicCommand(
+        enqueueCommand(addr, QueuedCharacteristicCommand(
             address = addr,
             key = key,
             gatt = gatt,
@@ -589,7 +629,6 @@ class OmiBleManager private constructor(private val application: Application) {
             slots = writeCompletions,
             deadlines = commandDeadlines,
             completeCommand = ::completeCommand,
-            registerSlot = !noResponse,
             rejectedMessage = "Write request rejected",
             timeoutMessage = "Write timed out",
             start = {
@@ -597,19 +636,12 @@ class OmiBleManager private constructor(private val application: Application) {
                 ringReadDiagnostics.requested(addr, gatt, characteristicUuid, data)
                 writeCharacteristicCompat(gatt, characteristic, data, writeType, key)
             },
-            onStartRejected = { if (noResponse) releaseFailedWrite() },
             onTimeout = { Log.w(TAG, "writeCharacteristic timed out for $key") },
             onSettle = { result ->
-                if (!noResponse) {
-                    if (result.isFailure) releaseFailedWrite()
-                    completion(result)
-                }
+                if (result.isFailure) releaseFailedWrite()
+                completion(result)
             },
         ))
-
-        if (noResponse) {
-            completion(Result.success(Unit))
-        }
     }
 
     internal val cccdReconnectPolicy = CccdReconnectPolicy(
@@ -697,7 +729,7 @@ class OmiBleManager private constructor(private val application: Application) {
             }
         }
         write = cccdWrites.register(gatt, descriptor, command, complete)
-        enqueueCommand(command)
+        enqueueCommand(addr, command)
     }
 
     private fun retireGatt(gatt: BluetoothGatt) {
@@ -730,7 +762,7 @@ class OmiBleManager private constructor(private val application: Application) {
     internal fun discoverServices(gatt: BluetoothGatt) {
         val operation = GattSetupTimeout.Operation.DISCOVER_SERVICES
         // Adoption of an already-connected link can ask for discovery while its first request is pending.
-        if (gattQueue.any { it is GattSetupTimeout && it.matches(gatt, operation) }) return
+        if (gattQueue.any { (it.command as? GattSetupTimeout)?.matches(gatt, operation) == true }) return
         val address = gatt.device.address.uppercase()
         enqueueGattSetup(
             gatt = gatt,
@@ -769,7 +801,7 @@ class OmiBleManager private constructor(private val application: Application) {
         onTimeout: () -> Unit,
     ) {
         val address = gatt.device.address.uppercase()
-        enqueueCommand(GattSetupTimeout(
+        enqueueCommand(address, GattSetupTimeout(
             gatt = gatt,
             operation = operation,
             isConnected = { connectedGatts[address] === gatt },
@@ -848,8 +880,7 @@ class OmiBleManager private constructor(private val application: Application) {
                     transferPriority.release(address, gatt, Transfer.RING)
                     false
                 }
-                opcode == 0x03 || opcode == 0x05 -> transferPriority.progress(address, gatt, Transfer.RING)
-                else -> false
+                else -> transferPriority.ringProgress(address, gatt, opcode, value.size)
             }
             val storage = if (value.size == 1 && opcode != 0) {
                 transferPriority.release(address, gatt, Transfer.STORAGE)
@@ -904,7 +935,7 @@ class OmiBleManager private constructor(private val application: Application) {
     private fun readRssi(gatt: BluetoothGatt) {
         if (isProcessingCommand || gattQueue.isNotEmpty()) return
         val addr = gatt.device.address.uppercase()
-        enqueueCommand(QueuedRssiRead(
+        enqueueCommand(addr, QueuedRssiRead(
             gatt = gatt,
             read = {
                 try {
@@ -949,15 +980,15 @@ class OmiBleManager private constructor(private val application: Application) {
     // ── Command queue ──
 
     @Synchronized
-    private fun enqueueCommand(command: Runnable) {
-        gattQueue.add(command)
+    private fun enqueueCommand(address: String, command: Runnable) {
+        gattQueue.add(GattEntry(address, command))
         processNextCommand()
     }
 
     @Synchronized
     private fun processNextCommand() {
         if (isProcessingCommand) return
-        val cmd = gattQueue.peek() ?: return
+        val cmd = gattQueue.peek()?.command ?: return
         isProcessingCommand = true
         try {
             mainHandler.post {
@@ -971,11 +1002,11 @@ class OmiBleManager private constructor(private val application: Application) {
 
     @Synchronized
     private fun ownsCommand(command: Runnable): Boolean =
-        isProcessingCommand && gattQueue.peek() === command
+        isProcessingCommand && gattQueue.peek()?.command === command
 
     @Synchronized
     private fun isQueuedCharacteristicCommand(key: String): Boolean =
-        gattQueue.any { (it as? QueuedCharacteristicCommand<*>)?.key == key }
+        gattQueue.any { (it.command as? QueuedCharacteristicCommand<*>)?.key == key }
 
     @Synchronized
     private fun completeCommand(command: Runnable) {
@@ -1031,24 +1062,24 @@ class OmiBleManager private constructor(private val application: Application) {
     }
 
     fun cleanupPeripheral(address: String) {
-        // Clear ownership before callbacks can enqueue work for a replacement link.
-        val queuedCommands: List<Runnable>
-        synchronized(this) {
-            (gattQueue.peek() as? GattSetupTimeout)?.cancelDeadline()
-            queuedCommands = gattQueue.toList()
-            gattQueue.clear()
-            isProcessingCommand = false
-        }
         val addr = address.uppercase()
+        // Detach before replying. A callback may enqueue work for a replacement link.
+        val queuedCommands = synchronized(this) {
+            val head = gattQueue.peek()
+            val removed = gattQueue.filter { it.address == addr }
+            gattQueue.removeAll(removed.toSet())
+            if (head?.address == addr) {
+                (head.command as? GattSetupTimeout)?.cancelDeadline()
+                isProcessingCommand = false
+                processNextCommand()
+            }
+            removed.map { it.command }
+        }
         audioBatches.end(addr)
         transferPriority.end(addr)
         servicesDiscoveredFor.remove(addr)
         synchronized(this) { stopRssiTimer(addr) }
-        bondingAddress = null
-        bondTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
-        bondTimeoutRunnable = null
-        bondCompletionCallback?.invoke(false)
-        bondCompletionCallback = null
+        finishBond(addr, false)
 
         val disconnectError = Exception("Peripheral disconnected")
         QueuedCharacteristicCommand.failAddress(readCompletions, addr, disconnectError)
@@ -1057,7 +1088,7 @@ class OmiBleManager private constructor(private val application: Application) {
             if (cmd is QueuedCharacteristicCommand<*>) cmd.fail(disconnectError)
         }
 
-        cccdWrites.failAll(disconnectError)
+        cccdWrites.failCommands(queuedCommands.toSet(), disconnectError)
     }
 
     // ── Battery history ──
@@ -1198,11 +1229,11 @@ class OmiBleManager private constructor(private val application: Application) {
             } else {
                 Log.i(TAG, "MTU changed to $mtu for $address")
             }
-            (gattQueue.peek() as? GattSetupTimeout)?.onCallback(gatt, GattSetupTimeout.Operation.REQUEST_MTU, status)
+            (gattQueue.peek()?.command as? GattSetupTimeout)?.onCallback(gatt, GattSetupTimeout.Operation.REQUEST_MTU, status)
         }
 
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) = dispatchGattCallback(gatt) {
-            (gattQueue.peek() as? GattSetupTimeout)?.onCallback(gatt, GattSetupTimeout.Operation.DISCOVER_SERVICES, status)
+            (gattQueue.peek()?.command as? GattSetupTimeout)?.onCallback(gatt, GattSetupTimeout.Operation.DISCOVER_SERVICES, status)
         }
 
         override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
@@ -1291,7 +1322,7 @@ class OmiBleManager private constructor(private val application: Application) {
         }
 
         override fun onReadRemoteRssi(gatt: BluetoothGatt, rssi: Int, status: Int) = dispatchGattCallback(gatt) {
-            (gattQueue.peek() as? QueuedRssiRead)?.takeIf { it.gatt === gatt }?.onCallback()
+            (gattQueue.peek()?.command as? QueuedRssiRead)?.takeIf { it.gatt === gatt }?.onCallback()
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 Log.w(TAG, "RSSI read failed: status=$status for ${gatt.device.address}")
                 return@dispatchGattCallback

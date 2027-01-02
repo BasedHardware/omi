@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/disclosure"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowvisible"
 	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders"
@@ -61,14 +62,16 @@ func pageScan(scan docstore.GroupScan) docstore.GroupScan {
 		"record_projection_revision", "record_upload_failed", "finalization_status", "record_audio_closed",
 		"server_batch_audio_closed", "record_admitted_at", "home_transcription_queue_observed_at",
 		"summary_completed_at", "summary_output_present", "summary_retryable", "capture_evidence", "capture_coverage", "client_processing",
-		"client_device_id", "client_platform", "call_id", "uses_custom_stt", "private_cloud_sync_enabled", "external_data",
+		"client_device_id", "client_platform", "call_id", "uses_custom_stt", "private_cloud_sync_enabled", "external_data", "merge_target_job_id", "deleted_spans", "send_blocked_spans", "claims", "capture_time_trust", "capture_device_key", "device_key", "early_recording_opened", "manual_end",
 		"has_content", "record_audio_partial", "record_upload_sessions", "summary_due_at", "sync_content_revision",
 		"server_batch_audio_start", "server_batch_audio_end", "server_batch_audio_received",
 	}
+	scan.Fields = append(scan.Fields, playback.WithdrawalReadFields()...)
 	return scan
 }
 
 type pageOptions struct {
+	cards             *disclosure.Cards
 	budget            *viewBudget
 	pending           map[string]string
 	now               time.Time
@@ -92,6 +95,7 @@ func (s *Store) readPage(ctx context.Context, call apix.Call, scan docstore.Grou
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		result = conversations.Page{Rows: make([]Detail, 0, scan.Limit)}
 		opts.pending = make(map[string]string)
+		opts.cards = disclosure.OwnerPage(speechReader{tx, budget, pageMarkers{}}, owner).WithClaimedSources()
 		if opts.folder != nil {
 			opts.folder.reset(s, tx, owner, budget)
 		}
@@ -166,6 +170,12 @@ func (opts pageOptions) refill(previous, limit, refills int, page *conversations
 }
 
 func (s *Store) consumeWindow(ctx context.Context, tx docstore.TenantReadTx, owner string, rows []docstore.ScanRow, opts pageOptions, markers pageMarkers, skip *int, page *conversations.Page, limit int) (bool, error) {
+	if err := prepareWindow(opts.cards, rows); err != nil {
+		return false, err
+	}
+	if err := opts.folder.checkSources(opts.cards, rows); err != nil {
+		return false, err
+	}
 	visibleOffset := opts.archive || opts.folder != nil
 	for _, candidate := range rows {
 		if !visibleOffset && *skip > 0 {
@@ -177,10 +187,8 @@ func (s *Store) consumeWindow(ctx context.Context, tx docstore.TenantReadTx, own
 			*skip--
 			continue
 		}
-		if err == nil && opts.folder != nil {
-			err = s.projectFolder(ctx, tx, owner, candidate, opts)
-		} else if err == nil {
-			err = s.appendCandidate(tx, owner, candidate, opts, page)
+		if err == nil {
+			err = s.appendVisible(ctx, tx, owner, candidate, opts, page)
 		}
 		if err != nil && !errors.Is(err, ErrMissing) {
 			return false, err
@@ -225,7 +233,7 @@ func (opts pageOptions) hidden(fields map[string]any) bool {
 func visibleCandidate(candidate docstore.ScanRow, opts pageOptions, markers pageMarkers) error {
 	fields := candidate.Fields
 	merged, ok := fields["sync_merged_into"].(string)
-	if playback.Quarantined(fields) || fields["deleted"] == true || opts.folder == nil && ok && merged != "" {
+	if playback.Quarantined(fields) || opts.folder == nil && playback.Withdrawn(fields) || fields["deleted"] == true || opts.folder == nil && ok && merged != "" {
 		return ErrMissing
 	}
 	if opts.folder != nil {
@@ -281,6 +289,10 @@ func (s *Store) listCandidate(tx docstore.TenantReadTx, owner string, candidate 
 		if err = s.hydrateDetailMultipart(tx, owner, id, &row, opts.archive, opts.budget); err != nil {
 			return Detail{}, err
 		}
+	}
+	row, fields, err = s.mixedStored(opts.cards, owner, fields, row)
+	if err != nil {
+		return Detail{}, err
 	}
 	_, opened := row.Transcript.(openedEnhancedParts)
 	enhanced, compressed, locked := row.Protection == "enhanced" && !row.Locked && !opened, row.Compressed, row.Locked
@@ -430,4 +442,11 @@ func projectedField[T any](fields map[string]any, key string, valid *bool) *T {
 		return nil
 	}
 	return &value
+}
+
+func (s *Store) appendVisible(ctx context.Context, tx docstore.TenantReadTx, owner string, candidate docstore.ScanRow, opts pageOptions, page *conversations.Page) error {
+	if opts.folder != nil {
+		return s.projectFolder(ctx, tx, owner, candidate, opts)
+	}
+	return s.appendCandidate(tx, owner, candidate, opts, page)
 }

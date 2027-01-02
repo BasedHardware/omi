@@ -74,6 +74,7 @@ CONTENT_NAME = _name()
 
 @pytest.fixture(autouse=True)
 def secret(monkeypatch):
+    monkeypatch.setenv('SYNC_PART_CUSTODY', 'false')
     monkeypatch.setenv('SYNC_CONTENT_ID_SECRET', 'synthetic-test-key')
 
 
@@ -743,6 +744,27 @@ def test_early_skip_never_labels_unlisted_values(monkeypatch):
     monkeypatch.setattr(attribution, 'EARLY_MISSES', counter)
     attribution.begin('/v2/sync-local-files').finish(JSONResponse({}, status_code=409), early_skip='synthetic_uid')
     counter.labels.assert_not_called()
+
+
+def test_parts_custody_outside_go_speech_sample(send, monkeypatch):
+    from utils.batch_pipeline import recording_parts
+
+    monkeypatch.setattr(speech_config, 'GO_ACCOUNT_PERCENT', 0)
+    receipt = {'job_id': 'part_' + 'a' * 64, 'status': 'processing'}
+    offer = Mock(return_value=(receipt, False, [], {}))
+    monkeypatch.setattr(recording_parts, 'take', offer)
+    off = send(CASES['session_mismatch'], switch=True)
+    assert (off.status, off.outcome, off.staged, off.hashed) == (409, HIT, 0, 0)
+    offer.assert_not_called()
+    monkeypatch.setenv('SYNC_PART_CUSTODY', 'true')
+    on = send(CASES['session_mismatch'], switch=True)
+    assert (on.status, on.outcome, on.staged) == (202, 'late_session', 1)
+    offer.assert_called_once()
+    assert offer.call_args.args[1:4] == (UID, CID, SESSION)
+    offer.side_effect = ValueError('recording changed')
+    refused = send(CASES['session_mismatch'], switch=True)
+    assert (refused.status, refused.body) == (409, off.body)
+    assert offer.call_count == 2
 
 
 @pytest.mark.parametrize('route', ['/v2/sync-local-files', '/v2/capture-receipts/upload'])

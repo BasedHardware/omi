@@ -134,16 +134,30 @@ mixin AgentHandoffState on ChatHistoryState {
       return state != null && state != AgentDeliveryState.queued && (!untilCard || hasHandoffCard(messageId));
     }
 
-    _checks[messageId] = Timer(_checkAfter[attempt], () async {
+    late final Timer check;
+    check = _checks[messageId] = Timer(_checkAfter[attempt], () async {
       // The look for another request may have answered for this one.
       if (!settled()) await _check(messageId);
-      if (_handoffsDisposed) return;
+      // Gone after a sign-out. Another message moves [historyEpoch] on too, and must not end this.
+      if (_handoffsDisposed || !identical(_checks[messageId], check)) return;
       if (settled() || attempt + 1 == _checkAfter.length) {
         _checks.remove(messageId);
       } else {
         _checkLater(messageId, attempt + 1, untilCard);
       }
     });
+  }
+
+  /// Sign-out: cancel pending handoff polls and discard account-scoped handoff state.
+  @protected
+  void clearHandoffs() {
+    for (final check in _checks.values) {
+      check.cancel();
+    }
+    _checks.clear();
+    _deliveries.clear();
+    _declined.clear();
+    _included.clear();
   }
 
   /// Reads the newest messages and takes from them only what is about [messageId] and which requests are closed, so

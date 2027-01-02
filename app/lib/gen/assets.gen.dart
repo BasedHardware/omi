@@ -510,16 +510,6 @@ class $AssetsOnboardingGen {
       ];
 }
 
-class $AssetsTestGen {
-  const $AssetsTestGen();
-
-  /// File path: assets/test/tts_progressive_probe.mp3
-  String get ttsProgressiveProbe => 'assets/test/tts_progressive_probe.mp3';
-
-  /// List of all assets
-  List<String> get values => [ttsProgressiveProbe];
-}
-
 abstract final class Assets {
   static const $AssetsAgentLogosGen agentLogos = $AssetsAgentLogosGen();
   static const $AssetsCompetitorLogosGen competitorLogos =
@@ -529,7 +519,6 @@ abstract final class Assets {
       $AssetsIntegrationAppLogosGen();
   static const $AssetsModelsGen models = $AssetsModelsGen();
   static const $AssetsOnboardingGen onboarding = $AssetsOnboardingGen();
-  static const $AssetsTestGen test = $AssetsTestGen();
   static const String shorebird = 'shorebird.yaml';
 
   /// List of all assets

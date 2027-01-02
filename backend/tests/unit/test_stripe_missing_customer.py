@@ -208,3 +208,51 @@ def test_off_preserves_basic_without_a_new_customer_search(missing_customer, bin
     assert _heal(missing_customer) is missing_customer.prior
     assert missing_customer.reads == [OLD]
     assert not missing_customer.hits and not missing_customer.claimed
+
+
+@pytest.mark.parametrize('race', ['none', 'new_term', 'other_sub', 'delete'])
+def test_late_payment_restores_only_the_withheld_basic_term(store, race):
+    prior = Subscription(plan=PlanType.basic, stripe_subscription_id=CURRENT, current_period_end=NOW)
+    row = store.rows[USER]
+    row['subscription'] = prior.model_dump()
+    if race == 'new_term':
+        row['subscription']['current_period_end'] += 1
+    elif race == 'other_sub':
+        row['subscription']['stripe_subscription_id'] = OLD
+    elif race == 'delete':
+        store.rows[ACCOUNT_DELETION_COLLECTION, UID] = {'wipe_status': 'pending'}
+    result = users_db.update_user_subscription(UID, _paid().model_dump(), expected_stripe_grace=prior)
+    assert result == {'none': 'applied', 'new_term': 'changed', 'other_sub': 'obsolete', 'delete': 'deleting'}[race]
+    assert row['subscription']['plan'] == (_paid().plan if race == 'none' else PlanType.basic)
+
+
+@pytest.mark.parametrize('state', ['unavailable', 'play', 'changed', 'deleting'])
+def test_legacy_heal_does_not_expose_an_uncommitted_candidate(monkeypatch, state):
+    prior = Subscription(plan=PlanType.basic, stripe_subscription_id=OLD, provider='play' if state == 'play' else None)
+    calls = []
+    monkeypatch.setattr(
+        stripe_uid_heal, 'stripe_binding_guard_state', lambda uid: 'unavailable' if state == 'unavailable' else 'legacy'
+    )
+    monkeypatch.setattr(users_db, 'get_stripe_customer_id', lambda uid: calls.append('customer') or 'cus-prior')
+    monkeypatch.setattr(lookup, 'get_plan_type_from_price_id', lambda _: PlanType.unlimited_v2)
+    monkeypatch.setattr(
+        lookup, '_find_active_paid_subscription_for_customer', lambda *args: pytest.fail('unexpected fallback')
+    )
+    live = _snapshot(OLD, 'cus-other', status='active')
+    live['current_period_end'] = 4_000_000_000
+    monkeypatch.setattr(
+        stripe.Subscription, 'retrieve', lambda sid: stripe.Subscription.construct_from(live, 'fixture')
+    )
+
+    def refuse(uid, payload, *, stripe_write):
+        calls.append(stripe_write)
+        return state
+
+    monkeypatch.setattr(users_db, 'update_user_subscription', refuse)
+    assert asyncio.run(lookup.reconcile_basic_plan_with_stripe(UID, prior)) is prior
+    assert prior.plan == PlanType.basic
+    assert calls == (
+        []
+        if state in ('unavailable', 'play')
+        else ['customer', StripeSubscriptionWrite(prior, 'cus-other', 'cus-prior')]
+    )

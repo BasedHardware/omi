@@ -18,7 +18,7 @@ import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
 import 'package:omi/pages/onboarding/found_omi/found_omi_widget.dart';
 import 'package:omi/pages/onboarding/name/name_widget.dart';
 import 'package:omi/pages/onboarding/permissions/fresh_permissions_step.dart';
-import 'package:omi/pages/onboarding/permissions/onboarding_permissions_panel.dart';
+import 'package:omi/pages/onboarding/permissions/onboarding_permissions_source.dart';
 import 'package:omi/pages/onboarding/permissions/permission_priming_step.dart';
 import 'package:omi/pages/onboarding/primary_language/primary_language_widget.dart';
 import 'package:omi/pages/onboarding/variants/pocket/accessory_pairing_step.dart';
@@ -113,7 +113,11 @@ final onboardingScenarios = <AuditScenario>[
         // In the app it is an item of the connect page's list.
         Center(
           child: SingleChildScrollView(
-            child: FindDevicesPage(goNext: () {}, isFromOnboarding: true),
+            child: FindDevicesPage(
+              goNext: () {},
+              isFromOnboarding: true,
+              builder: (context, pairing, devices, recovery) => devices,
+            ),
           ),
         ),
         scaffold: true,
@@ -262,7 +266,7 @@ final onboardingScenarios = <AuditScenario>[
         scaffold: false,
       );
       expect(find.byKey(const Key('pairing_accessory_try_again')), findsOneWidget);
-      await a.shot('No Omi found: what to check and Try again', step: 'none-found');
+      await a.shot('Device not found: what to check and Try again', step: 'none-found');
       await a.pump(_connectFirst(AboutYouStep(goNext: () {})), scaffold: false);
       await a.shot('What they do and what they want Omi for; Skip', step: 'about');
     },
@@ -283,7 +287,7 @@ final onboardingScenarios = <AuditScenario>[
             onUseMac: () {},
           ));
       await a.pump(room(ordered: false), scaffold: false);
-      await a.shot("Get Omi Device, I've Ordered Mine, I Have an Omi; no way past", step: 'offer');
+      await a.shot("Get an Omi, I've Ordered Mine, I Have an Omi; no way past", step: 'offer');
       await a.pump(room(ordered: true), scaffold: false);
       await a.shot('Ordered: track the parcel, connect when it arrives', step: 'ordered');
     },
@@ -365,9 +369,6 @@ class _FixedPermissionsSource implements OnboardingPermissionsSource {
   final OmiPermissionStatus? all;
 
   @override
-  List<OnboardingPermission> get permissions =>
-      const [OnboardingPermission.location, OnboardingPermission.notifications];
-  @override
   Future<OmiPermissionStatus> status(OnboardingPermission permission) async =>
       all ??
       (permission == OnboardingPermission.notifications ? OmiPermissionStatus.blocked : OmiPermissionStatus.askable);
@@ -383,7 +384,7 @@ class _NoDevicesOnboardingProvider extends OnboardingProvider {
     enableInstructions = true;
   }
   @override
-  Future<void> scanDevices({required VoidCallback onShowDialog}) async {}
+  Future<void> scanDevices({required VoidCallback onShowDialog, bool userRetry = false}) async {}
 }
 
 /// The page asks HomeProvider for the speaker profile, which reports to analytics through an

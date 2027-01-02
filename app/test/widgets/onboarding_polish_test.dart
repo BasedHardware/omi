@@ -16,6 +16,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/l10n/app_localizations_en.dart';
 import 'package:omi/pages/capture/connect.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate.dart';
 import 'package:omi/pages/onboarding/find_device/pairing_failure_card.dart';
 import 'package:omi/pages/onboarding/found_omi/found_omi_widget.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_step_layout.dart';
@@ -95,15 +96,19 @@ class PairingProvider extends BaseProvider with MessageNotifierMixin implements 
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 
   @override
-  Future<void> scanDevices({required VoidCallback onShowDialog}) async {}
+  Future<void> scanDevices({required VoidCallback onShowDialog, bool userRetry = false}) async {}
   @override
   void cancelActiveScan() {}
   @override
   bool get pairingBlockNeedsSettings => false;
   @override
-  Future<bool> recheckPermissionBlock() async => false;
+  Future<bool> recheckPairingBlock() async => false;
   @override
-  Future<bool> maySearch() async => true;
+  PairingPermission? get pairingPermissionPrompt => null;
+  @override
+  BluetoothAdapterState? get pairingAdapterState => null;
+  @override
+  bool get canRequestPairingPermission => false;
   @override
   bool get foundNothing => deviceList.isEmpty && enableInstructions && pairingFailureReason == null;
 }
@@ -113,14 +118,14 @@ class PairingHomeProvider extends HomeProvider {
   Future<void> setupHasSpeakerProfile() async {}
 }
 
-Widget connect(OnboardingProvider pairing, {DeviceProvider? device}) => MultiProvider(providers: [
+Widget connect(OnboardingProvider pairing, {DeviceProvider? device, DeviceGate? gate}) => MultiProvider(providers: [
       ChangeNotifierProvider<OnboardingProvider>.value(value: pairing),
       if (device == null)
         ChangeNotifierProvider<DeviceProvider>(create: (_) => AuditDeviceProvider())
       else
         ChangeNotifierProvider<DeviceProvider>.value(value: device),
       ChangeNotifierProvider<HomeProvider>(create: (_) => PairingHomeProvider()),
-    ], child: const ConnectDevicePage());
+    ], child: ConnectDevicePage(gate: gate));
 
 void main() {
   setUp(() async {
@@ -165,19 +170,24 @@ void main() {
     expect(blockedFailureReason(DevicePairingBlockedReason.scannerUnavailable), Reason.unknown);
   });
 
+  test('nearby device count uses sentence case for one and many', () {
+    final l10n = AppLocalizationsEn();
+    expect(l10n.devicesFoundNearby(1), '1 device nearby');
+    expect(l10n.devicesFoundNearby(2), '2 devices nearby');
+  });
+
   testWidgets('every failure reason displays its actionable copy and emits once per presentation', (tester) async {
     viewport(tester);
     final l10n = AppLocalizationsEn();
     final copies = {
       Reason.bluetoothOff: 'Turn on Bluetooth on your phone, then try again.',
       Reason.bluetoothPermissionDenied: 'Allow Bluetooth access for Omi in Settings, then try again.',
-      Reason.nearbyDevicesDenied: 'Allow Nearby devices access for Omi in Settings, then try again.',
-      Reason.locationPermissionMissing:
-          'Allow location access for Omi in Settings so this phone can find your device, then try again.',
+      Reason.nearbyDevicesDenied: 'Omi needs this permission to find and connect to your wearable.',
+      Reason.locationPermissionMissing: 'This version of Android needs Location access to find your Omi.',
       Reason.notFoundOrDropped:
-          "Couldn't reach your Omi. Make sure it's charged, close to your phone, and its light is blinking, then try again.",
+          "Check that your Omi is charged and its light is red. Hold it near your phone and try again.",
       Reason.staleBond: 'Forget Omi in your phone’s Bluetooth settings, then try pairing again.',
-      Reason.unknown: 'An error occurred. Please try again.',
+      Reason.unknown: "We couldn't connect. Let's try again.",
     };
     for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
       final events = <RegisteredEvent>[];

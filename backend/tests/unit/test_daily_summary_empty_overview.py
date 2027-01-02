@@ -49,7 +49,9 @@ def _drive(monkeypatch, overview):
         'generate_comprehensive_daily_summary',
         lambda *a, **k: {'overview': overview, 'headline': 'H', 'day_emoji': 'X'},
     )
-    monkeypatch.setattr(notif.daily_summaries_db, 'create_daily_summary', lambda *a, **k: 'sid')
+    monkeypatch.setattr(
+        notif.daily_summaries_db, 'create_daily_summary_if_absent', lambda uid, data: ('sid', True, data)
+    )
     monkeypatch.setattr(notif.postprocess_executor, 'submit', lambda *a, **k: None)
     monkeypatch.setattr(notif, 'day_summary_webhook', lambda *a, **k: None)
     # The scheduled send now selects the day's learned memories for the review
@@ -58,10 +60,10 @@ def _drive(monkeypatch, overview):
     monkeypatch.setattr(notif, 'memories_learned_payload', lambda *a, **k: [])
     # Scheduled delivery now uses the result-bearing send API so it can retain
     # recipients when no device accepted the push.
-    monkeypatch.setattr(notif, 'send_notification_result', lambda *a, **k: sent.append(a) or 1)
+    monkeypatch.setattr(notif, 'send_notification_detailed', lambda *a, **k: sent.append(a) or (["tok1"], [], []))
 
     notif._send_summary_notification(('u1', ['tok1']))
-    assert sent, 'send_notification_result was not called'
+    assert sent, 'send_notification_detailed was not called'
     return sent[0][2]  # summary_body is the 3rd positional arg
 
 

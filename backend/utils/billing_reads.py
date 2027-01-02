@@ -116,6 +116,14 @@ def _stripe_client(timeout: float, api_key: str) -> tuple[stripe.StripeClient, t
     return client, http_client.requests.exceptions.Timeout
 
 
+def recovery_stripe_client() -> stripe.StripeClient:
+    """Bound background recovery GETs even outside a request read budget."""
+    if not stripe.api_key:
+        raise stripe.AuthenticationError('No Stripe API key configured')
+    client, _ = _stripe_client(5.0, stripe.api_key)
+    return client
+
+
 def stripe_read(
     legacy: Callable[..., T],
     service: str,

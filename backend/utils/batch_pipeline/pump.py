@@ -79,7 +79,7 @@ HEARTBEAT_TIMEOUT_SECONDS = 8
 # unevaluated and wait out the admission backoff (32% of leases at 25%,
 # 2026-11-02). Each call gets its own wait, above the client HTTP timeout.
 ADMISSION_LEASES_PER_CALL = 4
-# Head-wait timer (rule commit_wake): how soon a drain that failed after publication (contention) is tried once more.
+# Head-wait timer: how soon a drain that failed after publication (contention) is tried once more.
 DRAIN_RETRY_SECONDS = 2.0
 ADMISSION_CALL_TIMEOUT_SECONDS = 10
 # SCA-6816 step 1 (metrics only): the proposed local-permit TTL. A dispatch
@@ -159,7 +159,6 @@ class Pump:
         leader: LeaderLease | None = None,
         inline_metrics: bool = True,
         flights: int = 1,
-        shadow=None,
         timings: StageTimings | None = None,
     ):
         if publish_concurrency is None:
@@ -202,7 +201,7 @@ class Pump:
         self._last_metrics = float('-inf')
         self.publish_concurrency = publish_concurrency
         self._owner_locks: dict[str, list] = {}
-        # Head-wait timer (rule commit_wake): owners to drain again when their head wait ends (in memory, bounded).
+        # Head-wait timer: owners to drain again when their head wait ends (in memory, bounded).
         self._wait_timers = WaitTimers(self.drain_owner)
         self._segment_owners: OrderedDict[str, str] = OrderedDict()
         # ``flights`` pump lanes overlap claim/admission and result publication
@@ -218,7 +217,7 @@ class Pump:
         # so a shutdown deadline can refund work it will not finish.
         self._held: dict[str, tuple[Any, LeasedWork]] = {}
         self._maintenance = asyncio.Lock()
-        self.shadow = shadow
+        self._renew_semaphore = asyncio.Semaphore(4)
         self._normal_flights = 0
         self.timings = timings or StageTimings()
 
@@ -330,18 +329,24 @@ class Pump:
 
             async def renew_one(lease: LeasedWork):
                 try:
-                    valid = await asyncio.wait_for(
-                        self._run_blocking(
-                            'renew',
-                            db_executor,
-                            self.scheduler.heartbeat,
-                            lease.item.segment_id,
-                            lease.token,
-                            time.time(),
-                        ),
-                        timeout=HEARTBEAT_TIMEOUT_SECONDS,
+                    async with self._renew_semaphore:
+                        valid = await asyncio.wait_for(
+                            self._run_blocking(
+                                'renew',
+                                db_executor,
+                                self.scheduler.heartbeat,
+                                lease.item.segment_id,
+                                lease.token,
+                                time.time(),
+                            ),
+                            timeout=HEARTBEAT_TIMEOUT_SECONDS,
+                        )
+                except Exception as exc:
+                    logger.warning(
+                        'event=batch_heartbeat segment_id=%s exception_type=%s',
+                        lease.item.segment_id,
+                        type(exc).__name__,
                     )
-                except Exception:
                     # Ambiguous renewal cannot authorize publication. A late
                     # DB leaf is fenced by its original token; CUDA still drains.
                     valid = False
@@ -372,12 +377,6 @@ class Pump:
             return await self._flight(stop_event, borrow_when_fresh_busy=borrow_when_fresh_busy)
 
     async def _maintain(self) -> None:
-        if self.shadow is not None:
-            with worker_metrics.maintenance_reads('shadow'):
-                try:
-                    await self.shadow.maintain()
-                except Exception:
-                    pass
         sampled_at = time.monotonic()
         if sampled_at - self._last_recovery >= 5:
             # Advisory leader election fails open. Local completion drains and
@@ -802,13 +801,6 @@ class Pump:
 
         leases = await self._run_blocking('pull', db_executor, claim)
         if not leases:
-            if self.shadow is not None:
-                try:
-                    return await self.shadow.run_once(self, capacity=snapshot)
-                except FatalGpuError:
-                    raise
-                except Exception as error:
-                    logger.info('event=batch_shadow_worker outcome=error exception_type=%s', type(error).__name__)
             return 0
         self._normal_flights += 1
         cycle = _CYCLE_CLAIMED.get()
@@ -823,11 +815,6 @@ class Pump:
         prepared = None
         watching = None
         try:
-            if self.shadow is not None:
-                try:
-                    await self.shadow.close()
-                except Exception:
-                    pass  # Shadow control failure cannot interrupt ordinary work.
             required = [
                 v for v in leases if v.item.requires_compute_admission or cap_dispatch_enabled(v.item.owner_id, 'batch')
             ]
@@ -1297,8 +1284,8 @@ class Pump:
         except Exception as error:
             # The transition is durable; maintenance and serving drain later.
             logger.error('event=batch_merge outcome=retry exception_type=%s', type(error).__name__)
-            if merge_wait.retryable(error) and merge_wait.timer_on(owner_id):
-                # Head-wait timer (rule commit_wake): one more try shortly, instead of only at the owner's
+            if merge_wait.retryable(error):
+                # Head-wait timer: one more try shortly, instead of only at the owner's
                 # next unit or when a discovery pass reaches the owner. The timer retries on its own
                 # bounded schedule; a privacy fence, which refuses again every time, gets no timer.
                 self._wait_timers.arm(owner_id, time.time() + DRAIN_RETRY_SECONDS)

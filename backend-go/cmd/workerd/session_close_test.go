@@ -73,6 +73,7 @@ func (f *recordFixture) checkSuccessor(first string, kept, moved int) string {
 }
 
 func TestLateWordsLeaveAConversationThatTakesNoMore(t *testing.T) {
+	t.Parallel()
 	for name, fields := range map[string]map[string]any{
 		"merged":    nil,
 		"merging":   {"status": "merging", "transcript_corrections_moved_to": "recording"},
@@ -84,6 +85,7 @@ func TestLateWordsLeaveAConversationThatTakesNoMore(t *testing.T) {
 		"corrected": {"has_transcript_corrections": true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			var before map[string]any
 			f := lateWords(t, func(f *recordFixture) {
 				if fields == nil {
@@ -128,6 +130,7 @@ func TestLateWordsLeaveAConversationThatTakesNoMore(t *testing.T) {
 }
 
 func TestWordsSettledAfterTheCloseJoinTheSameSuccessor(t *testing.T) {
+	t.Parallel()
 	f := lateWords(t, func(f *recordFixture) { f.edit(f.sid, map[string]any{"visibility": "shared"}) })
 	first := f.sid
 	wire := recordAdmission(f.audio, sessionRecordWire{})
@@ -151,6 +154,7 @@ func TestWordsSettledAfterTheCloseJoinTheSameSuccessor(t *testing.T) {
 }
 
 func TestShareBeforeAnyWordsKeepsThemPrivate(t *testing.T) {
+	t.Parallel()
 	f, wire := closedUpload(t, true)
 	if code := f.post(f.uid, wire); code != http.StatusOK {
 		t.Fatalf("admit: %d", code)
@@ -176,6 +180,7 @@ func TestShareBeforeAnyWordsKeepsThemPrivate(t *testing.T) {
 }
 
 func TestSharedRecordingStillGetsItsOwnBatchWords(t *testing.T) {
+	t.Parallel()
 	f, wire := openDeviceUpload(t)
 	if err := f.publishExternal(f.runtime.writer); err != nil {
 		t.Fatal(err)

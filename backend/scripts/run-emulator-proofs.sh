@@ -301,12 +301,11 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_held_replay_clock.py tests/unit/test_sync_collision_receipt.py
   run_proof "Go usage delivery and fair-use acknowledgements" \
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_go_usage_delivery.py
-  # Three accounts in one database, one admitted to end_lock_priority: a user's End arrives while a background
-  # builder pass holds the account's lock in a row of outline model calls (a stand-in model, one second a call).
-  # The baseline is answered busy and retried on the queue's backoff; the experiment's End waits, the background
-  # pass stops before its next call, and the account ends with the documents main writes when the End's pass
-  # plans the same recordings itself. No stretch is put to the model twice. About 25 s.
-  run_proof "v3 user End against a background pass on the builder lock, with the baseline (lease, wait, yield, same documents)" \
+  # Two accounts in one database: in one a user's End arrives while a background builder pass holds the
+  # account's lock in a row of outline model calls (a stand-in model, one second a call). The End waits, the
+  # background pass stops before its next call, and the account ends with the documents of the other account,
+  # whose End's pass plans the same recordings itself. No stretch is put to the model twice.
+  run_proof "v3 user End against a background pass on the builder lock (lease, wait, yield, same documents)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_end_lock_priority_firestore.py
   # The quiet replay proof clears its jobs between scenarios.
   run_proof "quiet replay (durable successor, stale wake and retirement)" \
@@ -369,8 +368,7 @@ run_proof "task rewrite (a person's changes, two workers, a stop at each commit)
 run_proof "unreadable transcript (terminal park, ciphertext custody, operation budget)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider \
   tests/integration/test_enrichment_unreadable_transcript_firestore.py
-# Two accounts in one database, one with lean_builder_pass, outline_context_on_demand and
-# tombstone_check_written_rows on: the same documents and model prompts after every step, for fewer requests.
+# Compare outline_context_on_demand with the baseline, including deletion refusal.
 run_proof "v3 builder pass with fewer requests against the baseline (a day, a backlog, parked and busy, deletes)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_fewer_requests_firestore.py
 run_proof "v3 reconcile write elision (unchanged pass, Home receipts, kill switch)" \
@@ -400,10 +398,10 @@ run_proof "batch projection follow-up (silent ready, rollback and mixed completi
   tests/integration/test_batch_pipeline_projection_followup_firestore.py \
   tests/integration/test_batch_pipeline_silence_sizing_firestore.py
 
-# Two accounts in one database, one admitted to declared_unsupported_language_route: a real upload of a
-# multilingual-profile user who declares Japanese takes the vendor route at admission (no probe, nothing in
-# the GPU ring, text written); the account outside the experiment is admitted as multi on the GPU route.
-run_proof "batch intake: a declared unsupported language keeps its vendor route (experiment off against on)" \
+# Two accounts in one database: a real upload of a multilingual-profile user who declares Japanese takes the
+# vendor route at admission (no probe, nothing in the GPU ring, text written); one with a supported
+# conversation pin is admitted as multi on the GPU route.
+run_proof "batch intake: a declared unsupported language keeps its vendor route" \
   "$PYTHON" -m pytest -q -p no:cacheprovider \
   tests/integration/test_batch_declared_unsupported_language_route_firestore.py
 
@@ -519,16 +517,15 @@ run_proof "stale merge-head promotion (real transactions, privacy fence, stale h
   env OMI_REQUIRE_STORE_BACKENDS="${OMI_REQUIRE_STORE_BACKENDS:-sim,emulator}" \
   "$PYTHON" -m pytest -q -p no:cacheprovider scripts/merge_stale_head_emulator_test.py
 
-run_proof "merge head wait: gone-head skip and wait timer (real transactions, off and on)" \
+run_proof "merge head wait: gone-head skip and wait timer (real transactions)" \
   env OMI_REQUIRE_STORE_BACKENDS="${OMI_REQUIRE_STORE_BACKENDS:-sim,emulator}" \
   "$PYTHON" -m pytest -q -p no:cacheprovider scripts/merge_gone_head_emulator_test.py
 
 # The whole chain as separate OS processes (worker with the production pump, two writing instances with
-# the real serving loops and commit-wake route, a private redis-server), time compressed. Three arms:
-# both rules off; commit_wake (wake, head-wait timer, gone-head skip) on for cohort accounts; the same
-# plus batch_scan_pace (both scans paced for every account). And six lost-hint scenarios. The suite's
+# the real serving loops and commit-wake route, a private redis-server), time compressed. Two arms:
+# both scans unpaced (comparison only) and paced, as in the product. And the lost-hint scenarios. The suite's
 # docstring lists what is real, scripted and scaled.
-run_proof "batch push wakes, whole chain (baseline, per-account rule, both rules; lost, duplicate and late hints)" \
+run_proof "batch push wakes, whole chain (scans unpaced and paced; lost, duplicate and late hints)" \
   "$PYTHON" -m pytest -q -s -p no:cacheprovider tests/integration/test_batch_push_wakes_whole_chain_firestore.py
 
 run_proof "live-archive repair: write, settle, undo and purge (real commit hook)" \

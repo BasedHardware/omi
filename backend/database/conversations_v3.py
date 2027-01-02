@@ -16,6 +16,7 @@ from itertools import islice
 from typing import Any
 
 from google.api_core.exceptions import DeadlineExceeded, InvalidArgument
+from database.batch_privacy_attempt import omit_unchanged_conversation_authority
 from database.conversation_tombstones import DELETE_SCOPE, NOT_BY_PERSON, deletion_metadata, scope_fields
 from database.conversation_queue_flow import stage_conversation_flow
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
@@ -23,6 +24,8 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from database import capture_end as capture_end_store, home_visibility_index, recording_facts
+from database.home_feed_fields import sync_hint
+from database.conversation_merge_policy import TARGET_JOB, unsafe_speech
 from database.conversations_v3_projection_budget import (
     encoded_bytes as _encoded_bytes,
     log_largest_write,
@@ -78,7 +81,14 @@ from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_fin
 from utils.encryption import encrypt, decrypt
 from utils.firestore_document_size import FIRESTORE_MAX_DOCUMENT_BYTES, estimate_firestore_document_bytes
 from utils.home_feed.projection import stamp as stamp_home_display
-from database import go_conversation_purge, recording_cuts, session_audio_purge_jobs
+from database import (
+    audio_purge,
+    conversation_tombstones,
+    go_conversation_purge,
+    merged_sources,
+    recording_cuts,
+    session_audio_purge_jobs,
+)
 from database.conversation_batch_purge_jobs import arm_fields, job_ref
 from database.record_wal_merge import adds_original_claim, original_claims_changed, projection_blocked
 from config.record_wal_duplicate import (
@@ -97,7 +107,6 @@ from config.record_wal_duplicate import (
     holds_original,
 )
 from config.refactor_modes import pipeline_ledger_enabled
-from config.reliability_experiments import TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY, enabled as experiment
 from config.conversations_v3 import (
     bounded_pending_enabled,
     boundary_seconds,
@@ -151,6 +160,7 @@ from utils.conversations.v3 import (
     preview_wakes,
     request_log_trace_id,
     sync_repeats,
+    visibility,
 )
 from utils.observability.fallback import record_fallback
 
@@ -1233,11 +1243,11 @@ class PendingPage:
         return self.snapshots[:count] if self.complete or len(self.snapshots) >= count else None
 
 
-def clear_terminal_pending(uid, token, *, lease_row=None, firestore_client=None):
-    """Clear terminal markers and return the page limit to use for the remaining backlog.
+def clear_terminal_pending(uid, token, *, lease_row, firestore_client=None):
+    """Clear terminal markers and return ``(page limit, PendingPage)``: the limit to use for the remaining
+    backlog and the pending page this scan read.
 
-    ``lease_row`` (experiment lean_builder_pass) is the lease document the pass's own claim just wrote. With
-    it the answer is ``(page limit, PendingPage)``, the pending page this scan read. And with no terminal
+    ``lease_row`` is the lease document the pass's own claim just wrote. With no terminal
     marker on that page there is nothing to clear, so the fenced transaction (a read of the lease and of the
     deletion marker) is not run: the limit comes from ``lease_row``, and the projection commit still checks
     the lease and the deletion marker in its own transaction before it writes."""
@@ -1248,7 +1258,7 @@ def clear_terminal_pending(uid, token, *, lease_row=None, firestore_client=None)
     page = list(_oldest_pending(coll, TERMINAL_PENDING_SCAN_LIMIT).stream())
     candidates = {doc.id: doc.update_time for doc in page if _is_discarded_or_deleted(doc.to_dict() or {})}
     complete = len(page) < TERMINAL_PENDING_SCAN_LIMIT
-    if lease_row is not None and not candidates:
+    if not candidates:
         remembered = lease_row.get('v3_bounded_pending_limit')
         return (remembered if remembered in (1, 8) and len(page) >= remembered else None), PendingPage(page, complete)
     cleared: set[str] = set()
@@ -1289,8 +1299,6 @@ def clear_terminal_pending(uid, token, *, lease_row=None, firestore_client=None)
         return remembered if remembered in (1, 8) and len(page) - len(matching) >= remembered else None
 
     remembered = run_preloaded_transaction_with_contention_retry(client, clear)
-    if lease_row is None:
-        return remembered
     return remembered, PendingPage([doc for doc in page if doc.id not in cleared], complete)
 
 
@@ -1621,7 +1629,7 @@ def load(
 ):
     """Load the pass's recording rows, the conversations they feed and the stored outlines.
 
-    ``lease_state``, ``pending_page`` and ``batch_gets`` are experiment lean_builder_pass: the builder lease
+    ``lease_state``, ``pending_page`` and ``batch_gets`` come from the live builder pass: the builder lease
     document and the pending page this pass already read are used instead of reading them again, and the
     source rows of a closure round are fetched in one batched read instead of one read each. All three
     change how the same documents are fetched, never which."""
@@ -2167,14 +2175,14 @@ def _live_cut(row, now):
 
 
 def _capture_landed(uid, cid, row, firestore_client):
-    """A closed batch capture can carry no more speech: proven silent, or every unit of its latest seal projected.
+    """A closed batch capture can carry no more speech: silent, without audio, or every unit of its seal projected.
 
-    Projection stamps the second durably, with the sibling completion (capture_end.units_landed). A seal completed
+    Projection stamps the last durably, with the sibling completion (capture_end.units_landed). A seal completed
     before that stamp existed can still show it through the capture ledger's best-effort transcribed transition
     (capture_end.seal_proof: one read with a short timeout, once per successor per load). A first projected unit
     proves nothing, nor does a unit held for recovery: it may still owe speech.
     """
-    if empty_transcription.terminal(row) or capture_end.units_landed(row):
+    if empty_transcription.terminal(row) or empty_transcription.no_audio(row) or capture_end.units_landed(row):
         return True
     if (
         row.get(capture_end.UNITS_LANDED_FIELD)  # the stamp of an older seal: this one's units are still owed
@@ -2225,7 +2233,7 @@ SUCCESSOR_FIELDS = [
     'v3_manual_end_requested',
     policy.FINISH_STAMP_FIELD,
     capture_end.UNITS_LANDED_FIELD,
-    # empty_transcription.terminal and capture_end.seal_proof
+    # empty_transcription.terminal, empty_transcription.no_audio and capture_end.seal_proof
     'record_transcription_empty',
     'episode_transcription_pending_at',
     'record_upload_sessions',
@@ -2605,6 +2613,9 @@ def commit_projection(
 ):
     """Commit derived rows and source claims; returns the ids of source recordings that kept moving.
 
+    On success, remove confirmed deleted targets from the caller's list so post-commit
+    work sees only surviving windows.
+
     ``retire`` (live re-derive only) maps a row id to the soft-retirement patch the final batch applies:
     its claims leave every loaded recording with the same commit that writes the rows absorbing them.
     ``removed_ids``, if supplied, receives only the backfill removals committed by the final batch.
@@ -2771,9 +2782,9 @@ def commit_projection(
     batch_reads = os.getenv('CONVERSATIONS_V3_BATCH_COMMIT_READS', 'on').strip().lower() != 'off'
     settle_enabled = terminal_settled.serving(uid)
     skip_unchanged = skip_unchanged_writes_enabled()
-    written_only = key == 'builder' and experiment(TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY, uid)
     photo_marker = new_row_photo_marker_enabled()
     written_rows, skipped_rows = set(), set()
+    stopped = set()  # Only committed batches. The final transaction verifies their targets again.
     # Payloads are retained by reference for size-error attribution.
     staged = {}
     watch = collisions.CommitWatch(key, {**recordings, **existing}, lead=SOURCE_FENCE_FIELDS)
@@ -2860,18 +2871,72 @@ def commit_projection(
         tombstones = client.collection('users').document(uid).collection('deleted_conversations')
         patched = [*absorbed, *((patches.keys() | settle.keys()) if final else ())]
 
+        # Keep decisions local to this transaction attempt. Only the final batch clears pending.
+        omitted = set()
+        stopped_targets = set(stopped) if (final and stopped) else set()
+        prior_rows = {
+            cid: snap.to_dict() or {}
+            for cid, snap in _projection_snapshots(client, coll, tx, sorted(stopped_targets), batch_reads=batch_reads)
+        }
+
         def refuse_deleted(ids):
-            ids = list(dict.fromkeys(ids))
-            gone = {
+            pending = {
                 cid
-                for cid, snapshot in _projection_snapshots(client, tombstones, tx, ids, batch_reads=batch_reads)
-                if snapshot.exists
+                for cid, plan in planned_cards.items()
+                if any(recordings.get(rid, {}).get('v3_pending') for rid in plan.get('v3_recording_ids') or ())
             }
+            ids = list(dict.fromkeys([*(ids or ()), *stopped_targets, *(taken or ()), *pending]))
+            gone = set()
+            for cid, marker in _projection_snapshots(client, tombstones, tx, ids, batch_reads=batch_reads):
+                current = prior_rows.get(cid, taken.get(cid, observed.get(cid, {})))
+                confirmed = policy.confirmed_target_deleted(current, marker)
+                if cid in stopped_targets:
+                    if not confirmed:
+                        raise Conflict('source_changed')
+                    continue
+                plan = planned_cards.get(cid)
+                if (
+                    cid in pending
+                    and plan is not None
+                    and not current
+                    and not marker.exists
+                    and any(
+                        claim.get('conversation_id') == cid
+                        for rid in plan.get('v3_recording_ids') or ()
+                        for claim in recordings.get(rid, {}).get('claims') or ()
+                    )
+                ):
+                    raise Conflict('source_changed')
+                if (
+                    plan
+                    and not confirmed
+                    and (
+                        (current.get('discarded') and (cid not in existing or not plan.get('discarded')))
+                        or (current.get('sync_merged_into') and not plan.get('sync_merged_into'))
+                    )
+                ):
+                    raise Conflict('target_exists')
+                if (
+                    confirmed
+                    and key == 'builder'
+                    and clear_pending
+                    and cid in pending
+                    and cid not in patched
+                    and plan is not None
+                    and not plan.get('_v3_absorbed')
+                ):
+                    omitted.add(cid)
+                elif marker.exists or (current.get('deleted') is True and plan and not plan.get('deleted')):
+                    gone.add(cid)
             if gone:
                 conflict = Conflict('target_deleted')
                 conflict.feeders = _deleted_feeders(gone, batch_rows, existing)
                 conflict.head = _deleted_head(gone, batch_rows, existing, recordings)
                 conflict.detail = _deleted_targets(gone, batch_rows, existing, recordings)
+                raise conflict
+            if taken.keys() - omitted:
+                conflict = Conflict('target_exists')
+                conflict.detail = _existing_targets(taken, batch_rows, recordings)
                 raise conflict
 
         new_ids = sorted({r['id'] for r in batch_rows} - existing.keys())
@@ -2881,10 +2946,6 @@ def commit_projection(
             if snapshot.exists
         }
         created = frozenset(new_ids)
-        if taken:
-            conflict = Conflict('target_exists')
-            conflict.detail = _existing_targets(taken, batch_rows, recordings)
-            raise conflict
         deleting = set()
         user = client.collection('users').document(uid)
         if final and remove:
@@ -2913,8 +2974,8 @@ def commit_projection(
             conflict = Conflict('source_changed')
             conflict.deleted_sources = deleted_sources
             raise conflict
-        if not written_only:
-            refuse_deleted([*(row['id'] for row in batch_rows), *patched, *deleting])
+        # Check every planned row before deciding which unchanged writes to skip.
+        refuse_deleted([*(row['id'] for row in batch_rows), *patched, *deleting])
         removed_parts = []
         if deleting:
             part_writes = sum(
@@ -2992,19 +3053,44 @@ def commit_projection(
                 and write_equality.or_write(write_equality.same_conversation, uid, observed[row['id']], row)
             )
 
-        # Experiment tombstone_check_written_rows: a planned row that is left unwritten (it equals what is
-        # stored) is not looked up among the tombstones. Decided once here, with every read still ahead of
-        # every write, and the loop below writes exactly the rows this decision did not skip.
-        unchanged = {}
-        if written_only:
-            parts = set()
+        staged['omitted'] = omitted
+        excluded = stopped | omitted
+        live = [dict(row) for row in rows if row['id'] not in excluded] if excluded else rows
+        visibility_changed = (
+            visibility.reproject_after_omission(live, rows, existing, excluded, now) if excluded else set()
+        )
+        if visibility_changed:
+            live_by_id = {row['id']: row for row in live}
+            batch_ids = {row['id'] for row in batch_rows if row['id'] not in omitted}
+            if visibility_changed - batch_ids:
+                raise Conflict('source_changed')
+            batch_rows = [live_by_id[row['id']] if row['id'] in visibility_changed else row for row in batch_rows]
+            reprepared = []
             for raw, prepared_row in zip(batch_rows, batch_prepared):
-                if not raw.get('deleted'):
-                    row, candidate = staged_row(prepared_row)
-                    unchanged[row['id']] = stored_already(row)
-                    if candidate is not None:
-                        parts.add(row['id'])  # its transcript parts are written even when the row is not
-            refuse_deleted([*(cid for cid, same in unchanged.items() if not same or cid in parts), *patched, *deleting])
+                cid = raw['id']
+                if cid in visibility_changed:
+                    prepared_row = prepare(raw)
+                    if transcript_multipart.STAGED_FIELD not in prepared_row:
+                        filter_processing_write(tx, user, prepared_row)
+                reprepared.append(prepared_row)
+            batch_prepared = reprepared
+        staged['visibility'] = {row['id']: row.get('home_hidden') for row in live if row['id'] in visibility_changed}
+        wakes = deferred_wakes
+        if excluded and final:
+            if any(
+                (moved | batch_moved).intersection(row.get('v3_recording_ids') or ())
+                for row in rows
+                if row['id'] in excluded
+            ):
+                raise Conflict('source_changed')
+            if not retire:
+                neighbours.refilter(live, existing, now, exclude=settle)
+                patches = neighbours.fitted
+            wakes = preview_wakes(live, recordings, now=now)
+            neighbours.keep_pending(wakes, live, recordings, now)
+        if omitted:
+            batch_rows = [row for row in batch_rows if row['id'] not in omitted]
+            batch_prepared = [row for row in batch_prepared if row['id'] not in omitted]
         watch.phase('commit')
         holding = _hold_owed(lease, fresh_holds, now) if final and fresh_holds else {}
         if holding:
@@ -3044,7 +3130,7 @@ def commit_projection(
                     # A digest names immutable encoded bytes. Repeating the same
                     # write can safely reuse a part from an earlier revision.
                     tx.set(parts_ref.document(part_id), {'blob': payload})
-            if unchanged[cid] if cid in unchanged else stored_already(row):
+            if stored_already(row):
                 skipped_ids.add(cid)
                 continue
             # Every staged row, after its stamps and lineage, within Firestore's hard limits before it is sent.
@@ -3052,9 +3138,9 @@ def commit_projection(
                 retirement_updates[cid].stage(tx)
                 prepared_row.pop(transcript_part_retirement.PLANNED_FIELD, None)
             guard_staged(row, f'users/{uid}/conversations/{cid}')
-            stage_conversation_flow(tx, observed.get(cid) or {}, row)
+            stage_conversation_flow(tx, (prior := observed.get(cid)) or {}, row)
             tx.set(coll.document(cid), row)
-            recording_facts.project(tx, coll.document(cid), row, key, len(batch_rows), BATCH_MAX_WRITES)
+            recording_facts.project(tx, coll.document(cid), row, key, len(batch_rows), BATCH_MAX_WRITES, previous=prior)
             written.add(cid)
         for cid, survivor in absorbed.items():
             stage_conversation_flow(tx, observed.get(cid) or {}, {'summary_due_at': None})
@@ -3092,7 +3178,7 @@ def commit_projection(
         replaced = (
             {r['id'] for r in batch_rows} | set(absorbed) | deleting | (retired | settle.keys() if final else set())
         )
-        rows_by_id = {row['id']: row for row in rows if row.get('id')}
+        rows_by_id = {row['id']: row for row in live if row.get('id')}
         stood_aside = 0
         for rid, recording in recordings.items():
             if recording.get(policy.OWNER_DELETED) or observed[rid].get(policy.OWNER_DELETED):
@@ -3143,11 +3229,17 @@ def commit_projection(
                     update.update(
                         _source_quarantine_patch(recording, observed[rid], update['claims'], rows_by_id, existing)
                     )
+                omit_unchanged_conversation_authority(update, observed[rid])
                 conversation_headroom.make_space(tx, coll.document(rid), uid, observed[rid], update, lane=key)
                 staged['recordings'][rid] = (observed[rid], update)
                 stood_aside += guard_patch(observed[rid], update, f'users/{uid}/conversations/{rid}')
                 update_if_changed(coll.document(rid), observed[rid], update)
                 continue
+            stopped_ids = []
+            if excluded:
+                stopped_ids = [
+                    row['id'] for row in rows if row['id'] in excluded and rid in (row.get('v3_recording_ids') or ())
+                ]
             claims = [c for c in recording.get('claims') or [] if c['conversation_id'] not in replaced]
             for row in batch_rows:
                 if rid not in row.get('v3_recording_ids', []) or row.get('deleted'):
@@ -3159,18 +3251,17 @@ def commit_projection(
             claims = unique_claims(claims)
             if original_claims_changed(observed[rid], claims):
                 raise Conflict('source_changed')
-            wake_at = deferred_wakes.get(rid) if final or not clear_pending else None
+            wake_at = wakes.get(rid) if final or not clear_pending else None
             existing_pending_at = recording.get('v3_pending_since')
             if not clear_pending and wake_at is not None and recording.get('v3_pending'):
                 wake_at = min(wake_at, existing_pending_at or wake_at)
             update = {
                 **hold_patch,
                 'claims': claims,
-                # A backfill conversion hides its donor as a recording in the first batch; until the
-                # final batch commits, it keeps a durable obligation so an interrupted run is rebuilt
-                # by the ordinary builder (backfill's loader skips recordings).
+                # Backfill hides donors as recordings. Keep them pending until the final batch
+                # so the ordinary builder can recover an interrupted conversion.
                 'v3_pending': (
-                    rid in deferred_wakes
+                    rid in wakes
                     if final and clear_pending
                     else bool(wake_at or recording.get('v3_pending') or (recording.get('_v3_derive') and not final))
                 ),
@@ -3195,19 +3286,25 @@ def commit_projection(
                 # claims: it never arms or cancels an audio purge, so undo can restore every row it touched.
                 update = {'claims': claims}
             elif recording.get(SIZE_HELD):
-                # Held for size (freeze_size_held): the plan saw only its claimed lines, so it cannot say the
-                # recording is done. It stays owed with its stored pending and purge fields, and its claims change
-                # only as the rows it already feeds change. Unchanged claims write nothing to the full document.
+                # Held for size: only claimed lines were loaded. Preserve pending and purge state
+                # and write only changed claims for the rows this recording already feeds.
                 update = {'claims': claims}
-            if not recording.get('_v3_rederive_live'):
+            if stopped_ids and not recording.get(SIZE_HELD):
+                # Preserve custody. Only living windows may replace their own claims.
+                update.pop('v3_audio_purge_pending', None)
+                if claims == unique_claims(recording.get('claims') or []):
+                    update.pop('claims', None)
+                if final and observed[rid].get('v3_pending'):
+                    update['v3_target_deleted'] = stopped_ids
+            elif not recording.get('_v3_rederive_live'):
                 update.update(_source_quarantine_patch(recording, observed.get(rid), claims, rows_by_id, existing))
+            omit_unchanged_conversation_authority(update, observed[rid])
             conversation_headroom.make_space(tx, coll.document(rid), uid, observed[rid], update, lane=key)
             staged['recordings'][rid] = (observed.get(rid) or {}, update)
             stood_aside += guard_patch(observed[rid], update, f'users/{uid}/conversations/{rid}')
             update_if_changed(coll.document(rid), observed[rid], update)
         if stood_aside:
-            # Sources Firestore already stores over the size estimate (#27655): their claim updates go to
-            # Firestore to judge instead of parking the owner on the estimate. Counted per attempt.
+            # Let Firestore judge claim updates on sources over the estimate (#27655). Count per attempt.
             record_fallback(
                 component='conversations_v3',
                 from_mode='size_estimate',
@@ -3221,7 +3318,9 @@ def commit_projection(
             **holding,
             'outline_cache': encrypted_cache,
             'open_id': (
-                open_ids[0] if open_ids else (lease.get('open_id') if lease.get('open_id') not in dropped else None)
+                open_ids[0]
+                if open_ids and open_ids[0] not in excluded
+                else (lease.get('open_id') if lease.get('open_id') not in dropped | excluded else None)
             ),
         }
         if final and bounded_pending_limit is not None:
@@ -3229,7 +3328,9 @@ def commit_projection(
             if lease.get('v3_bounded_pending_limit') != remembered_limit:
                 lease_update['v3_bounded_pending_limit'] = remembered_limit
         lease_update.update(
-            _unlocked_lease_update(lease, batch_rows, planned_unlocked, unlocked_page, key, clear_pending, final)
+            _unlocked_lease_update(
+                lease, batch_rows, planned_unlocked - excluded, unlocked_page, key, clear_pending, final
+            )
         )
         if skip_unchanged and write_equality.or_write(
             write_equality.same_outline_cache, uid, lease.get('outline_cache'), encrypted_cache
@@ -3328,6 +3429,13 @@ def commit_projection(
             else:
                 result = execute()
             observed, batch_moved, committed_prepared, skipped_ids, written, skipped, deleting = result
+            stopped.update(staged['omitted'])
+            if staged.get('visibility'):
+                for row in rows:
+                    if row['id'] in staged['visibility']:
+                        row['home_hidden'] = staged['visibility'][row['id']]
+            if final and stopped:
+                metrics.safe_metric(lambda: metrics.TARGET_DELETED.inc(len(stopped)))
             card_trace.record_batch(uid, batch_rows, existing, watch.attempt, written=written, skipped=skipped_ids)
             report_written(batch_rows, written)
         except Conflict as conflict:
@@ -3358,7 +3466,7 @@ def commit_projection(
             removed_ids.update(deleting)
 
         for row, _encoded in batch:
-            if failure_transitions[row['id']]:
+            if row['id'] not in stopped and failure_transitions[row['id']]:
                 metrics.safe_metric(lambda row=row: metrics.terminal_failure(row.get('v3_process_failure_reason')))
                 summary_auto_retry_arm.arm_after_commit(uid, row, firestore_client=client)
         if index != len(batches) - 1:
@@ -3418,7 +3526,8 @@ def commit_projection(
                     collisions.FIELDS_KEY: collisions.fingerprint(current),
                     **({'_v3_fence': source_fence(current)} if recordings[rid].get('_v3_fence') is not None else {}),
                 }
-            for (raw, _), encoded in zip(batch, committed_prepared):
+            kept = (raw for raw, _ in batch if raw['id'] not in stopped)
+            for raw, encoded in zip(kept, committed_prepared):
                 if raw['id'] in skipped_ids:
                     continue  # The next batch fences this row at its original revision.
                 snapshot = coll.document(raw['id']).get()
@@ -3449,6 +3558,9 @@ def commit_projection(
                         '_v3_revision': snapshot.update_time,
                         collisions.FIELDS_KEY: collisions.fingerprint(current),
                     }
+    if stopped:
+        # Downstream summary dispatch and visibility reporting see only committed windows.
+        rows[:] = [row for row in rows if row['id'] not in stopped]
     metrics.projection_writes('commit_projection', len(written_rows), len(skipped_rows - written_rows))
     return moved
 
@@ -3887,9 +3999,10 @@ class AudioPurgeClaim:
     intakes: str = 'none'
     donor_ids: tuple[str, ...] = ()
     go_source_ids: tuple[str, ...] = ()
+    blocked: tuple[str, ...] = ()
 
 
-def _audio_purge_due(row):
+def audio_purge_due(row):
     return bool(
         row.get('recording')
         and row.get('v3_audio_purge_pending')
@@ -3945,9 +4058,13 @@ def _go_audio_sources(rid, row, proven, donors, read):
         and not merged.get('v3_backfill_run')
         and merged.get(MERGE_TARGET_FIELD) in (None, rid)
     ]
-    # An earlier claim proved the saved ones. One that has lost its row since belongs to nobody; any other must
-    # be proven again.
-    saved = [s for s in row.get(AUDIO_PURGE_GO_SOURCES_FIELD) or [] if s not in sources and not read(s)]
+    # Saved sources can lose a row after the claim. Follow deletion marks at every missing hop
+    # before treating a broken chain as unowned.
+    saved = [
+        s
+        for s in row.get(AUDIO_PURGE_GO_SOURCES_FIELD) or []
+        if s not in sources and go_conversation_purge.merge_end(s, read(s), read, stop=rid) in (None, rid)
+    ]
     return sources, saved
 
 
@@ -3961,10 +4078,12 @@ def go_purge_sources(uid, rid, *, firestore_client=None):
         return conversations_ref.document(cid).get().to_dict() or {}
 
     row = read(rid)
-    return frozenset(_go_sources(rid, row, read)[0]) if _audio_purge_due(row) else frozenset()
+    return frozenset(_go_sources(rid, row, read)[0]) if audio_purge_due(row) else frozenset()
 
 
-def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset(), firestore_client=None):
+def claim_audio_purge(
+    uid, rid, *, defer_intake_purge=False, go_closed=frozenset(), firestore_client=None, verify=None, controlled=None
+):
     """Close the owner before prefix deletion so late sync cannot reuse it.
 
     A user deletion outranks record-WAL duplicate custody: the same commit that
@@ -3977,8 +4096,8 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
     may still hold speech no card shows. The Go audio saved under a source that
     provably ends here is erased too, and the commit marks that source and each
     donor as erased. The first commit lists every such source on the recording;
-    past ``AUDIO_PURGE_SOURCE_BATCH``, further commits prove them all again and mark
-    the rest before this returns. Where purges are dispatched
+    later commits recheck just the next batch and its redirects. The final
+    check under the gate covers the complete list before any blob deletion. Where purges are dispatched
     (``defer_intake_purge``), the last commit also owes the later erasures of
     everything the caller is about to erase, in one row that also takes over
     those of the recording's deleted cards. Returns False when the row is not
@@ -3988,20 +4107,46 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
     conversations_ref = user_conversations(client, uid)
     ref = conversations_ref.document(rid)
     tombstones = client.collection('users').document(uid).collection('deleted_conversations')
-    settled: set[str] = set()
+    remaining = None
+    initial_ids = []
 
     @firestore.transactional
     def claim(tx):
-        row = ref.get(transaction=tx).to_dict() or {}
-        intent = tombstones.document(rid).get(transaction=tx)
-        if not _audio_purge_due(row):
+        mark_ref = tombstones.document(rid)
+        pair = {snap.reference.path: snap for snap in client.get_all([ref, mark_ref], transaction=tx)}
+        root, intent = pair[ref.path], pair[mark_ref.path]
+        row = root.to_dict() or {}
+        if controlled is not None:
+            controlled(tx)
+        if not audio_purge_due(row):
+            if row.get('v3_audio_purge_pending'):
+                tx.update(ref, {'v3_audio_purge_retry_after': datetime.now(timezone.utc) + timedelta(days=1)})
             return False, []
 
         @functools.cache
-        def read(cid):
-            return conversations_ref.document(cid).get(transaction=tx).to_dict() or {}
+        def snapshot_of(cid):
+            return conversations_ref.document(cid).get(transaction=tx)
 
-        go_sources, proven = _go_sources(rid, row, read)
+        def read(cid):
+            return snapshot_of(cid).to_dict() or {}
+
+        @functools.cache
+        def redirect(cid):
+            current = snapshot_of(cid)
+            if current.exists:
+                return {'deleted': False, **read(cid)}
+            return go_conversation_purge.moved_by_its_mark(tombstones.document(cid).get(transaction=tx))
+
+        # Continue only the frozen work list. A changed root needs a fresh preflight.
+        if remaining is not None:
+            if _merged_ids(row, rid) != initial_ids:
+                raise Conflict('go_sources_changed')
+            batch_ids = remaining[:AUDIO_PURGE_SOURCE_BATCH]
+            go_sources, proven = _go_sources(rid, {**row, 'sync_merged_from': batch_ids}, read)
+            if rid not in batch_ids:
+                go_sources.pop(rid, None)
+        else:
+            go_sources, proven = _go_sources(rid, row, read)
         if not go_sources.keys() <= go_closed:
             raise Conflict('go_speech_unfinished')
         custody = has_retained_custody(row) or has_device_original(row) or bool(row.get(MERGE_PLAN_FIELD))
@@ -4013,9 +4158,9 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
         if isinstance(retained, list) and retained and not donors:
             # The donor list goes with custody; the erase it is owed may run sweeps later.
             donors = [d for d in retained if isinstance(d, str) and d and '/' not in d and d != rid]
-        # Every read precedes the first write. Rows without custody or donors read nothing more.
-        donor_rows = {donor: conversations_ref.document(donor).get(transaction=tx) for donor in donors}
-        donor_intents = {donor: tombstones.document(donor).get(transaction=tx).exists for donor in donors}
+        # Every read precedes the first write, including the reverse listing proof.
+        donor_rows = {donor: snapshot_of(donor) for donor in donors}
+        donor_intents = {donor: tombstones.document(donor).get(transaction=tx) for donor in donors}
         # A donor another target now retains is not this recording's to erase.
         donors = [
             donor
@@ -4023,8 +4168,109 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
             if not isinstance(target := (donor_rows[donor].to_dict() or {}).get(MERGE_TARGET_FIELD), str)
             or target == rid
         ]
-        go_audio, go_audio_unowned = _go_audio_sources(rid, row, proven, donors, read)
         owners = (rid, *donors)
+        marks = {rid: intent, **donor_intents}
+        snapshots = {rid: root, **donor_rows}
+        now = datetime.now(timezone.utc)
+
+        def blocked(cid, current, mark, *, listings):
+            data, evidence = current.to_dict() or {}, mark.to_dict() or {}
+            return (
+                data.get('claims')
+                or data.get('v3_pending')
+                or data.get('v3_backfill_run')
+                or cid in owners
+                and data.get('sync_merged_into') not in (None, rid)
+                or evidence.get('sync_merged_into') not in (None, rid)
+                or evidence.get(conversation_tombstones.ERASED_WITH) not in (None, rid)
+                or audio_purge.recording_needed(
+                    client, uid, cid, evidence, tx=tx, current=current, besides=rid, check_listings=listings
+                )
+            )
+
+        def defer():
+            if controlled is not None:
+                raise Conflict('controlled_proof_changed')
+            tx.update(ref, {'v3_audio_purge_retry_after': now + timedelta(days=1)})
+            return False, None
+
+        # A recording's claims are authoritative. A card can still list it after releasing its last interval.
+        try:
+            if blocked(rid, root, intent, listings=False) or merged_sources.recording_in_merge(client, uid, rid, tx):
+                return defer()
+        except conversation_tombstones.SourcesUndecided:
+            return defer()
+        waiting = []
+        for donor in donors.copy():
+            try:
+                if not blocked(donor, donor_rows[donor], donor_intents[donor], listings=True):
+                    continue
+            except conversation_tombstones.SourcesUndecided:
+                pass
+            donors.remove(donor)
+            waiting.append(donor)
+        owners = (rid, *donors)
+        if remaining is None:
+            go_audio, unowned = _go_audio_sources(rid, row, proven, [*donors, *waiting], redirect)
+        else:
+            go_audio = list(row.get(AUDIO_PURGE_GO_SOURCES_FIELD) or [])
+            unowned = []
+        unsettled = remaining if remaining is not None else list(dict.fromkeys([*go_sources, *go_audio]))
+        batch = unsettled[:AUDIO_PURGE_SOURCE_BATCH]
+        # A source must be free both when we mark it and when we use the mark. Check only this
+        # write batch during the claim. The last read under the audio gate covers all the blobs.
+        if verify is not None:
+            if custody or not intent.exists or any(not donor_intents[d].exists for d in donors):
+                return defer()
+            candidates = go_audio + unowned
+        else:
+            candidates = [cid for cid in batch if cid not in owners and cid not in waiting]
+        blocked_go = set()
+        # Each alternative in the merge guard expands to four filters. Leave space for document order.
+        group_size = 24
+        former = frozenset(_merged_ids(row, rid))
+        for i in range(0, len(candidates), group_size):
+            group = candidates[i : i + group_size]
+            try:
+                listed = merged_sources.listed_by_a_living(client, uid, group, rid, tx)
+            except conversation_tombstones.SourcesUndecided:
+                listed = True
+            evidence = {m.id: m for m in client.get_all([tombstones.document(cid) for cid in group], transaction=tx)}
+            for cid in group:
+                try:
+                    if (
+                        (
+                            listed
+                            and merged_sources.listed_by_a_living(
+                                client,
+                                uid,
+                                cid,
+                                rid,
+                                tx,
+                                former=former if cid in proven and read(cid).get('sync_merged_into') == rid else (),
+                            )
+                        )
+                        or read(cid).get(MERGE_TARGET_FIELD) not in (None, rid)
+                        or blocked(cid, snapshot_of(cid), evidence[cid], listings=False)
+                        or cid in go_audio
+                        and (cid not in proven or verify is not None and not read(cid).get('v3_audio_erased'))
+                    ):
+                        blocked_go.add(cid)
+                except conversation_tombstones.SourcesUndecided:
+                    blocked_go.add(cid)
+        if verify is not None:
+            # Newly eligible sources need their own claim. Do not delay the independent ones.
+            blocked_go.update(set(candidates) - set(verify.go_source_ids))
+            waiting.extend(set(donors) - set(verify.donor_ids))
+            return (
+                replace(
+                    verify,
+                    donor_ids=tuple(cid for cid in donors if cid not in waiting),
+                    go_source_ids=tuple(cid for cid in candidates if cid not in blocked_go),
+                    blocked=tuple(waiting) + tuple(sorted(blocked_go)),
+                ),
+                [],
+            )
         armed = {owner: job_ref(client, uid, owner).get(transaction=tx).exists for owner in owners} if owed else {}
         successor_id = row.get(MERGE_TARGET_FIELD) if custody else None
         successor_ref = (
@@ -4037,18 +4283,28 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
             if not later:
                 deleted_cards = [span.get('conversation_id') for span in row.get('deleted_spans') or []]
                 cards = session_audio_purge_jobs.replaceable_cards(tx, client, uid, deleted_cards, rid)
-        now = datetime.now(timezone.utc)
+        if controlled is not None and (
+            defer_intake_purge or owed or donors or waiting or set(unsettled) - {rid} or go_audio or unowned
+        ):
+            raise Conflict('controlled_scope_changed')
         # A donor goes with the recording, so its record says the same.
         scope = (intent.to_dict() or {}).get(DELETE_SCOPE) if intent.exists else NOT_BY_PERSON
-        if not intent.exists:
-            tx.set(tombstones.document(rid), {**deletion_metadata(rid, row, now), **scope_fields(scope)})
+        for owner in owners:
+            snapshot = snapshots[owner]
+            data = snapshot.to_dict() or {}
+            if not marks[owner].exists:
+                tx.set(
+                    tombstones.document(owner),
+                    {
+                        **deletion_metadata(owner, data, now),
+                        **scope_fields(scope if owner == rid or owner in donors else NOT_BY_PERSON),
+                        'recording_purge': True,
+                        'recording_claimants': conversation_tombstones.recording_claimants(data),
+                    },
+                )
         for donor in donors:
             snapshot = donor_rows[donor]
             donor_row = (snapshot.to_dict() or {}) if snapshot.exists else {}
-            if not donor_intents[donor]:
-                # The donor's own deletion intent: its batch purge requires it, and handoff,
-                # live upload and merge publication refuse a tombstoned donor.
-                tx.set(tombstones.document(donor), {**deletion_metadata(donor, donor_row, now), **scope_fields(scope)})
             stale = _custody_clear(donor_row)
             if snapshot.exists and (stale or not (donor_row.get('deleted') and donor_row.get('v3_audio_erased'))):
                 tx.update(conversations_ref.document(donor), {**stale, 'deleted': True, 'v3_audio_erased': True})
@@ -4062,25 +4318,25 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
         if lineage:
             # The erased donor leaves its successor's lineage, so no later delete or merge resolves it.
             tx.update(successor_ref, lineage)
-        unsettled = [source for source in dict.fromkeys([*go_sources, *go_audio]) if source not in settled]
-        batch = unsettled[:AUDIO_PURGE_SOURCE_BATCH]
         for source in batch:
-            if source in go_sources:
+            if source in waiting or source in blocked_go:
+                continue
+            if source in go_sources and controlled is None:
                 # Go Batch keeps its own copy of the words it published to each of these.
                 go_conversation_purge.arm(tx, client, uid, source, go_sources[source], owner_deleted=True)
             if source in go_audio and not proven[source].get('v3_audio_erased'):
                 tx.update(conversations_ref.document(source), {'v3_audio_erased': True})
-        go_audio += go_audio_unowned
+        go_audio += unowned
         updates: dict[str, Any] = {'deleted': True, 'v3_audio_erased': True}
         if custody:
             updates.update(_custody_clear(row))
-        if donors != list(row.get(AUDIO_PURGE_DONORS_FIELD) or []):
-            updates[AUDIO_PURGE_DONORS_FIELD] = donors
+        if donors + waiting != list(row.get(AUDIO_PURGE_DONORS_FIELD) or []):
+            updates[AUDIO_PURGE_DONORS_FIELD] = donors + waiting
         if go_audio != list(row.get(AUDIO_PURGE_GO_SOURCES_FIELD) or []):
             updates[AUDIO_PURGE_GO_SOURCES_FIELD] = go_audio
-        if owed == 'inline' and defer_intake_purge:
+        if defer_intake_purge and (owed == 'inline' or owed == 'armed' and any(not marks[d].exists for d in donors)):
             for owner in owners:
-                if not armed[owner]:
+                if not armed[owner] and (owed == 'inline' or not marks[owner].exists):
                     # Each owner's tombstone above is the obligation runner's deletion intent.
                     tx.set(job_ref(client, uid, owner), arm_fields(uid, owner))
                     armed[owner] = True
@@ -4100,13 +4356,18 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
         purge = AudioPurgeClaim(
             custody_invalidated=custody, intakes=intakes, donor_ids=tuple(donors), go_source_ids=tuple(go_audio)
         )
-        return purge, batch if more else []
+        return purge, (unsettled[len(batch) :], _merged_ids(row, rid)) if more else []
 
     purge, more = claim(client.transaction())
     custody_invalidated = purge and purge.custody_invalidated
     while purge and more:
-        settled.update(more)
+        remaining, initial_ids = more
         purge, more = claim(client.transaction())
+    if more is None:
+        # Count a committed deferral once, even if Firestore retried the transaction.
+        metrics.AUDIO_PURGES.labels('blocked').inc()
+    if verify is not None:
+        return purge
     # The first commit clears the custody, so a later one no longer sees it.
     return replace(purge, custody_invalidated=custody_invalidated) if purge else False
 
@@ -4117,6 +4378,7 @@ def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=Non
     A card lists recordings it no longer holds, and they can be erased. A resumed merge passes
     over those: its result is already final, and a refusal would keep its sources for good.
 
+    Return only the recording IDs appended by this transaction.
     Sync can move a card's speech to another recording after the caller read the card, so the
     recordings of the stored row count too. The merged card then lists them, for its own delete.
     """
@@ -4129,9 +4391,8 @@ def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=Non
     def transfer(tx):
         target_ref = coll.document(target['id'])
         target_row = target_ref.get(transaction=tx).to_dict() or {}
-        target_mark = (
-            client.collection('users').document(uid).collection('deleted_conversations').document(target['id'])
-        )
+        markers = client.collection('users').document(uid).collection('deleted_conversations')
+        target_mark = markers.document(target['id'])
         target_deleted = target_row.get('deleted') or target_mark.get(transaction=tx).exists
         source_rows = [(r['id'], coll.document(r['id']).get(transaction=tx)) for r in sources]
         stored = {rid for _, snap in source_rows for rid in (snap.to_dict() or {}).get('v3_recording_ids') or []}
@@ -4140,15 +4401,39 @@ def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=Non
             raise Conflict('merge_target_unavailable')
         if any(holds_original(snap.to_dict()) for _, snap in source_rows):
             raise Conflict('merge_original_unavailable')
-        if resumed:
-            records = [(rid, snap) for rid, snap in records if snap.exists and not snap.to_dict().get('deleted')]
-        for rid, snapshot in records:
-            row = snapshot.to_dict() or {}
-            if row.get('deleted'):
-                raise Conflict('merge_recording_unavailable')
+        # A durable manual merge must never lift a late deletion block, including on replay.
+        if target_row.get(TARGET_JOB):
+            if any(unsafe_speech(snap.to_dict() or {}, transferred_to=target['id']) for _, snap in source_rows):
+                raise Conflict('merge_source_unavailable')
+            for rid, snapshot in records:
+                row = snapshot.to_dict() or {}
+                if (
+                    row.get('recording') is not True
+                    or any(
+                        row.get(k)
+                        for k in (
+                            'deleted',
+                            'is_deleted',
+                            'is_locked',
+                            'v3_pending',
+                            'v3_audio_erased',
+                            'v3_audio_purge_pending',
+                            'v3_text_erased',
+                            'v3_recording_text_erased',
+                            policy.OWNER_DELETED,
+                        )
+                    )
+                    or recording_cuts.shows_deletion(row)
+                    or markers.document(rid).get(transaction=tx).exists
+                ):
+                    raise Conflict('merge_recording_unavailable')
         held = set()
         for rid, snapshot in records:
             row = snapshot.to_dict() or {}
+            if resumed and (not snapshot.exists or row.get('deleted')):
+                continue
+            if row.get('deleted'):
+                raise Conflict('merge_recording_unavailable')
             if any(c['conversation_id'] in {*source_ids, target['id']} for c in row.get('claims') or []):
                 held.add(rid)
             claims = [c for c in row.get('claims') or [] if c['conversation_id'] not in source_ids]
@@ -4161,16 +4446,29 @@ def transfer_claims(uid, sources, target, *, resumed=False, firestore_client=Non
             unblocked = recording_cuts.lift_blocks(row, source_ids)
             tx.update(coll.document(rid), {'claims': unique_claims(claims), **unblocked})
         named = target_row.get('v3_recording_ids') or []
-        if unlisted := held - set(named):
-            tx.update(target_ref, {'v3_recording_ids': [*named, *sorted(unlisted)]})
+        unlisted = sorted(held - set(named))
+        if held and (unlisted or target_row.get('has_sync_speech') is not True):
+            tx.update(target_ref, {'v3_recording_ids': [*named, *unlisted], **sync_hint(target_row, has_sync=True)})
         for cid, snapshot in source_rows:
             if snapshot.exists:
                 tx.update(coll.document(cid), {'v3_claims_transferred_to': target['id']})
 
-    transfer(client.transaction())
+        return unlisted
+
+    return transfer(client.transaction())
 
 
-def outline_attempt(uid, token, fingerprint, source_ids=(), *, key='builder', preemptible=False, firestore_client=None):
+def outline_attempt(
+    uid,
+    token,
+    fingerprint,
+    source_ids=(),
+    *,
+    key='builder',
+    preemptible=False,
+    firestore_client=None,
+    expected_ranges=None,
+):
     if preemptible and key != 'builder':
         raise ValueError('only the live builder outline can be promoted on open')
     client = firestore_client or get_firestore_client()
@@ -4191,10 +4489,40 @@ def outline_attempt(uid, token, fingerprint, source_ids=(), *, key='builder', pr
         if source_ids:
             coll = user_conversations(client, uid)
             refs = [coll.document(rid) for rid in source_ids]
-            snapshots = list(client.get_all(refs, field_paths=['processing_tier'], transaction=tx))
-            if len(snapshots) != len(refs) or any(
-                not snap.exists or (snap.to_dict() or {}).get('processing_tier') == 'historical' for snap in snapshots
-            ):
+            # The same transaction that charges the call must still see the selected speech.
+            fields = [
+                'processing_tier',
+                'deleted',
+                'is_deleted',
+                'v3_text_erased',
+                'pre_pairing_quarantined',
+                'home_hidden_reason',
+                'is_locked',
+                'v3_audio_erased',
+                'v3_audio_purge_pending',
+                'v3_recording_text_erased',
+                policy.OWNER_DELETED,
+                'deleted_spans',
+                'send_blocked_spans',
+            ]
+            sources = {s.id: s.to_dict() for s in client.get_all(refs, field_paths=fields, transaction=tx) if s.exists}
+            if set(sources) != set(source_ids):
+                raise Conflict('source_changed')
+            for rid, source in sources.items():
+                current = (source.get('deleted_spans', []), source.get('send_blocked_spans', []))
+                if (
+                    source.get('processing_tier') == 'historical'
+                    or policy.outline_withheld(source)
+                    or current != (expected_ranges or {}).get(rid, ([], []))
+                ):
+                    raise Conflict('source_changed')
+            markers = client.collection('users').document(uid).collection('deleted_conversations')
+            checked = {
+                s.id
+                for s in client.get_all([markers.document(rid) for rid in sources], field_paths=['id'], transaction=tx)
+                if not s.exists
+            }
+            if checked != set(sources):
                 raise Conflict('source_changed')
         attempts[fingerprint] = count + 1
         update: dict[str, Any] = {field: dict(list(attempts.items())[-128:])}
@@ -4273,6 +4601,10 @@ def update_early_name(
 
         if attempt is None:
             decoded = decode_row(uid, snapshot)
+            from utils.conversations import generation_disclosure
+
+            if not generation_disclosure.whole(uid, decoded, checked=False, client=client):
+                return {}
             transcript, words = policy.name_input((decoded or {}).get('transcript_segments') or [])
             if words < policy.MIN_TASK_WORDS:
                 return {}

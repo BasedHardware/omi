@@ -695,6 +695,7 @@ _STUB_MODULES = [
     'pydub',
     'utils.other.endpoints',
     'utils.other.storage',
+    'utils.audio_index',
     'utils.log_sanitizer',
     'utils.encryption',
     'utils.stt.pre_recorded',
@@ -804,6 +805,8 @@ class TestProcessSegmentReal:
         fakes['utils.other.storage'].upload_conversation_playback_artifact = MagicMock()
         fakes['utils.other.storage'].mark_conversation_playback_unavailable = MagicMock()
         fakes['utils.other.storage'].get_conversation_playback_unavailable_fingerprint = MagicMock(return_value=None)
+        fakes['utils.audio_index'].warm_or_rebuild_sync = MagicMock()
+        fakes['utils.audio_index'].check_open = MagicMock()
         fakes['utils.cloud_tasks'].enqueue_sync_job = MagicMock()
         fakes['utils.cloud_tasks'].get_sync_tasks_max_attempts = MagicMock(return_value=5)
         fakes['utils.cloud_tasks'].is_cloud_tasks_dispatch_enabled = MagicMock(return_value=False)

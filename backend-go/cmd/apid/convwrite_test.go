@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http/httptest"
 	"os"
 	"testing"
@@ -212,5 +213,40 @@ func TestConversationActionLaunchDate(t *testing.T) {
 	b := batch{mode: ModeReadOnly, docs: fs.Store, metrics: prometheus.NewRegistry()}
 	if _, err := b.convwrite(); err != nil {
 		t.Errorf("read-only process needs no launch date: %v", err)
+	}
+}
+
+// An edit does not find a withdrawn conversation. As in Python, it checks the conversation alone.
+func TestEditsDoNotFindAWithdrawnConversation(t *testing.T) {
+	b := docstoretest.Open(t)
+	s := livepoll.New(b.Store, nil, clock.System{}, crypt.New("test-encryption-secret-for-e2e-testing-32chars!"), func(string) (string, bool) { return "", false }, nil)
+	kit := apitest.Open(t, convwrite.Actions(s), apitest.Deps{ActivityHook: apitest.IgnoreActivity, Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
+	at := time.Now().Add(-time.Hour)
+	set := func(id string, fields map[string]any) {
+		if _, err := b.Raw.Doc("users/owner/conversations/"+id).Set(t.Context(), fields); err != nil {
+			t.Fatal(err)
+		}
+	}
+	card := func(extra map[string]any) map[string]any {
+		row := map[string]any{"id": "card", "status": "completed", "created_at": at, "started_at": at, "finished_at": at.Add(10 * time.Second), "structured": map[string]any{"title": "Heading"}}
+		maps.Copy(row, extra)
+		return row
+	}
+	patch := func(name string, want int) {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), "PATCH", "/v1/conversations/card/title?title=new", nil)
+		req.Header.Set("Authorization", apitest.Bearer("owner"))
+		resp := httptest.NewRecorder()
+		kit.Handler().ServeHTTP(resp, req)
+		if resp.Code != want {
+			t.Errorf("%s: status %d, want %d", name, resp.Code, want)
+		}
+	}
+	for name, tc := range map[string]struct {
+		value any
+		want  int
+	}{"flag": {true, 404}, "time": {at, 404}, "unset": {false, 200}} {
+		set("card", card(map[string]any{"v3_owner_deleted": tc.value}))
+		patch(name, tc.want)
 	}
 }

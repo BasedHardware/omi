@@ -1,5 +1,4 @@
 import os
-import sys
 from io import BytesIO
 from unittest.mock import MagicMock
 
@@ -8,7 +7,7 @@ from fastapi.testclient import TestClient
 
 
 @pytest.fixture(autouse=True)
-def mock_ml_deps():
+def mock_ml_deps(monkeypatch):
     from testing.import_isolation import AutoMockModule, stub_modules
 
     stubs = {
@@ -19,7 +18,7 @@ def mock_ml_deps():
         "pyannote.audio.pipelines": AutoMockModule("pyannote.audio.pipelines"),
     }
     with stub_modules(stubs):
-        sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../../diarizer")))
+        monkeypatch.syspath_prepend(os.path.abspath(os.path.join(os.path.dirname(__file__), "../../diarizer")))
 
         import main
 

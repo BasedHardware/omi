@@ -41,7 +41,7 @@ func (s *Store) sharedDetail(ctx context.Context, tx docstore.TenantReadTx, owne
 	if marked || f["visibility"] != "public" && f["visibility"] != "shared" {
 		return Detail{}, ErrMissing
 	}
-	allowed, err := cards.PairingAllows(f)
+	allowed, err := cards.Allowed(f)
 	if err != nil {
 		return Detail{}, ErrUnsupported
 	}
@@ -83,7 +83,7 @@ func (s *Store) sharedCard(ctx context.Context, tx docstore.TenantReadTx, owner 
 	if err != nil {
 		return Detail{}, ErrUnsupported
 	}
-	if err := homeproject.CardHold(card, now); err != nil {
+	if err := homeproject.CardHold(card, now, s.CardHome); err != nil {
 		return Detail{}, ErrUnsupported
 	}
 	return s.projectShared(tx, owner, card, stored)

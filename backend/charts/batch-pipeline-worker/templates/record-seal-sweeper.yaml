@@ -86,8 +86,13 @@ spec:
               command: [python, scripts/record_seal_sweep.py]
               env:
                 - {name: QUEUE_FLOW_LOG_EXPORT, value: "true"}
+                - {name: GO_RECORDING_STATE_READS, value: {{ .Values.GO_RECORDING_STATE_READS | quote }}}
+                - {name: GO_OWNER_RETRY, value: {{ .Values.GO_OWNER_RETRY | quote }}}
                 - {name: GO_RECORD_SEAL, value: {{ .Values.GO_RECORD_SEAL | quote }}}
                 - {name: GO_RECORDING_SHADOW, value: {{ .Values.GO_RECORDING_SHADOW | quote }}}
+                - {name: SYNC_PART_CUSTODY, value: {{ .Values.SYNC_PART_CUSTODY | quote }}}
+                - {name: SYNC_PART_TRANSCRIBE, value: {{ .Values.SYNC_PART_TRANSCRIBE | quote }}}
+                - {name: SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT, value: {{ .Values.SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT | quote }}}
                 - {name: FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED, value: {{ .Values.firstWeekSummaryGuaranteeEnabled | quote }}}
                 - {name: RECORD_SEAL_SWEEPER_ENABLED, value: {{ .Values.recordSealSweeper.runtimeEnabled | quote }}}
                 - {name: RECORD_SEAL_OVERLAP_TRIM_ENABLED, value: {{ .Values.recordSealRules.overlapTrimEnabled | quote }}}
@@ -135,7 +140,9 @@ spec:
                 readOnlyRootFilesystem: true
                 capabilities: {drop: [ALL]}
               resources:
-                requests: {cpu: 100m, memory: 256Mi}
+                # Imports use ~25 CPU-seconds before the sweep budget starts.
+                # Request half a core so startup fits even on a busy node.
+                requests: {cpu: 500m, memory: 256Mi}
                 limits: {cpu: "1", memory: 1Gi}
               volumeMounts:
                 - {name: tmp, mountPath: /tmp}

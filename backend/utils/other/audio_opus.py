@@ -26,6 +26,10 @@ def _get_opuslib() -> Any:
     return opuslib
 
 
+def opus_decoder(sample_rate: int, channels: int) -> Any:
+    return _get_opuslib().Decoder(sample_rate, channels)
+
+
 def opus_packet_samples(packet: bytes, sample_rate: int) -> int:
     """Count samples from RFC 6716 TOC/framing bytes; no native decoder needed.
 
@@ -109,6 +113,10 @@ def encode_pcm_to_opus(
     return output
 
 
+# 7200 s, the batch unit ceiling, in 20 ms packets: one stored object holds at most one unit.
+MAX_OPUS_DECODE_PACKETS = 360_000
+
+
 def decode_opus_to_pcm(opus_data: bytes, sample_rate: int = OPUS_SAMPLE_RATE, channels: int = OPUS_CHANNELS) -> bytes:
     """
     Decode length-prefixed Opus packets back to PCM16.
@@ -122,7 +130,7 @@ def decode_opus_to_pcm(opus_data: bytes, sample_rate: int = OPUS_SAMPLE_RATE, ch
         Raw PCM16 audio bytes
 
     Raises:
-        ValueError: If opus_data is too short or has invalid header/packet structure
+        ValueError: If opus_data is too short or the header does not match the packets
     """
     if len(opus_data) < 8:
         raise ValueError(f"Opus data too short: {len(opus_data)} bytes (need at least 8 for header)")
@@ -134,6 +142,16 @@ def decode_opus_to_pcm(opus_data: bytes, sample_rate: int = OPUS_SAMPLE_RATE, ch
     offset += 4
     original_pcm_len = struct.unpack_from('<I', opus_data, offset)[0]
     offset += 4
+
+    bytes_per_frame = frame_size * channels * 2
+    if packet_count > MAX_OPUS_DECODE_PACKETS:
+        raise ValueError(f"Opus packet count {packet_count} exceeds {MAX_OPUS_DECODE_PACKETS}")
+    if packet_count * 2 > len(opus_data) - offset:
+        raise ValueError(f"Truncated Opus data: {packet_count} packets cannot fit in {len(opus_data) - offset} bytes")
+    if original_pcm_len % 2 != 0:
+        raise ValueError(f"Invalid PCM16 length in Opus header: {original_pcm_len}")
+    if packet_count > (original_pcm_len + bytes_per_frame - 1) // bytes_per_frame:
+        raise ValueError(f"Opus header length {original_pcm_len} is too short for {packet_count} packets")
 
     packets: List[bytes] = []
     for i in range(packet_count):
@@ -157,8 +175,12 @@ def decode_opus_to_pcm(opus_data: bytes, sample_rate: int = OPUS_SAMPLE_RATE, ch
         pcm_parts.append(decoded)
 
     result = b''.join(pcm_parts)
+    if original_pcm_len > len(result):
+        raise ValueError(f"Opus header claims {original_pcm_len} PCM bytes, decoded {len(result)}")
     # Trim to original PCM length to remove padding from partial final frame
     if original_pcm_len > 0 and original_pcm_len < len(result):
+        if len(result) - original_pcm_len >= bytes_per_frame:
+            raise ValueError(f"Opus header length {original_pcm_len} would drop whole frames of {len(result)} bytes")
         result = result[:original_pcm_len]
     return result
 

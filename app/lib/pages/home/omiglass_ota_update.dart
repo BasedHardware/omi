@@ -59,6 +59,8 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
   // Track high progress for handling device reboot/disconnection
   bool _reachedHighProgress = false;
   Timer? _confirmTimer;
+  Timer? _revisionDeadline;
+  Timer? _revisionRetry;
   static const int _highProgressThreshold = 90;
   // The glasses report every 5%, so a slow network can be silent for a while.
   static const Duration _confirmTimeout = Duration(seconds: 30);
@@ -87,6 +89,7 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
   void dispose() {
     _otaStatusSubscription?.cancel();
     _confirmTimer?.cancel();
+    _stopVerification();
     _ssidController.dispose();
     _passwordController.dispose();
     final provider = _deviceProvider;
@@ -234,6 +237,8 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
 
     setState(() {
       _isUpdating = true;
+      _isSuccess = false;
+      _isFailed = false;
       _status = _OtaMessage.starting;
       _lastOtaStatus = null;
       _progress = 0;
@@ -300,31 +305,90 @@ class _OmiGlassOtaUpdateState extends State<OmiGlassOtaUpdate> {
         _reachedHighProgress = true;
       }
 
-      if (status.isSuccess) {
+      if (status.isFailed || status.isSuccess) {
+        _stopVerification();
         _isUpdating = false;
-        _isSuccess = true;
-      } else if (status.isFailed) {
-        _isUpdating = false;
-        _isFailed = true;
-      } else if (_reachedHighProgress) {
-        _confirmTimer = Timer(_confirmTimeout, _handleConnectionLost);
+        _isSuccess = status.isSuccess;
+        _isFailed = status.isFailed;
+      } else if (status.isRebooting && !_isSuccess && !_isFailed) {
+        _isUpdating = true;
+        _verifyAfterRestart();
+      } else if (_reachedHighProgress && _isUpdating && _revisionDeadline == null) {
+        _confirmTimer = Timer(_confirmTimeout, _unconfirmed);
       }
     });
   }
 
-  /// Only the glasses can say the update installed. Silence near the end means the page does not know.
+  void _stopVerification() {
+    _revisionDeadline?.cancel();
+    _revisionDeadline = null;
+    _revisionRetry?.cancel();
+    _revisionRetry = null;
+  }
+
+  void _unconfirmed() {
+    _stopVerification();
+    if (!mounted || !_isUpdating) return;
+    setState(() {
+      _isUpdating = false;
+      _isSuccess = false;
+      _isFailed = true;
+      _status = _OtaMessage.unconfirmed;
+    });
+  }
+
   void _handleConnectionLost() {
-    if (!mounted) return;
-    if (_reachedHighProgress && _isUpdating && !_isSuccess && !_isFailed) {
-      setState(() {
-        _isUpdating = false;
-        _isFailed = true;
-        _status = _OtaMessage.unconfirmed;
-      });
+    if (mounted && _reachedHighProgress && _isUpdating) _verifyAfterRestart();
+  }
+
+  void _verifyAfterRestart() {
+    _confirmTimer?.cancel();
+    if (_revisionDeadline != null) return;
+    final deadline = _revisionDeadline = Timer(const Duration(minutes: 3), _unconfirmed);
+
+    Future<void> checkRevision() async {
+      void scheduleRetry() {
+        if (deadline.isActive) _revisionRetry = Timer(const Duration(seconds: 5), checkRevision);
+      }
+
+      try {
+        final connection = await _connect();
+        if (!deadline.isActive) return;
+        if (connection is! OmiGlassConnection) {
+          scheduleRetry();
+          return;
+        }
+        final revision = DeviceUtils.normalizeFirmwareVersion(await connection.readFirmwareRevision());
+        if (!deadline.isActive) return;
+        if (!isKnownFirmwareVersion(revision)) {
+          scheduleRetry();
+          return;
+        }
+        _connection = connection;
+        if (revision != DeviceUtils.normalizeFirmwareVersion(_latestVersion)) {
+          _unconfirmed();
+          return;
+        }
+        _stopVerification();
+        setState(() {
+          _currentVersion = revision;
+          _isUpdating = false;
+          _isSuccess = true;
+          _isFailed = false;
+        });
+      } catch (e) {
+        Logger.debug('OmiGlassOtaUpdate: waiting for firmware revision: $e');
+        scheduleRetry();
+      }
     }
+
+    // Allow the glasses to drop the old link before reading the running firmware.
+    _revisionRetry = Timer(const Duration(seconds: 5), checkRevision);
   }
 
   Future<void> _cancelUpdate() async {
+    _confirmTimer?.cancel();
+    _stopVerification();
     if (_connection != null) {
       await _connection!.cancelOtaUpdate();
     }

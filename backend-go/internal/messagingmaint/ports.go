@@ -29,7 +29,7 @@ type Candidate struct {
 }
 
 // Cursor is the position after a row in a pass's order: its time, then its path. The zero
-// value is the start.
+// value is the start. A time with no path is the position before every row of that time.
 type Cursor struct {
 	At   time.Time
 	Path string

@@ -64,7 +64,7 @@ func runManagedNotes(t *testing.T, folded, lost bool) {
 	var reads, writes atomic.Int32
 	bench := docstoretest.OpenAccounted(t, docstore.Accounting{Enabled: func(context.Context) bool { return true },
 		Read: func(_, _, _ string, n int) { reads.Add(int32(n)) }, Write: func(_, _, _ string) { writes.Add(1) }})
-	h := queuetest.Open(t, queuetest.Policy(), workerdKinds()...)
+	h := queuetest.OpenCopy(t, queueSchema, queuetest.Policy(), workerdKinds()...)
 	doc := bench.Raw.Doc("users/" + ref.Owner + "/conversations/" + ref.ID)
 	speech := "We agreed to ship the amber sample on Tuesday."
 	seed := map[string]any{
@@ -207,6 +207,7 @@ func runManagedNotes(t *testing.T, folded, lost bool) {
 }
 
 func TestEnrichmentTimeZoneDatabaseEmbedded(t *testing.T) {
+	t.Parallel()
 	file, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, parser.ImportsOnly)
 	if err != nil {
 		t.Fatal(err)

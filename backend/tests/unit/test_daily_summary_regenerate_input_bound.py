@@ -89,7 +89,7 @@ def _regenerate(users_router, day):
     with patch.object(users_router, 'enforce_chat_quota'), patch.object(
         users_router, 'daily_summaries_db'
     ) as summaries_db, patch.object(users_router, 'notification_db') as notif_db, patch.object(
-        users_router, 'conversations_db'
+        users_router.recap_window, 'conversations_db'
     ) as convs_db, patch.object(
         users_router, 'deserialize_conversations', side_effect=read
     ), patch.object(
@@ -151,7 +151,7 @@ def test_web_generate_recap_bounds_a_heavy_day():
 
     with patch.object(users_router, 'enforce_chat_quota'), patch.object(
         users_router, 'notification_db'
-    ) as notif_db, patch.object(users_router, 'conversations_db') as convs_db, patch.object(
+    ) as notif_db, patch.object(users_router.recap_window, 'conversations_db') as convs_db, patch.object(
         users_router, 'deserialize_conversations', return_value=day
     ), patch.object(
         users_router, 'generate_comprehensive_daily_summary', side_effect=generate
@@ -201,7 +201,7 @@ def test_regenerate_can_be_retried_at_once_after_an_empty_day():
     with patch.object(users_router, 'enforce_chat_quota'), patch.object(
         users_router, 'daily_summaries_db'
     ) as summaries_db, patch.object(users_router, 'notification_db') as notif_db, patch.object(
-        users_router, 'conversations_db'
+        users_router.recap_window, 'conversations_db'
     ) as convs_db, patch.object(
         users_router, 'get_generic_cache', side_effect=cache.get
     ), patch.object(

@@ -1827,10 +1827,6 @@ def test_maintenance_sweeps_the_outbox_and_admits_summary_debt(rows, monkeypatch
         'first_week_closed': 0,
         'first_week_errors': 0,
         'first_week_lease_busy': 0,
-        'first_week_forced': 0,
-        'first_week_force_skipped': 0,
-        'first_week_force_errors': 0,
-        'first_week_force_disabled': 0,
     }
 
 
@@ -1849,7 +1845,7 @@ def test_maintenance_acknowledges_provider_progress_despite_summary_debt_failure
 def _first_week_mocks(monkeypatch, *, enabled):
     from config import summary_guarantee
     from database.outbox import SweepCounts
-    from services import first_week_forced_close, first_week_summary_closeout, summary_debt_repair
+    from services import first_week_summary_closeout, summary_debt_repair
 
     monkeypatch.setattr(ENRICHMENT_OUTBOX, 'sweep', lambda *, now, limit=100: SweepCounts(0, 0, 0, 0))
     _provider_sweep(monkeypatch, lambda *, now, limit=100: SweepCounts(0, 0, 0, 0))
@@ -1860,63 +1856,50 @@ def _first_week_mocks(monkeypatch, *, enabled):
     )
     monkeypatch.setattr(summary_guarantee, 'first_week_enabled', lambda: enabled)
     closeout = Mock(return_value={'scanned': 3, 'closed': 2, 'errors': 0, 'lease_busy': 0})
-    forced = Mock(return_value={'examined': 1, 'forced': 1, 'skipped': 0, 'errors': 0, 'disabled': 0})
     monkeypatch.setattr(first_week_summary_closeout, 'tick', closeout)
-    monkeypatch.setattr(first_week_forced_close, 'tick', forced)
-    return closeout, forced
+    return closeout
 
 
-def test_maintenance_runs_the_first_week_phases_behind_their_flag(rows, monkeypatch):
-    """SCA-6268: the enrichment-maintenance pass carries the close-out and forced close."""
-    closeout, forced = _first_week_mocks(monkeypatch, enabled=True)
+def test_maintenance_runs_the_first_week_closeout_behind_its_flag(rows, monkeypatch):
+    """SCA-6268: the enrichment-maintenance pass carries the close-out."""
+    closeout = _first_week_mocks(monkeypatch, enabled=True)
 
     counts = route.maintain(1000.0)
 
     closeout.assert_called_once_with(now=1000.0)
-    forced.assert_called_once_with(now=1000.0)
     assert counts['first_week_scanned'] == 3
     assert counts['first_week_closed'] == 2
     assert counts['first_week_errors'] == 0
-    assert counts['first_week_forced'] == 1
-    assert counts['first_week_force_disabled'] == 0
 
 
-def test_first_week_closeout_failure_is_counted_and_does_not_block_forced_close(rows, client, monkeypatch):
-    closeout, forced = _first_week_mocks(monkeypatch, enabled=True)
+def test_first_week_closeout_failure_is_counted(rows, client, monkeypatch):
+    closeout = _first_week_mocks(monkeypatch, enabled=True)
     closeout.side_effect = RuntimeError('synthetic')
 
     response = client.post('/v2/enrichment/sweep')
 
     assert response.status_code == 200
-    counts = response.json()['counts']
-    assert counts['first_week_errors'] == 1
-    assert counts['first_week_forced'] == 1
-    forced.assert_called_once()
+    assert response.json()['counts']['first_week_errors'] == 1
 
 
 def test_maintenance_first_week_phase_is_inert_and_logged_when_the_flag_is_off(rows, monkeypatch, caplog):
-    closeout, forced = _first_week_mocks(monkeypatch, enabled=False)
+    closeout = _first_week_mocks(monkeypatch, enabled=False)
 
     with caplog.at_level(logging.INFO, logger=route.logger.name):
         counts = route.maintain(1000.0)
 
     closeout.assert_not_called()
-    forced.assert_not_called()
     for key in (
         'first_week_scanned',
         'first_week_closed',
         'first_week_errors',
         'first_week_lease_busy',
-        'first_week_forced',
-        'first_week_force_skipped',
-        'first_week_force_errors',
-        'first_week_force_disabled',
     ):
         assert counts[key] == 0
     assert any('phase=first_week_closeout enabled=0' in record.getMessage() for record in caplog.records)
 
 
-def test_the_sequencer_sweep_no_longer_owns_the_first_week_phases():
+def test_the_sequencer_sweep_no_longer_owns_the_first_week_closeout():
     """One scheduled owner: a future merge must not quietly re-add the dead trigger."""
     from pathlib import Path
 
@@ -1924,7 +1907,6 @@ def test_the_sequencer_sweep_no_longer_owns_the_first_week_phases():
 
     source = (Path(routers.__file__).parent / 'sync.py').read_text()
     assert 'first_week_summary_closeout' not in source
-    assert 'first_week_forced_close' not in source
 
 
 def test_maintenance_isolates_a_provider_stt_sweep_failure(rows, monkeypatch):

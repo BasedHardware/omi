@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
+from utils.batch_pipeline import empty_transcription
 from utils.conversations.v3 import manual_cuts, outline, planner, policy, preview_wakes
 from utils.conversations.v3.live import FINISH_WINDOW_FIELD
 from tests.unit.test_conversations_v3_claim_growth import strict, owners_import, path, UID  # noqa: F401
@@ -549,6 +550,7 @@ def test_the_cut_waits_for_a_predecessor_named_by_the_loader_or_loaded(loaded):
         {'record_sealed_at': None},  # not sealed
         {'record_projection_revision': 3},  # its (empty) transcript already landed
         {'record_upload_failed': True},  # failed: nothing will land
+        {'record_audio_closed': True, 'record_transcription_empty': True},  # closed without any audio
         {'deleted': True},
         {'record_lane_owner': None},  # live transcription: nothing pending after the seal
     ],
@@ -628,11 +630,16 @@ def test_the_loader_reads_one_capture_origin_within_the_reconnect_bound(monkeypa
     b = finish(T0 + timedelta(seconds=128), 22)
     a = {**awaiting('a', T0, 64, sealed_at=T0 + timedelta(seconds=109)), 'id': 'a'}
     done = {**awaiting('c', T0 - timedelta(minutes=3), 30, sealed_at=T0), 'record_projection_revision': 2}
+    silent = {
+        **awaiting('s', T0, 64, sealed_at=T0 + timedelta(seconds=109)),
+        'record_audio_closed': True,
+        'record_transcription_empty': True,
+    }
     later = awaiting('d', T0 + timedelta(seconds=129), 5, sealed_at=T0 + timedelta(seconds=140))
     elsewhere = awaiting('e', T0, 64, sealed_at=T0 + timedelta(seconds=109), origin='other')
     old = awaiting('g', T0 - outline.CAPTURE_GAP_LIMIT - timedelta(minutes=2), 30, sealed_at=T0)
     calls = []
-    coll = _Rows([a, done, later, elsewhere, old, b], calls)
+    coll = _Rows([a, done, silent, later, elsewhere, old, b], calls)
 
     class Clock(datetime):
         @classmethod
@@ -646,6 +653,9 @@ def test_the_loader_reads_one_capture_origin_within_the_reconnect_bound(monkeypa
     assert ('where', 'external_data.recording_origin_id', '==', ORIGIN) in calls
     assert ('where', 'finished_at', '>=', b['started_at'] - outline.CAPTURE_GAP_LIMIT) in calls
     assert ('limit', store.FINISH_PREDECESSOR_LIMIT) in calls
+    # The read is a projection. It omits transcripts, as for every other predecessor.
+    (selected,) = [set(call[1]) for call in calls if call[0] == 'select']
+    assert set(empty_transcription.NO_AUDIO_FIELDS) - selected == {'transcript_segments'}
 
     def reads(rows, existing=None):
         calls.clear()

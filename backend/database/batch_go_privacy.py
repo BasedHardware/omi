@@ -168,6 +168,23 @@ def _send(target: tuple[str, str], body: dict, *, read_timeout: float = 2) -> No
                 raise NoticeRejected(response.status_code)
 
 
+def account_session_erased(uid: str, *, require_configured: bool = False) -> bool | None:
+    """Return True when workerd reports no session rows or unfinished purges, False on 409, None when unconfigured."""
+    target = _target()
+    if target is None:
+        if require_configured and bool(workerd_url()):
+            raise RuntimeError('Go session verification disabled')
+        return None
+    url, audience = target
+    try:
+        _send((url + '/account-erased', audience), {'uid': uid})
+    except NoticeRejected as exc:
+        if exc.status_code == 409:
+            return False
+        raise
+    return True
+
+
 def fence_record_retention(uid: str, conversation_id: str, operation_at: str, version: str, *, action: str) -> None:
     """The operator must receive a positive ack from the existing privacy authority."""
     target = _target()
@@ -199,19 +216,24 @@ def _sync_off_only(client, uid: str) -> bool:
     return user.exists and not data_protection_denies(user.to_dict() or {})
 
 
-def push_owner_privacy(client, uid: str) -> None:
+def push_owner_privacy(client, uid: str, *, require_deleting_ack: bool = False) -> None:
     """Use the current committed revision, even when a later writer won the race."""
+    required = require_deleting_ack and bool(workerd_url())
     try:
         target = _target()
-        if target is None:
+        if target is None and not required:
             return
         row = _privacy_reference(client, uid).get(timeout=2, retry=None).to_dict() or {}
         if not _step0_privacy_scope(uid) and row.get(GO_BATCH_CUSTODY) is not True:
             return
+        if target is None:
+            raise RuntimeError('Go deletion notice disabled')
         revision = row.get('go_revision')
+        deleting = row.get('blocked') is True or row.get('go_deleting') is True
+        if required and (revision is None or not deleting):
+            raise RuntimeError('Go deletion projection missing')
         if revision is None:
             return
-        deleting = row.get('blocked') is True or row.get('go_deleting') is True
         restorable = row.get('purging') is True or row.get('go_deletion_refused') is True
         policy = row.get('go_user_refused') is True
         # Cloud sync off alone: workerd takes no new audio, finishes what it accepted and keeps none
@@ -242,6 +264,8 @@ def push_owner_privacy(client, uid: str) -> None:
         )
     except Exception as error:
         logger.warning('Go batch privacy push failed (%s)', type(error).__name__)
+        if required:
+            raise
 
 
 def close_conversation(uid: str, conversation_id: str) -> bool:

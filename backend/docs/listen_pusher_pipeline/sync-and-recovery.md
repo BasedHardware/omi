@@ -1122,7 +1122,9 @@ supervisor lease during long reviews. The owner path checks up to
 1,000 shared records with a ten-second lookup budget. Age is diagnostic only. The unresolved series counts owed
 sources without a provable destination, excluding confirmed living destinations. The lease holder withdraws its
 samples on loss of ownership. Active links older than a fortnight appear in omi_sync_archive_aged_links.
-Turning the switch off restores inline cleanup and registration while existing queue records continue.
+With `AUDIO_LINK_CLEANUP_ENABLED=false`, registration uses direct writes. Archive delivery stops scheduling new
+cleanup for deleted destinations, shared review pauses and inline cleanup skips earlier shared records.
+Existing dispatches can still run. Merges still record destinations and keep original uploads in either mode.
 
 Use daily increases of `omi_sync_original_cleanup_total` by outcome and the latest
 `omi_sync_original_cleanup_records` by state and `omi_sync_original_cleanup_oldest_seconds` from the
@@ -1148,3 +1150,5 @@ The optional string `audio_disposition` on a synchronous result or a completed j
 cleanup only for `stored` (retained originals), `covered` (committed coverage) or `silence_proved`
 (all units proven silent). An empty transcript alone is `unproved`. Missing, null and unknown
 values convey no authority to delete. Legacy transcript IDs can still acknowledge transcription.
+The phone is stricter and cleans up only after `stored`, because `covered` can rest on transcript
+coverage alone: see [Upload receipts](../../../app/lib/services/wals/CUSTODY.md#upload-receipts-sca-7843).

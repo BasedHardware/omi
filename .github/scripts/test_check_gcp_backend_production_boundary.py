@@ -130,7 +130,7 @@ class WorkerdSummaryCohortTests(unittest.TestCase):
             "inputs.environment == 'prod'", "!inputs.break_glass_lock", "!inputs.skip_eligibility_proof"])
         self.assertEqual(self.job["env"], {"START": "${{ inputs.release_version }}", "DIGEST": "${{ inputs.workerd_digest }}"})
         self.assertEqual([s.get("uses") for s in self.job["steps"]],
-                         [None, "google-github-actions/auth@v3", "google-github-actions/get-gke-credentials@v3", None])
+                         [None, "google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77", "google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395", None])
         self.assertEqual(self.job["steps"][2]["with"]["project_id"], "${{ vars.GCP_PROJECT_ID }}")
         self.assertNotEqual(self.execute(attempt="2"), 0)
         self.assertFalse(self.calls)
@@ -153,6 +153,10 @@ class WorkerdSummaryCohortTests(unittest.TestCase):
             "restartPolicy": "Never", "serviceAccountName": "prod-omi-workerd", "automountServiceAccountToken": False,
             "containers": [{"name": "workerd", "image": self.container["image"], "env": [self.db],
                             "args": ["summary-cohort", self.inputs["release_version"]]}]}})
+        with patch.dict(self.pod, {"automountServiceAccountToken": True}):
+            self.assertEqual(self.execute(), 0)
+            sealed_job = json.loads((self.root / "job").read_text())
+            self.assertIs(sealed_job["spec"]["template"]["spec"]["automountServiceAccountToken"], False)
         for logs in ("[]", "private", json.dumps([dict(self.row, uid="private")]),
                      json.dumps([dict(self.row, revision="private")]), json.dumps([self.row]) * 2):
             self.assertNotEqual(self.execute(logs=logs), 0)
@@ -193,7 +197,7 @@ class WorkerdSummaryCohortTests(unittest.TestCase):
         for target, change in (
             (self.status, dict(updatedReplicas=1)), (self.container, dict(image="different")),
             (self.container, dict(command=["other"])), (self.container, dict(env=[])),
-            (self.pod, dict(serviceAccountName="migrator")), (self.pod, dict(volumes=[])),
+            (self.pod, dict(serviceAccountName="migrator")), (self.pod, dict(automountServiceAccountToken="true")), (self.pod, dict(volumes=[])),
             (self.pod, dict(containers=[self.container, {}])), (self.pod, dict(initContainers=[{}])),
         ):
             with self.subTest(change=change), patch.dict(target, change):

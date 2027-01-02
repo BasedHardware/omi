@@ -2,9 +2,12 @@ package pushdrecord
 
 import (
 	"context"
+	"errors"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/audiospans"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/transcriptparts"
 )
 
 // Only a previously admitted chase can retire its own expired park.
@@ -83,6 +86,11 @@ func tailEnd(f row, uid, cid string) float64 {
 		if !ok || file["uid"] != uid || file["conversation_id"] != cid || !truthy(file["id"]) {
 			continue
 		}
+		// A damaged span list proves no tail.
+		file, err := audiospans.File(file, nil)
+		if err != nil {
+			continue
+		}
 		spans := ledgerField[[]any](file, "chunk_spans")
 		for _, raw := range spans {
 			span, valid := raw.(row)
@@ -114,9 +122,13 @@ func decideDue(f row, uid, cid string, p PodProof, now time.Time, bytes int64) s
 	if f["record_lane_owner"] == "batch_live_v1" {
 		tail := tailEnd(f, uid, cid)
 		if tail <= 0 {
+			if f["has_content"] != true && !batchEvidence(f) && hasNoAudio(f, bytes) {
+				return "no_audio"
+			}
 			return "missing"
 		}
-		if tail < end {
+		// Stored spans are rounded to a millisecond, the finish is not.
+		if tail+0.001 < end {
 			if epoch(now)-end >= 86400 {
 				return "partial"
 			}
@@ -146,22 +158,102 @@ func streamOutcome(f row, bytes int64) string {
 	if len(segments) > 0 {
 		return "words_saved"
 	}
-	if bytes == 0 && !truthy(f["audio_files"]) && !truthy(f["server_batch_audio_received"]) && number(f["audio_bytes"]) == 0 {
+	if hasNoAudio(f, bytes) {
 		return "no_audio"
 	}
 	return "missing"
 }
 
+// hasNoAudio needs every audio field empty and a readable, empty transcript.
+func hasNoAudio(f row, bytes int64) bool {
+	segments, ok := f["transcript_segments"].([]any)
+	return (ok || f["transcript_segments"] == nil) && len(segments) == 0 &&
+		bytes == 0 && !truthy(f["audio_files"]) && !truthy(f["server_batch_audio_received"]) && number(f["audio_bytes"]) == 0
+}
+
+// batchEvidence finds sound or words a batch recording keeps outside its manifest: a registered
+// upload, whose audio can still arrive, committed archive bounds, a phone's own copy, an upload
+// Go transcribes, or words stored in parts.
+func batchEvidence(f row) bool {
+	return truthy(f[revisionField]) || truthy(f[sessionsField]) ||
+		f["server_batch_audio_start"] != nil || f["server_batch_audio_end"] != nil || truthy(f["record_wal_handoff_present"]) ||
+		truthy(f["sync_batch_session_id"]) || truthy(f["transcript_parts_present"])
+}
+
+// revealEmpty replaces a stored transcript that decodes to no segments with an empty one.
+// A batch recording is created with an encoded "[]". Anything unreadable stays as it is.
+func (s Store) revealEmpty(uid string, f row) {
+	if f["record_lane_owner"] != "batch_live_v1" {
+		return
+	}
+	switch f["transcript_segments"].(type) {
+	case string, []byte:
+	default:
+		return
+	}
+	segments, err := transcriptparts.ReadTenantSegments(nil, s.Config.Codec, uid, "", f)
+	if err == nil && len(segments) == 0 {
+		f["transcript_segments"] = segments
+	}
+}
+
+// DueOutcome is one pass over a due recording.
+type DueOutcome struct {
+	Outcome string // A closed metric label.
+	// NotGoOwner explains a "held" that no later pass can change, because the sealer is
+	// chosen once. A chase never sets it: the recording is chased again once it is closed.
+	NotGoOwner bool
+}
+
 // RecoverDue never deletes an object or a claim. Only this owner's exact
 // tombstone can cancel an obligation. Missing documents stay due.
 func (s Store) RecoverDue(ctx context.Context, uid, cid string, bytes int64, p PodProof, chase bool) (string, error) {
-	var result string
+	due, e := s.RecoverDueDetail(ctx, uid, cid, bytes, p, chase)
+	return due.Outcome, e
+}
+
+// RecoverDueDetail is RecoverDue with the reason a caller needs to schedule the next pass.
+func (s Store) RecoverDueDetail(ctx context.Context, uid, cid string, bytes int64, p PodProof, chase bool) (DueOutcome, error) {
+	var due DueOutcome
 	e := s.Docs.Fenced(ctx, owner(uid), uid, func(tx *docstore.Tx) error {
 		var err error
-		result, err = s.recoverRecording(tx, uid, cid, bytes, p, chase)
+		due, err = s.recoverRecording(tx, uid, cid, bytes, p, chase)
 		return err
 	})
-	return result, e
+	return due, e
+}
+
+// RecoverRefused looks at a recording whose owner or session may not publish. It reads only the
+// recording's tombstone: a deletion still ends the row, and everything else is held.
+func (s Store) RecoverRefused(ctx context.Context, uid, cid string) (DueOutcome, error) {
+	var due DueOutcome
+	e := s.Docs.FencedRead(ctx, owner(uid), uid, func(tx *docstore.Tx) error {
+		var err error
+		due, _, err = s.stopped(tx, uid, cid)
+		return err
+	})
+	if errors.Is(e, docstore.ErrOwnerDeleting) {
+		return DueOutcome{Outcome: "held"}, nil // The account's wipe removes the row.
+	}
+	return due, e
+}
+
+// stopped reports a repair hold or a tombstone, which end a pass before it reads the recording.
+// Otherwise its outcome is the "held" of a recording that may not advance.
+func (s Store) stopped(tx *docstore.Tx, uid, cid string) (DueOutcome, bool, error) {
+	held := DueOutcome{Outcome: "held"}
+	if s.Config.Held.contains(uid, cid) {
+		return held, true, nil
+	}
+	_, deleted, e := readRow(tx, "users", uid, "deleted_conversations", cid)
+	if e != nil || deleted == nil {
+		return held, false, e
+	}
+	switch deleted["delete_scope"] {
+	case "conversation", "with_memories", "everything":
+		return DueOutcome{Outcome: "erased"}, true, nil
+	}
+	return held, true, nil
 }
 
 func quiet(f row, now time.Time) bool { return epoch(now)-timestamp(f["finished_at"]) > 86400 }
@@ -218,60 +310,64 @@ func scheduleChase(tx *docstore.Tx, ref docstore.Ref, f row, now time.Time, resu
 	return tx.Update(ref, patch)
 }
 
-func (s Store) recoverRecording(tx *docstore.Tx, uid, cid string, bytes int64, p PodProof, chase bool) (string, error) {
-	result := "held"
-	if s.Config.Held.contains(uid, cid) {
-		return result, nil
-	}
-	_, deleted, e := readRow(tx, "users", uid, "deleted_conversations", cid)
-	if e != nil {
-		return result, e
-	}
-	if deleted != nil {
-		switch deleted["delete_scope"] {
-		case "conversation", "with_memories", "everything":
-			result = "erased"
-		}
-		return result, nil
+func (s Store) recoverRecording(tx *docstore.Tx, uid, cid string, bytes int64, p PodProof, chase bool) (DueOutcome, error) {
+	held, done, e := s.stopped(tx, uid, cid)
+	if done || e != nil {
+		return held, e
 	}
 	ref, f, e := readRow(tx, "users", uid, "conversations", cid)
 	if e != nil {
-		return result, e
+		return held, e
 	}
 	if f == nil {
-		result = "missing"
-		return result, nil
+		return DueOutcome{Outcome: "missing"}, nil
 	}
+	if !chase && f["record_seal_engine"] != "go" {
+		return DueOutcome{Outcome: "held", NotGoOwner: true}, nil
+	}
+	// Late audio reopens a recording whose words are already saved. It needs a seal, not a card.
+	chase = chase && f[closedField] != false
 	var retryAt time.Time
 	if chase && f["go_record_chase"] == true {
 		retryAt = s.Clock.Now()
 	}
 	ok, e := guard(tx, uid, f, retryAt)
+	if errors.Is(e, ErrRecord) {
+		// The account refuses custody for now, as a legal hold does. Maintenance counts this
+		// refusal by its error, so Guard keeps it. A failed read is still an error here.
+		return held, nil
+	}
 	if !ok || e != nil {
-		return result, e
+		return held, e
 	}
 	gen, e := recoveryGeneration(tx, uid, f)
 	if e != nil {
-		return result, e
+		return held, e
 	}
 	now := s.Clock.Now()
 	if chase {
-		err := chaseCard(tx, ref, uid, f, now, &result)
-		return result, err
+		result := "held"
+		e = chaseCard(tx, ref, uid, f, now, &result)
+		return DueOutcome{Outcome: result}, e
 	}
-	return s.sealDue(tx, ref, uid, cid, f, p, now, bytes, gen)
+	result, e := s.sealDue(tx, ref, uid, cid, f, p, now, bytes, gen)
+	return DueOutcome{Outcome: result}, e
 }
 
 func (s Store) sealDue(tx *docstore.Tx, ref docstore.Ref, uid, cid string, f row, p PodProof, now time.Time, bytes, gen int64) (string, error) {
 	ext := ledgerField[row](f, "external_data")
 	if sid, ok := ext["recording_session_id"].(string); ok && sid != "" {
 		_, session, e := readRow(tx, "users", uid, "recording_sessions", sid)
-		if e != nil || session["conversation_id"] != cid || timestamp(session["lease_expires_at"]) <= 0 || timestamp(session["lease_expires_at"]) >= epoch(p.At) {
+		if e != nil || session["conversation_id"] != cid || timestamp(session["lease_expires_at"]) <= 0 {
 			return "held", e
 		}
+		if timestamp(session["lease_expires_at"]) >= epoch(p.At) {
+			return "live", nil
+		}
 	}
+	s.revealEmpty(uid, f)
 	result := decideDue(f, uid, cid, p, now, bytes)
-	if (result == "no_audio" || result == "words_saved") && f["status"] == "completed" {
+	if settledDue(f, result) {
 		return result, nil
 	}
 	patch, err := s.duePatch(tx, uid, cid, f, result, gen, now)
@@ -285,6 +381,26 @@ func (s Store) sealDue(tx *docstore.Tx, ref docstore.Ref, uid, cid string, f row
 		return result, ErrRecord
 	}
 	return result, updateRecording(tx, ref, uid, cid, patch)
+}
+
+// settledDue reports a seal Go has already written. A batch producer completes its own row
+// without closing it, so the status alone proves nothing.
+func settledDue(f row, result string) bool {
+	if f["status"] != "completed" || f["go_record_chase"] != true || f[closedField] != true {
+		return false
+	}
+	return result == "words_saved" || result == "no_audio" && f["record_transcription_empty"] == true
+}
+
+// stampSeal keeps the clocks commitSeal writes when a recording first closes.
+func stampSeal(f, patch row, result string, now float64) {
+	if truthy(f[closedField]) {
+		return
+	}
+	patch["record_sealed_at"] = now
+	if result == "sealed" && f["record_admitted_at"] == nil {
+		patch["record_admitted_at"] = now
+	}
 }
 
 func (s Store) duePatch(tx *docstore.Tx, uid, cid string, f row, result string, gen int64, now time.Time) (row, error) {
@@ -305,9 +421,7 @@ func (s Store) duePatch(tx *docstore.Tx, uid, cid string, f row, result string, 
 		patch["go_record_chase"] = true
 		patch[closedField] = true
 		updateSessions(f, patch, row{})
-		if !truthy(f[closedField]) {
-			patch["record_sealed_at"] = epoch(now)
-		}
+		stampSeal(f, patch, result, epoch(now))
 		switch result {
 		case "sealed":
 			if !s.validStage() {

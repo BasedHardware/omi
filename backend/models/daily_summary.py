@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from models.daily_summary_payload import LearnedMemoryRef
 
@@ -78,6 +78,13 @@ class DailySummaryLocationPin(BaseModel):
 
 class DailySummaryResponse(BaseModel):
     model_config = ConfigDict(extra='allow')
+
+    @model_validator(mode='before')
+    @classmethod
+    def _strip_internal_delivery_fields(cls, value):
+        if isinstance(value, dict) and 'notification_delivered_hashes' in value:
+            return {k: v for k, v in value.items() if k != 'notification_delivered_hashes'}
+        return value
 
     id: Optional[str] = None
     date: Optional[str] = None

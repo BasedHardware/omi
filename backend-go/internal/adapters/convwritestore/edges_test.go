@@ -272,11 +272,12 @@ func TestDeleteOfAFullRow(t *testing.T) {
 	}
 }
 
-// No change reaches a recording with the pre-pairing mark; only the owner's own deletion does.
+// No change reaches a withdrawn recording or one with the pre-pairing mark; only the owner's own deletion does.
 func TestAnEarlyRecordingIsNotThere(t *testing.T) {
 	f := open(t, nil)
 	f.seed(t, "later", row{"status": "completed"})
-	for id, mark := range map[string]row{"flag": {"pre_pairing_quarantined": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"}} {
+	for id, mark := range map[string]row{"flag": {"pre_pairing_quarantined": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"},
+		"withdrawn": {"v3_owner_deleted": true}, "withdrawn-at": {"v3_owner_deleted": time.Now()}, "erased": {"v3_text_erased": true}} {
 		mark["is_locked"], mark["transcript_segments"] = true, []any{row{"id": "a", "text": "private"}}
 		f.seed(t, id, mark)
 		before := f.read(t, id)

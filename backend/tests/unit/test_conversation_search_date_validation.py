@@ -313,6 +313,7 @@ async def _inline_run_blocking(_executor, fn, *args, **kwargs):
 
 
 conv.run_blocking = _inline_run_blocking
+conv.search_disclosure = MagicMock(cards=lambda uid, rows, **kwargs: rows)
 # Transcript helpers are stubbed at import time; keep search behavior deterministic for this suite.
 conv.search_transcript_conversation_ids = AsyncMock(return_value=[])
 conv.merge_typesense_page_with_transcript_hits = lambda typesense_ids, transcript_ids, page=1, per_page=10: [
@@ -441,7 +442,7 @@ def test_exact_reference_uses_owner_scoped_hydration_without_semantic_search():
 
     assert resp.status_code == 200
     assert [item['id'] for item in resp.json()['items']] == [conversation_id]
-    get_by_id.assert_called_once_with('test-uid', [conversation_id], include_discarded=True, read_budget=ANY)
+    get_by_id.assert_called_once_with('test-uid', [conversation_id], include_discarded=False, read_budget=ANY)
     mock_search.assert_not_called()
 
 

@@ -650,6 +650,46 @@ class PreservationTests(unittest.TestCase):
             self.deploy()
         self.assertEqual(self.cluster.writes, 0)
 
+    def add_saver(self):
+        saver = deployment("go-playback-saver")
+        saver["spec"]["replicas"] = 2
+        self.cluster.siblings.append(saver)
+        self.baseline = worker.snapshot(self.cluster)[1]
+        return saver
+
+    def test_saver_scale_during_roll_is_allowed(self):
+        saver = self.add_saver()
+        receipt = self.deploy()
+        for replicas in (0, 5):
+            with self.subTest(replicas=replicas):
+                saver["spec"]["replicas"] = replicas
+                items = self.cluster("get", worker.RESOURCES, "-o", "json")["items"]
+                worker.require_consumers(self.baseline["consumers"], items, "consumer drift")
+                worker.verify(receipt, self.cluster)
+
+    def test_saver_spec_and_identity_stay_bound(self):
+        saver = self.add_saver()
+        receipt = self.deploy()
+        changes = {key: copy.deepcopy(saver) for key in ("env", "image", "minReadySeconds", "uid")}
+        worker.pod_spec(changes["env"])["containers"][0]["env"][0]["value"] = "changed"
+        worker.pod_spec(changes["image"])["containers"][0]["image"] = NEW
+        changes["minReadySeconds"]["spec"]["minReadySeconds"] = 10
+        changes["uid"]["metadata"]["uid"] = "recreated"
+        for change, live in changes.items():
+            with self.subTest(change=change):
+                self.cluster.siblings[-1] = live
+                with self.assertRaisesRegex(ValueError, "consumer drift"):
+                    worker.verify(receipt, self.cluster)
+        self.cluster.siblings.pop()
+        with self.assertRaisesRegex(ValueError, "consumer drift"):
+            worker.verify(receipt, self.cluster)
+
+    def test_saver_created_during_roll_is_refused(self):
+        receipt = self.deploy()
+        self.cluster.siblings.append(deployment("go-playback-saver"))
+        with self.assertRaisesRegex(ValueError, "consumer drift"):
+            worker.verify(receipt, self.cluster)
+
     def test_unlisted_deployment_and_statefulset_replicas_stay_bound(self):
         other = deployment("other-consumer")
         stateful = deployment("stateful-consumer")
@@ -2111,11 +2151,11 @@ print(json.dumps({"items": snapshots[index].get(resource, [])}))
     # Reviewed uses: actions, pinned with their exact ref, that read, authenticate or report only; any other
     # uses: step (or a ref change) must exclude the mode.
     READ_ONLY_ACTIONS = {
-        "actions/checkout@v7",
+        "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
         "./.github/firestore-workflow/.github/actions/firestore-readiness",
-        "google-github-actions/auth@v3",
-        "google-github-actions/setup-gcloud@v3",
-        "google-github-actions/get-gke-credentials@v3",
+        "google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77",
+        "google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db",
+        "google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395",
         "BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc",
         "BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc",
     }
@@ -2149,16 +2189,16 @@ print(json.dumps({"items": snapshots[index].get(resource, [])}))
         ('worker-env-rehearsal', 0, 'Validate production rehearsal inputs'): "4d08f5a323522624a1df7a77d9888b0d4767fba19fd02762962790d53129cbf2",
         ('worker-env-rehearsal', 4, 'Rehearse forward and round-trip env patches'): "33459ca849b925ab24d10ada83a624bbdf0b6108de3f4b3a6da819318254539a",
         ('worker-env-rehearsal', 5, 'Rehearse standalone inverse on isolated fixtures'): "e993745d9cc2eec7292be9c8d8b5aa433dce51f576f7a76896daad23da7b54f4",
-        ('deploy', 1, 'Validate Environment Input'): "3b0271d1daa8fed0f05999b9560c20f54d2ab832ba4b542c20af44a6fa8126d8",
+        ('deploy', 1, 'Validate Environment Input'): "fa45787ed6356de73613d11ec62d26419bb4d64a00a43bd2b85056c0107c6c87",
         ('deploy', 2, 'Delete huge unnecessary tools folder'): "496e7aba08a76c8e0b34f81ecc69e45598d04711050ebe106ba8402639048374",
         ('deploy', 4, "Fetch main's commit history"): "a54be3cdb8e99a486639a452ed3a535f807c2b0d24b18d711c791d621f01efed",
         ('deploy', 5, 'Select merged production source and image tag'): "8b198e9602520496adc3871e8fbfa5a9b8ef90388e6a822c529b4c6a5c4c89f8",
-        ('deploy', 10, 'Resolve deployment target'): "5460bf242c4355f8202f1d417c30f06a2d4fbf9a4b87630d3a3845b5f541388c",
+        ('deploy', 10, 'Resolve deployment target'): "97edc7b30cf7c7a1f7b45efa34ac4a703f27be9f513e07d0f14d710e6918b34a",
         ('deploy', 14, None): "b88016e0f07aaff9db04763b6caccc3cb422b2b2254e850c736b7b4ed6399131",
-        ('deploy', 16, 'Verify promoted worker digest'): "056e49857ac17eed185f56054b279491c8b1179a2add910494721987d3eca406",
-        ('deploy', 17, 'Admit producer-proof contract'): "3aeb57679efe41d3fee284916d1c1679e9f48bacaf5311c805b1fadafee9e8e4",
-        ('deploy', 24, 'Dry-run worker image preserving live runtime'): "69e8633b819c9b41d41bdca246ae545afb064f73e4d14ab9f0b33e8129080c94",
-        ('deploy', 32, 'Dry-run the dormant T4 image repin'): "79e2c18c35b95cc5bfc964c60df03c62bea7d69c2e014bb695ea7e74524490de",
+        ('deploy', 17, 'Verify promoted worker digest'): "056e49857ac17eed185f56054b279491c8b1179a2add910494721987d3eca406",
+        ('deploy', 18, 'Admit producer-proof contract'): "3aeb57679efe41d3fee284916d1c1679e9f48bacaf5311c805b1fadafee9e8e4",
+        ('deploy', 25, 'Dry-run worker image preserving live runtime'): "69e8633b819c9b41d41bdca246ae545afb064f73e4d14ab9f0b33e8129080c94",
+        ('deploy', 33, 'Dry-run the dormant T4 image repin'): "79e2c18c35b95cc5bfc964c60df03c62bea7d69c2e014bb695ea7e74524490de",
     }
 
     @staticmethod
@@ -2193,25 +2233,25 @@ print(json.dumps({"items": snapshots[index].get(resource, [])}))
     # Every uses: step reachable in dry-run mode, pinned by position and the sha256 of its uses, with, env, if
     # and id, so an input edit (a checkout ref, credentials target) fails here until reviewed.
     DRY_RUN_REACHABLE_USES_STEPS = {
-        ('record-seal-cronjob-plan', 5, 'google-github-actions/get-gke-credentials@v3'): "c1dc1460c63d046f396131565e5bed86793d6ebd77cdd0e0c60dc5ec979b4eb7",
-        ('record-seal-cronjob-plan', 3, 'google-github-actions/setup-gcloud@v3'): "81788bbf5c63a19208a6c40180026073562ec37f254843f07dfeae9348f616c9",
-        ('record-seal-cronjob-plan', 2, 'google-github-actions/auth@v3'): "fdb0ab63e80305f3db43f54439d92eaeb648463deee32dc76e4e759e228c40c2",
-        ('record-seal-cronjob-plan', 0, 'actions/checkout@v7'): "dc2dbdc2f35d60c780cdf66f1d2154b83dd3a0ebf0f2c561045568bd569e8006",
-        ('worker-env-rehearsal', 1, 'actions/checkout@v7'): "72df2f15d2faa3a06324fbf3f4ef95390dc42b3b30f0677c28a46f8e60daa0b5",
-        ('worker-env-rehearsal', 2, 'google-github-actions/auth@v3'): "fdb0ab63e80305f3db43f54439d92eaeb648463deee32dc76e4e759e228c40c2",
-        ('worker-env-rehearsal', 3, 'google-github-actions/get-gke-credentials@v3'): "c1dc1460c63d046f396131565e5bed86793d6ebd77cdd0e0c60dc5ec979b4eb7",
-        ('deploy', 0, 'actions/checkout@v7'): "fd57e781f6f3b5d13fd74d129c8dfb96e8bbe8aa7bc94446c5a83c6654a90455",
-        ('deploy', 3, 'actions/checkout@v7'): "89fce7d13ecb13b16fff3650bf73f18f153313ecc564600094bd5adcbd1f6b72",
-        ('deploy', 6, 'actions/checkout@v7'): "916d1ded8ce1eb439bca8f087ad3a66e64824ff9b75fed95ce43fd08140f601a",
-        ('deploy', 7, 'actions/checkout@v7'): "808d28cec7eacddf6ca2364b83615ec8807c90df53a3c662becb8ce7eab1cc9b",
-        ('deploy', 8, 'actions/checkout@v7'): "8031308689f6fb8ea66801f9fc5f189b0b0aa1229f79f933b7d18ce3f827dd8a",
+        ('record-seal-cronjob-plan', 5, 'google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395'): "646abab96ee5dd92c9a3348381531533fa930d6745982e5c82ebf40729bec23a",
+        ('record-seal-cronjob-plan', 3, 'google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db'): "8d21f3b8135daedde11777224146ee31ba4d23ffbc29c93b244f075f3e21fcb6",
+        ('record-seal-cronjob-plan', 2, 'google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77'): "cb3b58ee4f96549be77fb4fe39eac9a0d61ecb2bb8708c472518012f416bf256",
+        ('record-seal-cronjob-plan', 0, 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'): "0f52c0aa095fb724debbf26fc438e6da80d902e5f33bb7911059262b4e5016bf",
+        ('worker-env-rehearsal', 1, 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'): "0d6635939c5bebdcd2f9f06a2702c14e29f5a0f6c975610f3f3c68fc88a83aa6",
+        ('worker-env-rehearsal', 2, 'google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77'): "cb3b58ee4f96549be77fb4fe39eac9a0d61ecb2bb8708c472518012f416bf256",
+        ('worker-env-rehearsal', 3, 'google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395'): "646abab96ee5dd92c9a3348381531533fa930d6745982e5c82ebf40729bec23a",
+        ('deploy', 0, 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'): "afbab5a0a12935ace7ebabe591921a218c288e4e4c719ba349ab63abbd20aed3",
+        ('deploy', 3, 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'): "dd2706dc7fffe5f63a0004b8300f3cd03c37001d1b5a4dff2dd41cc389257099",
+        ('deploy', 6, 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'): "91dec6fed161ee0d18652191a4e3517be1bf29f907f17cecdbf97cbbec806fa6",
+        ('deploy', 7, 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'): "dab69716b879e808afa38f492b13493042954adb9fd20a413549d1313a223458",
+        ('deploy', 8, 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'): "b80384aafd33d52a32a81acb7ffe9a115366503fba0cefe2ccb2f3260cc25d39",
         ('deploy', 9, './.github/firestore-workflow/.github/actions/firestore-readiness'): "bc196d6b07b06009eca4e1d26212bfdfb1a6a37ebd28229b48ff8a945f2dc8d5",
-        ('deploy', 11, 'google-github-actions/auth@v3'): "3286efbdc0d1bd5adf1bf9c3afe2c88d539cd036e9aa5a42b0edb88fd9a62f40",
-        ('deploy', 12, 'google-github-actions/auth@v3'): "6fc980f3f5bfc28ac2316bf7d0b0a8d3742dcb06f095984d3b19f5db6849f6b4",
-        ('deploy', 13, 'google-github-actions/setup-gcloud@v3'): "e3fd7e6baeab8ee7db74e6663c5ab2aa64e920cda51244892d565afbf67e34dd",
-        ('deploy', 18, 'google-github-actions/get-gke-credentials@v3'): "8a9d8e3f7f225df5a89848df7a79275196ee00d189e97b336b808e67fc9968d1",
-        ('deploy', 34, 'BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc'): "498ffc07e6298380cd1f1d525e80e4ced421b55f61d1dcd7c8e6a85f1545bdd4",
-        ('deploy', 35, 'BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc'): "3e4f1023d7be669b318d1bbbbecafdd9f63aa8f8b64f80af6eda38a5c49449ed",
+        ('deploy', 11, 'google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77'): "e083acf33a9804c8a8e7ec833a6bcb9a97739d48d70f15a9e2a12e3c900813a9",
+        ('deploy', 12, 'google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77'): "06ef0bcd5e6936a6a17966e7040f25e9a593880128609575b7667c6e8dd76335",
+        ('deploy', 13, 'google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db'): "49830ccf4f2bc60516f9d084843f9dfbc235fcfbf151977bcc0f22c77847ff0b",
+        ('deploy', 19, 'google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395'): "69eec0cb61be9c7ac8d816500cb832e58f6f3b79df33e1ef62d6d9ad96121b50",
+        ('deploy', 35, 'BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc'): "498ffc07e6298380cd1f1d525e80e4ced421b55f61d1dcd7c8e6a85f1545bdd4",
+        ('deploy', 36, 'BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc'): "3e4f1023d7be669b318d1bbbbecafdd9f63aa8f8b64f80af6eda38a5c49449ed",
     }
 
     @staticmethod
@@ -2319,7 +2359,7 @@ print(json.dumps({"items": snapshots[index].get(resource, [])}))
             self.assertLess(names.index(gate), names.index(step["name"]))
         self.assertNotIn("continue-on-error", step)
 
-    INPUTS_DIGEST = "6e20a0a4927b67ae0c50af2985a2903193799bdf727cc8fdbfbd552a1ffa4a25"
+    INPUTS_DIGEST = "fec04ce059141d8a9d4fc97ada52471d10d72022bf7ffdb3d43a9eb1f633a83f"
 
     def test_registry_read_reachable_in_dry_run_is_time_bounded(self):
         # The mode holds prod-train; a hung registry read must not hold it for the whole job cap.

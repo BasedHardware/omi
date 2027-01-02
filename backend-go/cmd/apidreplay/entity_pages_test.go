@@ -14,6 +14,7 @@ import (
 )
 
 func TestEntityPages(t *testing.T) {
+	t.Parallel()
 	t.Helper()
 	records := pythonRecords(t)
 	replay(t, unpackCases(t, "entity-pages"), func(t *testing.T, e env) apix.Unit {

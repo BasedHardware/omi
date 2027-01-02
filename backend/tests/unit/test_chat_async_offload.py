@@ -38,13 +38,7 @@ os.environ.setdefault('TYPESENSE_PROTOCOL', 'http')
 import utils.retrieval.graph as graph  # noqa: E402
 import utils.retrieval.agentic as agentic  # noqa: E402
 import utils.other.chat_file as chat_file  # noqa: E402
-from models.chat import Message  # noqa: E402
-from models.users import (  # noqa: E402
-    LOCATION_CONTEXT_DISCLOSED_PROVIDERS,
-    LOCATION_CONTEXT_PURPOSE,
-    LocationContextConsent,
-    LocationContextConsentStatus,
-)
+from models.chat import ChatLocationContext, Message  # noqa: E402
 
 
 def _message(text, sender='human', files_id=()):
@@ -60,6 +54,7 @@ async def _collect_agentic_chunks(producer, callback_data=None):
         stack.enter_context(patch.object(agentic, 'get_user_timezone', lambda _uid: 'UTC'))
         stack.enter_context(patch.object(agentic, '_get_agentic_qa_prompt', lambda *_args, **_kwargs: 'SYSTEM'))
         stack.enter_context(patch.object(agentic, 'load_app_tools', lambda _uid: []))
+        stack.enter_context(patch.object(agentic, 'load_untrusted_context_block', lambda *_args, **_kwargs: ''))
         stack.enter_context(
             patch.object(agentic, 'get_current_datetime_block', lambda _uid, tz=None, location=None: '')
         )
@@ -75,111 +70,25 @@ async def _collect_agentic_chunks(producer, callback_data=None):
         ]
 
 
-def _location_context_consent(*, status=LocationContextConsentStatus.granted, expires_at=None):
-    now = datetime.now(timezone.utc)
-    return LocationContextConsent(
-        status=status,
-        purpose=LOCATION_CONTEXT_PURPOSE,
-        disclosed_providers=LOCATION_CONTEXT_DISCLOSED_PROVIDERS,
-        granted_at=now,
-        expires_at=expires_at or now + timedelta(days=1),
-        revoked_at=now if status is LocationContextConsentStatus.revoked else None,
+async def test_prompt_metadata_uses_client_location_with_zero_server_io():
+    """Per-request client location renders in the user turn without Firestore/Redis/Maps calls."""
+    location = ChatLocationContext(
+        status='available',
+        latitude=40.71284,
+        longitude=-74.00604,
+        label='New York, NY, US',
     )
 
+    with patch.object(graph, 'run_blocking', side_effect=AssertionError('unexpected blocking I/O')):
+        metadata, tz = await graph._current_prompt_metadata('uid1', client_tz='America/New_York', location=location)
 
-async def test_mobile_header_alone_never_reads_coordinates_or_discloses_location():
-    """A caller-controlled mobile header is not consent for location disclosure."""
-    cached_coordinates = AsyncMock()
-    maps_city = AsyncMock()
-
-    async def fake_run_blocking(_executor, function, _uid):
-        assert function is agentic.get_user_location_context_consent
-        return None
-
-    with patch.object(agentic, 'run_blocking', fake_run_blocking), patch.object(
-        agentic, 'get_cached_user_geolocation', cached_coordinates
-    ), patch.object(agentic, 'async_get_google_maps_city', maps_city):
-        assert await agentic.get_mobile_city('uid1', 'ios') is None
-
-    cached_coordinates.assert_not_awaited()
-    maps_city.assert_not_awaited()
-
-
-async def test_valid_location_context_opt_in_allows_city_only_prompt_metadata():
-    """A valid server-owned disclosure permits a city label, never precise coordinates."""
-    consent = _location_context_consent()
-
-    async def fake_run_blocking(_executor, function, _uid):
-        if function is agentic.get_user_location_context_consent:
-            return consent
-        if function is agentic.get_cached_user_geolocation:
-            return {'latitude': 40.7128, 'longitude': -74.006}
-        raise AssertionError(f'unexpected blocking call: {function}')
-
-    maps_city = AsyncMock(return_value='New York, New York, United States')
-    with patch.object(agentic, 'run_blocking', fake_run_blocking), patch.object(
-        agentic, 'async_get_google_maps_city', maps_city
-    ):
-        city = await agentic.get_mobile_city('uid1', 'android')
-
-    assert city == 'New York, New York, United States'
-    maps_city.assert_awaited_once_with(40.7128, -74.006)
+    assert tz == 'America/New_York'
+    assert 'Current user location: New York, NY, US (40.7128, -74.0060)' in metadata
     provider_messages = agentic._inject_current_datetime(
-        [{'role': 'user', 'content': 'What should I do nearby?'}],
-        agentic.get_current_datetime_block('uid1', tz='UTC', location=city),
+        [{'role': 'user', 'content': 'What is the weather?'}],
+        metadata,
     )
-    provider_payload = str(provider_messages)
-    assert 'New York, New York, United States' in provider_payload
-    assert '40.7128' not in provider_payload
-    assert '-74.006' not in provider_payload
-
-
-async def test_revoked_or_expired_location_context_never_reads_coordinates_or_calls_maps():
-    for consent in (
-        _location_context_consent(status=LocationContextConsentStatus.revoked),
-        _location_context_consent(expires_at=datetime.now(timezone.utc) - timedelta(seconds=1)),
-    ):
-        cached_coordinates = AsyncMock()
-        maps_city = AsyncMock()
-
-        async def fake_run_blocking(_executor, function, _uid):
-            assert function is agentic.get_user_location_context_consent
-            return consent
-
-        with patch.object(agentic, 'run_blocking', fake_run_blocking), patch.object(
-            agentic, 'get_cached_user_geolocation', cached_coordinates
-        ), patch.object(agentic, 'async_get_google_maps_city', maps_city):
-            assert await agentic.get_mobile_city('uid1', 'ios') is None
-
-        cached_coordinates.assert_not_awaited()
-        maps_city.assert_not_awaited()
-
-
-async def test_invalid_cached_coordinates_never_reach_maps_after_opt_in():
-    consent = _location_context_consent()
-    maps_city = AsyncMock()
-
-    async def fake_run_blocking(_executor, function, _uid):
-        if function is agentic.get_user_location_context_consent:
-            return consent
-        if function is agentic.get_cached_user_geolocation:
-            return {'latitude': 90.1, 'longitude': 0}
-        raise AssertionError(f'unexpected blocking call: {function}')
-
-    with patch.object(agentic, 'run_blocking', fake_run_blocking), patch.object(
-        agentic, 'async_get_google_maps_city', maps_city
-    ):
-        assert await agentic.get_mobile_city('uid1', 'ios') is None
-
-    maps_city.assert_not_awaited()
-
-
-async def test_mobile_city_context_rejects_non_mobile_platform_before_cache_read():
-    cached_coordinates = AsyncMock()
-    with patch.object(agentic, 'get_cached_user_geolocation', cached_coordinates):
-        assert await agentic.get_mobile_city('uid1', 'macos') is None
-
-    cached_coordinates.assert_not_awaited()
+    assert 'New York, NY, US (40.7128, -74.0060)' in str(provider_messages)
 
 
 async def test_chat_router_passes_metadata_to_every_interactive_path():
@@ -300,6 +209,8 @@ async def test_bare_continue_reaches_chat_agent_with_resume_contract():
     with patch.object(agentic, 'get_user_timezone', return_value='UTC'), patch.object(
         agentic, '_get_agentic_qa_prompt', return_value='SYSTEM'
     ), patch.object(agentic, 'load_app_tools', return_value=[]), patch.object(
+        agentic, 'load_untrusted_context_block', return_value=''
+    ), patch.object(
         agentic, '_convert_tools', return_value=([], {})
     ), patch.object(
         agentic, '_run_openai_agent_stream', new=capture_agent_stream
@@ -350,7 +261,7 @@ async def test_chat_router_and_agentic_share_one_setup_deadline():
 
 async def test_prompt_metadata_falls_back_to_utc_when_context_lookup_fails():
     with patch.object(graph, 'run_blocking', AsyncMock(side_effect=RuntimeError('offline'))):
-        metadata, tz = await graph._current_prompt_metadata('uid1', 'ios')
+        metadata, tz = await graph._current_prompt_metadata('uid1')
 
     assert tz == 'UTC'
     assert 'Current date time in UTC:' in metadata
@@ -429,6 +340,8 @@ async def test_agentic_setup_reads_run_off_loop():
     with patch.object(agentic, 'get_user_timezone', rec('tz', 'UTC')), patch.object(
         agentic, '_get_agentic_qa_prompt', rec('prompt', 'SYSTEM')
     ), patch.object(agentic, 'load_app_tools', rec('app_tools', [])), patch.object(
+        agentic, 'load_untrusted_context_block', rec('context', '')
+    ), patch.object(
         agentic, 'get_current_datetime_block', lambda uid, tz=None, location=None: ''
     ), patch.object(
         agentic, '_convert_tools', lambda core, app: ([], {})
@@ -445,7 +358,7 @@ async def test_agentic_setup_reads_run_off_loop():
         ):
             chunks.append(chunk)
 
-    for name in ('tz', 'prompt', 'app_tools'):
+    for name in ('tz', 'prompt', 'context', 'app_tools'):
         assert name in threads, f"{name} setup helper was not called"
         assert threads[name] is not loop_thread, f"{name} setup read must run off the event-loop thread"
 
@@ -598,6 +511,8 @@ async def test_agentic_setup_budget_does_not_consume_first_event_deadline():
     with patch.object(agentic, 'get_user_timezone', slow_tz), patch.object(
         agentic, '_get_agentic_qa_prompt', lambda *_args, **_kwargs: 'SYSTEM'
     ), patch.object(agentic, 'load_app_tools', lambda _uid: []), patch.object(
+        agentic, 'load_untrusted_context_block', lambda *_args, **_kwargs: ''
+    ), patch.object(
         agentic, 'get_current_datetime_block', lambda _uid, tz=None, location=None: ''
     ), patch.object(
         agentic, '_convert_tools', lambda _core, _app: ([], {})

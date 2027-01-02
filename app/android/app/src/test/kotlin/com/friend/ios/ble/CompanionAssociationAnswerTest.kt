@@ -11,6 +11,8 @@ import android.os.Looper
 import com.friend.ios.FlutterError
 import java.time.Duration
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertSame
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -57,6 +59,23 @@ class CompanionAssociationAnswerTest {
         host.onActivityResult(OmiCompanionManager.COMPANION_REQUEST_CODE, Activity.RESULT_CANCELED, null)
         idle(60)
         assertEquals(listOf(""), answers)
+    }
+
+    @Test fun `a cancelled chooser keeps the pendants already associated`() {
+        system.addAssociation("11:22:33:44:55:66")
+        ask().onDeviceFound(chooser)
+        host.onActivityResult(OmiCompanionManager.COMPANION_REQUEST_CODE, Activity.RESULT_CANCELED, null)
+        assertEquals(listOf(""), answers)
+        assertTrue(host.hasCompanionDeviceAssociation())
+    }
+
+    @Test fun `an already associated pendant answers at once without a chooser`() {
+        system.addAssociation(address.lowercase())
+        system.addAssociation("11:22:33:44:55:66")
+        host.requestCompanionDeviceAssociation(address) { answers += it.getOrThrow() }
+        assertEquals(listOf(address), answers)
+        assertNull(system.lastAssociationCallback)
+        assertTrue(address.equals(system.lastObservingDevicePresenceDeviceAddress, ignoreCase = true))
     }
 
     @Test fun `a chooser that cannot open answers`() {

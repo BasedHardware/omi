@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -14,39 +15,44 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/pushd"
 )
 
-// dialWithSecret opens a trigger stream, sending header as X-Pusher-Secret when set.
-func dialWithSecret(t *testing.T, h *harness, header *string) (*websocket.Conn, int) {
+// Keep the WebSocket handshake in memory so parallel tests don't depend on loopback ports.
+func sharedSecretServer(t *testing.T, cfg config) (*server, *httptest.Server) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), ioTimeout)
+	srv := newServer(cfg, newRecorder(pushd.Settings{}).sinks(), newMetrics(), slog.Default())
+	return srv, httptest.NewTestServer(t, srv.routes(t.Context()))
+}
+
+// dialWithSecret opens a trigger stream, sending header as X-Pusher-Secret when set.
+func dialWithSecret(t *testing.T, ts *httptest.Server, header *string) (*websocket.Conn, int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), ioTimeout)
 	defer cancel()
-	opts := &websocket.DialOptions{HTTPHeader: http.Header{}}
+	opts := &websocket.DialOptions{HTTPClient: ts.Client(), HTTPHeader: http.Header{}}
 	if header != nil {
 		opts.HTTPHeader.Set(sharedSecretHeader, *header)
 	}
-	url := "ws" + strings.TrimPrefix(h.http.URL, "http") + "/v1/trigger/listen?uid=u"
-	ws, resp, err := websocket.Dial(ctx, url, opts)
+	ws, resp, err := websocket.Dial(ctx, ts.URL+"/v1/trigger/listen?uid=u", opts)
 	closeBody(t, resp)
-	status := 0
-	if resp != nil {
-		status = resp.StatusCode
-	}
 	if err != nil {
-		return nil, status
+		if resp == nil || resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("dial trigger stream: %v", err)
+		}
+		return nil, resp.StatusCode
 	}
 	t.Cleanup(func() {
 		if closeErr := ws.CloseNow(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
 			t.Logf("close: %v", closeErr)
 		}
 	})
-	return ws, status
+	return ws, resp.StatusCode
 }
 
 func TestSharedSecretUnsetAcceptsEveryCaller(t *testing.T) {
 	t.Parallel()
-	h := startHarness(t, testConfig(), newRecorder(pushd.Settings{}).sinks())
+	_, ts := sharedSecretServer(t, testConfig())
 	other := "anything"
 	for _, header := range []*string{nil, &other} {
-		if ws, status := dialWithSecret(t, h, header); ws == nil || status != http.StatusSwitchingProtocols {
+		if ws, status := dialWithSecret(t, ts, header); ws == nil || status != http.StatusSwitchingProtocols {
 			t.Fatalf("no configured secret must upgrade: status %d", status)
 		}
 	}
@@ -77,8 +83,8 @@ func TestSharedSecretRequired(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		h := startHarness(t, cfg, newRecorder(pushd.Settings{}).sinks())
-		if _, status := dialWithSecret(t, h, tc.header); status != tc.want {
+		_, ts := sharedSecretServer(t, cfg)
+		if _, status := dialWithSecret(t, ts, tc.header); status != tc.want {
 			t.Errorf("required=%q configured=%t header=%t: got %d, want %d", tc.required, tc.secret != "", tc.header != nil, status, tc.want)
 		}
 	}
@@ -103,29 +109,29 @@ func TestSharedSecretMatchingHeaderUpgrades(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
 	cfg.sharedSecret = []byte("s3cret-value")
-	h := startHarness(t, cfg, newRecorder(pushd.Settings{}).sinks())
+	srv, ts := sharedSecretServer(t, cfg)
 	good := "s3cret-value"
-	ws, status := dialWithSecret(t, h, &good)
+	ws, status := dialWithSecret(t, ts, &good)
 	if ws == nil || status != http.StatusSwitchingProtocols {
 		t.Fatalf("matching secret must upgrade: status %d", status)
 	}
-	eventually(t, "admitted session", func() bool { return h.srv.sessions() == 1 })
+	eventually(t, "admitted session", func() bool { return srv.sessions() == 1 })
 }
 
 func TestSharedSecretMissingOrWrongHeaderIsRefused403BeforeUpgrade(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
 	cfg.sharedSecret = []byte("s3cret-value")
-	h := startHarness(t, cfg, newRecorder(pushd.Settings{}).sinks())
+	srv, ts := sharedSecretServer(t, cfg)
 	empty, wrong, prefix, longer := "", "wrong-value", "s3cret", "s3cret-value-extra"
 	for name, header := range map[string]*string{
 		"missing": nil, "empty": &empty, "wrong": &wrong, "prefix": &prefix, "longer": &longer,
 	} {
-		if ws, status := dialWithSecret(t, h, header); ws != nil || status != http.StatusForbidden {
+		if ws, status := dialWithSecret(t, ts, header); ws != nil || status != http.StatusForbidden {
 			t.Errorf("%s header: upgraded=%t status=%d, want 403 before upgrade", name, ws != nil, status)
 		}
 	}
-	if h.srv.sessions() != 0 || value(h.m.active) != 0 {
+	if srv.sessions() != 0 || value(srv.m.active) != 0 {
 		t.Fatal("a refused caller must never reach admission")
 	}
 }

@@ -34,6 +34,7 @@ import 'package:omi/services/capture/finish_outcome.dart';
 import 'package:omi/services/capture/home_row_telemetry.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
+import 'package:omi/services/experiments/default_on_flags.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
@@ -363,11 +364,11 @@ void main() {
     expect(LiveConversationEndButton.phoneCaptures(window('next'), capture, currentLiveId: 'live'), isTrue);
   });
 
-  group('experiment end_button_by_device', () {
+  group('end_button_by_device', () {
     const phone = 'ios_06b76a44';
     final platformDeviceId = LiveConversationEndButton.ownDeviceId;
     tearDown(() {
-      ReliabilityExperiments.overrideForTesting(null);
+      DefaultOnFlags.debugReset();
       LiveConversationEndButton.ownDeviceId = platformDeviceId;
     });
 
@@ -395,6 +396,7 @@ void main() {
     });
 
     test('off: a matching device does not show End', () {
+      DefaultOnFlags.overrideForTesting(EndButtonByDevice.enabledFlag, false);
       LiveConversationEndButton.ownDeviceId = () => phone;
       expect(
           LiveConversationEndButton.phoneCaptures(open(), uploading(),
@@ -403,7 +405,6 @@ void main() {
     });
 
     test('on: End shows on the open conversation this install feeds, without a listening source', () {
-      ReliabilityExperiments.overrideForTesting({'end_button_by_device'});
       LiveConversationEndButton.ownDeviceId = () => phone;
       bool shows(ServerConversation conversation, CaptureProvider capture, {String? liveId, String? device}) =>
           LiveConversationEndButton.phoneCaptures(conversation, capture,
@@ -422,7 +423,6 @@ void main() {
     });
 
     test('on: an install that does not know its own id yet matches nothing', () {
-      ReliabilityExperiments.overrideForTesting({'end_button_by_device'});
       LiveConversationEndButton.ownDeviceId = () => null;
       expect(
           LiveConversationEndButton.phoneCaptures(open(), uploading(),
@@ -431,7 +431,6 @@ void main() {
     });
 
     test('on: today\'s rule still shows End where the device is unknown', () {
-      ReliabilityExperiments.overrideForTesting({'end_button_by_device'});
       LiveConversationEndButton.ownDeviceId = () => phone;
       final capture = uploading()..verifiedLiveServerRecordingId = 'uploaded-2';
       expect(LiveConversationEndButton.phoneCaptures(open(), capture, currentLiveId: 'live'), isTrue);

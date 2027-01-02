@@ -47,5 +47,7 @@ class IosWakePolicyTest < Minitest::Test
     recorder = File.read(File.join(IOS_ROOT, 'Runner/RecorderHostApiImpl.swift'))
     assert_includes recorder, 'WatchSessionWakePolicy.shouldPushContext'
     assert_includes recorder, 'suppressWatchTraffic()'
+    assert_includes recorder, 'WatchSessionWakePolicy.accountContext'
+    assert_includes delegate, 'OmiWidgetReloadPolicy.clearBatteryInfo'
   end
 end

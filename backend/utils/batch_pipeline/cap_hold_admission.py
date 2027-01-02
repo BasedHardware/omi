@@ -204,13 +204,6 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
     if code == 'sync_content_in_progress' and _body(response).get('job_id') == job_id:
         # Our own derived content, admitted by an earlier sweep whose status read was ambiguous.
         return HeldAdmission('already_admitted', job_id)
-    if _live_lane_owns(response):
-        # The live lane owns this hold's conversation for good, so neither engine ever takes the hold.
-        try:
-            logger.warning('event=cap_hold_admission outcome=deferred code=record_target')
-        except Exception:
-            pass
-        return HeldAdmission('deferred')
     if code == 'sync_batch_privacy_blocked':
         branch = _branch(response)
         retry_owner = branch in _OWNER_OR_TRANSIENT_PRIVACY_BRANCHES
@@ -223,17 +216,16 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
         except Exception:
             pass
         return HeldAdmission('privacy_blocked', retry_owner=retry_owner)
-    if code == 'sync_batch_unavailable' and (branch := _branch(response)) in (
-        'go_missing_target',
-        'go_unsupported_target',
-        'python_prior_content',
-        'python_intake_refused',
-    ):
-        # Refused Python intake covers every hold the owner has, so the release waits for it.
-        # The other codes belong to this hold alone, so the release moves on.
-        outcome: HeldOutcome = 'waiting' if branch == 'python_intake_refused' else 'deferred'
+    if code in ('sync_batch_unavailable', 'record_capture_pending'):
+        # Both engines refuse a live-owned conversation for good.
+        branch = 'go_record_target' if code == 'record_capture_pending' else _branch(response)
+        outcome = UNAVAILABLE_OUTCOMES.get(branch or '', 'retry')
         try:
-            logger.warning('event=cap_hold_admission outcome=%s code=%s', outcome, branch)
+            logger.warning(
+                'event=cap_hold_admission outcome=%s code=%s',
+                outcome,
+                branch if branch in UNAVAILABLE_OUTCOMES else 'unknown',
+            )
         except Exception:
             pass
         return HeldAdmission(outcome)
@@ -242,6 +234,45 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
     except Exception:
         pass
     return HeldAdmission('retry')
+
+
+# Only a definitive per-file refusal lets the release advance. A retry keeps the
+# reservation, including when an older worker sees a new or missing marker.
+UNAVAILABLE_OUTCOMES: dict[str, Literal['deferred', 'waiting', 'retry']] = {
+    'go_missing_target': 'deferred',
+    'go_record_target': 'deferred',
+    'go_unsupported_target': 'deferred',
+    'python_prior_content': 'deferred',
+    # Python refuses every hold for this owner. Refund and revisit after backoff.
+    'python_intake_refused': 'waiting',
+    # Capacity, routing and privacy can change. A receipt or submission may also
+    # already exist, so keep the same hold and its identity through the retry.
+    'backfill_capacity': 'retry',
+    'data_protection_changed': 'retry',
+    'go_byok': 'retry',
+    'go_cohort_closed': 'retry',
+    'go_content_missing': 'retry',
+    'go_epoch_draining': 'retry',
+    'go_handback_unavailable': 'retry',
+    'go_intake_ineligible': 'retry',
+    'go_intake_paused': 'retry',
+    'go_pin_changed': 'retry',
+    'go_pin_unavailable': 'retry',
+    'go_privacy_pending': 'retry',
+    'go_receipt_page': 'retry',
+    'go_receipt_unfinished': 'retry',
+    'go_session_closed': 'retry',
+    'go_status_missing': 'retry',
+    'go_submit_not_sent': 'retry',
+    'go_v3_closed': 'retry',
+    'intake_error': 'retry',
+    'privacy_generation_changed': 'retry',
+    # Upload-only markers give no evidence that a held file can be skipped.
+    'go_record_snapshot': 'retry',
+    'go_router_ineligible': 'retry',
+    'pre_connection_gate': 'retry',
+    'repaired_clock_batch_declined': 'retry',
+}
 
 
 def _live_lane_owns(response: Any) -> bool:

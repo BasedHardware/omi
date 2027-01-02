@@ -12,6 +12,8 @@ import 'package:omi/services/capture/optimistic_processing.dart';
 import 'package:omi/pages/conversations/conversations_page.dart';
 import 'package:omi/pages/conversations/home_rows.dart';
 
+import '../helpers/fake_time.dart';
+
 void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({'uid': 'fixture-owner'});
@@ -148,33 +150,29 @@ void main() {
     });
   }
 
-  for (final ok in [true, false]) {
-    test('cache restore keeps known failure when initial fetch ok=$ok', () async {
-      final cached = _conversation('c1', status: ConversationStatus.processing);
-      await SharedPreferencesUtil().cacheConversations([cached]);
-      final provider = ConversationProvider(
-        conversationListFetcher: () async => (items: <ServerConversation>[], ok: ok),
-        conversationCacheLoader: () async => [cached],
-        isSignedIn: () => true,
-      );
-      addTearDown(provider.dispose);
-      provider
-          .addProcessingConversation(_conversation('c1', status: ConversationStatus.processing, homeStep: 'failed'));
-      provider.conversations.clear(); // Simulate a cold cache fallback after the projection was learned.
-      await provider.fetchConversations();
-      expect(provider.conversations.single.homeStep, 'failed');
-      expect(provider.processingConversations, isEmpty);
-      expect(
-          buildHomeRows(provider.conversations, [], enabled: false, groupAwaitingTranscript: true).single.isProcessing,
-          isFalse);
-    });
-  }
+  test('cache restore keeps known failure when the initial fetch fails', () async {
+    final cached = _conversation('c1', status: ConversationStatus.processing);
+    await SharedPreferencesUtil().cacheConversations([cached]);
+    final provider = ConversationProvider(
+      conversationListFetcher: () async => (items: <ServerConversation>[], ok: false),
+      conversationCacheLoader: () async => [cached],
+      isSignedIn: () => true,
+    );
+    addTearDown(provider.dispose);
+    provider.addProcessingConversation(_conversation('c1', status: ConversationStatus.processing, homeStep: 'failed'));
+    provider.conversations.clear(); // Simulate a cold cache fallback after the projection was learned.
+    await provider.fetchConversations();
+    expect(provider.conversations.single.homeStep, 'failed');
+    expect(provider.processingConversations, isEmpty);
+    expect(buildHomeRows(provider.conversations, [], enabled: false, groupAwaitingTranscript: true).single.isProcessing,
+        isFalse);
+  });
 
   test('cache restore respects its own failed projection without a remembered id', () async {
     final cached = _conversation('cached', status: ConversationStatus.processing, homeStep: 'failed');
     await SharedPreferencesUtil().cacheConversations([cached]);
     final provider = ConversationProvider(
-      conversationListFetcher: () async => (items: <ServerConversation>[], ok: true),
+      conversationListFetcher: () async => (items: <ServerConversation>[], ok: false),
       conversationCacheLoader: () async => [cached],
       isSignedIn: () => true,
     );
@@ -572,7 +570,7 @@ void main() {
     expect(provider.processingConversations.map((c) => c.id), ['c1']);
   });
 
-  test('timed-out tracked page lookup preserves the local processing card', () async {
+  testFakeTime('timed-out tracked page lookup preserves the local processing card', () async {
     final lifecycle = Completer<({ServerConversation? item, bool ok})>();
     final provider = ConversationProvider(
       conversationListFetcher: () async =>
@@ -591,7 +589,7 @@ void main() {
     lifecycle.complete((item: _conversation('c1', status: ConversationStatus.completed), ok: true));
   });
 
-  test('lifecycle probes stop dequeuing after the deadline', () async {
+  testFakeTime('lifecycle probes stop dequeuing after the deadline', () async {
     final pending = <Completer<({ServerConversation? item, bool ok})>>[];
     var calls = 0;
     final provider = ConversationProvider(

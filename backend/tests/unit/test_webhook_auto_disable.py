@@ -17,6 +17,9 @@ from unittest.mock import MagicMock, AsyncMock, patch
 import httpx
 import pytest
 
+from testing.bounded_http import mock_post, mock_request
+from utils import http_client as http_client_module
+
 from testing.import_isolation import load_module_fresh, stub_modules
 from utils.apps import validate_app_endpoints_for_reenable
 from utils import webhooks as webhooks_module
@@ -276,6 +279,7 @@ class TestDevWebhookAutoDisable:
         monkeypatch.setattr("utils.webhooks.get_user_webhook_db", MagicMock(return_value="https://example.com/webhook"))
         monkeypatch.setattr(socket, "getaddrinfo", lambda *_: [(2, 1, 6, "", ("8.8.8.8", 0))])
         monkeypatch.setattr(webhooks_module, "enqueue_dev_webhook_dlq", MagicMock())
+        monkeypatch.setattr(webhooks_module, "send_bounded", mock_post)
 
     def test_append_query_params_preserves_existing_query(self):
         from utils.webhooks import _append_query_params
@@ -443,6 +447,8 @@ class TestDevWebhookAutoDisable:
             idempotency_key="event-123",
             uid="uid-1",
             payload={"hello": "world"},
+            source_kind=None,
+            source_id=None,
         )
 
     def test_enqueue_dev_webhook_dlq_caps_entries_and_sets_ttl(self, monkeypatch):
@@ -754,6 +760,7 @@ class TestChatToolCircuitBreaker:
             patch.object(mod, "is_app_webhook_disabled", return_value=False),
             patch.object(mod, "get_webhook_circuit_breaker", return_value=mock_cb),
             patch.object(mod, "record_app_webhook_success") as mock_success,
+            patch.object(http_client_module, "send_bounded", mock_request),
             patch("httpx.AsyncClient") as mock_client_cls,
         ):
             mock_client = AsyncMock()
@@ -795,6 +802,7 @@ class TestChatToolCircuitBreaker:
             patch.object(mod, "is_app_webhook_disabled", return_value=False),
             patch.object(mod, "get_webhook_circuit_breaker", return_value=mock_cb),
             patch.object(mod, "record_app_webhook_failure", return_value=0) as mock_fail,
+            patch.object(http_client_module, "send_bounded", mock_request),
             patch("httpx.AsyncClient") as mock_client_cls,
         ):
             mock_client = AsyncMock()
@@ -830,6 +838,7 @@ class TestChatToolCircuitBreaker:
             patch.object(mod, "is_app_webhook_disabled", return_value=False),
             patch.object(mod, "get_webhook_circuit_breaker", return_value=mock_cb),
             patch.object(mod, "record_app_webhook_failure", return_value=0) as mock_fail,
+            patch.object(http_client_module, "send_bounded", mock_request),
             patch("httpx.AsyncClient") as mock_client_cls,
         ):
             mock_client = AsyncMock()
@@ -1191,6 +1200,7 @@ class TestMarketplaceIntegrationHealthPaths:
             patch.object(_app_tools, 'is_app_webhook_disabled', return_value=False),
             patch.object(_app_tools, 'get_webhook_circuit_breaker', return_value=mock_cb),
             patch.object(_app_tools, 'record_app_webhook_failure', return_value=0) as mock_fail,
+            patch.object(http_client_module, "send_bounded", mock_request),
             patch("httpx.AsyncClient") as mock_client_cls,
         ):
             mock_client = AsyncMock()
@@ -1863,6 +1873,7 @@ class TestDevWebhookIntegrationPaths:
         monkeypatch.setattr("utils.webhooks.get_user_webhook_db", MagicMock(return_value="https://example.com/webhook"))
         monkeypatch.setattr(socket, "getaddrinfo", lambda *_: [(2, 1, 6, "", ("8.8.8.8", 0))])
         monkeypatch.setattr(webhooks_module, "enqueue_dev_webhook_dlq", MagicMock())
+        monkeypatch.setattr(webhooks_module, "send_bounded", mock_post)
 
     @pytest.mark.asyncio
     async def test_conversation_created_records_success(self):

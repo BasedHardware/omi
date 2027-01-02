@@ -65,6 +65,7 @@ func parse(t api.Task) (job, error) {
 }
 
 type snapshot struct {
+	ordinary   [][2]time.Time
 	owner      doc
 	recordings map[string]doc
 	versions   map[string]time.Time
@@ -75,7 +76,6 @@ type build struct {
 	plan                                pb.Plan
 	destination                         string
 	fingerprint, artifact, scope, token string
-	strict                              bool
 }
 
 func (b *build) key() string {
@@ -178,22 +178,17 @@ func (b *build) prepare(onDemand bool) error {
 	if err != nil {
 		return err
 	}
+	if pb.Mixed(b.owner) && b.owner["recording_pieces"] == nil {
+		return pb.ErrMissing
+	}
 	if b.Version != 2 {
 		return b.prepareFile(files)
 	}
 	if len(files) == 0 {
 		return pb.ErrMissing
 	}
-	b.strict = b.Demand || onDemand || slices.ContainsFunc(files, func(f doc) bool { return pb.Text(f["source_fingerprint"]) != "" })
 	if b.owner["recording_pieces"] != nil {
-		b.plan, err = pb.Snapshot(b.Conversation, b.owner, b.recordings)
-		if err == nil {
-			b.artifact, err = digest(b.plan.Material)
-		}
-		if err == nil {
-			b.scope, err = digest(b.plan.Scope)
-		}
-		b.fingerprint = b.artifact
+		err = b.preparePieces()
 	} else {
 		for _, file := range files {
 			if _, damaged := file["chunk_spans"].(string); damaged {
@@ -240,13 +235,12 @@ func (b *build) prepareFile(files []doc) error {
 		return errStale
 	}
 	b.plan = pb.Plan{Parts: []pb.Part{{File: f, Recording: b.Conversation}}}
-	b.strict = true
 	return nil
 }
 
 func hasCuts(owner doc) bool {
-	cuts, err := pb.Rows(owner["deleted_spans"])
-	return err != nil || len(cuts) > 0
+	cuts, valid := pb.RecordingCuts(owner, "")
+	return !valid || len(cuts) > 0
 }
 
 func (w *Worker) run(ctx context.Context, c apix.Call, b *build) (int, api.Outcome) {
@@ -271,7 +265,7 @@ func (w *Worker) run(ctx context.Context, c apix.Call, b *build) (int, api.Outco
 	if err != nil || b.destination == "" {
 		return disposition(err)
 	}
-	spans, found, err := w.blobs.cached(ctx, b)
+	spans, found, err := w.reusable(ctx, b)
 	if err != nil {
 		return disposition(err)
 	}
@@ -321,13 +315,10 @@ func (w *Worker) render(ctx context.Context, c apix.Call, b *build) ([]pb.Span, 
 	var timeline pb.Timeline
 	for _, p := range b.plan.Parts {
 		pcm, err := w.sources.PCM(ctx, b.UID, p)
-		if errors.Is(err, pb.ErrMissing) {
-			if b.scope != "" {
-				return nil, pb.ErrPending
-			}
-			if !b.strict {
-				continue
-			}
+		// The fingerprint covers every part. A file built without one would hide
+		// the gap behind a complete identity, so no build may skip a part.
+		if errors.Is(err, pb.ErrMissing) && b.scope != "" {
+			return nil, pb.ErrPending
 		}
 		if err != nil {
 			return nil, err
@@ -483,5 +474,18 @@ func (b *build) prepareLegacy(files []doc, onDemand bool) error {
 	if err == nil && !b.Demand && !onDemand {
 		b.fingerprint, err = eagerFingerprint(files)
 	}
+	return err
+}
+
+func (b *build) preparePieces() error {
+	var err error
+	b.plan, err = pb.Snapshot(b.Conversation, b.owner, b.recordings, b.ordinary)
+	if err == nil {
+		b.artifact, err = digest(b.plan.Material)
+	}
+	if err == nil {
+		b.scope, err = digest(b.plan.Scope)
+	}
+	b.fingerprint = b.artifact
 	return err
 }

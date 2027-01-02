@@ -11,9 +11,9 @@ from google.cloud.firestore_v1 import _helpers
 
 from database import conversation_tombstones, conversations_v3 as store, home_feed_writer, memories
 from utils.firestore_document_size import FIRESTORE_MAX_DOCUMENT_BYTES, estimate_firestore_document_bytes
-from utils.conversations.v3 import Conflict, metrics, outline, planner, policy, preview_wakes, service
+from utils.conversations.v3 import Conflict, metrics, outline, planner, policy, preview_wakes, service, visibility
 from utils.observability import queue_flow_transaction
-from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreTransaction
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreDocument, StrictFirestoreTransaction
 from tests.unit.test_conversations_v3_transactions import (  # noqa: F401 -- fixtures
     AT,
     R,
@@ -72,13 +72,9 @@ def deleted(strict):
 
 
 @pytest.mark.parametrize('key', ['builder', 'backfill-builder'])
-@pytest.mark.parametrize('written_rows_only', [False, True])
 @pytest.mark.parametrize('batch_reads', ['on', 'off'])
-def test_a_deleted_recording_makes_no_conversation_and_leaves_the_queue(
-    strict, monkeypatch, batch_reads, written_rows_only, key
-):
+def test_a_deleted_recording_makes_no_conversation_and_leaves_the_queue(strict, monkeypatch, batch_reads, key):
     monkeypatch.setenv('CONVERSATIONS_V3_BATCH_COMMIT_READS', batch_reads)
-    monkeypatch.setattr(store, 'experiment', lambda flag, uid: written_rows_only)
     strict.rows[R] = dict(RECORDING)
     strict.rows[MARKER] = {'client_session_id': 's'}
     counted = metrics.SET_ASIDE.labels('source_deleted', 'set_aside')._value
@@ -93,6 +89,85 @@ def test_a_deleted_recording_makes_no_conversation_and_leaves_the_queue(
     assert not row.get('deleted')  # What the deletion still has to erase is found as before.
     assert not policy.builder_eligible(row)
     assert store.terminal_recording(row)
+
+
+@pytest.mark.parametrize('tombstone', [False, True])
+def test_target_retry_ends_in_the_transaction_that_read_its_owner(strict, monkeypatch, tombstone):
+    evidence = MARKER[:-1] + ('c',) if tombstone else CARD
+    strict.rows[evidence] = {'conversation_id': 'c'} if tombstone else card(deleted=True)
+    source = dict(
+        RECORDING,
+        audio_files=['audio'],
+        transcript_segments=[{'text': 'keep'}],
+        claims=[{'conversation_id': 'c', 'start': AT, 'end': AT}],
+        deleted_spans=[{'start': AT, 'end': AT}],
+    )
+    strict.rows[R] = deepcopy(source)
+    reads = []
+    get, update = StrictFirestoreDocument.get, StrictFirestoreTransaction.update
+
+    def read(ref, *args, **kwargs):
+        if ref.path == evidence:
+            reads.append(kwargs.get('transaction'))
+        return get(ref, *args, **kwargs)
+
+    def write(tx, ref, patch):
+        if ref.path == R and patch.get('v3_pending') is False:
+            assert tx in reads
+        return update(tx, ref, patch)
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', read)
+    monkeypatch.setattr(StrictFirestoreTransaction, 'update', write)
+    before = metrics.TARGET_DELETED._value.get()
+    commit(strict, card())
+    assert metrics.TARGET_DELETED._value.get() == before + 1
+    assert strict.rows[R] == dict(source, v3_pending=False, v3_pending_since=None, v3_target_deleted=['c'])
+    assert CARD not in strict.rows if tombstone else strict.rows[CARD] == card(deleted=True)
+
+
+def test_deleted_target_leaves_shared_recording_available(strict):
+    strict.rows[R] = dict(RECORDING)
+    strict.rows[MARKER[:-1] + ('c',)] = {}
+    commit(strict, card(), card(id='n'))
+    assert CARD not in strict.rows and NEW in strict.rows
+    assert strict.rows[R]['claims'] == [{'conversation_id': 'n', 'start': AT, 'end': AT}]
+    assert strict.rows[R]['v3_target_deleted'] == ['c']
+
+
+@pytest.mark.parametrize('case', ['discarded', 'missing', 'unreadable', 'moved'])
+def test_unconfirmed_target_stays_pending(strict, monkeypatch, case):
+    strict.rows[R] = dict(RECORDING)
+    strict.rows[('users', 'other', 'deleted_conversations', 'c')] = {}
+    if case == 'discarded':
+        strict.rows[CARD] = card(discarded=True)
+    if case == 'moved':
+        strict.rows[MARKER[:-1] + ('c',)] = {'sync_merged_into': 'other'}
+    if case == 'unreadable':
+        get = StrictFirestoreDocument.get
+
+        def read(ref, *args, **kwargs):
+            if ref.path == MARKER[:-1] + ('c',):
+                raise RuntimeError('transient')
+            return get(ref, *args, **kwargs)
+
+        monkeypatch.setattr(StrictFirestoreDocument, 'get', read)
+    token = store.leases.acquire('synthetic', 'builder', firestore_client=strict)
+    if case == 'missing':
+        strict.rows[R]['claims'] = [{'conversation_id': 'c', 'start': AT, 'end': AT}]
+    source = deepcopy(strict.rows[R])
+    before = metrics.TARGET_DELETED._value.get()
+    with pytest.raises(RuntimeError, match='transient' if case == 'unreadable' else 'source_changed|target_'):
+        store.commit_projection(
+            'synthetic',
+            token,
+            {'r': dict(source, id='r', _v3_revision=1)},
+            {},
+            [card()],
+            [],
+            firestore_client=strict,
+        )
+    assert strict.rows[R] == source
+    assert metrics.TARGET_DELETED._value.get() == before
 
 
 def test_a_recording_that_a_merge_absorbed_is_not_a_deleted_one(strict):
@@ -182,11 +257,9 @@ def test_a_rebuild_takes_in_what_the_old_conversation_had(deleted, unlinked, how
     assert deleted.rows.get(CARD, {'deleted': True})['deleted'] and policy.OWNER_DELETED not in deleted.rows[R]
 
 
-@pytest.mark.parametrize('written_only', [False, True])
 @pytest.mark.parametrize('batch_reads', ['on', 'off'])
-def test_deleted_copy_cannot_pass_deleted_source_to_rebuild(deleted, unlinked, monkeypatch, written_only, batch_reads):
+def test_deleted_copy_cannot_pass_deleted_source_to_rebuild(deleted, unlinked, monkeypatch, batch_reads):
     monkeypatch.setenv('CONVERSATIONS_V3_BATCH_COMMIT_READS', batch_reads)
-    monkeypatch.setattr(store, 'experiment', lambda flag, uid: written_only)
     deleted.rows[CARD] = card(backfilled=True)
     deleted.rows[MARKER[:-1] + ('c',)] = {'client_session_id': 's'}
     with pytest.raises(Conflict, match='^target_deleted$'):
@@ -439,3 +512,88 @@ def test_setting_aside_keeps_all_a_recording_holds_so_it_can_be_brought_back(del
     assert policy.builder_eligible(deleted.rows[R])
     commit(deleted, card(), token=token)
     assert CARD in deleted.rows and policy.OWNER_DELETED not in deleted.rows[R]
+
+
+def test_omitting_deleted_full_card_reprojects_surviving_short_card_visibility(strict, monkeypatch):
+    monkeypatch.setattr(visibility, 'home_lists_short', lambda: True)
+    monkeypatch.setattr(visibility, 'fragment_filter_enabled', lambda: False)
+    strict.rows[R] = dict(RECORDING)
+    strict.rows[MARKER[:-1] + ('full',)] = {'conversation_id': 'full'}
+    full_row = card(
+        id='full',
+        v3_derived=True,
+        status='completed',
+        started_at=AT,
+        finished_at=AT + timedelta(minutes=2),
+        home_hidden=False,
+        home_hidden_reason='conversation',
+        transcript_segments=[{'text': ' '.join(f'word{i}' for i in range(40))}],
+    )
+    short_row = card(
+        id='short',
+        v3_derived=True,
+        status='completed',
+        started_at=AT + timedelta(minutes=3),
+        finished_at=AT + timedelta(minutes=3, seconds=20),
+        home_hidden=False,
+        home_hidden_reason='below_word_minimum',
+        transcript_segments=[{'text': 'quick note'}],
+    )
+    planned = visibility.with_short_beside_hidden([full_row, short_row], {})
+    assert short_row['home_hidden'] is True
+    commit(strict, *planned)
+    assert R[:-1] + ('full',) not in strict.rows
+    stored_short = strict.rows[R[:-1] + ('short',)]
+    assert stored_short['home_hidden'] is False
+    assert stored_short[store.home_visibility_index.FIELD] is True
+
+
+def test_omitting_deleted_full_card_drops_unplanned_neighbour_hide_patch(strict, monkeypatch):
+    monkeypatch.setattr(visibility, 'home_lists_short', lambda: True)
+    monkeypatch.setattr(visibility, 'fragment_filter_enabled', lambda: True)
+    strict.rows[R] = dict(RECORDING)
+    strict.rows[MARKER[:-1] + ('full',)] = {'conversation_id': 'full'}
+    existing_short = {
+        'id': 'neighbour',
+        'v3_derived': True,
+        'status': 'completed',
+        'started_at': AT + timedelta(minutes=3),
+        'finished_at': AT + timedelta(minutes=3, seconds=20),
+        'home_hidden': False,
+        'home_hidden_reason': 'below_word_minimum',
+        store.home_visibility_index.FIELD: True,
+        'transcript_segments': [{'text': 'quick note'}],
+    }
+    strict.rows[R[:-1] + ('neighbour',)] = dict(existing_short)
+    full_row = card(
+        id='full',
+        v3_derived=True,
+        status='completed',
+        started_at=AT,
+        finished_at=AT + timedelta(minutes=2),
+        home_hidden=False,
+        home_hidden_reason='conversation',
+        transcript_segments=[{'text': ' '.join(f'word{i}' for i in range(40))}],
+    )
+    token = store.leases.acquire('synthetic', 'builder', firestore_client=strict)
+    source = {'id': 'r', **RECORDING, '_v3_revision': 1}
+    existing = {'neighbour': {**existing_short, '_v3_revision': 1}}
+    store.commit_projection('synthetic', token, {'r': source}, existing, [full_row], [], firestore_client=strict)
+    assert R[:-1] + ('full',) not in strict.rows
+    stored_neighbour = strict.rows[R[:-1] + ('neighbour',)]
+    assert stored_neighbour['home_hidden'] is False
+    assert stored_neighbour[store.home_visibility_index.FIELD] is True
+
+
+def test_in_place_rebuild_of_loaded_discarded_card_still_commits(strict):
+    strict.rows[R] = dict(RECORDING)
+    discarded_card = card(id='disc', discarded=True, home_hidden=True)
+    strict.rows[R[:-1] + ('disc',)] = dict(discarded_card)
+    token = store.leases.acquire('synthetic', 'builder', firestore_client=strict)
+    source = {'id': 'r', **RECORDING, '_v3_revision': 1}
+    existing = {'disc': {**discarded_card, '_v3_revision': 1}}
+    store.commit_projection(
+        'synthetic', token, {'r': source}, existing, [dict(discarded_card)], [], firestore_client=strict
+    )
+    assert strict.rows[R[:-1] + ('disc',)]['discarded'] is True
+    assert strict.rows[R]['v3_pending'] is False

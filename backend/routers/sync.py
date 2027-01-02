@@ -51,12 +51,17 @@ from config.policy.ramp import audio_span
 from database.batch_ramp import ramp_admission_policy
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
-from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadDeadline, status_read_scope
+from utils.batch_pipeline.artifact_reads import (
+    ArtifactReadBudget,
+    ArtifactReadDeadline,
+    make_status_read_budget,
+    status_read_scope,
+)
 from utils.sync.resume_policy import ResumeCheck, may_resume
 from utils.sync.recovery_source import recovery_source_conversation
 from utils.sync.deleted_conversation import deleted_conversation_result, is_conversation_deleted
 from utils.sync import designed_refusal
-from utils.batch_pipeline import go_session_intake, late_rollover, record_wal_metrics
+from utils.batch_pipeline import go_session_intake, late_rollover, record_wal_metrics, recording_part_shadow
 from utils.batch_pipeline.go_engine import GO_STATUS_PREFIX as GO_BATCH_STATUS_PREFIX
 from utils.sync.go_batch_status import read_go_sync_job_status
 from database.account_deletion_marker import account_deletion_blocks_user_work
@@ -67,6 +72,7 @@ from utils.batch_pipeline.intake import (
 )
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence, record_upload_outcome
 from models.sync_job_status import (
+    RECORDING_PART_PREFIX,
     SyncJobStartResponse,
     SyncJobStatusResponse,
     SyncCaptureManifestRequest,
@@ -126,7 +132,7 @@ from utils.batch_pipeline.intake_support import empty_upload_response, status_re
 from utils.sync.assignment_errors import SyncAssignmentSuperseded
 from utils.analytics import record_sync_v1_usage as record_usage
 from utils.other import endpoints as auth
-from utils.other.request_deadline import reset_request_deadline, set_request_deadline
+from utils.other.request_deadline import request_deadline_at
 from utils.account_cutover.access import should_skip_background_account_mutation
 from utils.other.storage import (
     delete_rejected_upload_archives,
@@ -158,6 +164,7 @@ from utils.executors import (
     sync_executor,
     run_blocking,
     start_background_task,
+    submit_with_context,
 )
 from utils.fair_use import (
     FAIR_USE_ENABLED,
@@ -204,7 +211,8 @@ from utils.observability.stt_cap_dispatch import (
     record_phone_first_upload,
 )
 from config.firestore_read_levers import lever_enabled
-from utils.transcription_allowance import FIRST_PAIRING_WINDOW_REASON
+from database.firestore_tier_context import capture_subscription
+from utils.transcription_allowance import FIRST_PAIRING_WINDOW_REASON, PAID_RENEWAL_GRACE_REASON, TranscriptionAllowance
 from utils.subscription import (
     TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS,
     has_transcription_credits,
@@ -326,37 +334,35 @@ SESSION_CLAIM_TRAILING_SLACK_SECONDS = 60.0
 
 def _enrolled_upload_allowance(uid: str, scope: str, byok_request: bool = False):
     """Paid plans fall through. Named and full enforce free or missing subscriptions.
-    The phone-first canary also falls through on unknown plans and lookup errors.
+    The phone-first canary also falls through on unknown plans and unresolved pairing history.
     """
     try:
-        subscription = users_db.get_user_valid_subscription(uid, provision=False)
-        plan = getattr(subscription, 'plan', None)
-        plan = getattr(plan, 'value', plan)
-        if scope == 'percent':
-            # BYOK funding is not what the enforced resolver admits (Deepgram no longer serves), so a
-            # percentage user with BYOK keeps today's answer.
+        with capture_subscription(uid) as rows:
+            subscription = users_db.get_user_valid_subscription(uid, provision=False)
+    except Exception:
+        # The stored plan might be renewing. Never turn a failed read into a Free decision.
+        return TranscriptionAllowance('on_device', 0, 'allowance_unavailable')
+    plan = getattr(subscription, 'plan', None)
+    plan = getattr(plan, 'value', plan)
+    if scope == 'percent':
+        # BYOK and unknown plans keep the canary's existing monthly answer.
+        try:
             if plan != 'basic' or byok_request or users_db.is_byok_active(uid):
                 return None
-            allowance = resolve_transcription_allowance(
-                uid, enforce=True, subscription=subscription, provision_subscription=False
-            )
-            return None if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS else allowance
-        if subscription is not None and plan != 'basic':
+        except Exception:
             return None
-    except Exception:
-        if scope == 'percent':
-            return None
-    return resolve_transcription_allowance(uid, enforce=True)
-
-
-async def _offer_shadow_upload(**kwargs) -> None:
-    # The shadow is best effort: its import or handoff must never fail a legacy upload.
-    try:
-        from utils.batch_pipeline.shadow_intake import offer_upload
-
-        await offer_upload(**kwargs)
-    except Exception as error:
-        logger.info('event=batch_shadow_intake outcome=error exception_type=%s', type(error).__name__)
+    elif subscription is not None and plan != 'basic':
+        return None
+    allowance = resolve_transcription_allowance(
+        uid,
+        enforce=True,
+        subscription=subscription,
+        stored_subscription=rows[-1] if rows else None,
+        provision_subscription=False,
+    )
+    if scope == 'percent' and allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
+        return None
+    return allowance
 
 
 router = APIRouter(route_class=MultipartMaxPartSizeRoute, dependencies=[Depends(sync_stage.require_http_stage)])
@@ -1200,7 +1206,9 @@ async def sync_local_files_v2(
         else None
     )
     if gate is not None and (
-        not gate.managed or upload_scope in ('named', 'full') or gate.reason == FIRST_PAIRING_WINDOW_REASON
+        not gate.managed
+        or upload_scope in ('named', 'full')
+        or gate.reason in (FIRST_PAIRING_WINDOW_REASON, PAID_RENEWAL_GRACE_REASON)
     ):
         should_lock = False
         allowance = gate
@@ -1220,7 +1228,7 @@ async def sync_local_files_v2(
             record_cloud_admission_refusal(allowance.reason, '429', upload_scope)
             return JSONResponse(
                 status_code=429,
-                headers={'Retry-After': '86400'},
+                headers={'Retry-After': '14400'},
                 content={
                     'code': 'cloud_admission_refused',
                     'detail': 'Transcription for this plan runs on the phone; local audio was not consumed',
@@ -1311,6 +1319,17 @@ async def sync_local_files_v2(
     )
     if refusal is not None:
         record_wal_metrics.observe_phone_clock(measurement_clock)
+        await recording_part_shadow.observe_early(
+            files,
+            filenames,
+            refusal,
+            uid=uid,
+            cid=conversation_id,
+            sid=recording_session_id,
+            source=source.value,
+            device=client_device_context.client_device_id,
+            clock=measurement_clock,
+        )
         return pace_conflict(refusal)
 
     # Create job_id early so we have it for the directory
@@ -2168,15 +2187,12 @@ def release_sync_upload_hold(job_id: str, uid: str = Depends(auth.get_current_us
 async def _sync_status_deadline(request: Request):
     # Set the context before FastAPI copies it into the synchronous auth worker.
     start = getattr(request.state, 'omi_request_started_monotonic', None)
-    budget = _status_read_budget(start)
+    budget = make_status_read_budget(start)
     if budget is None:
         yield None
         return
-    token = set_request_deadline(budget.deadline - time.monotonic())
-    try:
+    with request_deadline_at(budget.deadline):
         yield budget
-    finally:
-        reset_request_deadline(token)
 
 
 @router.get("/v2/sync-local-files/{job_id}", response_model=SyncJobStatusResponse, response_model_exclude_none=True)
@@ -2199,21 +2215,15 @@ def get_sync_job_status(
     return status_receipt(_read_sync_job_status(job_id, uid, x_omi_custody_repair_protocol, budget=budget))
 
 
-def _status_read_budget(start: float | None) -> ArtifactReadBudget | None:
-    # ops_kill: 0 restores the SDK defaults. Keep configuration below the 30s GET cutoff.
-    try:
-        seconds = float(os.getenv('SYNC_STATUS_READ_DEADLINE_SECONDS', '8'))
-    except ValueError:
-        seconds = 8
-    if seconds == 0:
-        return None
-    if not 0 < seconds < 30:
-        seconds = 8
-    return ArtifactReadBudget((start if start is not None else time.monotonic()) + seconds, 0, 0)
-
-
 def _read_sync_job_status(job_id: str, uid: str, x_omi_custody_repair_protocol: Optional[str], *, budget=None):
     try:
+        if job_id.startswith(RECORDING_PART_PREFIX):
+            from utils.batch_pipeline import recording_parts
+
+            receipt = recording_parts.status(uid, job_id)
+            if receipt is None:
+                raise HTTPException(status_code=404, detail='Recording unavailable')
+            return receipt
         if job_id.startswith(GO_BATCH_STATUS_PREFIX):
             return read_go_sync_job_status(job_id, uid, artifact_retry=x_omi_custody_repair_protocol == '1')
         if not job_id.startswith('bp_'):
@@ -2603,6 +2613,24 @@ async def _record_demand_playback_outcome(request: Request, response) -> None:
     record_demand_playback_outcome(payload, None if response is None else response.body)
 
 
+async def _await_build_holding_lock(lock_key: str, lock_token: str, build_coro):
+    """Await a background audio build; if cancelled while running, release the lock when the build ends."""
+    build_task = asyncio.ensure_future(build_coro)
+    try:
+        return await asyncio.shield(build_task)
+    except asyncio.CancelledError:
+
+        def _release_when_done(finished_task) -> None:
+            try:
+                finished_task.exception()
+            except (asyncio.CancelledError, Exception):
+                pass
+            submit_with_context(db_executor, release_job_run_lock, lock_key, lock_token)
+
+        build_task.add_done_callback(_release_when_done)
+        raise
+
+
 async def _handle_audio_merge_job(request: Request, task_retry_count: int):
     from database.legal_holds import (
         DestructiveOperationInProgress,
@@ -2664,6 +2692,7 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
     if not lock_token:
         return JSONResponse(status_code=409, content={'status': 'locked'})
 
+    release_lock = True
     try:
         if await run_blocking(db_executor, should_skip_background_account_mutation, uid):
             return JSONResponse(status_code=200, content={'status': 'skipped', 'reason': 'account_cutover'})
@@ -2687,18 +2716,26 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
 
         try:
             with PLAYBACK_BUILD_SECONDS.labels('file').time() if playback_on_demand() else nullcontext():
-                mp3_data = await run_blocking(
-                    sync_executor,
-                    sync_playback.build_playback_artifact,
-                    uid,
-                    conversation_id,
-                    timestamps,
-                    **(
-                        {'source_fingerprint': payload.get('source_fingerprint')}
-                        if payload.get('source_fingerprint')
-                        else {}
-                    ),
-                )
+                try:
+                    mp3_data = await _await_build_holding_lock(
+                        lock_key,
+                        lock_token,
+                        run_blocking(
+                            postprocess_executor,
+                            sync_playback.build_playback_artifact,
+                            uid,
+                            conversation_id,
+                            timestamps,
+                            **(
+                                {'source_fingerprint': payload.get('source_fingerprint')}
+                                if payload.get('source_fingerprint')
+                                else {}
+                            ),
+                        ),
+                    )
+                except asyncio.CancelledError:
+                    release_lock = False
+                    raise
         except PlaybackSourceChanged:
             return await _refuse_changed_playback_source(payload)
         except FileNotFoundError:
@@ -2790,7 +2827,8 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
         logger.debug(f'audio_merge: built artifact conv={conversation_id} file={audio_file_id} size={len(mp3_data)}')
         return JSONResponse(status_code=200, content={'status': 'done'})
     finally:
-        await run_blocking(db_executor, release_job_run_lock, lock_key, lock_token)
+        if release_lock:
+            await run_blocking(db_executor, release_job_run_lock, lock_key, lock_token)
 
 
 async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
@@ -2820,6 +2858,7 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
             return JSONResponse(status_code=200, content={'status': 'superseded'})
         return JSONResponse(status_code=409, content={'status': 'locked'})
 
+    release_lock = True
     try:
         if await run_blocking(db_executor, should_skip_background_account_mutation, uid):
             return JSONResponse(status_code=200, content={'status': 'skipped', 'reason': 'account_cutover'})
@@ -2892,17 +2931,29 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
 
         try:
             with PLAYBACK_BUILD_SECONDS.labels('conversation').time() if demand else nullcontext():
-                mp3_size, spans = await run_blocking(
-                    sync_executor,
-                    playback_build.ensure_conversation_artifact,
-                    uid,
-                    conversation_id,
-                    audio_files,
-                    started_at_ts,
-                    artifact_fingerprint,
-                    strict_sources=demand,
-                    **({'conversation': conversation} if conversation.get('recording_pieces') is not None else {}),
-                )
+                try:
+                    mp3_size, spans = await _await_build_holding_lock(
+                        lock_key,
+                        lock_token,
+                        run_blocking(
+                            postprocess_executor,
+                            playback_build.ensure_conversation_artifact,
+                            uid,
+                            conversation_id,
+                            audio_files,
+                            started_at_ts,
+                            artifact_fingerprint,
+                            strict_sources=demand,
+                            **(
+                                {'conversation': conversation}
+                                if conversation.get('recording_pieces') is not None
+                                else {}
+                            ),
+                        ),
+                    )
+                except asyncio.CancelledError:
+                    release_lock = False
+                    raise
             captured_duration = round(sum(s['len'] for s in spans), 3)
             wall_duration = round(spans[-1]['wall_offset'] + spans[-1]['len'], 3)
             await run_blocking(
@@ -3041,7 +3092,8 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
         )
         return JSONResponse(status_code=200, content={'status': 'done'})
     finally:
-        await run_blocking(db_executor, release_job_run_lock, lock_key, lock_token)
+        if release_lock:
+            await run_blocking(db_executor, release_job_run_lock, lock_key, lock_token)
 
 
 @router.post('/v2/cap-hold-recovery/sweep', include_in_schema=False)

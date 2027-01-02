@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 )
@@ -52,7 +53,7 @@ func HidesPaymentLinks(f PlayFacts) bool {
 	return f.ModePlay || f.InCohort
 }
 
-// PaymentLink is the link a detail response carries: none for a Play client, otherwise the
+// PaymentLink is the link a v1 response carries: none for a Play client, otherwise the
 // stored link with the viewer as client reference.
 func PaymentLink(stored *string, hidden bool, viewer string) *string {
 	if stored == nil || *stored == "" {
@@ -61,6 +62,41 @@ func PaymentLink(stored *string, hidden bool, viewer string) *string {
 	if hidden {
 		return nil
 	}
-	link := *stored + "?client_reference_id=uid_" + viewer
+	if viewer == "" {
+		return stored
+	}
+	base, fragment, hasFragment := strings.Cut(*stored, "#")
+	_, query, hasQuery := strings.Cut(base, "?")
+	for field := range strings.SplitSeq(query, "&") {
+		key, _, _ := strings.Cut(field, "=")
+		if key == "client_reference_id" {
+			return stored
+		}
+	}
+	if !hasQuery {
+		base += "?"
+	} else if query != "" {
+		base += "&"
+	}
+	link := base + "client_reference_id=uid_" + queryValue(viewer)
+	if hasFragment {
+		link += "#" + fragment
+	}
 	return &link
+}
+
+func queryValue(value string) string {
+	var b strings.Builder
+	for i := range len(value) {
+		c := value[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', strings.IndexByte("-._~", c) >= 0:
+			b.WriteByte(c)
+		case c == ' ':
+			b.WriteByte('+')
+		default:
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
 }

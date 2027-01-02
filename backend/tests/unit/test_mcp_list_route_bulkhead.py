@@ -198,6 +198,7 @@ def test_marker_failure_identifies_failed_rpc(client_factory, page_store, operat
     _assert_list_unavailable(client.get('/v1/mcp/conversations', params={'limit': 25}))
 
     assert failed.call_count == 2
+    assert [call.kwargs['timeout'] for call in failed.call_args_list] == [2, 2]
     event = _failure_event(capsys)
     assert event['operation'] == f'marker_{operation}' and event['reason'] == 'firestore_deadline'
     assert event['limit'] == 25 and event['paging'] == 'first'
@@ -230,7 +231,7 @@ def test_later_marker_batch_timeout_withholds_unverified_suffix(
 
     _assert_list_unavailable(client.get('/v1/mcp/conversations', params=params))
 
-    assert marker_stream.call_count == 3
+    assert [call.kwargs['timeout'] for call in marker_stream.call_args_list] == [2, 2, 4]
     event = _failure_event(capsys)
     assert event['operation'] == 'marker_query' and event['reason'] == 'firestore_deadline'
     assert event['checked_before_failure'] == 30 and event['handler_entered'] is True
@@ -259,10 +260,70 @@ def test_source_timeout_on_non_transcript_page_is_distinct_from_marker_timeout(
     _assert_list_unavailable(client.get('/v1/mcp/conversations', params={'limit': 200}))
 
     marker_stream.assert_called_once()
-    assert store.get_all.call_count == 2
+    assert [call.kwargs['timeout'] for call in store.get_all.call_args_list] == [2, 4]
     event = _failure_event(capsys)
     assert event['operation'] == 'source_batch_get' and event['reason'] == 'firestore_deadline'
     assert event['limit'] == 200 and event['transcript'] is False
+
+
+@pytest.mark.parametrize('complete', [True, False])
+def test_source_retry_requires_both_snapshots_and_rechecks_deletions(
+    client_factory, page_store, marker_stream, monkeypatch, complete
+):
+    store, cards, markers = page_store
+    cards.stream.return_value[0].to_dict = lambda: {
+        'created_at': _CREATED_AT,
+        'status': 'completed',
+        'v3_recording_ids': ['recording'],
+    }
+    cards.document.side_effect = lambda rid: SimpleNamespace(id=rid, path='conversations/' + rid)
+    markers.document.side_effect = lambda rid: SimpleNamespace(id=rid, path='deleted_conversations/' + rid)
+    monkeypatch.setattr(media_disclosure, 'get_firestore_client', lambda: store)
+    # The card is deleted between the initial scan and disclosure.
+    marker_stream.side_effect = [[], [SimpleNamespace(id='0')]]
+
+    def load(refs, **kwargs):
+        assert [ref.path for ref in refs] == ['conversations/recording', 'deleted_conversations/recording']
+        if kwargs['timeout'] < 3:
+            raise DeadlineExceeded('slow source pair')
+        return [SimpleNamespace(reference=ref, exists=False) for ref in (refs if complete else refs[:1])]
+
+    store.get_all.side_effect = load
+    client = client_factory(seconds_ago=0, executor=_ImmediateExecutor(), budget_seconds=24)
+    response = client.get('/v1/mcp/conversations', params={'limit': 100, 'offset': 20})
+
+    assert [call.kwargs['timeout'] for call in store.get_all.call_args_list] == [2, 4]
+    if not complete:
+        _assert_list_unavailable(response)
+        return
+    assert response.status_code == 200, response.text
+    assert [card['id'] for card in response.json()] == [str(i) for i in range(1, 10)]
+    assert marker_stream.call_count == 2
+
+
+@pytest.mark.usefixtures('nothing_deleted')
+def test_marker_query_retry_only_extends_the_failed_batch(client_factory, page_store, marker_stream):
+    _, cards, _ = page_store
+    cards.stream.return_value = [
+        SimpleNamespace(id=str(i), update_time=None, to_dict=lambda: {'created_at': _CREATED_AT, 'status': 'completed'})
+        for i in range(40)
+    ]
+
+    def query(**kwargs):
+        if marker_stream.call_count <= 2:
+            if kwargs['timeout'] < 3:
+                raise DeadlineExceeded('slow marker query')
+            return [SimpleNamespace(id='0')]
+        return [SimpleNamespace(id='39')]
+
+    marker_stream.side_effect = query
+    client = client_factory(seconds_ago=0, executor=_ImmediateExecutor(), budget_seconds=24)
+    response = client.get('/v1/mcp/conversations', params={'limit': 50, 'offset': 0})
+
+    assert [call.kwargs['timeout'] for call in marker_stream.call_args_list] == [2, 4, 2]
+    assert response.status_code == 200, response.text
+    assert [card['id'] for card in response.json()] == [str(i) for i in range(1, 39)]
+    assert 'X-Omi-List-Truncated' not in response.headers
 
 
 # Only the downstream media disclosure lookup is stubbed. The page still checks marker_stream.

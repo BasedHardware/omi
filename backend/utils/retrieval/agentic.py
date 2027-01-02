@@ -78,7 +78,7 @@ from utils.device_tools import (
     build_device_tools,
     device_tool_timeout_for_stream_budget,
 )
-from utils.retrieval.tool_result_boundaries import preserve_chat_memory_tool_result_boundary
+from utils.retrieval.tool_result_boundaries import bound_tool_result, preserve_chat_memory_tool_result_boundary
 from utils.retrieval.turn_refs import initialize_turn_refs
 from utils.retrieval.safety import (
     AgentSafetyGuard,
@@ -94,7 +94,12 @@ from utils.observability.fallback import record_fallback
 from utils.llm.byok_errors import handle_llm_error_async
 from utils.llm.clients import get_llm, num_tokens_from_string
 from utils.llm.usage_tracker import reset_usage_context, set_usage_context
-from utils.llm.chat import _get_agentic_qa_prompt, get_current_datetime_block, get_user_timezone
+from utils.llm.chat import (
+    _get_agentic_qa_prompt,
+    get_current_datetime_block,
+    get_user_timezone,
+    load_untrusted_context_block,
+)
 from utils.executors import run_blocking, db_executor, start_background_task
 from utils.retrieval.transcript_recall import (
     TRANSCRIPT_RECALL_INSTRUCTIONS,
@@ -112,10 +117,6 @@ from utils.chat_followup import (
     FollowUpTailStreamFilter,
     split_followup_tail,
 )
-from database.redis_db import get_cached_user_geolocation
-from database.users import get_user_location_context_consent
-from models.geolocation import Geolocation
-from utils.conversations.location import async_get_google_maps_city
 import logging
 
 try:
@@ -559,7 +560,10 @@ async def execute_independent_tool_calls(
             logger.error('Safety Guard blocked due to context size: %s', error)
             await callback.end()
             return None
-        tool_results.append(result_factory(call, result))
+        # Bounded here, after the status checks above, so error text is quoted too. First-party
+        # reads keep their own limits; app, MCP, web and device output is also capped.
+        max_chars = None if tool_name in STANDARD_TOOL_NAMES and tool_name not in DEVICE_TOOL_NAMES else 8000
+        tool_results.append(result_factory(call, bound_tool_result(tool_name, result, max_chars=max_chars)))
 
     if stub is not None:
         for call in tool_calls[len(validated) :]:
@@ -775,25 +779,6 @@ def _inject_current_datetime(anthropic_messages: list, datetime_block: str) -> l
         return anthropic_messages
     anthropic_messages.append({"role": "user", "content": datetime_block})
     return anthropic_messages
-
-
-async def get_mobile_city(uid: str, platform: Optional[str]) -> Optional[str]:
-    if platform is None or platform.strip().lower() not in {'ios', 'android'}:
-        return None
-    try:
-        consent = await run_blocking(db_executor, get_user_location_context_consent, uid)
-        if consent is None or not consent.is_active():
-            return None
-        geolocation = await run_blocking(db_executor, get_cached_user_geolocation, uid)
-        if not geolocation:
-            return None
-        validated_geolocation = Geolocation.model_validate(geolocation)
-        return await async_get_google_maps_city(validated_geolocation.latitude, validated_geolocation.longitude)
-    except (KeyError, TypeError, ValueError):
-        return None
-    except Exception as error:
-        logger.warning('Mobile city context unavailable error_type=%s', type(error).__name__)
-        return None
 
 
 # ---------------------------------------------------------------------------
@@ -1255,6 +1240,7 @@ async def execute_agentic_chat_stream(
     client_kind: Optional[ClientKind] = None,
     current_datetime_block: Optional[str] = None,
     tz: Optional[str] = None,
+    location: Optional[Any] = None,
     setup_deadline_at: Optional[float] = None,
     device_tool_names: Optional[set] = None,
     shaped_invocation: bool = False,
@@ -1307,9 +1293,19 @@ async def execute_agentic_chat_stream(
             gateway_feature_mode = should_route_chat_agent_through_gateway()
             logger.debug('Chat agent live runner=openai gateway_lane=%s', gateway_feature_mode)
             tz = tz or await run_blocking(db_executor, get_user_timezone, uid)
-            city = await get_mobile_city(uid, platform) if current_datetime_block is None else None
             system_prompt = await load_legacy_prompt_for_surface(
                 _get_agentic_qa_prompt,
+                uid,
+                app,
+                messages,
+                context=context,
+                tz=tz,
+                platform=platform,
+                blocking=run_blocking,
+            )
+
+            untrusted_context = await load_legacy_prompt_for_surface(
+                load_untrusted_context_block,
                 uid,
                 app,
                 messages,
@@ -1412,13 +1408,6 @@ an additional save is not an update. Do not claim a write after a tool error.
 
     system_prompt += TRANSCRIPT_RECALL_INSTRUCTIONS
 
-    # Instruct the model to use fetch_url_tool for any direct URL in the conversation.
-    system_prompt += """
-
-<url_fetching_instructions>
-You have fetch_url_tool available. When the user shares any URL (starting with http:// or https://), you MUST call fetch_url_tool to read its content before responding. Never say you cannot browse, visit, or read a URL. Always attempt to fetch it first.
-</url_fetching_instructions>"""
-
     # The typed lanes almost never end an answer with a question, so a turn that
     # had an obvious next hop still ends the session. The tail is stripped from
     # the visible text below and delivered as one structured chip instead.
@@ -1494,8 +1483,9 @@ user chose not to send; acknowledge that rather than retrying.
     # Keep the request clock out of the cached system prefix.
     anthropic_messages = _messages_to_anthropic(messages)
     anthropic_messages = _with_continuation_contract(anthropic_messages)
+    datetime_block = current_datetime_block or get_current_datetime_block(uid, tz=tz, location=location)
     anthropic_messages = _inject_current_datetime(
-        anthropic_messages, current_datetime_block or get_current_datetime_block(uid, tz=tz, location=city)
+        anthropic_messages, '\n\n'.join(part for part in (datetime_block, untrusted_context) if part)
     )
 
     conversations_collected = []

@@ -49,7 +49,7 @@ export LC_ALL=${LC_ALL:-en_US.UTF-8}
 rm -f "$data.log"
 # A free port chosen by the kernel, then handed to Postgres. The socket stays in the data
 # directory so two servers never share a path.
-port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+port=$(python3 "$(dirname "$0")/reserve-test-port.py" "$$")
 "$bin/pg_ctl" -D "$data" -w -l "$data/server.log" \
     -o "-p $port -c listen_addresses=127.0.0.1 -c unix_socket_directories=$data -c fsync=off -c max_connections=300" \
     start >/dev/null || { cat "$data/server.log" >&2; exit 1; }

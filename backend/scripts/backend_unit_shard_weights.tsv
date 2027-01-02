@@ -925,7 +925,6 @@ tests/unit/test_conversation_features_prompt_cache.py	2.9
 tests/unit/test_live_session_transcript_outcome.py	2.8
 tests/unit/test_firestore_attribution_charts.py	2.8
 tests/unit/test_reliability_experiment_live_words_cascade.py	2.8
-tests/unit/test_batch_pipeline_followup_recent.py	2.8
 tests/unit/test_llm_gateway_idempotency.py	2.8
 tests/unit/test_memory_replace_policy.py	2.8
 tests/unit/test_daily_summary_paged.py	2.8
@@ -1135,7 +1134,6 @@ tests/unit/test_live_speaker_validation.py	2.4
 tests/unit/test_batch_parked_language_recovery.py	2.4
 tests/unit/test_transcript_segment.py	2.4
 tests/unit/test_record_wal_duplicate_shadow_gate.py	2.4
-tests/unit/test_batch_pipeline_shadow_busy.py	2.4
 tests/unit/test_structured_salience.py	2.4
 tests/unit/test_pipeline_lab_core_worktrees.py	2.4
 tests/unit/test_bpp_generation_memo.py	2.4
@@ -1196,7 +1194,6 @@ tests/unit/test_batch_admission_deadline.py	2.3
 tests/unit/test_sync_job_retention.py	2.3
 tests/unit/test_retention_contract.py	2.3
 tests/unit/test_conversation_smart_merge_audit_sdk.py	2.3
-tests/unit/test_first_week_forced_close.py	2.3
 tests/unit/test_pusher_creator_filter_first.py	2.3
 tests/unit/test_pipeline_sim.py	2.3
 tests/unit/test_llm_gateway_image_ownership_handoff.py	2.3
@@ -1288,7 +1285,6 @@ tests/unit/test_dream_judge.py	2.1
 tests/unit/test_jobstore_index_selection.py	2.1
 tests/unit/test_legacy_memory_surface_inventory.py	2.1
 tests/unit/test_fair_use_async.py	2.1
-tests/unit/test_batch_pipeline_followup_push.py	2.1
 tests/unit/test_batch_pipeline_validation_disposition.py	2.1
 tests/unit/test_memory_outbox_worker.py	2.1
 tests/unit/test_direct_transcript_search.py	2.1
@@ -1440,7 +1436,6 @@ tests/unit/test_resolve_agent_vm_sha_release.py	2.0
 tests/unit/test_search_conversations_malformed_person.py	2.0
 tests/unit/test_shared_ns2_legacy_isolation_readiness.py	2.0
 tests/unit/test_space_keys.py	2.0
-tests/unit/test_static_map_error_sanitization.py	2.0
 tests/unit/test_sync_file_paths_filename_none.py	2.0
 tests/unit/test_sync_opus_decode.py	2.0
 tests/unit/test_sync_pcm_decode.py	2.0

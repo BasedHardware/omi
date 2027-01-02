@@ -919,7 +919,7 @@
                 "groupBys": [
                   "resource.label.matched_url_path_rule"
                 ],
-                "perSeriesAligner": "ALIGN_NONE",
+                "perSeriesAligner": "ALIGN_DELTA",
                 "preprocessor": "none",
                 "projectName": "based-hardware",
                 "view": "FULL"
@@ -980,7 +980,7 @@
                 "groupBys": [
                   "resource.label.matched_url_path_rule"
                 ],
-                "perSeriesAligner": "ALIGN_NONE",
+                "perSeriesAligner": "ALIGN_DELTA",
                 "preprocessor": "none",
                 "projectName": "based-hardware",
                 "view": "FULL"
@@ -1070,7 +1070,8 @@
                 "uid": "deuxlwt1d569sb"
               },
               "queryText": "resource.type=\"k8s_container\"\nresource.labels.namespace_name=\"prod-omi-backend\"\nseverity>=ERROR",
-              "refId": "A"
+              "refId": "A",
+              "projectId": "based-hardware"
             }
           ],
           "title": "GKE Errors (Last 1h)",
@@ -1097,30 +1098,6 @@
                   {
                     "id": "displayName",
                     "value": "backend-listen"
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byFrameRefID",
-                  "options": "B"
-                },
-                "properties": [
-                  {
-                    "id": "displayName",
-                    "value": "diarizer"
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byFrameRefID",
-                  "options": "C"
-                },
-                "properties": [
-                  {
-                    "id": "displayName",
-                    "value": "deepgram"
                   }
                 ]
               }
@@ -1151,23 +1128,8 @@
                 "uid": "deuxlwt1d569sb"
               },
               "queryText": "resource.type=\"k8s_container\"\nresource.labels.container_name=\"backend-listen\"\nseverity>=ERROR",
-              "refId": "A"
-            },
-            {
-              "datasource": {
-                "type": "googlecloud-logging-datasource",
-                "uid": "deuxlwt1d569sb"
-              },
-              "queryText": "resource.type=\"k8s_container\"\nresource.labels.container_name=\"diarizer\"\nseverity>=ERROR",
-              "refId": "B"
-            },
-            {
-              "datasource": {
-                "type": "googlecloud-logging-datasource",
-                "uid": "deuxlwt1d569sb"
-              },
-              "queryText": "resource.type=\"k8s_container\"\nresource.labels.container_name=\"deepgram-engine\"\nseverity>=ERROR",
-              "refId": "C"
+              "refId": "A",
+              "projectId": "based-hardware"
             }
           ],
           "title": "Errors by GKE Service",
@@ -1201,18 +1163,19 @@
                 "uid": "deuxlwt1d569sb"
               },
               "queryText": "resource.type=\"k8s_container\"\nresource.labels.namespace_name=\"prod-omi-backend\"\n(textPayload=~\"Error\" OR textPayload=~\"Exception\" OR textPayload=~\"Traceback\" OR severity>=ERROR)",
-              "refId": "A"
+              "refId": "A",
+              "projectId": "based-hardware"
             }
           ],
           "title": "GKE Error Logs (Exceptions & Tracebacks)",
           "type": "logs"
         }
       ],
-      "title": "GKE Services (backend-listen, diarizer, deepgram)",
+      "title": "GKE Services (backend-listen)",
       "type": "row"
     }
   ],
-  "refresh": "30s",
+  "refresh": "",
   "schemaVersion": 39,
   "tags": [
     "backend",

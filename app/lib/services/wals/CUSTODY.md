@@ -41,8 +41,12 @@ A clean completion with `reason_code: conversation_deleted` ends retries and kee
 Non-storage receipts preserve existing evidence and never authorize retention or Free up space cleanup.
 
 Flutter verifies the dispatched digest before cleanup. Native Android verifies it under the batch lock.
-A 409 `record_capture_conflict` defers that file for 24 hours. Dead or expired jobs and 404/410
-clear both native job handles and leave the audio for a fresh upload.
+In the Android background worker a 409 defers that file for 24 hours across restarts, even with an
+unreadable body. Only `sync_content_in_progress` keeps the normal short retry. Dead or expired jobs and 404/410 clear both native job handles and leave the audio for a
+fresh upload. A polled `kept_on_device` also clears them and keeps the file for on-device transcription.
+
+`covered` is not proof of stored bytes: the server also sends it when only the transcript covers the
+audio. That is why `stored` alone allows cleanup.
 
 There are exactly three audio paths:
 
@@ -155,8 +159,10 @@ provider's scan: keeping that dependency would strand overflow once Home becomes
    retention successfully. Only the existing retention policy deletes bytes. The existing
    saved-transcript confirmation for a captured Live Custom STT session continues to honor
    the user's upload choice. Unknown/false keeps the existing confirmation behavior.
-   `WAL Custody Audit` records aggregate per-frame audit agreement, disagreement, unknown
-   proof and persisted receipt releases by build.
+   Phones with that flag on count each WAL's audit result (`agree`, `disagree`, `digest_mismatch`,
+   `unknown`) and each persisted receipt release, and send the counts to the fleet beacon
+   (`custody_audit_fleet.dart`, [contract](../../../../backend/telemetry/README.md#wal-custody-audit)).
+   PostHog receives nothing. Counting never delays or changes a release.
 3. **Owner before anything.** A WAL's `ownerUid` is set before it is listed, played, uploaded or
    deleted. Watch copies take the owner from their iPhone receipt.
    Native batch and overflow writers receive a directory with a durable account receipt before
@@ -515,10 +521,12 @@ The upload gate applies the response body's `retry_after_seconds` to that record
 using the WAL upload group (conversation, session, batch family, location).
 Each refused file uses the larger of Retry-After and the body hint, doubling
 on repeated refusals up to 24 hours. The signed-in account's waits survive
-restart. A typed 409 privacy or BYOK refusal parks the file immediately. A new
-409 `record_capture_conflict` instead allows one retry of the submitted file
-after 24 hours. The server checks ownership and coverage again on every attempt.
-Only those explicit 409 refusals park a file. A 503 is temporary: at least 72 hours
+restart. A typed 409 privacy refusal parks the file immediately. A new
+409 `record_capture_conflict` or `record_capture_byok_conflict` instead allows one
+retry of the submitted file after 24 hours: the owner can turn their own key off.
+The server checks ownership, keys and coverage again on every attempt.
+Only an explicit privacy 409 parks a file. An own-key park
+left by an earlier build stays. A 503 is temporary: at least 72 hours
 after the first refusal it moves the submitted file to one retry every 24 hours.
 Any subsequent 503 keeps that
 daily delay. A request consisting entirely of daily probes does not extend

@@ -231,3 +231,28 @@ func TestLatestNoticeWins(t *testing.T) {
 		t.Fatalf("latest policy lost: refused=%v token=%q err=%v", refused, token, err)
 	}
 }
+
+func TestAccountErased(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	check := func(sql string, want bool) {
+		t.Helper()
+		if _, err := s.pool.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.AccountErased(ctx, "owner"); err != nil || got != want {
+			t.Fatalf("AccountErased = %t, %v, want %t", got, err, want)
+		}
+	}
+	check(`INSERT INTO queue_tenants(uid) VALUES ('owner');
+		INSERT INTO session_privacy_purges(uid) VALUES ('other')`, true)
+	check(`INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s) VALUES ('owner','s',1,2)`, false)
+	check(`DELETE FROM sessions WHERE uid='owner'`, true)
+	// Silent chunks have no parent session and must independently block completion.
+	check(`INSERT INTO session_chunks(uid,chunk_key,capture_start_s,capture_end_s,state)
+		VALUES ('owner','chunk',1,2,'silent')`, false)
+	check(`DELETE FROM session_chunks WHERE uid='owner'`, true)
+	check(`INSERT INTO session_privacy_purges(uid,conversation_id) VALUES ('owner',''),('owner','conv')`, false)
+	check(`UPDATE session_privacy_purges SET finished_at=now() WHERE uid='owner' AND conversation_id=''`, false)
+	check(`UPDATE session_privacy_purges SET finished_at=now() WHERE uid='owner'`, true)
+}

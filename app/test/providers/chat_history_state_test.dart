@@ -414,4 +414,64 @@ void main() {
     expect(provider.historyProblem, isNull);
     expect(provider.greetings, 1);
   });
+
+  test('an empty main thread replaces the saved copy instead of showing it', () async {
+    SharedPreferencesUtil().cachedMessages = [message('deleted-elsewhere')];
+    final provider = MessageProvider(sessionsApi: FakeSessions())
+      ..legacyMessagesLoader = ({appId, dropdownSelected = false}) async => [];
+    addTearDown(provider.dispose);
+
+    await provider.refreshMessages();
+
+    expect(provider.messages, isEmpty);
+    expect(provider.hasCachedMessages, isFalse);
+    expect(SharedPreferencesUtil().cachedMessages, isEmpty);
+  });
+
+  test('clearing the main thread clears its saved copy', () async {
+    SharedPreferencesUtil().cachedMessages = [message('old')];
+    final provider = MessageProvider(sessionsApi: FakeSessions())
+      ..clearChatOverride = ({appId, chatSessionId}) async => [];
+    addTearDown(provider.dispose);
+    provider.setMessagesFromCache();
+
+    await provider.clearChat();
+
+    expect(provider.messages, isEmpty);
+    expect(provider.hasCachedMessages, isFalse);
+    expect(SharedPreferencesUtil().cachedMessages, isEmpty);
+  });
+
+  test('a history read or clear that finishes after sign-out is dropped', () async {
+    final read = Completer<List<ServerMessage>>();
+    final cleared = Completer<List<ServerMessage>>();
+    final provider = MessageProvider(sessionsApi: FakeSessions())
+      ..legacyMessagesLoader = (({appId, dropdownSelected = false}) => read.future)
+      ..clearChatOverride = ({appId, chatSessionId}) => cleared.future;
+    addTearDown(provider.dispose);
+
+    final refreshing = provider.refreshMessages();
+    provider.clearUserData();
+    read.complete([message('first-account')]);
+    await refreshing;
+    expect(provider.messages, isEmpty);
+    expect(provider.isLoadingMessages, isFalse);
+    expect(SharedPreferencesUtil().cachedMessages, isEmpty);
+
+    final clearing = provider.clearChat();
+    provider.clearUserData();
+    SharedPreferencesUtil().cachedMessages = [message('second-account')];
+    cleared.complete([message('first-account-greeting')]);
+    await clearing;
+    expect(provider.messages, isEmpty);
+    expect(provider.isClearingChat, isFalse);
+    expect(SharedPreferencesUtil().cachedMessages.single.id, 'second-account');
+
+    final handoffRead = Completer<List<ServerMessage>>();
+    provider.legacyMessagesLoader = (({appId, dropdownSelected = false}) => handoffRead.future);
+    final reading = provider.readNewestMessages();
+    provider.clearUserData();
+    handoffRead.complete([message('first-account-handoff')]);
+    expect(await reading, isNull);
+  });
 }

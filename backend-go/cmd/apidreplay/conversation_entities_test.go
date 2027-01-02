@@ -14,6 +14,7 @@ import (
 )
 
 func TestConversationEntities(t *testing.T) {
+	t.Parallel()
 	t.Helper()
 	records := pythonRecords(t)
 	replay(t, unpackCases(t, "conversation-entities"), func(t *testing.T, e env) apix.Unit {

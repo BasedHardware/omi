@@ -28,6 +28,10 @@ import java.util.concurrent.TimeUnit
 class LimitlessFlashDrainEngine(
     private val context: Context,
     private val writer: LimitlessBatchAudioWriter,
+    private val transmit: (String, String, String, ByteArray, (Result<Unit>) -> Unit) -> Unit =
+        { address, service, characteristic, data, reply ->
+            OmiBleManager.instance.writeCharacteristic(address, service, characteristic, data, reply)
+        },
 ) {
     companion object {
         private const val TAG = "OmiBle.LimitlessDrain"
@@ -56,10 +60,12 @@ class LimitlessFlashDrainEngine(
         Log.w(TAG, "dropped fragment outside its message: seq=$seq numFrags=$numFrags")
     }
     private var endPage = 0
-    private var maxSeenPageIndex = -1
+    private var nextPageIndex = 0
     private var lastAppendedPageIndex = -1
     private var lastAckedPageIndex = -1
     private var pagesSinceAck = 0
+    private var pendingAck: Any? = null
+    private var finishReason: String? = null
     private var lastPageAtMs = 0L
     private var cycleTask: ScheduledFuture<*>? = null
     private var statusTimeoutTask: ScheduledFuture<*>? = null
@@ -159,7 +165,7 @@ class LimitlessFlashDrainEngine(
         val address = deviceAddress ?: run { phase = Phase.IDLE; return }
         fragments.clear()
         endPage = state.newestFlashPage
-        maxSeenPageIndex = -1
+        nextPageIndex = state.oldestFlashPage
         lastAppendedPageIndex = -1
         lastAckedPageIndex = -1
         pagesSinceAck = 0
@@ -179,7 +185,14 @@ class LimitlessFlashDrainEngine(
 
     private fun processFlashPage(page: LimitlessProtocol.FlashPage) {
         lastPageAtMs = System.currentTimeMillis()
-        val index = page.index ?: return
+        if (phase != Phase.DRAINING || finishReason != null) return
+        // ACKs are cumulative. Leave the rest on flash for the next drain.
+        val index = page.index
+        if (index == null || index > nextPageIndex) {
+            finishDrain("page_gap")
+            return
+        }
+        if (index < nextPageIndex) return // already appended
 
         if (page.opusFrames.isNotEmpty()) {
             if (!writer.append(page.opusFrames, page.timestampMs)) {
@@ -188,8 +201,7 @@ class LimitlessFlashDrainEngine(
                 return
             }
         }
-        lastAppendedPageIndex = maxOf(lastAppendedPageIndex, index)
-        maxSeenPageIndex = maxOf(maxSeenPageIndex, index)
+        lastAppendedPageIndex = index
         pagesSinceAck++
 
         if (pagesSinceAck >= ACK_EVERY_PAGES) {
@@ -198,8 +210,10 @@ class LimitlessFlashDrainEngine(
                 return
             }
         }
-        if (maxSeenPageIndex >= endPage) {
+        if (index >= endPage) {
             finishDrain("caught_up")
+        } else {
+            nextPageIndex = index + 1
         }
     }
 
@@ -209,15 +223,31 @@ class LimitlessFlashDrainEngine(
      *  must end the drain so those pages redeliver next cycle. */
     private fun ackWritten(): Boolean {
         val address = deviceAddress ?: return true
-        if (lastAppendedPageIndex <= lastAckedPageIndex) return true
+        if (pendingAck != null || lastAppendedPageIndex <= lastAckedPageIndex) return true
         if (!writer.sync()) {
             Log.w(TAG, "fsync failed — dropping ACK watermark, pages redrain next cycle")
             lastAppendedPageIndex = lastAckedPageIndex
             return false
         }
-        write(address, LimitlessProtocol.encodeAcknowledgeProcessedData(messageIndex++, ++requestId, lastAppendedPageIndex))
-        lastAckedPageIndex = lastAppendedPageIndex
-        pagesSinceAck = 0
+        // Pages can arrive while the cumulative ACK is in flight.
+        val token = Any()
+        pendingAck = token
+        val through = lastAppendedPageIndex
+        val count = pagesSinceAck
+        write(address, LimitlessProtocol.encodeAcknowledgeProcessedData(messageIndex++, ++requestId, through)) { result ->
+            if (pendingAck !== token) return@write
+            pendingAck = null
+            if (result.isFailure) {
+                lastAppendedPageIndex = lastAckedPageIndex
+                finishDrain("ack_failed")
+            } else {
+                lastAckedPageIndex = through
+                pagesSinceAck -= count
+                val reason = finishReason
+                if (reason != null) finishDrain(reason)
+                else if (pagesSinceAck >= ACK_EVERY_PAGES && !ackWritten()) finishDrain("fsync_failed")
+            }
+        }
         return true
     }
 
@@ -225,7 +255,10 @@ class LimitlessFlashDrainEngine(
         if (phase != Phase.DRAINING) return
         stallCheckTask?.cancel(false)
         stallCheckTask = null
+        finishReason = reason
         ackWritten()
+        if (pendingAck != null) return
+        finishReason = null
         val address = deviceAddress
         // Return the pendant to record-to-flash — unless batch mode was turned off
         // mid-drain, in which case the Dart connector owns the mode ({0,1}) and a
@@ -239,6 +272,8 @@ class LimitlessFlashDrainEngine(
     }
 
     private fun resetDrainState(reason: String) {
+        pendingAck = null
+        finishReason = null
         statusTimeoutTask?.cancel(false)
         stallCheckTask?.cancel(false)
         statusTimeoutTask = null
@@ -253,14 +288,15 @@ class LimitlessFlashDrainEngine(
 
     // ── IO helpers ──
 
-    private fun write(address: String, data: ByteArray) {
-        OmiBleManager.instance.writeCharacteristic(
+    private fun write(address: String, data: ByteArray, completion: ((Result<Unit>) -> Unit)? = null) {
+        transmit(
             address,
             limitlessServiceUuid(),
             limitlessTxCharUuid(),
             data,
         ) { result ->
             result.exceptionOrNull()?.let { Log.w(TAG, "TX write failed: ${it.message}") }
+            if (completion != null) executor.execute { completion(result) }
         }
     }
 

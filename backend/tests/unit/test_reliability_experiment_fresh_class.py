@@ -566,8 +566,8 @@ def test_admit_counts_a_unit_on_the_allowance_park_path_in_the_class_of_its_uplo
     source = ' '.join(inspect.getsource(admit).split())
     # The park path is still handed the unit's class (a unit the park declines is promoted), and is never
     # counted under the unit's own end: a parked row keeps its admitted class.
-    assert 'park_allowance=True, **item_ring' in source
-    assert "rule = 'unit_end' if promoted or (by_end and not park_allowance) else 'lane_start'" in source
+    assert 'park_allowance=True, **unit_ring' in source
+    assert "rule = 'unit_end' if by_end and not park_allowance else 'lane_start'" in source
     assert 'served_ring = ring if park_allowance else unit_ring' in source
 
 

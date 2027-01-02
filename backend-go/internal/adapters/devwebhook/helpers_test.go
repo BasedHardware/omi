@@ -94,8 +94,13 @@ type endpoint struct {
 
 func newEndpoint(t *testing.T, reply string, statuses ...int) *endpoint {
 	t.Helper()
+	return startEndpoint(t, httptest.NewTLSServer, reply, statuses...)
+}
+
+func startEndpoint(t *testing.T, serve func(http.Handler) *httptest.Server, reply string, statuses ...int) *endpoint {
+	t.Helper()
 	e := &endpoint{statuses: statuses, reply: reply}
-	e.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	e.server = serve(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
 			t.Error(err)

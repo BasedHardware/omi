@@ -190,6 +190,7 @@ class _Progress:
 def enrich_settled(
     uid: str, conversation_id: str, language: str, *, eager_revision: int | None = None, source_snapshot=None
 ) -> None:
+    from utils.conversations import generation_disclosure
     from utils.conversations.process_conversation import apply_settled_enrichment
 
     kwargs = {'source_snapshot': source_snapshot} if source_snapshot is not None else {}
@@ -217,6 +218,8 @@ def enrich_settled(
         # before tasks/memories may consume it (including while budget-paused).
         raise processing_hold.ProcessingDeferred('sync_hold', time.time() + 120)
     conversation = deserialize_conversation(row)
+    if not generation_disclosure.conversation_allowed(uid, conversation):
+        return
     progress = _Progress(uid, conversation_id, conversation, row)
     if eager_revision is not None:
         if row.get('id') != conversation_id or row.get('uid', uid) != uid or not row.get('summary_completed_at'):

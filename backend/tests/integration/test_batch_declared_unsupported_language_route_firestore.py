@@ -1,14 +1,13 @@
-"""Experiment declared_unsupported_language_route on a real Firestore (the emulator), off against on.
+"""A declared language Parakeet cannot serve takes the vendor route at admission, on a real Firestore (the emulator).
 
-Two accounts in one database upload the same audio through the real ``accept_upload``. Both are
-multilingual-profile users (recent live speech in Japanese) who declare Japanese and have no legacy sync.
-One is admitted to the experiment, the other is not.
+Accounts upload the same audio through the real ``accept_upload``. They are multilingual-profile users (recent
+live speech in Japanese) with no legacy sync. One declares Japanese; one holds a supported conversation pin and
+is classified on audio.
 
 Real: intake, the admission transaction, the scheduler's queues, the provider-STT outbox row, the vendor stage's
 custody protocol, the ordered merge, the projection into a conversation, encrypted staging, the language
 resolver. Synthetic: the two vendor HTTP calls (language detection and transcription), the object store, the
-wake transport, the funding answers for a probe and the experiment's rule (answered per account, as the flag
-store would). Identities and audio are synthetic; Firestore is loopback only.
+wake transport and the funding answers for a probe. Identities and audio are synthetic; Firestore is loopback only.
 """
 
 import json
@@ -25,7 +24,6 @@ import pytest
 
 pytestmark = pytest.mark.integration
 
-FLAG = 'declared_unsupported_language_route'
 JAPANESE_PROFILE = [{'en': 4, 'ja': 21}, {'ja': 33}, {'en': 17, 'ja': 30}]
 
 
@@ -44,7 +42,6 @@ def world(tmp_path, monkeypatch):
     if not os.getenv('FIRESTORE_EMULATOR_HOST', '').startswith(('127.0.0.1:', 'localhost:')):
         pytest.skip('owned loopback emulator required; no cloud fallback')
     import fakeredis
-    from config import reliability_experiments
     from database import _client, conversations, llm_usage
     from database.batch_pipeline_store import FirestoreStore
     from database.outbox_provider_stt import FirestoreProviderSttOutbox
@@ -64,7 +61,6 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setenv('BATCH_PIPELINE_PERCENT', '100')
     monkeypatch.setenv('MODULATE_API_KEY', 'synthetic-never-sent')
     for name in (
-        reliability_experiments.ENV,
         'BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED',
         'BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED',
         'BATCH_PIPELINE_LANGUAGE_INHERITANCE_ENABLED',
@@ -127,24 +123,8 @@ def world(tmp_path, monkeypatch):
     http.post.return_value = answer
     monkeypatch.setattr(batch_language.httpx, 'Client', Mock(return_value=http))
 
-    # The experiment's rule, per account, with the reads recorded.
-    admitted_accounts: set = set()
-    reads: list = []
-
-    def resolver(key, uid):
-        if key != FLAG:
-            return False  # other experiments read their own rules on this path; all off here
-        reads.append((key, uid))
-        return uid in admitted_accounts
-
-    async def warmer(uid):
-        return None
-
-    monkeypatch.setattr(reliability_experiments, '_resolver', resolver)
-    monkeypatch.setattr(reliability_experiments, '_warmer', warmer)
-
-    def account(*, admitted: bool, language='ja', conversation_language=None, profile=JAPANESE_PROFILE):
-        uid = f'synthetic-declared-{"on" if admitted else "off"}-{uuid4().hex}'
+    def account(*, language='ja', conversation_language=None, profile=JAPANESE_PROFILE):
+        uid = f'synthetic-declared-{uuid4().hex}'
         user = client.collection('users').document(uid)
         user.set(
             {
@@ -161,8 +141,6 @@ def world(tmp_path, monkeypatch):
             user.collection('conversations').document(conversation_id).set(
                 {'id': conversation_id, 'language': conversation_language, 'created_at': time.time()}
             )
-        if admitted:
-            admitted_accounts.add(uid)
         return uid, conversation_id
 
     async def upload(uid, conversation_id=None):
@@ -200,7 +178,6 @@ def world(tmp_path, monkeypatch):
         artifacts=artifacts,
         outbox=outbox,
         wakes=wakes,
-        reads=reads,
         self_gate=self_gate,
         account=account,
         upload=upload,
@@ -232,17 +209,17 @@ def gpu_leases(world, now):
 
 
 @pytest.mark.asyncio
-async def test_declared_japanese_goes_to_the_vendor_at_admission_when_on_and_to_the_gpu_as_multi_when_off(world):
+async def test_declared_japanese_goes_to_the_vendor_at_admission_and_a_supported_pin_to_the_gpu(world):
     from utils.batch_pipeline.merge import OrderedMerge
     from utils.batch_pipeline.projection import Projector
     from utils.batch_pipeline.provider_stt import ProviderSttStage
 
-    on_uid, _ = world.account(admitted=True)
-    off_uid, _ = world.account(admitted=False)
+    on_uid, _ = world.account()
+    off_uid, off_conversation = world.account(conversation_language='en')
     on = await world.upload(on_uid)
-    off = await world.upload(off_uid)
+    off = await world.upload(off_uid, off_conversation)
 
-    # --- Off (main): the declaration is dropped. 'multi' on the GPU route, and the unit is probed. ---
+    # --- A supported pin is not evidence: 'multi' on the GPU route, and the unit is probed. ---
     assert len(off.jobs) == 1
     job = off.jobs[0]
     assert job['policy']['stt_route'] == 'parakeet' and job['policy']['provider_reason'] == 'none'
@@ -253,7 +230,7 @@ async def test_declared_japanese_goes_to_the_vendor_at_admission_when_on_and_to_
     # The probe heard Japanese and froze it with the unit: this is the unit a GPU worker refuses.
     assert staged_language(world, job) == ('ja', 'audio_lid')
 
-    # --- On: the declaration is kept. Vendor route from admission, no probe, nothing for a GPU worker. ---
+    # --- The declaration is kept. Vendor route from admission, no probe, nothing for a GPU worker. ---
     assert len(on.jobs) == 1
     job = on.jobs[0]
     assert job['policy']['stt_route'] == 'provider'
@@ -269,14 +246,11 @@ async def test_declared_japanese_goes_to_the_vendor_at_admission_when_on_and_to_
     outbox_rows = list(world.client.collection(f'{world.store.namespace}_provider_stt_outbox').stream())
     assert [row.id for row in outbox_rows] == on.segments and outbox_rows[0].to_dict()['owner_id'] == on_uid
 
-    # The rule was read once per upload, for each account, and nothing else read it.
-    assert world.reads == [(FLAG, on_uid), (FLAG, off_uid)]
-
-    # --- The GPU ring holds the off account's unit only. ---
+    # --- The GPU ring holds the pinned account's unit only. ---
     now = time.time()
     assert gpu_leases(world, now) == off.segments
 
-    # --- On, the rest of the chain: the vendor stage transcribes it, the merge commits it, text is written. ---
+    # --- The rest of the chain: the vendor stage transcribes it, the merge commits it, text is written. ---
     vendor_calls = []
 
     def stt(item, language, inspected, *, service):
@@ -325,18 +299,19 @@ async def test_declared_japanese_goes_to_the_vendor_at_admission_when_on_and_to_
     assert len(written) == 1
     assert written[0]['language'] == 'ja' and written[0]['status'] == 'completed' and not written[0]['discarded']
     assert written[0]['transcript_segments']  # the vendor's words, stored compressed
-    # The off account's upload is still waiting for a GPU worker; nothing was written for it.
+    # The pinned account's upload is still waiting for a GPU worker; nothing was written for it.
     assert world.intake.durable_status(world.store, off_uid, off.job_id)['status'] in ('queued', 'processing')
-    assert not list(world.client.collection('users').document(off_uid).collection('conversations').stream())
+    pinned = world.client.collection('users').document(off_uid).collection('conversations').stream()
+    assert [doc.id for doc in pinned] == [off_conversation]
 
 
 @pytest.mark.asyncio
-async def test_the_experiment_changes_no_other_upload(world):
-    # Admitted accounts whose uploads are outside the rule: a supported conversation pin over a Japanese
+async def test_every_other_upload_keeps_its_route(world):
+    # Uploads outside the rule: a supported conversation pin over a Japanese
     # preference (PR 26431's case), a supported declaration, and a Japanese speaker with no profile hits.
-    pinned_uid, pinned_conversation = world.account(admitted=True, conversation_language='en')
-    english_uid, _ = world.account(admitted=True, language='en')
-    no_profile_uid, _ = world.account(admitted=True, profile=[])
+    pinned_uid, pinned_conversation = world.account(conversation_language='en')
+    english_uid, _ = world.account(language='en')
+    no_profile_uid, _ = world.account(profile=[])
     pinned = await world.upload(pinned_uid, pinned_conversation)
     english = await world.upload(english_uid)
     no_profile = await world.upload(no_profile_uid)
@@ -346,23 +321,17 @@ async def test_the_experiment_changes_no_other_upload(world):
         assert job['policy']['stt_route'] == 'parakeet' and job['requires_compute_admission'] is True
         assert classified_on_audio.probes == 1
         assert staged_language(world, job) == ('ja', 'audio_lid')
-    # No profile hits: the declaration was never dropped, so this upload already took the vendor route on main.
+    # No profile hits: the declaration was never dropped, so this upload takes the vendor route too.
     job = no_profile.jobs[0]
     assert job['policy']['stt_route'] == 'provider' and job['policy']['provider_reason'] == 'unsupported_language'
     assert no_profile.probes == 0 and staged_language(world, job) == ('ja', 'declared')
-    # None of the three read the rule.
-    assert world.reads == []
 
 
 @pytest.mark.asyncio
 async def test_a_kept_conversation_declaration_binds_the_upload_to_that_conversation(world):
     # The conversation says Japanese, the user's preference is English: conversation first.
-    uid, conversation_id = world.account(admitted=True, language='en', conversation_language='ja')
-    other_uid, other_conversation = world.account(admitted=False, language='en', conversation_language='ja')
+    uid, conversation_id = world.account(language='en', conversation_language='ja')
     on = await world.upload(uid, conversation_id)
-    off = await world.upload(other_uid, other_conversation)
     assert on.jobs[0]['policy']['stt_route'] == 'provider' and on.probes == 0
     assert on.jobs[0]['conversation_id'] == conversation_id
     assert on.jobs[0]['projection_binding']['language'] == 'ja'
-    assert off.jobs[0]['policy']['stt_route'] == 'parakeet' and off.probes == 1
-    assert off.jobs[0]['conversation_id'] == other_conversation

@@ -13,6 +13,7 @@ import (
 
 // Match batch.review, including its inactive directory and cell pools.
 func TestReviewReads(t *testing.T) {
+	t.Parallel()
 	t.Helper()
 	records := pythonRecords(t)
 	replay(t, unpackCases(t, "review"), func(t *testing.T, e env) apix.Unit {

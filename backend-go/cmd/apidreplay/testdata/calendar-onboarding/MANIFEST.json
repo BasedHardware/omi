@@ -1,0 +1,22 @@
+{
+  "cases": [
+    {
+      "id": "calendar-onboarding-reset",
+      "sha256": "91a2469358d6aaab35e3143c24c1574e9508f1b6ad12b2b8c3c5b4759132f58e"
+    },
+    {
+      "id": "calendar-onboarding-skip",
+      "sha256": "96d33ed087e40319849f589ec40c6a6251d5b31f7018ab965a00d623835f222b"
+    }
+  ],
+  "python": {
+    "commit": "628286b1516de1a29451bfc9432942aeaa784c1a",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/users.py": "47a2c1c23c98801da8da3d116b7132ee5cedc1a0118234adde15f19c73870291",
+    "backend/routers/calendar_onboarding.py": "f1b0f1ac57035f351ab08d229165825cab11e38f806b04b605bd0543d0e3325b"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "calendar-onboarding"
+}

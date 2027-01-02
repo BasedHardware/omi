@@ -1,12 +1,14 @@
-"""Ship-on durable pendant/phone disconnect and crash recovery."""
+"""Ship-on durable pendant/phone/desktop disconnect and crash recovery."""
 
 from __future__ import annotations
 
 import logging
 from typing import Any
 
+from google.api_core.exceptions import Cancelled, ServiceUnavailable
+
 from config.listen_quiet_finalization import enabled
-from config.refactor_modes import quiet_empty_exit_enabled
+from config.refactor_modes import quiet_empty_exit_enabled, serving_for
 from database import conversation_finalization_jobs as jobs_db
 from database.batch_pipeline_privacy import assert_batch_write_allowed
 from database import conversation_quiet_checks as checks_db
@@ -115,16 +117,24 @@ def run(job_id: str, generation: int, *, firestore_client: Any = None) -> str:
     if not is_listen_finalization_dispatch_enabled() or not is_listen_finalization_dispatch_configured():
         checks_db.ensure_quiet_check_progress(job_id, firestore_client=firestore_client)
         raise lifecycle.FinalizationDispatchUnavailable('quiet finalization dispatch is unavailable')
-    check = checks_db.evaluate_quiet_check(
-        job_id,
-        generation,
-        firestore_client=firestore_client,
-        empty_storage_proof=lambda tx, uid, cid: _empty_storage_proof(tx, uid, cid, firestore_client=firestore_client),
-    )
+    try:
+        check = checks_db.evaluate_quiet_check(
+            job_id,
+            generation,
+            firestore_client=firestore_client,
+            empty_storage_proof=lambda tx, uid, cid: _empty_storage_proof(
+                tx, uid, cid, firestore_client=firestore_client
+            ),
+        )
+    except (Cancelled, ServiceUnavailable) as error:
+        logger.warning('event=quiet_finalization outcome=storage_unavailable exception_type=%s', type(error).__name__)
+        return 'storage_unavailable'
     # An instance may handle its first review before the first counter scrape.
     disposition = check.get('mobile_review')
     if disposition in checks_db.MOBILE_REVIEW_DISPOSITIONS:
         logger.warning('event=quiet_finalization outcome=operator_review reason=%s', disposition)
+    if check['status'] == 'repair':
+        return 'deferred'
     if check['status'] not in {'ready', 'empty_ready', 'deferred'}:
         return check['status']
     if account_deletion_blocks_user_work(check['uid'], firestore_client=firestore_client):
@@ -138,38 +148,53 @@ def run(job_id: str, generation: int, *, firestore_client: Any = None) -> str:
     if check['status'] == 'deferred':
         return 'deferred'
     if check['status'] == 'empty_ready':
-        guards = {}
         closed_empty = check.get('empty_exit') == 'closed_batch'
-        if closed_empty or check.get('empty_exit') == 'proven_empty_storage':
+        if check.get('empty_exit') not in {'closed_batch', 'proven_empty_storage'}:
+            checks_db.stop_quiet_check(
+                job_id,
+                check['dispatch_generation'],
+                failure_code='record_orphan_repair',
+                firestore_client=firestore_client,
+            )
+            return 'deferred'
 
-            def guard(transaction, row):
-                if row is None:
-                    client = firestore_client
-                    if client is None:
-                        from database._client import get_firestore_client
+        def guard(transaction, row):
+            if row is None:
+                client = firestore_client
+                if client is None:
+                    from database._client import get_firestore_client
 
-                        client = get_firestore_client()
-                    row = (
-                        client.collection('users')
-                        .document(check['uid'])
-                        .collection('conversations')
-                        .document(check['conversation_id'])
-                        .get(transaction=transaction)
-                        .to_dict()
-                        or {}
-                    )
-                eligible = (
-                    jobs_db.recovery_admission_refusal(check['uid'], row, check['recovery_cutoff'])
-                    == jobs_db.CLOSED_BATCH_EMPTY
-                    if closed_empty
-                    else quiet_empty_exit_enabled() and checks_db.quiet_empty_candidate(row)
+                    client = get_firestore_client()
+                row = (
+                    client.collection('users')
+                    .document(check['uid'])
+                    .collection('conversations')
+                    .document(check['conversation_id'])
+                    .get(transaction=transaction)
+                    .to_dict()
+                    or {}
                 )
-                if not eligible or not _empty_storage_proof(
+            eligible = (
+                jobs_db.recovery_admission_refusal(check['uid'], row, check['recovery_cutoff'])
+                == jobs_db.CLOSED_BATCH_EMPTY
+                if closed_empty
+                else (
+                    (quiet_empty_exit_enabled() and checks_db.quiet_empty_candidate(row))
+                    or (
+                        serving_for('LIFECYCLE_V2_MODE', check['uid'])
+                        and (checks_db.quiet_empty_candidate(row) or checks_db.v2_empty_candidate(row))
+                    )
+                )
+            )
+            if (
+                row.get('source') == 'desktop'
+                or not eligible
+                or not _empty_storage_proof(
                     transaction, check['uid'], check['conversation_id'], firestore_client=firestore_client
-                ):
-                    raise EmptyExitChanged()
+                )
+            ):
+                raise EmptyExitChanged()
 
-            guards['transaction_guard'] = guard
         try:
             deleted = lifecycle.delete_empty_recording_conversation(
                 check['uid'],
@@ -178,7 +203,7 @@ def run(job_id: str, generation: int, *, firestore_client: Any = None) -> str:
                 recovery_cutoff=check['recovery_cutoff'],
                 require_expired_recording_lease=True,
                 firestore_client=firestore_client,
-                **guards,
+                transaction_guard=guard,
             )
         except EmptyExitChanged:
             if closed_empty:

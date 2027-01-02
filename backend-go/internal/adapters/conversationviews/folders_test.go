@@ -73,7 +73,7 @@ func TestFolderViewsPageAndMoveProjection(t *testing.T) {
 	for _, id := range []string{"a", "b", "c"} {
 		seedDetail(t, b, id, map[string]any{
 			"folder_id": "work", "discarded": false, "language": "en",
-			"started_at": started, "finished_at": started,
+			"started_at": started, "finished_at": started, "v3_recording_ids": []string{"r", "r2"},
 			"structured": map[string]any{"title": "Folder note", "category": "work", "emoji": "🧠"},
 		})
 	}
@@ -83,6 +83,10 @@ func TestFolderViewsPageAndMoveProjection(t *testing.T) {
 		t.Fatalf("move view = %+v, %v", row, err)
 	}
 	assertFolderWire(t, body, "c", true)
+	ids, ok := wireObject(t, body)["v3_recording_ids"].([]any)
+	if !ok || len(ids) != 2 || ids[0] != "r" || ids[1] != "r2" {
+		t.Fatalf("move recording ids = %v", ids)
+	}
 	page, err := store.InFolder(t.Context(), call, "work", folders.Page{Limit: 1, Offset: 1})
 	if err != nil || len(page) != 1 {
 		t.Fatalf("folder page = %+v, %v", page, err)
@@ -238,4 +242,17 @@ func folderSegments(t *testing.T, v folders.View) []Segment {
 		t.Fatal(err)
 	}
 	return row.Segments
+}
+
+func TestOwnerRecordingIDs(t *testing.T) {
+	t.Parallel()
+	if ids, err := ownerRecordingIDs(nil); err != nil || ids != nil {
+		t.Fatalf("missing ids = %#v, %v", ids, err)
+	}
+	if ids, err := ownerRecordingIDs([]any{}); err != nil || ids == nil || len(ids) != 0 {
+		t.Fatalf("empty ids = %#v, %v", ids, err)
+	}
+	if _, err := ownerRecordingIDs([]any{"r", 42}); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("invalid id error = %v", err)
+	}
 }

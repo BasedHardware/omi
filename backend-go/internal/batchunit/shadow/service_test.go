@@ -1,6 +1,7 @@
 package shadow
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -35,17 +36,21 @@ type memoryPorts struct {
 	failContent   string
 }
 
-func (m *memoryPorts) Ledger(_ context.Context, a queue.Admitting, owner string, after time.Time, limit int) ([]LedgerRow, error) {
+func (m *memoryPorts) Ledger(_ context.Context, a queue.Admitting, owner string, after LedgerCursor, limit int) ([]LedgerRow, error) {
 	if err := checkScope(a, owner); err != nil {
 		return nil, err
 	}
-	m.scans = append(m.scans, after)
+	m.scans = append(m.scans, after.At)
 	var selected []LedgerRow
 	for _, row := range m.rows {
-		if row.CreatedAt.After(after) {
+		tied := after.ContentKey != "" && row.CreatedAt.Equal(after.At) && row.ContentKey > after.ContentKey
+		if row.CreatedAt.After(after.At) || tied {
 			selected = append(selected, row)
 		}
 	}
+	slices.SortFunc(selected, func(a, b LedgerRow) int {
+		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ContentKey, b.ContentKey))
+	})
 	return selected[:min(limit, len(selected))], nil
 }
 
@@ -179,14 +184,14 @@ func TestIngestReplaysAndFindsLateRowsWithinCursorOverlap(t *testing.T) {
 	}
 	mem.jobs["late"] = validJob("late")
 	mem.rows = []LedgerRow{rowAt(now.Add(-2*time.Minute), "late"), rowAt(now, "first")}
-	// A full page keeps its last timestamp for the continuation.
 	pass, err = svc.IngestPass(t.Context())
-	if err != nil || pass.Admitted != 1 || !mem.scans[1].Equal(now.Add(-overlap)) {
+	if err != nil || pass.Admitted != 1 || pass.Replayed != 1 || !mem.scans[1].Equal(now.Add(-overlap)) {
 		t.Fatalf("overlap ingest = %+v, %v, scan %v", pass, err, mem.scans[1])
 	}
+	// The full page continues after its last row, so the next one is empty and ends the walk.
 	pass, err = svc.IngestPass(t.Context())
-	if err != nil || pass.Replayed != 1 || mem.admitReads != 2 || !mem.cursors["owner"].Equal(now) {
-		t.Fatalf("replay = %+v, %v, account reads %d", pass, err, mem.admitReads)
+	if err != nil || pass != (Pass{}) || mem.admitReads != 2 || !mem.cursors["owner"].Equal(now) {
+		t.Fatalf("end of walk = %+v, %v, account reads %d", pass, err, mem.admitReads)
 	}
 	job, err := svc.Queue.Get(t.Context(), Key("owner", "first"))
 	if err != nil || job.Subject != "first" || !job.Ordered {
@@ -319,60 +324,6 @@ func TestDeletingAndRemovedOwnersAreErased(t *testing.T) {
 				t.Fatalf("tenant admission after erasure = %v", err)
 			}
 		})
-	}
-}
-
-func TestIngestPagesAcrossTiedLedgerTimestamps(t *testing.T) {
-	t.Parallel()
-	svc, mem, now := openTestService(t)
-	mem.rows = []LedgerRow{rowAt(now, "a"), rowAt(now, "b"), rowAt(now, "c")}
-	for _, id := range []string{"a", "b", "c"} {
-		mem.jobs[id] = validJob(id)
-	}
-	if pass, err := svc.IngestPass(t.Context()); err != nil || pass.Admitted != 0 || !mem.cursors["owner"].IsZero() {
-		t.Fatalf("partial timestamp = %+v, %v, cursor %v", pass, err, mem.cursors["owner"])
-	}
-	if pass, err := svc.IngestPass(t.Context()); err != nil || pass.Admitted != 3 || !mem.cursors["owner"].Equal(now) {
-		t.Fatalf("complete timestamp = %+v, %v, cursor %v", pass, err, mem.cursors["owner"])
-	}
-}
-
-func TestIngestRetriesTheWholeTimestampGroupAfterFailure(t *testing.T) {
-	t.Parallel()
-	svc, mem, now := openTestService(t)
-	mem.rows = []LedgerRow{rowAt(now, "a"), rowAt(now, "b"), rowAt(now, "c"), rowAt(now.Add(time.Second), "later")}
-	for _, id := range []string{"a", "b", "c", "later"} {
-		mem.jobs[id] = validJob(id)
-	}
-	svc.owners = map[string]*ownerProgress{"owner": {ingest: ledgerProgress{limit: 4}}}
-	mem.rows[1].ContentKey = "upload-b"
-	mem.sinkError, mem.failContent = errors.New("record interrupted"), mem.rows[1].ContentKey
-	if _, err := svc.IngestPass(t.Context()); !errors.Is(err, mem.sinkError) || !mem.cursors["owner"].IsZero() {
-		t.Fatalf("partial timestamp: err=%v, cursor=%v", err, mem.cursors["owner"])
-	}
-	mem.sinkError = nil
-	if _, err := svc.IngestPass(t.Context()); err != nil || mem.admissions["owner"]["b"] == "" || mem.admissions["owner"]["c"] == "" {
-		t.Fatalf("retry missed rows from the interrupted timestamp: %v", err)
-	}
-}
-
-func TestObserveRetriesTheWholeTimestampGroupAfterFailure(t *testing.T) {
-	t.Parallel()
-	svc, mem, now := openTestService(t)
-	mem.rows = []LedgerRow{rowAt(now), rowAt(now), rowAt(now.Add(time.Second))}
-	seconds := 3.0
-	for i := range mem.rows {
-		mem.rows[i].ContentKey = fmt.Sprintf("upload-%d", i)
-		mem.rows[i].UsageCommittedSeconds = &seconds
-	}
-	svc.owners = map[string]*ownerProgress{"owner": {usage: ledgerProgress{limit: 3}}}
-	mem.sinkError, mem.failContent = errors.New("record interrupted"), mem.rows[1].ContentKey
-	if _, err := svc.ObservePass(t.Context()); !errors.Is(err, mem.sinkError) {
-		t.Fatalf("partial timestamp: %v", err)
-	}
-	mem.sinkError = nil
-	if _, err := svc.ObservePass(t.Context()); err != nil || mem.usage[mem.rows[1].ContentKey] != seconds {
-		t.Fatalf("retry missed usage from the interrupted timestamp: %v", err)
 	}
 }
 

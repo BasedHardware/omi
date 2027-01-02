@@ -2,7 +2,6 @@ package livepoll
 
 import (
 	"encoding/json"
-	"maps"
 	"math"
 	"time"
 
@@ -62,10 +61,7 @@ func editReader(clk clock.Clock, codec crypt.Codec, zones *rowfacts.ZoneCache) f
 }
 
 func allowed(tx docstore.TenantReadTx, uid string, data map[string]any) (bool, error) {
-	pairing := maps.Clone(data)
-	delete(pairing, "v3_audio_erased")
-	delete(pairing, "v3_audio_purge_pending")
-	return disclosure.New(tx, uid).Allowed(pairing)
+	return disclosure.New(tx, uid).Allowed(data)
 }
 
 func hidden(tx docstore.TenantReadTx, e convwrite.Edit, payload string, data map[string]any, now time.Time) bool {
@@ -84,11 +80,14 @@ func hidden(tx docstore.TenantReadTx, e convwrite.Edit, payload string, data map
 	return client == historygate.ClientReady || historygate.OwnerHasApp(tx, rule)
 }
 
-type cardRenderer struct{ onDamage func() }
+type cardRenderer struct {
+	onDamage func()
+	home     readmodel.HomeConfig
+}
 
 func (r cardRenderer) renderCard(data map[string]any, now time.Time, hold bool) (json.RawMessage, error) {
 	if hold {
-		if err := homeproject.CardHold(data, now); err != nil {
+		if err := homeproject.CardHold(data, now, r.home); err != nil {
 			return nil, err
 		}
 	}

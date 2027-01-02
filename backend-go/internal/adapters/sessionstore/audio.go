@@ -177,7 +177,7 @@ func (s *Store) SettleAudio(ctx context.Context, a queue.Admitting, id string, p
 		}
 	}
 	target := AudioTarget{UID: a.Tenant(), ID: id, Published: now, Retry: now}
-	var offer bool
+	var offer, cleared bool
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		// The publication locks the session before its pieces too.
 		err := tx.QueryRow(ctx, `SELECT flushed FROM sessions WHERE uid=$1 AND session_id=$2 AND deleted_at IS NULL FOR NO KEY UPDATE`,
@@ -196,10 +196,13 @@ func (s *Store) SettleAudio(ctx context.Context, a queue.Admitting, id string, p
 			}
 		}
 		if finished {
-			offer, err = s.freeAudio(ctx, tx, target, now, len(pieces["sync_off"]) > 0)
+			offer, cleared, err = s.freeAudio(ctx, tx, target, now, len(pieces["sync_off"]) > 0)
 		}
 		return err
 	})
+	if err == nil && cleared {
+		s.audioWalk.forgetRetry(target.UID, target.ID)
+	}
 	if err == nil && offer {
 		s.Audio.OfferAudio(ctx, a, target)
 	}
@@ -230,14 +233,15 @@ func (s *Store) HandBackAudio(ctx context.Context, a queue.Admitting, id string,
 }
 
 // freeAudio ends a session's save, or keeps it owed when there are pieces that
-// no save has settled. It reports whether to ask for their save now. A save that found storage
-// off keeps its lease, because asking again at once would give the same answer.
-func (s *Store) freeAudio(ctx context.Context, tx pgx.Tx, target AudioTarget, now time.Time, off bool) (offer bool, err error) {
+// no save has settled. It reports whether to ask for their save now, and
+// whether the session's audio_retry_at was cleared to NULL. A save that found
+// storage off keeps its lease, because asking again at once would give the same answer.
+func (s *Store) freeAudio(ctx context.Context, tx pgx.Tx, target AudioTarget, now time.Time, off bool) (offer, cleared bool, err error) {
 	var more bool
 	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM sessions s JOIN session_chunks c ON `+unsavedAudio+`
 		WHERE s.uid=$1 AND s.session_id=$2 AND c.audio_state IS NULL)`, target.UID, target.ID).Scan(&more)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	var next *time.Time
 	if more {
@@ -247,5 +251,5 @@ func (s *Store) freeAudio(ctx context.Context, tx pgx.Tx, target AudioTarget, no
 		}
 	}
 	_, err = tx.Exec(ctx, "UPDATE sessions SET audio_retry_at=$3 WHERE uid=$1 AND session_id=$2", target.UID, target.ID, next)
-	return offer, err
+	return offer, next == nil, err
 }

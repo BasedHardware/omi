@@ -12,9 +12,11 @@ from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, Callable
 from unittest.mock import MagicMock
 
-from fastapi import HTTPException, Response
+from fastapi import HTTPException, Request, Response
+from langchain_core.runnables import RunnableConfig
 import pytest
 
 from database import conversations as conversations_db
@@ -27,6 +29,7 @@ from database import (
     users as users_db,
     vector_db,
 )
+from dependencies import ApiKeyAuth
 from models.conversation import SearchRequest
 from models.conversation_enums import ConversationVisibility
 from routers import (
@@ -40,7 +43,7 @@ from routers import (
     screen_frames,
     sync,
 )
-from tests.unit.test_data_export_cursor_pagination import _Firestore
+from tests.unit.test_data_export_cursor_pagination import _Firestore  # pyright: ignore[reportPrivateUsage]
 from utils import developer_item_reads, omi_flags
 from utils.conversations import history_gate, media_disclosure, paid_lock_recovery, shared_chat, transcript_chunks
 from utils.mcp_server.errors import ToolExecutionError
@@ -62,7 +65,7 @@ TRIAL = {'subscription': {**PAID['subscription'], 'plan': 'plus', 'trial_end': i
 GRANT = {**FREE, 'subscription_promo': {'plan': 'plus', 'status': 'active', 'expires_at': NOW + timedelta(days=90)}}
 
 
-def stored(cid, days, word):
+def stored(cid, days, word) -> dict[str, Any]:
     at = NOW - timedelta(days=days)
     return {
         'id': cid,
@@ -106,6 +109,8 @@ def stored(cid, days, word):
 
 
 class World:
+    patch: Callable[..., None]
+
     def __init__(self):
         self.rows = {'old': stored('old', 40, 'Ancient'), 'new': stored('new', 2, 'Fresh')}
         self.user = FREE
@@ -148,7 +153,11 @@ def world(monkeypatch, nothing_deleted):
 
     def account(uid, fields, **_kwargs):
         state.account_reads += 1
-        doc = {'free_history_notice_at': state.told, 'free_history_starts_at': state.starts, **deepcopy(state.user)}
+        doc: dict[str, Any] = {
+            'free_history_notice_at': state.told,
+            'free_history_starts_at': state.starts,
+            **deepcopy(state.user),
+        }
         sub = users_db.Subscription(**doc['subscription']) if 'subscription' in doc else None
         return sub, {name: doc.get(name) for name in fields}
 
@@ -219,11 +228,15 @@ def app_home(world):
     ]  # fmt: skip
     world.patch(episodes, home_feed_enabled=lambda *_a: True)
     world.patch(compact_home, feed=lambda *_a, **_k: {'items': cards, 'next_cursor': None})
-    return episodes.history_gate.home_cards(UID, compact_home.feed()['items'])
+    items = compact_home.feed(UID)['items']
+    assert isinstance(items, list)
+    return episodes.history_gate.home_cards(UID, items)
 
 
 def app_detail(world):
-    return app_routes._get_valid_conversation_by_id(UID, 'old', follow_sync_bridge=True)
+    return app_routes._get_valid_conversation_by_id(  # pyright: ignore[reportPrivateUsage]
+        UID, 'old', follow_sync_bridge=True
+    )
 
 
 def app_search(world, query='zebra'):
@@ -233,7 +246,10 @@ def app_search(world, query='zebra'):
 
     world.patch(app_routes, search_conversations=index)
     world.patch(vector_db, index=None)
-    return asyncio.run(app_routes._search_conversation_page(SearchRequest(query=query), UID, None, None))['items']
+    page = app_routes._search_conversation_page(  # pyright: ignore[reportPrivateUsage]
+        SearchRequest(query=query), UID, None, None
+    )
+    return asyncio.run(page)['items']
 
 
 def app_tasks_page(world):
@@ -245,7 +261,7 @@ def app_tasks_page(world):
     links = SimpleNamespace(browse_candidate_page=lambda *_a, **_k: ([(row['id'], row) for row in world.list()], True))
     world.patch(conversation_tasks, task_conversation_page=run, conversation_task_links=links)
     data = conversation_tasks.TaskConversationPageRequest()
-    request = SimpleNamespace(headers={}, state=SimpleNamespace(), url=SimpleNamespace(path='/x'))
+    request = Request({'type': 'http', 'path': '/x', 'headers': []})
     return asyncio.run(conversation_tasks.conversations_with_tasks(data, request, uid=UID))['items']
 
 
@@ -311,7 +327,7 @@ def mcp_transcript_search(world):
     return mcp_sse.execute_tool(UID, 'search_transcripts', {'query': 'zebra'})
 
 
-CONFIG = {'configurable': {'user_id': UID, 'user_timezone': 'UTC', 'conversations_collected': []}}
+CONFIG: RunnableConfig = {'configurable': {'user_id': UID, 'user_timezone': 'UTC', 'conversations_collected': []}}
 
 
 def chat_list(world):
@@ -337,12 +353,10 @@ def chat_transcript_chunks(world):
 
 
 def developer_list(world):
-    auth = SimpleNamespace(uid=UID)
+    auth = ApiKeyAuth(UID, scopes=None)
     world.patch(developer, check_conversation_transcript_read_limit=lambda *_a, **_k: None)
     world.patch(developer, _audit_developer_read=lambda **_k: None, populate_folder_names=lambda *_a, **_k: None)
-    return developer.get_conversations(
-        include_transcript=True, folder_id=None, starred=None, uid=auth, request=None, response=None
-    )
+    return developer.get_conversations(include_transcript=True, folder_id=None, starred=None, uid=auth)
 
 
 def developer_detail(world):
@@ -363,14 +377,19 @@ def developer_ask(world):
 
 def integration_access(world):
     world.patch(integration, verify_api_key=lambda *_a: True)
-    world.patch(integration.redis_db, get_enabled_apps=lambda _uid: ['app'])
+    world.patch(
+        integration.redis_db,
+        get_enabled_apps=lambda _uid: ['app'],
+        get_app_grants=lambda _uid, ids: {app_id: set() for app_id in ids},
+    )
     world.patch(
         integration.apps_utils,
         get_available_app_by_id=lambda _app, _uid, fresh=False: {'id': 'app'},
         app_can_read_conversations=lambda _app: True,
     )
     world.patch(integration, require_account_open_to_apps=lambda _uid: None)
-    world.patch(integration.media_disclosure, visible_cards=lambda _uid, rows: rows)
+    world.patch(integration, check_rate_limit_inline=lambda *_a, **_kw: None)
+    world.patch(integration.media_disclosure, visible_cards=lambda _uid, rows, *, for_search=False: rows)
 
 
 def integration_list(world):
@@ -484,11 +503,12 @@ def test_a_hidden_note_can_be_deleted_by_a_developer_key(world):
         raise Reached
 
     world.patch(legal_holds, destructive_operation_gate=gate)
+    auth = ApiKeyAuth(UID, scopes=None)
     with pytest.raises(Reached):
-        developer.delete_conversation_endpoint('old', uid=UID)
+        developer.delete_conversation_endpoint('old', uid=auth)
     world.rows['old']['is_locked'] = True
     with pytest.raises(HTTPException) as refusal:
-        developer.delete_conversation_endpoint('old', uid=UID)
+        developer.delete_conversation_endpoint('old', uid=auth)
     assert refusal.value.status_code == 402, 'a stored quota lock keeps today’s answer'
 
 

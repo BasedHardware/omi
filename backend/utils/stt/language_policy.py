@@ -4,23 +4,19 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import re
 from collections import Counter, deque
 from dataclasses import dataclass, field
-from typing import Any, Callable, Collection
+from typing import Any, Callable
 
 from utils.observability.demand_cohort import telemetry_call
 from config.stt_provider_policy import (
     LANGUAGE_EQUIVALENCE,
     canonical_language,
-    SONIOX_PROVIDER,
-    STTServingSurface,
     normalized_stt_language,
-    provider_is_enabled,
     soniox_accepts_language_hint,
 )
-from config.policy.listen import current_listen_policy, hintable_allocation, listen_value
+from config.policy.listen import current_listen_policy, listen_value
 from database.live_language_profile import append_live_language_session
 from langdetect import DetectorFactory, detect_langs
 from utils.executors import db_executor, run_blocking, start_background_task, sync_executor
@@ -160,34 +156,13 @@ class LiveLanguageProfile:
                 expected, source = learned, 'learned'
         group = 'non_en' if any(code != 'en' for code in expected) else ('en' if primary == 'en' else 'unknown')
         eligible = in_scope and multi and group == 'non_en'
-        arm = 'hintable' if eligible and hintable_allocation(uid) else ('control' if eligible else 'na')
+        arm = 'control' if eligible else 'na'
         votes = (
             ConversationLanguageVotes(current_conversation_id)
             if in_scope and multi and current_conversation_id
             else None
         )
         return cls(primary, expected, group, arm, multi, in_scope, source, votes)
-
-
-def prefer_hintable_soniox(
-    profile: LiveLanguageProfile | None,
-    models: Collection[str],
-    exclude: Collection[str],
-    circuit_ready: Callable[[], bool],
-    preferred_service: str | None = None,
-) -> bool:
-    """Read-only admission; the actual connect still owns its breaker probe."""
-    return bool(
-        profile
-        and profile.in_scope
-        and profile.arm == 'hintable'
-        and (preferred_service or '').strip().lower() != 'parakeet'
-        and 'soniox' in (model.strip() for model in models)
-        and SONIOX_PROVIDER not in exclude
-        and provider_is_enabled(SONIOX_PROVIDER, STTServingSurface.STREAMING)
-        and os.getenv('SONIOX_API_KEY')
-        and circuit_ready()
-    )
 
 
 def soniox_hints(language: str, profile: LiveLanguageProfile | None = None) -> list[str]:

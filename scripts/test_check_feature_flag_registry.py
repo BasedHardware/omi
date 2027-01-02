@@ -30,11 +30,13 @@ from check_feature_flag_registry import (
     owner_tokens,
 )
 from feature_flag_registry import (
+    admission_errors,
     ADMISSION_BASELINE_PATH,
     DEFAULT_OFF_HELP,
     effective_due,
     load_registry,
     ramp_due,
+    experiment_expiry,
     render_shadow_expiry,
     shadow_expiry,
     validate_registry,
@@ -681,6 +683,15 @@ class RegistryFixture(unittest.TestCase):
         )
         self.assertIn("stale registry entry: delete it or restore the read: " + key, self.errors())
 
+    def test_go_flag_store_rule_is_a_read_only_when_the_code_evaluates_it(self) -> None:
+        rule = flag("go_store_lane", kind="posthog", surfaces=["backend"], posthog={"row": "absent", "role": "enable"})
+        self.write("config/feature-flags.yaml", self.yaml([flag(), rule]))
+        source = 'package main\n\nconst laneFlag = "go_store_lane"\n\nvar on = syncreceipts.FlagEnabled(s, uid, laneFlag)\n'
+        self.write("backend-go/cmd/workerd/lane.go", source)
+        self.assertEqual([], self.errors())
+        self.write("backend-go/cmd/workerd/lane.go", source.replace("FlagEnabled(s, uid, laneFlag)", "Other()"))
+        self.assertIn("stale registry entry: delete it or restore the read: go_store_lane", self.errors())
+
     def test_cataloged_node_runtime_gate_is_not_stale(self) -> None:
         self.write("config/feature-flags.yaml", self.yaml([flag(), flag("ADMIN_GATE_ENABLED", surfaces=["web-admin"])]))
         self.write("web/admin/lib/flags.ts", "process.env.ADMIN_GATE_ENABLED !== '1'\n")
@@ -946,6 +957,53 @@ class RegistryFixture(unittest.TestCase):
         self.write("backend/config/shadow_expiry.py", render_shadow_expiry(load_registry(self.root / "config/feature-flags.yaml")))
         errors, _ = check(self.root, check_render=False, as_of=date(2026, 11, 28))
         self.assertNotIn("shadow expiry table drift", "\n".join(errors))
+
+    def _experiment(self, **overrides: object) -> dict[str, object]:
+        self.write("docs/test.md", "prereg")
+        self.write("backend/config/reliability_experiments.py", "HOME_BET_FLAG_KEY = 'home_bet'\n")
+        fields: dict[str, object] = dict(
+            kind="posthog", lifecycle="experiment", created="2026-12-31", review_by="2027-01-13", terminal="undecided",
+            intent="experiment", approval_ref="R-20261230-06", prereg="docs/test.md", metric="home_visible",
+            min_effect=2.5, sample_per_arm=4000, guardrails=["audio_loss"], expires_at="2027-01-13",
+            posthog={"row": "absent", "role": "enable"},
+        )
+        return flag(**{"key": "home_bet", **fields, **overrides})
+
+    def test_new_reliability_experiment_names_its_test_and_end(self) -> None:
+        self.assertEqual("", self._shadow_errors(self._experiment()))
+        for field, bad in (
+            ("intent", "cohort_feature"), ("approval_ref", ""), ("prereg", None), ("metric", " "),
+            ("min_effect", 0), ("min_effect", True), ("min_effect", float("nan")), ("sample_per_arm", 10.5),
+            ("sample_per_arm", None), ("guardrails", []), ("guardrails", "audio_loss"), ("guardrails", [""]),
+            ("expires_at", None), ("expires_at", "2026-12-31"), ("expires_at", "2027-01-15"),
+        ):
+            with self.subTest(field=field, bad=bad):
+                self.assertIn(f"a reliability experiment needs {field}", self._shadow_errors(self._experiment(**{field: bad})))
+
+    def test_experiment_fields_bind_new_backend_only_reliability_rows(self) -> None:
+        bare = dict(min_effect=None, sample_per_arm=None, guardrails=None, expires_at=None)
+        for exempt in ({"created": "2026-12-30"}, {"surfaces": ["mobile"]}, {"surfaces": ["backend", "mobile"]},
+                       {"decision": "ship", "terminal": "on"}, {"key": "other-reader-test"}):
+            with self.subTest(exempt=exempt):
+                row = self._experiment(**bare, **exempt)
+                self.assertNotIn("a reliability experiment needs", self._shadow_errors(row))
+                self.assertEqual({}, experiment_expiry({"flags": [dict(row, expires_at="2027-01-13")]}, self.root))
+
+    def test_killing_an_experiment_keeps_its_end_date(self) -> None:
+        for decision in ("pending", "kill"):
+            row = self._experiment(decision=decision, terminal="off" if decision == "kill" else "undecided")
+            self.assertEqual("", self._shadow_errors(row))
+            self.assertEqual({"home_bet": "2027-01-13"}, experiment_expiry({"flags": [row]}, self.root))
+
+    def test_experiment_end_date_drift_fails_check(self) -> None:
+        self.write_flags([self._experiment()])
+        errors, _ = check(self.root, check_render=False, as_of=date(2026, 12, 31))
+        self.assertIn("expiry table drift", "\n".join(errors))
+        table = render_shadow_expiry(load_registry(self.root / "config/feature-flags.yaml"), self.root)
+        self.assertIn("'home_bet': '2027-01-13'", table)
+        self.write("backend/config/shadow_expiry.py", table)
+        errors, _ = check(self.root, check_render=False, as_of=date(2026, 12, 31))
+        self.assertNotIn("expiry table drift", "\n".join(errors))
 
     def test_ramp_requires_all_fields(self) -> None:
         entry = flag(
@@ -2071,6 +2129,90 @@ class AdmissionGate(unittest.TestCase):
         self.rows[-1].update(intent="human_dark", review_by="2026-12-17", ramp=ramp_plan(done_by="2026-12-17"))
         self.save()
         self.assertIn("NEW_DARK_ENABLED: intent review_by/expires_at 2026-12-17 is in the past", self.errors())
+
+    def merge_lapsed_rows(self, **overrides: object) -> None:
+        """Merge an intent row and a rollout row whose deadlines passed yesterday."""
+        lapsed = {"review_by": "2026-12-17", "created": "2026-12-01"}
+        self.rows = self.rows[:1] + [
+            admitted("DARK_ENABLED", intent="human_dark", approval_ref="R-20261218-01",
+                     ramp=ramp_plan(done_by="2026-12-17"), **lapsed, **overrides),
+            admitted("NEW_ROUTE_ENABLED", ramp=activation_ramp(done_by="2026-12-17"), **lapsed),
+        ]
+        self.reads = [row["key"] for row in self.rows]
+        self.save()
+        base = self.commit_fixture()
+        subprocess.run(["git", "update-ref", "refs/remotes/origin/main", base], cwd=self.root, check=True)
+
+    def touch_lapsed_rows(self, **changes: object) -> str:
+        for row in self.rows[1:]:
+            row.update(changes)
+        self.save()
+        return self.errors()
+
+    def test_valid_extension_renews_a_touched_intent_or_rollout_row(self) -> None:
+        self.merge_lapsed_rows(expires_at="2026-12-18")
+        errors = self.touch_lapsed_rows(summary="Touched without an extension")
+        self.assertIn("DARK_ENABLED: intent review_by/expires_at 2026-12-17 is in the past", errors)
+        self.assertIn("NEW_ROUTE_ENABLED: ramp.done_by 2026-12-17 is in the past", errors)
+        # The extension's last day still counts.
+        for grant in (extension(granted="2026-12-18", until="2026-12-24"),
+                      extension(granted="2026-12-10", until="2026-12-18")):
+            with self.subTest(grant=grant):
+                self.assertEqual("", self.touch_lapsed_rows(extension=grant))
+                self.assertEqual("", self.fast_errors("config/feature-flags.yaml"))
+
+    def test_expired_or_invalid_extension_renews_nothing(self) -> None:
+        self.merge_lapsed_rows()
+        past = ("DARK_ENABLED: intent review_by/expires_at 2026-12-17 is in the past",
+                "NEW_ROUTE_ENABLED: ramp.done_by 2026-12-17 is in the past")
+        for schema_error, grant in (
+            (None, extension(granted="2026-12-10", until="2026-12-17")),
+            ("extension.until must be 0 to 14 days", extension(granted="2026-12-18", until="2027-01-15")),
+            ("extension.granted must not be in the future", extension(granted="2026-12-19", until="2026-12-24")),
+            ("extension.reason must be", extension(granted="2026-12-18", until="2026-12-24", reason="later")),
+            ("extension.by must name", extension(granted="2026-12-18", until="2026-12-24", by=" ")),
+        ):
+            with self.subTest(grant=grant):
+                # A malformed extension already stops the full check; an expired one reaches the date rule.
+                errors = self.touch_lapsed_rows(extension=grant)
+                for expected in past if schema_error is None else (schema_error,):
+                    self.assertIn(expected, errors)
+                # The admission gate itself also refuses to count it.
+                admission = "\n".join(
+                    admission_errors({"flags": self.rows}, self.baseline, base_flags={}, as_of=ADMISSION_DAY)
+                )
+                for expected in past:
+                    self.assertIn(expected, admission)
+
+    def test_extension_never_moves_expires_at(self) -> None:
+        self.merge_lapsed_rows(expires_at="2026-12-17")
+        errors = self.touch_lapsed_rows(extension=extension(granted="2026-12-18", until="2026-12-24"))
+        self.assertIn("DARK_ENABLED: intent review_by/expires_at 2026-12-17 is in the past", errors)
+        self.assertNotIn("NEW_ROUTE_ENABLED", errors)
+
+    def test_experiment_intent_row_cannot_replace_its_lapsed_extension(self) -> None:
+        first = extension(granted="2026-12-03", until="2026-12-17")
+        row = admitted("DARK_ENABLED", lifecycle="experiment", intent="experiment", approval_ref="R-20261218-01",
+                       created="2026-12-01", review_by="2026-12-03", extension=first, prereg="docs/prereg.md")
+        self.write("docs/prereg.md", "# readout\n")
+        row.pop("ramp")
+        row.pop("auto_action")
+        self.rows.append(row)
+        self.reads.append("DARK_ENABLED")
+        self.save()
+        base = self.commit_fixture()
+        subprocess.run(["git", "update-ref", "refs/remotes/origin/main", base], cwd=self.root, check=True)
+        self.assertEqual("", self.errors())
+        refused = "DARK_ENABLED: second extension refused: ramp or retire"
+        second = extension(granted="2026-12-18", until="2027-01-01")
+        self.assertEqual(refused, self.touch_lapsed_rows(extension=second))
+        # Moving only the grant date is a new grant too, and settling the row does not buy one.
+        self.assertIn(refused, self.touch_lapsed_rows(extension=dict(first, granted="2026-12-04")))
+        self.assertIn(refused, self.touch_lapsed_rows(extension=second, decision="kill", terminal="off"))
+        # Removing it would let a later PR add a fresh one; only a settled row may drop it.
+        row.pop("extension")
+        self.assertNotIn(refused, self.touch_lapsed_rows())
+        self.assertIn(refused, self.touch_lapsed_rows(decision="pending", terminal="on"))
 
     # --- legitimate launches: each must pass ---
 

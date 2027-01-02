@@ -7,6 +7,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/convwire"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/disclosure"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/historygate"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homeproject"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowfacts"
@@ -16,15 +17,18 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 type folderPage struct {
-	id      string
-	shown   map[string]bool
-	views   []folders.View
-	facts   readmodel.OwnerFacts
-	history *historyRule
-	applies *bool
+	id    string
+	shown map[string]bool
+	views []folders.View
+	// withdrawn names, by path, the cards of this window a withdrawn recording stands behind.
+	withdrawn map[string]bool
+	facts     readmodel.OwnerFacts
+	history   *historyRule
+	applies   *bool
 }
 
 func (p *folderPage) reset(s *Store, tx docstore.TenantReadTx, owner string, b *viewBudget) {
@@ -56,6 +60,33 @@ func folderProjectionError(err error) error {
 
 func folderFallback() error {
 	return &apix.Error{Status: 503, Reason: folders.ReasonViewsUnported, Detail: "Conversation list temporarily unavailable"}
+}
+
+func (p *folderPage) checkSources(cards *disclosure.Cards, rows []docstore.ScanRow) error {
+	if p == nil {
+		return nil
+	}
+	p.withdrawn = map[string]bool{}
+	return withdrawnCards(cards, rows, p.withdrawn)
+}
+
+// withdrawnCards notes in out, by path, each card of a window that a withdrawn source stands behind.
+func withdrawnCards(cards *disclosure.Cards, rows []docstore.ScanRow, out map[string]bool) error {
+	fields := make([]readmodel.Row, len(rows))
+	for i, row := range rows {
+		if row.Fields["id"] == nil {
+			row.Fields["id"] = path.Base(row.Path)
+		}
+		fields[i] = row.Fields
+	}
+	gone, err := cards.WithdrawnSources(fields)
+	if err != nil {
+		return err
+	}
+	for i, row := range rows {
+		out[row.Path] = gone[i]
+	}
+	return nil
 }
 
 // expand substitutes copies at the recording's position before visibility and paging.
@@ -92,6 +123,9 @@ func (s *Store) projectFolder(ctx context.Context, tx docstore.TenantReadTx, own
 	p, b := opts.folder, opts.budget
 	id := path.Base(candidate.Path)
 	fields := candidate.Fields
+	if playback.Withdrawn(fields) {
+		return nil // search_disclosure.cards drops the row after paging, so its place stays used
+	}
 	fields["id"] = id
 	var spent error
 	transcript := storedcodec.Transcript(s.codec, owner, fields, s.parts(ctx, tx, id, &b.Budget, &spent))
@@ -109,7 +143,18 @@ func (s *Store) projectFolder(ctx context.Context, tx docstore.TenantReadTx, own
 	if !ok {
 		return nil
 	}
-	if err = homeproject.CardHold(row, opts.now); err != nil {
+	if p.withdrawn[candidate.Path] && !disclosure.NeedsProjection(row) {
+		row, err = sourcedView(opts.cards, row)
+		if errors.Is(err, ErrMissing) {
+			return nil
+		}
+	} else {
+		row, err = mixedView(opts.cards, row)
+	}
+	if err != nil {
+		return err
+	}
+	if err = homeproject.CardHold(row, opts.now, s.CardHome); err != nil {
 		return folderProjectionError(err)
 	}
 	if p.history != nil && historygate.Old(p.history.Settings, row, opts.now) {

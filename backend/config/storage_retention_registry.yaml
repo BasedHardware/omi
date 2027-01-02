@@ -26,6 +26,7 @@ firestore_collections:
   messages: {"retention_class": "user_data", "notes": "User chat messages"}
   chat_sessions: {"retention_class": "user_data", "notes": "User chat sessions"}
   action_items: {"retention_class": "user_data", "notes": "User action items"}
+  action_item_deletions: {"retention_class": "user_data", "notes": "Fallback deletion receipts for user action items when conversation receipt exceeds Firestore doc size limit"}
   memories: {"retention_class": "user_data", "notes": "Legacy user memories"}
   memory_items: {"retention_class": "user_data", "notes": "Canonical user memory items"}
   folders: {"retention_class": "user_data", "notes": "User conversation folders"}
@@ -45,6 +46,8 @@ firestore_collections:
   sync_archive_links_dev: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links until resolved or owner erasure"}
   sync_archive_links_local: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links until resolved or owner erasure"}
   sync_archive_links_offline: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links until resolved or owner erasure"}
+  recording_part_jobs: {"retention_class": "user_data", "notes": "Owner-scoped per-conversation WAL custody intents and receipts. Keep through crash recovery and erase with account."}
+  recording_part_budget: {"retention_class": "user_data", "owner": "none", "notes": "Aggregate admission counters only. No user identifiers or audio."}
   recording_facts: {"retention_class": "internal_ttl:7d", "notes": "Immutable workerd observations. Delete on drain, conversation deletion or account erasure."}
   recording_sessions: {"retention_class": "internal_ttl:30d", "notes": "Live capture session bookkeeping"}
   import_jobs: {"retention_class": "internal_ttl:30d", "notes": "Import job state", "owner": "field:uid"}
@@ -145,11 +148,16 @@ firestore_collections:
   promotion_code_redemptions: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   record_projection_maintenance: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   record_projection_rebuild_jobs: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  recording_purge_receipts: {"retention_class": "user_data", "notes": "Exact recording proofs and object versions under the owner. Removed by recursive account wipe."}
+  rollout_controls: {"retention_class": "user_data", "owner": "none", "notes": "Aggregate counters, opaque approval commitments and stop state. No account keys."}
+  batch_pipeline_prod_intakes: {"retention_class": "user_data", "owner": "code", "notes": "Existing batch intake store erased by purge_batch_owner."}
+  batch_pipeline_dev_intakes: {"retention_class": "user_data", "owner": "code", "notes": "Existing batch intake store erased by purge_batch_owner."}
   rollout_cohorts: {"retention_class": "user_data", "owner": "code"}
   screen_frame_cleanup: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   selfheal_pilot_runs: {"retention_class": "user_data", "owner": "code"}
   shopify_prepaid_grants: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   space_keys: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  unattributed_app_checkouts: {"retention_class": "user_data", "owner": "none", "notes": "Reconciliation receipts keyed by Stripe checkout session ID with marketplace app ID only. No verified account or buyer data."}
   stripe_webhook_events: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   stripe_webhook_subscription_order: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   stuck_backfill_runs: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
@@ -166,10 +174,11 @@ firestore_collections:
   x_connector_users: {"retention_class": "user_data", "owner": "doc_id"}
 
 gcs_prefixes:
-  raw-mobile-batch/: {"retention_class": "user_data", "notes": "Private originals. final_conversation_ids and final_conversation_ids_uncertain are owner-scoped metadata."}
+  raw-mobile-batch/: {"retention_class": "user_data", "notes": "Private originals. Refused WAL parts are linked to one conversation each. Covered parts expire seven days after proof only via the audio purge gate with fresh proof, pause and legal hold checks. Uncovered parts stay until words are saved, then follow playback retention. No bucket lifecycle expiry. final_conversation_ids and final_conversation_ids_uncertain are owner-scoped metadata."}
   raw-sync/: {"retention_class": "user_data", "notes": "Private originals. final_conversation_ids and final_conversation_ids_uncertain are owner-scoped metadata."}
   merged/: {"retention_class": "internal_ttl:3d", "notes": "Derived merged audio cache (prod.json Delete 3d)"}
   playback/: {"retention_class": "internal_ttl:30d", "notes": "Derived playback audio cache (prod.json Delete 30d)"}
+  diagnostics/: {"retention_class": "internal_ttl:30d", "notes": "Private device diagnostic bundles and ticket lookups (custom_time +30d, prod.json Delete daysSinceCustomTime 0)"}
   chunks/: {"retention_class": "coldline:30d", "notes": "Capture audio chunks (Coldline 30d; retained until user erasure)"}
   record-wal/: {"retention_class": "user_data", "notes": "Canonical audio WAL retained until user erasure"}
   raw-live/: {"retention_class": "user_data", "notes": "Raw live capture audio retained until user erasure"}

@@ -2,6 +2,7 @@ from datetime import date, datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 import httpx
+from google.cloud import firestore
 
 import database.users as users_db
 import database.action_items as action_items_db
@@ -74,13 +75,17 @@ def _all_day_due(action_item: Dict[str, Any]) -> Optional[date]:
 
 
 class _CloudAttempt:
-    """Candidate-only record of one cloud create. Absent on the public batch path."""
+    """Record of one cloud create. Absent on the public batch path."""
 
     def __init__(self, on_provider_attempt: Optional[Callable[[str], bool]] = None) -> None:
         self.outcome = "not_sent"
         self.external_task_id: Optional[str] = None
         self.export_platform: Optional[str] = None
         self._on_provider_attempt = on_provider_attempt
+
+    @property
+    def has_provider_lease(self) -> bool:
+        return self._on_provider_attempt is not None
 
     def note(self, outcome: str, external_task_id: Optional[str] = None) -> None:
         self.outcome = outcome
@@ -171,14 +176,15 @@ async def _sync_to_cloud_service(
     """Create task in external service using shared task integration ops.
 
     The returned dict matches the public auto-sync contract. Exceptions propagate
-    so a batch can keep the per-item ``Auto-sync failed`` result. ``attempt`` is
-    set only by the candidate dispatch path.
+    so a batch can keep the per-item ``Auto-sync failed`` result. Candidate
+    dispatch owns its own lease through the provider-attempt callback.
     """
     # A retried POST /v1/action-items dedups the Firestore document by idempotency key but still
     # submits auto-sync, and create_task_internal has no idempotency key of its own. Re-read the
     # persisted export state and skip the external call when the item was already exported, so a
     # retry does not create a second task in the user's Todoist/Asana/ClickUp/Google Tasks.
     item_id = action_item.get("id")
+    direct_export = bool(item_id) and (attempt is None or not attempt.has_provider_lease)
     if item_id:
         existing = await run_blocking(db_executor, action_items_db.get_action_item, uid, item_id)
         if existing and existing.get("exported"):
@@ -188,28 +194,57 @@ async def _sync_to_cloud_service(
         if not await run_blocking(db_executor, _still_sourced, uid, [existing]):
             return {"synced": False, "platform": app_key, "reason": SOURCE_UNAVAILABLE}
 
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        result = await create_task_internal(
-            uid=uid,
-            app_key=app_key,
-            integration=integration,
-            title=action_item["description"],
-            due_date=action_item.get("due_at"),
-            due_day=_all_day_due(action_item),
-            client=client,
-            before_create=attempt.begin_provider if attempt is not None else None,
-        )
+        if direct_export:
+            claim = await run_blocking(db_executor, action_items_db.claim_action_item_export, uid, item_id)
+            if claim == "already_exported":
+                return {"synced": True, "platform": app_key, "reason": "already_exported"}
+            if claim == "in_progress":
+                return {"synced": False, "platform": app_key, "reason": "export_uncertain"}
+            if claim != "claimed":
+                return {"synced": False, "platform": app_key, "reason": SOURCE_UNAVAILABLE}
+
+    provider_post_started = False
+
+    def _before_create(provider_key: str) -> bool:
+        nonlocal provider_post_started
+        if attempt is not None and not attempt.begin_provider(provider_key):
+            return False
+        provider_post_started = True
+        return True
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            result = await create_task_internal(
+                uid=uid,
+                app_key=app_key,
+                integration=integration,
+                title=action_item["description"],
+                due_date=action_item.get("due_at"),
+                due_day=_all_day_due(action_item),
+                client=client,
+                before_create=_before_create,
+            )
+    except Exception:
+        if item_id and direct_export and not provider_post_started:
+            try:
+                await run_blocking(db_executor, action_items_db.release_action_item_export_claim, uid, item_id)
+            except Exception:
+                logger.warning("Auto-sync export claim release failed user=%s app=%s", uid, app_key)
+        raise
 
     if result.get("error_code") == "lease_lost":
         return {"synced": False, "reason": "lease_lost"}
 
     if result.get("success"):
         external_id = _external_task_id(result)
-        exported = {
+        exported: Dict[str, Any] = {
             "exported": True,
             "export_platform": app_key,
             "export_date": datetime.now(timezone.utc),
         }
+        if direct_export:
+            exported["export_claim"] = firestore.DELETE_FIELD
+            exported["export_claim_at"] = firestore.DELETE_FIELD
         if external_id is not None:
             exported["external_task_id"] = external_id
         # The provider may already have the task. If the local write fails, the
@@ -217,13 +252,15 @@ async def _sync_to_cloud_service(
         if attempt is not None:
             attempt.note("in_doubt", external_id)
         try:
-            await run_blocking(
+            updated = await run_blocking(
                 db_executor,
                 action_items_db.update_action_item,
                 uid,
                 action_item["id"],
                 exported,
             )
+            if updated is False:
+                raise RuntimeError("Action item export marker was not saved")
         except Exception:
             logger.error("Auto-sync export marker write failed user=%s app=%s", uid, app_key)
             raise
@@ -231,8 +268,12 @@ async def _sync_to_cloud_service(
             attempt.note("accepted", external_id)
         return {"synced": True, "platform": app_key, "external_task_id": result.get("external_task_id")}
 
+    outcome = _provider_attempt_outcome(result)
     if attempt is not None:
-        attempt.note(_provider_attempt_outcome(result))
+        attempt.note(outcome)
+    # A timeout or 5xx can follow a committed create. Keep the claim in doubt.
+    if item_id and direct_export and outcome in ("not_sent", "definite_error"):
+        await run_blocking(db_executor, action_items_db.release_action_item_export_claim, uid, item_id)
     return {"synced": False, "platform": app_key, "error": result.get("error")}
 
 

@@ -5,6 +5,8 @@ from typing import List, Literal, Optional
 from pydantic import BaseModel, Field
 from utils.sync.lanes import SyncLane
 
+RECORDING_PART_PREFIX = 'part_'
+
 
 class FrameProcessingRange(BaseModel):
     capture_root: str
@@ -37,6 +39,7 @@ class SyncJobStartResponse(BaseModel):
 
 
 class SyncJobStatusResponse(BaseModel):
+    parts: list[Literal['original_stored', 'silent']] | None = None
     audio_disposition: str | None = None
     job_id: str
     status: str

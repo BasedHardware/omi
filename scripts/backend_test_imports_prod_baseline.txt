@@ -159,7 +159,6 @@ test_google_calendar_async_boundary.py
 test_google_calendar_auth_recovery.py
 test_gpu_worker_submit_lock.py
 test_grafana_soniox_workflow.py
-test_grafana_stats_proxy.py
 test_hand_built_stub_import_contract.py
 test_hermetic_network.py
 test_hermetic_network_cloudsql.py
@@ -232,7 +231,6 @@ test_monitoring_preflight.py
 test_monitoring_stt_metric_zero_init.py
 test_monitoring_values_chart_keys.py
 test_no_stripe_calls_at_import.py
-test_notification_async_boundaries.py
 test_notification_text.py
 test_notification_token_cleanup.py
 test_notifications_job_import.py
@@ -240,7 +238,6 @@ test_notifications_job_metrics_listener.py
 test_notifications_job_orchestrator.py
 test_oauth_callback_async.py
 test_oauth_csrf.py
-test_oauth_token_async_boundaries.py
 test_offline_firestore_sdk.py
 test_omi_product_tool_failsoft.py
 test_omi_tools_resilience.py
@@ -250,7 +247,6 @@ test_owner_lab_final_pass_repro.py
 test_p1_5_tools_fastapi_testclient_readiness.py
 test_parakeet_batch_engine.py
 test_parakeet_batch_routing.py
-test_parakeet_bounded_audio.py
 test_parakeet_builtin_embedding.py
 test_parakeet_gpu_worker.py
 test_parakeet_helm_contract.py
@@ -333,7 +329,6 @@ test_product_capability_synthetics.py
 test_production_import_disposition.py
 test_projection_finish_guard_metrics_are_scraped.py
 test_projection_followup_real_claim_rule.py
-test_prompt_cache_integration.py
 test_prompt_cache_optimization.py
 test_provision_batch_idle_backlog.py
 test_provision_firestore_cost_alerts.py

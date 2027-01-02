@@ -20,7 +20,7 @@ func TestOverviewRequiresCurrentWords(t *testing.T) {
 	if s.overview("owner", card) != "Draft" || s.overview("other", card) != "" {
 		t.Fatal("wrong owner")
 	}
-	for k, v := range map[string]any{"sync_content_revision": int64(2), "deleted": true, "status": "completed", "home_hidden": true, "user_title": "Typed", "is_locked": true, "data_protection_level": "private", "v3_recording_text_erased": true, "sync_merged_into": "target", "processing_tier": "historical"} {
+	for k, v := range map[string]any{"sync_content_revision": int64(2), "deleted": true, "status": "completed", "home_hidden": true, "user_title": "Typed", "is_locked": true, "data_protection_level": "private", "v3_recording_text_erased": true, "v3_text_erased": true, "v3_owner_deleted": true, "v3_audio_purge_pending": true, "sync_merged_into": "target", "processing_tier": "historical"} {
 		prior := card[k]
 		card[k] = v
 		if s.overview("owner", card) != "" {

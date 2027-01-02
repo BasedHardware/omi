@@ -296,10 +296,10 @@ Listen queues at most 64 frames and 4 MiB per socket after primary sends. It for
 workers or writes. Both sides hash the ordered concatenation of HMAC-SHA256(key, UTF-8 cid or empty), first sequence and sample count (two
 big-endian uint64s), raw PCM SHA-256 and the first frame's gap flag (one byte). The chain resets on reconnect.
 
-Run `python scripts/join_custody_mirrors.py listen.txt pushd.jsonl` from backend on one matched interval of mirror events (listen text
-messages and pushd JSON). Invalid, duplicate, incomplete or unequal evidence fails closed; equal empty pairs are reported separately.
-Require 500 matched nonempty sockets, 50 with opcode 103 and 13 successful reconnects. A match compares accepted windows only and says
-nothing about persistence or playback.
+From backend run `python scripts/join_custody_mirrors.py listen.txt pushd.jsonl` on aligned Listen JSON/legacy text and pushd JSON.
+Exclude Listen drops (including idle). A pushd drop alone leaves a Listen success missing after grace.
+Invalid, duplicate, missing or unequal rows fail. Count drops and empty pairs separately.
+Require 500 nonempty matches, 50 with opcode 103 and 13 successful reconnects. Matches prove window agreement only.
 
 ### Playback saver claims
 
@@ -320,3 +320,4 @@ storage-off, deleting, or staging-purge owners get no leases. `"more": true` pol
 read-time discovery (`playback_index_demand.py`). `shadow` observes asynchronously without mutating or blocking;
 `serve` warms on unguarded writes without markers and skips `record-seal-repair`'s prepass; `off` restores markers
 ([2026-12-30 note](changes/2026-12-30-playback-index-read-derive.md)).
+See the [shadow readback](changes/2026-12-31-playback-index-shadow.md) for discovery limits and metric scopes.

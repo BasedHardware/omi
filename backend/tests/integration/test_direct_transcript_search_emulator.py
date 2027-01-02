@@ -298,7 +298,9 @@ def test_chat_keeps_the_prefix_before_a_large_transcript(owner):
     assert page.exhausted and seen == ['c0', 'c1', 'c2']
 
 
-@pytest.mark.parametrize('parts,extra', [(22, {'c1': 3}), (0, {f'c{i}': 13 for i in range(25)}), (0, {'c3': 40})])
+@pytest.mark.parametrize(
+    'parts,extra', [(22, {'c1': 3}), (0, {f'c{i}': 13 for i in range(25)}), (0, {'c3': 40}), (0, {'c3': 50})]
+)
 def test_chat_resumes_before_a_row_whose_checks_do_not_fit(owner, monkeypatch, parts, extra):
     client, uid, _ = owner
     for index in range(25):
@@ -323,7 +325,7 @@ def test_chat_resumes_before_a_row_whose_checks_do_not_fit(owner, monkeypatch, p
             break
         assert page.rows
         cursor = page.rows[-1].cursor
-    lost = {'c3'} if extra.get('c3') == 40 else set()
+    lost = {'c3'} if extra.get('c3') == 50 else set()
     assert page.exhausted and withheld == len(lost)
     assert seen == [f'c{i}' for i in range(25) if f'c{i}' not in lost]
 

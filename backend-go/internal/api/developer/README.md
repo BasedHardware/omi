@@ -83,10 +83,11 @@ Redis state. Neither side uses PostgreSQL.
   plain 500 for contradictory merged bounds and malformed stored criteria.
 * Six more requests are in `developer-goals-blocked.tar.gz`. To reproduce,
   substitute that archive for the normal archive in a disposable checkout
-  and run the same strict test. All five cold credentials require one extra
-  marker read to fence the credential stamp. The shared JSON check also
-  rejects malformed input without Content-Type before the rate bucket,
-  whereas Python charges it and reports a model error. These block rollout.
+  and run the same strict test. All five cold credentials read the marker once more in
+  the replay, which has no marker cache to share the gate's read (apid does).
+  The shared JSON check also rejects malformed input without Content-Type
+  before the rate bucket, whereas Python charges it and reports a model
+  error. That blocks rollout.
 * Keep polling negative caching, daily caps, directory routing and cutover
   enforcement off for this comparison. Credential lookup needs the hashed_key
   index. Grant only the existing credential lookup and stamp, marker and user
@@ -95,3 +96,16 @@ Redis state. Neither side uses PostgreSQL.
   Creation needs a generation read and deletion needs a preflight lookup
   before rotating the ticket. Both would exceed Python's two reads with
   the required commit fence, so neither route is registered.
+
+## Dark developer reads
+
+`developer-reads` groups `GET /v1/dev/key` with the people, profile and
+screen-activity GETs under `/v1/dev/user/`. Introspection needs no data scope.
+The other three require their respective read scopes and share the conversations
+read bucket. A cold credential stamps `last_used_at`, so all four require
+routed-write mode. Python continues to serve them.
+
+`TestDeveloperReads` in cmd/apidreplay retains the recorded owner for cursor
+comparisons and includes the credential cache in Redis comparisons. The
+conversation and memory searches stay out of this unit because they use
+external search and similarity ranking.

@@ -79,7 +79,7 @@ def test_log_line_holds_seconds_and_no_identifiers(recorded, caplog):
 
 @pytest.mark.parametrize('mode', ['on', 'off', 'broken'])
 @pytest.mark.parametrize(
-    'speech, gpu, outcome', [(0.8, 2.73, 'would_close'), (1.2, 2.0, 'keep_cpu'), (0.8, None, 'missing_signal')]
+    'speech, gpu, outcome', [(0.8, 2.73, 'would_close'), (1.2, 2.0, 'keep_cpu'), (1.2, None, 'missing_signal')]
 )
 def test_recovery_calls_and_settles_the_same_way(
     setup, monkeypatch, legacy_dependencies, recorded, mode, speech, gpu, outcome  # noqa: F811
@@ -107,7 +107,6 @@ def test_recovery_calls_and_settles_the_same_way(
 
 def test_a_unit_the_live_floor_closes_is_not_counted(setup, monkeypatch, legacy_dependencies, recorded):  # noqa: F811
     _, _, binding, _, modulate, _, recovery, _ = guarded(setup, monkeypatch, legacy_dependencies, speech=0.6)
-    monkeypatch.setenv('OMI_RELIABILITY_EXPERIMENTS', 'speech_first_lid')
     assert recovery.recover('bad', binding.owner_id) == 'recovered'
     modulate.assert_not_called()
     assert recorded() == {}

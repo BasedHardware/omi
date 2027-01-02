@@ -3,7 +3,7 @@ from utils.conversations.layer import read_live_product, read_product as read_pr
 import logging
 
 from utils.observability import transcript_omissions
-from utils.conversations import history_gate, transcribing_hold
+from utils.conversations import history_gate, search_disclosure, transcribing_hold
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import List, Optional
@@ -160,12 +160,22 @@ def get_folder_conversations(
     # with a 500.
     valid_conversations: List[Conversation] = []
     history = history_gate.HistoryGate(uid)
-    for conv in conversations:
+    with retry_if_unreadable('conversation_visibility'):
+        prepared = [
+            row
+            for conv in conversations
+            if (
+                row := conversations_db.prepare_listed_conversation(
+                    conv, uid, verify_source=True, defer_home_title=True
+                )
+            )
+            is not None
+        ]
+        cards = search_disclosure.cards(uid, prepared, preserve_owner_title=True)
+    for card in cards:
         try:
-            prepared = conversations_db.prepare_listed_conversation(conv, uid, defer_home_title=True)
-            if prepared is not None:
-                projected = history.row(transcribing_hold.project(prepared))
-                valid_conversations.append(Conversation.model_validate(redact_conversation_for_list(projected)))
+            projected = history.row(transcribing_hold.project(card))
+            valid_conversations.append(Conversation.model_validate(redact_conversation_for_list(projected)))
         except ValidationError as e:
             transcript_omissions.record_invalid_row('folder', e)
     return valid_conversations
@@ -196,9 +206,13 @@ def move_conversation_to_folder(
         raise HTTPException(status_code=404, detail="Conversation not found")
     with retry_if_unreadable('conversation_visibility'):
         fresh_conversation = read_live_product(conversations_db.get_conversation, uid, conversation_id)
-    if not fresh_conversation:
+        cards = search_disclosure.cards(uid, [fresh_conversation]) if fresh_conversation else []
+    if not cards:
         raise HTTPException(status_code=404, detail="Conversation not found")
-    return {"status": "ok", "conversation": fresh_conversation}
+    if cards[0].get('is_locked'):
+        raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
+    history_gate.require_readable(uid, cards[0])
+    return {"status": "ok", "conversation": cards[0]}
 
 
 @router.post(

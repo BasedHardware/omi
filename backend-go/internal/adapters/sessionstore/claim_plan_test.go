@@ -15,6 +15,7 @@ import (
 // The oldest chunks are ineligible or ambient. A small work_mem makes a
 // backlog-wide sort visible even with only 10k runnable rows.
 func TestClaimPlan(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	ctx := t.Context()
 	_, err := s.pool.Exec(ctx, `
@@ -134,6 +135,7 @@ func checkClaimScans(t *testing.T, rows pgx.Rows, legacy, aged bool) {
 // A route poll must expire exhausted retries even while delayed, but leave
 // parked work and authorized leases to their respective owners.
 func TestClaimExpiryAndRecovery(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	ctx := t.Context()
 	_, err := s.pool.Exec(ctx, `
@@ -160,5 +162,86 @@ func TestClaimExpiryAndRecovery(t *testing.T) {
         array_agg(chunk_key ORDER BY chunk_key) FILTER (WHERE state='pending') FROM session_chunks`).Scan(&failed, &pending)
 	if err != nil || strings.Join(failed, ",") != "delayed,due,spent" || strings.Join(pending, ",") != "held,parked" {
 		t.Fatalf("failed=%v pending=%v err=%v", failed, pending, err)
+	}
+}
+
+func TestForegroundUnits(t *testing.T) {
+	t.Parallel()
+	s, _ := testStore(t)
+	ctx := t.Context()
+	check := func(want int) {
+		t.Helper()
+		if got, err := s.ForegroundUnits(ctx, 2); err != nil || got != want {
+			t.Fatalf("foreground = %d, %v, want %d", got, err, want)
+		}
+	}
+	check(0)
+	_, err := s.pool.Exec(ctx, `
+ INSERT INTO queue_tenants(uid,entitlement_check_at)
+ SELECT u,CASE WHEN u='held' THEN now() END FROM unnest(ARRAY['ok','held','refused','deleted']) u;
+ INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,deleted_at)
+ SELECT uid,'s',0,4000,CASE WHEN uid='deleted' THEN now() END FROM queue_tenants;
+ INSERT INTO session_owner_privacy(uid,revision,generation,memo_token,refused,deleting)
+ VALUES ('refused',now(),1,'',true,false);
+ INSERT INTO session_chunks(uid,session_id,chunk_key,capture_start_s,capture_end_s,route,state,
+ received_at,metadata,attempts,lease_until,ready_at,allowance_deadline)
+ SELECT uid,'s',k,0,CASE WHEN k='long' THEN 3601 ELSE 3600 END,
+ CASE WHEN k='vendor' THEN 'soniox' ELSE 'gpu' END,
+ CASE WHEN k IN ('live','expired') THEN 'reserved' ELSE 'pending' END,
+ to_timestamp(CASE WHEN k='ambient' THEN 4501 ELSE 4500 END),
+ jsonb_build_object('fresh',k<>'recent','untrusted_capture',k='untrusted',
+ 'funding',CASE WHEN k='byok' THEN 'byok' END),
+ CASE WHEN k='spent' THEN 2 ELSE 1 END,
+ CASE WHEN k='live' THEN now()+interval '1 day' WHEN k='expired' THEN now() END,
+ CASE WHEN k='later' THEN now()+interval '1 day' WHEN k='parked' THEN 'infinity' ELSE now() END,
+ CASE WHEN k='allowance' THEN now()+interval '1 day' END
+ FROM queue_tenants CROSS JOIN unnest(ARRAY['fresh','recent','expired','live','spent','vendor','ambient',
+ 'untrusted','long','later','parked','allowance','byok']) k WHERE k<>'byok' OR uid='held';`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(4) // fresh, recent, expired and held owner's BYOK
+	_, err = s.pool.Exec(ctx, `
+ INSERT INTO session_chunks(uid,session_id,chunk_key,capture_start_s,capture_end_s,route,state,received_at,metadata)
+ SELECT 'ok','s',n,0,1,'gpu','pending',to_timestamp(CASE WHEN n<=10000 THEN 2 ELSE 9999 END),'{}'
+ FROM generate_series(1,50000) n;
+ ANALYZE session_chunks`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkForegroundScan(t, s)
+	check(1024)
+	if _, err := s.pool.Exec(ctx, "UPDATE session_chunks SET attempts=2 WHERE uid='ok'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ForegroundUnits(ctx, 2); err == nil {
+		t.Fatal("incomplete prefix published")
+	}
+}
+
+func checkForegroundScan(t *testing.T, s *Store) {
+	t.Helper()
+	ctx := t.Context()
+	planErr := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, foregroundSettings); err != nil {
+			return err
+		}
+		if err := checkForegroundPlan(ctx, tx); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, "EXPLAIN (ANALYZE, BUFFERS) EXECUTE "+foregroundPlan+"('gpu',1024,3600,0,0,2)")
+		if err != nil {
+			return err
+		}
+		lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		plan := strings.Join(lines, "\n")
+		t.Log(plan)
+		if strings.Contains(plan, "Seq Scan") || strings.Contains(plan, "Sort ") || !strings.Contains(plan, "rows=4097 loops=1") {
+			t.Error("expected bounded foreground index scan")
+		}
+		return err
+	})
+	if planErr != nil {
+		t.Fatal(planErr)
 	}
 }

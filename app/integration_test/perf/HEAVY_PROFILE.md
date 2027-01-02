@@ -138,19 +138,4 @@ the repository via its documented app setup. The harness builds DEV, never PROD.
 Run the same command above with `--platform android --device '<adb serial>'`.
 Physical Android is required; emulator results are refused for acceptance.
 
-After a successful manual three-run qualification, an existing scheduler on the
-always-on host can invoke:
-
-```bash
-OMI_PERF_DEVICE='<dedicated adb serial>' \
-OMI_PERF_ARTIFACT_ROOT=/Volumes/Ephemeral/scratch/mobile-heavy-nightly \
-OMI_HEAVY_BIN="$HOME/workspace/omi/bin/omi-heavy" \
-  bash app/tool/perf_nightly.sh
-```
-
-The nightly script uses a lock, a clean pinned checkout, one build and three
-serial driver runs. It never pulls, merges, deploys, signs into an account,
-uninstalls another app, installs a scheduler or deletes prior artifacts. An
-existing host scheduler owns cadence and failure notification. Preserve all
-receipts and failures; no automatic rebaseline or retry hides a regression.
 Android execution remains unqualified until the purchased device is available.

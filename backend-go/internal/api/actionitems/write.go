@@ -80,71 +80,33 @@ func (u unit) reorder(ctx context.Context, call apix.Call, entries []rules.Reord
 	return out, nil
 }
 
-// syncBatch applies a reminders sync batch in one transaction. A missing or deleted item
-// is reported missing, a locked one locked, and an entry that sets nothing is left out of
-// the receipt, as in Python (backend/routers/action_items.py:259-354).
+// syncBatch reports each successful entry, including repeated IDs, but only
+// reports missing and locked IDs once.
 func (u unit) syncBatch(ctx context.Context, call apix.Call, entries []rules.SyncEntry) (rules.Receipt, error) {
+	var out rules.Receipt
 	if len(entries) == 0 {
-		return rules.Receipt{}, nil
+		return out, nil
 	}
 	now := u.cfg.Clock.Now()
-	byID := make(map[string][]rules.Fields, len(entries))
-	ids := make([]string, 0, len(entries))
-	var updates []string
-	var options MutationOptions
-	for _, entry := range entries {
-		ids = append(ids, entry.ID)
-		patch := rules.SyncPatch(entry, now)
-		if len(patch) == 0 {
-			continue
-		}
-		byID[entry.ID] = append(byID[entry.ID], patch)
-		updates = append(updates, entry.ID)
-		if entry.Description != nil {
-			options.VectorIDs = append(options.VectorIDs, entry.ID)
-		}
-	}
-	ids = distinct(ids)
-	options.VectorIDs = distinct(options.VectorIDs)
-	access := make(map[string]rules.Access, len(ids))
-	_, err := u.p.Writer.Mutate(ctx, call, rules.MutationSync, ids, options,
-		func(id string, found bool, current rules.Fields) (rules.Write, error) {
-			access[id] = rules.Admit(found, current)
-			if access[id] == rules.AccessMissing {
-				return rules.Write{}, nil
-			}
-			if access[id] == rules.AccessLocked {
-				return rules.Write{After: current}, nil
-			}
-			// Apply each patch to its predecessor, so reopening then completing
-			// a task stamps a new completion time even within one transaction.
-			write := rules.Write{After: current, Fields: rules.Fields{}}
-			for _, patch := range byID[id] {
-				next := rules.SyncWrite(write.After, patch, now)
-				maps.Copy(write.Fields, next.Fields)
-				write.After, write.Changed = next.After, true
-			}
-			return write, nil
-		})
+	access, err := u.p.Writer.Sync(ctx, call, entries, now)
 	if err != nil {
-		return rules.Receipt{}, known(err)
+		return out, known(err)
 	}
-	var out rules.Receipt
-	for _, id := range updates {
-		if access[id] == rules.AccessAllowed {
-			out.Updated = append(out.Updated, id)
-		}
-	}
-	for _, id := range ids {
-		switch access[id] {
+	for i, entry := range entries {
+		switch access[i] {
 		case rules.AccessMissing:
-			out.Missing = append(out.Missing, id)
+			out.Missing = append(out.Missing, entry.ID)
 		case rules.AccessLocked:
-			out.Locked = append(out.Locked, id)
+			out.Locked = append(out.Locked, entry.ID)
 		case rules.AccessAllowed:
+			if len(rules.SyncPatch(entry, now)) > 0 {
+				out.Updated = append(out.Updated, entry.ID)
+			}
 		}
 	}
 	slices.Sort(out.Missing)
+	out.Missing = slices.Compact(out.Missing)
+	out.Locked = distinct(out.Locked)
 	return out, nil
 }
 
@@ -217,12 +179,9 @@ func (u unit) createBatch(ctx context.Context, call apix.Call, drafts []rules.Dr
 // deleted and is not locked is made again inside the transaction that writes, and the
 // response is the row that transaction left.
 func (u unit) update(ctx context.Context, call apix.Call, req updateRequest) (itemWire, error) {
-	before, found, err := u.p.Reader.Get(ctx, call, req.id, false)
+	before, err := u.requireVisible(ctx, call, req.id)
 	if err != nil {
-		return itemWire{}, known(err)
-	}
-	if refused := admit(found, before); refused != nil {
-		return itemWire{}, refused
+		return itemWire{}, err
 	}
 	now := u.cfg.Clock.Now()
 	patch := rules.UpdatePatch(req.change, now)
@@ -237,8 +196,19 @@ func (u unit) update(ctx context.Context, call apix.Call, req updateRequest) (it
 	return u.mutateOne(ctx, call, rules.MutationUpdate, req.id, options, patch, now)
 }
 
+func (u unit) requireVisible(ctx context.Context, call apix.Call, id string) (rules.Fields, error) {
+	fields, found, err := u.p.Reader.Get(ctx, call, id, true)
+	if err != nil {
+		return nil, known(err)
+	}
+	return fields, admit(found, fields)
+}
+
 func (u unit) toggle(ctx context.Context, call apix.Call, req toggleRequest) (itemWire, error) {
 	now := u.cfg.Clock.Now()
+	if _, err := u.requireVisible(ctx, call, req.id); err != nil {
+		return itemWire{}, err
+	}
 	patch := rules.CompletionPatch(req.completed, now)
 	// The completion time this request stamps identifies its completion to the effects job:
 	// the sharer of a shared task is told only while the stored row still carries it.
@@ -269,6 +239,9 @@ func (u unit) mutateOne(ctx context.Context, call apix.Call, mutation rules.Muta
 }
 
 func (u unit) remove(ctx context.Context, call apix.Call, id string) (struct{}, error) {
+	if _, err := u.requireVisible(ctx, call, id); err != nil {
+		return struct{}{}, err
+	}
 	err := u.p.Writer.Delete(ctx, call, rules.MutationDelete, []string{id}, func(rows []rules.Fields) error {
 		return admit(len(rows) == 1 && rows[0] != nil, rows[0])
 	})
@@ -276,7 +249,7 @@ func (u unit) remove(ctx context.Context, call apix.Call, id string) (struct{}, 
 }
 
 func anyLocked(rows []rules.Fields) bool {
-	return slices.ContainsFunc(rows, func(row rules.Fields) bool { return row != nil && row.Locked() && !row.Hidden() })
+	return slices.ContainsFunc(rows, func(row rules.Fields) bool { return row != nil && row.Locked() && !row.Deleted() && !row.Hidden() })
 }
 
 // removeMany deletes up to 10,000 items. A request that fits one transaction is screened

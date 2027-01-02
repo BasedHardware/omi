@@ -14,7 +14,7 @@ from database.transcript_search import (
     read_transcript_search_page,
 )
 from models.conversation import Conversation
-from utils.conversations import history_gate
+from utils.conversations import history_gate, search_disclosure
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.mcp_transcript_search import build_transcript_match_snippets
 from utils.conversations.search import conversation_matches_date_range
@@ -66,6 +66,17 @@ def search_saved_transcripts_text(
         if conversation_id:
             owned = conversations_db.get_conversations_by_id_without_photos(
                 uid, [conversation_id], include_discarded=True, read_budget=read_budget
+            )
+            owned = search_disclosure.cards(
+                uid,
+                [
+                    row
+                    for row in owned
+                    if row.get('id') == conversation_id
+                    and not row.get('is_locked')
+                    and not row.get('processing_deferred')
+                ],
+                budget=read_budget,
             )
             read_budget.check()
             page = TranscriptScanPage([TranscriptScanRow(row, '') for row in history.rows(owned)], exhausted=True)

@@ -37,10 +37,10 @@ void main() {
 
   late List<String> deleted;
 
-  ConversationProvider makeProvider(List<ServerConversation> items) {
+  ConversationProvider makeProvider(List<ServerConversation> items, {bool ok = true}) {
     deleted = [];
     final provider = ConversationProvider(
-      conversationListFetcher: () async => (items: items, ok: true),
+      conversationListFetcher: () async => (items: items, ok: ok),
       isSignedIn: () => true,
     );
     provider.conversationDeleteFetcherOverride = (id) async {
@@ -227,7 +227,7 @@ void main() {
     expect(provider.conversations, unorderedEquals([row, keep]));
   });
 
-  test('confirmed deletes stay removed when an empty refresh restores cached rows', () async {
+  test('confirmed deletes stay removed when a failed refresh restores cached rows', () async {
     final a = _conversation('a');
     final b = _conversation('b');
     final keep = _conversation('keep');
@@ -240,7 +240,7 @@ void main() {
     provider.commitPendingDelete(b.id);
     await Future<void>.delayed(Duration.zero);
 
-    final reopened = makeProvider([]);
+    final reopened = makeProvider([], ok: false);
     await reopened.fetchConversations();
 
     expect(reopened.conversations.map((row) => row.id), ['keep']);
@@ -266,7 +266,7 @@ void main() {
     await refresh;
     await Future<void>.delayed(Duration.zero);
 
-    final reopened = makeProvider([]);
+    final reopened = makeProvider([], ok: false);
     await reopened.fetchConversations();
     expect(reopened.conversations.map((row) => row.id), ['keep']);
     expect(home.conversations.map((row) => row.id), ['keep']);

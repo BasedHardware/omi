@@ -1,14 +1,9 @@
 package appscatalog
 
 import (
-	"strconv"
-
 	"github.com/BasedHardware/omi/backend-go/internal/api/appscatalog/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
-
-// ageHeader reports how old the catalog snapshot behind a response is, in whole seconds.
-const ageHeader = "X-Omi-Catalog-Age"
 
 // pyFloat is a float the wire writes as Python does: always a float literal.
 type pyFloat float64
@@ -143,20 +138,14 @@ type testerWire struct {
 	IsTester bool `json:"is_tester"`
 }
 
-func aged(body any, age int64) apix.Output {
-	return apix.Output{Body: body, Header: map[string]string{ageHeader: strconv.FormatInt(age, 10)}}
-}
-
 func encodeList(list appList) apix.Output {
 	out := make([]baseWire, 0, len(list.views))
 	for _, v := range list.views {
 		wire := base(v)
-		if list.hideLinks && wire.PaymentLink != nil && *wire.PaymentLink != "" {
-			wire.PaymentLink = nil
-		}
+		wire.PaymentLink = rules.PaymentLink(wire.PaymentLink, list.hideLinks, list.viewer)
 		out = append(out, wire)
 	}
-	return aged(out, int64(list.age.Seconds()))
+	return apix.Output{Body: out}
 }
 
 func encodeCatalog(p catalogPage) apix.Output {
@@ -176,7 +165,7 @@ func encodeCatalog(p catalogPage) apix.Output {
 			Offset: p.meta.offset, TotalApps: p.meta.totalApps,
 		}
 	}
-	return aged(wire, int64(p.age.Seconds()))
+	return apix.Output{Body: wire}
 }
 
 func encodeSearch(p searchPage) apix.Output {

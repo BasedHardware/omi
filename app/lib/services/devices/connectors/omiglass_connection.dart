@@ -31,7 +31,7 @@ class OmiGlassOtaStatus {
 
   bool get isInProgress => isWifiConnecting || isWifiConnected || isDownloading || isInstalling;
 
-  bool get isSuccess => isInstallComplete || isRebooting;
+  bool get isSuccess => isInstallComplete;
 
   bool get isFailed => isWifiFailed || isDownloadFailed || isInstallFailed || isError;
 

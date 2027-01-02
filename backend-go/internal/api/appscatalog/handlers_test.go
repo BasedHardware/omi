@@ -39,8 +39,23 @@ func TestCatalogGroupsThePublicSetAndWritesPythonsNumberForms(t *testing.T) {
 		!strings.HasSuffix(body, `"groupCount":2,"limit":20,"offset":0,"totalApps":null}}`) {
 		t.Fatalf("body = %s", body)
 	}
-	if out.Header["X-Omi-Catalog-Age"] != "7" {
-		t.Fatalf("the snapshot's age is reported: %v", out.Header)
+	if out.Header["X-Omi-Catalog-Age"] != "" {
+		t.Fatalf("unexpected catalog response header: %v", out.Header)
+	}
+}
+
+func TestCurrentCatalogVisibility(t *testing.T) {
+	b := open(t)
+	b.public = []map[string]any{stored("gone", nil), stored("hidden", nil)}
+	b.byID["gone"] = nil
+	b.byID["hidden"] = stored("hidden", private(stranger))
+	b.byID["added"] = stored("added", nil)
+	b.enabled = []string{"added"}
+	for _, pattern := range []string{"/v1/approved-apps", "/v1/apps", "/v2/apps/search"} {
+		_, body, err := b.do(request{pattern: pattern, as: viewer})
+		if err != nil || strings.Contains(body, "gone") || strings.Contains(body, "hidden") || strings.Contains(body, "added") != (pattern == "/v1/apps") {
+			t.Fatalf("%s: %s %v", pattern, body, err)
+		}
 	}
 }
 
@@ -168,7 +183,17 @@ func TestListsHideThePaymentLinkFromAGooglePlayBuild(t *testing.T) {
 	}
 	_, body, err = b.do(request{pattern: "/v1/approved-apps", config: play})
 	if err != nil || !strings.Contains(body, `"payment_link":"https://buy.example.test/x"`) {
-		t.Fatalf("every other client gets the stored link: %s, %v", body, err)
+		t.Fatalf("an anonymous client gets the stored link: %s, %v", body, err)
+	}
+}
+
+func TestSignedInListAttributesPaymentLink(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	b.public = []map[string]any{stored("paid", func(f map[string]any) { f["payment_link"] = "https://buy.example.test/x?promo=1" })}
+	_, body, err := b.do(request{pattern: "/v1/apps", as: viewer})
+	if err != nil || !strings.Contains(body, "client_reference_id=uid_"+viewer) || !strings.Contains(body, "promo=1") {
+		t.Fatalf("signed-in list link = %s, %v", body, err)
 	}
 }
 
@@ -317,6 +342,8 @@ func TestEveryRouteHasAFullPolicy(t *testing.T) {
 			t.Fatalf("%s: a user route sits behind the deletion gate and takes the impersonation form", route.Pattern)
 		case !user && (p.Deletion != apix.GateNone || !slices.Equal(p.Auth, []apix.AuthClass{apix.AuthNone})):
 			t.Fatalf("%s: a public route has no tenant", route.Pattern)
+		case p.OptionalFirebaseAudience != slices.Contains([]string{"/v1/approved-apps", "/v2/apps", "/v2/apps/capability/{capability_id}/grouped", "/v1/apps/{app_id}/reviews"}, route.Pattern):
+			t.Fatalf("%s: optional firebase audience = %t", route.Pattern, p.OptionalFirebaseAudience)
 		}
 		patterns[route.Pattern] = true
 	}

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:in_app_purchase_platform_interface/in_app_purchase_platform_interface.dart';
@@ -198,6 +200,162 @@ void main() {
     expect(result.outcome, PlayPurchaseOutcome.purchased);
     expect(billing.busy, isFalse);
     expect(failing.tokens.single['token'], 'purchase-token'); // sent once more on the next launch
+  });
+
+  test('an update for another product leaves the open purchase alone', () async {
+    final offers = (await billing.loadOffers(playConfig))!;
+    final result = billing.purchase(offer: offers.monthly!, withTrial: false, obfuscatedAccountId: 'a');
+    platform.controller.add([
+      playPurchase(PurchaseStatus.canceled, product: 'other'),
+      playPurchase(PurchaseStatus.error, product: 'other'),
+      playPurchase(PurchaseStatus.purchased, token: 'old', product: 'other'),
+    ]);
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    expect(billing.busy, isTrue);
+    expect(server.received, ['other:old']);
+    platform.controller.add([playPurchase(PurchaseStatus.purchased)]);
+    expect((await result).outcome, PlayPurchaseOutcome.purchased);
+  });
+
+  test('a cancel that names no product ends the open purchase', () async {
+    final offers = (await billing.loadOffers(playConfig))!;
+    platform.onLaunch = [playPurchase(PurchaseStatus.canceled, product: '')];
+    final result = await billing.purchase(offer: offers.monthly!, withTrial: false, obfuscatedAccountId: 'a');
+    expect(result.outcome, PlayPurchaseOutcome.cancelled);
+  });
+
+  test('a silent Play sheet times out, blocks same-product retry until answered, then allows a new purchase', () async {
+    billing = PlayBilling(
+        platform: () => platform, verify: server.call, store: store, purchaseTimeout: const Duration(milliseconds: 5));
+    final offers = (await billing.loadOffers(playConfig))!;
+    final silent = await billing.purchase(offer: offers.monthly!, withTrial: false, obfuscatedAccountId: 'a');
+    expect(silent.outcome, PlayPurchaseOutcome.failed);
+    expect(billing.busy, isFalse);
+
+    // While the timed-out attempt has still never answered, a same-product retry reconciles via
+    // restore and refuses to open a second sheet so a delayed purchase cannot settle a new offer.
+    final blocked = await billing.purchase(offer: offers.yearly!, withTrial: false, obfuscatedAccountId: 'a');
+    expect(blocked.outcome, PlayPurchaseOutcome.failed);
+    expect(platform.launched.length, 1);
+
+    // An unowned pending update is non-terminal (it can still emit purchased later) and must keep the guard active.
+    server.answer = (_, __) => const PlayVerifyResult('pending');
+    platform.controller.add([playPurchase(PurchaseStatus.pending, token: 'still-pending')]);
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    final blockedWhilePending =
+        await billing.purchase(offer: offers.yearly!, withTrial: false, obfuscatedAccountId: 'a');
+    expect(blockedWhilePending.outcome, PlayPurchaseOutcome.failed);
+    expect(platform.launched.length, 1);
+    server.answer = (_, __) => const PlayVerifyResult('active');
+
+    // Once the delayed sheet answer arrives, the product guard clears and a fresh purchase launches.
+    platform.controller.add([playPurchase(PurchaseStatus.canceled)]);
+    await Future<void>.delayed(Duration.zero);
+    platform.onLaunch = [playPurchase(PurchaseStatus.purchased)];
+    final next = await billing.purchase(offer: offers.monthly!, withTrial: false, obfuscatedAccountId: 'a');
+    expect(next.outcome, PlayPurchaseOutcome.purchased);
+    expect(platform.launched.length, 2);
+  });
+
+  test('a late purchase after timeout notifies the entitlement refresh callback', () async {
+    var granted = 0;
+    billing = PlayBilling(
+        platform: () => platform, verify: server.call, store: store, purchaseTimeout: const Duration(milliseconds: 5));
+    billing.startListening(obfuscatedAccountId: 'a', onSubscriptionGranted: () => granted++);
+    final offers = (await billing.loadOffers(playConfig))!;
+    final silent = await billing.purchase(offer: offers.monthly!, withTrial: false, obfuscatedAccountId: 'a');
+    expect(silent.outcome, PlayPurchaseOutcome.failed);
+
+    platform.controller.add([playPurchase(PurchaseStatus.purchased, token: 'late-token')]);
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    expect(server.received, ['omi_pro:late-token']);
+    expect(granted, 1);
+  });
+
+  test(
+      'retrying after a timeout reconciles an already-completed purchase via entitlement refresh without reporting the new offer purchased',
+      () async {
+    var granted = 0;
+    billing = PlayBilling(
+        platform: () => platform, verify: server.call, store: store, purchaseTimeout: const Duration(milliseconds: 5));
+    billing.startListening(obfuscatedAccountId: 'a', onSubscriptionGranted: () => granted++);
+    final offers = (await billing.loadOffers(playConfig))!;
+    final silent = await billing.purchase(offer: offers.monthly!, withTrial: false, obfuscatedAccountId: 'a');
+    expect(silent.outcome, PlayPurchaseOutcome.failed);
+    expect(platform.launched.length, 1);
+
+    platform.owned = [playPurchase(PurchaseStatus.restored, token: 'owned-from-first')];
+    final retry = await billing.purchase(offer: offers.yearly!, withTrial: false, obfuscatedAccountId: 'a');
+    expect(retry.outcome, PlayPurchaseOutcome.failed);
+    expect(platform.launched.length, 1);
+    expect(server.received, ['omi_pro:owned-from-first']);
+    expect(granted, 1);
+  });
+
+  test('a delayed purchase predating a later checkout does not settle the later sheet', () async {
+    var clockMs = 1000;
+    var granted = 0;
+    billing = PlayBilling(
+      platform: () => platform,
+      verify: server.call,
+      store: store,
+      purchaseTimeout: const Duration(milliseconds: 50),
+      now: () => DateTime.fromMillisecondsSinceEpoch(clockMs),
+    );
+    billing.startListening(obfuscatedAccountId: 'a', onSubscriptionGranted: () => granted++);
+    final offers = (await billing.loadOffers(playConfig))!;
+    final silent = await billing.purchase(offer: offers.monthly!, withTrial: false, obfuscatedAccountId: 'a');
+    expect(silent.outcome, PlayPurchaseOutcome.failed);
+
+    // Clear the timeout guard via cancel, then launch a new checkout and deliver an older-timestamped purchase.
+    platform.controller.add([playPurchase(PurchaseStatus.canceled)]);
+    await Future<void>.delayed(Duration.zero);
+
+    clockMs = 5000;
+    final launched = Completer<void>();
+    final second = billing.purchase(
+      offer: offers.yearly!,
+      withTrial: false,
+      obfuscatedAccountId: 'a',
+      onLaunched: launched.complete,
+    );
+    await launched.future;
+    platform.controller.add([playPurchase(PurchaseStatus.purchased, token: 'stale-first', transactionDate: '1500')]);
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    expect(server.received, ['omi_pro:stale-first']);
+    expect(granted, 1);
+    expect(billing.busy, isTrue);
+
+    platform.controller.add([playPurchase(PurchaseStatus.purchased, token: 'fresh-second', transactionDate: '5100')]);
+    expect((await second).outcome, PlayPurchaseOutcome.purchased);
+    expect(server.received, ['omi_pro:stale-first', 'omi_pro:fresh-second']);
+  });
+
+  test('the timeout does not cut off a server confirmation already under way', () async {
+    billing = PlayBilling(
+        platform: () => platform,
+        verify: (token, product) async {
+          await Future<void>.delayed(const Duration(milliseconds: 40));
+          return server.call(token, product);
+        },
+        store: store,
+        purchaseTimeout: const Duration(milliseconds: 10));
+    final offers = (await billing.loadOffers(playConfig))!;
+    platform.onLaunch = [playPurchase(PurchaseStatus.purchased)];
+    final result = await billing.purchase(offer: offers.monthly!, withTrial: false, obfuscatedAccountId: 'a');
+    expect(result.outcome, PlayPurchaseOutcome.purchased);
+  });
+
+  test('a purchase stream error fails the open purchase and clears it', () async {
+    final offers = (await billing.loadOffers(playConfig))!;
+    final result = billing.purchase(offer: offers.monthly!, withTrial: false, obfuscatedAccountId: 'a');
+    platform.controller.addError(StateError('stream'));
+    expect((await result).outcome, PlayPurchaseOutcome.failed);
+    expect(billing.busy, isFalse);
   });
 
   test('manage subscription opens Play subscription center for omi_pro', () {

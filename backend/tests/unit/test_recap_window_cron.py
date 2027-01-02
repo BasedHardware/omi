@@ -63,9 +63,11 @@ def fakes(monkeypatch):
     monkeypatch.setattr(notif, 'generate_comprehensive_daily_summary', generate)
     monkeypatch.setattr(notif, 'memories_learned_payload', lambda *a, **k: [])
     created = []
-    monkeypatch.setattr(notif.daily_summaries_db, 'create_daily_summary', lambda uid, p: created.append(p) or 'r1')
+    monkeypatch.setattr(
+        notif.daily_summaries_db, 'create_daily_summary_if_absent', lambda uid, p: created.append(p) or ('r1', True, p)
+    )
     monkeypatch.setattr(notif.daily_summaries_db, 'mark_daily_summary_delivery_completed', lambda *_a: None)
-    monkeypatch.setattr(notif, 'send_notification_result', lambda *a, **k: 1)
+    monkeypatch.setattr(notif, 'send_notification_detailed', lambda *a, **k: (["tok1"], [], []))
 
     async def webhook(*_a, **_k):
         return None
@@ -94,8 +96,8 @@ def test_quietly_repaired_card_is_left_out_but_the_recap_push_and_webhook_still_
         'get_conversations_by_id',
         lambda uid, ids: [{'id': i, 'v3_quiet_repair': i == 'busy'} for i in ids],
     )
-    push, webhook = MagicMock(return_value=1), AsyncMock()
-    monkeypatch.setattr(notif, 'send_notification_result', push)
+    push, webhook = MagicMock(return_value=(["token"], [], [])), AsyncMock()
+    monkeypatch.setattr(notif, 'send_notification_detailed', push)
     monkeypatch.setattr(notif, 'day_summary_webhook', webhook)
 
     notif._send_summary_notification(('u1', ['token'], 'America/New_York'))

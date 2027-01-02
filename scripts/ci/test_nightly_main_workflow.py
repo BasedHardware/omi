@@ -114,6 +114,9 @@ PR_SCHEMA_WRITERS = {"gcp_firestore_indexes.yml"}
 # Release Eligibility runs on pull requests only to report its required check
 # (the job is skipped there); every main push already runs its verdict.
 PR_EVENT_ONLY_WORKFLOWS = {"pr-metadata.yml", "release-eligibility.yml"}
+# These run every lane on main from their own daily schedule, so a nightly call
+# would only repeat it. test_own_schedule_workflows_run_daily pins the schedule.
+OWN_SCHEDULE_WORKFLOWS = {"backend-hermetic-e2e.yml", "desktop-swift-ci.yml", "mobile-app-checks.yml"}
 NIGHTLY_ONLY_WORKFLOWS = {
     "backend-slow-timing-tests.yml", "backend-checks.yml", "openapi-contract.yml",
     "desktop-backend-contracts.yml", "runtime_image_contracts.yml",
@@ -146,6 +149,8 @@ REMOVED_NIGHTLY_JOBS = {
     "backend-go-checks.yml": {"port-tasks"},
 }
 ADDED_NIGHTLY_JOBS = {
+    # Merge groups only: builds the Docker images the group changes.
+    "backend-go-checks.yml": {"images"},
     "repo-checks.yml": {"main-push-manifest"},
     # SCA-9202 split the proofs. SCA-11712 isolates the nightly release permission.
     "backend-emulator-proofs.yml": {"scope", "emulator-proofs-gate", "publish-lifecycle"},
@@ -320,9 +325,6 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("backend-hermetic-e2e.yml", "hermetic-e2e", "timeout-minutes"): "25",
     ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet", "timeout-minutes"): "30",
     ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet", "timeout-minutes"): "30",
-    # The Android merge-group copies never start (the workflow has no
-    # merge_group trigger); test_android_maven_mirror.py still reads them.
-    ("mobile-app-checks.yml", "android-compile-smoke-merge-group", "runs-on"): "ubuntu-latest",
     # SCA-6903: Gradle's Maven Central 429 retry window is shared by every
     # Android job (app/android/gradle.properties: 6 attempts from 10 s, 310 s)
     # and Flutter retries a throttled build once. The measured cold path is
@@ -330,13 +332,8 @@ INTENTIONAL_BUDGET_CHANGES = {
     # two throttled attempts can reach ~33 min and the old 25-min caps turned a
     # recoverable throttle into a timeout. Every Android Gradle job takes the
     # emulator job's 35-min ceiling; p50 stays 13.
-    ("mobile-app-checks.yml", "android-compile-smoke-merge-group", "timeout-minutes"): "35",
     ("mobile-app-checks.yml", "android-compile-smoke", "timeout-minutes"): "35",
     ("mobile-app-checks.yml", "android-unit-tests", "timeout-minutes"): "35",
-    ("mobile-app-checks.yml", "android-unit-tests-merge-group", "runs-on"): "ubuntu-latest",
-    ("mobile-app-checks.yml", "android-unit-tests-merge-group", "timeout-minutes"): "35",
-    ("mobile-app-checks.yml", "android-emulator-checks-merge-group", "runs-on"): "ubuntu-latest",
-    ("mobile-app-checks.yml", "android-emulator-checks-merge-group", "timeout-minutes"): "35",
     # Linux package smoke: the apt runtime-deps step budget is 20m (cold
     # cache on a degraded mirror measured ~40-45 KB/s pool throughput in
     # jobs 120062237675 and 120074210159 — ~14.4 min of pure download), and
@@ -359,13 +356,26 @@ class WorkflowTests(unittest.TestCase):
         for path in WORKFLOWS.glob("*.yml"):
             text = path.read_text()
             triggers = text.split("\njobs:\n", 1)[0]
-            if re.search(r"(?m)^  pull_request:", triggers) and path.name not in PR_SCHEMA_WRITERS | PR_EVENT_ONLY_WORKFLOWS:
+            if re.search(r"(?m)^  pull_request:", triggers) and path.name not in PR_SCHEMA_WRITERS | PR_EVENT_ONLY_WORKFLOWS | OWN_SCHEDULE_WORKFLOWS:
                 if path.name == "mobile-pr-checks.yml":
+                    # Dispatches Mobile App Checks, which runs from its own schedule.
                     self.assertIn("uses: ./.github/workflows/mobile-app-checks.yml", text)
-                    expected.add("mobile-app-checks.yml")
                 else:
                     expected.add(path.name)
         self.assertEqual(set(self.calls.values()), expected)
+
+    def test_own_schedule_workflows_run_daily(self):
+        for name in sorted(OWN_SCHEDULE_WORKFLOWS):
+            with self.subTest(workflow=name):
+                triggers = (WORKFLOWS / name).read_text().split("\njobs:\n", 1)[0]
+                self.assertRegex(triggers, r"(?m)^  schedule:\n(?:    #.*\n)*    - cron: [\"']\d+ \d+ \* \* \*[\"']$")
+        # The lanes a path filter would otherwise skip on the schedule.
+        schedule = "(inputs.nightly_main_sha != '' || github.event_name == 'schedule') && 'true'"
+        mobile = (WORKFLOWS / "mobile-app-checks.yml").read_text()
+        for output in ("has_app_codegen", "has_app_ios_compile", "has_app_l10n", "has_flutter_generated"):
+            self.assertIn(f"      {output}: ${{{{ {schedule}", mobile)
+        desktop = (WORKFLOWS / "desktop-swift-ci.yml").read_text()
+        self.assertIn(f"      should_notification_release_regression: ${{{{ {schedule}", desktop)
 
     def test_slow_timing_checks_are_pinned_nightly_and_manually_dispatchable(self):
         worker = (WORKFLOWS / "backend-slow-timing-tests.yml").read_text()
@@ -399,10 +409,21 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn('id-token:', text)
             self.assertIn('--provision-missing', text)
 
+    def test_build_workflows_cancel_superseded_pull_requests_only(self):
+        for filename in ("role_images.yml", "backend-edge.yml", "sdk-dart.yml"):
+            with self.subTest(workflow=filename):
+                text = (WORKFLOWS / filename).read_text()
+                self.assertNotIn("cancel-in-progress: true", text)
+                self.assertIn("  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n", text)
+                if filename != "sdk-dart.yml":
+                    self.assertIn("(github.event_name == 'workflow_dispatch' && format('run-{0}', github.run_id))", text)
+
     def test_nightly_does_not_implement_tests_or_inherit_secrets(self):
         self.assertIn("cron: '7 11 * * *'", self.nightly)
         self.assertIn("  workflow_dispatch:", self.nightly)
+        self.assertIn("  group: main-nightly-full-${{ github.event_name }}-${{ github.ref }}\n", self.nightly)
         self.assertIn("  cancel-in-progress: true", self.nightly)
+        self.assertIn("!cancelled()", jobs(self.nightly)["report"])
         self.assertNotIn("secrets:", self.nightly)
         self.assertNotIn("secrets.", self.nightly)
         self.assertIn("          ref: main", self.nightly)

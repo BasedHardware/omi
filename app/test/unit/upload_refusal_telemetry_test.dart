@@ -179,22 +179,20 @@ void main() {
       expect(error.toString(), isNot(contains('Capture is unavailable')));
     });
 
-    test('only a record conflict or an explicitly pending job allows daily probes', () async {
+    test('only a record or own-key conflict or an explicitly pending job allows daily probes', () async {
       status = 409;
       headers = {'X-Omi-Record-Retry': 'missing-jobs-v1'};
-      for (final code in [
-        'record_capture_privacy_blocked',
-        'sync_batch_privacy_blocked',
-        'record_capture_byok_conflict'
-      ]) {
+      for (final code in ['record_capture_privacy_blocked', 'sync_batch_privacy_blocked']) {
         body = '{"code":"$code"}';
         final error = await refusal();
         expect(error.allowDailyRetry, isFalse);
         expect(error.reasonCode, 'retain_local_audio');
       }
       headers = {};
-      body = '{"code":"record_capture_conflict","retryable":false}';
-      expect((await refusal()).allowDailyRetry, isTrue);
+      for (final code in ['record_capture_conflict', 'record_capture_byok_conflict']) {
+        body = '{"code":"$code","retryable":false}';
+        expect((await refusal()).allowDailyRetry, isTrue);
+      }
       status = 503;
       body = '{"code":"record_capture_pending"}';
       expect((await refusal()).allowDailyRetry, isFalse);
@@ -204,7 +202,7 @@ void main() {
       expect(SyncUploadHttpException.server(http.Response(body, status, headers: headers)).allowDailyRetry, isFalse);
     });
 
-    test('409 retention is limited to permanent custody conflicts', () async {
+    test('409 retention is limited to custody conflicts', () async {
       status = 409;
       for (final code in [
         'record_capture_conflict',

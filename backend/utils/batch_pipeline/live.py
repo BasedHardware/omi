@@ -81,7 +81,7 @@ from config.batch_pipeline import (
     RECORD_DEAD_LETTER_SECONDS,
 )
 from database.conversations import claim_record_lane_owner, is_soft_deleted
-from utils.batch_pipeline import go_native_record, live_receipt_overlap
+from utils.batch_pipeline import go_native_record, go_session, live_receipt_overlap, record_parity_shadow
 from utils.batch_pipeline.record_provider import admit_record_units, native_finish_route, paid_vendor_language
 from utils.batch_pipeline.route_selection import vendor_tier
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -95,6 +95,7 @@ from utils.batch_pipeline.source_audio import (
     MAGIC,
     MAX_REFERENCES,
     MAX_SOURCE_BYTES,
+    listed_reference,
     read_reference,
     validate_reference,
     batch_timing_store,
@@ -459,6 +460,7 @@ def retained_record_units(
     diagnostics=None,
     partial=False,
     decoded_tail=None,
+    sweep_downloads=None,
     record_source_proof=False,
     unit_seconds=3600,
 ) -> Generator[tuple[float, float, list[dict[str, Any]]], None, None]:
@@ -471,13 +473,7 @@ def retained_record_units(
     capture_origin = None
     fragment_memo = None
     for index, chunk in enumerate(chunks):
-        ref = {
-            'path': chunk['path'],
-            'bucket': chunk.get('bucket', private_cloud_sync_bucket),
-            'generation': int(chunk['generation']),
-        }
-        if chunk.get('span'):
-            ref['sample_rate'] = int(chunk['span'].get('sample_rate', 16000))
+        ref = listed_reference(chunk, private_cloud_sync_bucket)
         capture = float(chunk['timestamp'])
         if capture_origin is None:
             capture_origin = capture
@@ -541,6 +537,9 @@ def retained_record_units(
                     and default_on('BATCH_COLDLINE_DECODE_REUSE_ENABLED')
                 ):
                     fragment_memo = ReadMemo(max_bytes=4 * 1024 * 1024)
+                options = {'frames': frames_table} if frames_table is not None else {}
+                if sweep_downloads is not None:
+                    options['pending_download'] = sweep_downloads.take(index, private_cloud_sync_bucket, allowed)
                 pcm = read_reference(
                     client,
                     ref,
@@ -553,7 +552,7 @@ def retained_record_units(
                     fragment_memo=fragment_memo,
                     record_source_proof=record_source_proof,
                     record_raw_sha256=True,
-                    **({'frames': frames_table} if frames_table is not None else {}),
+                    **options,
                 )
                 if decoded_tail is not None and chunk is chunks[-1]:
                     decoded_tail.update(chunk=chunk, ref=dict(ref), pcm=pcm)
@@ -973,12 +972,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             current,
             None,
             None,
-            retained_tail={
-                'inventory': go_native_record.inventory_digest(chunks, private_cloud_sync_bucket),
-                'strict_overlap': not overlap_trim_enabled(),
-                'snapshot': finishes[0].timestamp() if finishes[0] is not None else 0,
-                'current': finishes[1].timestamp() if finishes[1] is not None else 0,
-            },
+            retained_tail=go_session.retained_tail(chunks, private_cloud_sync_bucket, finishes),
             untrusted_pin=untrusted_pin,
             now=now,
             provider_finish=finish_route is not None,
@@ -1052,6 +1046,9 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             raise record_raw_gaps.refusal(raw_gaps, code=refused)
         record_raw_gaps.admitted(raw_gaps)
         return {'outcome': 'partial'}
+    record_parity_shadow.offer(
+        store, pending, current, chunks, units, finishes, artifacts, protection, untrusted_pin, retained_record_units
+    )
     if not direct and handback is None and await _native_record_cohort_contains(uid, go_owns=bool(go_terminal)):
         allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
         owner_key_bytes = artifacts.key_for_owner(uid)

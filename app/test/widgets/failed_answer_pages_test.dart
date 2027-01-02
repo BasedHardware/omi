@@ -61,6 +61,7 @@ const _release = <String, dynamic>{
 
 class _Connection extends Fake implements OmiGlassConnection {
   bool otaSupported = true;
+  void Function()? lost;
   void Function(OmiGlassOtaStatus status)? report;
 
   /// What the glasses answer when asked how the update stands.
@@ -96,6 +97,7 @@ class _Connection extends Fake implements OmiGlassConnection {
     void Function(OmiGlassOtaStatus status)? onStatusUpdate,
     void Function()? onConnectionLost,
   }) async {
+    lost = onConnectionLost;
     report = onStatusUpdate;
     return true;
   }
@@ -263,6 +265,49 @@ void main() {
     await tester.pump();
     return (provider, connection);
   }
+
+  test('only an explicit installation status confirms success', () {
+    expect(OmiGlassOtaStatus(otaStatusRebooting, 100).isSuccess, isFalse);
+    expect(OmiGlassOtaStatus(otaStatusInstallComplete, 100).isSuccess, isTrue);
+  });
+
+  testWidgets('reboot waits for a fresh normalized target revision', (tester) async {
+    final (_, connection) = await updateTo95(tester);
+    connection.report!(OmiGlassOtaStatus(otaStatusRebooting, 100));
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.text('Firmware Updated'), findsNothing);
+    expect(find.text('Update Not Confirmed'), findsNothing);
+    connection.firmware = ' v2.4.0 ';
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.text('Firmware Updated'), findsOneWidget);
+  });
+
+  testWidgets('a different revision on reconnect cannot confirm the target', (tester) async {
+    final (_, connection) = await updateTo95(tester);
+    connection.firmware = '2.3.9';
+    connection.lost!();
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.text('Update Not Confirmed'), findsOneWidget);
+  });
+
+  testWidgets('a late install failure wins over reboot verification', (tester) async {
+    final (_, connection) = await updateTo95(tester);
+    connection.report!(OmiGlassOtaStatus(otaStatusRebooting, 100));
+    connection.report!(OmiGlassOtaStatus(otaStatusInstallFailed, 0));
+    connection.firmware = '2.4.0';
+    await tester.pump(const Duration(seconds: 6));
+    expect(find.text('Update Failed'), findsOneWidget);
+    expect(find.text('Firmware Updated'), findsNothing);
+  });
+
+  testWidgets('repeated reboot notifications do not extend the three minute deadline', (tester) async {
+    final (_, connection) = await updateTo95(tester);
+    connection.report!(OmiGlassOtaStatus(otaStatusRebooting, 100));
+    await tester.pump(const Duration(minutes: 2));
+    connection.report!(OmiGlassOtaStatus(otaStatusRebooting, 100));
+    await tester.pump(const Duration(minutes: 1));
+    expect(find.text('Update Not Confirmed'), findsOneWidget);
+  });
 
   testWidgets('silence near the end of an OpenGlass update is not success', (tester) async {
     final (_, connection) = await updateTo95(tester);

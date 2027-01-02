@@ -5,7 +5,7 @@ tests/conftest.py defaults the switch on so legacy vector tests keep their path;
 states the value it needs. Readers: test_pinecone_exit_task_readers.py, test_pinecone_exit_search_readers.py.
 """
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from unittest.mock import MagicMock
 
 import pytest
@@ -50,6 +50,7 @@ _DISABLED_CALLS = {
     'query_memory_vector_candidates': (('u', 'q'), {'timeout_seconds': 1.0}, vector_db.VectorCandidateQueryResult()),
     'delete_memory_vector': (('u', 'm'), {}, None),
     'upsert_x_post_vectors_batch': (('u', [{'post_id': 'p', 'content': 'c'}]), {}, 0),
+    'delete_x_post_vectors': (('u',), {}, None),
     'find_similar_x_posts': (('u', 'q'), {}, []),
     'upsert_screen_activity_vectors': (('u', [{'id': 's', 'embedding': [0.1], 'timestamp': 1}]), {}, 0),
     'search_screen_activity_vectors': (('u', [0.1]), {}, []),
@@ -93,6 +94,10 @@ _ENABLED_ARGS = {'upsert_canonical_memory_vector': ((_memory_item(),), {})}
 def test_vector_db_entry_point_is_gated_by_the_switch(monkeypatch, name):
     """Off: the clean result and no provider, embedding or fence call. On: the same entry point
     reaches owner_index, so every row is a real provider path behind the gate."""
+    monkeypatch.setattr(
+        'database.conversations.get_conversations_by_id_without_photos',
+        lambda uid, ids, **kwargs: [{'id': cid, 'transcript_segments': [{'text': 'Current line'}]} for cid in ids],
+    )
     index = MagicMock()
     embeddings = MagicMock()
     embeddings.embed_query.return_value = [0.1]
@@ -196,3 +201,26 @@ def test_account_purge_index_resolves_lazily_only_when_configured(monkeypatch):
     assert vector_db.ensure_account_purge_index() is client.Index.return_value
     assert vector_db.ensure_account_purge_index() is client.Index.return_value
     client.Index.assert_called_once_with('idx')
+
+
+def test_disconnect_delete_is_scoped_to_one_owner_and_namespace(monkeypatch):
+    owner = MagicMock()
+    monkeypatch.setattr(vector_db, 'index', MagicMock())
+    monkeypatch.setattr(vector_db, 'owner_index', owner)
+    vector_db.delete_x_post_vectors('u')
+    owner.assert_called_once_with(vector_db.index, 'u', index_name=vector_db._pinecone_index_name)
+    owner.return_value.delete.assert_called_once_with(namespace='ns_x', filter={'uid': {'$eq': 'u'}})
+
+
+@pytest.mark.parametrize('operation', ['list', 'delete'])
+def test_strict_chunk_cleanup_propagates_provider_failures(monkeypatch, operation):
+    scoped = MagicMock()
+    scoped.list.return_value = [['u-c-c0']]
+    getattr(scoped, operation).side_effect = TimeoutError()
+    monkeypatch.setattr(vector_db, 'index', MagicMock())
+    monkeypatch.setattr(vector_db, 'owner_index', lambda *a, **k: scoped)
+    monkeypatch.setattr(vector_db, 'external_write_fence', lambda *a, **k: nullcontext())
+    with pytest.raises(TimeoutError):
+        vector_db.delete_transcript_chunk_vectors('u', 'c', raise_on_failure=True)
+    scoped.list.assert_called_once_with(prefix='u-c-c', namespace='ns_tchunks')
+    vector_db.delete_transcript_chunk_vectors('u', 'c')  # ordinary refresh remains best effort

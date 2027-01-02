@@ -213,7 +213,8 @@ class SyncUploadHttpException implements Exception {
       response.statusCode,
       'Upload failed unexpectedly',
       reasonCode: _retainLocalCodes.contains(conflict) ? 'retain_local_audio' : null,
-      allowDailyRetry: conflict == 'record_capture_conflict',
+      // The owner can turn their own key off, and the server decides again on every attempt.
+      allowDailyRetry: conflict == 'record_capture_conflict' || conflict == 'record_capture_byok_conflict',
       accountSyncDisabled: (conflict == 'record_capture_privacy_blocked' || conflict == 'sync_batch_privacy_blocked') &&
           response.headers['x-omi-sync-disabled'] == 'account',
       serverCode: syncUploadRefusalServerCode(response),

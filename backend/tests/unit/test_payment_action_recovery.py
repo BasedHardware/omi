@@ -52,8 +52,12 @@ def lane(monkeypatch):
     )
     state.read = Mock(return_value=SimpleNamespace(to_dict=lambda: state.invoice))
     state.subscription = Mock(return_value=SimpleNamespace(to_dict=lambda: state.sub))
-    monkeypatch.setattr(recovery.stripe.Invoice, 'retrieve', state.read)
-    monkeypatch.setattr(recovery.stripe.Subscription, 'retrieve', state.subscription)
+    client = SimpleNamespace(
+        invoices=SimpleNamespace(retrieve=state.read), subscriptions=SimpleNamespace(retrieve=state.subscription)
+    )
+    state.factory = Mock(return_value=(client, TimeoutError))
+    monkeypatch.setattr(recovery.stripe, 'api_key', 'sk_test_synthetic')
+    monkeypatch.setattr(recovery.billing_reads, '_stripe_client', state.factory)
     monkeypatch.setattr(
         recovery.users, 'get_existing_user_subscription_and_fields', lambda *_: (state.stored, state.fields)
     )
@@ -103,7 +107,7 @@ def test_actionable_events_use_live_owner_shared_claim_and_safe_tap(lane, kind, 
     lane.sub['status'] = 'active'
     with caplog.at_level(logging.INFO, logger=recovery.__name__):
         assert lane.post(kind) == 200
-        lane.read.assert_called_once_with('in_live', expand=['payment_intent'])
+        lane.read.assert_called_once_with('in_live', params={'expand': ['payment_intent']})
         lane.subscription.assert_called_once_with('sub_live')
         assert lane.post(ACTION) == 200
         assert lane.post(kind) == 200
@@ -254,3 +258,28 @@ def test_stripe_error_retry_is_redacted_and_does_not_claim(lane, caplog):
     lane.read.side_effect = None
     assert lane.post() == 200
     assert len(lane.sent) == 1
+
+
+def test_invalid_request_is_terminal_for_drain_only(lane, monkeypatch):
+    lane.subscription.side_effect = recovery.stripe.InvalidRequestError('invalid', 'id', code='parameter_invalid_empty')
+    lane.redis.zadd(recovery._PENDING, {'in_live': int(recovery.time.time()) - 1})
+    record = Mock()
+    monkeypatch.setattr(recovery, '_record', record)
+    asyncio.run(recovery.drain())
+    record.assert_called_once_with('ineligible')
+    assert not lane.redis.zcard(recovery._PENDING)
+    lane.redis.delete(recovery._PENDING + ':lease')
+    asyncio.run(recovery.drain())
+    lane.subscription.assert_called_once_with('sub_live')
+    assert lane.factory.call_count == 2
+    for invocation in lane.factory.call_args_list:
+        assert invocation.args == (5.0, 'sk_test_synthetic')
+    assert lane.post(ACTION) == 503
+
+
+def test_missing_key_keeps_invoice_queued(lane, monkeypatch):
+    monkeypatch.setattr(recovery.stripe, 'api_key', None)
+    lane.redis.zadd(recovery._PENDING, {'in_live': int(recovery.time.time()) - 1})
+    asyncio.run(recovery.drain())
+    assert lane.redis.zcard(recovery._PENDING) == 1
+    lane.factory.assert_not_called()

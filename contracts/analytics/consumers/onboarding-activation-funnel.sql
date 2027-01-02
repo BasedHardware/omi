@@ -20,7 +20,9 @@ WHERE app_namespace = :app_namespace AND build_number = :build_number
     'Device Connect Failed',
     'Device Connect Failure Shown',
     'Device Pairing Settings Opened',
+    'Onboarding Device Choice',
     'Onboarding Waiting Room',
+    'Omi Shop Opened',
     'Onboarding About You Answered',
     'Onboarding Order Shown'
   )

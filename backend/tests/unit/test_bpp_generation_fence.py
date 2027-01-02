@@ -1,7 +1,9 @@
 """Real SDK commit encoding, preconditions, result metadata and bulk atomicity."""
 
+from contextlib import closing
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from google.api_core.exceptions import FailedPrecondition
@@ -595,3 +597,43 @@ def test_cas_metadata_update_commits_without_token_write(monkeypatch):
     prepared, count = fence.augment_commit({'writes': [write]})
     assert count == 1
     assert all(w.update.name != TOKEN for w in prepared.writes)
+
+
+@pytest.mark.parametrize('field', sorted(fence._CONVERSATION_FIELDS))
+def test_sdk_conversation_mutations_rotate_once_on_ack(field, monkeypatch):
+    invalidate = Mock()
+    monkeypatch.setattr(fence, 'invalidate_tokenless', invalidate)
+    ack = CommitResponse(commit_time={'seconds': 123})
+
+    def commit(client, request, **kwargs):
+        invalidate.assert_not_called()
+        names = [write.update.name for write in request.writes]
+        assert names[0] == f'{ROOT}/users/u/conversations/c'
+        assert names.count(TOKEN) == 1
+        return CommitResponse(commit_time=ack.commit_time, write_results=[WriteResult() for _ in names])
+
+    monkeypatch.setattr(FirestoreClient, 'commit', fence._wrap_commit(commit))
+    with closing(firestore.Client(project='demo', credentials=AnonymousCredentials())) as client:
+        ref = client.document('users/u/conversations/c')
+        for value in (True, firestore.DELETE_FIELD, firestore.ArrayUnion([1]), firestore.ArrayRemove([1])):
+            invalidate.reset_mock()
+            ref.update({field: value})
+            invalidate.assert_called_once_with({TOKEN}, ack.commit_time)
+
+    transform = Write(
+        transform={
+            'document': f'{ROOT}/users/u/conversations/c',
+            'field_transforms': [{'field_path': field, 'append_missing_elements': {}}],
+        },
+        current_document={'exists': True},
+    )
+    assert fence.authority_tokens([transform]) == {TOKEN}
+
+
+def test_metadata_masks_and_transforms_are_neutral():
+    write = _cas_update(
+        'users/u/conversations/c',
+        ['transcript_segments', 'structured', 'updated_at', '`is_locked.note`'],
+        transforms=['claims'],
+    )
+    assert not fence.authority_tokens([write])

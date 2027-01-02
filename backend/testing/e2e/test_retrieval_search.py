@@ -145,10 +145,18 @@ def test_direct_transcript_recall_finds_unindexed_history_and_new_recording_with
     assert not first.json()['sources']
     text = first.json()['result_text']
     assert 'Search incomplete' in text and 'Do not invent an answer' in text
+
+    def _unwrap_tool_text(raw: str) -> str:
+        for line in raw.splitlines():
+            if line.startswith('content_quoted='):
+                return json.loads(line.removeprefix('content_quoted='))
+        return raw
+
     cursors = set()
     for _ in range(2):
+        unwrapped = _unwrap_tool_text(text)
         args = json.loads(
-            next(line for line in text.splitlines() if line.startswith('Search incomplete')).split('with: ', 1)[1]
+            next(line for line in unwrapped.splitlines() if line.startswith('Search incomplete')).split('with: ', 1)[1]
         )
         assert args['transcript_cursor'] not in cursors
         cursors.add(args['transcript_cursor'])

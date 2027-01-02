@@ -180,10 +180,18 @@ func (x *exchange) checkFences(ctx context.Context) *reply {
 // limit spends one slot of the route's rate policy.
 func (x *exchange) limit(ctx context.Context) *reply {
 	limit := x.m.route.Policy.RateLimit
-	if limit.Name == rules.NoLimitName || limit.Subject == SubjectCustom {
+	if limit.Name == rules.NoLimitName || limit.Subject == SubjectCustom || (limit.Subject == SubjectUID && limit.InHandler) {
 		return nil
 	}
 	key := x.limitKey(limit.Subject)
+	if subject := x.m.route.APIKeySubject; limit.Subject == SubjectAPIKey && subject != nil {
+		var refusal *Error
+		key, refusal = subject(ctx, x.requestCall(ctx), x.authInput())
+		if refusal != nil {
+			denied := fromError(refusal, x.m.reasons)
+			return &denied
+		}
+	}
 	if key == "" {
 		missing := fromRules(rules.SubjectMissing(string(limit.Subject)))
 		return &missing

@@ -8,6 +8,7 @@ import logging
 import os
 import secrets
 import struct
+import sys
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
 import websockets
@@ -84,6 +85,7 @@ class WindowDigest:
 class MirrorSocket:
     def __init__(self, primary, url, headers, digest, mirror_id, reconnect):
         self.primary = primary
+        self.mirror_id = mirror_id
         self.queue: asyncio.Queue[bytes | None] = asyncio.Queue(64)
         self.pending = 0
         self.stopped = False
@@ -118,7 +120,7 @@ class MirrorSocket:
         except Exception:
             self.stopped = True
             self.task.cancel()
-            logger.warning('event=custody_mirror_drop reason=queue')
+            logger.warning('event=custody_mirror_drop reason=queue mirror_id=%s', self.mirror_id)
 
     async def _run(self, url, headers, digest, mirror_id, reconnect):
         try:
@@ -130,15 +132,22 @@ class MirrorSocket:
                     digest.accept(frame)
                     await asyncio.wait_for(shadow.send(frame), 3)
             digest.cut()
-            logger.info(
-                'event=custody_mirror mirror_id=%s windows=%d samples=%d digest=%s saw103=%d reconnect=%d',
-                mirror_id,
-                digest.windows,
-                digest.samples,
-                digest.chain.hexdigest(),
-                digest.saw103,
-                reconnect,
+            # Pure JSON stdout row: the stdout INFO sampling rule keeps it as jsonPayload.
+            sys.stdout.write(
+                json.dumps(
+                    {
+                        'event': 'custody_mirror',
+                        'mirror_id': mirror_id,
+                        'windows': digest.windows,
+                        'samples': digest.samples,
+                        'digest': digest.chain.hexdigest(),
+                        'saw103': int(digest.saw103),
+                        'reconnect': int(reconnect),
+                    }
+                )
+                + '\n'
             )
+            sys.stdout.flush()
         except Exception:
             logger.warning('event=custody_mirror_drop reason=transport mirror_id=%s', mirror_id)
         finally:

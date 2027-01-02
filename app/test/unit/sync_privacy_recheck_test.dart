@@ -218,11 +218,10 @@ void main() {
     expect(shared.isRecordingWaiting(filePath: file.path), isFalse);
   });
 
-  test('legacy privacy, BYOK and missing identity never wake', () async {
+  test('legacy privacy and missing identity never wake', () async {
     for (final (error, session) in [
       (refused(privacy, disabled: null), 'session'),
       (refused(batch, disabled: null), 'session'),
-      (refused('record_capture_byok_conflict'), 'session'),
       (refused(privacy), null)
     ]) {
       final sibling = await file.copy('${file.path}.$posts');
@@ -232,7 +231,23 @@ void main() {
       waits.confirmAccountSync(owner, true);
       await expectLater(upload(files: [sibling]), held);
     }
-    expect([posts, checks], [4, 0]);
+    expect([posts, checks], [3, 0]);
+  });
+
+  test('an own-key refusal is asked again once a day, also after a restart, and keeps the file', () async {
+    answer = refused('record_capture_byok_conflict', disabled: null);
+    await expectLater(upload(), rejected);
+    now = now.add(const Duration(hours: 23));
+    restart();
+    await expectLater(upload(), held);
+    now = now.add(const Duration(hours: 1));
+    await expectLater(upload(), rejected);
+    await expectLater(upload(), held);
+    answer = null; // The owner turned their own key off.
+    now = now.add(const Duration(hours: 24));
+    expect((await upload()).jobId, 'accepted');
+    expect([posts, checks], [3, 0]);
+    expect(await file.readAsString(), 'original');
   });
 
   test('a changed file or target cannot inherit a permission', () async {
@@ -332,9 +347,9 @@ void main() {
 
   test('Sign Out keeps only opaque parks through another account and a cold start', () async {
     await expectLater(upload(), rejected);
-    final byok = await file.copy('${file.path}-other');
-    answer = refused('record_capture_byok_conflict');
-    await expectLater(upload(files: [byok]), rejected);
+    final permanent = await file.copy('${file.path}-other');
+    answer = refused(privacy, disabled: null);
+    await expectLater(upload(files: [permanent]), rejected);
     waits.confirmAccountSync(owner, true);
     await clearPreferencesForSignOut();
     final prefs = await SharedPreferences.getInstance();
@@ -353,7 +368,7 @@ void main() {
     answer = null;
     await expectLater(upload(), held);
     waits.confirmAccountSync(owner, true);
-    await expectLater(upload(files: [byok]), held);
+    await expectLater(upload(files: [permanent]), held);
     expect((await upload()).jobId, 'accepted');
     expect([posts, checks], [3, 1]);
   });
@@ -434,15 +449,15 @@ void main() {
 
   test('a backwards clock step cannot release permanent or account holds after restart', () async {
     await expectLater(upload(), rejected);
-    final byok = await file.copy('${file.path}-other');
-    answer = refused('record_capture_byok_conflict');
-    await expectLater(upload(files: [byok]), rejected);
+    final permanent = await file.copy('${file.path}-other');
+    answer = refused(privacy, disabled: null);
+    await expectLater(upload(files: [permanent]), rejected);
     now = now.subtract(const Duration(seconds: 1));
     restart();
     answer = null;
     await expectLater(upload(), held);
     waits.confirmAccountSync(owner, true);
-    await expectLater(upload(files: [byok]), held);
+    await expectLater(upload(files: [permanent]), held);
     expect((await upload()).jobId, 'accepted');
     expect([posts, checks], [3, 1]);
   });
@@ -593,7 +608,7 @@ void main() {
     });
   }
 
-  for (final (code, tagged) in [(batch, true), (privacy, false), ('record_capture_byok_conflict', false)]) {
+  for (final (code, tagged) in [(batch, true), (privacy, false)]) {
     test('a late $code response is recorded for the original owner after sign out', () async {
       final started = Completer<void>();
       final late = Completer<UploadFilesResult>();

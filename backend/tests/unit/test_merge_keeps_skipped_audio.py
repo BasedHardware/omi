@@ -11,7 +11,7 @@ import struct
 import tracemalloc
 from contextlib import nullcontext
 from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
 import pytest
@@ -40,12 +40,32 @@ def world(remote, monkeypatch, no_regional_merge_routes):  # noqa: F811
     monkeypatch.setattr(merge, 'owner_storage_write_gate', storage.owner_storage_write_gate)
 
     now = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    source = {'created_at': now, 'started_at': now, 'finished_at': now, 'language': 'en', 'source': 'omi'}
+    source = {
+        'created_at': now,
+        'started_at': now,
+        'finished_at': now,
+        'language': 'en',
+        'source': 'omi',
+    }
     remote.v3 = set()
+    claim = dict(conversation_id='a', start=now, end=now + timedelta(seconds=10))
+    monkeypatch.setattr(merge.media_disclosure, 'get_firestore_client', lambda: MagicMock())
+    monkeypatch.setattr(
+        merge.media_disclosure,
+        '_load',
+        lambda client, user, ids: {'rec': (dict(id='rec', recording=True, updated_at=now, claims=[claim]), False)},
+    )
     monkeypatch.setattr(
         merge.conversations_db,
         'get_conversation',
-        lambda uid, cid: {'id': cid, 'transcript_segments': [], 'v3_derived': cid in remote.v3, **source},
+        lambda uid, cid: {
+            'id': cid,
+            'transcript_segments': [dict(start=0, end=1, text='Synthetic', is_user=True)] if cid in remote.v3 else [],
+            'v3_derived': cid in remote.v3,
+            'v3_recording_ids': ['rec'] if cid in remote.v3 else [],
+            **source,
+            'finished_at': claim['end'] if remote.v3 else now,
+        },
     )
     monkeypatch.setattr(
         merge.conversations_db,
@@ -667,6 +687,7 @@ async def store_phone_hour(cid, start, shift, mismatch):
             batch = []
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize('mismatch', [False, True])
 async def test_two_hour_long_phone_recordings_merge_only_with_exact_copies(world, caplog, monkeypatch, mismatch):
     monkeypatch.setenv('AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED', 'false')

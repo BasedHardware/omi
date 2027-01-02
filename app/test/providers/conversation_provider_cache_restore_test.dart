@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/http/api/conversations.dart';
@@ -102,41 +103,39 @@ void main() {
     offUiIsolateWorkerCompletions = 0;
     offUiIsolateFallbacks = 0;
     final provider = ConversationProvider(
-      conversationListFetcher: () async => (items: <ServerConversation>[], ok: true),
+      conversationListFetcher: () async => (items: <ServerConversation>[], ok: false),
       isSignedIn: () => true,
     );
     addTearDown(provider.dispose);
-    expect(await provider.fetchConversations(), isTrue);
+    expect(await provider.fetchConversations(), isFalse);
     expect(provider.conversations, hasLength(2000));
     expect(offUiIsolateWorkerCompletions, greaterThan(0));
     expect(offUiIsolateFallbacks, 0);
   });
 
-  for (final serverOk in [true, false]) {
-    test('async cache fallback for server ok=$serverOk preserves concurrent live rows and filters', () async {
-      final entered = Completer<void>();
-      final cache = Completer<List<ServerConversation>>();
-      final provider = ConversationProvider(
-        conversationListFetcher: () async => (items: <ServerConversation>[], ok: serverOk),
-        conversationCacheLoader: () {
-          entered.complete();
-          return cache.future;
-        },
-        isSignedIn: () => true,
-      );
-      addTearDown(provider.dispose);
-      final pending = provider.fetchConversations();
-      await entered.future;
-      await provider.addConversation(_row('same', title: 'Live'));
-      provider.memoriesToDelete['deleted'] = _row('deleted');
-      provider.addProcessingConversation(_row('processing', status: ConversationStatus.processing));
-      cache.complete([_row('same'), _row('cached-only'), _row('deleted'), _row('processing')]);
-      expect(await pending, serverOk);
-      expect(provider.conversations.map((row) => row.id), ['same', 'cached-only']);
-      expect(provider.conversations.first.structured.title, 'Live');
-      expect(provider.isLoadingConversations, isFalse);
-    });
-  }
+  test('cache fallback after a failed read preserves concurrent live rows and filters', () async {
+    final entered = Completer<void>();
+    final cache = Completer<List<ServerConversation>>();
+    final provider = ConversationProvider(
+      conversationListFetcher: () async => (items: <ServerConversation>[], ok: false),
+      conversationCacheLoader: () {
+        entered.complete();
+        return cache.future;
+      },
+      isSignedIn: () => true,
+    );
+    addTearDown(provider.dispose);
+    final pending = provider.fetchConversations();
+    await entered.future;
+    await provider.addConversation(_row('same', title: 'Live'));
+    provider.memoriesToDelete['deleted'] = _row('deleted');
+    provider.addProcessingConversation(_row('processing', status: ConversationStatus.processing));
+    cache.complete([_row('same'), _row('cached-only'), _row('deleted'), _row('processing')]);
+    expect(await pending, isFalse);
+    expect(provider.conversations.map((row) => row.id), ['same', 'cached-only']);
+    expect(provider.conversations.first.structured.title, 'Live');
+    expect(provider.isLoadingConversations, isFalse);
+  });
 
   test('sign-out and owner switch reject cache completions', () async {
     for (final changeOwner in [false, true]) {
@@ -144,7 +143,7 @@ void main() {
       final cache = Completer<List<ServerConversation>>();
       var signedIn = true;
       final provider = ConversationProvider(
-        conversationListFetcher: () async => (items: <ServerConversation>[], ok: true),
+        conversationListFetcher: () async => (items: <ServerConversation>[], ok: false),
         conversationCacheLoader: () {
           entered.complete();
           return cache.future;
@@ -169,7 +168,7 @@ void main() {
     final entered = Completer<void>();
     final cache = Completer<List<ServerConversation>>();
     final provider = ConversationProvider(
-      conversationListFetcher: () async => (items: <ServerConversation>[], ok: true),
+      conversationListFetcher: () async => (items: <ServerConversation>[], ok: false),
       conversationCacheLoader: () {
         entered.complete();
         return cache.future;
@@ -193,7 +192,7 @@ void main() {
     var calls = 0;
     final provider = ConversationProvider(
       conversationListFetcher: () =>
-          ++calls == 1 ? Future.value((items: <ServerConversation>[], ok: true)) : newerPage.future,
+          ++calls == 1 ? Future.value((items: <ServerConversation>[], ok: false)) : newerPage.future,
       conversationCacheLoader: () {
         entered.complete();
         return cache.future;
@@ -216,7 +215,7 @@ void main() {
     final entered = Completer<void>();
     final cache = Completer<List<ServerConversation>>();
     final provider = ConversationProvider(
-      conversationListFetcher: () async => (items: <ServerConversation>[], ok: true),
+      conversationListFetcher: () async => (items: <ServerConversation>[], ok: false),
       conversationCacheLoader: () {
         entered.complete();
         return cache.future;
@@ -235,7 +234,7 @@ void main() {
     final entered = Completer<void>();
     final cache = Completer<List<ServerConversation>>();
     final provider = ConversationProvider(
-      conversationListFetcher: () async => (items: <ServerConversation>[], ok: true),
+      conversationListFetcher: () async => (items: <ServerConversation>[], ok: false),
       conversationCacheLoader: () {
         entered.complete();
         return cache.future;
@@ -244,10 +243,11 @@ void main() {
     );
     addTearDown(provider.dispose);
     provider.upsertConversation(_row('ondevice-local', title: 'Local latest'));
+    provider.conversations.clear(); // Only the phone-held copy remains when the cache is read.
     final pending = provider.fetchConversations();
     await entered.future;
     cache.complete([_row('ondevice-local', title: 'Stale cache'), _row('history')]);
-    expect(await pending, isTrue);
+    expect(await pending, isFalse);
     expect(provider.conversations.firstWhere((row) => row.id == 'ondevice-local').structured.title, 'Local latest');
   });
 
@@ -276,54 +276,54 @@ void main() {
       await searching;
       expect(provider.searchedConversations, isEmpty);
     });
+  }
 
-    for (final searchFinishesFirst in [true, false]) {
-      test('cache restore preserves a newer search: server=$serverOk searchFirst=$searchFinishesFirst', () async {
-        final entered = Completer<void>();
-        final cache = Completer<List<ServerConversation>>();
-        final search = Completer<ConversationSearchResult>();
-        final provider = ConversationProvider(
-          conversationListFetcher: () async => (items: <ServerConversation>[], ok: serverOk),
-          conversationCacheLoader: () {
-            entered.complete();
-            return cache.future;
-          },
-          conversationSearchResultFetcher:
-              (query, {page, limit, required includeDiscarded, startDate, endDate, speakerId}) => search.future,
-          isSignedIn: () => true,
-        );
-        addTearDown(provider.dispose);
-        final pending = provider.fetchConversations();
-        await entered.future;
-        final searching = provider.searchConversations('needle', showShimmer: true);
-        void completeSearch() => search.complete(ConversationSearchResult(
-              items: [_row('ranked-hit')],
-              currentPage: 1,
-              totalPages: 1,
-              outcome: ConversationSearchResultOutcome.success,
-            ));
-        if (searchFinishesFirst) {
-          completeSearch();
-          await searching;
-          // The base fetch still owns its loading state until decode completes.
-          expect(provider.isLoadingConversations, isTrue);
-        }
-        cache.complete([_row('unrelated-history')]);
-        expect(await pending, serverOk);
-        expect(provider.conversations.single.id, 'unrelated-history');
-        expect(provider.searchedConversations.map((row) => row.id), searchFinishesFirst ? ['ranked-hit'] : isEmpty);
-        expect(provider.groupedConversations.values.expand((rows) => rows).map((row) => row.id),
-            searchFinishesFirst ? ['ranked-hit'] : isEmpty);
-        expect(provider.isLoadingConversations, !searchFinishesFirst);
-        if (!searchFinishesFirst) {
-          completeSearch();
-          await searching;
-        }
-        expect(provider.isLoadingConversations, isFalse);
-        await provider.searchConversations('');
-        expect(provider.groupedConversations.values.expand((rows) => rows).single.id, 'unrelated-history');
-      });
-    }
+  for (final searchFinishesFirst in [true, false]) {
+    test('cache restore preserves a newer search: searchFirst=$searchFinishesFirst', () async {
+      final entered = Completer<void>();
+      final cache = Completer<List<ServerConversation>>();
+      final search = Completer<ConversationSearchResult>();
+      final provider = ConversationProvider(
+        conversationListFetcher: () async => (items: <ServerConversation>[], ok: false),
+        conversationCacheLoader: () {
+          entered.complete();
+          return cache.future;
+        },
+        conversationSearchResultFetcher:
+            (query, {page, limit, required includeDiscarded, startDate, endDate, speakerId}) => search.future,
+        isSignedIn: () => true,
+      );
+      addTearDown(provider.dispose);
+      final pending = provider.fetchConversations();
+      await entered.future;
+      final searching = provider.searchConversations('needle', showShimmer: true);
+      void completeSearch() => search.complete(ConversationSearchResult(
+            items: [_row('ranked-hit')],
+            currentPage: 1,
+            totalPages: 1,
+            outcome: ConversationSearchResultOutcome.success,
+          ));
+      if (searchFinishesFirst) {
+        completeSearch();
+        await searching;
+        // The base fetch still owns its loading state until decode completes.
+        expect(provider.isLoadingConversations, isTrue);
+      }
+      cache.complete([_row('unrelated-history')]);
+      expect(await pending, isFalse);
+      expect(provider.conversations.single.id, 'unrelated-history');
+      expect(provider.searchedConversations.map((row) => row.id), searchFinishesFirst ? ['ranked-hit'] : isEmpty);
+      expect(provider.groupedConversations.values.expand((rows) => rows).map((row) => row.id),
+          searchFinishesFirst ? ['ranked-hit'] : isEmpty);
+      expect(provider.isLoadingConversations, !searchFinishesFirst);
+      if (!searchFinishesFirst) {
+        completeSearch();
+        await searching;
+      }
+      expect(provider.isLoadingConversations, isFalse);
+      await provider.searchConversations('');
+      expect(provider.groupedConversations.values.expand((rows) => rows).single.id, 'unrelated-history');
+    });
   }
 
   test('a full-fetch search reset cannot retain a speaker and hide its fetched rows', () async {
@@ -360,5 +360,53 @@ void main() {
     expect(await cachedAfterFetch(), ['fixture-cache']);
     provider.selectedStartDate = null;
     expect(await cachedAfterFetch(), contains('starred'));
+  });
+
+  test('an empty successful list is saved, so deleted conversations do not come back', () async {
+    var ok = true;
+    final provider = ConversationProvider(
+        isSignedIn: () => true, conversationListFetcher: () async => (items: <ServerConversation>[], ok: ok));
+    addTearDown(provider.dispose);
+
+    expect(await provider.fetchConversations(), isTrue);
+    await pumpEventQueue();
+    expect(provider.conversations, isEmpty);
+    expect(SharedPreferencesUtil().cachedConversations, isEmpty);
+
+    ok = false;
+    await provider.fetchConversations();
+    expect(provider.conversations, isEmpty);
+    provider.clearUserData();
+  });
+
+  test('an empty partial page with has_more or truncation keeps cached rows instead of clearing cache', () async {
+    final api = ConversationApi(
+      baseUrl: 'http://127.0.0.1:1/',
+      send: (_) async => http.Response('[]', 200, headers: {
+        'x-omi-has-more': 'true',
+        'x-omi-conversation-page-size': '512',
+      }),
+    );
+    final provider = ConversationProvider(conversationApi: api, isSignedIn: () => true);
+    addTearDown(provider.dispose);
+
+    expect(await provider.fetchConversations(), isTrue);
+    await pumpEventQueue();
+    expect(provider.conversations.map((c) => c.id), ['fixture-cache']);
+    expect(SharedPreferencesUtil().cachedConversations.map((c) => c.id), ['fixture-cache']);
+
+    final truncatedApi = ConversationApi(
+      baseUrl: 'http://127.0.0.1:1/',
+      send: (_) async => http.Response('[]', 200, headers: {
+        'x-omi-list-truncated': 'true',
+        'x-omi-conversation-page-size': '50',
+      }),
+    );
+    final truncated = ConversationProvider(conversationApi: truncatedApi, isSignedIn: () => true);
+    addTearDown(truncated.dispose);
+    expect(await truncated.fetchConversations(), isTrue);
+    await pumpEventQueue();
+    expect(truncated.conversations.map((c) => c.id), ['fixture-cache']);
+    expect(SharedPreferencesUtil().cachedConversations.map((c) => c.id), ['fixture-cache']);
   });
 }

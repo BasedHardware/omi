@@ -40,15 +40,21 @@ func admit(ctx context.Context, call apix.Call, p Ports, policy routePolicy, in 
 	return headers, nil
 }
 
-func take(ctx context.Context, call apix.Call, limiter RateBucket, limit apix.RateLimit) *apix.Error {
-	principal := call.Principal()
+func rateKey(principal apix.Principal, limit apix.RateLimit) (string, *apix.Error) {
 	id := KeyID(principal)
 	if id == "" {
-		return &apix.Error{Status: 403, Reason: apix.ReasonForbidden, Detail: "Missing API key identity"}
+		return "", &apix.Error{Status: 403, Reason: apix.ReasonForbidden, Detail: "Missing API key identity"}
 	}
-	key := principal.RateKey
 	if limit.Name == "dev:key_read" {
-		key = "app:developer_api:key:" + id
+		return "app:developer_api:key:" + id, nil
+	}
+	return principal.RateKey, nil
+}
+
+func take(ctx context.Context, call apix.Call, limiter RateBucket, limit apix.RateLimit) *apix.Error {
+	key, refused := rateKey(call.Principal(), limit)
+	if refused != nil {
+		return refused
 	}
 	count, err := limiter(ctx, call, limit, key)
 	if err != nil || count.Current < 1 || count.Max < 1 {
@@ -75,6 +81,28 @@ func withHeaders(err error, headers map[string]string) error {
 	maps.Copy(headers, refused.Header)
 	copyRefusal.Header = headers
 	return &copyRefusal
+}
+
+func validateQuery(p Ports, path string, in apix.Input) (int, *apix.Error) {
+	var names []string
+	if p.QueryNames != nil {
+		names = p.QueryNames(in)
+	} else {
+		var err error
+		names, err = in.QueryNames()
+		if err != nil {
+			// net/url drops malformed fields, which could hide a full-reader query.
+			return 0, badRequest("Invalid query parameters")
+		}
+	}
+	ignored, refused := checkQueryNames(path, names)
+	// FastAPI validates typed parameters before the endpoint rejects unknown names.
+	if refused != nil && path == userPath+"screen-activity" {
+		if _, issue := decodeScreen(in); issue != nil && issue.Status == 422 {
+			return 0, issue
+		}
+	}
+	return ignored, refused
 }
 
 // checkQueryNames mirrors external_read_contract. Compatibility routes still

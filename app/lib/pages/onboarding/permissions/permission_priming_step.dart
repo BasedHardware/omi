@@ -3,9 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart' show openAppSettings;
 
-import 'package:omi/pages/onboarding/permissions/onboarding_permissions_panel.dart';
+import 'package:omi/pages/onboarding/permissions/onboarding_permissions_source.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_card.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -32,7 +33,7 @@ class PermissionPrimingStep extends StatefulWidget {
   State<PermissionPrimingStep> createState() => _PermissionPrimingStepState();
 }
 
-class _PermissionPrimingStepState extends State<PermissionPrimingStep> {
+class _PermissionPrimingStepState extends State<PermissionPrimingStep> with WidgetsBindingObserver {
   late final OnboardingPermissionsSource _source = resolveOnboardingPermissionsSource(context, widget.source);
   OmiPermissionStatus? _status;
   bool _asking = false;
@@ -41,7 +42,20 @@ class _PermissionPrimingStepState extends State<PermissionPrimingStep> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_read());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// Back from the phone's Location switch: read again.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _status == OmiPermissionStatus.serviceOff) unawaited(_read());
   }
 
   Future<void> _read() async {
@@ -65,14 +79,29 @@ class _PermissionPrimingStepState extends State<PermissionPrimingStep> {
 
   Future<void> _allow() async {
     if (_asking) return;
-    OmiHaptics.selection();
     if (_status == OmiPermissionStatus.granted) return _next();
+    if (_status == OmiPermissionStatus.serviceOff) {
+      // The phone's Location switch, not Omi's settings page. The reader stays to turn it on.
+      await Geolocator.openLocationSettings().onError((e, _) {
+        Logger.debug('Opening location settings failed: $e');
+        return false;
+      });
+      return;
+    }
+    final askingPermission = _status == OmiPermissionStatus.askable;
     setState(() => _asking = true);
-    final ask = _status == OmiPermissionStatus.askable ? _source.request(widget.permission) : openAppSettings();
+    final ask = askingPermission ? _source.request(widget.permission) : openAppSettings();
     // A failed ask never keeps the reader here: it moves on like a refusal.
     await Future<void>.value(ask).onError((e, _) {
       Logger.debug('Permission priming ask failed for ${widget.permission.name}: $e');
     });
+    if (askingPermission && mounted) {
+      try {
+        if (await _source.status(widget.permission) == OmiPermissionStatus.granted) {
+          unawaited(OmiHaptics.success());
+        }
+      } catch (_) {} // omi-ux-allow: silent-catch -- status check is only for confirmation haptic
+    }
     _next();
   }
 
@@ -103,6 +132,7 @@ class _PermissionPrimingStepState extends State<PermissionPrimingStep> {
             label: cta,
             expand: true,
             maxLines: null,
+            haptic: OmiHaptic.medium,
             isLoading: _asking,
             onPressed: _allow,
           ),
@@ -127,6 +157,7 @@ class _PermissionPrimingStepState extends State<PermissionPrimingStep> {
         label: cta,
         expand: true,
         maxLines: null,
+        haptic: OmiHaptic.medium,
         isLoading: _asking,
         onPressed: _allow,
       ),

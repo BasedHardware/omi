@@ -1111,16 +1111,23 @@ class WorkflowContractTests(unittest.TestCase):
                 (root / "target").write_text(json.dumps(changed))
                 result = run(preflight)
                 self.assertEqual(result.returncode == 0, ok, result.stderr)
-            # SCA-11601: fixed production retained-record buckets and recording switches may appear on a running worker.
+            # SCA-11601: fixed production retained-record buckets and recording controls may appear on a running worker.
             for env_entry, ok in (
                 ({"name": "BUCKET_PRIVATE_CLOUD_SYNC", "value": "omi-private-cloud-sync"}, True),
                 ({"name": "BUCKET_AUDIO_CANONICAL_REGIONAL", "value": "omi-audio-canonical-uc1"}, True),
                 ({"name": "BUCKET_AUDIO_DERIVED", "value": "omi-audio-derived-uc1"}, True),
                 ({"name": "BUCKET_AUDIO_DERIVED", "value": "other-bucket"}, False),
                 ({"name": "GO_RECORDING_SHADOW", "value": "false"}, True),
+                ({"name": "SYNC_PART_CUSTODY", "value": "false"}, True),
+                ({"name": "SYNC_PART_TRANSCRIBE", "value": "false"}, True),
+                ({"name": "SYNC_PART_UNKNOWN", "value": "false"}, False),
+                ({"name": "GO_RECORDING_STATE_READS", "value": "false"}, True),
+                ({"name": "GO_OWNER_RETRY", "value": "false"}, True),
+                ({"name": "GO_OWNER_RETRY_DAILY_HOURS", "value": "1"}, True),
+                ({"name": "GO_OWNER_RETRY_UNKNOWN", "value": "1"}, False),
                 ({"name": "GO_ALLOWANCE_COLDLINE_COPY_ENABLED", "value": "false"}, True),
                 ({"name": "GO_RECORD_SEAL", "value": "false"}, True),
-                ({"name": "GO_RECORD_SEAL", "value": "true"}, False),
+                ({"name": "GO_RECORD_SEAL", "value": "true"}, True),
             ):
                 changed = json.loads(json.dumps(live).replace(digest, target))
                 changed["spec"]["template"]["spec"]["containers"][0]["env"].append(env_entry)
@@ -1445,7 +1452,7 @@ class WorkflowContractTests(unittest.TestCase):
             (
                 "cloud authentication",
                 "    runs-on: ubuntu-latest\n    outputs:",
-                "    runs-on: ubuntu-latest\n    steps:\n      - uses: google-github-actions/auth@v3\n    outputs:",
+                "    runs-on: ubuntu-latest\n    steps:\n      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3\n    outputs:",
                 "auto backend scope decision must not authenticate to cloud services",
             ),
         )
@@ -1638,9 +1645,9 @@ class WorkflowContractTests(unittest.TestCase):
         cases = (
             (
                 "mutable source checkout",
-                "name: Checkout admitted workerd source\n        uses: actions/checkout@v7\n"
+                "name: Checkout admitted workerd source\n        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7\n"
                 "        with:\n          ref: ${{ needs.admit_source.outputs.admitted_sha }}",
-                "name: Checkout admitted workerd source\n        uses: actions/checkout@v7\n"
+                "name: Checkout admitted workerd source\n        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7\n"
                 "        with:\n          ref: main",
                 "workerd publishing must check out the admitted source SHA",
             ),
@@ -1830,9 +1837,9 @@ class WorkflowContractTests(unittest.TestCase):
                 "build-only must verify the checked-out HEAD is the admitted SHA",
             ),
             (
-                "      - name: Google Auth (WIF)\n        uses: google-github-actions/auth@v3\n        with:\n          workload_identity_provider: ${{ github.event.inputs.environment == 'prod' && 'projects/208440318997",
-                "      - name: Replace admitted tree\n        uses: actions/checkout@v7\n\n"
-                "      - name: Google Auth (WIF)\n        uses: google-github-actions/auth@v3\n        with:\n          workload_identity_provider: ${{ github.event.inputs.environment == 'prod' && 'projects/208440318997",
+                "      - name: Google Auth (WIF)\n        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3\n        with:\n          workload_identity_provider: ${{ github.event.inputs.environment == 'prod' && 'projects/208440318997",
+                "      - name: Replace admitted tree\n        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7\n\n"
+                "      - name: Google Auth (WIF)\n        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3\n        with:\n          workload_identity_provider: ${{ github.event.inputs.environment == 'prod' && 'projects/208440318997",
                 "build-only must check out exactly one root source tree",
             ),
             (
@@ -1855,7 +1862,7 @@ class WorkflowContractTests(unittest.TestCase):
         for injected in (
             "uses: ./.github/actions/deploy-backend-stack",
             "gcloud run services update-traffic backend --to-latest",
-            "uses: google-github-actions/get-gke-credentials@v3",
+            "uses: google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395",
             "helm upgrade --install backend-listen",
             "docker push gcr.io/p/backend:latest",
             "echo cache-to: type=registry",

@@ -1,0 +1,81 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-three": {
+        "fields": {
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-three"
+          }
+        }
+      },
+      "users/uid-test-two": {
+        "fields": {
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-two"
+          }
+        }
+      },
+      "users/uid-test-w1": {
+        "fields": {
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave11c-speech-stt-availability",
+  "normalize": [],
+  "python": {
+    "commit": "830e8e392f6f0b7e52f0893be4e19db584451fcc",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave11c-speech.stt-availability"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "available": true
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave11c-speech",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v3/speech-profile/stt-availability",
+    "query": []
+  }
+}

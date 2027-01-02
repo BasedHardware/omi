@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 # Prompt context is a bounded default-visible intake — never a full account export.
 PROMPT_MEMORY_LIMIT = 1000
+LEGACY_RENDER_LIMIT = 40
 
 _PROMPT_DATA_CACHE_MAX_SIZE = 1024
 _PROMPT_DATA_CACHE_TTL_SECONDS = 30
@@ -42,6 +43,16 @@ def clear_prompt_data_cache(uid: Optional[str] = None) -> None:
 def get_prompt_memories(uid: str) -> Tuple[Any, str]:
     user_name, baseline_memories, user_made_memories, generated_memories = get_prompt_data(uid)
     all_memories = baseline_memories + user_made_memories + generated_memories
+    # Cached memories can outlive their source. Recheck the whole page before rendering either format.
+    from utils.conversations import generation_disclosure
+
+    visible = generation_disclosure.sourced(uid, all_memories, released=True)
+    if len(visible) != len(all_memories):
+        allowed = {id(row) for row in visible}
+        baseline_memories = [row for row in baseline_memories if id(row) in allowed]
+        user_made_memories = [row for row in user_made_memories if id(row) in allowed]
+        generated_memories = [row for row in generated_memories if id(row) in allowed]
+        all_memories = visible
     ledger_memories = [memory for memory in all_memories if memory.ledger_schema_version == LEDGER_SCHEMA_VERSION]
     if ledger_memories:
         ledger_context = _render_ledger_prompt_context(user_name, ledger_memories)
@@ -77,6 +88,12 @@ def _render_legacy_prompt_context(
     user_made_memories: List[MemoryDB],
     generated_memories: List[MemoryDB],
 ) -> str:
+    # Only cap the rendered bridge, after migration and disclosure checks.
+    # Preserve read order within each bucket, prioritizing baseline and explicit facts.
+    baseline_memories = baseline_memories[:LEGACY_RENDER_LIMIT]
+    remaining = LEGACY_RENDER_LIMIT - len(baseline_memories)
+    user_made_memories = user_made_memories[:remaining]
+    generated_memories = generated_memories[: remaining - len(user_made_memories)]
     memories_str = ''
     if baseline_memories:
         memories_str += (

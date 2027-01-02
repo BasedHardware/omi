@@ -5,6 +5,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 from database import review_store
 from database.review_changes import AgentEdit
 from database.review_exact_undo import journal_fences
@@ -57,6 +59,7 @@ def declared_names() -> set[str]:
     return {path.rsplit('/', 1)[-1] for path in registry.USER_COLLECTIONS} | set(registry.NOT_UNDER_USERS)
 
 
+@pytest.mark.slow
 def test_every_subcollection_in_the_backend_is_declared():
     sources = {
         str(path.relative_to(BACKEND)): path.read_text(encoding='utf-8')

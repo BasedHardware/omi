@@ -206,12 +206,15 @@ sys.modules["database.users"].get_user_profile = MagicMock(return_value={'time_z
 sys.modules["database.users"].get_user_language_preference = MagicMock(return_value='en')
 sys.modules["database.users"].get_people_by_ids = MagicMock(return_value=[])
 sys.modules["database.action_items"].get_action_items = MagicMock(return_value=[])
-sys.modules["database.daily_summaries"].create_daily_summary = MagicMock(return_value="summary-1")
+sys.modules["database.daily_summaries"].create_daily_summary_if_absent = MagicMock(return_value=("summary-1", True, {}))
 sys.modules["database.notifications"].get_user_time_zone = MagicMock(return_value="UTC")
 sys.modules["database.notifications"].get_token_only = MagicMock(return_value=None)
 client_mod = sys.modules["database._client"]
+client_mod.transactional = lambda fn: fn
 client_mod.db = MagicMock()
 client_mod.get_firestore_client = MagicMock(return_value=client_mod.db)
+if not hasattr(client_mod, "get_data_plane_firestore_client"):
+    client_mod.get_data_plane_firestore_client = MagicMock(side_effect=AssertionError("Unexpected data read"))
 client_mod.is_expired_transaction_error = MagicMock(return_value=False)
 
 # --- Don't stub models — it's a real package on disk ---

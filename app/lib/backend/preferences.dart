@@ -2100,6 +2100,7 @@ class SharedPreferencesUtil {
     _conversationCacheReadSession++;
     cachedConversations = <ServerConversation>[];
     cachedMessages = <ServerMessage>[];
+    chatMessageDraft = '';
     cachedPeople = <Person>[];
     cachedPeopleStatsTruncated = false;
     appsList = <App>[];

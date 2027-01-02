@@ -46,10 +46,12 @@ final class LimitlessFlashDrainEngine {
     private var requestId: Int64 = 0
     private var fragments = LimitlessFragmentAssembler()
     private var endPage = 0
-    private var maxSeenPageIndex = -1
+    private var nextPageIndex = 0
     private var lastAppendedPageIndex = -1
     private var lastAckedPageIndex = -1
     private var pagesSinceAck = 0
+    private var pendingAck: UUID?
+    private var finishReason: String?
     private var lastPageAtMs: Int64 = 0
     private var cycleTimer: DispatchSourceTimer?
     private var statusTimeoutTask: DispatchWorkItem?
@@ -198,7 +200,7 @@ final class LimitlessFlashDrainEngine {
         }
         fragments.reset()
         endPage = state.newestFlashPage
-        maxSeenPageIndex = -1
+        nextPageIndex = state.oldestFlashPage
         lastAppendedPageIndex = -1
         lastAckedPageIndex = -1
         pagesSinceAck = 0
@@ -228,7 +230,13 @@ final class LimitlessFlashDrainEngine {
 
     private func processFlashPage(_ page: LimitlessProtocol.FlashPage) {
         lastPageAtMs = nowMs()
-        guard let index = page.index else { return }
+        guard phase == .draining, finishReason == nil else { return }
+        // ACKs are cumulative. Leave the remainder on flash for the next drain.
+        guard let index = page.index, index <= nextPageIndex else {
+            finishDrain("page_gap")
+            return
+        }
+        if index < nextPageIndex { return } // already appended
 
         if !page.opusFrames.isEmpty {
             if !writer.append(page.opusFrames, pageTimestampMs: page.timestampMs) {
@@ -237,8 +245,7 @@ final class LimitlessFlashDrainEngine {
                 return
             }
         }
-        lastAppendedPageIndex = max(lastAppendedPageIndex, index)
-        maxSeenPageIndex = max(maxSeenPageIndex, index)
+        lastAppendedPageIndex = index
         pagesSinceAck += 1
 
         if pagesSinceAck >= ackEveryPages {
@@ -247,8 +254,10 @@ final class LimitlessFlashDrainEngine {
                 return
             }
         }
-        if maxSeenPageIndex >= endPage {
+        if index >= endPage {
             finishDrain("caught_up")
+        } else {
+            nextPageIndex = index + 1
         }
     }
 
@@ -259,16 +268,35 @@ final class LimitlessFlashDrainEngine {
     @discardableResult
     private func ackWritten() -> Bool {
         guard let uuid = deviceUuid else { return true }
-        if lastAppendedPageIndex <= lastAckedPageIndex { return true }
+        if pendingAck != nil || lastAppendedPageIndex <= lastAckedPageIndex { return true }
         if !writer.syncToDisk() {
             NSLog("[LimitlessDrain] fsync failed — dropping ACK watermark, pages redrain next cycle")
             lastAppendedPageIndex = lastAckedPageIndex
             return false
         }
+        // Pages can arrive while the cumulative ACK is in flight.
+        let token = UUID()
+        pendingAck = token
+        let through = lastAppendedPageIndex
+        let count = pagesSinceAck
         write(uuid, LimitlessProtocol.encodeAcknowledgeProcessedData(
-            messageIndex: nextMessageIndex(), requestId: nextRequestId(), upToIndex: lastAppendedPageIndex))
-        lastAckedPageIndex = lastAppendedPageIndex
-        pagesSinceAck = 0
+            messageIndex: nextMessageIndex(), requestId: nextRequestId(), upToIndex: through)) { result in
+            guard self.pendingAck == token else { return }
+            self.pendingAck = nil
+            switch result {
+            case .failure:
+                self.lastAppendedPageIndex = self.lastAckedPageIndex
+                self.finishDrain("ack_failed")
+            case .success:
+                self.lastAckedPageIndex = through
+                self.pagesSinceAck -= count
+                if let reason = self.finishReason {
+                    self.finishDrain(reason)
+                } else if self.pagesSinceAck >= self.ackEveryPages && !self.ackWritten() {
+                    self.finishDrain("fsync_failed")
+                }
+            }
+        }
         return true
     }
 
@@ -276,7 +304,10 @@ final class LimitlessFlashDrainEngine {
         guard phase == .draining else { return }
         stallCheckTimer?.cancel()
         stallCheckTimer = nil
+        finishReason = reason
         ackWritten()
+        guard pendingAck == nil else { return }
+        finishReason = nil
         // Return the pendant to record-to-flash — unless batch mode was turned off
         // mid-drain, in which case the Dart connector owns the mode ({0,1}) and a
         // late {0,0} here would silently stop realtime streaming.
@@ -290,6 +321,8 @@ final class LimitlessFlashDrainEngine {
     }
 
     private func resetDrainState(_ reason: String) {
+        pendingAck = nil
+        finishReason = nil
         statusTimeoutTask?.cancel()
         stallCheckTimer?.cancel()
         statusTimeoutTask = nil
@@ -319,7 +352,8 @@ final class LimitlessFlashDrainEngine {
         return CheckedIntegerConversion.epochMs()
     }
 
-    private func write(_ peripheralUuid: String, _ data: Data) {
+    private func write(_ peripheralUuid: String, _ data: Data,
+                       completion: ((Result<Void, Error>) -> Void)? = nil) {
         DispatchQueue.main.async {
             OmiBleManager.shared.writeCharacteristic(
                 peripheralUuid: peripheralUuid,
@@ -327,6 +361,7 @@ final class LimitlessFlashDrainEngine {
                 characteristicUuid: Self.limitlessTxCharUuid,
                 data: FlutterStandardTypedData(bytes: data)
             ) { result in
+                if let completion { self.queue.async { completion(result) } }
                 if case .failure(let error) = result {
                     NSLog("[LimitlessDrain] TX write failed: \(error.localizedDescription)")
                 }

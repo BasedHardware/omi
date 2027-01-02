@@ -24,7 +24,8 @@ type config struct {
 	// maxFrameBytes bounds one inbound WebSocket message (read limit).
 	maxFrameBytes int64
 	// receiveTimeout is WS_RECEIVE_TIMEOUT: no frame for this long closes the socket 1011.
-	receiveTimeout time.Duration
+	receiveTimeout   time.Duration
+	consumerInterval time.Duration
 	// drainTimeout is BG_DRAIN_TIMEOUT: how long a closed socket's queues may drain.
 	drainTimeout time.Duration
 	// shutdownGrace is the total SIGTERM budget for natural exits and staggered 1012 closes.

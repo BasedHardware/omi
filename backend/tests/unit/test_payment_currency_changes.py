@@ -71,6 +71,7 @@ def case(subscription_locks, monkeypatch):
     monkeypatch.setattr(payment.users_db, 'get_user_subscription', lambda uid: sub)
     monkeypatch.setattr(payment.users_db, 'get_user_valid_subscription', lambda uid: sub)
     write = Mock()
+    monkeypatch.setattr(payment.users_db, 'get_stripe_customer_id', lambda uid: 'cus_fixture')
     monkeypatch.setattr(payment.users_db, 'update_user_subscription', write)
     renewal = Mock(return_value=True)
     monkeypatch.setattr(payment.users_db, 'set_stripe_renewal_state', renewal)

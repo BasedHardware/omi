@@ -80,7 +80,12 @@ def test_empty_cleanup_rechecks_lease_and_content_after_evaluation(world, monkey
     now = seed_empty(world)
     monkeypatch.setenv('LIFECYCLE_V2_MODE', 'serve')
     check = checks.arm_quiet_check(owner, 'empty', 120, firestore_client=client)
-    result = checks.evaluate_quiet_check(check['job_id'], check['dispatch_generation'], firestore_client=client)
+    result = checks.evaluate_quiet_check(
+        check['job_id'],
+        check['dispatch_generation'],
+        firestore_client=client,
+        empty_storage_proof=lambda *args: True,
+    )
     assert result['status'] == 'empty_ready'
     if race == 'reconnect':
         user.collection('recording_sessions').document('recording').update(
@@ -1432,7 +1437,7 @@ def test_sealed_cleanup_failure_recovers_same_target_through_real_coordinator(wo
     monkeypatch.setattr('utils.other.storage.get_private_cloud_sync_bucket', lambda: bucket)
     fail_once = True
 
-    def delete_source(_uid, cid, target_id):
+    def delete_source(_uid, cid, target_id, *, cleanup=None):
         nonlocal fail_once
         assert _uid == owner and target_id == target.id
         if cid == 'b' and fail_once:

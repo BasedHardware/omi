@@ -15,6 +15,7 @@ import (
 // A successful mutation needs a nonempty delta. This is a fixture inventory,
 // not a claim that every registered route is selected or has passed a replay.
 func TestOracleCoverage(t *testing.T) {
+	t.Parallel()
 	f, err := os.Open("../apid/testdata/routes.jsonl")
 	if err != nil {
 		t.Fatal(err)
@@ -65,7 +66,17 @@ func TestOracleCoverage(t *testing.T) {
 			if c.ExpectGo != nil {
 				t.Errorf("%s: expect_go overrides are forbidden", file)
 			}
-			if strings.HasPrefix(filepath.Base(dir), "mutation-") {
+			unit := filepath.Base(dir)
+			writeWave := unit == "wave-preferences" || unit == "wave-notifications" || unit == "wave-profile" || unit == "wave-dismiss"
+			if unit == "wave-preferences" && c.When.Method == http.MethodDelete && c.When.Path == "/v1/users/preferences/app" {
+				// Clearing the preferred app only deletes a Redis key.
+				const key = "user:" + caseUID + ":preferred_app"
+				if c.Then == nil || c.Then.Status != http.StatusOK || len(c.Given.Firestore) < 3 || c.Given.Redis[key] == "" {
+					t.Errorf("%s: want seeded users and a successful Redis mutation", file)
+				} else if value, changed := c.Then.RedisChanged[key]; !changed || value != nil {
+					t.Errorf("%s: expected deletion of the preferred app key", file)
+				}
+			} else if strings.HasPrefix(unit, "mutation-") || (writeWave && c.When.Method != http.MethodGet) {
 				checkMutationSiblings(t, file, c)
 			}
 			if !coverage || c.Then == nil || c.Then.Status < 200 || c.Then.Status >= 300 {
@@ -107,7 +118,7 @@ func TestOracleCoverage(t *testing.T) {
  desktop-prompts desktop-realtime developer-cards device-diagnostics entitlements insights
  integrations mcp-metadata memories phone-calls speech-stt-availability synchttp-capture-upload
  synchttp-held-manifest synchttp-receipts-wait synchttp-status-poll synchttp-upload task-integrations-reads
- task-presence updates usage-quota user-migration user-notifications userstail workstreams`)
+ task-presence updates usage-quota user-migration userstail workstreams`)
 	for _, unit := range gaps {
 		if !slices.Contains(known, unit) {
 			t.Errorf("%s has no successful Python fixture", unit)

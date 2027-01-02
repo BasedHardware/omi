@@ -158,14 +158,22 @@ func playbackOrigin(file fields) time.Time {
 	return time.UnixMicro(int64(math.RoundToEven(first * 1e6))).UTC()
 }
 
-func pieceIntervals(piece, record fields, origin time.Time) []any {
+func (p AudioPorts) recordingCuts(record fields, card string) ([][2]time.Time, bool) {
+	_, applied := record["deleted_spans"]
+	_, pending := record["send_blocked_spans"]
+	if !applied && !pending {
+		return nil, true
+	}
+	if p.RecordingCuts == nil {
+		return nil, false
+	}
+	return p.RecordingCuts(record, card)
+}
+
+func pieceIntervals(piece fields, origin time.Time, cuts [][2]time.Time) []any {
 	intervals := []any{[]any{piece["start"], piece["end"]}}
-	for _, raw := range items(record["deleted_spans"]) {
-		span := heldMap(raw)
-		start, end := playbackInstant(span["start"]), playbackInstant(span["end"])
-		if start.IsZero() || !start.Before(end) {
-			return nil
-		}
+	for _, w := range cuts {
+		start, end := w[0], w[1]
 		left, right := start.Sub(origin).Seconds(), end.Sub(origin).Seconds()
 		next := []any{}
 		for _, interval := range intervals {
@@ -236,12 +244,11 @@ func (p AudioPorts) pieceFingerprint(ctx context.Context, c apix.Call, id string
 			part["pending"] = true
 			continue
 		}
-		if intervals := pieceIntervals(piece, record, origin); intervals != nil {
-			if len(intervals) > 0 {
-				windows.usable[plain(alias["id"])] = true
-			}
-			part["recording_id"], part["source"], part["origin"], part["intervals"] = rid, file, origin, intervals
+		cuts, valid := p.recordingCuts(record, id)
+		if !valid {
+			continue
 		}
+		windows.include(row, id, rid, part, alias, file, origin, cuts)
 	}
 	return p.audioHash(fields{"format": "v3-window-pcm-v2", "origin": row["started_at"], "parts": parts})
 }
@@ -255,4 +262,59 @@ func numericTimestamps(raw any) bool {
 		}
 	}
 	return true
+}
+
+func mixedAudio(row fields) bool {
+	if !heldOrigin(row["v3_recording_ids"]) {
+		return false
+	}
+	meta := heldMap(heldMap(row["external_data"])["merge_metadata"])
+	for _, raw := range items(meta["source_details"]) {
+		if _, ok := heldMap(raw)["speech"]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// Only a typed in-memory grant from the tenant read can authorize target
+// bytes. Preserve the original JSON number at equal endpoints for hashing.
+func clipTarget(intervals []any, origin time.Time, grants [][2]time.Time) []any {
+	clipped := []any{}
+	for _, raw := range intervals {
+		pair := items(raw)
+		a, b := heldNumber(pair[0]), heldNumber(pair[1])
+		for _, grant := range grants {
+			left, right := grant[0].Sub(origin).Seconds(), grant[1].Sub(origin).Seconds()
+			if a >= right || b <= left {
+				continue
+			}
+			start, end := pair[0], pair[1]
+			if a < left {
+				start = left
+			}
+			if b > right {
+				end = right
+			}
+			clipped = append(clipped, []any{start, end})
+		}
+	}
+	return clipped
+}
+
+func (windows *playbackWindows) include(row fields, id, rid string, part, alias, file fields, origin time.Time, cuts [][2]time.Time) {
+	piece := heldMap(part["piece"])
+	if intervals := pieceIntervals(piece, origin, cuts); intervals != nil {
+		if rid == id && mixedAudio(row) {
+			grants, ok := row["_ordinary_audio"].([][2]time.Time)
+			if !ok {
+				grants = nil
+			}
+			intervals = clipTarget(intervals, origin, grants)
+		}
+		if len(intervals) > 0 {
+			windows.usable[plain(alias["id"])] = true
+		}
+		part["recording_id"], part["source"], part["origin"], part["intervals"] = rid, file, origin, intervals
+	}
 }

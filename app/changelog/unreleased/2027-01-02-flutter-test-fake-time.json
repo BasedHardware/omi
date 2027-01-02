@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Test-only: slow app tests wait on a fake clock instead of real time."
+}

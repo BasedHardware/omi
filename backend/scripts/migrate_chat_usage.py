@@ -24,11 +24,10 @@ from datetime import datetime, timezone
 from calendar import monthrange
 from typing import Any, Dict, List
 
-from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
-from database._client import db, get_users_uid
-from database.user_usage import get_monthly_chat_usage
+from database._client import db, get_users_uid, run_transactional, transactional
+from database.user_usage import get_monthly_chat_usage, migrated_chat_call_count
 
 
 def _count_user_messages_this_month(uid: str, month_start: datetime, month_end: datetime) -> int:
@@ -41,6 +40,28 @@ def _count_user_messages_this_month(uid: str, month_start: datetime, month_end: 
     )
     count_agg = query.count().get()
     return count_agg[0][0].value if count_agg else 0
+
+
+@transactional
+def _add_shortfall(
+    transaction: Any, usage_ref: Any, uid: str, actual_count: int, fixed_now: datetime, doc_id: str
+) -> bool:
+    """Set the absolute migrated total. Reading the day doc first makes a concurrent run retry and see it."""
+    snapshot = usage_ref.get(transaction=transaction)
+    data = (snapshot.to_dict() or {}) if snapshot.exists else {}
+    shortfall = actual_count - get_monthly_chat_usage(uid, now=fixed_now)['questions']
+    if shortfall <= 0:
+        return False
+    transaction.set(
+        usage_ref,
+        {
+            'chat.migrated.call_count': migrated_chat_call_count(data) + shortfall,
+            'date': doc_id,
+            'last_updated': datetime.now(timezone.utc),
+        },
+        merge=True,
+    )
+    return True
 
 
 def _process_user(
@@ -61,18 +82,10 @@ def _process_user(
         }
 
         if actual_count > tracked_count and apply:
-            delta = actual_count - tracked_count
             doc_id = f'{fixed_now.year}-{fixed_now.month:02d}-{fixed_now.day:02d}'
             usage_ref = db.collection('users').document(uid).collection('llm_usage').document(doc_id)
-            usage_ref.set(
-                {
-                    'chat.migrated.call_count': firestore.Increment(delta),
-                    'date': doc_id,
-                    'last_updated': datetime.now(timezone.utc),
-                },
-                merge=True,
-            )
-            result['status'] = 'migrated'
+            if run_transactional(db, _add_shortfall, usage_ref, uid, actual_count, fixed_now, doc_id):
+                result['status'] = 'migrated'
 
         return result
     except Exception as e:

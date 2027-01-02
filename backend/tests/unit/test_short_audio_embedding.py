@@ -84,7 +84,11 @@ class TestExtractEmbeddingFromBytesValidation:
         mock_response.json.return_value = [0.1] * 512
         mock_response.raise_for_status = MagicMock()
 
-        monkeypatch.setattr(httpx, "post", MagicMock(return_value=mock_response))
+        import utils.stt.speaker_embedding as embedding
+
+        fake_client = MagicMock()
+        fake_client.post.return_value = mock_response
+        monkeypatch.setattr(embedding, "get_stt_sync_client", lambda: fake_client)
 
         # Should not raise ValueError - duration check passes
         result = extract_embedding_from_bytes(wav, "test.wav")

@@ -8,6 +8,8 @@ struct IosWakePolicyTest {
         testOutagePersistRetriesAfterOneSecond()
         testWidgetReloadSkipsUnchangedValues()
         testWatchContextAndUnpairedGate()
+        testWatchContextKeepsQueuedCommand()
+        testClearingDevicesForgetsBatteryKeys()
         testCaptureTickToleranceIsCoalescable()
         print("iOS wake policy: assertions passed")
     }
@@ -101,6 +103,42 @@ struct IosWakePolicyTest {
         precondition(WatchSessionWakePolicy.shouldRequestWatchInfo(
             lastRequest: now.addingTimeInterval(-WatchSessionWakePolicy.watchInfoRequestMinimumInterval), now: now
         ))
+    }
+
+    static func testWatchContextKeepsQueuedCommand() {
+        func context(_ owner: String, _ method: String?, _ previous: [String: Any]?) -> [String: String] {
+            WatchSessionWakePolicy.accountContext(owner: owner, method: method, previous: previous) as! [String: String]
+        }
+        for command in ["startRecording", "stopRecording"] {
+            let queued = ["omiOwnerUID": "user", "method": command]
+            precondition(context("user", nil, queued) == queued)
+            precondition(context("user", "requestMicrophonePermission", queued) == queued)
+            precondition(context("user", nil, ["omiOwnerUID": "", "method": command]) == queued)
+            precondition(context("other", nil, queued) == ["omiOwnerUID": "other"])
+            precondition(context("", nil, queued) == ["omiOwnerUID": ""])
+        }
+        let start = ["omiOwnerUID": "user", "method": "startRecording"]
+        precondition(context("user", "stopRecording", start) == ["omiOwnerUID": "user", "method": "stopRecording"])
+        precondition(context("user", nil, ["omiOwnerUID": "user", "method": "requestMicrophonePermission"])
+            == ["omiOwnerUID": "user"])
+        precondition(context("user", "requestMicrophonePermission", [:])
+            == ["omiOwnerUID": "user", "method": "requestMicrophonePermission"])
+    }
+
+    static func testClearingDevicesForgetsBatteryKeys() {
+        let suite = "widget-clear-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(!OmiWidgetReloadPolicy.clearBatteryInfo(defaults))
+        defaults.set("Old pendant", forKey: "widget_device_name")
+        defaults.set(80, forKey: "widget_battery_level")
+        defaults.set(true, forKey: "widget_is_connected")
+        defaults.set(Date(), forKey: "widget_last_updated")
+        precondition(OmiWidgetReloadPolicy.clearBatteryInfo(defaults))
+        precondition(defaults.object(forKey: "widget_device_name") == nil)
+        precondition(defaults.object(forKey: "widget_is_connected") == nil)
+        precondition(defaults.object(forKey: "widget_last_updated") == nil)
+        precondition(OmiWidgetReloadPolicy.storedBatteryInfo(defaults) == nil)
     }
 
     static func testCaptureTickToleranceIsCoalescable() {

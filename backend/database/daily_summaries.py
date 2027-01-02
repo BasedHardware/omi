@@ -38,11 +38,12 @@ from utils.observability.fallback import record_fallback
 from utils.other.list_budget import ListReadBudget, budgeted_document_get, budgeted_stream_iter
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database.firestore_index_registry import MCP_DAILY_RECORDINGS_QUERY
-from database.conversation_sources import shared_summary_source_gone, visible_records
+from database.conversation_sources import visible_records
 from database.live_account_writes import set_for_account
 from models.pre_pairing_quarantine import QUARANTINE_FIELD, QUARANTINE_REASON, is_pre_pairing_quarantined, utc_datetime
 import logging
-from ._client import db, get_firestore_client
+from database.conversation_effect_fence import require_account_not_erasing
+from ._client import db, get_firestore_client, run_transactional
 from . import redis_db
 
 DAILY_SUMMARIES_COLLECTION = 'daily_summaries'
@@ -128,32 +129,83 @@ def get_desktop_daily_usage(uid: str, date: str) -> Dict[str, int]:
 
 
 def create_daily_summary(uid: str, summary_data: Dict[str, Any]) -> str:
-    """
-    Create a new daily summary document.
-
-    Args:
-        uid: User ID
-        summary_data: Dictionary containing the summary data
-
-    Returns:
-        The summary ID
-    """
-    user_ref = db.collection('users').document(uid)
-    summary_ref = user_ref.collection(DAILY_SUMMARIES_COLLECTION).document(summary_data['id'])
-    set_for_account(uid, summary_ref, summary_data, client=db, during_grace=True)
-    return summary_data['id']
+    return create_daily_summary_if_absent(uid, summary_data)[0]
 
 
-def get_daily_summary(
-    uid: str, summary_id: str, *, for_delete: bool = False, public: bool = False
-) -> Optional[Dict[str, Any]]:
+def _date_candidates(summaries, date_str, *, transaction=None, read_budget=None):
+    """Scan at most twenty legacy UUIDs in a stable order, stopping on reuse."""
+    query = summaries.where(filter=FieldFilter('date', '==', date_str)).order_by('__name__').limit(5)
+    for _ in range(4):
+        stream = (
+            query.stream(transaction=transaction)
+            if transaction is not None
+            else budgeted_stream_iter(query, read_budget)
+        )
+        page = list(stream)
+        yield from page
+        if len(page) < 5:
+            break
+        query = query.start_after(page[-1])
+
+
+def create_daily_summary_if_absent(
+    uid: str, summary_data: Dict[str, Any], *, firestore_client: Any = None
+) -> tuple[str, bool, Dict[str, Any]]:
+    """Serialize creators on the date marker while preserving UUID deep links."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    user_ref = client.collection('users').document(uid)
+    summaries = user_ref.collection(DAILY_SUMMARIES_COLLECTION)
+    summary_ref = summaries.document(summary_data['id'])
+    date_str = summary_data.get('date')
+    anchor = user_ref.collection('daily_summary_generation').document(date_str) if date_str else None
+    candidate_id = str(summary_data['id'])
+
+    def _reusable_summary(raw: object) -> Optional[Dict[str, Any]]:
+        if not isinstance(raw, dict) or _is_hidden_daily_summary(raw):
+            return None
+        if not visible_records(uid, [raw], client=client, summaries=True):
+            return None
+        return cast(Dict[str, Any], raw)
+
+    @firestore.transactional
+    def write(transaction):
+        require_account_not_erasing(transaction, client, uid)
+        if anchor is not None and date_str:
+            marker = anchor.get(transaction=transaction)
+            if marker.exists and (existing_id := (marker.to_dict() or {}).get('summary_id')):
+                existing = summaries.document(str(existing_id)).get(transaction=transaction)
+                if existing.exists:
+                    raw = _reusable_summary(existing.to_dict())
+                    if raw is not None:
+                        found_id = str(raw.get('id') or existing_id)
+                        return found_id, found_id == candidate_id, raw
+
+            # Recaps written before the date marker was introduced.
+            for doc in _date_candidates(summaries, date_str, transaction=transaction):
+                raw = _reusable_summary(doc.to_dict())
+                if raw is not None:
+                    found_id = str(raw.get('id') or doc.id)
+                    return found_id, found_id == candidate_id, raw
+
+        transaction.set(summary_ref, summary_data)
+        if anchor is not None and date_str:
+            transaction.set(
+                anchor,
+                {'summary_id': summary_data['id'], 'date': date_str, 'updated_at': datetime.now(timezone.utc)},
+                merge=True,
+            )
+        return summary_data['id'], True, summary_data
+
+    return run_transactional(client, write, attempts=3, transient=True)
+
+
+def get_daily_summary(uid: str, summary_id: str, *, for_delete: bool = False) -> Optional[Dict[str, Any]]:
     """
     Get a single daily summary by ID.
 
     Args:
         uid: User ID
         summary_id: Summary document ID
-        public: For the link that anyone can open. Also None if a source conversation is hidden or no longer stored
 
     Returns:
         Summary data dict or None if not found
@@ -165,8 +217,6 @@ def get_daily_summary(
     if getattr(doc, "exists", False):
         raw: object = doc.to_dict()
         if isinstance(raw, dict) and not _is_hidden_daily_summary(raw):
-            if public:
-                return None if shared_summary_source_gone(uid, raw, client=db) else cast(Dict[str, Any], raw)
             if for_delete or visible_records(uid, [raw], client=db, summaries=True):
                 return cast(Dict[str, Any], raw)
     return None
@@ -187,9 +237,7 @@ def get_daily_summary_by_date(
         Summary data dict or None if not found
     """
     user_ref = db.collection('users').document(uid)
-    query = user_ref.collection(DAILY_SUMMARIES_COLLECTION).where(filter=FieldFilter('date', '==', date)).limit(5)
-
-    for doc in budgeted_stream_iter(query, read_budget):
+    for doc in _date_candidates(user_ref.collection(DAILY_SUMMARIES_COLLECTION), date, read_budget=read_budget):
         raw: object = doc.to_dict()
         if isinstance(raw, dict) and not _is_hidden_daily_summary(raw):
             if visible_records(uid, [raw], client=db, summaries=True, budget=read_budget):
@@ -239,6 +287,8 @@ def get_daily_summaries(
     stream = budgeted_stream_iter(query, read_budget)
     skipped = 0
     pending: List[Dict[str, Any]] = []
+    # Check the default owner page together so the sparse source probes run once.
+    window = 30 if read_budget is not None and read_budget.route == 'daily_summaries' else 25
 
     def append_visible() -> None:
         nonlocal skipped
@@ -260,7 +310,7 @@ def get_daily_summaries(
             if record_filter is not None and not record_filter(row):
                 continue
             pending.append(row)
-            if len(pending) >= min(25, offset - skipped + limit - len(summaries)):
+            if len(pending) >= min(window, offset - skipped + limit - len(summaries)):
                 append_visible()
                 if len(summaries) >= limit:
                     break
@@ -340,6 +390,15 @@ def update_daily_summary(uid: str, summary_id: str, summary_data: Dict[str, Any]
     # where readers key off summary['id'].
     payload: Dict[str, Any] = {**summary_data, 'id': summary_id}
     set_for_account(uid, summary_ref, payload, client=db, during_grace=True)
+
+
+def record_daily_summary_pushes(
+    uid: str, summary_id: str, token_hashes: list[str], *, firestore_client: Any = None
+) -> None:
+    """Union acknowledged devices without storing FCM addresses in a user-visible recap."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    ref = client.collection('users').document(uid).collection(DAILY_SUMMARIES_COLLECTION).document(summary_id)
+    ref.update({'notification_delivered_hashes': firestore.ArrayUnion(token_hashes)})
 
 
 def mark_daily_summary_delivery_completed(uid: str, summary_id: str, *, firestore_client: Any = None) -> bool:

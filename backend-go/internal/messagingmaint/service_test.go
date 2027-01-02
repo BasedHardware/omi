@@ -42,7 +42,8 @@ type row struct {
 type memory struct {
 	mu   sync.Mutex
 	rows []row
-	// scans counts first-page reads per pass: one per attempt of that pass.
+	// scans counts first-page reads per pass: one per attempt of that pass. Such a read has
+	// no path in its cursor, wherever the attempt starts.
 	scans map[messagingmaint.Pass]int
 	// removes records the paths Remove was asked for, in order.
 	removes []string
@@ -84,7 +85,7 @@ func (m *memory) Candidates(ctx context.Context, g queue.Guarded, q messagingmai
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if q.After == (messagingmaint.Cursor{}) {
+	if q.After.Path == "" {
 		m.scans[q.Pass]++
 	}
 	var page []messagingmaint.Candidate
@@ -186,11 +187,17 @@ func open(t *testing.T, store *memory, limit, examine int) bench {
 
 func (b bench) run(t *testing.T) (queue.Job, messagingmaint.Receipt) {
 	t.Helper()
-	tick := messagingmaint.TickAt(testNow)
+	b.Start(map[string]queue.Handler{messagingmaint.Kind: b.service})
+	return b.tick(t, 0)
+}
+
+// tick runs the cleanup of the hour that is hours after the test's own, on started workers.
+func (b bench) tick(t *testing.T, hours int) (queue.Job, messagingmaint.Receipt) {
+	t.Helper()
+	tick := messagingmaint.TickAt(testNow.Add(time.Duration(hours) * time.Hour))
 	if _, err := b.service.Admit(context.Background(), tick); err != nil {
 		t.Fatal(err)
 	}
-	b.Start(map[string]queue.Handler{messagingmaint.Kind: b.service})
 	job := b.Settled(messagingmaint.Key(tick))
 	receipt, _ := messagingmaint.Stored(job.Checkpoint)
 	return job, receipt

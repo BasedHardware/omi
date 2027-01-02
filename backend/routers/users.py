@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from utils.conversations.retry_unreadable import retry_if_unreadable
 from utils.conversations.layer import read_live_product
+import json
 import re
 import uuid
 from typing import Annotated, List, Dict, Any, Literal, Union, Optional
@@ -19,6 +20,7 @@ import os
 import asyncio
 
 import pytz
+from pydantic import ValidationError
 from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -38,7 +40,7 @@ from database import (
     users as users_db,
 )
 import database.device_pairing_state as device_pairing_state_db
-from database.account_deletion_marker import account_deletion_blocks_user_work
+from utils.other.firestore_transient import is_firestore_transient
 from omi_logging import trace_context
 from database._client import get_customer_firestore_client
 from database.firestore_read_origin import read_origin
@@ -58,6 +60,7 @@ from database.conversations import get_in_progress_conversation, get_conversatio
 from database.redis_db import (
     cache_user_geolocation,
     get_cached_user_geolocation,
+    refresh_user_geolocation_ttl,
     set_user_webhook_db,
     set_user_webhook_url_only_db,
     get_user_webhook_db,
@@ -70,7 +73,6 @@ from database.redis_db import (
     get_generic_cache,
     release_generic_cache,
     set_generic_cache,
-    get_daily_summary_uid,
     store_daily_summary_to_uid,
     remove_daily_summary_to_uid,
 )
@@ -128,8 +130,6 @@ from models.users import (
     PlanType,
     PricingOption,
     PhoneCallQuota,
-    LocationContextConsentResponse,
-    LocationContextConsentUpdate,
 )
 from utils.phone_calls import get_quota_snapshot as get_phone_call_quota_snapshot
 from utils.default_summary_template import DEFAULT_SUMMARY_APP_ID, default_summary_app
@@ -208,6 +208,7 @@ from utils.memory.recap_review import refresh_recap_learning_refs
 from utils.other import endpoints as auth
 from utils.other import recap_window
 from utils.other.list_budget import finish_list_budget
+from utils.other.request_deadline import deadline_within_request
 from utils.billing_reads import billing_read_budget, read_billing_db, read_billing_stripe, run_billing_read, stripe_read
 from utils.other.storage import (
     delete_all_conversation_recordings,
@@ -302,13 +303,6 @@ class UserLanguageUpdateResponse(UserStatusResponse):
 class MemorySummaryRatingResponse(BaseModel):
     has_rating: bool
     rating: Optional[int] = None
-
-
-def _location_context_consent_response(consent) -> LocationContextConsentResponse:
-    return LocationContextConsentResponse(
-        enabled=bool(consent and consent.is_active()),
-        expires_at=consent.expires_at if consent and consent.is_active() else None,
-    )
 
 
 class DailySummaryTestResponse(UserStatusResponse):
@@ -500,6 +494,8 @@ async def run_conversation_batch_purge(
     try:
         outcome = await run_blocking(erasure_executor, run, job_id, generation)
     except Exception as e:
+        if is_firestore_transient(e):
+            return retry_response(RetryReason.DEPENDENCY_WARMING)
         # The obligation stays durable; the queue retries and the reconciler redrives.
         logger.warning(
             f'conversation_batch_purge handler: attempt {retry_count + 1} failed kind={kind} job={job_id} '
@@ -532,6 +528,7 @@ def set_user_geolocation(geolocation: GeolocationInput, uid: str = Depends(auth.
 
             # Only update if location has changed up to 4 decimal places
             if last_lat == new_lat and last_lon == new_lon:
+                refresh_user_geolocation_ttl(uid)
                 return {'status': 'ok', 'message': 'Location not changed significantly.'}
 
             cache_user_geolocation(uid, validated_geolocation.model_dump())
@@ -726,10 +723,8 @@ def update_onboarding_state(data: OnboardingStateUpdate, uid: str = Depends(auth
 
 @router.post('/v1/users/private-cloud-sync', tags=['v1'], response_model=UserStatusResponse)
 def set_private_cloud_sync(request: Request, value: bool, uid: str = Depends(auth.get_current_user_uid)):
-    started = getattr(request.state, 'omi_request_started_monotonic', rpc_deadline.now())
-    outer_deadline = getattr(request.state, 'omi_request_deadline_monotonic', float('inf'))
     # Leave room for rollback and response serialization below the HTTP cutoff.
-    deadline = min(started + 20, outer_deadline - 2)
+    deadline = deadline_within_request(request.state, 20, reserve=2)
     trace = trace_context(dict(request.scope.get('headers', ())))
     try:
         set_user_private_cloud_sync_enabled(uid, value, request_deadline=deadline, trace_id=trace[0] if trace else '-')
@@ -912,6 +907,14 @@ def delete_followup_question_endpoint(memory_id: str, uid: str = Depends(auth.ge
         raise HTTPException(status_code=404, detail='Conversation not found')
     if memory.get('is_locked', False):
         raise HTTPException(status_code=402, detail='A paid plan is required to access this conversation.')
+    from utils.conversations import generation_disclosure
+
+    with retry_if_unreadable('conversation_visibility'):
+        memory = read_live_product(get_conversation, uid, memory['id'] if memory_id == '0' else memory_id)
+        if memory and memory.get('is_locked'):
+            raise HTTPException(status_code=402, detail='A paid plan is required to access this conversation.')
+        if not generation_disclosure.whole(uid, memory, raise_on_unavailable=True):
+            raise HTTPException(status_code=404, detail='Conversation not found')
     memory = deserialize_conversation(memory)
     return {'result': followup_question_prompt(uid, memory.transcript_segments)}
 
@@ -1256,15 +1259,6 @@ def set_training_data_opt_in_status(enable_cloud_sync: bool = False, uid: str = 
     send_training_data_submitted_notification(uid)
 
     return {'status': 'ok', 'message': 'Your request has been submitted for review. We will let you know soon.'}
-
-
-@router.put('/v1/users/location-context-consent', tags=['v1'], response_model=LocationContextConsentResponse)
-def set_location_context_consent(update: LocationContextConsentUpdate, uid: str = Depends(auth.get_current_user_uid)):
-    """Grant, renew, or revoke city-only location context for interactive chat."""
-    if update.enabled and not update.disclosure_accepted:
-        raise HTTPException(status_code=422, detail='location context requires accepting the provider disclosure')
-    consent = users_db.set_user_location_context_consent(uid, enabled=update.enabled)
-    return _location_context_consent_response(consent)
 
 
 # **************************************
@@ -2048,7 +2042,7 @@ def test_daily_summary(
                 now_in_user_tz = datetime.now(user_tz)
 
                 # Determine which calendar day to summarize
-                if now_in_user_tz.hour < 12:
+                if now_in_user_tz.hour < 22:
                     display_date = now_in_user_tz.date() - timedelta(days=1)
                 else:
                     display_date = now_in_user_tz.date()
@@ -2071,7 +2065,7 @@ def test_daily_summary(
             end_date_utc = datetime.combine(target_date, time.max).replace(tzinfo=pytz.utc)
         else:
             # Use UTC day boundaries
-            if now_utc.hour < 12:
+            if now_utc.hour < 22:
                 display_date = now_utc.date() - timedelta(days=1)
             else:
                 display_date = now_utc.date()
@@ -2080,10 +2074,8 @@ def test_daily_summary(
             end_date_utc = datetime.combine(display_date, time.max).replace(tzinfo=pytz.utc)
 
     # Get conversations for the date, excluding locked conversations
-    conversations_data = conversations_db.get_conversations(
-        uid, limit=recap_window.MAX_ROWS, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
-    )
-    conversations_data = [c for c in recap_window.as_shown(uid, conversations_data or []) if recap_window.may_read(c)]
+    conversations_data = recap_window.read_full_started_between(uid, start_date_utc, end_date_utc)
+    conversations_data = [c for c in conversations_data if recap_window.may_read(c)]
 
     if not conversations_data:
         raise HTTPException(status_code=400, detail=f'No conversations found for {date_str}')
@@ -2092,27 +2084,26 @@ def test_daily_summary(
     conversations = bound_daily_summary_conversations(uid, date_str, conversations)
 
     # Generate summary (pass date range for fetching actual action items)
-    summary_data = generate_comprehensive_daily_summary(
-        uid,
-        conversations,
-        date_str,
-        start_date_utc,
-        end_date_utc,
-        memories_learned=_memories_learned_payload(uid, conversations, start_date_utc, end_date_utc),
-    )
-
-    # Validate before storing or sending anything, as in the shared scheduled/on-demand producer.
     try:
+        summary_data = generate_comprehensive_daily_summary(
+            uid,
+            conversations,
+            date_str,
+            start_date_utc,
+            end_date_utc,
+            memories_learned=_memories_learned_payload(uid, conversations, start_date_utc, end_date_utc),
+        )
         require_daily_summary(summary_data, uid=uid, operation='test_generation_candidate')
-    except DailySummaryUnavailable:
+    except (DailySummaryUnavailable, json.JSONDecodeError, ValidationError):
         raise HTTPException(status_code=502, detail='Daily recap generation returned invalid data') from None
     # Store in database
     summary_data['coverage_basis'] = recap_window.COVERAGE_BASIS
-    summary_id = daily_summaries_db.create_daily_summary(uid, summary_data)
+    summary_id, _created, stored = daily_summaries_db.create_daily_summary_if_absent(uid, summary_data)
+    displayed = stored or summary_data
 
     # Send notification
-    daily_summary_title = f"{summary_data.get('day_emoji', '📅')} {summary_data.get('headline', 'Your Daily Summary')}"
-    summary_body = summary_data.get('overview', 'Tap to see your daily summary')
+    daily_summary_title = f"{displayed.get('day_emoji', '📅')} {displayed.get('headline', 'Your Daily Summary')}"
+    summary_body = displayed.get('overview', 'Tap to see your daily summary')
     if len(summary_body) > 150:
         summary_body = summary_body[:147] + "..."
 
@@ -2122,7 +2113,7 @@ def test_daily_summary(
     review_block = memory_review_card_block(
         summary_id,
         date=date_str,
-        memories_learned=summary_data.get('memories_learned') or [],
+        memories_learned=displayed.get('memories_learned') or [],
     )
 
     ai_message = NotificationMessage(
@@ -2316,7 +2307,7 @@ def create_user_daily_summary(
         record, declined = generate_daily_summary_on_demand(
             uid, date_str, start_date_utc, end_date_utc, current=target_date == today  # like the scheduled recap
         )
-    except DailySummaryUnavailable:
+    except (DailySummaryUnavailable, json.JSONDecodeError, ValidationError):
         raise HTTPException(status_code=502, detail='Daily recap generation returned invalid data') from None
     if record:
         try:
@@ -2476,15 +2467,9 @@ def regenerate_daily_summary(
         with ask_again_if_unread():
             conversations_data = recap_window.recorded_rows(uid, summary)
             if conversations_data is None:
-                conversations_data = conversations_db.get_conversations(
-                    uid,
-                    limit=recap_window.MAX_ROWS,
-                    start_date=start_date_utc,
-                    end_date=end_date_utc,
-                    date_field='started_at',
-                    complete=True,
+                conversations_data = recap_window.read_full_started_between(
+                    uid, start_date_utc, end_date_utc, complete=True
                 )
-                conversations_data = recap_window.as_shown(uid, conversations_data or [])
             else:
                 start_date_utc, end_date_utc = recap_window.stored_range(summary) or (start_date_utc, end_date_utc)
     except ConversationMarkersUnavailable:
@@ -2508,6 +2493,9 @@ def regenerate_daily_summary(
             end_date_utc,
             memories_learned=_memories_learned_payload(uid, conversations, start_date_utc, end_date_utc),
         )
+    except (json.JSONDecodeError, ValidationError):
+        release_generic_cache(cooldown_key, attempt)
+        raise HTTPException(status_code=502, detail='Daily recap generation returned invalid data') from None
     except ConversationMarkersUnavailable:
         release_generic_cache(cooldown_key, attempt)  # its tasks could not be read, and nothing was generated yet
         raise
@@ -2535,47 +2523,6 @@ def regenerate_daily_summary(
         return require_daily_summary(refreshed, uid=uid, operation='regenerate_readback').model_dump(exclude_unset=True)
     except DailySummaryUnavailable:
         raise HTTPException(status_code=503, detail='Daily recap data is temporarily unavailable') from None
-
-
-@router.get('/v1/daily-summaries/{summary_id}/shared', tags=['v1'], response_model=DailySummaryResponse)
-def get_shared_daily_summary(summary_id: str):
-    """
-    Public endpoint to retrieve a daily summary for sharing. No auth required.
-    """
-    uid = get_daily_summary_uid(summary_id)
-    if not uid:
-        raise HTTPException(status_code=404, detail='Daily summary not found')
-
-    try:
-        if account_deletion_blocks_user_work(uid):
-            raise HTTPException(status_code=404, detail='Daily summary not found')
-        summary = daily_summaries_db.get_daily_summary(uid, summary_id, public=True)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail='Daily summary unavailable') from exc
-
-    if not summary or summary.get('visibility') != 'shared':
-        raise HTTPException(status_code=404, detail='Daily summary not found')
-
-    _PUBLIC_FIELDS = {
-        'id',
-        'date',
-        'headline',
-        'overview',
-        'day_emoji',
-        'stats',
-        'highlights',
-        'action_items',
-        'decisions_made',
-        'knowledge_nuggets',
-    }
-    try:
-        return require_daily_summary(
-            recap_window.public_projection(summary, _PUBLIC_FIELDS), uid=uid, operation='shared'
-        )
-    except DailySummaryUnavailable:
-        raise HTTPException(status_code=404, detail='Daily summary not found') from None
 
 
 # ***********************************
@@ -2787,7 +2734,10 @@ def update_assistant_settings(
     uid: str = Depends(auth.get_current_user_uid),
 ):
     settings = request.model_dump(exclude_unset=True)
-    return users_db.update_assistant_settings(uid, settings)
+    try:
+        return users_db.update_assistant_settings(uid, settings)
+    except users_db.InvalidUpdateChannelError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 # ============================================================================

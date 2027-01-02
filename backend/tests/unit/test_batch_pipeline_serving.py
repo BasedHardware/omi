@@ -133,8 +133,8 @@ def _record_loops(monkeypatch, serving):
         '_supervise_held_dead_letters',
         '_supervise_artifact_cleanup',
         '_supervise_archive_followup',
+        '_supervise_staging_reap',
         '_supervise_fresh_guard',
-        '_supervise_followup_recent',
         '_supervise_backlog_heartbeat',
     ):
         monkeypatch.setattr(serving, name, loop(name))
@@ -169,7 +169,30 @@ async def test_serving_off_starts_record_drain_artifact_cleanup_and_archive_foll
         await asyncio.wait_for(drained.wait(), timeout=5)
     finally:
         await serving.stop_serving(runtime)
-    assert started == ['_supervise_artifact_cleanup', '_supervise_archive_followup']
+    assert started == ['_supervise_artifact_cleanup', '_supervise_archive_followup', '_supervise_staging_reap']
+
+
+@pytest.mark.asyncio
+async def test_residual_staging_reap_skips_followers_and_retries(monkeypatch):
+    from utils.batch_pipeline import serving
+
+    stop = asyncio.Event()
+    service = Serving(MemoryStore(), reap_staging=Mock(side_effect=[TimeoutError(), None]))
+    monkeypatch.setattr(serving, 'current_stage', lambda: 'prod')
+    monkeypatch.setattr(serving, 'serving_for_stage', lambda _: service)
+    lease = Mock()
+    lease.acquire.side_effect = [False, True, True]
+    monkeypatch.setattr(serving, 'LeaderLease', Mock(return_value=lease))
+
+    async def tick(*_):
+        if lease.acquire.call_count == 3:
+            stop.set()
+
+    monkeypatch.setattr(serving, 'wait_for_event', tick)
+    await asyncio.wait_for(serving._supervise_staging_reap(stop), timeout=5)
+    serving.LeaderLease.assert_called_once_with(service.store, serving.STAGING_REAP, ttl_seconds=60)
+    assert service.reap_staging.call_count == 2
+    assert service.reap_staging.call_args.args[0] is service.store
 
 
 @pytest.mark.asyncio
@@ -208,7 +231,6 @@ async def test_serving_on_starts_every_loop_regardless_of_residual_switch(monkey
             '_supervise_artifact_cleanup',
             '_supervise_archive_followup',
             '_supervise_fresh_guard',
-            '_supervise_followup_recent',
             '_supervise_backlog_heartbeat',
         ]
     )
@@ -450,8 +472,8 @@ async def test_summary_runs_while_transcription_executor_is_full(monkeypatch):
     # Run the real adapter and executors; a route-level mock hides this wait.
     with ThreadPoolExecutor(max_workers=1) as transcription:
         transcription.submit(release.wait)
-        monkeypatch.setattr(module, 'sync_executor', transcription)
         try:
+            monkeypatch.setattr('utils.executors.sync_executor', transcription)
             response = await asyncio.wait_for(
                 enrichment_adapter.enrichment_response(
                     {'kind': 'sync_reprocess', 'key': 'a' * 64, 'task_token': 'b' * 32}
@@ -1438,6 +1460,20 @@ def _sweep_instance(store, lease_store=None):
     )
 
 
+@pytest.mark.asyncio
+async def test_idle_sweep_leader_needs_no_additional_followup_pass(monkeypatch, sweep_runtime):
+    monkeypatch.setenv('BATCH_PIPELINE_SWEEP_LEADER_ONLY', 'true')
+    leader = _sweep_instance(MemoryStore())
+    leader.projector.has_async_followups = False
+    await leader.reconcile_async(periodic=True, run_held_expiry=False)
+    leader.projector.sweep.assert_called_once()
+    leader.projector.start_followups.assert_not_awaited()
+
+    leader.projector.owes_followups = True
+    await leader.reconcile_async(periodic=True, run_held_expiry=False)
+    leader.projector.start_followups.assert_awaited_once_with(())
+
+
 def _leader_skips():
     from utils.batch_pipeline.metrics import PROJECTION_STOCK_PASSES
 
@@ -1446,9 +1482,8 @@ def _leader_skips():
 
 @pytest.fixture
 def sweep_runtime(monkeypatch):
-    from utils.batch_pipeline import followup_push, projection_drain
+    from utils.batch_pipeline import projection_drain
 
-    monkeypatch.setattr(followup_push, 'flush', AsyncMock())
     monkeypatch.setattr(projection_drain, '_recurring_sweep', 'serving')
     monkeypatch.setattr(projection_drain, '_sweep_lead', True)
     return projection_drain
@@ -1796,7 +1831,7 @@ async def test_artifact_cleanup_runs_on_its_own_tick_not_the_maintenance_cycle(m
     service = SimpleNamespace(clean_artifacts=Mock(side_effect=lambda: passes.append(1)))
 
     async def run_on(executor, fn, *args, **kwargs):
-        assert executor is serving.sync_executor  # never storage_executor: the pass waits on that pool
+        assert executor is serving.batch_serving_executor()  # the pass itself waits on storage_executor
         return fn(*args, **kwargs)
 
     async def tick(awaitable, timeout):

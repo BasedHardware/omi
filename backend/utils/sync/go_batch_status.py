@@ -7,7 +7,6 @@ from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from google.cloud.firestore_v1 import Client, DocumentReference, Transaction
 
-from config.reliability_experiments import enabled as experiment
 from utils.sync.admission_responses import privacy_blocked_response, sync_finalization_retrying
 from utils.sync.poll_limit import with_custody_hold_poll_hint
 from utils.sync.stage import collection_name
@@ -134,9 +133,6 @@ def read_go_sync_job_status(job_id: str, uid: str, *, artifact_retry: bool) -> d
         status.pop('retry_after', None)
         status.pop('retry_at', None)
 
-    result = status.get('result')
-    if isinstance(result, dict) and 'frame_outcomes_v1' in result and not experiment('batch_frame_outcomes', uid):
-        status['result'] = {key: value for key, value in result.items() if key != 'frame_outcomes_v1'}
     if status.get('retry_at') is not None:
         status['retry_after'] = max(0, int(status['retry_at']) - int(time.time()))
     if status.get('reason_code') == 'batch_artifact_missing' and not artifact_retry:

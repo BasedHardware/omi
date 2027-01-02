@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable
 
-from database import mcp_read_queries
+from database import conversation_disclosure, mcp_read_queries
 from dependencies import ApiKeyAuth
 from routers import developer, mcp as rest, mcp_sse
 from tests.unit.test_integration_deleted_pieces import SHAPES, SPEECH, _add, _at, _claim, _install, _source
@@ -45,6 +45,7 @@ class _Rows:
     """The queries of these readers over live rows: filters, order, mask, position, offset, limit."""
 
     def __init__(self, store, read, name, **state):
+        self.parent = store
         self._store, self._read, self._name = store, read, name
         self._state = dict(filters=(), order=(), fields=None, after=None, offset=0, limit=None) | state
 
@@ -81,6 +82,7 @@ class _Rows:
         self._store.fail_if_broken([self._name])
         test = {
             '==': operator.eq,
+            '!=': lambda a, b: a is not None and a != b,
             '>=': lambda a, b: a is not None and a >= b,
             'in': lambda a, b: a in [ref.id for ref in b],
         }
@@ -95,7 +97,10 @@ class _Rows:
             rows = rows[keys.index(tuple(after.values())) + 1 :]
         rows = rows[self._state['offset'] :][: self._state['limit']]
         self._store.queries.append((self._name, len(rows)))
-        return iter([_Snapshot(row, self._state['fields']) for row in rows])
+        snapshots = [_Snapshot(row, self._state['fields']) for row in rows]
+        for snapshot in snapshots:
+            setattr(snapshot, 'reference', self.document(snapshot.id))
+        return iter(snapshots)
 
 
 @pytest.fixture
@@ -117,7 +122,13 @@ def store(_store, monkeypatch):  # noqa: F811
     def point_reads(refs, *args, **kwargs):
         _store.points.append(len(refs))
         fail_if_broken(ref.id for ref in refs)
-        return get_all(refs, *args, **kwargs)
+        snapshots = get_all(refs, *args, **kwargs)
+        for snapshot in snapshots:
+            if snapshot.exists and snapshot.reference.path.startswith(f'users/{UID}/deleted_conversations/'):
+                snapshot.create_time = AT
+                if snapshot.to_dict() is None:
+                    snapshot.to_dict = dict
+        return snapshots
 
     _store.fail_if_broken = fail_if_broken
     monkeypatch.setattr(_store, 'get_all', point_reads)
@@ -490,6 +501,7 @@ def test_uncut_rows_keep_the_same_response(store, read, monkeypatch, name):
 
 
 def test_every_projection_loads_what_the_rule_reads():
+    assert mcp_read_queries.WITHDRAWAL_FIELDS == conversation_disclosure.WITHDRAWAL_FIELDS
     needed = {*media_disclosure.PAIRING_FIELDS, 'id', 'v3_recording_ids', 'deleted', 'is_locked'}
     needed |= {'v3_audio_erased', 'v3_audio_purge_pending', 'created_at', 'status'}
     assert needed <= set(mcp_read_queries.MCP_CONVERSATION_CARD_FIELD_PATHS)
@@ -508,6 +520,9 @@ def test_list_checks_each_recording_and_its_marker_in_one_batch_per_page(store, 
     for i in range(12):
         _add(store, f'c{i}', minutes=i, sources=[f's{i}'], arrival_at=AT)
         _source(store, f's{i}', [_claim(f'c{i}')])
+    # Bind the no-sync classification to the revision, as on a newly written page.
+    for row in store._rows.values():
+        row.update(has_sync_speech=False, has_sync_speech_revision=row.get('sync_content_revision'))
     rule, pages = media_disclosure.visible_cards, []
 
     def counted(*args, **kwargs):

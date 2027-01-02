@@ -6,7 +6,10 @@ Single-field range/equality queries use existing automatic indexes.
 
 from __future__ import annotations
 
-from database import conversation_markers
+from database import conversation_markers, conversation_sources
+from database.mcp_read_queries import MCP_DELETION_RULE_FIELD_PATHS
+from utils.conversations import generation_disclosure
+from utils.other.list_budget import ListReadBudget
 from utils.action_item_visibility import task_sources, task_visible
 import json
 import re
@@ -121,6 +124,34 @@ def calendar(
     ]
 
 
+def _shared_people(uid, row, ids):
+    # The durable identity receipt is a compact assignment projection.
+    # Do not fetch/decode transcript text or a GCS pointer for matching.
+    receipt = _json(row.get('manual_speaker_assignments'), uid, bool(row.get('manual_speaker_assignments_compressed')))
+    segments = []
+    if isinstance(receipt, Mapping):
+        for group in ('speakers', 'segments', 'voices'):
+            for key, decision in (receipt.get(group) or {}).items():
+                if not isinstance(decision, Mapping):
+                    continue
+                seed = {
+                    'id': key,
+                    'speaker_id': decision.get('speaker_id', -1),
+                    'speaker_id_scope': decision.get('speaker_id_scope'),
+                }
+                if group == 'speakers':
+                    try:
+                        seed['speaker_id'] = int(key)
+                    except ValueError:
+                        continue
+                elif group == 'voices':
+                    scope, label = json.loads(key)
+                    seed.update(speaker_id_scope=scope, speaker=label)
+                segments.append(seed)
+        segments = apply_manual_assignments(segments, dict(receipt))
+    return sorted(set(person_ids([{'transcript_segments': segments}])) & set(ids))
+
+
 def prior(
     uid: str,
     members: Sequence[Mapping[str, Any]],
@@ -147,7 +178,10 @@ def prior(
                 'manual_speaker_assignments',
                 'manual_speaker_assignments_compressed',
                 'deleted',
-                'is_deleted',
+                *MCP_DELETION_RULE_FIELD_PATHS,
+                'is_locked',
+                'recording',
+                'processing_deferred',
                 'deleted_at',
                 'discarded',
                 'status',
@@ -163,33 +197,7 @@ def prior(
     for row in _query(query, 12, budget):
         if not live(row) or row.get('discarded') or row['id'] in excluded or is_pre_pairing_quarantined(row):
             continue
-        # The durable identity receipt is a compact assignment projection.
-        # Do not fetch/decode transcript text or a GCS pointer for matching.
-        receipt = _json(
-            row.get('manual_speaker_assignments'), uid, bool(row.get('manual_speaker_assignments_compressed'))
-        )
-        segments = []
-        if isinstance(receipt, Mapping):
-            for group in ('speakers', 'segments', 'voices'):
-                for key, decision in (receipt.get(group) or {}).items():
-                    if not isinstance(decision, Mapping):
-                        continue
-                    seed = {
-                        'id': key,
-                        'speaker_id': decision.get('speaker_id', -1),
-                        'speaker_id_scope': decision.get('speaker_id_scope'),
-                    }
-                    if group == 'speakers':
-                        try:
-                            seed['speaker_id'] = int(key)
-                        except ValueError:
-                            continue
-                    elif group == 'voices':
-                        scope, label = json.loads(key)
-                        seed.update(speaker_id_scope=scope, speaker=label)
-                    segments.append(seed)
-            segments = apply_manual_assignments(segments, dict(receipt))
-        shared = sorted(set(person_ids([{'transcript_segments': segments}])) & set(ids))
+        shared = _shared_people(uid, row, ids)
         if shared:
             matches.append((row, shared, conversation_markers.marker_ids(row['id'], row.get('stored_id'))))
     if not matches:
@@ -205,6 +213,32 @@ def prior(
     for row, shared, keys in matches:
         if not removed.isdisjoint(keys):
             continue
+        if (
+            row.get('v3_recording_ids')
+            or row.get('claims')
+            or row.get('has_sync_speech')
+            or row.get('sync_content_revision')
+            or row.get('sync_live_target') is False
+        ):
+            from database import conversations
+
+            # Only hydrate matched receipts. Verify the fresh row and use its current title.
+            cid = row['id']
+            full = conversations.get_conversation_raw_snapshot(
+                uid, cid, firestore_client=firestore_client, timeout=budget.reserve(1)
+            )
+            if not full or full.get('id', cid) not in keys or not live(full) or full.get('discarded'):
+                continue
+            row = dict(full, id=cid)
+            shared = _shared_people(uid, row, ids)
+            if not shared:
+                continue
+            row['transcript_segments'] = conversations.decode_transcript_segments_verified(
+                uid, full.get('transcript_segments', []), bool(full.get('transcript_segments_compressed'))
+            )
+        if not generation_disclosure.whole(uid, row, client=firestore_client):
+            continue
+        budget.check()
         at = utc(row.get('started_at'))
         structured = row.get('structured') or {}
         result.append(
@@ -283,8 +317,8 @@ def actions(
         # window supplies best-effort name matches after exact linked queries.
         for row in _query(root.collection('action_items').order_by('created_at', direction='DESCENDING'), 2, budget):
             candidates.setdefault(row['id'], row)
-    # Keep one read for the visibility probe even with full candidate windows.
-    loop_limit = min(8, max(1, budget.maximum - budget.reads - 1))
+    # Leave room for both the marker probe and the source check.
+    loop_limit = min(8, max(1, budget.maximum - budget.reads - 2))
     loops = []
     for raw in _query(
         root.collection('open_loops')
@@ -308,6 +342,25 @@ def actions(
         if sources
         else set()
     )
+    remaining = set(sources) - removed
+    withheld = set()
+    if remaining:
+        available = budget.maximum - budget.reads
+        if available < len(remaining):
+            withheld = remaining
+        else:
+            authority = ListReadBudget(
+                deadline_monotonic=min(budget.deadline, budget.section_deadline or budget.deadline),
+                max_documents=available,
+                strict_documents=True,
+            )
+            try:
+                withheld = conversation_sources.withheld_sources(
+                    uid, remaining, client=firestore_client, budget=authority
+                )
+            finally:
+                if authority.docs_scanned:
+                    budget.reserve(authority.docs_scanned)
     for row in candidates.values():
         if (
             live(row)
@@ -315,6 +368,7 @@ def actions(
             and row.get('account_generation', 0) == generation
             and row.get('status') not in {'completed', 'cancelled', 'done'}
             and related(row)
+            and withheld.isdisjoint(task_sources(row))
             and task_visible(row, removed, merged)
         ):
             result.append(
@@ -324,6 +378,7 @@ def actions(
                     'due': text(row.get('due_at'), 60),
                 }
             )
+    removed.update(withheld)
     for raw, row in loops:
         if removed.isdisjoint(row.get('source_conversation_ids') or []) and removed.isdisjoint(task_sources(row)):
             result.append(

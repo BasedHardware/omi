@@ -369,10 +369,11 @@ void main() {
       expect(PipelineActivationCapture.worthEnrolling(pcmBytes: 3 * second, voicedSeconds: full, words: 40), isFalse);
     });
 
-    for (final hasSample in [true, false]) {
+    for (final (hasSample, known) in [(true, true), (false, true), (true, false)]) {
+      final learns = !hasSample || !known;
       test(
-          'Continue with ${hasSample ? 'a sample already: nothing is collected or sent, it stays' : 'no sample yet: it is collected and sent'}',
-          () async {
+          'Continue with ${!known ? 'an unread profile' : hasSample ? 'a sample already' : 'no sample yet'}: '
+          '${learns ? 'it is collected and sent' : 'nothing is collected or sent, it stays'}', () async {
         final directory = await Directory.systemTemp.createTemp('first-recording-sample-');
         final world = await CaptureReplayWorld.boot(
             tempDir: directory, pendantCodec: BleAudioCodec.pcm16, initialPrefs: {'uid': 'owner'});
@@ -388,21 +389,21 @@ void main() {
         await world.controller
             .streamDeviceRecording(device: BtDevice(id: 'omi', name: 'Omi', type: DeviceType.omi, rssi: -40));
         await world.settle();
-        final page = PipelineActivationCapture.withProviders(
-            world.controller, ConversationProvider(isSignedIn: () => false), HomeProvider(),
+        final page = PipelineActivationCapture.withProviders(world.controller,
+            ConversationProvider(isSignedIn: () => false), HomeProvider()..speakerProfileKnown = known,
             expectDevice: true);
         expect(await page.start(), ActivationStart.listening);
         for (var second = 0; second < 30; second++) {
           world.deviceConnection!.emitAudio(value: 32, payloadLength: 32000);
           await world.settle();
         }
-        expect(page.voiceProgress.value, hasSample ? 0 : 1);
+        expect(page.voiceProgress.value, learns ? 1 : 0);
         await page.finish(timeout: const Duration(milliseconds: 100));
         await world.settle();
         await AnalyticsManager.flushPending(force: true);
         // Every upload, sent or failed, reports itself.
         final uploads = events.tracked.where((event) => event.$1.startsWith('Speech Profile'));
-        expect(uploads, hasSample ? isEmpty : isNotEmpty);
+        expect(uploads, learns ? isNotEmpty : isEmpty);
         if (hasSample) expect(SharedPreferencesUtil().hasSpeakerProfile, isTrue);
       });
     }
@@ -430,6 +431,18 @@ void main() {
       expect(events.propertiesOf('Onboarding First Memory Completed'), isNotNull);
       expect(events.propertiesOf('Onboarding First Memory Completed')!.containsKey('entry'), isFalse);
       expect(events.propertiesOf('Voice Profile Capture Completed'), isNull);
+    });
+
+    testWidgets('learns the voice when the profile could not be read', (tester) async {
+      SharedPreferencesUtil().hasSpeakerProfile = true;
+      await tester.pumpWidget(_app(ChangeNotifierProvider(
+        create: (_) => HomeProvider(),
+        child: Scaffold(
+          body: FirstMemoryStep(deviceConnected: false, onDone: ({required bool made}) {}, capture: _Capture()),
+        ),
+      )));
+      await tester.pump();
+      expect(find.text('Keep talking…'), findsOneWidget);
     });
 
     testWidgets('keeps an existing voice profile', (tester) async {

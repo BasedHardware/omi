@@ -40,12 +40,13 @@ from database.batch_custody_lane import observe_stock_pass
 from database.batch_pipeline_scan_parking import count as count_parking, unpark
 from database.batch_pipeline_shadow_hook import shadow_from_env
 from utils.batch_pipeline.record_wal_cleanup import reap
-from utils.batch_pipeline import commit_wake, followup_push, projection_followup_recent
+from utils.batch_pipeline import commit_wake
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.live import drain_recordings
 from utils.batch_pipeline.projection import HELD_PARTIAL_PAGE, Projector, Walk, error_type
 from utils.batch_pipeline.projection_outbox import ProjectionOutbox
-from utils.executors import db_executor, run_blocking, start_background_task, sync_executor
+from utils.async_tasks import wait_for_event
+from utils.executors import batch_serving_executor, db_executor, run_blocking, start_background_task
 from utils.batch_pipeline.contracts import PoolCapacity, WorkResult
 from config.batch_pipeline_leader import UPLOAD_COALESCING_SCAN, UPLOAD_COALESCING_SCAN_TTL
 from utils.batch_pipeline.leader import (
@@ -55,6 +56,7 @@ from utils.batch_pipeline.leader import (
     SERVING_LEGACY_METRICS,
     SERVING_MAINTENANCE,
     SERVING_SWEEP,
+    STAGING_REAP,
     LeaderLease,
 )
 from utils.batch_pipeline.held_dead_letter import HeldDeadLetter, ProjectionHeldDeadLetter
@@ -132,11 +134,6 @@ class Serving:
         self.cleanup_leader = cleanup_leader
         # Advisory lease for the periodic sweep and follow-up discovery (BATCH_PIPELINE_SWEEP_LEADER_ONLY).
         self.sweep_leader = sweep_leader
-        # Rule batch_followup_recent_read: the follow-up scheduler's read of recent commits runs only
-        # where the last periodic pass held the maintenance lease (see ``reconcile``).
-        self.recent_lead = projection_followup_recent.RecentLead()
-        if projector is not None:
-            projector.followup_recent_lead = self.recent_lead
         self.held_dead_letter = HeldDeadLetter(store, metrics=metrics)
         self.projection_held_dead_letter = ProjectionHeldDeadLetter(store, metrics=metrics)
         self.merge = OrderedMerge(store, metrics=metrics)
@@ -202,9 +199,8 @@ class Serving:
     def drain_owner_in_maintenance(self, owner_id: str) -> int:
         """``drain_owner`` for a maintenance pass, which is followed by no walk of that owner.
 
-        Reliability experiment commit_wake: these commits are made here, so no worker sends a wake
-        for them. For an admitted owner the in-process drain is asked instead (it starts when the
-        pass ends). Off for the owner, the sweep finds the rows as before.
+        These commits are made here, so no worker sends a wake for them. With the owner drain on, the
+        in-process drain is asked instead (it starts when the pass ends); off, the sweep finds the rows.
         """
         committed = self.drain_owner(owner_id)
         if committed and owner_drain_enabled():
@@ -227,13 +223,12 @@ class Serving:
         drain and, while it is held, returns ``claim_busy`` without draining.
         """
         if claim_first:
-            walk = await run_blocking(sync_executor, self._walk_settled, owner_id, origin, started, True)
+            walk = await run_blocking(batch_serving_executor(), self._walk_settled, owner_id, origin, started, True)
         else:
-            walk = await run_blocking(sync_executor, self._walk_settled, owner_id, origin, started)
+            walk = await run_blocking(batch_serving_executor(), self._walk_settled, owner_id, origin, started)
         if self.projector:
             if walk.followups:
                 await self.projector.start_followups(walk.followups, discover=False)
-            await followup_push.flush(self.projector)
             if getattr(self.projector, 'owes_index', False) is True:
                 self.projector.schedule_index_flush(owner_id)
         return walk
@@ -251,7 +246,7 @@ class Serving:
     ):
         owner_only = owner_only and recovery_owner_only_enabled()
         priority = await run_blocking(
-            sync_executor,
+            batch_serving_executor(),
             self.reconcile,
             recover_quarantine=recover_quarantine,
             periodic=periodic,
@@ -263,18 +258,13 @@ class Serving:
         # Walk-owed follow-ups keep the drain scheduled until they are queued.
         owes = getattr(self.projector, 'owes_followups', False) is True
         if self.projector:
-            # The recent-commits read needs the scheduler's pass even when the sweep saw no async row.
-            # Only a periodic pass makes it: a request (POST /reconcile) never starts the read.
-            recent = periodic and not owner_only and self.recent_lead.current() and projection_followup_recent.rule_on()
             if owner_only:
                 if priority:
                     await self.projector.start_followups(priority, discover=False)
-            elif priority or self.projector.has_async_followups or owes or recent or not self._sweep_lead_held():
+            elif priority or self.projector.has_async_followups or owes or not self._sweep_lead_held():
                 # Follow-up discovery stays on every instance: its cursor and slots are the fleet's capacity for
                 # rows no wake or walk names. A pass that did not sweep cannot tell whether async rows wait.
-                # The keyword is passed only when set, so a pass with the rule off calls as before.
-                await self.projector.start_followups(priority or (), **({'recent': True} if recent else {}))
-            await followup_push.flush(self.projector)
+                await self.projector.start_followups(priority or ())
         # A recovery wake may leave a durable owner continuation, but it must
         # not consume the process-wide queue of owners discovered by a sweep.
         # The periodic maintenance owner starts those drains on its next pass.
@@ -317,11 +307,6 @@ class Serving:
             return self.legacy_metrics_leader
         return self.leader
 
-    def _note_recent_lead(self, leads: bool, lease) -> bool:
-        elected_now = bool(leads) and projection_followup_recent.elected(lease)
-        self.recent_lead.note(elected_now, lease)
-        return elected_now
-
     @with_batch_privacy_attempt
     def tick_allowance_holds(self) -> int:
         """Check one bounded due-owner batch on the shared maintenance lease."""
@@ -330,7 +315,6 @@ class Serving:
             return 0
         maintenance_leader = self._maintenance_leader(run_held_expiry=False)
         leads = self._leads(True, leader=maintenance_leader)
-        self._note_recent_lead(leads, maintenance_leader)
         if not leads:
             return 0
         with self.allowance_hold_lock:
@@ -377,35 +361,7 @@ class Serving:
         if not self.metrics:
             return False
         leader = self._maintenance_leader(run_held_expiry=False)
-        leads = self.refresh_fresh_guard(leader=leader)
-        self._note_recent_lead(leads, leader)
-        return leads
-
-    @with_batch_privacy_attempt
-    async def tick_followup_recent(self) -> None:
-        """Advance the leader's recent-commits follow-up read on its own lightweight cadence.
-
-        General maintenance (``reconcile``) can occupy ``sync_executor`` for minutes, which both
-        outlives ``LEAD_FRESH_SECONDS`` and slows the 15-minute recent-commits lap below its
-        target cadence. This tick runs on the event loop, borrows only ``db_executor`` for page
-        reads, and does nothing while ``batch_followup_recent_read`` is off.
-        """
-        if self.projector is None:
-            return
-        if not projection_followup_recent.rule_on():
-            followups = getattr(self.projector, 'followups', None)
-            if followups is not None and followups.recent.led:
-                followups.recent.reset()
-            return
-        if not self.recent_lead.current():
-            leader = self._maintenance_leader(run_held_expiry=False)
-            if projection_followup_recent.elected(leader):
-                self._note_recent_lead(True, leader)
-        from utils.batch_pipeline.projection_followup import ProjectionFollowups
-
-        if self.projector.followups is None:
-            self.projector.followups = ProjectionFollowups(self.projector)
-        await self.projector.followups.offer_recent(True)
+        return self.refresh_fresh_guard(leader=leader)
 
     def _walk_settled(self, owner_id: str, origin: str, started, claim_first: bool = False) -> Walk:
         """``_reconcile_owner`` without a recovered unit, keeping the walk's stop reason.
@@ -490,8 +446,6 @@ class Serving:
         # supervisor's expiry lease while omitting its tick.
         maintenance_leader = self._maintenance_leader(run_held_expiry=run_held_expiry)
         leads = self._leads(periodic, leader=maintenance_leader)
-        if periodic:
-            self._note_recent_lead(leads, maintenance_leader)
         if leads:
             maintenance_options = {}
             if maintenance_leader is not self.leader:
@@ -537,8 +491,6 @@ class Serving:
                 )
         if self.metrics:
             self.metrics.refresh(self.store, time.time())
-        if periodic:
-            self._note_recent_lead(projection_followup_recent.elected(maintenance_leader), maintenance_leader)
         return priority
 
     def dispatch_recovery(self):
@@ -554,18 +506,18 @@ class Serving:
         recovery = self.recovery
         if recovery is None or not recovery_fresh_window_seconds():
             return None
-        if not await run_blocking(sync_executor, self._leads, True):
+        if not await run_blocking(batch_serving_executor(), self._leads, True):
             return None
         if not recovery.begin_window_pass():
             return {}  # The previous window pass of this instance is still dispatching.
         try:
-            candidates = await run_blocking(sync_executor, recovery.plan_windows)
+            candidates = await run_blocking(batch_serving_executor(), recovery.plan_windows)
             gate = asyncio.Semaphore(RECOVERY_WINDOW_DISPATCH_WORKERS)
 
             async def hand_over(candidate):
                 # Orchestrated here so no worker thread waits on another (executor rules).
                 async with gate:
-                    return await run_blocking(sync_executor, recovery.dispatch_candidate, candidate)
+                    return await run_blocking(batch_serving_executor(), recovery.dispatch_candidate, candidate)
 
             return recovery.tally(await asyncio.gather(*(hand_over(candidate) for candidate in candidates)))
         finally:
@@ -860,7 +812,7 @@ async def _supervise_backlog_heartbeat(stop):
 
 
 async def _supervise_fresh_guard(stop):
-    # General maintenance (and its sync executor) may be occupied for minutes.
+    # General maintenance (and its worker pool) may be occupied for minutes.
     # Keep the same lease as the serving loop, but borrow a DB thread only for
     # this bounded count pair. FreshGuard coalesces overlaps and enforces 60s spacing.
     while not stop.is_set():
@@ -877,26 +829,6 @@ async def _supervise_fresh_guard(stop):
             pass
 
 
-async def _supervise_followup_recent(stop):
-    # General maintenance (and its sync executor) may be occupied for minutes,
-    # starving both LEAD_FRESH_SECONDS (60 s) and the 15-minute recent-commits lap.
-    # Drive the bounded recent-commits read on its own cadence via db_executor.
-    while not stop.is_set():
-        try:
-            service = await run_blocking(db_executor, serving_for_stage, current_stage())
-            tick = getattr(service, 'tick_followup_recent', None)
-            if tick is not None:
-                await tick()
-        except Exception as error:
-            logging.getLogger(__name__).error(
-                'event=batch_followup_recent outcome=retry exception_type=%s', type(error).__name__
-            )
-        try:
-            await asyncio.wait_for(stop.wait(), timeout=serving_tick_seconds())
-        except asyncio.TimeoutError:
-            pass
-
-
 async def _supervise_allowance_holds(stop):
     # Keep allowance discovery independent of the broader reconciliation
     # pass. Its bounded batches need a fixed cadence even when maintenance
@@ -904,8 +836,8 @@ async def _supervise_allowance_holds(stop):
     while not stop.is_set():
         started = time.monotonic()
         try:
-            service = await run_blocking(sync_executor, serving_for_stage, current_stage())
-            await run_blocking(sync_executor, service.tick_allowance_holds)
+            service = await run_blocking(batch_serving_executor(), serving_for_stage, current_stage())
+            await run_blocking(batch_serving_executor(), service.tick_allowance_holds)
         except Exception as error:
             logging.getLogger(__name__).warning(
                 'event=batch_allowance_hold outcome=retry exception_type=%s', type(error).__name__
@@ -918,6 +850,26 @@ async def _supervise_allowance_holds(stop):
                 pass
 
 
+async def _supervise_staging_reap(stop):
+    # Serving-on maintenance already runs this pass. Keep it alive without
+    # projection, admission or the artifact cleanup pace in residual mode.
+    leader = None
+    while not stop.is_set():
+        try:
+            service = await run_blocking(batch_serving_executor(), serving_for_stage, current_stage())
+            if leader is None:
+                leader = LeaderLease(service.store, STAGING_REAP, ttl_seconds=60)
+            reap = service.reap_staging
+            if reap is not None and await run_blocking(db_executor, leader.acquire):
+                with batch_privacy_attempt():
+                    await run_blocking(batch_serving_executor(), reap, service.store, datetime.now(timezone.utc))
+        except Exception as error:
+            logging.getLogger(__name__).error(
+                'event=batch_staging_reap outcome=retry exception_type=%s', type(error).__name__
+            )
+        await wait_for_event(stop, 20)
+
+
 async def _supervise_artifact_cleanup(stop):
     # SCA-8001: a cleanup pass every CLEANUP_TICK_SECONDS. Inside maintenance alone it ran once per 200-460 s
     # cycle with a budget of one tick, so it delivered about 2 rows/s whatever batch_cleanup_pace said. Each
@@ -926,9 +878,9 @@ async def _supervise_artifact_cleanup(stop):
     while not stop.is_set():
         started = time.monotonic()
         try:
-            service = await run_blocking(sync_executor, serving_for_stage, current_stage())
+            service = await run_blocking(batch_serving_executor(), serving_for_stage, current_stage())
             with batch_privacy_attempt():
-                await run_blocking(sync_executor, service.clean_artifacts)
+                await run_blocking(batch_serving_executor(), service.clean_artifacts)
         except Exception as error:
             logging.getLogger(__name__).error(
                 'event=batch_cleanup action=loop outcome=retry exception_type=%s', type(error).__name__
@@ -967,9 +919,9 @@ async def _supervise_archive_followup(stop):
             try:
                 if archive_followup.links.enabled():
                     if leader is None:
-                        service = await run_blocking(sync_executor, serving_for_stage, current_stage())
+                        service = await run_blocking(batch_serving_executor(), serving_for_stage, current_stage())
                         leader = LeaderLease(service.store, ARCHIVE_FOLLOWUP, ttl_seconds=30)
-                    if leader.seconds_left() > 10 or await run_blocking(sync_executor, leader.acquire):
+                    if leader.seconds_left() > 10 or await run_blocking(batch_serving_executor(), leader.acquire):
                         if await archive_followup.sweep(leader):
                             delay = 0.1
                     else:
@@ -1006,7 +958,7 @@ def start_serving_from_env():
     async def supervise():
         while not stop.is_set():
             try:
-                service = await run_blocking(sync_executor, serving_for_stage, current_stage())
+                service = await run_blocking(batch_serving_executor(), serving_for_stage, current_stage())
                 recover_inline = recovery_dispatch_interval_seconds() == 0 or inline_quarantine_sweep_enabled()
                 # Publishes the custody rows this pass already read, by lane; reads nothing itself.
                 await observe_stock_pass(
@@ -1024,7 +976,7 @@ def start_serving_from_env():
     async def supervise_projection_outbox():
         while not stop.is_set():
             try:
-                service = await run_blocking(sync_executor, serving_for_stage, current_stage())
+                service = await run_blocking(batch_serving_executor(), serving_for_stage, current_stage())
                 outbox = getattr(service, 'outbox', None)
                 if outbox is not None:
                     await outbox.run(stop)
@@ -1040,7 +992,7 @@ def start_serving_from_env():
 
     @with_batch_privacy_attempt
     async def drain_tick():
-        service = await run_blocking(sync_executor, serving_for_stage, current_stage())
+        service = await run_blocking(batch_serving_executor(), serving_for_stage, current_stage())
         return await drain_recordings(
             service.store,
             provider_outbox_factory=lambda: outbox_for(OutboxKind.PROVIDER_STT),
@@ -1073,8 +1025,8 @@ def start_serving_from_env():
             interval = recovery_dispatch_interval_seconds()
             if interval > 0:
                 try:
-                    service = await run_blocking(sync_executor, serving_for_stage, current_stage())
-                    await run_blocking(sync_executor, service.dispatch_recovery)
+                    service = await run_blocking(batch_serving_executor(), serving_for_stage, current_stage())
+                    await run_blocking(batch_serving_executor(), service.dispatch_recovery)
                 except Exception as error:
                     logging.getLogger(__name__).error(
                         'event=batch_serving action=recovery_dispatch outcome=retry exception_type=%s',
@@ -1092,7 +1044,7 @@ def start_serving_from_env():
             interval = recovery_dispatch_interval_seconds()
             if interval > 0 and recovery_fresh_window_seconds():
                 try:
-                    service = await run_blocking(sync_executor, serving_for_stage, current_stage())
+                    service = await run_blocking(batch_serving_executor(), serving_for_stage, current_stage())
                     await service.dispatch_fresh_recovery()
                 except Exception as error:
                     logging.getLogger(__name__).error(
@@ -1115,7 +1067,7 @@ def start_serving_from_env():
 
         while not stop.is_set():
             try:
-                service = await run_blocking(sync_executor, serving_for_stage, current_stage())
+                service = await run_blocking(batch_serving_executor(), serving_for_stage, current_stage())
                 if leader is None:
                     leader = LeaderLease(service.store, UPLOAD_COALESCING_SCAN, ttl_seconds=UPLOAD_COALESCING_SCAN_TTL)
                 await drain_uploads(service.store, leader=leader)
@@ -1146,7 +1098,6 @@ def start_serving_from_env():
                 _supervise_archive_followup(stop),
                 drain_upload_holds(),
                 _supervise_fresh_guard(stop),
-                _supervise_followup_recent(stop),
                 _supervise_backlog_heartbeat(stop),
             )
             if outbox_enabled:
@@ -1156,7 +1107,9 @@ def start_serving_from_env():
             set_recurring_sweep(None)
 
     async def serving_off_loops():
-        await asyncio.gather(drain(), _supervise_artifact_cleanup(stop), _supervise_archive_followup(stop))
+        await asyncio.gather(
+            drain(), _supervise_artifact_cleanup(stop), _supervise_archive_followup(stop), _supervise_staging_reap(stop)
+        )
 
     main = run() if serving_enabled else serving_off_loops()
     return stop, start_background_task(main, name='batch_pipeline_serving')

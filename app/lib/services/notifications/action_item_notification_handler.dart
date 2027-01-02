@@ -99,6 +99,23 @@ class ActionItemNotificationHandler {
     }
   }
 
+  /// Runs [data] if it is an action item message. The background isolate's dispatch.
+  static Future<bool> dispatchBackgroundFcmData(Map<String, dynamic> data, String channelKey) async {
+    switch (data['type']) {
+      case 'action_item_reminder':
+        await handleReminderMessage(data, channelKey);
+      case 'action_item_update':
+        await handleUpdateMessage(data, channelKey);
+      case 'action_item_delete':
+        await handleDeletionMessage(data);
+      case 'action_item_batch_delete':
+        await handleBatchDeletionMessage(data);
+      default:
+        return false;
+    }
+    return true;
+  }
+
   /// Handle action item reminder data message
   static Future<void> handleReminderMessage(Map<String, dynamic> data, String channelKey) async {
     final actionItemId = data['action_item_id'];

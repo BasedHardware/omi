@@ -122,6 +122,11 @@ def _firestore_with_doc(doc: dict | None) -> MagicMock:
     client.collection.return_value.document.return_value.collection.return_value.document.return_value.get.return_value = (
         snapshot
     )
+    user = client.collection.return_value.document.return_value
+    documents = user.collection.return_value
+    markers = MagicMock()
+    markers.document.return_value.get.return_value.exists = False
+    user.collection.side_effect = lambda name: markers if name == 'deleted_conversations' else documents
     return client
 
 
@@ -1035,3 +1040,40 @@ class TestFailOpenWiring:
         conversations_db.delete_conversation(UID, CONVERSATION_ID)
 
         assert conversation_ref.written == "DELETED"
+
+
+class TestRepairRace:
+    def test_refused_upsert_is_deferred(self, index_env, mock_typesense):
+        typesense_client, _ = mock_typesense
+        documents = typesense_client.collections["conversations"].documents
+        documents.upsert.side_effect = type("ObjectUnprocessable", (Exception,), {})()
+
+        with pytest.raises(typesense_index.IndexRepairDeferred):
+            typesense_index.repair_conversation_index(
+                UID, CONVERSATION_ID, firestore_client=_firestore_with_doc(_conversation_data())
+            )
+
+        documents.delete.assert_not_called()
+
+    def test_delete_landing_during_upsert_is_applied_at_once(self, index_env, mock_typesense):
+        typesense_client, docs_store = mock_typesense
+        documents = typesense_client.collections["conversations"].documents
+        live = _conversation_data()
+        with patch.object(typesense_index, "_fetch_index_projection", side_effect=[live, {**live, "deleted": True}]):
+            typesense_index.repair_conversation_index(UID, CONVERSATION_ID)
+
+        assert documents.method_calls[-1][0] == "delete"
+        assert docs_store == {}
+
+    @pytest.mark.parametrize("settles", [True, False])
+    def test_edit_landing_during_upsert_is_applied_at_once(self, index_env, mock_typesense, settles):
+        _, docs_store = mock_typesense
+        first = _conversation_data()
+        second = {**first, "structured": {"title": "Edited"}}
+        third = second if settles else {**first, "structured": {"title": "Edited again"}}
+        expected = nullcontext() if settles else pytest.raises(typesense_index.ConversationChanged)
+        with patch.object(typesense_index, "_fetch_index_projection", side_effect=[first, second, third]):
+            with expected:
+                typesense_index.repair_conversation_index(UID, CONVERSATION_ID)
+
+        assert docs_store[CONVERSATION_ID]["structured"]["title"] == "Edited"

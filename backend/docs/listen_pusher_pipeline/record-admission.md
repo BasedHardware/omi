@@ -4,21 +4,9 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
 ## Server batch-only capture by platform
 
-Real-upload batch shadow can send its ephemeral result to the CPU recovery role's private OIDC `shadow-project` endpoint, which runs the
-production partitioner and assignment transaction body through bounded read-only references and discarded write plans. It never publishes,
-enriches, meters or changes a conversation, and results stay absent from transcript storage, usage and customer records; normal projection
-rejects shadow jobs. Only a successful plan certifies recovered speech; planner refusal or failure settles a shadow error and never falls
-back to publication. Guarded shadow recognizers receive the same input-bound worker VAD evidence as serving recovery: words alone and
-unbound scalar estimates never prove speech. Shadow intake preserves serving's language inheritance, and every LID probe rechecks privacy
-generation, consent and funded dispatch; denial drops the shadow candidate before staging. Normal GPU evidence requires positive worker VAD
-and an explicit empty paid-provider list. See [shadow isolation and the proposed 25% window](../batch-pipeline-shadow.md) for runtime
-bounds, cost assumptions, rollback and activation.
-
-Idle offers yield to ready work, live leases, due retries (even with the attempt counter at its cap), and recording placeholders younger
-than 120 seconds. Future retries and expired leases do not occupy shadow capacity. A proven `allowance_exhausted` scheduler HOLD stays
-parked and does not occupy a GPU; a fresh allow, an unknown decision, another hold reason, or a live lease retains ordinary-work priority.
-The probes scan at most 500 held ready/retry rows each plus one sentinel and fail busy on an unmeasured tail. This shadow-only read changes
-no funding decision or job.
+Real uploads no longer create shadow jobs. The private Python worker routes retain
+their authenticated off responses for older callers. Serving schedulers and
+projectors still reject stored shadow rows, and retention and erasure still apply.
 
 Dedicated batch GPU capacity follows fresh admissible queued-unit counts, not raw queue age; allowance-held work cannot request GPUs.
 Capacity never bypasses funding/privacy or changes capture admission. The [worker capacity
@@ -92,8 +80,10 @@ custody if the first-run live-words decision changes between connections.
 Original audio commits through `LiveAudioArchive` -> `commit_capture` (immutable media plus manifest). Only after that commit does a
 transaction record monotonic capture bounds and `has_content`; empty cleanup also fences the reservation so zero live segments cannot delete
 it. Positive-sample frame intervals alone set batch bounds; zero-sample originals remain in custody without changing the decoded-audio
-obligation. Pusher opcode 101 still commits PCM through `_commit_durable_audio_window` -> `commit_pcm_window`, including silent frames. The
-lifecycle loop uses accepted local audio activity while capture continues, then flushes original custody before finalization. The raw-only
+obligation. Pusher opcode 101 still commits PCM through `_commit_durable_audio_window` -> `commit_pcm_window`, including silent frames.
+With `PUSHER_PCM_GATE_RETRY_ENABLED` on by default, a temporary gate pauses this socket's intake for up to 7.5 seconds
+of backoff. The same window keeps its byte reservation when admission is enabled. Set false to stop at the first refusal.
+The lifecycle loop uses accepted local audio activity while capture continues, then flushes original custody before finalization. The raw-only
 finalizer writes an idempotent `record_pending` job before completing the capture and its no-effects fanout receipt. Batch waits for
 `record_audio_closed`, verifies source generations, and derives work-unit bounds from persisted sample spans. It inherits the named language
 and retains ordinary privacy, compute/funding and language guardrails. Live transcription usage and live-transcript success metrics exclude
@@ -116,8 +106,11 @@ protected even after archive closure when no committed span exists.
 
 `QUIET_EMPTY_EXIT_ENABLED` defaults off. When explicitly true, expired quiet
 checks may return `empty_ready` outside V2 only for exact batch-live-owned,
-proven-empty captures with no pointers/tokens/failure and an empty raw/archive
-storage proof. Cleanup repeats that proof in the expired-lease transaction.
+proven-empty captures with no pointers/tokens/failure. Desktop empty rows are never
+deleted (no recorded David yes for extending automatic deletion to Mac recordings).
+Every empty exit, including the Lifecycle V2 serve path, needs an empty raw/archive
+storage proof and refuses rows with registered audio writers or revisions. Cleanup
+repeats that proof and metadata check in the expired-lease transaction.
 Other shapes follow base admission; unbounded refusals retire the check with a
 named repair/operator-review exit while preserving the row.
 Due times, dispatch and recording lease durations are unchanged.
@@ -833,9 +826,11 @@ A scope-only correction that changes Speaker A/A to A/B therefore cannot keep a
 stale client projection. Owner and bound-person segments do not contribute to
 this unnamed-voice scope guard.
 
-`LISTEN_QUIET_FINALIZATION_ENABLED=true` is the default. Mono `omi` and `phone`
+`LISTEN_QUIET_FINALIZATION_ENABLED=true` is the default. Mono `omi`, `phone` and `desktop`
 recordings arm one opaque `quiet-*` check in `conversation_finalization_jobs`
-on session setup and every socket exit (including drain/network failure).
+on session setup and every socket exit (including drain/network failure); desktop
+arming rolls out only after every quiet-check worker serves desktop acceptance
+(SCA-12138).
 Arming on setup covers process death before teardown, including rows that gain
 content later. Checks leave the conversation `in_progress`; they do not bind
 `finalization_job_id`, increment the processing revision, or emit side effects.
@@ -850,8 +845,8 @@ through the normal transactional `SERVER_RECOVERY` lifecycle path with
 `require_cloud_tasks=True`. That admission rechecks status, content, protected
 output, locks, discard/deletion, quiet time and the live lease. A reconnect
 between evaluation and admission therefore wins; a reconnect with a new
-conversation identity does not suppress the old row's obligation. Desktop
-clean-close and multichannel processing keep their existing paths. Their
+conversation identity does not suppress the old row's obligation. A desktop
+1000 close with content, a desktop batch capture and multichannel processing still finalize at teardown. Their
 existing job bindings also fence any quiet check of the same row.
 
 An at-ceiling row can never commit admission: the finalization binding grows the document, so a document at Firestore's 1 MiB limit fails

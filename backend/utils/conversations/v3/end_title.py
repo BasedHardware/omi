@@ -32,6 +32,7 @@ def _privacy(uid, cid, window_id=None):
 
     row = get_conversation(uid, cid, firestore_client=client) or {}
     from utils.conversations.v3.live import FINISH_WINDOW_FIELD
+    from utils.conversations import generation_disclosure
 
     if window_id:
         # request_finish writes this exact link while holding the window and its last
@@ -45,6 +46,7 @@ def _privacy(uid, cid, window_id=None):
         intent = bool(row.get('v3_native_manual_stop'))
     return bool(
         row.get('recording') is True
+        and generation_disclosure.teachable(uid, row)
         and intent
         and row.get('status') in {'processing', 'completed'}
         and row.get('private_cloud_sync_enabled') is True
@@ -59,6 +61,10 @@ def _privacy(uid, cid, window_id=None):
                 'sync_merged_into',
                 'record_audio_partial',
                 'record_upload_failed',
+                'deleted_spans',
+                'send_blocked_spans',
+                'v3_audio_erased',
+                'v3_audio_purge_pending',
             )
         )
     )

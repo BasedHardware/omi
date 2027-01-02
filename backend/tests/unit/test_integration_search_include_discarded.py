@@ -6,8 +6,7 @@ and no flag. That helper defaults include_discarded=False and skips discarded do
 discarded conversation could match the search and then be dropped during hydration. The search
 window has already advanced past it, so the row is unreachable on any page.
 
-SearchRequest.include_discarded defaults to True (models/conversation.py), so the two gates
-disagree by default rather than only in an unusual configuration.
+A caller that sends include_discarded=True must get both gates open.
 
 The sibling desktop endpoint had the same defect and a maintainer fixed it the same way in #9175
 (routers/conversations.py now passes include_discarded into its hydration call); the integration
@@ -24,8 +23,9 @@ import routers.integration as integration
 
 def _patch_auth(monkeypatch):
     monkeypatch.setattr(integration, 'verify_api_key', lambda app_id, api_key: True)
+    monkeypatch.setattr(integration, 'check_rate_limit_inline', lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
-        integration.apps_utils, 'get_available_app_by_id', lambda app_id, uid, **kw: {'id': app_id, 'name': 'test'}
+        integration.apps_utils, 'get_app_for_execution', lambda app_id, uid, **kw: {'id': app_id, 'name': 'test'}
     )
     monkeypatch.setattr(integration.redis_db, 'get_enabled_apps', lambda uid: ['app-1'])
     apps_utils_stub = MagicMock()

@@ -18,6 +18,7 @@ import (
 )
 
 func TestSilentUploadStatusIsTerminalAndTenantScoped(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	input := []session.Audio{
 		{Bytes: []byte("one"), Duration: 2, CaptureStart: 100, Silent: true},
@@ -52,6 +53,7 @@ func TestSilentUploadStatusIsTerminalAndTenantScoped(t *testing.T) {
 
 // Finished agrees with Status on terminal uploads, for several owners in one read.
 func TestFinishedMatchesStatusAcrossOwners(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	intake := session.Intake{Queue: q, Store: s}
@@ -82,6 +84,7 @@ func TestFinishedMatchesStatusAcrossOwners(t *testing.T) {
 
 // An upload whose every chunk lapsed unfunded says so, so the sync edge can take a re-upload as new.
 func TestStatusReportsAllowanceExpiry(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	for i, name := range []string{"expired", "mixed", "deleted", "plain"} {
@@ -131,9 +134,10 @@ func TestStatusReportsAllowanceExpiry(t *testing.T) {
 	}
 }
 
-// A shared chunk can match handles from different GIN groups. Check the
+// A shared chunk can match handles from different batches. Check the
 // original owner/handle pairs and every state that can hold back a wake.
 func TestFinishedSharedChunks(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	if _, err := s.pool.Exec(ctx, `
@@ -170,17 +174,20 @@ func TestFinishedSharedChunks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Put first and z-last in different bitmaps, including when both match
-	// the same chunk. None of these extra handles should wake the owner.
-	for i := range 64 {
-		waited = append(waited, Upload{"a", "missing-" + strconv.Itoa(i)})
+	// The same chunk matches positions 64 and 65. The final duplicate
+	// must not wake twice, even across queries.
+	var prefix []Upload
+	for i := range 63 {
+		prefix = append(prefix, Upload{"a", "missing-" + strconv.Itoa(i)})
 	}
+	waited = append(prefix, waited...)
 	if got, err := s.Finished(ctx, waited); err != nil || !slices.Equal(got, want) {
 		t.Fatalf("finished = %v, %v; want %v", got, err, want)
 	}
 }
 
 func TestUploadAudioProof(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		saved, text, noSpeech, heard bool
 		want                         string
@@ -207,6 +214,7 @@ func TestUploadAudioProof(t *testing.T) {
 }
 
 func TestDeletedUploadHasNoStorageClaim(t *testing.T) {
+	t.Parallel()
 	var s UploadStatus
 	r := &UploadResult{}
 	s.addChunk(r, session.Failed, true, false, false, "", false, false)
@@ -218,6 +226,7 @@ func TestDeletedUploadHasNoStorageClaim(t *testing.T) {
 }
 
 func TestSettledSilenceNeedsWorkerEvidence(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	for i, tc := range []struct {
 		result session.Result
@@ -244,6 +253,7 @@ func TestSettledSilenceNeedsWorkerEvidence(t *testing.T) {
 }
 
 func TestStatusChunkAudioEvidence(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	if _, err := s.pool.Exec(ctx, `
@@ -276,6 +286,7 @@ func TestFinishedTransaction(t *testing.T) {
 	cfg := s.pool.Config()
 	cfg.MaxConns = 1
 	cfg.ConnConfig.RuntimeParams["jit"] = "on"
+	cfg.ConnConfig.RuntimeParams["max_parallel_workers_per_gather"] = "2"
 	cfg.ConnConfig.OnNotice = func(_ *pgconn.PgConn, notice *pgconn.Notice) {
 		if notice.Severity == "WARNING" {
 			t.Errorf("Finished warning: %s", notice.Message)
@@ -293,7 +304,9 @@ func TestFinishedTransaction(t *testing.T) {
 			SELECT uid,'chunk',0,1,'silent',ARRAY['h'] FROM queue_tenants WHERE uid IN ('a','gone');
 		CREATE TEMP VIEW session_chunks AS
 			SELECT uid,session_id,state,upload_ids,allowance_deadline,authorized_at,result,metadata
-			FROM public.session_chunks WHERE current_setting('jit')='off';
+			FROM public.session_chunks WHERE current_setting('jit')='off'
+				AND current_setting('max_parallel_workers_per_gather')='0'
+				AND current_setting('transaction_read_only')='on';
 		CREATE TEMP VIEW queue_tenants AS SELECT uid FROM public.queue_tenants WHERE uid<>'gone';
 		SET statement_timeout='500ms'`); err != nil {
 		t.Fatal(err)
@@ -306,17 +319,20 @@ func TestFinishedTransaction(t *testing.T) {
 	check := func() {
 		t.Helper()
 		var clean bool
-		if err := pool.QueryRow(ctx, "SELECT pg_backend_pid()=$1 AND current_setting('jit')='on'", pid).Scan(&clean); err != nil || !clean {
+		if err := pool.QueryRow(ctx, `SELECT pg_backend_pid()=$1 AND current_setting('jit')='on'
+			AND current_setting('max_parallel_workers_per_gather')='2' AND current_setting('transaction_read_only')='off'`, pid).Scan(&clean); err != nil || !clean {
 			t.Fatalf("pool did not return the original clean connection: %v", err)
 		}
 	}
 	poll := func() {
 		t.Helper()
 		if got, err := reader.Finished(ctx, waited); err != nil || !slices.Equal(got, waited[:1]) {
-			t.Fatalf("Finished with transaction-local JIT off = %v, %v", got, err)
+			t.Fatalf("Finished with local settings = %v, %v", got, err)
 		}
 		check()
 	}
+	poll()
+	checkLaterBatchFailure(t, reader)
 	poll()
 	withChunksLocked(t, s, func() {
 		got, err := reader.Finished(ctx, waited)
@@ -342,6 +358,31 @@ func TestFinishedTransaction(t *testing.T) {
 	}
 	if got, err := reader.Finished(ctx, waited[:1]); err != nil || !slices.Equal(got, waited[:1]) {
 		t.Fatalf("Finished after cancellation = %v, %v", got, err)
+	}
+}
+
+// A malformed set-aside marker fails only when the second query reads it.
+// The caller must get no partial wake and the next poll must still succeed.
+func checkLaterBatchFailure(t *testing.T, reader *Store) {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := reader.pool.Exec(ctx, `
+		INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s) VALUES ('a','s',0,1);
+		INSERT INTO public.session_chunks
+			(uid,session_id,chunk_key,capture_start_s,capture_end_s,state,upload_ids,allowance_deadline,metadata)
+		VALUES ('a','s','broken',0,1,'failed',ARRAY['broken'],now(),'{"already_recorded":"invalid"}')`); err != nil {
+		t.Fatal(err)
+	}
+	waited := []Upload{{"a", "h"}}
+	for i := range 63 {
+		waited = append(waited, Upload{"a", "missing-" + strconv.Itoa(i)})
+	}
+	if got, err := reader.Finished(ctx, waited); err != nil || !slices.Equal(got, waited[:1]) {
+		t.Fatalf("first 64 = %v, %v", got, err)
+	}
+	got, err := reader.Finished(ctx, append(waited, Upload{"a", "broken"}))
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "22P02" || got != nil {
+		t.Fatalf("error on handle 65 = %v, %v", got, err)
 	}
 }
 

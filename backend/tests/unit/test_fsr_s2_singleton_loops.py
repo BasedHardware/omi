@@ -10,6 +10,7 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -500,7 +501,7 @@ def _main_loop_functions():
         ],
         type_ignores=[],
     )
-    namespace = {
+    namespace: dict[str, Any] = {
         'os': os,
         'asyncio': asyncio,
         'db_executor': None,
@@ -522,6 +523,7 @@ def test_real_startup_and_periodic_bodies_are_leased_and_attributed(fleet, monke
     namespace = _main_loop_functions()
     calls = []
     namespace['reconcile_audio_purges'] = lambda: calls.append(('audio_purges', current_read_origin()))
+    namespace['review_recording_parts'] = lambda: calls.append(('recording_parts', current_read_origin()))
     namespace['reconcile_batch_privacy_late_sweeps'] = lambda: calls.append(('late_sweeps', current_read_origin()))
     replicas = [{}, {}]
     current = [0]
@@ -580,7 +582,7 @@ def test_real_startup_and_periodic_bodies_are_leased_and_attributed(fleet, monke
                 '_drain_conversation_batch_purges',
             ):
                 namespace[function]()
-    for sweep in ('audio_purges', 'late_sweeps'):
+    for sweep in ('audio_purges', 'recording_parts', 'late_sweeps'):
         assert [origin for name, origin in calls if name == sweep] == ['job:reconcile_conversation_batch_purges']
         calls = [(name, origin) for name, origin in calls if name != sweep]
     # No startup drain for these: their loops start only where workerd or the PostHog erase key is configured.

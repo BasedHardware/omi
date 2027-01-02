@@ -92,8 +92,6 @@ def project_alias(store, item, binding, now, *, policy, empty_evidence: bool | N
         if canonical is None:
             if record_wait:  # Off only for a first pass that retries at once (projection_park.project_racer_alias).
                 source_reuse.observe('alias_wait')
-                # A hint for the follow-up push (``utils.batch_pipeline.followup_push``): which row is awaited.
-                source_reuse.note_wait(item.owner_id, row.get('segment_id'))
             if expected:
                 raise SourceReuseUnavailable('canonical source result not ready')
             # The head park rechecks this refusal with the same evidence verdict.

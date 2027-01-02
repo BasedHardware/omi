@@ -106,11 +106,11 @@ abstract final class PaywallCheckout {
           promotionCode: promotionCode,
           superwallPaywall: superwallPaywall);
       if (!context.mounted) return PaywallCheckoutOutcome.cancelled;
+      if (provider.accountSession != account) return PaywallCheckoutOutcome.failed;
       if (session != null && session['error'] == true) {
         // Stripe may have completed the previous trial before the app saw its success redirect.
         // A 400 alone proves nothing about access. Never retry checkout or count a second sale.
         if ((trialDays ?? 0) > 0 && shouldRecheckPlan(session)) {
-          if (provider.accountSession != account) return PaywallCheckoutOutcome.failed;
           final paid = await refreshPaidPlan(provider);
           if (!context.mounted || provider.accountSession != account) return PaywallCheckoutOutcome.failed;
           if (paid) return PaywallCheckoutOutcome.alreadyPaid;
@@ -133,6 +133,7 @@ abstract final class PaywallCheckout {
         PlatformManager.instance.analytics
             .upgradeSucceeded(previousPlan: previousPlan, newPlan: plan, billingInterval: interval);
         await provider.fetchSubscription(fresh: true);
+        if (provider.accountSession != account) return PaywallCheckoutOutcome.failed;
         return PaywallCheckoutOutcome.purchased;
       }
       // Never open Stripe Checkout on a build that sells through Google Play, even when that became known while
@@ -149,6 +150,8 @@ abstract final class PaywallCheckout {
       if (sessionId is String && sessionId.isNotEmpty) onCheckoutSession?.call(sessionId);
       final payment = PaymentWebViewPage(
         checkoutUrl: url,
+        portalSession: account,
+        isCheckout: true,
         onPresented: () => PlatformManager.instance.analytics.checkoutOpened(
           plan: plan,
           billingInterval: interval,
@@ -159,6 +162,7 @@ abstract final class PaywallCheckout {
       final bool? completed = await (superwallPaywall
           ? routeOverSuperwall(context, payment)
           : routeToPage(context, payment, fullWindow: true));
+      if (provider.accountSession != account) return PaywallCheckoutOutcome.failed;
       if (completed != true) {
         PlatformManager.instance.analytics.upgradeCancelled();
         return PaywallCheckoutOutcome.cancelled;
@@ -173,7 +177,9 @@ abstract final class PaywallCheckout {
       PlatformManager.instance.analytics
           .upgradeSucceeded(previousPlan: previousPlan, newPlan: plan, billingInterval: interval);
       await provider.fetchSubscription(fresh: true);
+      if (provider.accountSession != account) return PaywallCheckoutOutcome.failed;
       await provider.loadAvailablePlans();
+      if (provider.accountSession != account) return PaywallCheckoutOutcome.failed;
       return PaywallCheckoutOutcome.purchased;
     } catch (_) {
       if (context.mounted) report(l10n.anErrorOccurredTryAgain, error: true);

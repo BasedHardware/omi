@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from config import historical_tier
 from config.recorded_time_tolerances import CONTINUE_GAP_SECONDS
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from utils.batch_pipeline import empty_transcription
 from utils.conversations.fragment_visibility import BATCH_RECORD_OWNERS
 from utils.conversations.v3 import OWNER_DELETED
 from utils.conversations.v3.finish_stamp import FINISH_STAMP_FIELD
@@ -34,6 +35,10 @@ NAME_EXCLUSIONS = (
     'home_content_invalidated',
     'v3_audio_erased',
     'v3_recording_text_erased',
+    'v3_text_erased',
+    'v3_audio_purge_pending',
+    'deleted_spans',
+    'send_blocked_spans',
     'v3_silent_recovery',
 )
 NAME_SOURCE_FIELDS = [
@@ -402,6 +407,17 @@ def created_eligible(row):
     )
 
 
+def confirmed_target_deleted(row, marker):
+    """Both snapshots belong to this owner. Merge redirects can carry deletion flags too."""
+    mark = marker.to_dict() or {}
+    if any(
+        doc.get('sync_merged_into') or doc.get('kept_by_merge') or doc.get('v3_claims_transferred_to')
+        for doc in (row, mark)
+    ):
+        return False
+    return row.get('deleted') is True or marker.exists
+
+
 def builder_eligible(row):
     """A source recording the builder places into stretches (live and backfill passes alike)."""
     return bool(
@@ -424,7 +440,8 @@ def awaiting_batch_transcript(row):
     """A sealed batch recording whose transcript has not landed: its audio may hold speech.
 
     The batch projection receipt (``record_projection_revision``) marks a landed transcript, empty or
-    not; a provisional (fast-finish) transcript shows as segments. Failure receipts end the wait.
+    not; a provisional (fast-finish) transcript shows as segments. Failure receipts end the wait, and so
+    does a recording closed without any audio (``empty_transcription.no_audio``).
     """
     return bool(
         flag(row, 'recording')
@@ -433,6 +450,7 @@ def awaiting_batch_transcript(row):
         and not field(row, 'record_projection_revision')
         and not field(row, 'transcript_segments')
         and not transcription_failed(row)
+        and not empty_transcription.no_audio({key: field(row, key) for key in empty_transcription.NO_AUDIO_FIELDS})
         and not any(field(row, key) for key in ('deleted', 'discarded', 'sync_merged_into'))
         and field(row, 'data_protection_level') != 'private'
     )
@@ -545,3 +563,20 @@ def awaiting_end_transcript(row):
 def processing_due(row, now):
     retry_at = row.get('v3_process_retry_after')
     return not isinstance(retry_at, datetime) or retry_at <= now
+
+
+def outline_withheld(row):
+    return is_pre_pairing_quarantined(row) or any(
+        row.get(k)
+        for k in (
+            'deleted',
+            'is_locked',
+            'v3_audio_erased',
+            'v3_audio_purge_pending',
+            'v3_recording_text_erased',
+            'v3_text_erased',
+            'is_deleted',
+            OWNER_DELETED,
+            '_v3_unreadable',
+        )
+    )

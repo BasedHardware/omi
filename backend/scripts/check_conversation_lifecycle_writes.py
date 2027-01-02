@@ -283,6 +283,7 @@ def _transcript_writer_violations(tree: ast.Module, relative_path: str) -> list[
         # Field-scoped display-only translation merge: reads the transaction
         # snapshot inside _write and preserves raw text/projections (#15247).
         'materialize_translation': None,
+        'materialize_translations': None,
     }
     errors = []
     for node in tree.body:

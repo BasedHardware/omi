@@ -17,7 +17,7 @@ from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 
 
 @pytest.fixture(params=['developer', 'developer-offset', 'product'])
-def page(request, monkeypatch):
+def page(request, monkeypatch, intact_conversation_sources):
     dev = request.param != 'product'
     router = developer if dev else action_items
     app = FastAPI()

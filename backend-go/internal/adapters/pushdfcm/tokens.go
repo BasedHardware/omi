@@ -77,25 +77,47 @@ func (f FirestoreTokens) Remove(ctx context.Context, uid string, refused map[str
 		if scanErr != nil {
 			return scanErr
 		}
-		var doomed []docstore.Ref
-		for _, row := range rows {
-			if !removable(row, refused, freshSince) {
-				continue
-			}
-			id := row.Path[strings.LastIndexByte(row.Path, '/')+1:]
-			ref, refErr := docstore.Doc("users", uid, tokensCollection, id)
-			if refErr != nil {
-				return refErr
-			}
-			doomed = append(doomed, ref)
+		var profile map[string]any
+		exists, getErr := tx.Get(user, &profile)
+		if getErr != nil {
+			return getErr
 		}
-		for _, ref := range doomed {
-			if delErr := tx.Delete(ref); delErr != nil {
-				return delErr
-			}
+		if delErr := deleteRefusedDeviceTokens(tx, uid, rows, refused, freshSince); delErr != nil {
+			return delErr
 		}
-		return nil
+		return deleteRefusedLegacyToken(tx, user, profile, exists, refused)
 	})
+}
+
+func deleteRefusedDeviceTokens(tx *docstore.Tx, uid string, rows []docstore.ScanRow, refused map[string]string, freshSince time.Time) error {
+	for _, row := range rows {
+		if !removable(row, refused, freshSince) {
+			continue
+		}
+		id := row.Path[strings.LastIndexByte(row.Path, '/')+1:]
+		ref, refErr := docstore.Doc("users", uid, tokensCollection, id)
+		if refErr != nil {
+			return refErr
+		}
+		if delErr := tx.Delete(ref); delErr != nil {
+			return delErr
+		}
+	}
+	return nil
+}
+
+func deleteRefusedLegacyToken(tx *docstore.Tx, user docstore.Ref, profile map[string]any, exists bool, refused map[string]string) error {
+	if !exists {
+		return nil
+	}
+	legacy, ok := profile["fcm_token"].(string)
+	if !ok || legacy == "" {
+		return nil
+	}
+	if _, listed := refused[legacy]; !listed {
+		return nil
+	}
+	return tx.Update(user, map[string]any{"fcm_token": docstore.DeleteField})
 }
 
 // removable reports whether a token document holds a refused token that is not a fresh one
@@ -103,7 +125,7 @@ func (f FirestoreTokens) Remove(ctx context.Context, uid string, refused map[str
 func removable(row docstore.ScanRow, refused map[string]string, freshSince time.Time) bool {
 	token, ok := row.Fields["token"].(string)
 	code, listed := refused[token]
-	if !ok || !listed {
+	if !ok || token == "" || !listed {
 		return false
 	}
 	created, isTime := row.Fields["created_at"].(time.Time)

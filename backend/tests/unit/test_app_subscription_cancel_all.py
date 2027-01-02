@@ -254,9 +254,11 @@ class _Request:
         return b'{}'
 
 
-def test_purchase_still_grants_the_app_when_tagging_the_subscription_fails(monkeypatch):
+def test_purchase_retries_without_grant_when_tagging_or_receipt_fails(monkeypatch):
+    monkeypatch.setattr(payment.users_db, 'get_user_profile', lambda uid: {'uid': uid})
     session = {
         'id': 'cs_1',
+        'payment_status': 'paid',
         'client_reference_id': 'uid_user-1',
         'metadata': {'app_id': 'app-1'},
         'subscription': 'sub_1',
@@ -282,9 +284,11 @@ def test_purchase_still_grants_the_app_when_tagging_the_subscription_fails(monke
         lambda app_id, uid, current_period_end=None: granted.append((app_id, uid, current_period_end)),
     )
 
-    assert asyncio.run(payment.stripe_webhook(_Request(), 'sig')) == {"status": "success"}
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(payment.stripe_webhook(_Request(), 'sig'))
+    assert exc.value.status_code == 503
     assert receipts == [('user-1', 'app-1', 'sub_1')]
-    assert granted == [('app-1', 'user-1', None)]
+    assert granted == []
 
     def receipt_unavailable(*args):
         raise ValueError('synthetic Firestore error')
@@ -293,4 +297,4 @@ def test_purchase_still_grants_the_app_when_tagging_the_subscription_fails(monke
     with pytest.raises(HTTPException) as exc:
         asyncio.run(payment.stripe_webhook(_Request(), 'sig'))
     assert exc.value.status_code == 503
-    assert granted == [('app-1', 'user-1', None)]
+    assert granted == []

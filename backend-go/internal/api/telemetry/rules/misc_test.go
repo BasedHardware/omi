@@ -107,6 +107,14 @@ func TestCompareVersionsMatchesPython(t *testing.T) {
 	}
 }
 
+func TestCSATClampsLargeFiniteValues(t *testing.T) {
+	t.Parallel()
+	c := NormalizeCSATConfig(map[string]any{"question_threshold": -1e30, "comment_max_score": 1e30, "revision": 1e30})
+	if c.QuestionThreshold != 1 || c.CommentMaxScore != 5 || c.Revision != 1_000_000_000 {
+		t.Fatalf("unexpected config: %+v", c)
+	}
+}
+
 func TestNormalizeCSATConfigMatchesPython(t *testing.T) {
 	t.Parallel()
 	var vectors miscVectors

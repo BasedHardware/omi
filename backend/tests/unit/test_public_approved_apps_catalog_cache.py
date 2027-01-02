@@ -101,6 +101,7 @@ def test_every_catalog_reader_shares_the_one_process_copy(catalog, monkeypatch):
     monkeypatch.setattr(apps_utils, 'get_apps_reviews', lambda ids: {})
     monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid, *, fresh: False)
     monkeypatch.setattr(apps_utils, 'is_tester', lambda uid: False)
+    monkeypatch.setattr(apps_utils, 'can_tester_access_app', lambda uid, app_id: False)
     monkeypatch.setattr(apps_utils, 'get_private_apps', lambda uid: [])
     monkeypatch.setattr(apps_utils, 'get_public_unapproved_apps', lambda uid: [])
     monkeypatch.setattr(apps_utils, 'get_enabled_apps', lambda uid: ['a1'])
@@ -119,6 +120,7 @@ def test_list_builders_never_annotate_the_shared_records(catalog, monkeypatch):
     monkeypatch.setattr(apps_utils, 'get_apps_reviews', lambda ids: {})
     monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid, *, fresh: False)
     monkeypatch.setattr(apps_utils, 'is_tester', lambda uid: False)
+    monkeypatch.setattr(apps_utils, 'can_tester_access_app', lambda uid, app_id: False)
     monkeypatch.setattr(apps_utils, 'get_private_apps', lambda uid: [])
     monkeypatch.setattr(apps_utils, 'get_public_unapproved_apps', lambda uid: [])
     monkeypatch.setattr(apps_utils, 'get_enabled_apps', lambda uid: ['a1'])
@@ -245,12 +247,40 @@ def test_review_view_only_invalidation_keeps_the_compressed_copy(catalog, redis,
     assert redis.get(catalog_cache.PUBLIC_APPROVED_APPS_COMPRESSED_CACHE_KEY)
 
 
+def test_enabled_execution_keeps_only_confirmed_sources(catalog, redis, monkeypatch):
+    parent = _app(
+        'a1',
+        capabilities=['chat', 'external_integration', 'proactive_notification'],
+        external_integration={'triggers_on': 'audio_bytes'},
+        proactive_notification={'scopes': ['user_context', 'user_chat']},
+    )
+    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda *a, **kw: False)
+    monkeypatch.setattr(apps_utils, 'is_tester', lambda uid: False)
+    monkeypatch.setattr(apps_utils, 'can_tester_access_app', lambda uid, app_id: False)
+    monkeypatch.setattr(apps_utils, 'get_private_apps', lambda uid: [])
+    monkeypatch.setattr(apps_utils, 'get_public_unapproved_apps', lambda uid: [])
+    monkeypatch.setattr(apps_utils, 'current_app_records', lambda ids: [parent])
+    redis_db.enable_app(
+        'viewer',
+        'a1',
+        access={'capability:external_integration', 'capability:proactive_notification', 'scope:user_chat'},
+    )
+    (active,) = apps_utils.get_available_apps('viewer', enabled_only=True)
+    assert active.enabled and not active.triggers_realtime_audio_bytes()
+    assert not active.has_capability('chat')
+    assert active.filter_proactive_notification_scopes(['user_context', 'user_chat']) == ['user_chat']
+    (listed,) = apps_utils.get_available_apps('viewer')
+    assert listed.triggers_realtime_audio_bytes() and listed.has_capability('chat')
+
+
 def test_installed_and_public_reads_recheck_warm_catalog(catalog, redis, monkeypatch):
     parents = {'a1': _app('a1')}
     testers = {'tester'}
     redis.sadd('users:tester:enabled_plugins', 'a1')
     monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid, *, fresh: not fresh)
     monkeypatch.setattr(apps_utils, 'is_tester', testers.__contains__)
+    monkeypatch.setattr(apps_utils, 'can_tester_access_app', lambda uid, app_id: uid in testers)
+    monkeypatch.setattr(apps_utils, 'get_tester_allowed_app_ids', lambda uid: {'a1'} if uid in testers else set())
     monkeypatch.setattr(apps_utils, 'get_private_apps', lambda uid: [])
     monkeypatch.setattr(apps_utils, 'get_public_unapproved_apps', lambda uid: [])
     monkeypatch.setattr(apps_utils, 'get_apps_for_tester_db', lambda uid: [])

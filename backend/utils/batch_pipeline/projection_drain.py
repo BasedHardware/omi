@@ -54,7 +54,7 @@ def recurring_sweep_active() -> bool:
 
 
 from database.batch_pipeline_projection_claim import projection_claim_held
-from utils.batch_pipeline import followup_push, push_pace
+from utils.batch_pipeline import push_pace
 from utils.batch_pipeline.metrics import (
     PROJECTION_DRAIN_CLAIM_HELD,
     PROJECTION_DRAIN_CLAIM_BUSY_BACKOFFS,
@@ -65,7 +65,7 @@ from utils.batch_pipeline.metrics import (
 )
 from utils.batch_pipeline.scheduler import owner_key
 from utils.batch_pipeline import projection_drain_diagnostics as diagnostics
-from utils.executors import run_blocking, start_background_task, sync_executor
+from utils.executors import batch_serving_executor, run_blocking, start_background_task
 
 if TYPE_CHECKING:
     from utils.batch_pipeline.projection import Projector
@@ -80,7 +80,7 @@ DRAIN_TURN_SECONDS = 120.0
 FIRST_TURN_SECONDS = float(owner_drain_first_turn_seconds())
 # Rounds of new owners (MAX_OWNER_DRAINS each) after which a waiting backlog owner goes first.
 BACKLOG_OWED_TURNS = 4
-# One blocking step: bounds a sync-pool slot and the owner-claim hold.
+# One blocking step: bounds a serving worker slot and the owner-claim hold.
 DRAIN_STEP_SECONDS = 15.0
 MAX_DELAYED_OWNERS = 1024
 
@@ -191,8 +191,10 @@ class OwnerDrains:
 
     async def blocking(self, fn, *args, **kwargs):
         if diagnostics.CURRENT_TURN.get() is None:
-            return await run_blocking(sync_executor, fn, *args, **kwargs)
-        return await run_blocking(sync_executor, diagnostics.worker_call, time.monotonic(), fn, *args, **kwargs)
+            return await run_blocking(batch_serving_executor(), fn, *args, **kwargs)
+        return await run_blocking(
+            batch_serving_executor(), diagnostics.worker_call, time.monotonic(), fn, *args, **kwargs
+        )
 
     @staticmethod
     def claim_check(namespace, key):
@@ -427,8 +429,6 @@ class OwnerDrains:
                 if walk.followups:
                     # Owed rows join behind the next follow-up discovery page.
                     self.projector.owe_followups(walk.followups)
-                # Rule batch_followup_push: the source rows this step found a duplicate waiting on.
-                await followup_push.flush(self.projector)
                 if walk.eager_followups and record_followup_wake_enabled():
                     # The persisted receipt is the outbox. A recent sealed
                     # single-unit record need not await another discovery page;

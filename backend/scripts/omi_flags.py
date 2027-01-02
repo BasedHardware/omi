@@ -79,7 +79,12 @@ def load_registry(path: Path = REGISTRY_PATH) -> dict[str, dict[str, Any]]:
         if getattr(yaml, '__with_libyaml__', False)
         else yaml.safe_load(source)
     )
-    return {row['key']: row for row in data.get('flags', []) if row.get('kind') == 'posthog'}
+    rows = {row['key']: row for row in data.get('flags', []) if row.get('kind') == 'posthog'}
+    # A retired row that still names `surfaces` has a rule released apps read: keep it writable for a rollback.
+    for row in data.get('retired') or []:
+        if row.get('kind') == 'posthog' and row.get('surfaces'):
+            rows[row['key']] = {**row, 'lifecycle': 'retired'}
+    return rows
 
 
 def registry_entry(registry: dict[str, dict[str, Any]], key: str) -> dict[str, Any]:
@@ -491,9 +496,23 @@ def experiment_config(stored_payload: str | None, args: argparse.Namespace, now:
     if args.override:
         config['overrides'] = {**(config.get('overrides') or {}), **_pairs(args.override, '--override')}
     try:
-        flag_experiments.config_from(config)
+        parsed = flag_experiments.config_from(config)
     except flag_experiments.InvalidExperimentConfig as error:
         raise FlagCliError(f'experiment: {error}') from None
+    if args.command == 'experiment-start':
+        weights = [weight for _, weight in parsed.arms]
+        total = sum(weights)
+        if min(weights) < total / 4:
+            # Mean pairwise variance relative to equal allocation, assuming equal arm variances.
+            multiplier = sum(total / weight for weight in weights) / len(weights) ** 2
+            print(
+                f'Warning: smallest arm below 25%. Mean pairwise variance is {multiplier:.2f}x '
+                'that of an equal split at equal arm variances. A/B tests default to 50/50.',
+                file=sys.stderr,
+            )
+    for test, until in parsed.audience.outside_paywall_tests.items():
+        if until <= now:
+            print(f'Warning: --outside-paywall-test for {test} has expired and excludes nobody.', file=sys.stderr)
     return config
 
 
@@ -614,6 +633,7 @@ def cmd_delete(args: argparse.Namespace) -> None:
 def cmd_import(args: argparse.Namespace) -> None:
     registry = load_registry()
     rows = posthog_rows()
+    registry = {key: row for key, row in registry.items() if row.get('lifecycle') != 'retired'}
     requested = args.keys.split(',') if args.keys else sorted(set(rows) & set(registry))
     keys = []
     for key in requested:

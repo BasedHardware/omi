@@ -59,7 +59,7 @@ func TestGateEvaluatesTheAccountsRule(t *testing.T) {
 	}{
 		{"no snapshot", Gate{}, false},
 		{"no rule", Gate{Snapshot: snapshot()}, false},
-		{"another key", Gate{Snapshot: snapshot(rule(func(r *rules.FlagRule) { r.Key = "commit_wake" }))}, false},
+		{"another key", Gate{Snapshot: snapshot(rule(func(r *rules.FlagRule) { r.Key = "another_key" }))}, false},
 		{"everyone", Gate{Snapshot: snapshot(rule(func(*rules.FlagRule) {}))}, true},
 		{"inactive", Gate{Snapshot: snapshot(rule(func(r *rules.FlagRule) { r.Active = false }))}, false},
 		{"denied", Gate{Snapshot: snapshot(rule(func(r *rules.FlagRule) { r.DenyUIDs = []string{uid} }))}, false},
@@ -79,6 +79,31 @@ func TestGateEvaluatesTheAccountsRule(t *testing.T) {
 }
 
 // A payload is served only from a snapshot the store confirmed recently.
+// Python: test_default_on_names_are_on_without_a_rule_and_off_only_by_an_explicit_false.
+func TestDefaultOnKeysAreOffOnlyByARule(t *testing.T) {
+	c := apitest.CallForTest(t, "owner")
+	for _, key := range []string{"end_button_by_device", "instant_live_text"} {
+		for _, tc := range []struct {
+			name string
+			gate Gate
+			want bool
+		}{
+			{"no snapshot", Gate{}, true},
+			{"no rule", Gate{Snapshot: snapshot()}, true},
+			{"unreadable store", Gate{Snapshot: func(context.Context, apix.Call) rules.FlagSnapshot {
+				return rules.FlagSnapshot{Configured: true}
+			}}, true},
+			{"rule at 100 %", Gate{Snapshot: snapshot(rules.FlagRule{Key: key, Active: true, Rollout: 100})}, true},
+			{"rule at 0 %", Gate{Snapshot: snapshot(rules.FlagRule{Key: key, Active: true})}, false},
+			{"inactive rule", Gate{Snapshot: snapshot(rules.FlagRule{Key: key, Rollout: 100})}, false},
+		} {
+			if got := tc.gate.Enabled(t.Context(), c, key); got != tc.want {
+				t.Errorf("%s, %s: %v, want %v", key, tc.name, got, tc.want)
+			}
+		}
+	}
+}
+
 func TestFreshPayload(t *testing.T) {
 	rule := rules.FlagRule{Key: "k", Active: true, Rollout: 100, Payload: `{"days":30}`}
 	for _, c := range []struct {

@@ -47,3 +47,9 @@ def test_sync_sidecar_keeps_the_purge_counter():
 def test_backend_sidecar_keeps_the_purge_counter():
     regexes = _name_keep_regexes(BACKEND / 'deploy/cloud_run_gmp_sidecar.yaml')
     assert any(re.fullmatch(regex, METRIC) for regex in regexes)
+
+
+def test_sync_and_backend_sidecars_keep_purge_control_gauge():
+    for profile in ('cloud_run_gmp_sync.yaml', 'cloud_run_gmp_backend_sync.yaml', 'cloud_run_gmp_sidecar.yaml'):
+        regexes = _name_keep_regexes(BACKEND / 'deploy' / profile)
+        assert any(re.fullmatch(regex, 'omi_recording_purge_control') for regex in regexes), profile

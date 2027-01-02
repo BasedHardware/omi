@@ -515,7 +515,7 @@ class DesktopBackendReleasePolicyTests(unittest.TestCase):
         self.assertTrue(any("Ready" in error or "ready" in error for error in errors), errors)
 
     def test_recovery_requires_checked_out_controls_for_traffic_verification(self) -> None:
-        mutated = self.recovery.replace("      - name: Checkout recovery controls\n        uses: actions/checkout@v7\n\n", "", 1)
+        mutated = self.recovery.replace("      - name: Checkout recovery controls\n        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7\n\n", "", 1)
 
         errors = POLICY.validate_recovery_workflow(mutated)
 

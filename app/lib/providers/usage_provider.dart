@@ -442,7 +442,15 @@ class UsageProvider with ChangeNotifier {
       _playOffersLoading = true;
       unawaited(_loadPlayOffers(config, _sessionGeneration));
     }
-    playBillingService.startListening(obfuscatedAccountId: config.obfuscatedAccountId);
+    final session = _sessionGeneration;
+    playBillingService.startListening(
+      obfuscatedAccountId: config.obfuscatedAccountId,
+      onSubscriptionGranted: () {
+        if (session != _sessionGeneration) return;
+        _lastResumeRefreshAt = null;
+        unawaited(fetchSubscription(fresh: true));
+      },
+    );
   }
 
   Future<void> _loadPlayOffers(PlayBillingConfig config, int generation) async {

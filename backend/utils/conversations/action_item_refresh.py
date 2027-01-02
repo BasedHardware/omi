@@ -15,6 +15,7 @@ from typing import Any, Callable
 from config.action_item_identity import action_item_refresh_preserve_enabled
 from utils.conversations import task_dates
 from database import action_item_refresh as refresh_db, action_items as action_items_db
+from database.vector_db import vector_index_available
 from utils.conversations.action_item_extraction import filter_extracted_items, keep_only
 from utils.conversations.action_item_identity import follow_notes
 from utils.conversations.export_marker import may_send_tasks
@@ -56,6 +57,21 @@ def count_left_alone(uid: str, conversation: Any, items: list[dict]) -> None:
 _REFRESHING = (ProcessingTrigger.SMART_MERGE, ProcessingTrigger.SYNC_UPDATE)
 
 
+def upsert_action_item_vectors_checked(
+    uid: str,
+    conversation_id: str,
+    items: list[dict[str, Any]],
+    vectors: Callable[..., Any],
+    *,
+    index_available: Callable[[], bool] | None = None,
+) -> Any:
+    indexed = vectors(uid, items)
+    available = vector_index_available if index_available is None else index_available
+    if items and indexed == 0 and available():
+        raise RuntimeError(f'Action item vector batch upsert failed for uid={uid} conversation={conversation_id}')
+    return indexed
+
+
 def preserve(uid: str, conversation: Any, items: list[dict], trigger: Any, vectors: Callable) -> bool:
     if trigger not in (*_REFRESHING, ProcessingTrigger.MERGE):
         return False
@@ -86,7 +102,12 @@ def preserve(uid: str, conversation: Any, items: list[dict], trigger: Any, vecto
     if pending:
         # Vector writes are projections only. Claim remains pending if persistence fails.
         from_rows = {item['id']: item for item in refresh_db.pending_rows(uid, conversation.id, pending)}
-        vectors(uid, [{'action_item_id': tid, 'description': row['description']} for tid, row in from_rows.items()])
+        upsert_action_item_vectors_checked(
+            uid,
+            conversation.id,
+            [{'action_item_id': tid, 'description': row['description']} for tid, row in from_rows.items()],
+            vectors,
+        )
     deliverable = refresh_db.claim_delivery(uid, conversation.id, pending)
     if deliverable:
         ended_at = conversation_ended_at(conversation)
@@ -97,24 +118,34 @@ def preserve(uid: str, conversation: Any, items: list[dict], trigger: Any, vecto
             conversation.id,
             deliverable,
             ended_at,
-            None if merged else conversation,
+            conversation,
+            not merged,
         )
     return True
 
 
-def _deliver(uid: str, conversation_id: str, rows: list[dict], ended_at: Any, conversation: Any) -> None:
-    """Only automatic refreshes pass a conversation for spoken dates."""
-    if not may_send_tasks(uid, conversation_id):  # This may have waited long in the pool.
+def _deliver(
+    uid: str, conversation_id: str, rows: list[dict], ended_at: Any, conversation: Any, ask_dates: bool = True
+) -> None:
+    """Recheck the survivor for all deliveries. Only automatic refreshes ask for spoken dates."""
+    from utils.conversations import generation_disclosure
+
+    if conversation is None or not generation_disclosure.conversation_allowed(uid, conversation):
         return
     rows = task_dates.undelivered(refresh_db.pending_rows(uid, conversation_id, [item['id'] for item in rows]))
-    if conversation is None or not task_dates.undated(conversation, rows):
-        return _send(uid, conversation_id, ended_at, rows)
 
     def after_question(current, _dated):
-        if may_send_tasks(uid, conversation_id):
+        if (
+            may_send_tasks(uid, conversation_id)
+            and generation_disclosure.conversation_allowed(uid, conversation)
+            and generation_disclosure.current(uid, conversation, check_marker=False)
+        ):
             _send(uid, conversation_id, ended_at, current)
 
-    task_dates.ask_then(uid, conversation, rows, after_question)
+    if not ask_dates or not task_dates.undated(conversation, rows):
+        return after_question(rows, {})
+    if may_send_tasks(uid, conversation_id):
+        task_dates.ask_then(uid, conversation, rows, after_question)
 
 
 def _send(uid: str, conversation_id: str, ended_at: Any, rows: Any) -> None:

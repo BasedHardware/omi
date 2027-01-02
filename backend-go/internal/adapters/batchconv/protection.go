@@ -264,3 +264,17 @@ func parseJSON(raw []byte) (any, error) {
 	}
 	return value, nil
 }
+
+// Encoding needs the protection level and quarantine metadata. Once encoded,
+// keep identical scalars out of the update mask so each chunk doesn't rotate
+// the owner's privacy token. Missing fields still need their first write.
+func omitUnchangedAuthority(fields, stored map[string]any) {
+	for _, key := range []string{"data_protection_level", "capture_time_trust", quarantineField, "home_hidden_reason", "is_locked"} {
+		switch next := fields[key].(type) {
+		case string, bool:
+			if stored[key] == next {
+				delete(fields, key)
+			}
+		}
+	}
+}

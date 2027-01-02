@@ -14,6 +14,7 @@ import (
 // #24335: a phone can discard its WAL on "completed". A successful sibling
 // cannot acknowledge the upload while the only other chunk is still parked.
 func TestPastLossHeldSiblingKeepsPhoneCustody(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	if err := q.HoldCondition(ctx, "owner", queue.Entitlement, 1); err != nil {
@@ -58,6 +59,7 @@ func TestPastLossHeldSiblingKeepsPhoneCustody(t *testing.T) {
 
 // #22805: a failed pull used to strand the leases it had already taken.
 func TestPastLossFailedPackLeavesEveryChunkClaimable(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	if err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {

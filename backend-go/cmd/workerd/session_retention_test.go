@@ -45,6 +45,7 @@ func (f *recordFixture) setRetention(present bool, marker any) {
 }
 
 func TestRetentionFencesNativeFlush(t *testing.T) {
+	t.Parallel()
 	p := newRetentionProbe(t)
 	ctx := t.Context()
 	p.settle()
@@ -89,6 +90,7 @@ func TestRetentionFencesNativeFlush(t *testing.T) {
 }
 
 func TestRetainedNativePublicationAndPromotion(t *testing.T) {
+	t.Parallel()
 	f := openRecordFixture(t, nil)
 	ctx := t.Context()
 	if f.admit(sessionRecordWire{Kind: session.NativeRecord, RecordRanges: f.ranges, Finish: &f.finish}) != http.StatusOK {
@@ -137,6 +139,7 @@ func TestRetainedNativePublicationAndPromotion(t *testing.T) {
 }
 
 func TestFinishPromotionSkipsRetainedPageAndRetries(t *testing.T) {
+	t.Parallel()
 	f := openRecordFixture(t, nil)
 	ctx := t.Context()
 	if _, err := f.pool.Exec(ctx, "INSERT INTO queue_tenants(uid) VALUES ($1) ON CONFLICT DO NOTHING", f.uid); err != nil {

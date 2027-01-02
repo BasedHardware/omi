@@ -2,10 +2,8 @@
 
 from typing import Any
 
-from google.cloud import firestore
-
 from config.held_content import CHOICES, budget_period, current_choice
-from database._client import get_firestore_client, run_transactional
+from database._client import get_firestore_client, run_transactional, transactional
 
 
 class BudgetChoiceConflict(ValueError):
@@ -21,7 +19,7 @@ def get_choice(uid: str, period: str, *, firestore_client: Any = None) -> dict[s
     return current_choice(_reference(client, uid).get().to_dict(), period)
 
 
-@firestore.transactional
+@transactional
 def _store(transaction: Any, ref: Any, period: str, choice: str, dont_ask_again: bool) -> dict[str, Any]:
     raw = ref.get(transaction=transaction).to_dict() or {}
     # Allowance reads and transaction retries can cross midnight after HTTP admission.

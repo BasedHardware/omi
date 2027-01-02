@@ -80,7 +80,6 @@ _REVIEW_SURFACE_LISTEN_ONLY = frozenset({'REVIEW_SURFACE_MODE'})
 _DEMAND_LISTEN_ONLY = frozenset(
     {
         'STT_LIVE_DEMAND_ENABLED',
-        'STT_LIVE_DEMAND_PERCENT',
         'STT_LIVE_DEMAND_UID_ALLOWLIST',
         'STT_LIVE_DEMAND_MIN_DWELL_SECONDS',
         'LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT',
@@ -182,6 +181,9 @@ _V3_ROTATION_LISTEN_ONLY = frozenset(
 LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
     "dev": frozenset(
         {
+            # Listen creates the recording, so only it chooses the sealer. Pusher reads the stored choice.
+            "GO_RECORD_SEAL_OWNER_ENABLED",
+            "GO_RECORD_SEAL_OWNER_PERCENT",
             # Listen mounts sync upload admission; pusher never accepts sync filenames.
             "SYNC_FUTURE_CAPTURE_CLAMP_ENABLED",
             "SYNC_BACKFILL_MAX_AGE_SECONDS",
@@ -209,7 +211,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "STT_SHED_CONNECT_FAILURES",
             "STT_FAILOVER_RECOVERY_ENABLED",
             "STT_LEARNED_LANGUAGE_PROFILE",
-            "STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT",
             # Fleet live routing and runway polling run on backend-listen only.
             "STT_NO_TEXT_SECONDS",
             "STT_ROUTING_MODE",
@@ -282,6 +283,9 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
     | _BATCH_PIPELINE_LISTEN_ONLY,
     "prod": frozenset(
         {
+            # Listen creates the recording, so only it chooses the sealer. Pusher reads the stored choice.
+            "GO_RECORD_SEAL_OWNER_ENABLED",
+            "GO_RECORD_SEAL_OWNER_PERCENT",
             # Only Listen holds live socket audio while the deletion gate refuses writes.
             "LIVE_AUDIO_HOLD_ENABLED",
             # Listen admits listend peers on its WebSocket receiver.
@@ -360,7 +364,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "STT_FAILOVER_RECOVERY_ENABLED",
             "STT_NO_TEXT_RESCUE_ENABLED",
             "STT_LEARNED_LANGUAGE_PROFILE",
-            "STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT",
             # Staged sync-lineage rollout: the live revision fence runs in listen
             # transcript writes; pusher reaches no sync intake or live-write site.
             "SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST",

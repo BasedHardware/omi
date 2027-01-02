@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import logging
 import struct
@@ -59,7 +60,7 @@ def test_cohort(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_tee(monkeypatch, caplog):
+async def test_tee(monkeypatch, caplog, capsys):
     primary, shadow = AsyncMock(), AsyncMock()
     connect = MagicMock()
     connect.return_value.__aenter__.return_value = shadow
@@ -73,13 +74,26 @@ async def test_tee(monkeypatch, caplog):
     await socket.task
     assert [call.args[0] for call in shadow.send.await_args_list] == frames
     assert primary.send.await_count == 2
-    assert 'saw103=1 reconnect=1' in caplog.text
-    assert 'private-' not in caplog.text
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert len(lines) == 1
+    row = json.loads(lines[0])
+    assert row == {
+        'event': 'custody_mirror',
+        'mirror_id': socket.mirror_id,
+        'windows': 1,
+        'samples': 7,
+        'digest': row['digest'],
+        'saw103': 1,
+        'reconnect': 1,
+    }
+    assert len(row['digest']) == 64
+    assert 'saw103=' not in caplog.text
+    assert 'private-' not in caplog.text and 'private-' not in lines[0]
     assert '/v1/trigger/mirror?' in connect.call_args.args[0]
 
 
 @pytest.mark.asyncio
-async def test_bounded_overflow(monkeypatch):
+async def test_bounded_overflow(monkeypatch, caplog):
     primary = AsyncMock()
     connect = MagicMock()
     connect.return_value.__aenter__.side_effect = asyncio.Event().wait
@@ -91,6 +105,7 @@ async def test_bounded_overflow(monkeypatch):
     await socket.close()
     with pytest.raises(asyncio.CancelledError):
         await socket.task
+    assert f'event=custody_mirror_drop reason=queue mirror_id={socket.mirror_id}' in caplog.text
     assert primary.send.await_count == 70
     primary.close.assert_awaited_once()
 
@@ -110,6 +125,43 @@ def test_gate():
     assert compare(left, [right[0].replace('a' * 64, 'b' * 64)] + right[1:])['mismatch'] == 1
     with pytest.raises(ValueError):
         compare(left + left[:1], right)
+
+
+def test_gate_json_listen_rows_and_dropped_ids():
+    listen, pushd = [], []
+    for i in range(500):
+        mid = f'{i:032x}'
+        digest = 'a' * 64
+        listen.append(
+            json.dumps(
+                dict(
+                    event='custody_mirror',
+                    mirror_id=mid,
+                    windows=1,
+                    samples=8,
+                    digest=digest,
+                    saw103=int(i < 50),
+                    reconnect=int(i < 13),
+                )
+            )
+        )
+        pushd.append(json.dumps(dict(event='custody_mirror', mirror_id=mid, windows=1, samples=8, digest=digest)))
+    assert compare(listen, reversed(pushd))['passed']
+    idle = f'{999:032x}'
+    dropped = json.dumps(dict(event='custody_mirror_drop', reason='transport', mirror_id=idle))
+    still_counted = json.dumps(dict(event='custody_mirror', mirror_id=idle, windows=1, samples=8, digest='b' * 64))
+    result = compare(listen + [dropped], pushd + [still_counted])
+    assert result['matched'] == 500
+    assert result['passed'] and result['missing'] == 0 and result['dropped'] == 1
+    result = compare(listen + [dropped], pushd)
+    assert result['passed'] and result['dropped'] == 1
+
+    # A completed Listen socket needs a pushd success even after reaching the quota.
+    completed = json.dumps(dict(json.loads(listen[0]), mirror_id=idle))
+    pushd_drop = json.dumps(dict(event='custody_mirror_drop', mirror_id=idle))
+    result = compare(listen + [completed], pushd + [pushd_drop])
+    assert result['matched'] == 500 and result['missing'] == 1
+    assert not result['passed']
 
 
 @pytest.mark.asyncio
@@ -180,3 +232,22 @@ def test_release_route_is_explicit_exclusive_and_reversible(monkeypatch, tmp_pat
     route.write_text('off')
     assert endpoint() is None
     assert selected == lf._PUSHD_SERVE
+
+
+def test_mirror_probe():
+    # pushd mirror-probe -seed step3. Two seconds per frame, one gap before t=3.
+    pcm = bytes(range(256)) * 125
+    digest = mirror.WindowDigest(8000, True, hashlib.sha256(b'step3').digest())
+    for frame in [
+        audio(0, pcm),
+        audio(3, pcm),
+        struct.pack('<I', 103) + b'probe',
+        audio(5, pcm),
+        struct.pack('<I', 104) + b'{"conversation_id":"probe","finalization_route":"external"}',
+        audio(7, pcm),
+    ]:
+        digest.accept(frame)
+    digest.cut()
+    assert digest.saw103
+    assert (digest.windows, digest.samples) == (4, 64000)
+    assert digest.chain.hexdigest() == '6be8637ebf1250cf1e650ab6d31cb660090323a1e347b7397f3c0d523fa746ac'

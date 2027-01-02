@@ -391,6 +391,7 @@ class _DeviceCustody {
   Object? sessionToken;
   RingCustodyCheckpoint checkpoint;
   RingInfo? sourceInfo;
+  int liveGaps = 0;
   bool liveEnabled = false;
   bool connected = false;
 
@@ -769,17 +770,22 @@ class PendantRingCustody with RingCustodyProgress {
     notifyLiveChanged(state.checkpoint.deviceId);
   }
 
+  /// A pressure signal for bulk reads only. Never used to establish proof.
+  int liveGaps(String deviceId, int epoch) => _state(deviceId, epoch)?.liveGaps ?? 0;
+
   LiveFrameObservation observeLiveFrame(String deviceId, int epoch, int packetCounter, int fragmentIndex) {
     final state = _state(deviceId, epoch);
-    if (state == null || !state.liveEnabled) return null;
+    if (state == null || !state.liveEnabled || state.ordinals.isBroken) return null;
     final expected = state.ordinals.nextOrdinal;
     final first = state.ordinals.lastCounter == null;
     final ordinal = state.ordinals.observe(packetCounter, fragmentIndex);
     if (ordinal == null) {
+      state.liveGaps++;
       _breakEvidence(state);
     } else if (first ? state.marks.isNotEmpty && packetCounter & 0xFFFF != 0 : ordinal != expected) {
       // Packets are missing between the marks held so far and this one. Marks from here on prove the
       // audio after the hole; the hole itself stays on the pendant for a ring read.
+      state.liveGaps++;
       _restartLiveRun(state, ordinal);
     }
     return ordinal;

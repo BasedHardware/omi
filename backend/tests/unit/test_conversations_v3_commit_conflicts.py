@@ -7,7 +7,7 @@ import pytest
 
 from database import conversations_v3 as store, conversations_v3_leases as leases
 from utils.conversations.v3 import Conflict, adoption, metrics, service
-from tests.unit.test_conversations_v3_review import AT, MemoryQuery, builder, source  # noqa: F401
+from tests.unit.test_conversations_v3_review import AT, MemoryQuery, builder, free_claim, source  # noqa: F401
 from tests.unit.test_conversations_v3_transactions import L, R, strict  # noqa: F401
 
 REAL_COMMIT = service._commit
@@ -19,7 +19,7 @@ async def test_planned_id_outside_the_closure_is_adopted_as_prior(builder, monke
     monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': source()}, {}, []))
     planned = []
 
-    def adoptable(uid, ids):
+    def adoptable(uid, ids, **kw):
         planned.extend(ids)
         return {
             ids[0]: {
@@ -266,10 +266,12 @@ async def test_backfill_race_still_raises_for_its_own_task_retry(builder, monkey
 
 @pytest.mark.asyncio
 async def test_backed_off_owner_skips_without_taking_the_lease(builder, monkeypatch):
-    monkeypatch.setattr(
-        store, 'backoff_state', lambda uid: (datetime.now(timezone.utc) + timedelta(minutes=5), 'target_exists')
-    )
-    monkeypatch.setattr(service.leases, 'acquire', lambda *a: pytest.fail('backoff must not take the lease'))
+    parked = {
+        'v3_backoff_until': datetime.now(timezone.utc) + timedelta(minutes=5),
+        'v3_blocked_reason': 'target_exists',
+    }
+    monkeypatch.setattr(service.leases, 'acquire_observed', free_claim(parked))
+    monkeypatch.setattr(store, 'load', lambda *a, **kw: pytest.fail('a parked owner loads nothing'))
     drained = []
 
     async def drain(uid):
@@ -283,7 +285,7 @@ async def test_backed_off_owner_skips_without_taking_the_lease(builder, monkeypa
 
 @pytest.mark.asyncio
 async def test_open_conversation_bypasses_owner_backoff(builder, monkeypatch):
-    monkeypatch.setattr(store, 'backoff_state', lambda uid: pytest.fail('on-open is the user waiting'))
+    monkeypatch.setattr(service.leases, 'acquire_observed', lambda *a, **kw: pytest.fail('on-open is the user waiting'))
     monkeypatch.setattr(store, 'load', lambda *a, **kw: ({}, {}, []))
     await service.reconcile('u', on_open=True, conversation_id='c')
 

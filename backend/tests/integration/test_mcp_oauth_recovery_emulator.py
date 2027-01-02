@@ -29,9 +29,9 @@ from fastapi import FastAPI
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 
-from database import apps as apps_db, redis_db
+from database import apps as apps_db, cache, redis_db
 from routers import apps as apps_router
-from utils import http_client
+from utils import http_client, mcp_client
 from utils.retrieval.tools import app_tools
 
 pytestmark = pytest.mark.integration
@@ -40,7 +40,7 @@ SYNTHETIC_CALLBACK = 'http://omi.test/v1/apps/mcp/callback'
 
 
 @pytest.fixture
-def local_redis():
+def local_redis(monkeypatch):
     binary = shutil.which('redis-server')
     assert binary, 'Install local redis-server before running this integration check'
     with tempfile.TemporaryDirectory(prefix='omi-mcp-oauth-', dir='/tmp') as temporary:
@@ -60,7 +60,17 @@ def local_redis():
                 except redis.ConnectionError:
                     assert time.monotonic() < deadline, 'Local Redis did not start'
                     time.sleep(0.02)
-            yield client
+            # Catalog invalidation holds its own Redis binding and starts a subscriber lazily.
+            monkeypatch.setattr(cache, 'r', client)
+            monkeypatch.setattr(cache, '_initialized', False)
+            monkeypatch.setattr(cache, '_memory_cache', None)
+            monkeypatch.setattr(cache, '_pubsub_manager', None)
+            try:
+                yield client
+            finally:
+                manager = getattr(cache, '_pubsub_manager')
+                if manager is not None:
+                    manager.stop()
         finally:
             client.close()
             process.terminate()
@@ -68,7 +78,7 @@ def local_redis():
 
 
 @pytest.fixture
-def oauth_provider():
+def oauth_provider(monkeypatch):
     state: dict[str, Any] = {
         'codes': {},
         'tokens': set(),
@@ -95,7 +105,11 @@ def oauth_provider():
             if parsed.path == '/.well-known/oauth-authorization-server':
                 self.send_json(
                     200,
-                    {'authorization_endpoint': state['origin'] + '/authorize', 'scopes_supported': ['read']},
+                    {
+                        'authorization_endpoint': state['origin'] + '/authorize',
+                        'token_endpoint': state['origin'] + '/token',
+                        'scopes_supported': ['read'],
+                    },
                 )
                 return
             if parsed.path == '/authorize':
@@ -182,6 +196,23 @@ def oauth_provider():
 
     server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     state['origin'] = f'http://127.0.0.1:{server.server_port}'
+    # Allow only the local synthetic test provider origin through pinned_request.
+    real_safe_targets = http_client.safe_request_targets
+
+    def _allow_local_provider(url: str):
+        if url.startswith(state['origin'] + '/'):
+            parsed = urlsplit(url)
+            return [(url, {'headers': {'Host': parsed.netloc}, 'extensions': {}})]
+        return real_safe_targets(url)
+
+    monkeypatch.setattr(http_client, 'safe_request_targets', _allow_local_provider)
+    real_origin_allowed = mcp_client._is_oauth_origin_allowed
+    local_origin = ('http', '127.0.0.1', server.server_port)
+    monkeypatch.setattr(
+        mcp_client,
+        '_is_oauth_origin_allowed',
+        lambda origin: origin == local_origin or real_origin_allowed(origin),
+    )
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
     try:
@@ -244,6 +275,7 @@ def test_retry_callback_pkce_replay_and_supersession_on_local_services(local_red
     assert os.environ.get('FIRESTORE_EMULATOR_HOST', '').startswith(('127.0.0.1:', 'localhost:'))
     database = firestore.Client(project='demo-mcp-' + uuid4().hex[:12], credentials=AnonymousCredentials())
     provider, entered, release = oauth_provider
+    monkeypatch.setattr(apps_db, 'get_firestore_client', lambda: database)
     app_id, uid = 'synthetic-app', 'synthetic-owner'
     ref = database.collection(apps_db.apps_collection).document(app_id)
     ref.set(
@@ -306,8 +338,11 @@ def test_retry_callback_pkce_replay_and_supersession_on_local_services(local_red
             tokens = saved['external_integration']['mcp_oauth_tokens']
             assert tokens['code_verifier'] == verifier
             assert tokens['access_token'].endswith(parse_qs(urlsplit(latest_url).query)['code'][0])
-            assert saved['external_integration']['setup_completed_url'] == 'https://example.test/unchanged'
-            assert len(saved['chat_tools']) == 1
+            # The connection stays on the parent, while the owner's tools and setup URL live in the draft.
+            preview = apps_db.resolve_marketplace_app(saved, preview=True)
+            assert preview is not None
+            assert preview['external_integration']['setup_completed_url'] == 'https://example.test/unchanged'
+            assert len(preview['chat_tools']) == 1
             assert redis_db.get_enabled_apps(uid) == [app_id]
             assert (await client.get(latest_url)).status_code == 400
 
@@ -381,16 +416,6 @@ def test_refresh_cas_persistence_and_concurrent_conflict_on_local_services(local
         }
     )
 
-    # Allow only the local synthetic test provider origin through pinned_request.
-    real_safe_targets = http_client.safe_request_targets
-
-    def _allow_local_provider(url: str):
-        if url.startswith(provider['origin'] + '/'):
-            parsed = urlsplit(url)
-            return [(url, {'headers': {'Host': parsed.netloc}, 'extensions': {}})]
-        return real_safe_targets(url)
-
-    monkeypatch.setattr(http_client, 'safe_request_targets', _allow_local_provider)
     monkeypatch.setattr(redis_db, 'r', local_redis)
     monkeypatch.setattr(apps_router, 'get_app_by_id_db', lambda _app_id: ref.get().to_dict())
     monkeypatch.setattr(

@@ -89,6 +89,10 @@ func listen(ctx context.Context, deviceID string, onData func([]byte), strip boo
 	}
 	defer func() { _ = dev.Disconnect() }()
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	svcUUID, err := bluetooth.ParseUUID(ServiceUUID)
 	if err != nil {
 		return fmt.Errorf("omidevice: parse service uuid: %w", err)
@@ -98,6 +102,9 @@ func listen(ctx context.Context, deviceID string, onData func([]byte), strip boo
 		return fmt.Errorf("omidevice: parse audio uuid: %w", err)
 	}
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	svcs, err := dev.DiscoverServices([]bluetooth.UUID{svcUUID})
 	if err != nil {
 		return fmt.Errorf("omidevice: discover services: %w", err)
@@ -106,6 +113,9 @@ func listen(ctx context.Context, deviceID string, onData func([]byte), strip boo
 		return fmt.Errorf("omidevice: service %s not found", ServiceUUID)
 	}
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	chars, err := svcs[0].DiscoverCharacteristics([]bluetooth.UUID{charUUID})
 	if err != nil {
 		return fmt.Errorf("omidevice: discover characteristics: %w", err)
@@ -114,6 +124,9 @@ func listen(ctx context.Context, deviceID string, onData func([]byte), strip boo
 		return fmt.Errorf("omidevice: characteristic %s not found", AudioDataUUID)
 	}
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := chars[0].EnableNotifications(func(buf []byte) {
 		// copy: stack may reuse notification buffer
 		pkt := append([]byte(nil), buf...)
@@ -150,6 +163,10 @@ func readCodec(ctx context.Context, deviceID string) (CodecID, error) {
 	}
 	defer func() { _ = dev.Disconnect() }()
 
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+
 	svcUUID, err := bluetooth.ParseUUID(ServiceUUID)
 	if err != nil {
 		return 0, fmt.Errorf("omidevice: parse service uuid: %w", err)
@@ -159,12 +176,19 @@ func readCodec(ctx context.Context, deviceID string) (CodecID, error) {
 		return 0, fmt.Errorf("omidevice: parse codec uuid: %w", err)
 	}
 
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	svcs, err := dev.DiscoverServices([]bluetooth.UUID{svcUUID})
 	if err != nil {
 		return 0, fmt.Errorf("omidevice: discover services: %w", err)
 	}
 	if len(svcs) == 0 {
 		return 0, fmt.Errorf("omidevice: service %s not found", ServiceUUID)
+	}
+
+	if err := ctx.Err(); err != nil {
+		return 0, err
 	}
 	chars, err := svcs[0].DiscoverCharacteristics([]bluetooth.UUID{codecUUID})
 	if err != nil {
@@ -174,6 +198,9 @@ func readCodec(ctx context.Context, deviceID string) (CodecID, error) {
 		return 0, fmt.Errorf("omidevice: characteristic %s not found", AudioCodecUUID)
 	}
 
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	buf := make([]byte, 16)
 	n, err := chars[0].Read(buf)
 	if err != nil {
@@ -208,27 +235,43 @@ func connect(ctx context.Context, adapter *bluetooth.Adapter, deviceID string) (
 		})
 	}()
 
-	var addr bluetooth.Address
+	var (
+		addr      bluetooth.Address
+		foundAddr bool
+	)
 	select {
 	case addr = <-found:
-		// drain scan exit
+		foundAddr = true
+		_ = adapter.StopScan()
 		select {
 		case <-errCh:
 		case <-time.After(2 * time.Second):
+			return bluetooth.Device{}, fmt.Errorf("omidevice: scan did not stop before connect %s", deviceID)
 		}
 	case <-scanCtx.Done():
 		_ = adapter.StopScan()
 		select {
 		case <-errCh:
 		case <-time.After(2 * time.Second):
+			if err := ctx.Err(); err != nil {
+				return bluetooth.Device{}, err
+			}
+			return bluetooth.Device{}, fmt.Errorf("omidevice: scan did not stop before connect %s", deviceID)
 		}
-		// last resort: try Address.Set (works when ID is a parseable address)
-		addr.Set(deviceID)
 	case err := <-errCh:
 		if err != nil {
 			return bluetooth.Device{}, fmt.Errorf("omidevice: scan for connect: %w", err)
 		}
 		return bluetooth.Device{}, fmt.Errorf("omidevice: device %q not found", deviceID)
+	}
+
+	allowFallback, err := connectDecision(ctx, foundAddr)
+	if err != nil {
+		return bluetooth.Device{}, err
+	}
+	if allowFallback {
+		// last resort: try Address.Set (works when ID is a parseable address)
+		addr.Set(deviceID)
 	}
 
 	dev, err := adapter.Connect(addr, bluetooth.ConnectionParams{})

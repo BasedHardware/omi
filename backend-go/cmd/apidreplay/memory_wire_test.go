@@ -37,13 +37,12 @@ func memoryCase(id string) bool {
 	return strictCase(id) || chatCase(id) || ownerCase(id) || strings.HasPrefix(id, "convwrite-") || strings.HasPrefix(id, "memory-list-") || strings.HasPrefix(id, "memory-history-") || strings.HasPrefix(id, "memory-search-")
 }
 
-// The SDK's implicit emulator connection bypasses accounting. Keep the
-// explicit loopback endpoint supplied to docstore.Open.
+// The SDK's implicit emulator connection bypasses accounting, so
+// TestMain takes the host out of the environment. Keep the explicit loopback endpoint supplied to docstore.Open.
 func memoryCosts(t *testing.T, c parityCase, raw []byte) []docstore.Accounting {
 	t.Helper()
 	id := c.ID
 	support := supportCase(id) || strings.HasPrefix(id, "dream-cohort-syntax-")
-	t.Setenv("FIRESTORE_EMULATOR_HOST", "")
 	var reads atomic.Int64
 	var meter storeMeter
 	if strings.HasPrefix(id, "synchttp-capture-upload-") {

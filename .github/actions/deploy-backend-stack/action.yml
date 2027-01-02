@@ -290,7 +290,7 @@ runs:
         fi
 
     - name: Checkout workflow-owned deploy-control source
-      uses: actions/checkout@v7
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         ref: ${{ github.sha }}
         path: .workflow-source
@@ -310,6 +310,7 @@ runs:
         # backend.config and sibling scripts, while runtime data stays in the
         # separately checked-out admitted source below.
         cp -a .workflow-source/backend "$control_source/backend"
+        cp -a .workflow-source/backend-go/deploy/apid "$control_source/apid"
         # runtime_image_contracts resolves declared deployment workflows from
         # its repository root, so preserve that immutable workflow surface
         # alongside the control scripts it validates.
@@ -317,7 +318,7 @@ runs:
         rm -rf .workflow-source
 
     - name: Checkout admitted runtime source
-      uses: actions/checkout@v7
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         ref: ${{ inputs.admitted_sha }}
         fetch-depth: ${{ inputs.integration_only == 'true' && '0' || '1' }}
@@ -335,6 +336,7 @@ runs:
         mkdir -p "$control_root"
         cp -a "$RUNNER_TEMP/backend-deploy-workflow-source/.github" "$workflow_root/.github"
         cp -a "$RUNNER_TEMP/backend-deploy-control-source/backend" "$control_root/backend"
+        cp -a "$RUNNER_TEMP/backend-deploy-control-source/apid" "$control_root/apid"
         cp -a "$RUNNER_TEMP/backend-deploy-control-source/.github" "$control_root/.github"
         rm -rf "$RUNNER_TEMP/backend-deploy-workflow-source"
         rm -rf "$RUNNER_TEMP/backend-deploy-control-source"
@@ -382,19 +384,19 @@ runs:
 
     - name: Google Auth (WIF)
       if: ${{ inputs.workload_identity_provider != '' }}
-      uses: google-github-actions/auth@v3
+      uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
       with:
         workload_identity_provider: ${{ inputs.workload_identity_provider }}
         service_account: ${{ inputs.workload_identity_service_account }}
 
     - name: Google Auth (JSON)
       if: ${{ inputs.workload_identity_provider == '' }}
-      uses: google-github-actions/auth@v3
+      uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
       with:
         credentials_json: ${{ inputs.gcp_credentials }}
 
     - name: Set up gcloud
-      uses: google-github-actions/setup-gcloud@v3
+      uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
 
     - name: Verify production all-targets deploy can write Listen slot A
       if: ${{ inputs.runtime_env == 'prod' && inputs.deploy_targets == 'all' && inputs.integration_only != 'true' }}
@@ -421,7 +423,7 @@ runs:
     - name: Set up Docker Buildx
       if: >-
         ${{ inputs.integration_only != 'true' && (success()) }}
-      uses: docker/setup-buildx-action@v4
+      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
       with:
         driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
@@ -604,7 +606,7 @@ runs:
         ${{ inputs.deploy_profile == 'auto-dev' ||
         inputs.deploy_targets == 'all' ||
         (inputs.deploy_profile == 'manual' && steps.gateway-intent.outputs.enabled == 'true') }}
-      uses: google-github-actions/get-gke-credentials@v3
+      uses: google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395 # v3
       with:
         cluster_name: ${{ env.GKE_CLUSTER }}
         location: ${{ inputs.region }}
@@ -660,10 +662,11 @@ runs:
     - name: Build runtime image
       if: >-
         ${{ inputs.integration_only != 'true' && (success()) }}
-      uses: docker/build-push-action@v7
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
       with:
         context: .
         file: ./backend/Dockerfile
+        build-args: PYTHON_BASE_IMAGE=gcr.io/based-hardware-dev/python:3.11-slim-forky@sha256:c03d17c563e917ae01d419ee176cafcd15768b5b2c08f114707018401d8f97c7
         push: false
         load: true
         tags: |
@@ -695,14 +698,15 @@ runs:
 
     - name: Install Helm for combined LLM Gateway deployment
       if: ${{ inputs.cloud_run_service == 'all' && (inputs.integration_only != 'true' && (inputs.deploy_profile == 'auto-dev' || inputs.deploy_gateway == 'true')) }}
-      uses: azure/setup-helm@v5
+      uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
 
     - name: Build, smoke, and push combined LLM Gateway image
       if: ${{ inputs.cloud_run_service == 'all' && (inputs.integration_only != 'true' && (inputs.deploy_profile == 'auto-dev' || inputs.deploy_gateway == 'true')) }}
       shell: bash
       run: |
         gateway_image="gcr.io/${{ inputs.project_id }}/llm-gateway:${{ steps.image-tag.outputs.short_sha }}"
-        docker build -t "$gateway_image" -f backend/Dockerfile .
+        docker build --build-arg "PYTHON_BASE_IMAGE=gcr.io/based-hardware-dev/python:3.11-slim-forky@sha256:c03d17c563e917ae01d419ee176cafcd15768b5b2c08f114707018401d8f97c7" \
+          -t "$gateway_image" -f backend/Dockerfile .
         python3 "$DEPLOY_CONTROL_SCRIPTS/runtime_image_contracts.py" smoke \
           --dockerfile backend/Dockerfile \
           --image "$gateway_image"
@@ -1007,7 +1011,7 @@ runs:
     - name: Deploy ${{ inputs.service }} to Cloud Run
       if: ${{ (inputs.cloud_run_service == 'all' || inputs.cloud_run_service == 'backend') && !(inputs.selected_split_binding != '' && contains(inputs.selected_split_plan, ',')) && (inputs.integration_only != 'true' && (success())) }}
       id: deploy-backend
-      uses: google-github-actions/deploy-cloudrun@v3
+      uses: google-github-actions/deploy-cloudrun@2028e2d7d30a78c6910e0632e48dd561b064884d # v3
       with:
         service: ${{ inputs.service }}
         region: ${{ inputs.region }}
@@ -1193,7 +1197,7 @@ runs:
     - name: Deploy ${{ inputs.service }}-sync to Cloud Run
       if: ${{ (inputs.cloud_run_service == 'all' || inputs.cloud_run_service == 'backend-sync') && (inputs.integration_only != 'true' && (success())) }}
       id: deploy-backend-sync
-      uses: google-github-actions/deploy-cloudrun@v3
+      uses: google-github-actions/deploy-cloudrun@2028e2d7d30a78c6910e0632e48dd561b064884d # v3
       with:
         service: ${{ inputs.service }}-sync
         region: ${{ inputs.region }}
@@ -1414,7 +1418,7 @@ runs:
     - name: Deploy ${{ inputs.service }}-integration to Cloud Run
       if: ${{ (inputs.cloud_run_service == 'all' || inputs.cloud_run_service == 'backend-integration') && (inputs.integration_only != 'true' && (inputs.integration_canary != 'true')) }}
       id: deploy-backend-integration
-      uses: google-github-actions/deploy-cloudrun@v3
+      uses: google-github-actions/deploy-cloudrun@2028e2d7d30a78c6910e0632e48dd561b064884d # v3
       with:
         service: ${{ inputs.service }}-integration
         region: ${{ inputs.region }}
@@ -1734,7 +1738,7 @@ runs:
     - name: Install Helm
       if: >-
         ${{ inputs.integration_only != 'true' && (inputs.deploy_profile == 'auto-dev' || inputs.deploy_targets == 'all') }}
-      uses: azure/setup-helm@v5
+      uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
 
     - name: Apply non-secret backend runtime config
       if: >-
@@ -1859,6 +1863,25 @@ runs:
           test "$(gcloud run services describe backend-integration --project=${{ inputs.project_id }} --region=${{ inputs.region }} --format='value(status.latestCreatedRevisionName)')" = "${{ steps.capture-backend-integration-revision.outputs.revision }}"
         fi
 
+    - name: Set up uv for production Python route inventory
+      if: ${{ inputs.runtime_env == 'prod' }}
+      uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
+      with:
+        version: "0.11.13"
+        enable-cache: false
+
+    - name: Require live Python route coverage before production traffic
+      if: ${{ inputs.runtime_env == 'prod' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        # Export from the admitted runtime checkout, enforce with workflow-owned controls.
+        chart="$GITHUB_WORKSPACE/.deploy-control/apid"
+        OMI_ROLE=all backend/scripts/openapi_runner.sh "$GITHUB_WORKSPACE/backend-go/tools/routeburndown/python_routes.py" > "$RUNNER_TEMP/python.json"
+        map="$(jq -er .urlMap "$chart/canary.json")"
+        gcloud compute url-maps describe "$map" --global --project based-hardware --format=json > "$RUNNER_TEMP/url-map.json"
+        python3 "$chart/wave_plan.py" guard-python "$RUNNER_TEMP/url-map.json" "$RUNNER_TEMP/python.json"
+
     - name: Stage integration-only traffic and persist verified hold
       if: ${{ (inputs.cloud_run_service == 'all' || inputs.cloud_run_service == 'backend-integration') && (inputs.integration_only == 'true') }}
       shell: bash
@@ -1958,7 +1981,7 @@ runs:
     - name: Persist completed bound promotion receipt
       id: persist-bound-promotion-receipt
       if: ${{ always() && inputs.selected_split_binding != '' && steps.shift-cloud-run-traffic.outputs.promoted == 'true' }}
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:
         name: backend-holdback-promotion-${{ github.run_id }}-${{ github.run_attempt }}
         path: ${{ runner.temp }}/backend-holdback-promotion.json
@@ -2299,7 +2322,7 @@ runs:
 
     - name: Upload verified Cloud Run selection custody
       if: ${{ success() && steps.verify-serving-release-vector.outcome == 'success' }}
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:
         name: cloud-run-selection-${{ github.run_id }}-${{ github.run_attempt }}
         path: artifacts/cloud-run-selection.json
@@ -2307,7 +2330,7 @@ runs:
 
     - name: Upload backend release-vector evidence
       if: always()
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:
         name: ${{ inputs.deploy_profile == 'auto-dev' && format('dev-backend-deployment-acceptance-{0}', github.run_id) || format('backend-deployment-evidence-{0}-{1}', github.run_id, github.run_attempt) }}
         path: |

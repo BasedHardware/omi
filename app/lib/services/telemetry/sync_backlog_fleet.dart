@@ -191,13 +191,13 @@ class SyncBacklogFleet with WidgetsBindingObserver {
       if (capturedRing != null && ring!.status == DeviceConnectionState.connected) {
         final info = capturedRing.info;
         final codec = ring.fleetRingCodec;
-        final frames = codec == null || info.packetSize != RingProtocol.recordSize
+        final frames = codec == null || ringId == null || info.packetSize != RingProtocol.recordSize
             ? null
-            : RingProtocol.audioPayloadBytes ~/ (codec.getFramesLengthInBytes() + 1);
+            : _syncs.ring.estimatedRingFrames(ringId, info, codec);
         if (info.unreadPackets == 0) {
           values['on_device_audio_seconds'] = 0;
         } else if (codec != null && frames != null && frames > 0) {
-          values['on_device_audio_seconds'] = info.unreadPackets * frames / codec.getFramesPerSecond();
+          values['on_device_audio_seconds'] = frames / codec.getFramesPerSecond();
         }
         if (info.packetSize > 0) values['on_device_bytes'] = info.unreadPackets * info.packetSize;
         values['ring'] = {

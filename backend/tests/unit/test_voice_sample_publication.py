@@ -24,7 +24,7 @@ def test_teaching_embedding_uses_private_result(world, monkeypatch):
         world.store.rows[pool.CONV_PATH]['deleted'] = True
         return httpx.Response(200, json=[1, 0], request=httpx.Request('POST', 'https://example.invalid'))
 
-    monkeypatch.setattr(speaker_embedding.httpx, 'post', post)
+    monkeypatch.setattr(speaker_embedding, 'get_stt_sync_client', lambda: Mock(post=post))
     assert pool.teach() == 'error'
     put.assert_not_called()
 

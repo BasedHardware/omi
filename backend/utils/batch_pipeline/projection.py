@@ -40,7 +40,6 @@ from config.batch_pipeline import (
     silence_read_skip_enabled,
 )
 from config.record_latency import recent_native_record
-from config.reliability_experiments import enabled as experiment
 from database import batch_pipeline_projection_release as projection_release
 from database.batch_pipeline_projection import ProjectionBlocked, ProjectionReplay, ProjectionStore
 from database.batch_pipeline_projection_hold import note_deleted_output
@@ -435,9 +434,7 @@ class Projector:
     def owes_followups(self) -> bool:
         """Walk-owed or queued follow-ups are waiting even if no async row was seen this pass."""
         f = self.followups
-        return bool(self.chain_followups) or bool(
-            f is not None and (f.owed or f.pending or f.targeted_pending or f.recent_pending)
-        )
+        return bool(self.chain_followups) or bool(f is not None and (f.owed or f.pending or f.targeted_pending))
 
     @property
     def owes_drains(self) -> bool:
@@ -488,7 +485,7 @@ class Projector:
                 raise ProjectionBlocked('projection assignment claim busy')
             return self._assign(segment_id, job, entry, binding, finish=False, hint=hint)
 
-    async def start_followups(self, priority=(), *, discover=True, include_walk=False, recent=False):
+    async def start_followups(self, priority=(), *, discover=True, include_walk=False):
         # Imported lazily: the synchronous worker seam remains lightweight.
         from utils.batch_pipeline.projection_followup import ProjectionFollowups
 
@@ -500,7 +497,7 @@ class Projector:
             )
         if not discover and include_walk:
             priority, tail = (*priority, *tail), ()
-        await self.followups.schedule(priority, tail=tail, discover=discover, **({'recent': True} if recent else {}))
+        await self.followups.schedule(priority, tail=tail, discover=discover)
 
     def project(self, segment_id: str) -> dict | None:
         return self._project_read(segment_id, *self.store.read(segment_id))
@@ -1048,7 +1045,7 @@ class Projector:
     def _observe_committed_part(self, item, entry, binding, index, part, assigned, receipt, job, session):
         record_labels(assigned[2])
         capture_latency.observe(item, binding.owner_id, self.clock(), job)
-        commit_to_text.observe(entry, job, binding.owner_id, self.clock())
+        commit_to_text.observe(entry, job, self.clock())
         tail_priority_metrics.observe_text(item, self.clock, job, session)
         try:
             if assigned[2]:
@@ -1220,10 +1217,9 @@ class Projector:
                         incoming['_sync_lineage_eligible'] = True
                     from utils.capture.batch_coverage import admit_projection, record_projection
 
-                    if experiment('batch_frame_outcomes', binding.owner_id):
-                        # Experiment batch_frame_outcomes: where this part's segments lie on the
-                        # unit's sample clock, taken before coverage admission can drop any.
-                        frame_spans = frame_outcomes.segment_samples(incoming, item.capture_at)
+                    # Where this part's segments lie on the unit's sample clock, taken before
+                    # coverage admission can drop any.
+                    frame_spans = frame_outcomes.segment_samples(incoming, item.capture_at)
                     admit_projection(binding.owner_id, incoming, manifest, capture_at=item.capture_at)
                     session.incoming_segment_count = len(incoming['transcript_segments'])
                     session.content_assignment = True  # prepare reads the owner's sync: playback gate
@@ -1298,19 +1294,18 @@ class Projector:
                         )
                         self._observe_committed_part(item, entry, binding, index, part, assigned, receipt, job, session)
                         wal_pair_sample.observe_commit(hint, context, session, manifest, receipt, assigned, entry)
-                if experiment('batch_frame_outcomes', binding.owner_id):
-                    # Experiment batch_frame_outcomes: this part settled above (assigned, or empty),
-                    # so record its text spans for the upload's status. Best-effort and after the
-                    # commit: a replay, hold or supersession leaves no record, hence no verdict.
-                    frame_outcomes.record_part(
-                        self.store,
-                        binding,
-                        item,
-                        entry,
-                        index,
-                        len(parts),
-                        frame_spans if part_payload['words'] else [],
-                    )
+                # This part settled above (assigned, or empty), so record its text spans for the
+                # upload's status. Best-effort and after the commit: a replay, hold or supersession
+                # leaves no record, hence no verdict.
+                frame_outcomes.record_part(
+                    self.store,
+                    binding,
+                    item,
+                    entry,
+                    index,
+                    len(parts),
+                    frame_spans if part_payload['words'] else [],
+                )
             except ProjectionReplay as replay:
                 receipt = replay.receipt
             except ProjectionGenerationAmbiguous:

@@ -1649,15 +1649,16 @@
     "@searchingForDevices": {
         "description": "Status text while scanning for Bluetooth devices"
     },
-    "devicesFoundNearby": "{count} {count, plural, =1{DEVICE} other{DEVICES}} FOUND NEARBY",
+    "devicesFoundNearby": "{count} {count, plural, =1{device} other{devices}} nearby",
     "@devicesFoundNearby": {
         "placeholders": {
             "count": {
                 "type": "int"
             }
-        }
+        },
+        "description": "Number of nearby devices found during pairing"
     },
-    "pairingSuccessful": "PAIRING SUCCESSFUL",
+    "pairingSuccessful": "You're connected!",
     "errorConnectingAppleWatch": "Error connecting to Apple Watch: {error}",
     "@errorConnectingAppleWatch": {
         "placeholders": {
@@ -1698,9 +1699,9 @@
     "@backgroundActivity": {
         "description": "Title for background activity permission"
     },
-    "backgroundActivityDesc": "So Omi keeps capturing when the screen is off or you switch apps.",
+    "backgroundActivityDesc": "Omi can keep recording when your screen is off or you use another app.",
     "@backgroundActivityDesc": {
-        "description": "Description for background activity permission"
+        "description": "Background recording permission explanation"
     },
     "locationAccess": "Location access",
     "@locationAccess": {
@@ -1840,9 +1841,9 @@
     "@enterYourName": {
         "description": "Hint text for name input field"
     },
-    "speakTranscribeSummarize": "Speak. Transcribe. Summarize.",
+    "speakTranscribeSummarize": "You talk. Omi takes notes.",
     "@speakTranscribeSummarize": {
-        "description": "Tagline or slogan on the welcome/auth screen"
+        "description": "Sign-in headline"
     },
     "signInWithApple": "Sign in with Apple",
     "@signInWithApple": {
@@ -1872,33 +1873,33 @@
     "@appleWatchSetup": {
         "description": "Title for Apple Watch setup page"
     },
-    "permissionRequestedExclaim": "Permission Requested!",
+    "permissionRequestedExclaim": "Back to your Apple Watch",
     "@permissionRequestedExclaim": {
-        "description": "Title when permission has been requested"
+        "description": "Title after requesting microphone access"
     },
-    "microphonePermission": "Microphone Permission",
+    "microphonePermission": "Let Omi hear you",
     "@microphonePermission": {
-        "description": "Title for microphone permission section"
+        "description": "Apple Watch setup microphone permission title"
     },
-    "permissionGrantedNow": "Permission granted! Now:\n\nOpen the Omi app on your watch and tap \"Continue\" below",
+    "permissionGrantedNow": "Open Omi on your Apple Watch, then tap Continue here.",
     "@permissionGrantedNow": {
-        "description": "Instructions after permission is granted"
+        "description": "Return to the watch after the iPhone permission prompt"
     },
-    "needMicrophonePermission": "We need microphone permission.\n\n1. Tap \"Grant Permission\"\n2. Allow on your iPhone\n3. Watch app will close\n4. Reopen and tap \"Continue\"",
+    "needMicrophonePermission": "Omi needs microphone access to record conversations. Tap Continue, then choose whether to allow access on your iPhone. If Omi closes on your watch, open it again.",
     "@needMicrophonePermission": {
-        "description": "Instructions for granting microphone permission"
+        "description": "Apple Watch microphone prompt instructions. Match the Continue button label."
     },
-    "grantPermissionButton": "Grant Permission",
+    "grantPermissionButton": "Continue",
     "@grantPermissionButton": {
-        "description": "Button to request permission"
+        "description": "Button before requesting microphone access during Apple Watch setup"
     },
     "needHelp": "Need Help?",
     "@needHelp": {
         "description": "Link to help dialog"
     },
-    "troubleshootingSteps": "Troubleshooting:\n\n1. Ensure Omi is installed on your watch\n2. Open the Omi app on your watch\n3. Look for the permission popup\n4. Tap \"Allow\" when prompted\n5. App on your watch will close - reopen it\n6. Come back and tap \"Continue\" on your iPhone",
+    "troubleshootingSteps": "Install and open Omi on your watch. Allow microphone access if you want to record. If the app closes, reopen it. Then tap Continue on your iPhone.",
     "@troubleshootingSteps": {
-        "description": "Troubleshooting instructions for watch setup"
+        "description": "Apple Watch setup help dialog"
     },
     "@gotIt": {
         "description": "Button to dismiss explanation"
@@ -1907,35 +1908,19 @@
     "@recordingStartedSuccessfully": {
         "description": "Success message"
     },
-    "permissionNotGrantedYet": "Permission not granted yet. Please make sure you allowed microphone access and reopened the app on your watch.",
+    "permissionNotGrantedYet": "Omi still needs microphone access. Check your settings, then reopen Omi on your watch.",
     "@permissionNotGrantedYet": {
-        "description": "Error message when permission is missing"
+        "description": "Microphone access still missing during Apple Watch setup"
     },
-    "errorRequestingPermission": "Error requesting permission: {error}",
-    "@errorRequestingPermission": {
-        "description": "Error message for permission request failure",
-        "placeholders": {
-            "error": {
-                "type": "String"
-            }
-        }
-    },
-    "errorStartingRecording": "Error starting recording: {error}",
-    "@errorStartingRecording": {
-        "description": "Error message for recording start failure",
-        "placeholders": {
-            "error": {
-                "type": "String"
-            }
-        }
-    },
+    "errorRequestingPermission": "We couldn't ask for microphone access. Try again.",
+    "errorStartingRecording": "We couldn't check your Apple Watch connection. Try again.",
     "selectPrimaryLanguage": "Select your primary language",
     "@selectPrimaryLanguage": {
         "description": "Title for language selection dialog"
     },
-    "languageBenefits": "Omi uses this language for transcription, summaries, and memories.",
+    "languageBenefits": "Omi will write down what you say and create summaries and memories in this language.",
     "@languageBenefits": {
-        "description": "Explanation of why language selection matters"
+        "description": "Primary language selection explanation"
     },
     "@searchLanguageHint": {
         "description": "Hint text for language search"
@@ -6009,17 +5994,17 @@
     "@iveInstalledAndOpenedTheApp": {
         "description": "Button text confirming user has installed and opened the app"
     },
-    "unableToOpenWatchApp": "Unable to open Apple Watch app. Please manually open the Watch app on your Apple Watch and install Omi from the \"Available Apps\" section.",
+    "unableToOpenWatchApp": "Open the Watch app on your iPhone. Find Omi under Available Apps and tap Install.",
     "@unableToOpenWatchApp": {
-        "description": "Error message when Watch app cannot be opened automatically"
+        "description": "Manual installation instructions when the iPhone Watch app cannot open"
     },
     "appleWatchConnectedSuccessfully": "Apple Watch connected successfully!",
     "@appleWatchConnectedSuccessfully": {
         "description": "Success message when Apple Watch connects"
     },
-    "appleWatchNotReachable": "Apple Watch still not reachable. Please make sure the Omi app is open on your watch.",
+    "appleWatchNotReachable": "We couldn't connect to your Apple Watch. Open Omi on your watch and try again.",
     "@appleWatchNotReachable": {
-        "description": "Error message when Apple Watch is not reachable"
+        "description": "Apple Watch connection failure"
     },
     "errorCheckingConnection": "Error checking connection: {error}",
     "@errorCheckingConnection": {
@@ -11122,9 +11107,9 @@
     "@deviceOnboardingAskQuestionSubtitle": {
         "description": "Tutorial step 2 subtitle — instructions for the single-press ask-a-question flow"
     },
-    "deviceOnboardingProcessingQuestion": "Processing your question…",
+    "deviceOnboardingProcessingQuestion": "Thinking…",
     "@deviceOnboardingProcessingQuestion": {
-        "description": "Tutorial step 2 status while the spoken question is processed by the AI"
+        "description": "Progress while Omi answers the tutorial question"
     },
     "deviceOnboardingListening": "Listening…",
     "@deviceOnboardingListening": {
@@ -11178,9 +11163,9 @@
     "@deviceRecordingAutomaticHint": {
         "description": "Omi pendant tutorial, recording choice. Double tap means two presses of the physical button."
     },
-    "deviceRecordingChoiceFailed": "Couldn’t confirm the recording state. Check your connection and try again.",
+    "deviceRecordingChoiceFailed": "We couldn't confirm whether Omi is recording. Check your connection and try again.",
     "@deviceRecordingChoiceFailed": {
-        "description": "Omi pendant tutorial, recording choice. Double tap means two presses of the physical button."
+        "description": "Recording choice confirmation failed during setup"
     },
     "deviceRecordingChoiceTitle": "When should Omi record?",
     "@deviceRecordingChoiceTitle": {
@@ -14581,9 +14566,9 @@
             }
         }
     },
-    "findDeviceNoneTitle": "No Omi Found",
+    "findDeviceNoneTitle": "We couldn't find your Omi",
     "@findDeviceNoneTitle": {
-        "description": "Title of the find-device screen after a scan ended with nothing found (Title Case)."
+        "description": "Empty device search title"
     },
     "findDeviceNoneMessage": "Turn it on and hold it near your phone.",
     "@findDeviceNoneMessage": {
@@ -16022,7 +16007,7 @@
     "pairingBluetoothPermission": "Allow Bluetooth access for Omi in Settings, then try again.",
     "pairingNearbyPermission": "Allow Nearby devices access for Omi in Settings, then try again.",
     "pairingLocationPermission": "Allow location access for Omi in Settings so this phone can find your device, then try again.",
-    "pairingNotFoundOrDropped": "Couldn't reach your Omi. Make sure it's charged, close to your phone, and its light is blinking, then try again.",
+    "pairingNotFoundOrDropped": "Check that your Omi is charged and its light is red. Hold it near your phone and try again.",
     "pairingBondRecovery": "Forget Omi in your phone’s Bluetooth settings, then try pairing again.",
     "pairingHowTo": "How to pair",
     "firstCaptureWatchInstructions": "Open Omi on your Apple Watch and tap Record. Allow microphone access if asked. Your capture will sync to Omi on this phone.",
@@ -17639,9 +17624,9 @@
             }
         }
     },
-    "pairingPowerOnTitle": "Power on your Omi",
+    "pairingPowerOnTitle": "Turn on your Omi",
     "@pairingPowerOnTitle": {
-        "description": "Pocket onboarding arm: pairingPowerOnTitle"
+        "description": "Device pairing instruction title"
     },
     "pairingPowerOnSubtitle": "Press the button once and keep it near your phone.",
     "@pairingPowerOnSubtitle": {
@@ -19560,7 +19545,7 @@
     "@permissionPrimingLocationTitle": {
         "description": "Title of the first-run screen that asks to allow location access."
     },
-    "permissionPrimingLocationBody": "Omi notes where each conversation happened, so you can find it later by place. You can change this anytime in Settings.",
+    "permissionPrimingLocationBody": "Omi uses your location to note where conversations happened and to give local answers in chat (like weather and nearby places) using AI and web search. You can change this anytime in Settings.",
     "@permissionPrimingLocationBody": {
         "description": "Body of the first-run location permission screen: why Omi uses location."
     },
@@ -19596,6 +19581,18 @@
     "@pairingConnected": {
         "description": "Status on the pairing screen once the Omi is connected."
     },
+    "pairingEmptyWake": "No light? Press Omi's button once. Still off? Charge it.",
+    "@pairingEmptyWake": {
+        "description": "First check after the iPhone pairing sheet showed no devices. Omi is the pendant."
+    },
+    "pairingEmptyBlue": "Blue light? Disconnect Omi from your other phone.",
+    "@pairingEmptyBlue": {
+        "description": "A blue light means the Omi pendant is already connected."
+    },
+    "pairingEmptyRed": "Steady or blinking red? Hold Omi close to your iPhone.",
+    "@pairingEmptyRed": {
+        "description": "Both red light patterns mean the Omi pendant is ready to pair."
+    },
     "pairingClosedCheckLight": "No light? Press the button once to turn it on.",
     "@pairingClosedCheckLight": {
         "description": "Checklist line 1 under 'The pairing window was closed.' Only for a pendant showing no light (off): one short press turns it on. Never tell people to hold the button: a 3-second hold powers Omi off."
@@ -19608,9 +19605,9 @@
     "@pairingClosedCheckNear": {
         "description": "Third checklist line after the pairing window closes. Asks the user to move their device near the phone before retrying."
     },
-    "pairingPickerClosed": "The pairing window was closed.",
+    "pairingPickerClosed": "No device selected.",
     "@pairingPickerClosed": {
-        "description": "Status on the pairing screen after the user closed the system accessory picker without choosing a device."
+        "description": "Device picker dismissed"
     },
     "pairingReadyTitle": "Your Omi is ready",
     "@pairingReadyTitle": {
@@ -19672,9 +19669,9 @@
     "@pairingConnectFailed": {
         "description": "Shown on the pairing screen when the picked device did not connect."
     },
-    "pairingPickerUnavailable": "The pairing window couldn't open. Try again in a moment.",
+    "pairingPickerUnavailable": "We couldn't start connecting. Try again in a moment.",
     "@pairingPickerUnavailable": {
-        "description": "Status line when Apple's accessory sheet (the system window for choosing a wearable to pair) could not be shown. A Try Again button follows."
+        "description": "Device picker could not open"
     },
     "pairingSetupFailed": "Setup didn't finish. Keep your device close to your phone and try again.",
     "@pairingSetupFailed": {
@@ -20011,9 +20008,9 @@
     "@pairingStillConnecting": {
         "description": "Status line on the pairing screen when connecting to the picked Omi takes longer than about 20 seconds."
     },
-    "pairingSwitchingDevice": "Stopping this device…",
+    "pairingSwitchingDevice": "Ending this connection…",
     "@pairingSwitchingDevice": {
-        "description": "Status line on the pairing screen right after the user chose a different device while one was still connecting; the device picker opens next."
+        "description": "Progress while switching devices"
     },
     "pairingHelpTitle": "Pairing help",
     "@pairingHelpTitle": {
@@ -20231,9 +20228,9 @@
     "@pairingPairNewDevice": {
         "description": "Button: open Apple's accessory picker for a device not set up yet"
     },
-    "pairingNewDeviceHint": "Devices already set up on this phone are listed above and won't appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.",
+    "pairingNewDeviceHint": "Already connected before? Choose it above. For a new device, turn it on and hold it near your phone.",
     "@pairingNewDeviceHint": {
-        "description": "Pairing screens (Connect page and onboarding, iOS): hint under the 'Pair a New Device' button, shown while the 'Your devices' list is above it. Apple's pairing sheet hides devices already set up on this phone, so they must be picked from the list; any other device is turned on, held close, then paired."
+        "description": "Hint below the list of previously connected devices"
     },
     "voiceSetupTitle": "Teach Omi to recognize voices",
     "@voiceSetupTitle": {
@@ -22797,9 +22794,9 @@
     "@freshNotificationsOffTitle": {
         "description": "Connect-first onboarding"
     },
-    "freshNotificationsOffBody": "You won't know when a summary or a task is ready.",
+    "freshNotificationsOffBody": "You won't get alerts when summaries or tasks are ready.",
     "@freshNotificationsOffBody": {
-        "description": "Connect-first onboarding"
+        "description": "Notification opt-out warning"
     },
     "freshLocationOffTitle": "Location is off",
     "@freshLocationOffTitle": {
@@ -22813,9 +22810,9 @@
     "@freshTurnOnInSettings": {
         "description": "Connect-first onboarding"
     },
-    "freshContinueWithout": "Continue Without",
+    "freshContinueWithout": "Continue Anyway",
     "@freshContinueWithout": {
-        "description": "button: go on without the permission (Title Case in English)"
+        "description": "Button to proceed without optional permissions"
     },
     "freshMoreLanguages": "More languages",
     "@freshMoreLanguages": {
@@ -22869,17 +22866,17 @@
     "@freshKickerPower": {
         "description": "small label: turning the device on and off"
     },
-    "freshTurnOffTitle": "Let's teach you how to turn off your Omi",
+    "freshTurnOffTitle": "Turn off your Omi",
     "@freshTurnOffTitle": {
-        "description": "Connect-first onboarding"
+        "description": "Power cycle tutorial first step"
     },
     "freshTurnOffDetail": "The light goes off and Omi turns off",
     "@freshTurnOffDetail": {
         "description": "the pendant's light"
     },
-    "freshTurnOnTitle": "Let's teach you how to turn on your Omi",
+    "freshTurnOnTitle": "Turn your Omi back on",
     "@freshTurnOnTitle": {
-        "description": "Connect-first onboarding"
+        "description": "Power cycle tutorial title after turning off"
     },
     "freshTurnOnPress": "Press the button once",
     "@freshTurnOnPress": {
@@ -23326,5 +23323,117 @@
                 "type": "String"
             }
         }
+    },
+    "batteryAfterFirstCharge": "Battery shows after first charge (~20–30 min)",
+    "@batteryAfterFirstCharge": {
+        "description": "Single-sentence status line in Device Settings when a newly paired Omi pendant has not yet produced a reliable battery reading and is not currently charging."
+    },
+    "batteryChargingFirstReading": "Battery charging · reading in ~20–30 min",
+    "@batteryChargingFirstReading": {
+        "description": "Single-sentence status line in Device Settings while a newly paired Omi pendant is on its first charge before its battery percentage becomes reliable."
+    },
+    "batteryFirstChargeSheetTitle": "Battery reading",
+    "@batteryFirstChargeSheetTitle": {
+        "description": "Title of the bottom sheet explaining why a newly paired Omi pendant's battery reading is hidden until its first charge."
+    },
+    "batteryFirstChargeSheetBody": "Your Omi's battery percentage becomes reliable after its first charge. Before then, we hide it so you don't see an inaccurate number.",
+    "@batteryFirstChargeSheetBody": {
+        "description": "Main explanation paragraph in the bottom sheet opened when tapping the hidden Battery stat for a newly paired Omi pendant."
+    },
+    "batteryFirstChargeReliableLabel": "Reliable reading",
+    "@batteryFirstChargeReliableLabel": {
+        "description": "Label for the estimated time on the charger before a newly paired Omi pendant shows a reliable battery percentage."
+    },
+    "batteryFirstChargeReliableValue": "About 20–30 minutes on the charger",
+    "@batteryFirstChargeReliableValue": {
+        "description": "Value showing the typical charging duration before a newly paired Omi pendant reports a reliable battery percentage."
+    },
+    "batteryFirstChargeFullLabel": "Full charge",
+    "@batteryFirstChargeFullLabel": {
+        "description": "Label for the estimated full-charge duration of an Omi pendant."
+    },
+    "batteryFirstChargeFullValue": "About 45–60 minutes",
+    "@batteryFirstChargeFullValue": {
+        "description": "Value showing the typical full-charge duration of an Omi pendant."
+    },
+    "batteryFirstChargeUnplugTip": "While charging, the reading may stay hidden until you briefly take Omi off the charger.",
+    "@batteryFirstChargeUnplugTip": {
+        "description": "Additional tip shown in the first-charge battery sheet for firmware versions (3.0.24 and 3.0.26) that freeze a low battery percentage while docked."
+    },
+    "useLocationInChat": "Use location in chat",
+    "@useLocationInChat": {
+        "description": "Settings toggle label enabling device location in Omi chat."
+    },
+    "useLocationInChatDesc": "Share your location with Omi chat and web search for local answers like weather and nearby places.",
+    "@useLocationInChatDesc": {
+        "description": "Settings toggle subtitle explaining how chat uses device location."
+    },
+    "pairingTurnBluetoothOn": "Turn Bluetooth On",
+    "@pairingTurnBluetoothOn": {
+        "description": "Android pairing screen. Button opening the Android Bluetooth enable dialog."
+    },
+    "pairingAndroidBluetoothOff": "Bluetooth is off. Turn it on to find your Omi.",
+    "@pairingAndroidBluetoothOff": {
+        "description": "Android pairing screen. Shown when the phone radio is off."
+    },
+    "pairingBluetoothWaiting": "Omi will search as soon as Bluetooth is ready.",
+    "@pairingBluetoothWaiting": {
+        "description": "Android pairing screen. Shown during a Bluetooth power transition."
+    },
+    "pairingBluetoothUnavailable": "Check your phone’s Bluetooth settings and try again.",
+    "@pairingBluetoothUnavailable": {
+        "description": "Android pairing screen. Shown if the Bluetooth scanner cannot be used."
+    },
+    "pairingNearbyDevices": "Allow Nearby Devices",
+    "@pairingNearbyDevices": {
+        "description": "Android pairing headline asking for the Android 12+ Nearby Devices permission."
+    },
+    "pairingNearbyReason": "Omi needs this permission to find and connect to your wearable.",
+    "@pairingNearbyReason": {
+        "description": "Android pairing screen. Why Android 12+ needs Nearby Devices permission, before the system dialog."
+    },
+    "pairingLocationReason": "This version of Android needs Location access to find your Omi.",
+    "@pairingLocationReason": {
+        "description": "Android pairing screen. Why Android 11 and older need Location permission for Bluetooth discovery."
+    },
+    "pairingNearbySettings": "In Settings, tap Permissions and allow Nearby Devices for Omi.",
+    "@pairingNearbySettings": {
+        "description": "Android pairing screen. Recovery when Android no longer prompts for Nearby Devices."
+    },
+    "pairingLocationSettings": "In Settings, tap Permissions and allow Location for Omi while using the app.",
+    "@pairingLocationSettings": {
+        "description": "Android pairing screen. Recovery when Android no longer prompts for Location."
+    },
+    "pairingBluetoothOffTitle": "Turn on Bluetooth",
+    "@pairingBluetoothOffTitle": {
+        "description": "Android pairing screen headline about the phone’s Bluetooth state."
+    },
+    "pairingBluetoothWaitingTitle": "Waiting for Bluetooth",
+    "@pairingBluetoothWaitingTitle": {
+        "description": "Android pairing screen headline about the phone’s Bluetooth state."
+    },
+    "pairingBluetoothUnavailableTitle": "Bluetooth unavailable",
+    "@pairingBluetoothUnavailableTitle": {
+        "description": "Android pairing screen headline about the phone’s Bluetooth state."
+    },
+    "@errorRequestingPermission": {
+        "description": "Apple Watch setup failed to request microphone access"
+    },
+    "@errorStartingRecording": {
+        "description": "Apple Watch permission and connectivity check failed"
+    },
+    "setupGetOmiDevice": "Get an Omi",
+    "@setupGetOmiDevice": {
+        "description": "Button to shop for an Omi device during setup"
+    },
+    "@pairingSuccessful": {
+        "description": "Pairing success message"
+    },
+    "@pairingNotFoundOrDropped": {
+        "description": "Device pairing recovery instructions"
+    },
+    "pairingErrorTryAgain": "We couldn't connect. Let's try again.",
+    "@pairingErrorTryAgain": {
+        "description": "Unknown device pairing failure"
     }
 }

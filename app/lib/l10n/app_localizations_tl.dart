@@ -1734,14 +1734,14 @@ class AppLocalizationsTl extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'DEVICES',
-      one: 'DEVICE',
+      other: 'device',
+      one: 'device',
     );
-    return '$count $_temp0 NAHANAP SA MALAPIT';
+    return 'May $count $_temp0 sa malapit';
   }
 
   @override
-  String get pairingSuccessful => 'SUCCESSFUL NA PAIRING';
+  String get pairingSuccessful => 'Nakakonekta ka na!';
 
   @override
   String errorConnectingAppleWatch(String error) {
@@ -1775,7 +1775,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get backgroundActivityDesc =>
-      'Para patuloy na mag-record ang Omi kapag naka-off ang screen o lumipat ka ng app.';
+      'Maaaring magpatuloy ang Omi sa pag-record kahit naka-off ang screen mo o gumagamit ka ng ibang app.';
 
   @override
   String get locationAccess => 'Location access';
@@ -1886,7 +1886,7 @@ class AppLocalizationsTl extends AppLocalizations {
   String get whatsYourName => 'Ano ang iyong pangalan?';
 
   @override
-  String get speakTranscribeSummarize => 'Magsalita. Mag-transcribe. Bumuod.';
+  String get speakTranscribeSummarize => 'Ikaw ang magsasalita. Ang Omi ang magtatala.';
 
   @override
   String get signInWithApple => 'Mag-sign in gamit ang Apple';
@@ -1911,51 +1911,47 @@ class AppLocalizationsTl extends AppLocalizations {
   String get appleWatchSetup => 'Apple Watch Setup';
 
   @override
-  String get permissionRequestedExclaim => 'Ang Pahintulot ay Hiniling!';
+  String get permissionRequestedExclaim => 'Bumalik sa Apple Watch mo';
 
   @override
-  String get microphonePermission => 'Microphone Permission';
+  String get microphonePermission => 'Pakinggan ka ng Omi';
 
   @override
-  String get permissionGrantedNow =>
-      'Ang pahintulot ay nabigyan na! Ngayon:\n\nBuksan ang Omi app sa iyong watch at tapin ang \"Continue\" sa ibaba';
+  String get permissionGrantedNow => 'Buksan ang Omi sa Apple Watch mo, tapos i-tap ang Magpatuloy dito.';
 
   @override
   String get needMicrophonePermission =>
-      'Kailangan namin ng microphone permission.\n\n1. Tapin ang \"Grant Permission\"\n2. Payagan sa iyong iPhone\n3. Ang watch app ay magsasara\n4. Muling buksan at tapin ang \"Continue\"';
+      'Kailangan ng Omi ng access sa microphone para ma-record nito ang mga pag-uusap. I-tap ang Magpatuloy, tapos piliin kung papayagan ang access sa iPhone mo. Kapag nagsara ang Omi sa watch mo, buksan ito muli.';
 
   @override
-  String get grantPermissionButton => 'Bigyan ng Permission';
+  String get grantPermissionButton => 'Magpatuloy';
 
   @override
   String get needHelp => 'Kailangan ng Tulong?';
 
   @override
   String get troubleshootingSteps =>
-      'Troubleshooting:\n\n1. Masiguro na ang Omi ay naka-install sa iyong watch\n2. Buksan ang Omi app sa iyong watch\n3. Hanapin ang permission popup\n4. Tapin ang \"Allow\" kapag hiniling\n5. Ang app sa iyong watch ay magsasara - buksan ito muli\n6. Bumalik at tapin ang \"Continue\" sa iyong iPhone';
+      'I-install at buksan ang Omi sa watch mo. Payagan ang access sa microphone kung gusto mong mag-record. Kapag nagsara ang app, buksan ito ulit. Pagkatapos, i-tap ang Magpatuloy sa iPhone mo.';
 
   @override
   String get recordingStartedSuccessfully => 'Ang recording ay nagsimula na!';
 
   @override
   String get permissionNotGrantedYet =>
-      'Ang pahintulot ay hindi pa nabigyan. Mangyaring masiguro na pinahintulutan mo ang microphone access at muling binuksan ang app sa iyong watch.';
+      'Kailangan pa rin ng Omi ng access sa microphone. Tingnan ang mga setting mo, tapos buksan muli ang Omi sa watch mo.';
 
   @override
-  String errorRequestingPermission(String error) {
-    return 'Error sa hinihiling ng pahintulot: $error';
-  }
+  String get errorRequestingPermission => 'Hindi namin mahingi ang access sa microphone. Subukan ulit.';
 
   @override
-  String errorStartingRecording(String error) {
-    return 'Error sa pagsisimula ng recording: $error';
-  }
+  String get errorStartingRecording => 'Hindi namin ma-check ang koneksyon ng Apple Watch mo. Subukan ulit.';
 
   @override
   String get selectPrimaryLanguage => 'Pumili ng iyong pangunahing wika';
 
   @override
-  String get languageBenefits => 'Ginagamit ng Omi ang wikang ito para sa transcription, buod, at alaala.';
+  String get languageBenefits =>
+      'Itatala ng Omi ang mga sinasabi mo at gagawa ng mga buod at mga alaala sa wikang ito.';
 
   @override
   String get whatsYourPrimaryLanguage => 'Ano ang iyong pangunahing wika?';
@@ -5067,14 +5063,14 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get unableToOpenWatchApp =>
-      'Hindi maaaring buksan ang Apple Watch app. Mangyaring manu-manong buksan ang Watch app sa iyong Apple Watch at i-install ang Omi mula sa \"Available Apps\" section.';
+      'Buksan ang Watch app sa iPhone mo. Hanapin ang Omi sa ilalim ng Available Apps at i-tap ang Install.';
 
   @override
   String get appleWatchConnectedSuccessfully => 'Apple Watch ay matagumpay na konektado!';
 
   @override
   String get appleWatchNotReachable =>
-      'Apple Watch ay hindi pa rin reachable. Mangyaring tiyakin na ang Omi app ay bukas sa iyong watch.';
+      'Hindi nakakonekta sa Apple Watch mo. Buksan ang Omi sa watch mo at subukan ulit.';
 
   @override
   String errorCheckingConnection(String error) {
@@ -9440,7 +9436,7 @@ class AppLocalizationsTl extends AppLocalizations {
       'Pindutin ang button nang isang beses, sabihin ang iyong tanong, pagkatapos ay pindutin muli kapag tapos na';
 
   @override
-  String get deviceOnboardingProcessingQuestion => 'Pinoproseso ang iyong tanong…';
+  String get deviceOnboardingProcessingQuestion => 'Nag-iisip…';
 
   @override
   String get deviceOnboardingListening => 'Nakikinig…';
@@ -9484,7 +9480,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get deviceRecordingChoiceFailed =>
-      'Hindi makumpirma ang status ng pag-record. Tingnan ang koneksyon at subukan ulit.';
+      'Hindi namin makumpirma kung nagma-record ang Omi. Suriin ang koneksyon mo at subukan ulit.';
 
   @override
   String get deviceRecordingChoiceTitle => 'Kailan magre-record ang Omi?';
@@ -12260,7 +12256,7 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
-  String get findDeviceNoneTitle => 'Walang Nahanap na Omi';
+  String get findDeviceNoneTitle => 'Hindi namin mahanap ang Omi mo';
 
   @override
   String get findDeviceNoneMessage => 'I-on ito at hawakan malapit sa iyong telepono.';
@@ -13340,7 +13336,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get pairingNotFoundOrDropped =>
-      'Couldn\'t reach your Omi. Make sure it\'s charged, close to your phone, and its light is blinking, then try again.';
+      'Tiyaking may charge ang Omi mo at pula ang ilaw nito. Hawakan ito malapit sa telepono mo at subukan ulit.';
 
   @override
   String get pairingBondRecovery => 'Forget Omi in your phone’s Bluetooth settings, then try pairing again.';
@@ -16037,7 +16033,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Itinatala ng Omi kung saan naganap ang bawat pag-uusap para mahanap mo ito sa ibang pagkakataon ayon sa lugar. Puwede mo itong baguhin anumang oras sa Mga Setting.';
+      'Ginagamit ng Omi ang iyong lokasyon para itala kung saan naganap ang mga pag-uusap at para magbigay ng mga lokal na sagot sa chat (tulad ng panahon at mga kalapit na lugar) gamit ang AI at web search. Maaari mo itong palitan anumang oras sa Mga Setting.';
 
   @override
   String get permissionPrimingLocationCta => 'Payagan ang lokasyon';
@@ -16064,6 +16060,16 @@ class AppLocalizationsTl extends AppLocalizations {
   String get pairingConnected => 'Nakakonekta';
 
   @override
+  String get pairingEmptyWake =>
+      'Walang ilaw? Pindutin ang button ng Omi nang isang beses. Nakapatay pa rin? I-charge ito.';
+
+  @override
+  String get pairingEmptyBlue => 'Asul na ilaw? I-disconnect ang Omi mula sa iyong iba pang telepono.';
+
+  @override
+  String get pairingEmptyRed => 'Pulang ilaw na nakapirmi o kumikislap? Hawakan ang Omi nang malapit sa iyong iPhone.';
+
+  @override
   String get pairingClosedCheckLight => 'Walang ilaw? Pindutin nang isang beses ang button para buksan ito.';
 
   @override
@@ -16073,7 +16079,7 @@ class AppLocalizationsTl extends AppLocalizations {
   String get pairingClosedCheckNear => 'Ilapit ang iyong device sa telepono, pagkatapos ay subukan muli.';
 
   @override
-  String get pairingPickerClosed => 'Isinara ang window ng pagpapares.';
+  String get pairingPickerClosed => 'Walang napiling device.';
 
   @override
   String get pairingReadyTitle => 'Handa na ang Omi mo';
@@ -16125,8 +16131,7 @@ class AppLocalizationsTl extends AppLocalizations {
       'Hindi makakonekta. Tiyaking pula ang ilaw nito at nasa tabi ito ng iyong telepono, o pumili ng ibang device.';
 
   @override
-  String get pairingPickerUnavailable =>
-      'Hindi mabuksan ang window ng pagpapares. Subukan ulit pagkalipas ng ilang sandali.';
+  String get pairingPickerUnavailable => 'Hindi namin nasimulan ang pagkonekta. Subukan ulit mamaya.';
 
   @override
   String get pairingSetupFailed => 'Hindi natapos ang setup. Ilapit ang device mo sa phone at subukan ulit.';
@@ -16388,7 +16393,7 @@ class AppLocalizationsTl extends AppLocalizations {
       'Kumokonekta pa rin… Tiyaking pula ang ilaw nito at nasa tabi mismo ito ng iyong telepono.';
 
   @override
-  String get pairingSwitchingDevice => 'Ihihinto ang device na ito…';
+  String get pairingSwitchingDevice => 'Tinatapos ang koneksyong ito…';
 
   @override
   String get pairingHelpTitle => 'Tulong sa pagpapares';
@@ -16561,7 +16566,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Ang mga device na naka-set up na sa teleponong ito ay nakalista sa itaas at hindi lalabas kapag magpa-pair ka ng bago. Wala sa listahan? I-on ito, hawakan nang malapit sa iyong telepono, tapos i-pair.';
+      'Nakakonekta na dati? Piliin ito sa itaas. Para sa bagong device, i-on ito at hawakan malapit sa telepono mo.';
 
   @override
   String get voiceSetupTitle => 'Turuan si Omi na kumilala ng mga boses';
@@ -18410,7 +18415,7 @@ class AppLocalizationsTl extends AppLocalizations {
   String get freshNotificationsOffTitle => 'Naka-off ang mga notipikasyon';
 
   @override
-  String get freshNotificationsOffBody => 'Hindi mo malalaman kapag handa na ang buod o gawain.';
+  String get freshNotificationsOffBody => 'Hindi ka makakatanggap ng abiso kapag handa na ang mga buod o gawain.';
 
   @override
   String get freshLocationOffTitle => 'Naka-off ang lokasyon';
@@ -18422,7 +18427,7 @@ class AppLocalizationsTl extends AppLocalizations {
   String get freshTurnOnInSettings => 'I-on sa Settings';
 
   @override
-  String get freshContinueWithout => 'Magpatuloy nang wala ito';
+  String get freshContinueWithout => 'Magpatuloy pa rin';
 
   @override
   String get freshMoreLanguages => 'Iba pang wika';
@@ -18464,13 +18469,13 @@ class AppLocalizationsTl extends AppLocalizations {
   String get freshKickerPower => 'Pag-on at pag-off';
 
   @override
-  String get freshTurnOffTitle => 'Alamin natin kung paano i-off ang Omi mo';
+  String get freshTurnOffTitle => 'I-off ang Omi mo';
 
   @override
   String get freshTurnOffDetail => 'Mamamatay ang ilaw at mag-o-off ang Omi';
 
   @override
-  String get freshTurnOnTitle => 'Alamin natin kung paano i-on ang Omi mo';
+  String get freshTurnOnTitle => 'I-on muli ang Omi mo';
 
   @override
   String get freshTurnOnPress => 'Pindutin ang button nang isang beses';
@@ -18798,4 +18803,86 @@ class AppLocalizationsTl extends AppLocalizations {
   String homeLastUpdated(String time) {
     return 'Huling na-update $time';
   }
+
+  @override
+  String get batteryAfterFirstCharge => 'Magpapakita ang battery pagkatapos ng unang charge (~20–30 min)';
+
+  @override
+  String get batteryChargingFirstReading => 'Nagcha-charge ang battery · may reading sa loob ng ~20–30 min';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Reading ng battery';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Magiging maaasahan ang porsyento ng battery ng iyong Omi pagkatapos ng unang charge nito. Bago pa iyon, itinatago namin ito para hindi mo makita ang numerong hindi tama.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Maaasahang reading';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Humigit-kumulang 20–30 minuto sa charger';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Buong charge';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Humigit-kumulang 45–60 minuto';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Habang nagcha-charge, maaaring manatiling nakatago ang reading hanggang saglit mong alisin ang Omi sa charger.';
+
+  @override
+  String get useLocationInChat => 'Gamitin ang lokasyon sa chat';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Ibahagi ang iyong lokasyon sa Omi chat at web search para sa mga lokal na sagot tulad ng panahon at mga kalapit na lugar.';
+
+  @override
+  String get pairingTurnBluetoothOn => 'I-on ang Bluetooth';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'Naka-off ang Bluetooth. I-on ito para mahanap ang iyong Omi.';
+
+  @override
+  String get pairingBluetoothWaiting => 'Maghahanap agad ang Omi kapag handa na ang Bluetooth.';
+
+  @override
+  String get pairingBluetoothUnavailable => 'Tingnan ang mga setting ng Bluetooth ng iyong telepono at subukan ulit.';
+
+  @override
+  String get pairingNearbyDevices => 'Payagan ang Mga Kalapit na Device';
+
+  @override
+  String get pairingNearbyReason =>
+      'Kailangan ng Omi ang pahintulot na ito para mahanap at ikonekta ang iyong wearable.';
+
+  @override
+  String get pairingLocationReason =>
+      'Kailangan ng bersyon ng Android na ito ng access sa Location para mahanap ang iyong Omi.';
+
+  @override
+  String get pairingNearbySettings =>
+      'Sa Mga Setting, i-tap ang Permissions at payagan ang Mga Kalapit na Device para sa Omi.';
+
+  @override
+  String get pairingLocationSettings =>
+      'Sa Mga Setting, i-tap ang Permissions at payagan ang Location para sa Omi habang ginagamit ang app.';
+
+  @override
+  String get pairingBluetoothOffTitle => 'I-on ang Bluetooth';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'Naghihintay sa Bluetooth';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'Hindi available ang Bluetooth';
+
+  @override
+  String get setupGetOmiDevice => 'Kumuha ng Omi';
+
+  @override
+  String get pairingErrorTryAgain => 'Hindi nakakonekta. Subukan natin ulit.';
 }

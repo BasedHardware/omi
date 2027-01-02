@@ -233,14 +233,18 @@ def traverse_knowledge_graph(
     result.seed_node_ids = _resolve_seed_node_ids(nodes, entity_query)
 
     # Only edge references can contribute to a triple; unrelated corpus rows
-    # cannot affect traversal. Do not truncate references: batch all of them.
-    referenced_ids = (
+    # cannot affect traversal. Never truncate references: refuse over budget.
+    referenced_ids = {
         memory_id
         for edge in edges
         if isinstance((raw_ids := edge.get("memory_ids")), list)
         for memory_id in cast(List[Any], raw_ids)
         if isinstance(memory_id, str)
-    )
+    }
+    if result.seed_node_ids and len(referenced_ids) > MAX_PRODUCT_MEMORY_READ_LIMIT:
+        result.seed_node_ids = []
+        result.skipped_reason = "citation_budget"
+        return result
     allowed_memory_ids = _long_term_memory_ids(uid, referenced_ids, db_client=client) if result.seed_node_ids else set()
     # Select citations before spending the source budget. Firestore returns
     # them unordered, so restore traversal order before picking the first 100.
@@ -315,7 +319,7 @@ def _walk(
 
 
 def format_traversal_result(result: TraversalResult) -> str:
-    if result.skipped_reason in {"invalid_uid", "access_unavailable"}:
+    if result.skipped_reason in {"invalid_uid", "access_unavailable", "citation_budget"}:
         return "Knowledge graph traversal is unavailable for this account."
 
     if not result.seed_node_ids:

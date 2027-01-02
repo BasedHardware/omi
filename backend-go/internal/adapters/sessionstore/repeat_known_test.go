@@ -10,12 +10,14 @@ import (
 // C went alone earlier and was skipped as silent, failed for good, or finished as a phone retry that may never be
 // published. Beside a covered B it would keep that result, so the upload is refused and goes whole.
 func TestTrimmedUploadIsRefusedWhenItsNewPieceIsAlreadyKnown(t *testing.T) {
+	t.Parallel()
 	for state, change := range map[string]string{
 		"silent":  ``,
 		"failed":  `state='failed'`,
 		"blocked": `state='complete',settled_at=clock_timestamp(),metadata=metadata||'{"phone_retry":true,"phone_retry_blocked":true}'::jsonb`,
 	} {
 		t.Run(state, func(t *testing.T) {
+			t.Parallel()
 			f := newRepeatFixture(t)
 			whole := repeatChunk(t, repeatOwner, 1000, 1120, "A+B", nil)
 			tail := repeatChunk(t, repeatOwner, 1120, 1180, "C", nil)

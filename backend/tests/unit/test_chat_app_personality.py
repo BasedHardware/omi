@@ -124,12 +124,15 @@ def test_ordinary_chat_app_uses_chat_prompt():
     assert CHAT_APP_MARKER in prompt
 
 
-def test_app_without_prompt_text_falls_back_to_name_and_description():
-    prompt = _prompt(_app(capabilities=("chat",), name="Coach", description="A helpful coach"))
+def test_app_without_prompt_text_keeps_name_and_description_out_of_system_prompt():
+    app = _app(capabilities=("chat",), name="Coach", description="A helpful coach")
+    prompt = _prompt(app)
 
-    instructions = _overlay_instructions(prompt)
-    assert "Name: Coach" in instructions
-    assert "Description: A helpful coach" in instructions
+    assert "<selected_app_instructions>" not in prompt
+    assert "A helpful coach" not in prompt
+    user_turn_block = llm_chat.build_untrusted_context_block(app, [], [])
+    assert '"Coach"' in user_turn_block
+    assert '"A helpful coach"' in user_turn_block
 
 
 def test_app_instructions_cannot_close_the_wrapper_tags():
@@ -181,7 +184,7 @@ def test_core_sections_and_platform_survive_the_overlay():
             platform="ios",
         )
 
-    assert "<user_goals>" in prompt and "Run a 10k" in prompt
+    assert "Run a 10k" not in prompt  # goals ride the quoted user turn, not the system prompt
     assert "<current_context>" in prompt and "Sprint planning" in prompt
     assert "<user_platform>" in prompt
     assert "search_conversations_tool" in prompt
@@ -279,10 +282,8 @@ async def test_agentic_stream_runner_sees_overlay_history_tools_and_scope(capabi
         await callback.end()
 
     with patch.object(agentic, "get_user_timezone", lambda _uid: "UTC"), patch.object(
-        agentic, "get_mobile_city", AsyncMock(return_value=None)
-    ), patch.object(agentic, "load_app_tools", lambda _uid: []), patch.object(
-        agentic, "get_current_datetime_block", lambda _uid, tz=None, location=None: "<dt/>"
-    ), patch.object(
+        agentic, "load_app_tools", lambda _uid: []
+    ), patch.object(agentic, "get_current_datetime_block", lambda _uid, tz=None, location=None: "<dt/>"), patch.object(
         agentic, "_run_openai_agent_stream", runner
     ), patch.object(
         llm_chat, "get_user_name", MagicMock(return_value="Alice")
