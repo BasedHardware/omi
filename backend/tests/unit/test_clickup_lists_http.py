@@ -77,3 +77,14 @@ class ClickUpListsTest(TestCase):
         result = self.pick({'lists': []}, {'folders': folders}, *[{'lists': []}] * 100)
         self.assertEqual(result.status_code, 502)
         self.assertLessEqual(len(self.urls), 12)
+
+    def test_total_pagination_requests_are_capped(self):
+        full_page = {'lists': [{'id': str(i)} for i in range(100)]}
+        folders = [{'id': f'f{i}'} for i in range(10)]
+        result = self.pick(
+            {'lists': []},
+            {'folders': folders},
+            *[full_page] * 60,
+        )
+        self.assertEqual(result.status_code, 502)
+        self.assertLessEqual(len(self.urls), 25)

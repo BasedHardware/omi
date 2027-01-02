@@ -67,12 +67,13 @@ def test_authorize_cookie_is_httponly_and_samesite_strict():
     with _loaded_oauth_router() as (oauth, _firebase_auth, _apps_db):
         client = _client_for(oauth)
         response = client.get('/v1/oauth/authorize', params={'app_id': 'app-1'})
-        for name in ('omi_oauth_csrf', 'omi_oauth_access'):
-            header = next(h for h in response.headers.get_list('set-cookie') if h.startswith(name + '='))
-            assert {'httponly', 'samesite=strict', 'secure', 'max-age=600'} <= set(header.lower().split('; '))
+        set_cookies = response.headers.get_list('set-cookie')
+        header = next(h for h in set_cookies if h.startswith('omi_oauth_csrf='))
+        assert {'httponly', 'samesite=strict', 'secure', 'max-age=600'} <= set(header.lower().split('; '))
+        assert not any(h.startswith('omi_oauth_access=') for h in set_cookies)
 
 
-@pytest.mark.parametrize('scenario', ['changed', 'missing', 'unchanged'])
+@pytest.mark.parametrize('scenario', ['changed', 'missing_digest', 'unchanged'])
 def test_first_install_requires_consented_access(scenario):
     with _loaded_oauth_router() as (oauth, _, apps_db):
         oauth.is_user_app_enabled = lambda *_: False
@@ -80,16 +81,15 @@ def test_first_install_requires_consented_access(scenario):
         apps_db.get_app_by_id_db = lambda app_id: {'id': app_id, 'capabilities': capabilities}
         client = _client_for(oauth)
         csrf, token = _authorize(client)
-        cookies = {'omi_oauth_csrf': csrf}
-        if scenario != 'missing':
-            cookies['omi_oauth_access'] = client.cookies['omi_oauth_access']
+        if scenario == 'missing_digest':
+            csrf = token = 'unsigned-legacy-csrf'
         if scenario == 'changed':
             capabilities.append('memories')
 
         response = client.post(
             '/v1/oauth/token',
             data={'firebase_id_token': 'token', 'app_id': 'app-1', 'csrf_token': token},
-            cookies=cookies,
+            cookies={'omi_oauth_csrf': csrf},
         )
         if scenario == 'unchanged':
             assert response.status_code == 200
@@ -204,7 +204,7 @@ def test_only_an_app_with_a_web_home_address_can_be_allowed(home, allowed):
         response = client.post(
             '/v1/oauth/token',
             data={'firebase_id_token': 'token', 'app_id': 'app-1', 'csrf_token': token},
-            cookies={'omi_oauth_csrf': cookie, 'omi_oauth_access': client.cookies['omi_oauth_access']},
+            cookies={'omi_oauth_csrf': cookie},
         )
         assert response.status_code == (200 if allowed else 400)
         assert bool(enabled) == allowed

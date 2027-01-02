@@ -61,9 +61,8 @@ def _exchange(oauth):
             firebase_id_token='token',
             app_id='app-1',
             state='opaque',
-            csrf_token='matching-csrf-token',
-            oauth_csrf_cookie='matching-csrf-token',
-            oauth_access_cookie=oauth._oauth_access_digest('app-1', set()),
+            csrf_token=f"matching-csrf-token.{oauth._oauth_access_digest('app-1', set())}",
+            oauth_csrf_cookie=f"matching-csrf-token.{oauth._oauth_access_digest('app-1', set())}",
         )
     )
 

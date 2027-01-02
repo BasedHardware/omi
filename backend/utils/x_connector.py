@@ -82,16 +82,13 @@ _STATE_PREFIX = 'x_oauth_state:'
 # disconnect.
 _REGISTRY_COLLECTION = 'x_connector_users'
 _SYNC_JOB_USER_SPACING_SEC = 1.5  # gap between users to stay gentle on X limits
-_SYNC_STALE_AFTER = timedelta(hours=1)  # a `syncing` flag older than this is abandoned
 _SYNC_LOCK_PREFIX = 'x_sync_lock:'
-_SYNC_LOCK_TTL_SECONDS = int(_SYNC_STALE_AFTER.total_seconds())
-_SYNC_LOCK_RENEW_INTERVAL_SECONDS = 300.0
-_RENEW_SYNC_LOCK_LUA = (
-    "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('expire', KEYS[1], ARGV[2]) else return 0 end"
-)
+_SYNC_LOCK_TTL_SECONDS = 3600
 _RELEASE_SYNC_LOCK_LUA = (
     "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
 )
+# Per-(event_loop, uid) singleflight lock to coalesce in-process concurrent token refreshes without polling.
+_refresh_locks: Dict[Tuple[int, str], Tuple[asyncio.Lock, int]] = {}
 
 # Cap how much we pull per sync to stay well within X rate limits.
 MAX_TWEET_PAGES = 4  # ~4 * 100 = up to 400 recent tweets per sync
@@ -323,51 +320,43 @@ async def get_valid_access_token(uid: str) -> Optional[str]:
     if fresh or not integ.get('connected') or not integ.get('refresh_token'):
         return fresh
 
-    key = f'x_connector:refresh_lock:{uid}'
-    owner = secrets.token_hex(16)
-    deadline = asyncio.get_running_loop().time() + 5
+    lock_key = (id(asyncio.get_running_loop()), uid)
+    lock, waiters = _refresh_locks.get(lock_key) or (asyncio.Lock(), 0)
+    _refresh_locks[lock_key] = (lock, waiters + 1)
     try:
-        async with asyncio.timeout_at(deadline):
-            while not await run_blocking(db_executor, redis_db.r.set, key, owner, nx=True, ex=30):
-                await asyncio.sleep(0.1)
-    except Exception as exc:
-        logger.warning('X refresh lock unavailable (error_type=%s)', type(exc).__name__)
-        return _fresh_token(await read())
-
-    try:
-        integ = await read()
-        fresh = _fresh_token(integ)
-        refresh = integ.get('refresh_token')
-        if fresh or not integ.get('connected') or not refresh:
-            return fresh
-        generation = integ.get('connection_generation', 0)
-        context = IntegrationTelemetryContext(integration_name=X, operation='refresh_token', uid=uid)
-        emit_auth_refresh_attempted(context)
-        try:
-            tokens = await _refresh(refresh)
-            if not await run_blocking(db_executor, _persist_refresh, uid, generation, refresh, tokens):
-                if tokens.get('refresh_token'):
-                    await run_blocking(db_executor, _revoke, tokens['refresh_token'])
-                emit_auth_refresh_failed(context, 'connection_changed')
+        async with lock:
+            integ = await read()
+            fresh = _fresh_token(integ)
+            refresh = integ.get('refresh_token')
+            if fresh or not integ.get('connected') or not refresh:
+                return fresh
+            generation = integ.get('connection_generation', 0)
+            context = IntegrationTelemetryContext(integration_name=X, operation='refresh_token', uid=uid)
+            emit_auth_refresh_attempted(context)
+            try:
+                tokens = await _refresh(refresh)
+                if not await run_blocking(db_executor, _persist_refresh, uid, generation, refresh, tokens):
+                    if tokens.get('refresh_token'):
+                        await run_blocking(db_executor, _revoke, tokens['refresh_token'])
+                    # Another worker may have rotated while we refreshed; return its token if still connected.
+                    reread = _fresh_token(await read())
+                    if reread:
+                        emit_auth_refresh_succeeded(context)
+                        return reread
+                    emit_auth_refresh_failed(context, 'connection_changed')
+                    return None
+                emit_auth_refresh_succeeded(context)
+                return tokens['access_token']
+            except Exception as exc:
+                logger.warning('X token refresh failed (error_type=%s)', type(exc).__name__)
+                emit_auth_refresh_failed(context, exc)
                 return None
-            emit_auth_refresh_succeeded(context)
-            return tokens['access_token']
-        except Exception as exc:
-            logger.warning('X token refresh failed (error_type=%s)', type(exc).__name__)
-            emit_auth_refresh_failed(context, exc)
-            return None
     finally:
-        try:
-            await run_blocking(
-                db_executor,
-                redis_db.r.eval,
-                "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0",
-                1,
-                key,
-                owner,
-            )
-        except Exception as exc:
-            logger.warning('X refresh unlock failed (error_type=%s)', type(exc).__name__)
+        cur_lock, cur_waiters = _refresh_locks[lock_key]
+        if cur_waiters <= 1:
+            _refresh_locks.pop(lock_key, None)
+        else:
+            _refresh_locks[lock_key] = (cur_lock, cur_waiters - 1)
 
 
 # ----------------------------------------------------------------------------
@@ -576,37 +565,6 @@ def _acquire_sync_lock(uid: str) -> Optional[str]:
         return None
 
 
-def _renew_sync_lock(uid: str, token: str) -> bool:
-    try:
-        return bool(
-            redis_db.r.eval(_RENEW_SYNC_LOCK_LUA, 1, f'{_SYNC_LOCK_PREFIX}{uid}', token, _SYNC_LOCK_TTL_SECONDS)
-        )
-    except Exception as exc:
-        logger.warning(
-            'x_connector: failed to renew sync lock for uid=%s (error_type=%s)',
-            uid,
-            type(exc).__name__,
-        )
-        return False
-
-
-async def _keep_sync_lock_alive(uid: str, token: str) -> None:
-    """Keep the Redis lease and Firestore sync_started_at fresh while this sync runs."""
-    while True:
-        await asyncio.sleep(_SYNC_LOCK_RENEW_INTERVAL_SECONDS)
-        renewed = await run_blocking(db_executor, _renew_sync_lock, uid, token)
-        if not renewed:
-            return
-        try:
-            await run_blocking(db_executor, _save_sync_state, uid, {'sync_started_at': datetime.now(timezone.utc)})
-        except Exception as exc:
-            logger.warning(
-                'x_connector: failed to refresh sync_started_at for uid=%s (error_type=%s)',
-                uid,
-                type(exc).__name__,
-            )
-
-
 def _release_sync_lock(uid: str, token: str) -> None:
     if not token:
         return
@@ -629,19 +587,11 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
     lock_token = await run_blocking(db_executor, _acquire_sync_lock, uid)
     if lock_token is None:
         return {'success': False, 'skipped': 'in_progress', 'new_posts': 0, 'memories_created': 0}
-    renew_task = asyncio.create_task(_keep_sync_lock_alive(uid, lock_token))
     try:
         integ = await run_blocking(db_executor, users_db.get_integration, uid, INTEGRATION_KEY) or {}
         if integ.get('connected') is False:
             return {'success': False, 'skipped': 'disconnected', 'new_posts': 0, 'memories_created': 0}
         start_gen = int(integ.get('connection_generation') or 0)
-        # A process that dies mid-sync leaves the flag set; measure staleness from
-        # sync_started_at (not updated_at, which token/disconnect writes refresh).
-        sync_started_at = integ.get('sync_started_at') or integ.get('updated_at')
-        if integ.get('syncing') and not (
-            sync_started_at and datetime.now(timezone.utc) - sync_started_at > _SYNC_STALE_AFTER
-        ):
-            return {'success': False, 'skipped': 'in_progress', 'new_posts': 0, 'memories_created': 0}
         # Mark syncing so the desktop can show live progress while this runs in the
         # background (the OAuth callback kicks this off as a background task).
         await run_blocking(
@@ -905,11 +855,6 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
             'memories_created': memories_created,
         }
     finally:
-        renew_task.cancel()
-        try:
-            await renew_task
-        except asyncio.CancelledError:
-            pass
         await run_blocking(db_executor, _release_sync_lock, uid, lock_token)
 
 

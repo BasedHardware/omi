@@ -577,10 +577,10 @@ def _run_calendar_gaps(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) 
     _stub(monkeypatch, google_calendar_router, 'emit_sync_succeeded', lambda *a, **k: None)
     _stub(monkeypatch, google_calendar_router, 'emit_sync_failed', lambda *a, **k: None)
 
-    async def events(**kwargs: Any) -> list:
-        return []
+    async def events(**kwargs: Any) -> tuple[list, bool]:
+        return [], False
 
-    _stub(monkeypatch, google_calendar_router, 'get_google_calendar_events', events)
+    _stub(monkeypatch, google_calendar_router, 'get_google_calendar_events_with_truncation', events)
 
     def call() -> None:
         asyncio.run(google_calendar_router.get_calendar_capture_gaps(start=FROZEN_NOW, end=FROZEN_LATER, uid='u1'))

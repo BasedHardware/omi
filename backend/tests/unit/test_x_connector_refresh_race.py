@@ -58,11 +58,13 @@ async def test_concurrent_refresh_retries_only_firestore(grant, monkeypatch):
     assert [call.kwargs['data']['token'] for call in x.httpx.post.call_args_list] == ['R2']
 
 
-async def test_lock_unavailable_fails_closed(grant, monkeypatch):
+async def test_redis_unavailable_does_not_block_refresh(grant, monkeypatch):
     monkeypatch.setattr(x.redis_db.r, 'set', Mock(side_effect=ConnectionError()))
-    monkeypatch.setattr(x, '_refresh', AsyncMock())
-    assert await x.get_valid_access_token('u') is None
-    x._refresh.assert_not_awaited()
+    refresh = AsyncMock(return_value={'access_token': 'new', 'refresh_token': 'R2'})
+    monkeypatch.setattr(x, '_refresh', refresh)
+    assert await x.get_valid_access_token('u') == 'new'
+    refresh.assert_awaited_once_with('R1')
+    assert grant[KEY]['refresh_token'] == 'R2'
 
 
 async def test_disconnect_rejects_rotation(grant, monkeypatch):

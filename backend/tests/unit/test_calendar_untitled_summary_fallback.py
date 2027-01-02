@@ -45,7 +45,7 @@ def test_capture_gaps_route_reports_unusable_summaries_as_untitled_event():
 
     with (
         patch.object(gc, '_get_google_calendar_token', MagicMock(return_value=('fixture', {'connected': True}))),
-        patch.object(gc, 'get_google_calendar_events', AsyncMock(return_value=events)),
+        patch.object(gc, 'get_google_calendar_events_with_truncation', AsyncMock(return_value=(events, False))),
         patch.object(gc.conversations_db, 'get_conversations', MagicMock(return_value=[])),
     ):
         rows = asyncio.run(gc.get_calendar_capture_gaps(start=WINDOW_START, end=WINDOW_END, uid='uid-1'))

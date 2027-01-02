@@ -58,14 +58,13 @@ router = APIRouter()
 
 
 def _charge_read_quota(app_id: str, uid: str, policy_name: str) -> None:
-    # Per-user first, so a caller already refused there does not spend the app-wide bucket.
-    check_rate_limit_inline(f"app:{app_id}:uid:{uid}", policy_name, fail_closed=True)
-    check_rate_limit_inline(f"app:{app_id}", f"{policy_name}_app", fail_closed=True)
+    # Per-(app, user) quota only, fail-open on transient Redis outages so multi-user apps
+    # are not throttled across users or turned into 503s during Redis blips.
+    check_rate_limit_inline(f"app:{app_id}:uid:{uid}", policy_name)
 
 
 def _charge_write_quota(app_id: str, uid: str, policy_name: str) -> None:
     check_rate_limit_inline(f"{app_id}:{uid}", policy_name, fail_closed=True)
-    check_rate_limit_inline(f"app:{app_id}", f"{policy_name}_app", fail_closed=True)
 
 
 @contextmanager
@@ -315,9 +314,9 @@ def get_conversations_via_integration(
     ),
     max_transcript_segments: int = Query(
         100,
-        ge=0,
+        ge=-1,
         le=1000,
-        description="Maximum number of transcript segments to include per conversation.",
+        description="Maximum number of transcript segments to include per conversation. Legacy -1 is clamped to 1000.",
     ),
     authorization: Optional[str] = Header(None),
 ) -> Dict[str, Any]:
@@ -414,9 +413,10 @@ def get_conversations_via_integration(
             redact_conversation_for_integration(conv)
             item = integration_models.ConversationItem.model_validate(conv)
 
-            # Limit transcript segments
-            if item.transcript_segments and len(item.transcript_segments) > max_transcript_segments:
-                item.transcript_segments = item.transcript_segments[:max_transcript_segments]
+            # Limit transcript segments (legacy -1 clamps to 1000)
+            segment_cap = 1000 if max_transcript_segments == -1 else max_transcript_segments
+            if item.transcript_segments and len(item.transcript_segments) > segment_cap:
+                item.transcript_segments = item.transcript_segments[:segment_cap]
 
             # Convert to dict with exclude_none=True to remove null values
             conversation_items.append(item)
@@ -442,9 +442,9 @@ def search_conversations_via_integration(
     search_request: SearchRequest,
     max_transcript_segments: int = Query(
         100,
-        ge=0,
+        ge=-1,
         le=1000,
-        description="Maximum number of transcript segments to include per conversation.",
+        description="Maximum number of transcript segments to include per conversation. Legacy -1 is clamped to 1000.",
     ),
     authorization: Optional[str] = Header(None),
 ) -> Dict[str, Any]:
@@ -550,9 +550,10 @@ def search_conversations_via_integration(
             redact_conversation_for_integration(conv)
             item = integration_models.ConversationItem.model_validate(conv)
 
-            # Limit transcript segments
-            if item.transcript_segments and len(item.transcript_segments) > max_transcript_segments:
-                item.transcript_segments = item.transcript_segments[:max_transcript_segments]
+            # Limit transcript segments (legacy -1 clamps to 1000)
+            segment_cap = 1000 if max_transcript_segments == -1 else max_transcript_segments
+            if item.transcript_segments and len(item.transcript_segments) > segment_cap:
+                item.transcript_segments = item.transcript_segments[:segment_cap]
 
             conversation_items.append(item)
         except Exception as e:

@@ -2388,15 +2388,15 @@
             }
           },
           {
-            "description": "Maximum number of transcript segments to include per conversation.",
+            "description": "Maximum number of transcript segments to include per conversation. Legacy -1 is clamped to 1000.",
             "in": "query",
             "name": "max_transcript_segments",
             "required": false,
             "schema": {
               "default": 100,
-              "description": "Maximum number of transcript segments to include per conversation.",
+              "description": "Maximum number of transcript segments to include per conversation. Legacy -1 is clamped to 1000.",
               "maximum": 1000,
-              "minimum": 0,
+              "minimum": -1,
               "title": "Max Transcript Segments",
               "type": "integer"
             }
@@ -2680,15 +2680,15 @@
             }
           },
           {
-            "description": "Maximum number of transcript segments to include per conversation.",
+            "description": "Maximum number of transcript segments to include per conversation. Legacy -1 is clamped to 1000.",
             "in": "query",
             "name": "max_transcript_segments",
             "required": false,
             "schema": {
               "default": 100,
-              "description": "Maximum number of transcript segments to include per conversation.",
+              "description": "Maximum number of transcript segments to include per conversation. Legacy -1 is clamped to 1000.",
               "maximum": 1000,
-              "minimum": 0,
+              "minimum": -1,
               "title": "Max Transcript Segments",
               "type": "integer"
             }
