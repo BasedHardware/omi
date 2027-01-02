@@ -35,6 +35,11 @@ def main():
         f'(({stock_expr}) == 0)'.split()
     ), 'Release gate stock clause must match the Grafana stock rule'
 
+    for rule in rules:
+        query = rule['data'][0]
+        assert query['datasourceUid'] == query['model']['datasource']['uid'] == 'gmp-cloud-run'
+        assert 'project_id="based-hardware"' in query['model']['expr']
+
     names = ['BatchPrivacyInflow', 'BatchPrivacyStock', 'BatchPrivacyStale']
     alerts = []
     for name, rule in zip(names, rules, strict=True):
@@ -99,6 +104,16 @@ def main():
                 gate_at(55, passes=False),
                 gate_at(56, passes=False),
             ],
+        },
+        {
+            'name': 'unlabelled local replay cannot certify empty production stock',
+            'interval': '1m',
+            'input_series': [
+                {'series': PREFIX + '_units', 'values': '0x10'},
+                {'series': PREFIX + '_observed_at_seconds', 'values': '0+60x10'},
+            ],
+            'alert_rule_test': [*at(5, 'BatchPrivacyStale')],
+            'promql_expr_test': [gate_at(5, passes=False)],
         },
         {
             'name': 'missing stock observation',
