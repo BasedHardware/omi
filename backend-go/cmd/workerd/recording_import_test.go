@@ -20,6 +20,7 @@ func TestRepairApplyRefusesUnsafeTargetsBeforeOpeningStores(t *testing.T) {
 	key := strings.Repeat("x", 32)
 	mac := hmac.New(sha256.New, []byte(key))
 	mac.Write([]byte(receipt))
+	approvalHMAC := hex.EncodeToString(mac.Sum(nil)) // Once: Sum changes mac, and the subtests are parallel.
 	for _, tc := range []struct {
 		name, stage, project, database, host, want string
 	}{
@@ -38,7 +39,7 @@ func TestRepairApplyRefusesUnsafeTargetsBeforeOpeningStores(t *testing.T) {
 			env := map[string]string{
 				"OMI_ENV_STAGE": tc.stage, "FIRESTORE_PROJECT": tc.project, "DATABASE_URL": tc.database, "FIRESTORE_EMULATOR_HOST": tc.host,
 				"GO_RECORD_SEAL": "true", "GO_RECORDING_SHADOW": "true",
-				"SCA_10783_APPROVAL_KEY": key, "SCA_10783_APPROVAL_JSON": receipt, "SCA_10783_APPROVAL_HMAC": hex.EncodeToString(mac.Sum(nil)),
+				"SCA_10783_APPROVAL_KEY": key, "SCA_10783_APPROVAL_JSON": receipt, "SCA_10783_APPROVAL_HMAC": approvalHMAC,
 			}
 			err := recordingMaintenance(t.Context(), []string{"repair-10783", "--apply"}, envLookup(env), io.Discard)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
