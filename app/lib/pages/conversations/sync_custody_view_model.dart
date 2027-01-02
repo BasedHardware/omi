@@ -1,4 +1,5 @@
-// What the Sync page says about custody, read from the state machine (SCA-9544). Display only.
+// Presents custody reasons and actions on Offline Sync and Recording Details (SCA-9544).
+// SyncProvider owns retry decisions. Raw export requires the original files to be present.
 import 'package:flutter/widgets.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 
