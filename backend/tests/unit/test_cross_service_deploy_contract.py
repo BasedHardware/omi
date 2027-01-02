@@ -24,8 +24,8 @@ from typing import Callable
 import pytest
 import yaml
 
+import scripts.cross_service_checks.kill_switches as kill_switch_checks
 from scripts import cross_service_contract as contract
-from scripts.cross_service_checks import kill_switches as kill_switch_checks
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 WORKER_VALUES = 'backend/charts/batch-pipeline-worker/prod_omi_batch-pipeline-worker_values.yaml'
@@ -516,7 +516,7 @@ def _off_word_violations(results: Results, key: str, value: str, readers=None) -
     [
         # Live in prod from 2026-11-19: 'false' was meant to stop intake parking on two roles and never did.
         ('BATCH_ALLOWANCE_INTAKE_PARK_ENABLED', 'false', 'off'),
-        ('BATCH_VENDOR_OVERFLOW_ENABLED', '0', 'false'),  # inline os.getenv(...) != 'false'
+        ('BATCH_VENDOR_ROUTING_ENABLED', '0', 'false'),  # inline os.getenv(...) != 'false'
         ('PUSHER_ABANDON_EVICTED_TOKENS', 'false', 'off'),  # inline os.getenv(...) != 'off'
     ],
 )
