@@ -432,7 +432,8 @@ func checkDevices(t *testing.T, fs docstoretest.Bench, b goldenBatch) {
 			t.Fatal(getErr)
 		}
 		legacy, present := profile.Data()["fcm_token"]
-		if present == slices.Contains(b.Removed, b.Legacy) || (present && legacy != b.Legacy) {
+		wantPresent := !slices.Contains(b.Removed, b.Legacy)
+		if present != wantPresent || (present && legacy != b.Legacy) {
 			t.Errorf("legacy token = %v, Python removed %v", legacy, b.Removed)
 		}
 	}
@@ -444,17 +445,7 @@ func TestReminderHasNoVisibleNotification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var payload struct {
-		Message struct {
-			Webpush struct {
-				Headers webpushHeaders `json:"headers"`
-			} `json:"webpush"`
-		} `json:"message"`
-	}
-	if err := json.Unmarshal(raw, &payload); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(raw), `"notification":`) || payload.Message.Webpush.Headers != (webpushHeaders{Topic: "key", Urgency: "high"}) {
+	if strings.Contains(string(raw), `"notification":`) || !strings.Contains(string(raw), `"webpush":{"headers":{"Topic":"key","Urgency":"high"}}`) {
 		t.Errorf("unexpected reminder: %s", raw)
 	}
 }
