@@ -323,7 +323,7 @@ int clear_audio_file(uint8_t num)
     return rc;
 }
 
-int delete_audio_file(uint8_t num)
+static int delete_audio_file_locked(uint8_t num)
 {
     char ptr[sizeof("audio/a00.txt")];
     if (audio_path(ptr, sizeof(ptr), num) < 0) {
@@ -339,7 +339,7 @@ int delete_audio_file(uint8_t num)
     return 0;
 }
 // the nuclear option.
-int clear_audio_directory()
+static int clear_audio_directory_locked(void)
 {
     if (file_count == 1) {
         return 0;
@@ -349,13 +349,14 @@ int clear_audio_directory()
     //  clear_audio_file(file_count);
     int res = 0;
     for (uint8_t i = file_count; i > 0; i--) {
-        res = delete_audio_file(i);
+        res = delete_audio_file_locked(i);
         k_msleep(10);
         if (res) {
             LOG_PRINTK("error on %d\n", i);
             return -1;
         }
     }
+    storage_reset_pending_append();
     res = fs_unlink("/SD:/audio");
     if (res) {
         LOG_ERR("error deleting file");
@@ -374,9 +375,15 @@ int clear_audio_directory()
     LOG_ERR("done with clearing");
 
     file_count = 1;
-    move_write_pointer(1);
-    return 0;
-    // if files are cleared, then directory is oked for destrcution.
+    return move_write_pointer(1);
+}
+
+int clear_audio_directory(void)
+{
+    k_mutex_lock(&write_sdcard_mutex, K_FOREVER);
+    int rc = clear_audio_directory_locked();
+    k_mutex_unlock(&write_sdcard_mutex);
+    return rc;
 }
 
 int save_offset(uint32_t offset)

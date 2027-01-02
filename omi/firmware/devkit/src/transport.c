@@ -628,10 +628,14 @@ static uint32_t storage_accepted;
 /* Called under write_sdcard_mutex when the backing file has been removed. */
 void storage_reset_pending_append(void)
 {
-    if (buffer_offset == MAX_WRITE_SIZE) {
+    /* DELETE also runs after normal sync. Only a suffix whose prefix
+     * belonged to the removed file is invalid. Unwritten frames were
+     * never part of the phone's transfer. Scrub stale record padding. */
+    if (storage_accepted != 0) {
         buffer_offset = 0;
         storage_accepted = 0;
     }
+    memset(storage_temp_data + buffer_offset, 0, MAX_WRITE_SIZE - buffer_offset);
 }
 
 static bool flush_storage_record(void)
@@ -892,6 +896,9 @@ int broadcast_audio_packets(uint8_t *buffer, size_t size)
     }
 
     if (retry_count >= max_retries) {
+        /* A failed SD append can leave the queue full. A failed put
+         * must still wake the consumer so it can retry after recovery. */
+        k_sem_give(&pusher_wake_sem);
         LOG_ERR("Failed to write to tx queue after %d retries", max_retries);
         return -1;
     }
