@@ -525,7 +525,7 @@ corrected or translated line instead of the recognized words. A caller must neit
 
 A hole in the list proves nothing, and the caller waits on it as on `unknown`. Audio whose capture time is a
 guess is listed only where the guess falls, and rows that a privacy purge removed are not listed. The caller
-checks deletions itself.
+checks deletions itself. `omi_session_pieces_seconds` times the Postgres part of each question.
 
 | Rule | Test |
 | --- | --- |
