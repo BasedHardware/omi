@@ -66,4 +66,4 @@ def go_owns(row: Mapping | None) -> bool:
 
 def go_unsealed(row: Mapping | None) -> bool:
     """Go still owes this recording a seal."""
-    return go_owns(row) and row.get('record_audio_closed') is not True
+    return row is not None and go_owns(row) and row.get('record_audio_closed') is not True
