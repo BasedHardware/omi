@@ -90,6 +90,70 @@ void main() {
     expect(store.rowCount, 0);
   });
 
+  group('removing a row saved before a field existed', () {
+    // Always written today, absent from rows saved before the date in the comment.
+    const laterFields = [
+      'geolocation', // 2026-08-01
+      'recording_session_id', // 2026-09-27
+      'synced_at', // 2026-10-02
+      'on_device_only', // 2026-10-14
+      'on_device_conversation', // 2026-10-18
+      'frame_size', 'hold_for_user', // 2026-10-22
+      'job_pending_confirmed_at', 'upload_rejection_status_code', // 2026-10-28
+      'upload_rejected_at', 'upload_refusal_last_attempt_at',
+    ];
+    // A row whose later fields all hold the value loading gives them.
+    Map<String, dynamic> today(int n) => (_wal(n, status: WalStatus.miss)..recordingSessionId = null).toJson();
+
+    for (final missing in [
+      for (final field in laterFields) [field],
+      laterFields,
+    ]) {
+      final name = missing.length == 1 ? missing.single : 'every later field';
+      test('without $name: one removal deletes it, with and without a peer commit', () {
+        for (final direct in [true, false]) {
+          final old = today(40)..removeWhere((key, _) => missing.contains(key));
+          expect(today(40).keys, containsAll(missing), reason: 'still written today');
+          store.applyDelta(changed: [(row: old, original: null)]);
+          store.applyDelta(
+            removedOriginals: [Wal.fromJson(old).toJson()],
+            expectedGeneration: direct ? store.generation : null,
+            rebased: !direct,
+          );
+          expect(store.rowCount, 0, reason: 'direct=$direct');
+        }
+      });
+
+      test('without $name: a row changed elsewhere is kept', () {
+        final seen = today(41)..removeWhere((key, _) => missing.contains(key));
+        final original = Wal.fromJson(seen).toJson();
+        final peer = Map<String, dynamic>.of(seen)
+          ..['status'] = 'uploaded'
+          ..['job_id'] = 'peer-job';
+        store.applyDelta(changed: [(row: peer, original: null)]);
+        store.applyDelta(removedOriginals: [original], expectedGeneration: store.generation, rebased: false);
+        expect(store.allRows().single['job_id'], 'peer-job');
+        expect(() => store.applyDelta(removedOriginals: [original]), throwsA(isA<WalSqliteConflict>()));
+        expect(store.allRows().single['job_id'], 'peer-job');
+      });
+    }
+
+    test('a later field that a peer has since written with a real value is kept', () {
+      final original = today(42);
+      final peer = Map<String, dynamic>.of(original)..['upload_refusal_last_attempt_at'] = 1700009999;
+      store.applyDelta(changed: [(row: peer, original: null)]);
+      expect(() => store.applyDelta(removedOriginals: [original]), throwsA(isA<WalSqliteConflict>()));
+      expect(store.rowCount, 1);
+    });
+
+    test('a stored row the loader refuses is kept', () {
+      final original = today(43);
+      store.applyDelta(changed: [(row: Map<String, dynamic>.of(original)..['channel'] = 'one', original: null)]);
+      store.applyDelta(removedOriginals: [original], expectedGeneration: store.generation, rebased: false);
+      expect(store.rowCount, 1);
+    });
+  });
+
   test('migration is one transaction, verified and idempotent; the JSON source is never touched', () {
     final json = File('${dir.path}/wals.json')
       ..writeAsStringSync(jsonEncode({

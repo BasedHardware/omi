@@ -556,6 +556,22 @@ void main() {
     });
   });
 
+  test('a deleted row saved before a field existed does not come back after a restart', () async {
+    writeIndex('wals.json', [_row(2)]);
+    await boot();
+    final old = _row(1).toJson()..remove('upload_refusal_last_attempt_at');
+    store((s) => s.applyDelta(changed: [(row: old, original: null)]));
+
+    final loaded = await WalFileManager.loadWals();
+    final inventory = WalIndexInventory()..primeLoaded(loaded);
+    final tracked = inventory.track(loaded);
+    tracked.remove(tracked.singleWhere((w) => w.filePath == old['file_path']));
+    await WalFileManager.commitSqliteDelta(inventory.takeDelta(), inventory.seedRow, null);
+
+    await boot();
+    expect([for (final wal in await WalFileManager.loadWals()) wal.filePath], [_row(2).filePath]);
+  });
+
   group('dual writer (foreground + headless engine)', () {
     test('a peer commit rebases field by field; the same field changed twice conflicts and applies nothing', () async {
       writeIndex('wals.json', [_row(1), _row(2)]);
