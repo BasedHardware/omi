@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from config.home import home_step_projection_enabled
 from config.summary_guarantee import deadline_seconds
 from models.conversation_emoji import DEFAULT_EMOJI, NEUTRAL_EMOJI
-from utils.conversations import home_step, summary_delivery, home_titles
+from utils.conversations import home_step, home_titles, recording_state, summary_delivery
 from utils.conversations.fragment_visibility import (
     held_for_notes,
     is_completed_below_floor,
@@ -289,8 +289,10 @@ def inspect_row(row, *, now: datetime) -> tuple[set[str], set[str]]:
     if empty_receipt:
         metrics.add('transcript_empty_receipt_present')
     landed = positive_revision(row.get('record_projection_revision')) and not empty_receipt
-    if status == 'completed' and landed:
+    if status == 'completed' and (landed or recording_state.owns_audio(row)):
         metrics.add('transcript_expected')
+        if not landed and step == home_step.FAILED:
+            findings.add('transcript_wait_expired')
     if not landed and status == 'completed':
         metrics.add('transcript_receipt_absent')
 

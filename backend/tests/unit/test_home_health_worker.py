@@ -80,7 +80,7 @@ def test_legacy_review_treats_a_kept_sync_piece_held_for_notes_as_pending(now):
         ('in_progress', {}, 'capture_not_completed'),
         (
             'completed',
-            {'record_projection_revision': 0, 'structured': {}, 'home_transcription_deadline_at': timedelta(hours=-30)},
+            {'record_projection_revision': 0, 'structured': {}, 'go_recording_state': 'failed'},
             'transcript_wait_expired',
         ),
         ('completed', {'summary_due_at': -1}, 'notes_overdue'),
