@@ -83,7 +83,7 @@ def test_model_mount_samples_without_waiting_and_counts_once(monkeypatch, reads,
             result = await context.take_prepared('u', 's')
             assert result is not None
             assert result['summary'] == ('Saved continuity' if summary_ready else '')
-            assert bool(result['digest']) == (summary_ready and digest_ready)
+            assert bool(result['digest']) == digest_ready
             assert await context.take_prepared('u', 's') is result
             assert reads[0] == [outcome] and len(reads[1]) == 1
         assert all(task.done() for task in pending.tasks)
@@ -349,3 +349,42 @@ def test_unchecked_ready_summary_and_digest_are_never_injected(monkeypatch, read
             assert reads[0] == [outcome]
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    'failure,keeps_digest',
+    [
+        (TimeoutError(), True),
+        (context.ExecutorSaturatedError('synthetic saturation'), True),
+        (PermissionError('synthetic revoke'), False),
+    ],
+)
+def test_failed_summary_load_keeps_ready_digest_only_without_guard_rejection(monkeypatch, reads, failure, keeps_digest):
+    async def run():
+        summary, digest = asyncio.Event(), asyncio.Event()
+        install_reads(monkeypatch, summary, digest, failure=failure)
+        summary.set()
+        digest.set()
+        async with context.preparation_scope('u', 's', ['m']):
+            await settle()
+            result = await context.take_prepared('u', 's')
+            assert result is not None and result['summary'] == ''
+            assert ('Other activity' in result['digest']) is keeps_digest
+
+    asyncio.run(run())
+
+
+def test_refresh_admits_many_sessions_and_dedupes_identity(monkeypatch):
+    started = []
+    monkeypatch.setattr(context, '_REFRESHING', set())
+
+    def start(coroutine, *, name):
+        coroutine.close()
+        started.append(name)
+        return SimpleNamespace(add_done_callback=lambda callback: None)
+
+    monkeypatch.setattr(context, 'start_background_task', start)
+    for identity in (('u1', 's'), ('u2', 's'), ('u3', 's'), ('u1', 't'), ('u1', 's')):
+        context.schedule_refresh(*identity, ['m'])
+    assert context._REFRESHING == {('u1', 's'), ('u2', 's'), ('u3', 's'), ('u1', 't')}
+    assert len(started) == 4

@@ -96,6 +96,7 @@ async def run_shaped_chat_stream(
 ) -> Optional[str]:
     from utils.retrieval import agentic as a
     from utils.messaging.context import prepare as prepare_context, assemble, schedule_refresh, degraded, take_prepared
+    from utils.messaging.context import cover_dropped_span
 
     if 'turn_refs' not in configurable:
         initialize_turn_refs(configurable)
@@ -121,6 +122,12 @@ async def run_shaped_chat_stream(
                     configurable.get('context_message_ids', ()),
                 )
             context = prepared
+            context = await cover_dropped_span(
+                context,
+                configurable['user_id'],
+                configurable.get('chat_session_id'),
+                configurable.get('context_message_ids', ()),
+            )
         except Exception as error:
             degraded(error)
 

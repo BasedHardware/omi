@@ -195,6 +195,61 @@ def test_activity_is_bounded_and_not_an_event_log_append(monkeypatch):
     assert not hasattr(store, 'append_event')
 
 
+class SpanStore:
+    def __init__(self, *, more=False, failure=None):
+        self.more, self.failure, self.calls = more, failure, []
+
+    def source_page(self, uid, session, before, cursor=None):
+        self.calls.append((before, cursor))
+        if self.failure:
+            raise self.failure
+        return rows(8), {'id': '7'}, self.more
+
+
+STALE = {'summary': 'Earlier facts', 'digest': 'd', 'anchor': '0', 'cursor': None}
+
+
+@pytest.mark.parametrize('summary', ['Earlier facts', '', 's' * context_module.SUMMARY_CHARS])
+def test_dropped_span_is_carried_until_refresh(summary):
+    store = SpanStore()
+    stale = dict(STALE, summary=summary)
+    result = asyncio.run(context_module.cover_dropped_span(stale, 'u', 's', ['8', '9'], store=store))
+    assert store.calls == [('8', None)]
+    assert all(f"{r['role']}: {r['content']}" in result['summary'] for r in rows(8))
+    assert result['summary'].startswith(summary[:100])
+    assert len(result['summary']) <= context_module.SUMMARY_CHARS
+    assert stale['summary'] == summary and result['digest'] == 'd'
+
+
+@pytest.mark.parametrize(
+    'anchor,store,reads',
+    [
+        ('8', SpanStore(), 0),
+        (None, SpanStore(), 0),
+        ('0', SpanStore(more=True), 1),
+        ('0', SpanStore(failure=RuntimeError('synthetic')), 1),
+    ],
+)
+def test_dropped_span_leaves_context_unchanged(monkeypatch, anchor, store, reads):
+    monkeypatch.setattr(context_module, 'record_fallback', lambda **kw: None)
+    stale = dict(STALE, anchor=anchor)
+    assert asyncio.run(context_module.cover_dropped_span(stale, 'u', 's', ['8'], store=store)) == stale
+    assert len(store.calls) == reads
+
+
+def test_prepared_context_exposes_boundary_only_when_stored(monkeypatch):
+    monkeypatch.setattr(context_module, 'recent_activity', lambda *args: [])
+    store = StateStore()
+    assert asyncio.run(prepare('u', 's', ['8'], store=store)) == {'summary': '', 'digest': ''}
+    store.state.update(anchor='0', cursor={'id': '3'}, summary='Saved')
+    assert asyncio.run(prepare('u', 's', ['8'], store=store)) == {
+        'summary': 'Saved',
+        'digest': '',
+        'anchor': '0',
+        'cursor': {'id': '3'},
+    }
+
+
 def test_chat_usage_extracts_stream_metadata_read_write_and_surface():
     calls = []
     callback = usage_tracker.LLMUsageCallback(flush_fn=lambda *a, **kw: calls.append((a, kw)))
