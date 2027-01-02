@@ -5,6 +5,9 @@ import json
 from unittest.mock import patch
 
 import pytest
+from websockets.datastructures import Headers
+from websockets.exceptions import InvalidStatus
+from websockets.http11 import Response
 
 from omi.stt.deepgram import DeepgramTranscriber
 
@@ -387,3 +390,25 @@ def test_deepgram_blocked_closestream_send_is_bounded():
         assert asyncio.all_tasks() == {asyncio.current_task()}
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("status, attempts", [(401, 1), (402, 1), (408, 3), (429, 3), (503, 3)])
+def test_deepgram_stops_only_when_the_request_itself_is_refused(status, attempts):
+    async def _test():
+        calls = 0
+
+        def refuse(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 3:
+                raise asyncio.CancelledError
+            raise InvalidStatus(Response(status, "", Headers()))
+
+        with patch("websockets.connect", side_effect=refuse), \
+             patch("asyncio.sleep", return_value=None):
+            task = asyncio.create_task(DeepgramTranscriber("fake-key").run(asyncio.Queue()))
+            with pytest.raises(InvalidStatus if attempts == 1 else asyncio.CancelledError):
+                await asyncio.wait_for(task, timeout=1.0)
+        assert calls == attempts
+
+    asyncio.run(_test())

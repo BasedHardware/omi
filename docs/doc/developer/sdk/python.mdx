@@ -184,7 +184,9 @@ both the terminal send and the receive wait (default: five seconds per phase).
 Callbacks can therefore run while cancellation is being awaited. Set
 `drain_timeout=0` on `create_transcriber("deepgram", ...)` to skip waiting for final
 results; the terminal send still has a five-second timeout. A server EOF or
-connection error follows the reconnect path; it does not send `CloseStream`.
+connection error follows the reconnect path; it does not send `CloseStream`. A
+refusal that a retry cannot fix, such as a bad key, raises an error. Deepgram's 408, 429
+and 5xx answers are retried.
 
 ### Local Development Setup
 

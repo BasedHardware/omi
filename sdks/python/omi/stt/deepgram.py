@@ -101,5 +101,8 @@ class DeepgramTranscriber:
                             task.cancel()
                         await asyncio.gather(*tasks, return_exceptions=True)
             except Exception as exc:
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                if status is not None and 400 <= status < 500 and status not in (408, 429):
+                    raise
                 print(f"Deepgram error: {exc}")
                 await asyncio.sleep(1)
