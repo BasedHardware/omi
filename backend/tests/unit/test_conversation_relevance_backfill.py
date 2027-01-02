@@ -135,4 +135,4 @@ def test_confirmed_one_user_apply_discards_and_writes_the_cursor(main_calls, tmp
         ['--apply', '--uid', 'u', '--limit', '1', '--confirm-project', 'based-hardware', '--cursor-file', str(cursor)]
     )
     assert main_calls == ['u']
-    assert cursor.read_text() == 'u'
+    assert cursor.read_bytes() == b'u'

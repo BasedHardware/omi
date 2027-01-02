@@ -88,7 +88,7 @@ def test_apply_fixes_older_rows_once(db, tmp_path):
     assert script.main([*argv, '--checkpoint', str(checkpoint)]) == 0
     assert isinstance(db.users['a'][1].data['started_at'], datetime)
     assert sorted(db.writes) == [('b1', ['created_at']), ('old', ['started_at'])]
-    assert checkpoint.read_text() == 'b'
+    assert checkpoint.read_bytes() == b'b'
 
     assert script.main(argv) == 0
     assert len(db.writes) == 2
@@ -102,4 +102,4 @@ def test_checkpoint_does_not_pass_a_failed_user(db, tmp_path):
     checkpoint = tmp_path / 'checkpoint'
     argv = ['--apply', '--confirm-project', 'test-project', '--checkpoint', str(checkpoint)]
     assert script.main(argv) == 1
-    assert checkpoint.read_text() == 'a'
+    assert checkpoint.read_bytes() == b'a'

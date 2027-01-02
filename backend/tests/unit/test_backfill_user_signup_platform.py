@@ -57,7 +57,7 @@ def test_apply_skips_a_user_whose_signal_has_no_timestamp(monkeypatch, users, tm
     _run(monkeypatch, '--apply', '--checkpoint', str(checkpoint))
     assert users['undated'].sets == []
     assert [write['signup_platform_at'] for write in users['dated'].sets] == [CREATED]
-    assert checkpoint.read_text() == 'undated'
+    assert checkpoint.read_bytes() == b'undated'
 
 
 def test_force_without_confirm_exits_2(monkeypatch, users):
