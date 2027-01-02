@@ -64,11 +64,10 @@ def transactional(func: F) -> F:
     @wraps(func)
     def invoke(transaction: Any, *args: Any, **kwargs: Any) -> Any:
         from google.cloud import firestore_v1
-        from google.cloud.firestore_v1.transaction import transactional as sdk_transactional
 
         # The two public re-exports can be overridden independently.
         factory = firestore.transactional
-        if factory is sdk_transactional:
+        if factory is firestore_v1.transaction.transactional:
             factory = firestore_v1.transactional
         return factory(func)(transaction, *args, **kwargs)
 
