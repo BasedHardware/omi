@@ -203,7 +203,6 @@ class PureSocket implements ListenProgress {
   @override
   Future disconnect() async {
     DebugLogManager.logEvent('pure_socket_disconnecting', {'url': url, 'current_status': _status.toString()});
-    if (_status == PureSocketStatus.disconnected && _channel == null) return;
     Logger.debug("[Socket] disconnect");
     onClosed(_channel?.closeCode);
   }
@@ -216,6 +215,7 @@ class PureSocket implements ListenProgress {
 
   @override
   void onClosed([int? closeCode]) {
+    if (_status == PureSocketStatus.disconnected && _channel == null) return;
     _status = PureSocketStatus.disconnected;
     _retireChannel();
     final closeReason = _getCloseCodeReason(closeCode);
