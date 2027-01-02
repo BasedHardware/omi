@@ -94,7 +94,7 @@ class RingPendant implements DeviceConnection {
   final String firmware;
   final int rtcValid;
   @override
-  DeviceTransport transport = RingClockTransport(1796100000); // Matches the default RingApp clock.
+  late DeviceTransport transport;
   int readSeq = firstSeq;
   int epoch = 7;
   int notifyBytes = 241;
@@ -223,10 +223,12 @@ class RingPendant implements DeviceConnection {
 
 /// One app process: the real reader and the real release checks.
 class RingApp {
-  RingApp(this.pendant, {this.window = 120, DateTime Function()? clock}) {
+  RingApp(this.pendant, {this.window = 120, DateTime Function()? clock, int clockSkewSeconds = 0}) {
+    final phoneClock = clock ?? () => DateTime.fromMillisecondsSinceEpoch(1796100000000);
+    pendant.transport = RingClockTransport(phoneClock().millisecondsSinceEpoch ~/ 1000 + clockSkewSeconds);
     sync = RingStorageSyncImpl(
       _Listener(),
-      clock: clock ?? () => DateTime.fromMillisecondsSinceEpoch(1796100000000),
+      clock: phoneClock,
       // When ADVANCE goes unheard, no acknowledgement can arrive. Run all
       // eight confirmation polls without spending a real second per poll.
       transferTimer: (delay, callback) =>

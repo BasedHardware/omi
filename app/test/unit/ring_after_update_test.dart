@@ -710,9 +710,9 @@ void main() {
       await tapResume(resumedAt);
       final old = legacyRecords(40, seconds: ringStart + 12);
       expect(old.every(dropped), isTrue);
-      final updated = RingPendant(old)..transport = RingClockTransport(1796100000 + 3600);
+      final updated = RingPendant(old);
       guardRelease(updated);
-      final app = RingApp(updated);
+      final app = RingApp(updated, clockSkewSeconds: 3600);
       expect(await app.pass(), isTrue);
       expect(updated.readSeq, updated.writeSeq);
       expect((await saved()).any(isMarker), isFalse);

@@ -405,6 +405,28 @@ void main() {
     });
   }
 
+  for (final connectedAtResume in [true, false]) {
+    test('skewed clock requires a real resume watermark (connected: $connectedAtResume)', () async {
+      await SharedPreferencesUtil().setCaptureMuted(true);
+      final prefs = SharedPreferencesUtil.rawPreferences;
+      await LegacyPauseWindowStore.recordPausedStartSeq(prefs, 'cv1-legacy', 101, currentlyMuted: true);
+      LegacyPauseWindowStore.clock = () => DateTime.fromMillisecondsSinceEpoch((_baseTime + 60) * 1000);
+      if (connectedAtResume) {
+        await LegacyPauseWindowStore.recordPausedEndSeq(prefs, 'cv1-legacy', 103, currentlyMuted: true);
+      }
+      await SharedPreferencesUtil().setCaptureMuted(false);
+      // The phone sees writeSeq 105 at reconnect. Sequences 103 and 104
+      // were recorded after resume and must survive either way.
+      final wals = await _runRingSync(
+        records: [for (var i = 0; i < 5; i++) _buildRecord(_baseTime + 10 + i, tag: i + 1)],
+        phoneNowSec: _baseTime + 4000,
+        clockSkewSeconds: 3600,
+      );
+      expect(wals.map((wal) => wal.totalFrames), connectedAtResume ? [5, 10] : [25]);
+      expect(wals.last.timerStart, _baseTime + (connectedAtResume ? 13 : 10));
+    });
+  }
+
   test('falls back to pausedWriteSeq when rtcValid == 0 while currently muted', () async {
     LegacyPauseWindowStore.clock = () => DateTime.fromMillisecondsSinceEpoch((_baseTime + 100) * 1000);
     await SharedPreferencesUtil().setCaptureMuted(true);

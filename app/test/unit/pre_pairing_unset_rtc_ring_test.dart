@@ -22,6 +22,8 @@ import 'package:omi/services/devices/device_pairing_state.dart';
 import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
+import 'package:omi/services/experiments/legacy_pause_ring_drop_gate.dart';
+import 'package:omi/services/wals/legacy_pause_filter.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/ring_storage_sync.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -130,6 +132,7 @@ class _FakeConnectTransport extends DeviceTransport {
     required this.infoPayload,
     required this.statusPayload,
     this.firmwareRevision = '3.0.24',
+    this.initialSkewSeconds,
   });
 
   final List<int> infoPayload;
@@ -137,6 +140,7 @@ class _FakeConnectTransport extends DeviceTransport {
   final String firmwareRevision;
   final String serialNumber = 'A1B2C3D4E5F60708';
 
+  final int? initialSkewSeconds;
   bool timeSynced = false;
   final writes = <String>[];
   final _notify = StreamController<List<int>>.broadcast();
@@ -167,6 +171,12 @@ class _FakeConnectTransport extends DeviceTransport {
 
   @override
   Future<List<int>> readCharacteristic(String serviceUuid, String characteristicUuid) async {
+    if (characteristicUuid == timeSyncReadCharacteristicUuid) {
+      final skew = timeSynced ? 0 : initialSkewSeconds;
+      if (skew == null) return [];
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      return (ByteData(4)..setUint32(0, now + skew, Endian.little)).buffer.asUint8List();
+    }
     if (characteristicUuid == storageReadControlCharacteristicUuid) {
       return statusPayload;
     }
@@ -438,6 +448,46 @@ void main() {
       );
 
   group('OmiDeviceConnection.rtcValidAtConnect', () {
+    for (final skew in <int?>[0, 3600, null]) {
+      test('syncing time cannot hide the original backlog clock skew of $skew seconds', () async {
+        final transport = _FakeConnectTransport(
+          infoPayload: _v1InfoPayload(writeSeq: 5),
+          statusPayload: _statusPayload(unread: 5, rtcValid: 1),
+          initialSkewSeconds: skew,
+        );
+        final device =
+            BtDevice(id: 'conn-dev-1', name: 'Omi', type: DeviceType.omi, rssi: -45, firmwareRevision: '3.0.24');
+        final conn = OmiDeviceConnection(device, transport);
+        LegacyPauseRingDropGate.readFlag = (_) => false;
+        addTearDown(() => LegacyPauseRingDropGate.readFlag = null);
+        final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        final prefs = SharedPreferencesUtil.rawPreferences!;
+        await prefs.setString(
+            LegacyPauseWindowStore.windowsPrefsKey,
+            jsonEncode([
+              {'start': now - 120, 'end': now - 60}
+            ]));
+        await conn.connect();
+        expect(transport.timeSynced, isTrue);
+        // The raw clock now agrees even if it was an hour ahead at capture.
+        expect(await LegacyPauseRingFilter.readDeviceUtcNow(conn), closeTo(now, 10));
+        final filter = LegacyPauseRingFilter.forRead(
+          legacyNoCaptureMute: true,
+          deviceId: device.id,
+          rtcValid: true,
+          deviceUtcNow: await conn.readPauseClock(),
+          phoneNow: now,
+          currentlyMuted: false,
+          prefs: prefs,
+        )!;
+        expect(filter.shouldDropRecord(seq: 0, rawTs: now - 90, recordTimePlausible: true), skew == 0);
+        expect(filter.advanceProvenOverDropped(0), skew == 0 ? 1 : 0);
+        await conn.disconnect();
+        await PendantRingCustody.shared.flush();
+        expect(await conn.readPauseClock(), isNull);
+      });
+    }
+
     test('captures rtcValid=0 before performSyncTime() sets RTC valid on device', () async {
       final transport = _FakeConnectTransport(
         infoPayload: _v1InfoPayload(readSeq: 0, writeSeq: 20),
