@@ -379,16 +379,21 @@ class AudioCaptureService: @unchecked Sendable {
     // The callback assignments live on audioQueue too: the serial queue is the single
     // owner of all state the HAL IO thread reads (callbacks, converter, formats), so a
     // stop's deferred clear and a restart's fresh assignment can never interleave.
+    let epochAtStart = currentCaptureEpoch()
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
       audioQueue.async { [weak self] in
         guard let self else {
           continuation.resume()
           return
         }
+        guard self.currentCaptureEpoch() == epochAtStart else {
+          continuation.resume()
+          return
+        }
         self.onAudioChunk = onAudioChunk
         self.onAudioLevel = onAudioLevel
         do {
-          try self.startCaptureOnQueue()
+          try self.startCaptureOnQueue(epochAtStart: epochAtStart)
           continuation.resume()
         } catch {
           continuation.resume(throwing: error)
@@ -398,7 +403,7 @@ class AudioCaptureService: @unchecked Sendable {
   }
 
   /// Performs all blocking CoreAudio HAL setup. Must be called on audioQueue, not the main thread.
-  private func startCaptureOnQueue() throws {
+  private func startCaptureOnQueue(epochAtStart: UInt64) throws {
     resetSilentMicWatchdog()
 
     // 1. Resolve input device: explicit override wins while available, otherwise
@@ -466,6 +471,14 @@ class AudioCaptureService: @unchecked Sendable {
       )
     }
 
+    guard currentCaptureEpoch() == epochAtStart else {
+      AudioDeviceDestroyIOProcID(deviceID, validProcID)
+      unregisterActiveCapture()
+      self.streamFormat = nil
+      self.deviceID = kAudioObjectUnknown
+      return
+    }
+
     // 7. Start the device
     let startStatus = AudioDeviceStart(deviceID, validProcID)
     guard startStatus == noErr else {
@@ -478,9 +491,20 @@ class AudioCaptureService: @unchecked Sendable {
       )
     }
 
-    captureLock.withLock {
+    let committed = captureLock.withLock {
+      guard captureEpoch == epochAtStart else { return false }
       ioProcID = validProcID
       captureActive = true
+      return true
+    }
+    guard committed else {
+      // Stop arrived while AudioDeviceStart was running; quiesce before returning.
+      AudioDeviceStop(deviceID, validProcID)
+      AudioDeviceDestroyIOProcID(deviceID, validProcID)
+      unregisterActiveCapture()
+      self.streamFormat = nil
+      self.deviceID = kAudioObjectUnknown
+      return
     }
     log("AudioCapture: Started capturing")
 
@@ -1065,16 +1089,20 @@ class AudioCaptureService: @unchecked Sendable {
 
   // MARK: - Device Change Handling
 
+  /// Atomically marks reconfiguration active if currently capturing and not already reconfiguring.
+  /// Reads `captureActive` directly inside `captureLock` to avoid re-entering the non-recursive lock.
+  func tryBeginReconfiguration() -> Bool {
+    captureLock.withLock {
+      guard captureActive, !reconfiguring else { return false }
+      reconfiguring = true
+      return true
+    }
+  }
+
   /// Handle audio configuration change (e.g., user switched microphone)
   /// Runs on audioQueue to avoid blocking the main thread.
   private func handleConfigurationChange() {
-    guard
-      captureLock.withLock({
-        guard capturing, !reconfiguring else { return false }
-        reconfiguring = true
-        return true
-      })
-    else { return }
+    guard tryBeginReconfiguration() else { return }
     // One clock per reconfiguration episode, not per attempt: the budget is how long the
     // device may take to come back, so it must span the whole retry chain.
     reconfigurationStartedAt = DispatchTime.now()
@@ -1293,11 +1321,22 @@ class AudioCaptureService: @unchecked Sendable {
     DispatchQueue.main.async { died?() }
   }
 
+  /// Puts a never-started service into the active-capturing state (without reconfiguration),
+  /// so lock-reentrancy and stop-transition contracts are testable without a physical input device.
+  func enterCapturingForTesting() {
+    captureLock.withLock {
+      captureActive = true
+      reconfiguring = false
+    }
+  }
+
   /// Puts a never-started service into the mid-reconfiguration state the HAL path reaches,
   /// so the give-up contract is testable without a physical input device.
   func enterReconfigurationForTesting() {
-    isCapturing = true
-    isReconfiguring = true
+    captureLock.withLock {
+      captureActive = true
+      reconfiguring = true
+    }
   }
 
   // MARK: - Static helpers for silent-mic fallback

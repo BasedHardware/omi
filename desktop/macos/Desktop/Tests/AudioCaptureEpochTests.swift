@@ -29,4 +29,18 @@ final class AudioCaptureEpochTests: XCTestCase {
       XCTAssertFalse(AudioCaptureService.shouldTearDownIOProc(isCapturing: capturing, hasProc: false))
     }
   }
+
+  func testTryBeginReconfigurationDoesNotDeadlockCaptureLock() {
+    let service = AudioCaptureService()
+    XCTAssertFalse(service.tryBeginReconfiguration())
+
+    service.enterCapturingForTesting()
+    XCTAssertTrue(service.tryBeginReconfiguration())
+    // Second call while already reconfiguring returns false without re-entering captureLock.
+    XCTAssertFalse(service.tryBeginReconfiguration())
+
+    service.stopCapture()
+    XCTAssertFalse(service.capturing)
+    XCTAssertFalse(service.tryBeginReconfiguration())
+  }
 }
