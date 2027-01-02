@@ -275,6 +275,30 @@ class DispatcherCategoryFilterTests(unittest.TestCase):
         self.assertEqual(len(fake_requests.get_calls), 1)
         self.assertEqual(fake_requests.get_calls[0]["params"]["categories"], "work")
 
+    def test_every_category_the_api_stores_can_be_filtered(self):
+        stored = [
+            "interesting",
+            "system",
+            "manual",
+            "workflow",
+            "core",
+            "hobbies",
+            "lifestyle",
+            "interests",
+            "habits",
+            "work",
+            "skills",
+            "learnings",
+            "other",
+            "auto",
+        ]
+        fake_requests = _RecordingRequests(payload=[{"id": "m1"}])
+        with mock.patch.object(server, "requests", fake_requests):
+            _run_tool("get_memories", {"api_key": "key", "categories": stored})
+        self.assertEqual(
+            fake_requests.get_calls[0]["params"]["categories"], ",".join(stored)
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
