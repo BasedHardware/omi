@@ -925,9 +925,9 @@ def upload_audio_chunk(
             try:
                 blob.upload_from_string(payload, content_type='application/octet-stream', if_generation_match=0)
             except PreconditionFailed:
-                # Only a rejected create reaches verification. Firestore errors
-                # from entering or settling the writer must propagate.
-                pass
+                # Clear the uncommitted upload metadata before reloading the stored object so a
+                # legacy object (or fake reload) can never masquerade as matching wanted_metadata.
+                blob.metadata = None
             else:
                 return path
         verified_generation = _stored_chunk_generation(blob, uid, protection_level, upload_data, strict=strict)
