@@ -502,6 +502,11 @@ def set_user_paid_app(app_id: str, uid: str, ttl: int) -> None:
     r.set(f'users:{uid}:paid_apps:{app_id}', app_id, ex=ttl)
 
 
+@try_catch_decorator
+def delete_user_paid_app(app_id: str, uid: str) -> None:
+    r.delete(f'users:{uid}:paid_apps:{app_id}')
+
+
 def get_user_paid_app(app_id: str, uid: str) -> Optional[str]:
     val = r.get(f'users:{uid}:paid_apps:{app_id}')
     if not val:

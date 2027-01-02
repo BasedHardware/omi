@@ -1024,7 +1024,7 @@ def upsert_app_payment_link(
         logger.warning(f"Cannot upsert payment link for malformed app, app_id: {app_id}")
         return None
 
-    if previous_price and previous_price == price:
+    if previous_price == price and app.payment_link:
         logger.info(f"App price is existing, app_id: {app_id}")
         return app
 
@@ -1038,7 +1038,10 @@ def upsert_app_payment_link(
 
     # create recurring payment link
     if payment_plan == 'monthly_recurring':
-        stripe_acc_id: str = get_stripe_connect_account_id(uid) or ''
+        stripe_acc_id = get_stripe_connect_account_id(uid)
+        if not stripe_acc_id:
+            logger.error("Missing Connect account for paid app app_id=%s", app_id)
+            return app
 
         # product
         if not app.payment_product_id:
@@ -1049,7 +1052,8 @@ def upsert_app_payment_link(
         payment_price = stripe.create_app_monthly_recurring_price(app.payment_product_id, int(round(price * 100)))
         app.payment_price_id = payment_price.id
 
-        # payment link
+        if app.payment_link_id:
+            stripe.deactivate_app_payment_link(app.payment_link_id)
         payment_link = stripe.create_app_payment_link(app.payment_price_id, app.id, stripe_acc_id)
         app.payment_link_id = payment_link.id
         app.payment_link = payment_link.url

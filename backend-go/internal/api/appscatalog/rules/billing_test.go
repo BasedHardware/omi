@@ -54,3 +54,15 @@ func TestPaymentLinkCarriesTheViewerOrIsHidden(t *testing.T) {
 		t.Fatal("an empty stored link is left as stored")
 	}
 }
+
+func TestPaymentLinkPreservesQueryAndFragment(t *testing.T) {
+	t.Parallel()
+	stored := "https://buy.example.test/x?promo=1#top"
+	link := rules.PaymentLink(&stored, false, "a&b")
+	if link == nil || *link != "https://buy.example.test/x?promo=1&client_reference_id=uid_a%26b#top" {
+		t.Fatalf("unexpected payment link %v", link)
+	}
+	if again := rules.PaymentLink(link, false, "a&b"); again != link {
+		t.Fatal("duplicated client reference")
+	}
+}
