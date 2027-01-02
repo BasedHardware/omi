@@ -589,16 +589,6 @@ actor RewindDatabase {
     }
   }
 
-  /// The pre-account storage root (`Omi/`), when it still holds a database and a
-  /// signed-in account is there to receive it. `users/anonymous` is never a
-  /// source: what it holds has no known owner, so it stays where it is.
-  static func legacyMigrationSource(omiDir: URL, targetUserId: String, fileManager: FileManager = .default) -> URL? {
-    guard targetUserId != "anonymous",
-      fileManager.fileExists(atPath: omiDir.appendingPathComponent("omi.db").path)
-    else { return nil }
-    return omiDir
-  }
-
   /// Migrate data from the legacy shared path (Omi/) to the per-user path
   /// (Omi/users/{userId}/). Handles both first-time migration (DB move) and
   /// partial re-runs (directory merges).

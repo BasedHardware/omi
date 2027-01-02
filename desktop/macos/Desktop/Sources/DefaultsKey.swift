@@ -33,6 +33,9 @@ enum DefaultsKey: String {
   /// account deletion. It survives a crash between HTTP acceptance and the
   /// owner transition, and is cleared only after local teardown completes.
   case acceptedAccountDeletionOwnerId = "accepted_account_deletion_owner_id"
+  /// Someone signed in before a deleted account was cleaned up, so files from before accounts existed may be
+  /// either one's. Set once and never cleared: they stay where they are and move into no account.
+  case preAccountStorageHasNoOwner = "pre_account_storage_has_no_owner"
   /// Non-prod gauntlet owner swap: synthetic kernel owner that must NOT replace
   /// `auth_userId` (that mismatch triggers AuthService.clearTokens()).
   case automationOwnerOverride = "automation_owner_override"

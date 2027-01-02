@@ -95,6 +95,58 @@ final class AnalyticsIdentityTests: XCTestCase {
     XCTAssertFalse(sent.mentions(deleted))
   }
 
+  /// The next account signed in before the cleanup of the deleted one was done.
+  func testADeletionOvertakenByASignInLeavesTheNextAccountAlone() async throws {
+    let deleted = try await signIn("deleted")
+    auth.recordAcceptedAccountDeletion(ownerID: deleted)
+    let next = try await signIn("next")
+    let users = DesktopLocalProfile.applicationSupportURL().appendingPathComponent("users", isDirectory: true)
+    for owner in [deleted, next] {
+      let folder = users.appendingPathComponent(owner, isDirectory: true)
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      try Data(owner.utf8).write(to: folder.appendingPathComponent("kept.txt"))
+    }
+
+    let needsSignOut = await auth.acceptedDeletionNeedsSignOut()
+
+    XCTAssertFalse(needsSignOut)
+    XCTAssertEqual(UserDefaults.standard.string(forKey: .authUserId), next)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: users.appendingPathComponent(deleted).path))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: users.appendingPathComponent("\(next)/kept.txt").path))
+    XCTAssertNil(UserDefaults.standard.string(forKey: .acceptedAccountDeletionOwnerId))
+    PostHogManager.shared.track("next account")
+    XCTAssertEqual(sent.owner(of: "next account"), next)
+  }
+
+  /// While anything of the deleted account is left, the next launch has to know about it.
+  func testADeletionOvertakenByASignInIsTriedAgainUntilNothingIsLeft() async throws {
+    let deleted = try await signIn("deleted")
+    auth.recordAcceptedAccountDeletion(ownerID: deleted)
+    let next = try await signIn("next")
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let drafts = ChatDraftStore(rootURL: root, writeDelay: 60, ownerIDProvider: { deleted })
+    drafts.setText("not sent yet", for: .floatingMain)
+    drafts.flush()
+    let folder = try XCTUnwrap(
+      FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil).first)
+    try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: folder.path)
+    defer {
+      try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: folder.path)
+      try? FileManager.default.removeItem(at: root)
+    }
+
+    var needsSignOut = await auth.acceptedDeletionNeedsSignOut(drafts: drafts)
+    XCTAssertFalse(needsSignOut)
+    XCTAssertEqual(UserDefaults.standard.string(forKey: .authUserId), next)
+    XCTAssertEqual(UserDefaults.standard.string(forKey: .acceptedAccountDeletionOwnerId), deleted)
+
+    try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: folder.path)
+    needsSignOut = await auth.acceptedDeletionNeedsSignOut(drafts: drafts)
+    XCTAssertFalse(needsSignOut)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    XCTAssertNil(UserDefaults.standard.string(forKey: .acceptedAccountDeletionOwnerId))
+  }
+
   func testSigningOutIsTheLastEventOfAnAccount() async throws {
     let first = try await signIn("first")
     sent.clear()
@@ -224,7 +276,7 @@ final class AnalyticsIdentityTests: XCTestCase {
   private func clearAuthDefaults() {
     for key in [
       DefaultsKey.authIsSignedIn, .authUserEmail, .authUserId, .authIdToken, .authRefreshToken, .authTokenExpiry,
-      .authTokenUserId, .acceptedAccountDeletionOwnerId,
+      .authTokenUserId, .acceptedAccountDeletionOwnerId, .preAccountStorageHasNoOwner,
     ] {
       UserDefaults.standard.removeObject(forKey: key)
     }

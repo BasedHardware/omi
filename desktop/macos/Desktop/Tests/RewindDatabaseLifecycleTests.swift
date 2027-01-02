@@ -113,14 +113,35 @@ final class RewindDatabaseLifecycleTests: XCTestCase {
     try FileManager.default.createDirectory(at: unowned, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
     try Data("db".utf8).write(to: unowned.appendingPathComponent("omi.db"))
+    let suite = "rewind-legacy-source-\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    func source(for owner: String) -> URL? {
+      RewindDatabase.legacyMigrationSource(omiDir: root, targetUserId: owner, defaults: defaults)
+    }
 
-    XCTAssertNil(
-      RewindDatabase.legacyMigrationSource(omiDir: root, targetUserId: "signed-in"),
-      "data with no known owner stays where it is")
+    XCTAssertNil(source(for: "signed-in"), "data with no known owner stays where it is")
 
     try Data("db".utf8).write(to: root.appendingPathComponent("omi.db"))
-    XCTAssertEqual(RewindDatabase.legacyMigrationSource(omiDir: root, targetUserId: "signed-in"), root)
-    XCTAssertNil(RewindDatabase.legacyMigrationSource(omiDir: root, targetUserId: "anonymous"))
+    XCTAssertEqual(source(for: "signed-in"), root)
+    XCTAssertNil(source(for: "anonymous"))
+
+    defaults.set("deleted", forKey: .acceptedAccountDeletionOwnerId)
+    XCTAssertNil(source(for: "signed-in"), "it may be the deleted account's")
+    defaults.removeObject(forKey: .acceptedAccountDeletionOwnerId)
+    defaults.set(true, forKey: .preAccountStorageHasNoOwner)
+    XCTAssertNil(source(for: "signed-in"), "also once the deleted account is forgotten")
+  }
+
+  func testOnlyAFolderOfItsOwnIsRemovedForADeletedAccount() throws {
+    let root = FileManager.default.temporaryDirectory
+    XCTAssertEqual(
+      try RewindDatabase.directory(ofDeletedOwner: "owner", profileRoot: root).path,
+      root.appendingPathComponent("users/owner").path)
+    for name in ["", ".", "..", "anonymous", "Anonymous", "a/b", "../owner", "a\\b", "a\0b"] {
+      XCTAssertThrowsError(try RewindDatabase.directory(ofDeletedOwner: name, profileRoot: root), name)
+    }
+    XCTAssertThrowsError(try RewindDatabase.removeFiles(ofDeletedOwner: "Owner", signedIn: "owner"))
   }
 
   func testCloseClearsRunningFlag() async throws {

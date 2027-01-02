@@ -63,10 +63,24 @@ final class ChatDraftStoreTests: XCTestCase {
     secondUser.setText("keep me", for: .floatingMain)
     secondUser.flush()
 
-    firstUser.clearAll(ownerID: "user-a")
+    XCTAssertTrue(firstUser.clearAll(ownerID: "user-a"))
 
     XCTAssertEqual(makeStore(ownerID: "user-a").text(for: .floatingMain), "")
     XCTAssertEqual(makeStore(ownerID: "user-b").text(for: .floatingMain), "keep me")
+  }
+
+  func testDraftsThatCannotBeRemovedAreReported() throws {
+    let store = makeStore(ownerID: "user-a")
+    store.setText("still here", for: .floatingMain)
+    store.flush()
+    let folder = try XCTUnwrap(
+      FileManager.default.contentsOfDirectory(at: rootURL, includingPropertiesForKeys: nil).first)
+    try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: folder.path)
+    XCTAssertFalse(store.clearAll(ownerID: "user-a"))
+
+    try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: folder.path)
+    XCTAssertTrue(store.clearAll(ownerID: "user-a"))
+    XCTAssertTrue(allJSONFiles().isEmpty)
   }
 
   func testClearingDraftDeletesItsPersistedRecord() {

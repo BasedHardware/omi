@@ -45,7 +45,8 @@ actor ClientTelemetryTransport {
     store.note(reason)
   }
 
-  func purgeOwner(_ ownerID: String) async {
+  @discardableResult
+  func purgeOwner(_ ownerID: String) async -> Bool {
     store.purgeOwner(ownerID)
   }
 

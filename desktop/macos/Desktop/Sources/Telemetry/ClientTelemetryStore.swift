@@ -89,11 +89,16 @@ final class ClientTelemetryStore: @unchecked Sendable {
     save(record)
   }
 
-  func purgeOwner(_ ownerID: String) {
-    try? FileManager.default.removeItem(at: fileURL(ownerID))
+  /// False while the file is still there. The owner then stays in the index, so that a later purge finds it.
+  @discardableResult
+  func purgeOwner(_ ownerID: String) -> Bool {
+    let file = fileURL(ownerID)
+    try? FileManager.default.removeItem(at: file)
+    guard !FileManager.default.fileExists(atPath: file.path) else { return false }
     var owners = knownOwnerIDs()
     owners.removeAll { $0 == ownerID }
     writeIndex(owners)
+    return true
   }
 
   func purgeOwners(except ownerID: String?) {
