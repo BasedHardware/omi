@@ -98,10 +98,9 @@ grafana:
       cloud.google.com/backend-config: '{"default":"grafana-private-embed"}'
     # Dashboard view tracking. Load balancer request logs stay off because JWT login puts
     # short-lived bearer tokens in the URL, so the view-proxy sidecar counts views instead.
-    # 1. Dark soak: 3000 sends traffic straight to Grafana while the sidecars run unused.
-    # 2. Cutover: once both sidecars are healthy, set 3001 to route through view-proxy.
-    # 3. Rollback: set 3000 again. Each step restarts the Grafana pod.
-    targetPort: 3000
+    # Port 3001 routes traffic through view-proxy. Roll back to 3000 to reach Grafana
+    # directly. Changing this port restarts the Grafana pod.
+    targetPort: 3001
   envFromConfigMaps:
     - name: grafana-business-runtime
   datasources:
