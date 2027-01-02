@@ -18,7 +18,9 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
+import 'package:omi/services/devices/models.dart' show timeSyncReadCharacteristicUuid, timeSyncServiceUuid;
 import 'package:omi/services/devices/ring_protocol.dart';
+import 'package:omi/services/experiments/legacy_pause_ring_drop_gate.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/wals/legacy_pause_filter.dart';
 import 'package:omi/services/wals/ring_dropped_baseline.dart';
@@ -96,6 +98,20 @@ const ringRecordGapBreakSeconds = 60;
 /// pendant advanced past it before the next is requested, so a dropped link
 /// costs at most one of these and nothing is downloaded twice.
 const int ringReadWindowRecords = 2700;
+
+/// The Time Read characteristic is a little-endian UTC second, unlike
+/// the big-endian timestamp on a stored record. Never infer now from backlog.
+Future<int?> _readPendantUtc(DeviceConnection connection) async {
+  try {
+    final bytes = await connection.transport
+        .readCharacteristic(timeSyncServiceUuid, timeSyncReadCharacteristicUuid)
+        .timeout(const Duration(seconds: 3));
+    if (bytes.length != 4) return null;
+    return ByteData.sublistView(Uint8List.fromList(bytes)).getUint32(0, Endian.little);
+  } catch (_) {
+    return null;
+  }
+}
 
 /// What the reads of one sync pass over the ring share.
 class _RingPass {
@@ -1352,16 +1368,26 @@ class RingStorageSyncImpl implements RingStorageSync {
     // Old records need the pause filter on updated firmware too: the pendant's
     // own mute covers only what the new firmware recorded.
     final filterPauses = pass.legacyNoCaptureMute || legacyFramed != null;
+    int? deviceUtcNow;
     if (filterPauses) {
       await SharedPreferencesUtil.enqueueLegacyPauseUpdate(
         (prefs, _) =>
             LegacyPauseWindowStore.sealClosedSeqEnds(prefs, custodyDeviceId, writeSeq: pass.ringInfo.writeSeq),
       );
+      if (!stillEpoch()) return null;
+      if (rtcValid &&
+          LegacyPauseRingDropGate.enabled &&
+          (SharedPreferencesUtil.rawPreferences?.containsKey(LegacyPauseWindowStore.windowsPrefsKey) ?? false)) {
+        deviceUtcNow = await _readPendantUtc(connection);
+        if (!stillEpoch()) return null;
+      }
     }
     final legacyPauseFilter = LegacyPauseRingFilter.forRead(
       legacyNoCaptureMute: filterPauses,
       deviceId: custodyDeviceId,
       rtcValid: rtcValid,
+      deviceUtcNow: deviceUtcNow,
+      phoneNow: _clock().millisecondsSinceEpoch ~/ 1000,
       currentlyMuted: SharedPreferencesUtil().capturePolicy.muted,
       prefs: SharedPreferencesUtil.rawPreferences,
     );

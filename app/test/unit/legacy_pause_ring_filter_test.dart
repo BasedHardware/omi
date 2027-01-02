@@ -25,6 +25,8 @@ import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 
+import '../support/wals/ring_update.dart' show RingClockTransport;
+
 const int _baseTime = 1796336000; // 2026-12-03 UTC
 
 Uint8List _buildRecord(int timestampSeconds, {int tag = 1}) {
@@ -77,11 +79,14 @@ class _FakeRingConnection implements DeviceConnection {
     required this.ringInfo,
     required this.rtcValid,
     required this.captureMuteSupported,
+    required this.transport,
   });
 
   final RingInfo ringInfo;
   final int rtcValid;
   final bool captureMuteSupported;
+  @override
+  DeviceTransport transport;
   void Function(List<int>)? onBytes;
   final controller = StreamController<List<int>>.broadcast();
   final _readReady = Completer<void>();
@@ -161,6 +166,7 @@ Future<List<Wal>> _runRingSync({
   required int phoneNowSec,
   int startSeq = 100,
   int rtcValid = 1,
+  int? clockSkewSeconds = 0,
   bool captureMuteSupported = false,
   int? ringId,
   int advertisedCaps = 0,
@@ -181,6 +187,7 @@ Future<List<Wal>> _runRingSync({
       infoBytes: infoBytes,
     ),
     rtcValid: rtcValid,
+    transport: RingClockTransport(clockSkewSeconds == null ? null : phoneNowSec + clockSkewSeconds),
     captureMuteSupported: captureMuteSupported,
   );
   final local = _FakeLocalSync();
@@ -365,6 +372,38 @@ void main() {
     expect(wals, hasLength(1));
     expect(wals.single.totalFrames, 5);
   });
+
+  for (final skew in [-120, 120]) {
+    test('allows a timestamp-only pause drop at ${skew}s of clock skew', () async {
+      await SharedPreferencesUtil().setCaptureMuted(true);
+      final wals = await _runRingSync(
+        records: [_buildRecord(_baseTime + 10)],
+        phoneNowSec: _baseTime + 300,
+        clockSkewSeconds: skew,
+      );
+      expect(wals, isEmpty);
+    });
+  }
+
+  for (final skew in <int?>[null, -121, 121, -3600, 3600, 86400]) {
+    test('uses only the pause watermark when RTC skew in seconds is $skew', () async {
+      await SharedPreferencesUtil().setCaptureMuted(true);
+      await LegacyPauseWindowStore.recordPausedStartSeq(
+        SharedPreferencesUtil.rawPreferences,
+        'cv1-legacy',
+        102,
+        currentlyMuted: true,
+      );
+      // All timestamps match the pause, but only sequences 102 and 103 are covered.
+      final wals = await _runRingSync(
+        records: [for (var i = 0; i < 4; i++) _buildRecord(_baseTime + 10 + i, tag: i + 1)],
+        phoneNowSec: _baseTime + 4000,
+        clockSkewSeconds: skew,
+      );
+      expect(wals.single.timerStart, _baseTime + 10);
+      expect(wals.single.totalFrames, 10);
+    });
+  }
 
   test('falls back to pausedWriteSeq when rtcValid == 0 while currently muted', () async {
     LegacyPauseWindowStore.clock = () => DateTime.fromMillisecondsSinceEpoch((_baseTime + 100) * 1000);

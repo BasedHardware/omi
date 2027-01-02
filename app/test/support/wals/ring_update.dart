@@ -12,7 +12,9 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
+import 'package:omi/services/devices/models.dart' show timeSyncReadCharacteristicUuid, timeSyncServiceUuid;
 import 'package:omi/services/devices/ring_protocol.dart';
+import 'package:omi/services/devices/transports/device_transport.dart';
 import 'package:omi/services/experiments/legacy_pause_ring_drop_gate.dart';
 import 'package:omi/services/wals/legacy_pause_filter.dart';
 import 'package:omi/services/wals/local_audio_retention.dart';
@@ -64,6 +66,24 @@ class _LocalSync implements LocalWalSync {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class RingClockTransport implements DeviceTransport {
+  RingClockTransport(this.utcSeconds);
+  final int? utcSeconds;
+
+  @override
+  Future<List<int>> readCharacteristic(String serviceUuid, String characteristicUuid) async {
+    if (serviceUuid != timeSyncServiceUuid || characteristicUuid != timeSyncReadCharacteristicUuid) {
+      throw UnsupportedError(characteristicUuid);
+    }
+    final seconds = utcSeconds;
+    if (seconds == null) return []; // Native BLE returns no bytes when the read fails.
+    return (ByteData(4)..setUint32(0, seconds, Endian.little)).buffer.asUint8List();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 /// A pendant holding [records] from [firstSeq] on. Reads are streamed as
 /// storage.c does: batches of 36 records cut into notifications that do not
 /// line up with records.
@@ -73,6 +93,8 @@ class RingPendant implements DeviceConnection {
   final List<Uint8List> records;
   final String firmware;
   final int rtcValid;
+  @override
+  DeviceTransport transport = RingClockTransport(1796100000); // Matches the default RingApp clock.
   int readSeq = firstSeq;
   int epoch = 7;
   int notifyBytes = 241;

@@ -705,6 +705,21 @@ void main() {
       await app.quit();
     });
 
+    test('a skewed RTC cannot release legacy audio through empty markers after an update', () async {
+      await tapPause(pausedAt);
+      await tapResume(resumedAt);
+      final old = legacyRecords(40, seconds: ringStart + 12);
+      expect(old.every(dropped), isTrue);
+      final updated = RingPendant(old)..transport = RingClockTransport(1796100000 + 3600);
+      guardRelease(updated);
+      final app = RingApp(updated);
+      expect(await app.pass(), isTrue);
+      expect(updated.readSeq, updated.writeSeq);
+      expect((await saved()).any(isMarker), isFalse);
+      expect(frameHash(await savedFrames()), frameHash(storedFrames(old)));
+      await app.quit();
+    });
+
     test('without the filter the same paused records would be saved', () async {
       LegacyPauseRingDropGate.readFlag = (_) => true;
       await tapPause(pausedAt);

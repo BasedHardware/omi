@@ -5,7 +5,7 @@
 // and unsubscribed it drops packets, but any BLE disconnect or charger boot
 // from sys_poweroff() writes audio straight to the SD ring buffer. This filter
 // records explicit user pause windows (and per-device sequence watermarks for
-// rtcValid == 0 fallback) beside the canonical capturePolicy and discards
+// untrusted device clocks) beside the canonical capturePolicy and discards
 // post-pause ring records on receive before WAL persistence or upload, while
 // preserving all pre-pause backlog drain.
 import 'dart:convert';
@@ -98,8 +98,7 @@ class LegacyPauseWindow {
 }
 
 /// Durable, bounded store of explicit user pause windows, per-episode legacy
-/// `write_seq` watermarks (fallback when a legacy pendant reboots with
-/// `rtcValid == 0`), and known legacy devices lacking hardware `captureMute`.
+/// `write_seq` watermarks (fallback for untrusted clocks), and known legacy devices lacking hardware `captureMute`.
 abstract final class LegacyPauseWindowStore {
   static const String windowsPrefsKey = 'legacyCapturePauseWindowsV1';
   static const String knownLegacyDevicesPrefsKey = 'legacyNoCaptureMuteDevicesV1';
@@ -405,10 +404,12 @@ class LegacyPauseRingFilter {
     required String deviceId,
     required bool currentlyMuted,
     required bool rtcValid,
+    required bool useTimestamps,
   })  : _windows = windows,
         _deviceId = deviceId,
         _currentlyMuted = currentlyMuted,
-        _rtcValid = rtcValid;
+        _rtcValid = rtcValid,
+        _useTimestamps = useTimestamps;
 
   /// Build a filter for one ring read, or null when the filter does not apply:
   /// modern firmware with hardware `captureMute`, kill switch enabled, or no
@@ -417,6 +418,8 @@ class LegacyPauseRingFilter {
     required bool legacyNoCaptureMute,
     required String deviceId,
     required bool rtcValid,
+    required int? deviceUtcNow,
+    required int phoneNow,
     required bool currentlyMuted,
     required SharedPreferences? prefs,
   }) {
@@ -435,6 +438,9 @@ class LegacyPauseRingFilter {
       deviceId: deviceId,
       currentlyMuted: currentlyMuted,
       rtcValid: rtcValid,
+      // An RTC can be set but hours off. A plausible recording date alone
+      // cannot authorize reclaim against a phone-clock pause window.
+      useTimestamps: rtcValid && deviceUtcNow != null && (deviceUtcNow - phoneNow).abs() <= 120,
     );
   }
 
@@ -442,6 +448,7 @@ class LegacyPauseRingFilter {
   final String _deviceId;
   final bool _currentlyMuted;
   final bool _rtcValid;
+  final bool _useTimestamps;
 
   int droppedRecords = 0;
   int keptRecords = 0;
@@ -456,14 +463,14 @@ class LegacyPauseRingFilter {
     required bool recordTimePlausible,
   }) {
     LegacyPauseWindow? matched;
-    if (_rtcValid && recordTimePlausible) {
+    if (_useTimestamps && recordTimePlausible) {
       for (final w in _windows) {
         if (w.containsRecordTime(rawTs)) {
           matched = w;
           break;
         }
       }
-    } else if (!_rtcValid) {
+    } else if (!_useTimestamps) {
       for (final w in _windows) {
         final range = w.seqRanges[_deviceId];
         if (range == null) continue;
@@ -515,6 +522,7 @@ class LegacyPauseRingFilter {
       'dropped_records': droppedRecords,
       'kept_records': keptRecords,
       'rtc_valid': _rtcValid,
+      'using_timestamps': _useTimestamps,
       'currently_muted': _currentlyMuted,
       if (_firstMatchedWindowStart != null) 'pause_window_start_sec': _firstMatchedWindowStart,
       if (_lastMatchedWindowEnd != null) 'pause_window_end_sec': _lastMatchedWindowEnd,
