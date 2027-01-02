@@ -72,7 +72,6 @@ type recordingLook struct {
 	unknown      map[capture][]span // damaged recording, neither a repeat nor safe to release
 	limit, reads int
 	audio        map[capture][]span // has its words
-	waiting      map[capture][]span // still waits for its words
 	complete     span               // range of conversation start times read in full
 	newest       bool               // the Process button spends a finite allowance newest first
 }
@@ -92,7 +91,6 @@ type coveredChunk struct {
 	// dated is false for a chunk whose capture time is a guess or whose device ID does not name one
 	// phone, which cannot show a repeat, for one that is no phone upload and for one an operator cleared.
 	dated bool
-	due   bool // A truncated lookup must not make a pending charge final.
 }
 
 func (c coveredChunk) seconds() float64 { return c.at.end - c.at.start }
@@ -104,24 +102,23 @@ func scanCovered(row pgx.CollectableRow) (c coveredChunk, err error) {
 // recordedSeconds looks up how many seconds of each chunk a release may return are
 // already in the owner's conversations: zero when too few to matter, absent when not
 // looked up. It runs before the release takes a lock.
-func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, copies checkedCopies, look *recordingLook, due ...dueFile) (map[session.IdempotencyKey]float64, error) {
-	rows, err := s.pool.Query(ctx, coveredSQL, a.Tenant(), s.locked.From, s.locked.Until)
+func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, copies checkedCopies, look *recordingLook) (map[session.IdempotencyKey]float64, error) {
+	chunks, err := s.coveredChunks(ctx, a.Tenant())
 	if err != nil {
 		return nil, err
-	}
-	chunks, err := pgx.CollectRows(rows, scanCovered)
-	if err != nil {
-		return nil, err
-	}
-	// A repeat can free enough seconds for held audio. Include both sets
-	// in one read so the release need not wait another minute.
-	for _, d := range due {
-		chunks = append(chunks, d.coveredChunk)
 	}
 	if look.newest {
 		slices.Reverse(chunks)
 	}
 	return s.compareRecordings(ctx, a, chunks, copies, look)
+}
+
+func (s *Store) coveredChunks(ctx context.Context, uid string) ([]coveredChunk, error) {
+	rows, err := s.pool.Query(ctx, coveredSQL, uid, s.locked.From, s.locked.Until)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, scanCovered)
 }
 
 func (s *Store) compareRecordings(ctx context.Context, a queue.Admitting, chunks []coveredChunk, copies checkedCopies, look *recordingLook) (map[session.IdempotencyKey]float64, error) {
@@ -149,12 +146,8 @@ func (s *Store) compareRecordings(ctx context.Context, a queue.Admitting, chunks
 		case overlaps(c.at, look.unknown[c.by]):
 			continue
 		// The first goes by what was read, or one crowded half day would block the rest.
-		case look.complete.start <= c.at.start-longestRecording && c.at.end <= look.complete.end || (!compared && !c.due):
-			repeat := repeated(c.at, look.audio[c.by])
-			if c.due && repeat == 0 && overlaps(c.at, look.waiting[c.by]) {
-				continue // The recording may yet turn out to have this audio.
-			}
-			out[c.key], compared = repeat, true
+		case look.complete.start <= c.at.start-longestRecording && c.at.end <= look.complete.end || !compared:
+			out[c.key], compared = repeated(c.at, look.audio[c.by]), true
 		}
 	}
 	return out, nil
@@ -167,12 +160,25 @@ func (s *Store) readRecordings(ctx context.Context, a queue.Admitting, around []
 		return nil
 	}
 	if automatic {
-		if err := s.takeRecordingRead(ctx, a.Tenant()); err != nil {
+		if _, err := s.takeRecordingRead(ctx, a.Tenant(), false); err != nil {
 			return err
 		}
 	}
 	look.onDamage = s.ObserveDamage
 	return s.Plans.recordedAudio(ctx, a, disjoint(around), look)
+}
+
+func recordingStream(w span, newest bool) docstore.Stream {
+	return docstore.Stream{
+		Collection: "conversations",
+		Fields: []string{"started_at", "finished_at", "source", "client_device_id", "has_content", "record_sealed_at", "record_units_landed_seal_at",
+			"sync_merged_from", "smart_merge", "external_data.merge_metadata", "audio_files", "record_audio_closed",
+			"record_upload_sessions", "record_upload_failed", "record_audio_partial", "record_transcription_empty",
+			"retained_without_transcription_at", "record_lane_owner", "recording", "status", "sync_merged_into", "sync_batch_session_id",
+			"deleted", "discarded", "server_batch_audio_received", "server_batch_audio_closed", "server_batch_audio_end", "v3_derived"},
+		Filters: []docstore.Filter{{Field: "started_at", Operator: ">=", Value: moment(w.start)}, {Field: "started_at", Operator: "<=", Value: moment(w.end)}},
+		Orders:  []docstore.ScanOrder{{Field: "started_at", Descending: newest}},
+	}
 }
 
 // recordedAudio reads the audio in the owner's conversations over the windows, by
@@ -183,23 +189,14 @@ func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windo
 	}
 	err := p.Docs.ReadTenant(ctx, a, func(tx docstore.TenantReadTx) error {
 		look.unknown = nil
-		look.audio, look.waiting = map[capture][]span{}, map[capture][]span{}
+		look.audio = map[capture][]span{}
 		look.complete, look.reads = span{math.Inf(-1), math.Inf(1)}, 0
 		for i, w := range windows {
 			if i == recordedWindows {
 				look.stopAt(w)
 				return nil
 			}
-			if err := tx.StreamChildren(docstore.Stream{
-				Collection: "conversations",
-				Fields: []string{"started_at", "source", "client_device_id", "has_content", "record_sealed_at", "record_units_landed_seal_at",
-					"sync_merged_from", "smart_merge", "external_data.merge_metadata", "audio_files", "record_audio_closed",
-					"record_upload_sessions", "record_upload_failed", "record_audio_partial", "record_transcription_empty",
-					"retained_without_transcription_at", "status", "deleted", "discarded", "record_lane_owner", "finished_at",
-					"server_batch_audio_received", "server_batch_audio_closed", "server_batch_audio_end", "v3_derived"},
-				Filters: []docstore.Filter{{Field: "started_at", Operator: ">=", Value: moment(w.start)}, {Field: "started_at", Operator: "<=", Value: moment(w.end)}},
-				Orders:  []docstore.ScanOrder{{Field: "started_at", Descending: look.newest}},
-			}, look.record); err != nil || look.reads > look.limit {
+			if err := tx.StreamChildren(recordingStream(w, look.newest), look.record); err != nil || look.reads > look.limit {
 				return err
 			}
 		}
@@ -225,9 +222,18 @@ func (look *recordingLook) record(row docstore.ScanRow) (bool, error) {
 		look.stopAt(span{at, at})
 		return true, nil
 	}
+	if !look.expandRecording(row) {
+		return false, nil
+	}
+	by, spans := conversationAudio(row)
+	look.audio[by] = append(look.audio[by], spans...)
+	return false, nil
+}
+
+func (look *recordingLook) expandRecording(row docstore.ScanRow) bool {
 	if err := audiospans.Expand(row.Fields, look.onDamage); err != nil {
 		if row.Fields["v3_derived"] == true {
-			return false, nil
+			return false
 		}
 		at := damagedRecordingSpan(row)
 		if look.unknown == nil {
@@ -235,14 +241,9 @@ func (look *recordingLook) record(row docstore.ScanRow) (bool, error) {
 		}
 		by := recordedBy(row)
 		look.unknown[by] = append(look.unknown[by], at)
-		return false, nil
+		return false
 	}
-	by, spans := conversationAudio(row)
-	look.audio[by] = append(look.audio[by], spans...)
-	if open, ok := waitingAudio(row); ok {
-		look.waiting[recordedBy(row)] = append(look.waiting[recordedBy(row)], open)
-	}
-	return false, nil
+	return true
 }
 
 func damagedRecordingSpan(row docstore.ScanRow) span {
@@ -307,7 +308,7 @@ func waitingAudio(row docstore.ScanRow) (span, bool) {
 	}
 	finished, _ := epoch(f["finished_at"])
 	last, _ := epoch(f["server_batch_audio_end"])
-	at := span{start, max(start, finished, last)}
+	at := span{start, lastPossibleAudioEnd(f, max(start, finished, last))}
 	if open {
 		at.end += lateSound
 	}
@@ -333,7 +334,7 @@ func overlaps(at span, spans []span) bool {
 // that no audio came after that seal, as seal_barrier does. A row that is kept without its words
 // takes late audio without reopening, so its seal proves nothing. A merged survivor, as _merged in
 // go_session_audio.py reads it, also lists audio of others that its own proof says nothing about.
-func conversationAudio(row docstore.ScanRow) (by capture, spans []span) {
+func conversationAudio(row docstore.ScanRow) (capture, []span) {
 	f := row.Fields
 	sealed, _ := epoch(f["record_sealed_at"])
 	landed, _ := epoch(f["record_units_landed_seal_at"])
@@ -349,6 +350,10 @@ func conversationAudio(row docstore.ScanRow) (by capture, spans []span) {
 		len(as[map[string]any](f["record_upload_sessions"])) > 0 || f["record_transcription_empty"] != nil || retained {
 		return capture{}, nil
 	}
+	return recordedBy(row), audioSpans(f)
+}
+
+func audioSpans(f map[string]any) (spans []span) {
 	for _, file := range as[[]any](f["audio_files"]) {
 		for _, held := range as[[]any](as[map[string]any](file)["chunk_spans"]) {
 			s := as[map[string]any](held)
@@ -359,7 +364,7 @@ func conversationAudio(row docstore.ScanRow) (by capture, spans []span) {
 			}
 		}
 	}
-	return recordedBy(row), spans
+	return spans
 }
 
 // as reads a stored field. One of another type reads as missing.

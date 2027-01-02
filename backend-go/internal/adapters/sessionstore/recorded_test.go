@@ -237,7 +237,7 @@ func TestRecordedQueriesAreBoundedPerCall(t *testing.T) {
 
 func TestPackedRecordedCoverage(t *testing.T) {
 	t.Parallel()
-	look := recordingLook{limit: 2, audio: map[capture][]span{}, waiting: map[capture][]span{}}
+	look := recordingLook{limit: 2, audio: map[capture][]span{}}
 	row := docstore.ScanRow{Fields: recording(10)}
 	row.Fields["audio_files"] = []any{map[string]any{"chunk_timestamps": []any{10.1249, 12.5}, "chunk_spans": "z1:eJxzUHFgAAEH9QMQWpMBQms3gGkAOpEDIA=="}}
 	if _, err := look.record(row); err != nil {

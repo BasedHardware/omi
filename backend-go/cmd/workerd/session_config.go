@@ -1,13 +1,16 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchfollow"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 )
 
 // One 30-minute unit holds ~58 MB of PCM plus WAV and upload buffers.
@@ -222,5 +225,22 @@ func (s *sessionConfig) readRecordBuckets(lookup lookupEnv) {
 	s.regional, _ = lookup("BUCKET_AUDIO_CANONICAL_REGIONAL")
 	if skip, _ := lookup("AUDIO_DERIVED_CHUNKS_SKIP_ENABLED"); skip == "false" {
 		s.derived, _ = lookup("BUCKET_AUDIO_DERIVED")
+	}
+}
+
+func (cfg *config) configureSessionStore(store *sessionstore.Store, logger *slog.Logger) {
+	store.DisableRepeatCheck = cfg.session.disableRepeatCheck
+	store.DisableAmbientIdleOnly = cfg.session.disableAmbientIdleOnly
+	store.SecondTranscriber = cfg.session.secondTranscriber
+	store.KeepStagedAudio = cfg.session.keepStagedAudio
+	cfg.session.parts.log(logger)
+	if stall := cfg.postFenceStall; stall > 0 {
+		store.AfterFence = func(ctx context.Context, handle string) {
+			slog.Warn("go_batch_fault_post_fence_stall", "handle", handle, "stall", stall)
+			select {
+			case <-time.After(stall):
+			case <-ctx.Done():
+			}
+		}
 	}
 }

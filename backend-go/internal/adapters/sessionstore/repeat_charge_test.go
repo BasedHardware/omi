@@ -32,7 +32,7 @@ func TestClosedRecordingIsNeverChargedAgain(t *testing.T) {
 
 const (
 	dueCount   = `SELECT count(*) FROM session_chunks WHERE metadata ? 'speech_due'`
-	nextMinute = `UPDATE session_audio_reservations SET seconds=seconds-61 WHERE request_key='claimat:recordings'`
+	nextMinute = `UPDATE session_audio_reservations SET seconds=seconds-61 WHERE request_key IN ('claimat:recordings','claimat:speech_due')`
 	twoHours   = `UPDATE session_chunks SET settled_at=statement_timestamp()-interval '2 hours' WHERE metadata ? 'speech_due'`
 	freshPhone = `{"client_device_id":"ios_0123abcd","fresh":true}`
 )
@@ -115,7 +115,7 @@ func TestUnprovenFilesCountOnceInAdmissionMonth(t *testing.T) {
 	}
 }
 
-func TestRecordingReadFailureOnlyCountsAfterADay(t *testing.T) {
+func TestUnprovenSpeechKeepsReservationAfterADay(t *testing.T) {
 	t.Parallel()
 	f := newCoverFixture(t)
 	settlePhone(t, f, freshPhone)
@@ -126,8 +126,12 @@ func TestRecordingReadFailureOnlyCountsAfterADay(t *testing.T) {
 	}
 	f.exec(nextMinute)
 	f.exec(`UPDATE session_chunks SET settled_at=statement_timestamp()-interval '24 hours'`)
-	if got := speechOf(t, f.Store, "owner"); got != 30 || f.one(dueCount) != 0 {
-		t.Fatalf("expired proof charged %v", got)
+	publishTogether(t, f, 0)
+	if got := speechOf(t, f.Store, "owner"); got != 0 || f.one(dueCount) != 1 || f.one(monthlyReserved) != 30 {
+		t.Fatalf("inconclusive check changed speech or reservation: %v", got)
+	}
+	if f.one("SELECT count(*) FROM session_chunks WHERE metadata ? 'live_overlap_seconds'") != 0 {
+		t.Fatal("missing proof was recorded as a match")
 	}
 }
 
@@ -164,6 +168,23 @@ func TestDroppedSpeechReleasesHeldAudioInSameRead(t *testing.T) {
 	}
 	if got := speechOf(t, f.Store, "owner"); got != 0 || f.one(othersFreed) != 1 || f.one(monthlyReserved) != 30 {
 		t.Fatalf("speech %v, held file not released", got)
+	}
+}
+
+func TestLastOverdueRepeatReleasesHeldAudioWithoutAnotherSettlement(t *testing.T) {
+	f := newCoverFixture(t)
+	f.conversation("live", recording(900, span{900, 1100}))
+	settlePhone(t, f, iPhoneClip)
+	f.exec(twoHours)
+	admitWithMetadata(t, f.Store, "owner", 2000, 30, iPhoneClip, &session.AllowanceClaim{Period: thisMonth(), Seconds: 30})
+	if chunkSeconds(t, f.Store, "owner", true) != 30 {
+		t.Fatal("expected hold")
+	}
+	if err := f.ResolveOverdueSpeech(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if f.one(dueCount) != 0 || f.one(othersFreed) != 1 || f.one(monthlyReserved) != 30 {
+		t.Fatal("last repeat did not fund the held file in the same pass")
 	}
 }
 

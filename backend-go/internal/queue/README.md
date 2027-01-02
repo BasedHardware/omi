@@ -26,6 +26,7 @@ own causes, and the queue supplies everything about when and whether work runs.
 | Run only when a caller presents a secret | `NewJob.Gated`, `Workers.Resume` |
 | Inspect and redrive | `Store.Get`, `Store.Parked`, `Store.Redrive`, `Store.Stats`, `Store.Stranded` |
 | Erase a tenant | `Store.Erase` |
+| Isolate a background erasure barrier from worker connections | `Store.OpenTenantPool`, `TenantPool.Tenant` (see `TestTenantPoolLeavesWorkerConnectionsFreeAndHonorsErase`) |
 | Test a handler on real workers | `queuetest.Open`, `Harness.Start`, `Harness.Settled` |
 
 ## Rules and the test for each

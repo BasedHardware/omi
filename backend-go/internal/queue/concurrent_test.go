@@ -300,3 +300,33 @@ func TestResumeDeadlineWhileWaitingForRow(t *testing.T) {
 		t.Fatalf("resume after deadline: %v", err)
 	}
 }
+
+func TestTenantPoolLeavesWorkerConnectionsFreeAndHonorsErase(t *testing.T) {
+	t.Parallel()
+	ctx, s := testStore(t)
+	p, err := s.OpenTenantPool(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	before := s.pool.Stat().AcquiredConns()
+	err = p.Tenant(ctx, time.Second, "tenant", func(sc *Scope) error {
+		if s.pool.Stat().AcquiredConns() != before || p.pool.Stat().AcquiredConns() != 1 || sc.Admitting().Tenant() != "tenant" {
+			t.Fatal("barrier borrowed a worker connection or lost its owner")
+		}
+		if busy := p.Tenant(ctx, 10*time.Millisecond, "other", func(*Scope) error { t.Fatal("overcommitted"); return nil }); !errors.Is(busy, ErrDeferred) {
+			t.Fatalf("second owner: %v", busy)
+		}
+		return s.Tenant(ctx, "tenant", func(*Scope) error { return nil })
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Erase(ctx, "tenant", func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	err = p.Tenant(ctx, time.Second, "tenant", func(*Scope) error { t.Fatal("admitted erased tenant"); return nil })
+	if !errors.Is(err, ErrErased) {
+		t.Fatalf("erasure: %v", err)
+	}
+}

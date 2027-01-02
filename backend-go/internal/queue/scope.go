@@ -39,6 +39,47 @@ func (s *Store) withTenant(ctx context.Context, tenant string, exclusive bool, f
 		return fmt.Errorf("acquire connection: %w", err)
 	}
 	defer conn.Release()
+	return s.tenantOn(ctx, conn, tenant, exclusive, fn)
+}
+
+// TenantPool reserves one connection for the erasure barrier of background
+// work. It uses the queue's own database and locking rules.
+type TenantPool struct {
+	store *Store
+	pool  *pgxpool.Pool
+}
+
+// OpenTenantPool creates a lazy pool, independent of workers and heartbeats.
+func (s *Store) OpenTenantPool(ctx context.Context) (*TenantPool, error) {
+	cfg := s.pool.Config()
+	cfg.MinConns, cfg.MinIdleConns, cfg.MaxConns = 0, 0, 1
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &TenantPool{store: s, pool: pool}, nil
+}
+
+// Close waits for the current barrier and releases the dedicated connection.
+func (p *TenantPool) Close() { p.pool.Close() }
+
+// Tenant limits only the wait for the slot. The barrier and the callback
+// retain the caller's full deadline.
+func (p *TenantPool) Tenant(ctx context.Context, wait time.Duration, tenant string, fn func(*Scope) error) error {
+	slot, cancel := context.WithTimeout(ctx, wait)
+	conn, err := p.pool.Acquire(slot)
+	cancel()
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		return ErrDeferred
+	}
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+	return p.store.tenantOn(ctx, conn, tenant, false, fn)
+}
+
+func (s *Store) tenantOn(ctx context.Context, conn *pgxpool.Conn, tenant string, exclusive bool, fn func(*Scope) error) (err error) {
 	allowed := true
 	if exclusive {
 		_, err = conn.Exec(ctx, "SELECT pg_advisory_lock("+tenantLock+")", tenant)

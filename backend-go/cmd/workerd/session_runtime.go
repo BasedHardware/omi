@@ -45,6 +45,7 @@ type sessionRuntime struct {
 	chunkCounter  *chunkCounter // nil when GO_SESSION_CHUNKS_RETENTION_ENABLED is false
 	// nativeRecord runs the promotion pass; record kinds are admitted only when on.
 	nativeRecord  bool
+	finishCursor  sessionstore.FinishCursor
 	nativeSummary *batchEnrichment
 	// Only the single promotion ticker advances the scan. A restart rechecks from the beginning.
 	outbox            batchfollow.SessionOutbox
@@ -146,7 +147,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	gpu.cohere.follow(flags)
 	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger, publicationSchedule: newPublicationSchedule(registry)}
 	return &sessionRuntime{sealer: newRecordingSealer(cfg, docs), pods: producerPods, chunkRecovery: s.chunkRecovery, chunkCounter: newChunkCounter(s.chunkRetention, store, cfg.databaseURL, registry, logger), handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, ages: ages, writer: writer, records: records,
-		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, sonioxConcurrency: s.sonioxConcurrency, outbox: outbox, audio: openAudioTasks(s.saveAudio, s.pullAudio, registry, outbox, store), close: func() { closeWakes(); sampler.Close(ctx); closeRuntime() }}, nil
+		finishCursor: initialFinishCursor(), nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, sonioxConcurrency: s.sonioxConcurrency, outbox: outbox, audio: openAudioTasks(s.saveAudio, s.pullAudio, registry, outbox, store), close: func() { closeWakes(); sampler.Close(ctx); closeRuntime() }}, nil
 }
 
 func configureSummaryMeasurement(store *sessionstore.Store, outbox *batchfollow.SessionOutbox, registry *prometheus.Registry, logger *slog.Logger) {
@@ -265,20 +266,7 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 	}
 	store := sessionstore.New(pool, q)
 	store.SecondError = cfg.session.chunkRecovery.on()
-	store.DisableRepeatCheck = cfg.session.disableRepeatCheck
-	store.DisableAmbientIdleOnly = cfg.session.disableAmbientIdleOnly
-	store.SecondTranscriber = cfg.session.secondTranscriber
-	store.KeepStagedAudio = cfg.session.keepStagedAudio
-	cfg.session.parts.log(logger)
-	if stall := cfg.postFenceStall; stall > 0 {
-		store.AfterFence = func(ctx context.Context, handle string) {
-			slog.Warn("go_batch_fault_post_fence_stall", "handle", handle, "stall", stall)
-			select {
-			case <-time.After(stall):
-			case <-ctx.Done():
-			}
-		}
-	}
+	cfg.configureSessionStore(store, logger)
 	// Admission holds a per-owner privacy transaction while intake uses the
 	// session pool, so the two cannot exhaust each other's connections.
 	privacyPool, err := openPostgresPool(startup, cfg.databaseURL)
@@ -321,8 +309,17 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		closeRuntime()
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("session privacy schema is unavailable")
 	}
+	err = openDueReads(startup, store, q, pool.Config())
+	if err != nil {
+		closeRuntime()
+		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open the pending speech pool")
+	}
 	store.NativeDocs = docs
-	return store, privacy, docs, closeRuntime, nil
+	return store, privacy, docs, func() {
+		store.DueTenants.Close()
+		store.DueReads.Close()
+		closeRuntime()
+	}, nil
 }
 
 // v3Waker bounds the wake: a publication holds its session while it runs, and Python's
@@ -407,6 +404,7 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	}
 	if s.nativeRecord {
 		group.Go(func() { s.tick(ctx, logger, "promote", time.Second, s.promote) })
+		group.Go(func() { s.tick(ctx, logger, "repair_finish", time.Minute, s.repairFinishes) })
 	}
 	group.Go(func() { s.tick(ctx, logger, "compute_expiry", 15*time.Second, s.expireCompute) })
 	group.Go(func() { s.tick(ctx, logger, "reopen_hidden", time.Minute, s.store.ReopenHidden) })

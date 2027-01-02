@@ -74,6 +74,9 @@ type Store struct {
 	observeReleaseFailed func()
 	// DisableRepeatCheck counts new files immediately. Pending files still resolve.
 	DisableRepeatCheck bool
+	// DueReads isolates the file history scan from vendor deletion checks.
+	DueReads   *pgxpool.Pool
+	DueTenants *queue.TenantPool
 	// SecondError permits a final vendor send after two transient errors.
 	SecondError   bool
 	observeFinal  func(string, int)
