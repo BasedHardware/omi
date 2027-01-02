@@ -108,6 +108,10 @@ def pending_row(**overrides):
 
 @pytest.fixture
 def cohort(monkeypatch):
+    # The claim mints the lease and the sender checks its cutoff against the same clock.
+    clock = Clock(NOW)
+    monkeypatch.setattr(go_native_record, 'time', clock)
+    monkeypatch.setattr(go_session, 'time', clock)
     monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_ROUTE', 'on')
     monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_UID_ALLOWLIST', OWNER)
     monkeypatch.setattr(go_native_record, 'session_log_configured', lambda: True)

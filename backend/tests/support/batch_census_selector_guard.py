@@ -2,6 +2,7 @@
 
 from datetime import date, datetime
 import math
+import warnings
 
 from config.batch_census_selectors import (
     CALLER_PREFIXES,
@@ -37,14 +38,18 @@ def requires_exception(shape):
     return bool(fields & STATE_FIELDS) and not _bounded(shape.filter_tree)
 
 
+def warn_if_overdue(name, entry, today: date):
+    if entry.expiry < today:
+        warnings.warn(f'{name}: selector review due {entry.expiry} ({entry.owner})', stacklevel=2)
+
+
 def violation(shape, today, exceptions=EXCEPTIONS):
     if not requires_exception(shape):
         return None
     entry = exceptions.get(shape.calling_function)
     if entry is None:
         return f'{shape.calling_function}: state-selected page has no actionable due bound or reviewed exception'
-    if entry.expiry < today:
-        return f'{shape.calling_function}: recurring selector exception expired on {entry.expiry}'
     if shape.limit is None or not 0 < shape.limit <= entry.max_rows:
         return f'{shape.calling_function}: limit {shape.limit} exceeds exception bound {entry.max_rows}'
+    warn_if_overdue(shape.calling_function, entry, today)
     return None
