@@ -356,3 +356,10 @@ def test_enable_failure_logs_carry_no_body_or_identity(caplog):
     assert 'user@mail.test' not in messages
     assert 'provider.test' not in messages
     assert 'user-1' not in messages
+
+
+def test_oversized_completed_setup_is_incomplete():
+    response, _, enabled = _enable(_external_app(), _Client(response=_response(200, COMPLETED + b' ' * 65536)))
+    assert response.status_code == 400
+    assert 'setup is not completed' in response.json()['detail']
+    assert enabled == []

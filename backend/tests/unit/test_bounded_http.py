@@ -1,0 +1,104 @@
+"""Exercise decoded byte limits with real HTTPX streams and no external I/O."""
+
+import gzip
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+
+from utils import apps, http_client as http, mcp_client, webhook_delivery
+
+URL = 'https://plugin.example/rpc'
+
+
+class Chunks(httpx.SyncByteStream, httpx.AsyncByteStream):
+    def __init__(self, *chunks, expect_abort=False):
+        self.chunks = chunks
+        self.expect_abort = expect_abort
+        self.closed = False
+
+    def __iter__(self):
+        yield from self.chunks
+        if self.expect_abort:
+            pytest.fail('read past the limit')
+
+    async def __aiter__(self):
+        for chunk in self:
+            yield chunk
+
+    def close(self):
+        self.closed = True
+
+    async def aclose(self):
+        self.close()
+
+
+@pytest.mark.asyncio
+async def test_async_limit():
+    assert await http.read_bounded(httpx.Response(200, stream=Chunks(b'ab', b'cd')), 4) == b'abcd'
+    stream = Chunks(b'abcd', b'e', expect_abort=True)
+    with pytest.raises(http.ResponseTooLarge):
+        await http.read_bounded(httpx.Response(200, stream=stream), 4)
+    assert stream.closed
+
+
+def test_sync_limit():
+    assert http.read_bounded_sync(httpx.Response(200, stream=Chunks(b'ab', b'cd')), 4) == b'abcd'
+    stream = Chunks(b'abcd', b'e', expect_abort=True)
+    with pytest.raises(http.ResponseTooLarge):
+        http.read_bounded_sync(httpx.Response(200, stream=stream), 4)
+    assert stream.closed
+
+
+@pytest.mark.asyncio
+async def test_pinned_response_decoded_once(monkeypatch):
+    raw = b'{"ok":true}'
+    assert http.json_bounded(raw) == {'ok': True}
+    assert http.json_bounded(b'') is None
+    monkeypatch.setattr(
+        http, 'safe_request_targets_async', AsyncMock(return_value=[http.pin_to_resolved_ip(URL, '8.8.8.8')])
+    )
+
+    def respond(request):
+        assert request.headers['host'] == 'plugin.example'
+        assert request.extensions['sni_hostname'] == 'plugin.example'
+        return httpx.Response(200, headers={'content-encoding': 'gzip'}, stream=Chunks(gzip.compress(raw)))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        result = await http.pinned_request(client, 'GET', URL, max_bytes=len(raw))
+        assert result.raise_for_status().json() == {'ok': True}
+        assert result.text == raw.decode()
+        assert result.headers['content-encoding'] == 'gzip'
+        with pytest.raises(http.ResponseTooLarge):
+            await http.pinned_request(client, 'GET', URL, max_bytes=len(raw) - 1)
+
+
+def test_manifest_aborts_oversize_stream(monkeypatch):
+    stream = Chunks(b' ' * 65536, b'x', expect_abort=True)
+    wire = httpx.MockTransport(lambda request: httpx.Response(200, stream=stream))
+    client = httpx.Client
+    monkeypatch.setattr(httpx, 'Client', lambda **kw: client(transport=wire, **kw))
+    monkeypatch.setattr(apps, 'safe_request_targets', lambda url: [http.pin_to_resolved_ip(url, '8.8.8.8')])
+    assert apps.fetch_app_chat_tools_from_manifest(URL, force_refresh=True) is None
+    assert stream.closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('kind', ['post', 'line', 'event'])
+async def test_mcp_aborts_oversize_response(monkeypatch, kind):
+    chunks = [b'x' * 524288, b'x'] if kind != 'event' else [b'data: ' + b'x' * 262144 + b'\n'] * 2
+    stream = Chunks(*chunks, expect_abort=True)
+    wire = httpx.MockTransport(lambda request: httpx.Response(200, stream=stream))
+    client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, 'AsyncClient', lambda **kw: client(transport=wire, **kw))
+    monkeypatch.setattr(
+        http, 'safe_request_targets_async', AsyncMock(return_value=[http.pin_to_resolved_ip(URL, '8.8.8.8')])
+    )
+    monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', lambda *args, **kw: False)
+    payload = {'id': 1, 'method': 'tools/call'}
+    with pytest.raises(http.ResponseTooLarge):
+        if kind == 'post':
+            await mcp_client._mcp_post(URL, payload, uid='u')
+        else:
+            await mcp_client._sse_send_and_receive_inner(URL, [payload], uid='u')
+    assert stream.closed

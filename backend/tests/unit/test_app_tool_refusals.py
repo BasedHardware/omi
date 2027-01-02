@@ -305,3 +305,33 @@ async def test_mcp_delivery_between_messages(call, mcp_call, monkeypatch, transp
     call.breaker.record_failure.assert_not_called()
     call.failures.assert_not_called()
     call.successes.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_large_tool_response_fails_inside_webhook_slot(call, monkeypatch):
+    slot = asyncio.Semaphore(1)
+    monkeypatch.setattr(app_tools, 'get_webhook_semaphore', lambda: slot)
+    monkeypatch.setattr(webhook_delivery, 'account_deletion_blocks_user_work', lambda *args, **kw: False)
+    monkeypatch.setattr(
+        http_client,
+        'safe_request_targets_async',
+        AsyncMock(return_value=[('https://example.test', {'headers': {}, 'extensions': {}})]),
+    )
+
+    async def chunks():
+        assert slot.locked()
+        yield b'x' * 524288
+        yield b'x'
+        pytest.fail('consumed the tail')
+
+    response = httpx.Response(200, content=chunks())
+    monkeypatch.setattr(response, 'json', MagicMock(side_effect=AssertionError('decoded oversized body')))
+    client = httpx.AsyncClient(transport=httpx.MockTransport(lambda request: response))
+    monkeypatch.setattr(httpx, 'AsyncClient', lambda **kw: client)
+    tool = ChatTool(name='send_message', description='d', endpoint='https://example.test/send')
+    text = await app_tools._call_tool_endpoint({}, CONFIG, tool, 'app-1')
+    assert 'too large' in text and len(text) < 300
+    assert response.is_closed and not slot.locked()
+    response.json.assert_not_called()
+    call.breaker.record_failure.assert_called_once()
+    call.failures.assert_called_once_with('app-1', 0, 'ResponseTooLarge', app_tools.ENDPOINT_CHAT_TOOL)

@@ -140,3 +140,12 @@ def test_registered_plugin_gets_a_status_check_grant_and_a_setup_grant_on_redire
     query = parse_qs(parts.query)
     assert query['uid'] == ['user-1']
     assert transport.decode(query['omi_token'][0], 'setup')['sub'] == 'user-1'
+
+
+def test_oversized_completed_setup_is_invalid():
+    with _loaded_oauth_router() as (oauth, _firebase_auth, _apps_db):
+        _install_pending_setup_app(oauth, b'{"is_setup_completed": true}' + b' ' * 65536)
+        with pytest.raises(HTTPException) as exc:
+            _exchange(oauth)
+        assert exc.value.status_code == 503
+        assert 'invalid response' in exc.value.detail
