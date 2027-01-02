@@ -1753,6 +1753,8 @@ async def sync_local_files_v2(
                 and len(paths) == len(set(filenames)) == len(filenames)
                 and not (should_lock or ledger or end_id or recovery_hint or recovery_source_id)
             )
+            unproven = x_omi_capture_evidence is not None and not signed
+            untargeted = supplied_conversation_id != conversation_id or not recording_session_id
             record_response = await route_record(
                 uid=uid,
                 conversation_id=conversation_id if isinstance(conversation_id, str) else None,
@@ -1764,22 +1766,15 @@ async def sync_local_files_v2(
                 policy=batch_policy,
                 loaded_conversation=record_snapshot if owner else None,
                 **({'park_start': park_start} if park_start is not None else {}),
-                late_funded=has_credits is True and eligible and (signed or x_omi_capture_evidence is None),
-                completed_target=(
-                    supplied_conversation_id
-                    if eligible and recording_session_id and (signed or x_omi_capture_evidence is None)
-                    else None
-                ),
+                late_funded=has_credits is True
+                and not (should_lock or ledger or end_id or recovery_hint or recovery_source_id)
+                and (untargeted or (eligible and not unproven)),
+                completed_target=supplied_conversation_id if eligible and not unproven and not untargeted else None,
                 signed_claims=signed,
                 evidence=intake_evidence,
                 **({'replay_pin': routing_pin} if routing_pin.engine != 'python' else {}),
             )
-            if (
-                eligible
-                and x_omi_capture_evidence is not None
-                and not signed
-                and isinstance(record_response, JSONResponse)
-            ):
+            if eligible and unproven and isinstance(record_response, JSONResponse):
                 upload_response_attribution.mark_rollover(record_response, 'skip_capture_evidence')
                 upload_response_attribution.mark_capture_skip(
                     record_response,

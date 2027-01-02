@@ -57,6 +57,7 @@ from config.conversations_v3 import (
     settle_on_landing_enabled,
     wake_coalesce_cohort,
     size_quarantine_enabled,
+    size_quarantine_filters,
     stretch_cohesion_enabled,
     transcript_size_cap_enabled,
 )
@@ -3159,6 +3160,148 @@ def _sweep_summary_task(uid, cid, row):
 SweepIncomplete = recovery_sweep.SweepIncomplete
 
 
+async def _sweep_stale_owners(client, now, users, attempted=None):
+    """Give recent markers first use of the wake budget, independently of the older pass."""
+    stop_at = time.monotonic() + recovery_sweep.STALE_WORK_SECONDS
+    recent = now - recovery_sweep.RECENT_AGE
+    oldest = now - recovery_sweep.MAX_PENDING_AGE
+    failures = consecutive = 0
+    attempted = set() if attempted is None else attempted
+    held = {} if size_quarantine_filters() else None
+    cutoff = now - timedelta(minutes=10)
+    probe = (
+        client.collection_group('conversations')
+        .where(filter=FieldFilter('v3_pending', '==', True))
+        .where(filter=FieldFilter('v3_pending_since', '<=', cutoff))
+        .order_by('v3_pending_since')
+        .order_by('__name__')
+        .select(['v3_pending_since'])
+        .limit(recovery_sweep.PROBE_ROWS)
+    )
+    sample = await run_blocking(db_executor, lambda: list(probe.stream()))
+    complete = len(sample) < recovery_sweep.PROBE_ROWS
+    remaining = recovery_sweep.STALE_ROWS - len(sample)
+
+    async def scan(key, lower, upper, limit, reserve=0):
+        nonlocal failures, consecutive, remaining
+        position = await run_blocking(db_executor, recovery_sweep.stale_position, client, key)
+        cursor = None
+        priority = key == recovery_sweep.RECENT_CURSOR_KEY
+        if position:
+            horizon, cursor = position
+            # Only the older pass freezes its horizon. Each priority scan includes new arrivals.
+            # Clamp hints from the previous, unbounded sweep to the current window.
+            if not priority:
+                upper = min(upper, horizon)
+
+        def budget_left():
+            return len(attempted) < limit and time.monotonic() < stop_at
+
+        page_size = min(1000, limit - len(attempted))
+        last = None
+        while last is None or budget_left():
+            size = min(page_size, remaining - reserve)
+            if complete:
+                rows = []
+                for doc in sample:
+                    at = doc.to_dict()['v3_pending_since']
+                    if at < lower or (at > upper if priority else at >= upper):
+                        continue
+                    if cursor and (at, doc.reference.path) <= (cursor[0], cursor[1].path):
+                        continue
+                    rows.append(doc)
+            else:
+                if size <= 0:
+                    break
+                query = (
+                    client.collection_group('conversations')
+                    .where(filter=FieldFilter('v3_pending', '==', True))
+                    .where(filter=FieldFilter('v3_pending_since', '>=', lower))
+                    .where(filter=FieldFilter('v3_pending_since', '<=' if priority else '<', upper))
+                    .order_by('v3_pending_since')
+                    .order_by('__name__')
+                    .select(['v3_pending_since'])
+                    .limit(size)
+                )
+                if cursor is not None:
+                    query = query.start_after(cursor)
+                rows = await run_blocking(db_executor, lambda: list(query.stream()))
+                remaining -= len(rows)
+            for doc in rows:
+                if last is not None and not budget_left():
+                    break
+                last = doc
+                parts = doc.reference.path.split('/')
+                if len(parts) != 4 or parts[0] != 'users':
+                    continue
+                uid, rid = parts[1], parts[3]
+                try:
+                    since = doc.to_dict()['v3_pending_since']
+                    metrics.PENDING_AGE.observe((now - since).total_seconds())
+                except Exception as error:
+                    failures += recovery_sweep.failure('stale_owners', error)
+                    continue
+                # A held row on one page must not suppress a runnable row on the next (SCA-2918).
+                if held is not None:
+                    if uid not in held:
+                        held[uid] = await run_blocking(db_executor, recovery_sweep.held_recordings, uid)
+                    if rid in held[uid]:
+                        metrics.safe_metric(lambda: metrics.QUARANTINED_PENDING.inc())
+                        continue
+                if uid in attempted:
+                    continue
+                attempted.add(uid)
+                try:
+                    await run_blocking(db_executor, enqueue, uid, source='sweep')
+                except Exception as error:
+                    failures += recovery_sweep.failure('stale_owners', error)
+                    consecutive += 1
+                    if consecutive >= recovery_sweep.WAKE_FAILURE_LIMIT:
+                        recovery_sweep.stopped('stale_owners')
+                        return False
+                    continue
+                consecutive = 0
+                users.add(uid)
+            else:
+                if complete or len(rows) < size:
+                    if position:
+                        await run_blocking(db_executor, recovery_sweep.save_stale_position, key, upper, None)
+                    return time.monotonic() < stop_at
+                cursor = rows[-1]
+
+        await run_blocking(db_executor, recovery_sweep.save_stale_position, key, upper, last)
+        metrics.safe_metric(lambda: metrics.SWEEP_STEPS.labels('stale_owners', 'deferred').inc())
+        return time.monotonic() < stop_at
+
+    if await scan(
+        recovery_sweep.RECENT_CURSOR_KEY,
+        recent,
+        cutoff,
+        recovery_sweep.RECENT_OWNER_LIMIT,
+        recovery_sweep.OLDER_RESERVE,
+    ):
+        await scan(recovery_sweep.STALE_CURSOR_KEY, oldest, recent, recovery_sweep.STALE_OWNER_LIMIT)
+
+    if complete:
+        count = sum(doc.to_dict()['v3_pending_since'] < oldest for doc in sample)
+    else:
+        expired = (
+            client.collection_group('conversations')
+            .where(filter=FieldFilter('v3_pending', '==', True))
+            .where(filter=FieldFilter('v3_pending_since', '<', oldest))
+        )
+        try:
+            count = await run_blocking(db_executor, lambda: expired.count().get(timeout=5, retry=None)[0][0].value)
+        except Exception as error:
+            logger.warning(
+                'event=v3_sweep phase=stale_owners count_unavailable exception_type=%s', type(error).__name__
+            )
+            return failures
+    metrics.safe_metric(lambda: metrics.SWEEP_OUTSIDE_WINDOW.set(count))
+    logger.info('event=v3_sweep phase=stale_owners outside_window=%d', count)
+    return failures
+
+
 async def _sweep_processing(client, now, users, attempted=None):
     """Rotate by name on the existing single-field index. Newest text first within each page."""
     failures = consecutive = expired = 0
@@ -3340,6 +3483,7 @@ async def sweep():
     attempted = set()
     failures = 0
     for phase, run in (
+        ('stale_owners', partial(_sweep_stale_owners, client, now, users, attempted)),
         ('processing', partial(_sweep_processing, client, now, users, attempted)),
         ('audio_purges', partial(_sweep_audio_purges, client, now)),
         ('transcript_parts', partial(recovery_sweep.retire_parts, now)),

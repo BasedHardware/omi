@@ -176,7 +176,7 @@ def conversations_db():
     from utils.conversations.v3 import metrics as conversations_v3_metrics
     from utils import summary_quality
     from models import structured
-    from database import conversations_v3_fence, sync_live_overlap, transcript_pointer
+    from database import conversations_v3_fence, sync_live_overlap, transcript_part_retirement, transcript_pointer
     from utils.sync import live_overlap, stage
     from utils.home_feed import projection as home_feed_projection
 
@@ -492,9 +492,7 @@ def test_sources_omitted_preserves_legacy_filter_chain(conversations_db):
     assert firestore.queries[0].filters == [("status", "in", ["processing", "completed"])]
 
 
-@pytest.mark.parametrize('gate', ['on', 'off'])
-def test_hosted_mcp_list_uses_transcript_and_photo_free_projection(conversations_db, monkeypatch, gate):
-    monkeypatch.setenv('HOME_TRANSCRIPTION_PRESENTATION_GATE', gate)
+def test_hosted_mcp_list_uses_transcript_and_photo_free_projection(conversations_db, monkeypatch):
     module, pages_module, firestore = conversations_db
     monkeypatch.setattr(pages_module, "deleted_ids", lambda uid, ids, **kwargs: set())
     firestore.rows = [
@@ -527,26 +525,7 @@ def test_hosted_mcp_list_uses_transcript_and_photo_free_projection(conversations
     assert "structured.sections" not in selected_fields
     assert "structured.events" not in selected_fields
     expected_fields = list(module.MCP_CONVERSATION_CARD_FIELD_PATHS)
-    if gate == 'on':
-        expected_fields.extend(
-            [
-                'home_transcription_pending_at',
-                'home_transcription_deadline_at',
-                'record_lane_owner',
-                'record_projection_revision',
-                'record_upload_failed',
-                'finalization_status',
-                'record_admitted_at',
-                'home_transcription_queue_observed_at',
-                'has_content',
-                'episode_transcription_pending_at',
-                'episode_transcription_deadline_at',
-                'sync_content_revision',
-                'is_locked',
-                'server_batch_audio_received',
-                'server_batch_audio_closed',
-            ]
-        )
+    expected_fields.extend(module.home_titles.READ_FIELDS)
     assert ("select", tuple(dict.fromkeys(expected_fields))) in firestore.queries[0].events
     transcript_fields = set(module.MCP_CONVERSATION_TRANSCRIPT_FIELD_PATHS)
     assert "transcript_segments" in transcript_fields

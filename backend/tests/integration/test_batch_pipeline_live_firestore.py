@@ -13,7 +13,7 @@ import fakeredis
 
 from database.conversations import get_conversation
 from database import batch_pipeline_projection_claim as projection_claims
-from tests.integration.test_batch_pipeline_projection_firestore import active_rows, frozen_manifest
+from tests.integration.test_batch_pipeline_projection_firestore import lane, active_rows, frozen_manifest
 from utils.batch_pipeline.live import register_recording, record_identity
 from utils.batch_pipeline import empty_transcription
 from utils.batch_pipeline.scheduler import owner_key

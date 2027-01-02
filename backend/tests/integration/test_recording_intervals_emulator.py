@@ -968,7 +968,7 @@ def test_home_keeps_withdrawal_checks(pair, monkeypatch, case):
 
 
 @pytest.mark.asyncio
-async def test_home_checks_deletion_committed_during_admissions(pair, monkeypatch):
+async def test_home_checks_deletion_committed_before_disclosure(pair, monkeypatch):
     arm = pair.old
     row: dict = recording(
         'card',
@@ -987,12 +987,15 @@ async def test_home_checks_deletion_committed_during_admissions(pair, monkeypatc
         recording('source', DAY, 3, v3_pending=False, claims=[span(8, 22, 'card'), span(0, 8, 'neighbor')])
     )
 
-    def admit(*args, **kwargs):
+    gate = routes.history_gate.HistoryGate
+
+    def delete_then_gate(uid):
+        # The last step before disclosure evidence is read.
         arm.user.collection('deleted_conversations').document('neighbor').set({'id': 'neighbor'})
-        return {}
+        return gate(uid)
 
     async with client_for(arm.user.id, monkeypatch) as client:
-        monkeypatch.setattr(routes.transcribing_hold, 'read_admissions', admit)
+        monkeypatch.setattr(routes.history_gate, 'HistoryGate', delete_then_gate)
         response = await client.get('/v1/conversations?limit=50')
     assert response.status_code == 200
     [card] = response.json()

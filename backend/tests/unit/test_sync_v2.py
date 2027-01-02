@@ -11,6 +11,12 @@ v1 remains completely unchanged.
 from pathlib import Path
 from types import SimpleNamespace
 
+from database import (
+    conversation_disclosure,
+)  # noqa: F401 - load before both router fixtures replace the database package
+from routers import (
+    enrichment as real_enrichment_adapter,
+)  # noqa: F401 - retain the canonical adapter across package stubs
 from utils.batch_pipeline import upload_entitlement as real_upload_entitlement  # noqa: F401 - CPU boundary dependency
 
 from utils.sync import size_telemetry  # noqa: F401 - retain real scoped telemetry across legacy package stubs

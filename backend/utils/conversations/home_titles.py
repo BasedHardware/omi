@@ -265,7 +265,20 @@ def project_home(
 
 # Indexed list reads omit the transcript. Its projection receipt is evidence
 # of landed text when only the list fields are available.
-READ_FIELDS = ('status', 'user_title', 'record_lane_owner', 'record_projection_revision', 'go_recording_state')
+READ_FIELDS = (
+    'status',
+    'user_title',
+    'record_lane_owner',
+    'record_projection_revision',
+    'go_recording_state',
+    'is_locked',
+    'finalization_status',
+    'sync_content_revision',
+    # The wait generation an STT-empty receipt is fenced to (empty_transcription.terminal).
+    'home_transcription_pending_at',
+    'episode_transcription_pending_at',
+    'server_batch_audio_closed',
+)
 
 
 def hidden_legacy_recording(row):

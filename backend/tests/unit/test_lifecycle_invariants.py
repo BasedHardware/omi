@@ -402,10 +402,10 @@ KNOWN_GAPS = {
     'automatic requeue is phase 4; ANX lcphase1-first-refusal-clock',
     ('record_audio:seal_refused', 'entry_deadline'): 'First-refusal clock is an age anchor, not a custody deadline; '
     'phase 4 owns requeue; ANX lcphase1-first-refusal-clock',
-    ('record_audio:seal_refused', 'dwell_metric'): 'Phase 1 emits bounded job-page age/count in the sweeper summary; '
-    'authoritative fleet Gauge including no-job rows remains outside scope; ANX lcphase1-first-refusal-clock',
-    ('record_audio:seal_refused', 'dwell_alert'): 'Phase 1 declares the agent alert identity; committed monitoring '
-    'rule is outside named file scope; ANX lcphase1-first-refusal-clock',
+    ('record_audio:seal_refused', 'dwell_metric'): 'No fleet gauge: the retired sweeper sampled one bounded job page; '
+    'ANX lcphase1-first-refusal-clock',
+    ('record_audio:seal_refused', 'dwell_alert'): 'No committed rule was ever deployed for this clock; '
+    'ANX lcphase1-first-refusal-clock',
     ('batch:committed', 'dwell_metric'): 'batch:committed: missing authoritative dwell/stock gauge; phase contract '
     'follow-up; no fix PR yet; ANX lcinv-lifecycle-invariants',
     ('batch:partial_retired', 'dwell_alert'): 'batch:partial_retired: missing committed dwell/stock alert; phase '

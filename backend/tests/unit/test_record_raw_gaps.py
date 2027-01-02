@@ -374,7 +374,7 @@ async def test_without_the_partial_path_the_recording_is_refused_as_before(world
 
         monkeypatch.setattr(live, 'admit_recording', serving_off)
     assert 'record_raw_gap' not in await world.pass_(NOW)
-    assert (await world.pass_(NOW + 86400))['state'] == ('record_pending' if switch == 'serving' else 'dead')
+    assert (await world.pass_(NOW + 86400))['state'] == 'dead'
 
 
 @pytest.mark.parametrize('measured', [False, True])  # Known sample counts are checked before the download, too.
