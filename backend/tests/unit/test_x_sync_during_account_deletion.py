@@ -6,6 +6,7 @@ connection that is not marked as syncing, with the right memory count and a usab
 
 import asyncio
 from datetime import datetime, timedelta, timezone
+from unittest.mock import Mock
 
 import fakeredis
 import pytest
@@ -21,6 +22,7 @@ MARKER = ('account_deletions', UID)
 
 def _connect(store, *, expires_in=timedelta(days=1)):
     store.rows[CONNECTION] = {
+        'connected': True,
         'access_token': 'old',
         'refresh_token': 'old-refresh',
         'expires_at': (datetime.now(timezone.utc) + expires_in).isoformat(),
@@ -36,13 +38,13 @@ def sync(store, monkeypatch):
     """Run one sync in which the deletion reaches ``status`` while the posts are being fetched."""
 
     async def nothing(*_, **__):
-        return []
+        return [], None
 
     def run(status, extract=lambda *_, **__: 2):
         async def fetch(*_):
             assert store.rows[CONNECTION]['syncing'] is True
             store.rows[MARKER] = {'wipe_status': status}
-            return []
+            return [], None
 
         monkeypatch.setattr(x_connector, 'fetch_tweets', fetch)
         monkeypatch.setattr(x_connector, '_extract_and_index', extract)
@@ -101,6 +103,8 @@ def test_a_renewed_token_is_kept_while_the_deletion_can_be_cancelled(store, monk
         store.rows[MARKER] = {'wipe_status': 'pending_deletion'}
         return {'access_token': 'new', 'refresh_token': 'new-refresh', 'expires_in': 3600}
 
+    monkeypatch.setattr(x_connector, 'get_firestore_client', lambda: store)
+    monkeypatch.setattr(x_connector.redis_db, 'r', Mock())
     monkeypatch.setattr(x_connector, '_refresh', renew)
     assert asyncio.run(x_connector.get_valid_access_token(UID)) == 'new'
     assert store.rows[CONNECTION]['refresh_token'] == 'new-refresh'
@@ -118,6 +122,9 @@ def test_x_refresh_cannot_replace_a_newer_connection(store, monkeypatch, race):
             store.rows[CONNECTION] = {'refresh_token': 'replacement', 'handle': 'new'}
         return {'access_token': 'stale', 'refresh_token': 'rotated'}
 
+    monkeypatch.setattr(x_connector, 'get_firestore_client', lambda: store)
+    monkeypatch.setattr(x_connector.redis_db, 'r', Mock())
+    monkeypatch.setattr(x_connector, '_revoke', Mock())
     monkeypatch.setattr(x_connector, '_refresh', refresh)
     assert asyncio.run(x_connector.get_valid_access_token(UID)) is None
     assert store.rows.get(CONNECTION) == (

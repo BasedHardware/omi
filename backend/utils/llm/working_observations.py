@@ -20,6 +20,7 @@ from models.memory_contracts import (
     WorkingObservationExtractionError,
     deterministic_contract_id,
 )
+from utils.conversations.prompt_budget import bound_llm_text
 from utils.llm.usage_tracker import Features, track_usage
 from utils.llm.prompt_cache import (
     EXPLICIT_CACHE_BREAKPOINT,
@@ -393,7 +394,7 @@ def _build_l1_messages(
     # explicit untrusted-data instruction above, interpolating examples into a
     # system message would give prompt-like rejected text the wrong authority.
     identity_intro = _owner_identity_intro(user_name, language_instruction) if owner_neutral else ""
-    human = f"{identity_intro}{rejection_feedback}Source ({source_type}):\n{text}"
+    human = f"{identity_intro}{rejection_feedback}Source ({source_type}):\n{bound_llm_text(text)}"
 
     return [
         ("system", system),

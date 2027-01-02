@@ -1109,6 +1109,11 @@
     "disclosure": "shared_read_rule",
     "reason": "Owner-scoped masked recording metadata and claim checks before disclosing derived conversation intervals."
   },
+  "backend/utils/conversations/calendar_linking.py:get_conversation_raw_snapshot": {
+    "policy": "conversations",
+    "disclosure": "storage_metadata_only",
+    "reason": "Calendar link gate: reads only visibility and deleted metadata on the owner-scoped conversation before deciding whether to append a share URL; returns no content."
+  },
   "backend/utils/conversations/capture_group_meeting_context.py:get_conversation_raw_snapshot": {
     "policy": "both",
     "disclosure": "storage_metadata_only",

@@ -411,10 +411,6 @@ def test_pusher_degradation_uses_listener_emitter_metrics():
     assert 'backend_listen_active_ws_connections{job="backend-listen-metrics"}' in expr
     assert 'job="pusher-metrics"' not in expr
 
-    pusher_5xx = _rules(ALERT_SOURCES / "pusher.json")["aew926uoh6o00c"]
-    assert pusher_5xx["noDataState"] == "Alerting"
-    assert "or vector(0)" not in pusher_5xx["data"][0]["model"]["expr"]
-
 
 def test_llm_gateway_alerts_cover_client_black_holes_and_ready_endpoints():
     split = _rules(MONITORING / "alerts" / "resilience.json")
@@ -2550,14 +2546,14 @@ def test_stale_batch_sample_pages_a_human(export):
 
 
 @pytest.mark.parametrize('export', ['alerts/pusher.json', 'alert-rules.json'])
-@pytest.mark.parametrize('uid', ['cew923rcn3ncwb', 'aew926uoh6o00c'])
-def test_missing_pusher_lb_series_alerts_instead_of_reading_zero(export, uid):
+@pytest.mark.parametrize(('uid', 'code'), [('cew923rcn3ncwb', '400'), ('aew926uoh6o00c', '500')])
+def test_idle_pusher_lb_does_not_page(export, uid, code):
+    # Listen uses ClusterIP, so the load balancer can legitimately have no samples.
     rule = _rules(MONITORING / export)[uid]
     expression = rule['data'][0]['model']['expr']
-    assert 'or vector(0)' not in expression
-    assert 'or (0 * sum(rate(' in expression
-    assert 'response_code_class=' in expression
-    assert rule['noDataState'] == 'Alerting'
+    assert f'response_code_class="{code}"' in expression
+    assert expression.endswith(' or vector(0)')
+    assert rule['noDataState'] == 'OK'
 
 
 @pytest.mark.parametrize('export', ['alerts/go-batch.json', 'alert-rules.json'])

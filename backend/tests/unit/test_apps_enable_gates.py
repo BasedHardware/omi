@@ -84,7 +84,7 @@ def _external_app(setup_url='https://provider.test/status', integration=None, **
     )
 
 
-def _enable(app, client=None, *, user_paid=False, tester=False):
+def _enable(app, client=None, *, user_paid=False, tester=False, headers=None):
     """POST /v1/apps/enable through TestClient; return (response, client, enable_calls)."""
     enable_calls = []
     client = client or _Client(response=_response(200))
@@ -116,7 +116,7 @@ def _enable(app, client=None, *, user_paid=False, tester=False):
                 apps_router, 'enable_app', lambda _uid, _id, counted, access, renew: enable_calls.append(_id) or True
             )
         )
-        response = TestClient(fastapi_app).post('/v1/apps/enable', params={'app_id': 'app-1'})
+        response = TestClient(fastapi_app).post('/v1/apps/enable', params={'app_id': 'app-1'}, headers=headers)
     return response, client, enable_calls
 
 
@@ -127,6 +127,12 @@ def test_ordinary_chat_app_without_external_integration_still_installs():
     assert response.json() == {'status': 'ok'}
     assert client.calls == 0
     assert enable_calls == ['app-1']
+
+
+def test_mismatched_access_review_rejects_install():
+    response, _, enable_calls = _enable(_app_dict(capabilities={'chat'}), headers={'X-App-Access-Review': '[]'})
+    assert response.status_code == 409
+    assert not enable_calls
 
 
 def test_minimal_legacy_app_with_no_setup_state_installs():
@@ -207,7 +213,18 @@ def test_upstream_non_200_returns_503(status):
     assert enable_calls == []
 
 
-@pytest.mark.parametrize('body', [b'{"is_setup_completed": false}', b'{}', b'true', b'not json'])
+@pytest.mark.parametrize(
+    'body',
+    [
+        b'{"is_setup_completed": false}',
+        b'{}',
+        b'true',
+        b'not json',
+        b'{"is_setup_completed": "false"}',
+        b'{"is_setup_completed": "0"}',
+        b'{"is_setup_completed": 1}',
+    ],
+)
 def test_incomplete_or_malformed_setup_returns_400(body):
     response, _, enable_calls = _enable(_external_app(), _Client(response=_response(200, body)))
     assert response.status_code == 400, body

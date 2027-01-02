@@ -982,6 +982,7 @@ export interface CalendarCaptureGap {
   start_time: string;
   status?: string;
   title: string;
+  truncated?: boolean;
 }
 
 export interface CalendarEventLink {

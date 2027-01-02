@@ -925,9 +925,9 @@ def upload_audio_chunk(
             try:
                 blob.upload_from_string(payload, content_type='application/octet-stream', if_generation_match=0)
             except PreconditionFailed:
-                # Only a rejected create reaches verification. Firestore errors
-                # from entering or settling the writer must propagate.
-                pass
+                # Clear the uncommitted upload metadata before reloading the stored object so a
+                # legacy object (or fake reload) can never masquerade as matching wanted_metadata.
+                blob.metadata = None
             else:
                 return path
         verified_generation = _stored_chunk_generation(blob, uid, protection_level, upload_data, strict=strict)
@@ -979,22 +979,21 @@ class StoredChunkConflict(RuntimeError):
 def _stored_chunk_generation(
     blob, uid: str, protection_level: str, plain_payload: bytes, *, strict: bool = False
 ) -> Optional[int]:
-    """The generation whose bytes are exactly this plaintext rendition, else None.
+    """Match the plaintext digest, reading pinned bytes only for legacy objects.
 
-    Enhanced-protection objects are ciphertext with a random nonce, so identity
-    is decided on the decrypted plaintext digest. Any read failure is None
-    (overwrite semantics) unless ``strict``, which re-raises it. The generation
-    is pinned by reloading before the pinned read.
+    Return the matching generation or None. Strict callers also receive read errors.
     """
     try:
         blob.reload(timeout=10, retry=None)
         generation = int(blob.generation)
-        stored = blob.download_as_bytes(if_generation_match=generation)
-        if encryption.uses_at_rest_encryption(protection_level):
-            stored = encryption.decrypt_audio_chunk(stored, uid)[0]
-        if hashlib.sha256(stored).digest() != hashlib.sha256(plain_payload).digest():
-            return None
-        return generation
+        expected = hashlib.sha256(plain_payload).hexdigest()
+        digest = (blob.metadata or {}).get('sha256')
+        if digest is None:
+            stored = blob.download_as_bytes(if_generation_match=generation)
+            if encryption.uses_at_rest_encryption(protection_level):
+                stored = encryption.decrypt_audio_chunk(stored, uid)[0]
+            digest = hashlib.sha256(stored).hexdigest()
+        return generation if digest == expected else None
     except Exception:
         if strict:
             raise
@@ -1173,7 +1172,7 @@ def upload_audio_chunks_batch(
                     blob.metadata = {'record_sample_rate': str(sample_rate)}
                 if span is not None:
                     payload = b''.join(chunk['data'] for chunk in sorted_chunks)
-                    payload_digest = hashlib.sha256(payload)
+                    payload_digest = hashlib.sha256(payload).hexdigest()
                     # The same key may already be committed in the other chunk
                     # bucket (a replay across a regional ramp step): readers
                     # resolve one object per path, so check every bucket.
@@ -1181,23 +1180,26 @@ def upload_audio_chunks_batch(
                     for candidate in _chunk_bucket_names(bucket_name):
                         probe = blob if candidate == bucket_name else _get_storage_client().bucket(candidate).blob(path)
                         try:
-                            exists = probe.exists()
+                            probe.reload()
+                        except NotFound:
+                            continue
                         except Exception as error:
                             # A probe that errors cannot prove the object absent; treat it
                             # exactly like an existing blob we cannot read — fail closed
                             # rather than open the blob for write over unknown bytes.
                             raise ValueError(f'v2 audio blob existence check failed at {path}') from error
-                        if not exists:
-                            continue
                         try:
-                            existing_bytes = probe.download_as_bytes()
-                            existing_plain = (
-                                encryption.decrypt_audio_file(existing_bytes, uid)
-                                if encryption.uses_at_rest_encryption(protection_level)
-                                else existing_bytes
-                            )
-                            identical = hashlib.sha256(existing_plain).digest() == payload_digest.digest()
-                            del existing_bytes, existing_plain
+                            digest = (probe.metadata or {}).get('pcm_sha256')
+                            if digest is None:
+                                existing_bytes = probe.download_as_bytes()
+                                existing_plain = (
+                                    encryption.decrypt_audio_file(existing_bytes, uid)
+                                    if encryption.uses_at_rest_encryption(protection_level)
+                                    else existing_bytes
+                                )
+                                digest = hashlib.sha256(existing_plain).hexdigest()
+                                del existing_bytes, existing_plain
+                            identical = digest == payload_digest
                         except NotFound:
                             identical = False
                         except Exception as error:
@@ -1215,7 +1217,7 @@ def upload_audio_chunks_batch(
                     blob.metadata = {
                         **(blob.metadata or {}),
                         **span_blob_metadata(span),
-                        'pcm_sha256': payload_digest.hexdigest(),
+                        'pcm_sha256': payload_digest,
                     }
                 create_only = {'if_generation_match': 0} if span is not None else {}
                 if encryption.uses_at_rest_encryption(protection_level):
@@ -1738,14 +1740,7 @@ def download_audio_chunks_and_merge(
             return timestamp, select_raw_pcm(pcm, raw, sample_rate) if pcm is not None else None
         formatted_timestamp = f'{timestamp:.3f}'
 
-        extensions_to_try = [
-            'opus.enc',
-            'enc',
-            'opus',
-            'bin',
-        ]
-
-        for ext in extensions_to_try:
+        for ext in ('opus.enc', 'enc', 'opus', 'bin'):
             chunk_path = f'chunks/{uid}/{conversation_id}/{formatted_timestamp}.{ext}'
             entry = next((item for item in actual_chunks if item['path'] == chunk_path), {})
             if strict_sources and entry and entry['timestamp'] != timestamp:
@@ -1761,9 +1756,9 @@ def download_audio_chunks_and_merge(
                 ),
                 {},
             )
-            if strict_sources and not entry:
+            if not entry:
                 continue
-            pcm_data = _download_and_decode_blob(entry.get('path', chunk_path))
+            pcm_data = _download_and_decode_blob(entry['path'])
             if pcm_data is not None:
                 return timestamp, pcm_data
 
@@ -1941,13 +1936,7 @@ def get_or_create_merged_audio(
     sample_rate: int = 16000,
     caller: str = 'unknown',
 ) -> tuple[bytes, bool]:
-    """
-    Get merged audio from cache or create it.
-    Cached files are stored in GCS with 1-day TTL (via lifecycle policy).
-
-    Returns:
-        Tuple of (audio_data_bytes, was_cached)
-    """
+    """Return (WAV bytes, cache hit), rebuilding missing or expired three-day entries."""
     bucket = _get_storage_client().bucket(audio_archive.regional_bucket(uid, private_cloud_sync_bucket))
     cache_path = get_cached_merged_audio_path(uid, conversation_id, audio_file_id)
     cache_blob = bucket.blob(cache_path)
@@ -1955,8 +1944,11 @@ def get_or_create_merged_audio(
     n_chunks = len(timestamps)
     log_ctx = f'uid={uid} convo={conversation_id} file={audio_file_id} caller={caller} chunks={n_chunks}'
 
-    if cache_blob.exists():
+    try:
         cache_blob.reload()
+    except NotFound:
+        pass
+    else:
         metadata: Dict[str, Any] = cache_blob.metadata or {}
         expires_at_str = metadata.get('expires_at')
 
@@ -1966,8 +1958,14 @@ def get_or_create_merged_audio(
                 if datetime.datetime.now(datetime.timezone.utc) < expires_at:
                     logger.debug(f'audio_merge cache_hit {log_ctx}')
                     return cache_blob.download_as_bytes(), True
-                else:
-                    logger.debug(f'audio_merge cache_expired {log_ctx}')
+                logger.debug(f'audio_merge cache_expired {log_ctx}')
+                if cache_blob.generation is not None:
+                    try:
+                        cache_blob.delete(if_generation_match=cache_blob.generation)
+                    except (NotFound, PreconditionFailed):
+                        pass
+                    except Exception:
+                        logger.warning(f'audio_merge cache_delete_failed {log_ctx}', exc_info=True)
             except (ValueError, TypeError):
                 pass
 
@@ -2012,6 +2010,7 @@ def get_or_create_merged_audio(
     def _upload_to_cache():
         try:
             expires_at = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=3)
+            cache_blob.custom_time = expires_at
             cache_blob.metadata = {
                 'expires_at': expires_at.isoformat(),
                 'audio_file_id': audio_file_id,
@@ -2032,21 +2031,16 @@ def get_or_create_merged_audio(
 
 @object_get_reader(Reader.PLAYBACK_MEDIA)
 def get_merged_audio_signed_url(uid: str, conversation_id: str, audio_file_id: str) -> str | None:
-    """
-    Get a signed URL for cached merged audio if it exists and is valid.
-
-    Returns:
-        Signed URL valid for 1 hour, or None if cache doesn't exist
-    """
+    """Return a one-hour signed URL, or None for a missing or expired cached WAV."""
     bucket = _get_storage_client().bucket(audio_archive.regional_bucket(uid, private_cloud_sync_bucket))
     cache_path = get_cached_merged_audio_path(uid, conversation_id, audio_file_id)
     cache_blob = bucket.blob(cache_path)
 
-    if not cache_blob.exists():
+    try:
+        cache_blob.reload()
+    except NotFound:
         return None
 
-    # Check expiry
-    cache_blob.reload()
     metadata: Dict[str, Any] = cache_blob.metadata or {}
     expires_at_str = metadata.get('expires_at')
 
@@ -3221,10 +3215,10 @@ class ArchiveReceiptIncomplete(RuntimeError):
 def delete_unlinked_upload_archives(uid: str, sync_job_id: str, archive_paths: tuple[str, ...] = ()) -> int:
     """Erase the private-cloud originals archived for one owner-cancelled upload.
 
-    Delete unlinked generations named by the durable receipt or tagged with this
-    job id. A create-only retry can reuse a path tagged by an earlier attempt.
-    An original that a conversation already
-    references stays with it and is erased when that conversation is deleted.
+    Delete unlinked generations named by the durable receipt. Only when paths
+    are absent, scan for this job id. A create-only retry can reuse a path tagged
+    by an earlier attempt. An original that a conversation already references
+    stays with it and is erased when that conversation is deleted.
     Without exact archive paths, an unlinked object tagged to another attempt
     could belong to this upload. Preserve it and keep erasure pending.
     The caller holds the account destructive-operation gate.
@@ -3240,8 +3234,10 @@ def delete_unlinked_upload_archives(uid: str, sync_job_id: str, archive_paths: t
     def scan():
         unlinked = []
         unresolved = False
-        for prefix in owner_prefixes:
+        for prefix in paths or owner_prefixes:
             for blob in bucket.list_blobs(prefix=prefix, versions=True):
+                if paths and blob.name != prefix:
+                    continue
                 metadata = blob.metadata or {}
                 linked = _archive_linked(metadata)
                 if linked is True:

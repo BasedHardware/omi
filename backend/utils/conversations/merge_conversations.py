@@ -30,7 +30,7 @@ from google.api_core import exceptions as google_exceptions
 
 import database.conversations as conversations_db
 from database.record_audio import fence_record_audio_removal
-from database import conversation_tombstones, conversations_v3_backfill_runs, merged_sources
+from database import conversation_tombstones, conversations_v3_backfill_runs, merged_sources, redis_db
 from database.conversation_merge_policy import TARGET_JOB, UploadPending, source_has_merge_receipt, unsafe_speech
 from database._client import db as firestore_db
 from database.go_conversation_purge import GO_SESSION_BINDING, merged_cloud_sync
@@ -675,6 +675,16 @@ def perform_merge_async(
             except Exception as e:
                 logger.error(f"Error starting a held effect for merged conversation {new_conversation_id}: {e}")
 
+        if visibility in ('shared', 'public'):
+            for register in (
+                lambda: redis_db.store_conversation_to_uid(new_conversation_id, uid),
+                lambda: redis_db.add_public_conversation(new_conversation_id),
+            ):
+                try:
+                    register()
+                except Exception as error:
+                    logger.warning('Merged conversation share registration failed (%s)', type(error).__name__)
+
         # 9. Delete ALL source conversations and their related data.
         # One history pass for the whole merge: the per-source scan would
         # otherwise repeat it for every source, and the heavy cohort reaches
@@ -804,8 +814,15 @@ def _merge_transcript_segments_with_placements(conversations: List[Dict]) -> Tup
             allocator.hydrate_receipt(conv.get('manual_speaker_assignments'))
             allocator.hydrate(conv.get('transcript_segments') or [])
 
+    seen_segment_ids: set[str] = set()
+
     def copy_segment(segment, source):
         copied = copy.deepcopy(segment)
+        seg_id = copied.get('id')
+        if seg_id:
+            if seg_id in seen_segment_ids:
+                copied['id'] = str(uuid.uuid4())
+            seen_segment_ids.add(copied['id'])
         speaker_id = copied.get('speaker_id')
         if (
             isinstance(speaker_id, (int, str))
@@ -1593,6 +1610,7 @@ def _delete_conversation_and_related_data(
     delete_vector(uid, conversation_id)
     delete_transcript_chunk_vectors(uid, conversation_id, raise_on_failure=True)
     if retain_capture:
+        redis_db.clear_conversation_share_keys(conversation_id, uid=uid)
         # Sync bridges retain redirect tombstones and original audio: another
         # in-flight worker may still be uploading to that immutable source ID.
         # Propagate errors so the durable ancestry can replay cleanup on retry.
@@ -1643,6 +1661,7 @@ def _delete_conversation_and_related_data(
                 delete_conversation_with_sync_sources(uid, conversation_id)
         else:
             _delete_document(uid, conversation_id, merged_into)
+        redis_db.clear_conversation_share_keys(conversation_id, uid=uid)
     except Exception as e:
         if merged_into or owner_source:
             raise
@@ -1714,6 +1733,7 @@ def cleanup_failed_merge_target(
     except Exception as e:
         logger.error(f"Error deleting merged conversation {merged_conversation_id}: {e}")
         return False
+    redis_db.clear_conversation_share_keys(merged_conversation_id, uid=uid)
     return True
 
 

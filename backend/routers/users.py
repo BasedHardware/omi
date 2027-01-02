@@ -2734,7 +2734,10 @@ def update_assistant_settings(
     uid: str = Depends(auth.get_current_user_uid),
 ):
     settings = request.model_dump(exclude_unset=True)
-    return users_db.update_assistant_settings(uid, settings)
+    try:
+        return users_db.update_assistant_settings(uid, settings)
+    except users_db.InvalidUpdateChannelError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 # ============================================================================

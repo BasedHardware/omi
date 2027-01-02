@@ -1124,6 +1124,16 @@ class AuthService {
     return _restoreOnboardingState();
   }
 
+  static final _onboardingStateVersion = ValueNotifier<int>(0);
+  static ValueListenable<int> get onboardingStateVersion => _onboardingStateVersion;
+
+  static void applyRestoredOnboardingCompletion() {
+    final prefs = SharedPreferencesUtil();
+    if (prefs.onboardingCompleted) return;
+    prefs.onboardingCompleted = true;
+    _onboardingStateVersion.value++;
+  }
+
   Future<bool> _restoreOnboardingState() async {
     var answered = false;
     try {
@@ -1146,7 +1156,7 @@ class AuthService {
       if (state != null && isSessionSnapshotCurrent(session)) {
         answered = true;
         if (state['completed'] == true) {
-          SharedPreferencesUtil().onboardingCompleted = true;
+          applyRestoredOnboardingCompletion();
         }
         final acquisitionSource = state['acquisition_source'] as String? ?? '';
         // A GET started before an upload acknowledgement can carry the older

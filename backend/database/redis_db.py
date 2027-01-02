@@ -796,6 +796,38 @@ def remove_public_conversation(conversation_id: str) -> None:
     r.srem('public-memories', conversation_id)
 
 
+_CLEAR_OWNED_SHARE_KEYS_LUA = """
+local owner = redis.call('GET', KEYS[1])
+if owner and owner ~= ARGV[1] then
+    return 0
+end
+redis.call('DEL', KEYS[1])
+return redis.call('SREM', KEYS[2], ARGV[2])
+"""
+
+
+def clear_conversation_share_keys(conversation_id: str, uid: Optional[str] = None) -> None:
+    """Cache cleanup must never interrupt an accepted deletion or evict another tenant's share."""
+    if uid:
+        try:
+            r.eval(
+                _CLEAR_OWNED_SHARE_KEYS_LUA,
+                2,
+                f'memories-visibility:{conversation_id}',
+                'public-memories',
+                uid,
+                conversation_id,
+            )
+        except Exception as error:
+            logger.warning('Conversation share cleanup failed (%s)', type(error).__name__)
+        return
+    for remove in (remove_conversation_to_uid, remove_public_conversation):
+        try:
+            remove(conversation_id)
+        except Exception as error:
+            logger.warning('Conversation share cleanup failed (%s)', type(error).__name__)
+
+
 def set_in_progress_conversation_id(uid: str, conversation_id: str, ttl: int = 300) -> None:
     # Best-effort pointer written AFTER the authoritative Firestore create of the
     # in-progress conversation. Every reader falls back to Firestore
@@ -1251,6 +1283,11 @@ def release_payment_recovery_notification(uid: str, invoice_id: str) -> None:
 def payment_recovery_notification_claimed(uid: str, invoice_id: str) -> bool:
     """Read-only twin of ``claim_payment_recovery_notification``. Errors propagate."""
     return bool(r.exists(f'users:{uid}:payment_recovery_notification:{invoice_id}'))
+
+
+def release_payment_recovery_notification_claim(uid: str, invoice_id: str) -> None:
+    """Give back a claim whose push never reached a device, so a later pass can send it."""
+    r.delete(f'users:{uid}:payment_recovery_notification:{invoice_id}')
 
 
 TRIAL_ENDING_NOTIFICATION_TTL_SECONDS = 60 * 24 * 60 * 60

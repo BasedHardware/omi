@@ -415,6 +415,9 @@ def _read_canonical_graph_page_once(
     pending_window_has_more = False
     last_consumed_snapshot: Any = None
     query_boundary = cursor_boundary
+    # Eligibility is filtered after the read, so sparse accounts need a hard stop.
+    scan_cap = limit * 20
+    scanned = 0
 
     while True:
         while len(visible_memory_ids) < limit:
@@ -425,15 +428,17 @@ def _read_canonical_graph_page_once(
                     revision,
                     cursor_boundary=query_boundary,
                 )
-                snapshots = list(query.limit(limit + 1).stream())
+                fetch_limit = min(limit, max(1, scan_cap - scanned))
+                snapshots = list(query.limit(fetch_limit + 1).stream())
                 if not snapshots:
                     pending_window_has_more = False
                     break
-                pending_window_has_more = len(snapshots) > limit
+                pending_window_has_more = len(snapshots) > fetch_limit
                 pending_snapshots = list(snapshots)
 
             snapshot = pending_snapshots.pop(0)
             last_consumed_snapshot = snapshot
+            scanned += 1
 
             eligible_batch: List[Dict[str, Any]] = []
             while True:
@@ -444,10 +449,15 @@ def _read_canonical_graph_page_once(
                 )
                 if item is not None:
                     eligible_batch.append(item)
-                if len(visible_memory_ids) + len(eligible_batch) >= limit or not pending_snapshots:
+                if (
+                    len(visible_memory_ids) + len(eligible_batch) >= limit
+                    or not pending_snapshots
+                    or scanned >= scan_cap
+                ):
                     break
                 snapshot = pending_snapshots.pop(0)
                 last_consumed_snapshot = snapshot
+                scanned += 1
 
             if eligible_batch:
                 memory_ids = [cast(str, item['memory_id']) for item in eligible_batch]
@@ -470,6 +480,8 @@ def _read_canonical_graph_page_once(
             if len(visible_memory_ids) >= limit:
                 break
             if not pending_snapshots and not pending_window_has_more:
+                break
+            if scanned >= scan_cap:
                 break
 
             if not pending_snapshots and pending_window_has_more:
@@ -495,7 +507,7 @@ def _read_canonical_graph_page_once(
         else:
             has_more = False
 
-        if visible_memory_ids or not has_more:
+        if visible_memory_ids or not has_more or scanned >= scan_cap:
             break
         if last_consumed_snapshot is None:
             break

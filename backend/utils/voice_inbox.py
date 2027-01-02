@@ -508,12 +508,17 @@ async def post_with_retries(
     breaker = get_webhook_circuit_breaker(address if event == 'voice_prompt' else f'{event} {address}')
     error: Optional[str] = 'circuit_open'
     for delay in RETRY_DELAYS_SECONDS:
-        if delay:
-            await asyncio.sleep(delay)
-            if still_wanted is not None and not await still_wanted():
-                return Outcome(False)
         if not breaker.allow_request():
-            continue
+            break
+        if delay:
+            try:
+                await asyncio.sleep(delay)
+                if still_wanted is not None and not await still_wanted():
+                    breaker.release_unused_probe()
+                    return Outcome(False)
+            except BaseException:
+                breaker.release_unused_probe()
+                raise
         try:
             status = await post_webhook(uid, agent, event, delivery_id, payload, event_type=event_type)
         except DeliveryBlocked:
@@ -533,6 +538,8 @@ async def post_with_retries(
             return Outcome(True)
         breaker.record_failure()
         error = f'HTTP {status}'
+        if 400 <= status < 500 and status not in (408, 429):
+            return Outcome(False, error)
     return Outcome(False, error)
 
 

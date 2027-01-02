@@ -117,6 +117,11 @@ KNOWN_RAW = {
         1,
         'Kill-switch branch keeps the original root deletion.',
     ),
+    ('database/users.py', '_write_user_fields', 'users', 'update'): (
+        1,
+        'Existing-doc fast path for root settings dotted updates; missing docs fall back to merge_user_row '
+        '(fenced transactionally against account_deletions/{uid}).',
+    ),
     ('database/users.py', 'set_user_pendant_stop_feedback', 'users', 'update'): (
         1,
         'Exists-only pendant survey feedback. Replaces one feedback record and cannot provision a profile.',

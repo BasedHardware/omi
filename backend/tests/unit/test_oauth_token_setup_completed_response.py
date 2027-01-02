@@ -63,6 +63,7 @@ def _exchange(oauth):
             state='opaque',
             csrf_token='matching-csrf-token',
             oauth_csrf_cookie='matching-csrf-token',
+            oauth_access_cookie=oauth._oauth_access_digest('app-1', set()),
         )
     )
 
@@ -94,16 +95,27 @@ def test_completed_setup_still_authorizes() -> None:
         _install_pending_setup_app(oauth, b'{"is_setup_completed": true}')
 
         assert _exchange(oauth)['redirect_url'] == 'https://app.test/complete'
+        oauth.enable_app.assert_called_once()
 
 
-def test_incomplete_setup_is_still_rejected() -> None:
+@pytest.mark.parametrize(
+    'body',
+    [
+        b'{"is_setup_completed": false}',
+        b'{"is_setup_completed": "false"}',
+        b'{"is_setup_completed": "0"}',
+        b'{"is_setup_completed": 1}',
+    ],
+)
+def test_incomplete_setup_is_still_rejected(body) -> None:
     with _loaded_oauth_router() as (oauth, _firebase_auth, _apps_db):
-        _install_pending_setup_app(oauth, b'{"is_setup_completed": false}')
+        _install_pending_setup_app(oauth, body)
 
         with pytest.raises(HTTPException) as exc:
             _exchange(oauth)
 
         assert exc.value.status_code == 400
+        oauth.enable_app.assert_not_called()
 
 
 def test_registered_plugin_gets_a_status_check_grant_and_a_setup_grant_on_redirect(monkeypatch) -> None:

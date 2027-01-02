@@ -172,8 +172,13 @@ func replay(t *testing.T, v vector) {
 		if !pythonStamped || stamped {
 			t.Fatalf("expected Python to stamp and Go not to (%s): Python %v, Go %v", reason, pythonStamped, stamped)
 		}
-	} else if stamped != pythonStamped {
-		t.Fatalf("stamped: Go %v; Python wrote %v", stamped, v.Then.FieldsWritten)
+		return
+	}
+	// The pinned Python recording predates the fill gate. A cold lookup
+	// must leave a new positive entry before either runtime may stamp.
+	filled := v.Then.EntryAfter != nil && (v.Given.Redis.Entry == nil || *v.Given.Redis.Entry != *v.Then.EntryAfter)
+	if stamped != (pythonStamped && filled) {
+		t.Fatalf("stamped: Go %v; Python wrote %v, cache filled %v", stamped, v.Then.FieldsWritten, filled)
 	}
 }
 

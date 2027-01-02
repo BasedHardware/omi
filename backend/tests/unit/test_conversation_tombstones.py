@@ -196,6 +196,7 @@ def function(path, name, namespace: dict[str, Any]) -> Callable[..., Any]:
         namespace.setdefault('deferred_batch_purges', lambda uid: nullcontext())
         namespace.setdefault('_legal_hold_defers_delete', lambda uid: False)
         namespace.setdefault('db_client_module', SimpleNamespace(db=None))
+        namespace.setdefault('redis_db', SimpleNamespace(clear_conversation_share_keys=lambda *args, **kwargs: None))
         namespace.setdefault('os', os)
         namespace.setdefault('sanitize', sanitize)
         namespace.setdefault('DestructiveGateTakeover', DestructiveGateTakeover)

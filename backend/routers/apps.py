@@ -70,6 +70,7 @@ from utils.mcp_client import (
     McpAuthenticationRequired,
     build_refreshed_oauth_payload,
     discover_oauth_metadata,
+    oauth_endpoint_hosts_match,
     register_oauth_client,
     build_authorization_url,
     exchange_oauth_code,
@@ -2735,12 +2736,7 @@ async def mcp_oauth_callback(code: str, state: str):
 
 @router.post('/v1/apps/{app_id}/mcp/authorize', tags=['v1'], response_model=McpAuthorizeResponse)
 async def authorize_mcp_server(app_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    """Issue fresh OAuth authorization for an existing MCP server registration.
-
-    Authorization state is single-use and expires, so retrying a connection needs a new
-    state and PKCE pair for the same registration rather than the original URL. Only the
-    stored code verifier changes; an earlier URL then fails its token exchange.
-    """
+    """Retry with fresh single-use state and PKCE for the existing MCP registration."""
     app_data = await run_blocking(db_executor, get_app_by_id_db, app_id)
     if not app_data or await run_blocking(db_executor, is_app_creator_deletion_blocked, app_data):
         raise HTTPException(status_code=404, detail='App not found')
@@ -2761,6 +2757,11 @@ async def authorize_mcp_server(app_id: str, uid: str = Depends(auth.get_current_
     except (DeliveryBlocked, DeliveryCheckUnavailable):
         raise HTTPException(status_code=503, detail=_MCP_UNAVAILABLE) from None
     if not oauth_meta or not oauth_meta.get('authorization_endpoint'):
+        raise HTTPException(status_code=502, detail='MCP server authorization is unavailable')
+    stored_token_endpoint = tokens.get('token_endpoint')
+    if not isinstance(stored_token_endpoint, str) or not oauth_endpoint_hosts_match(
+        oauth_meta['authorization_endpoint'], stored_token_endpoint
+    ):
         raise HTTPException(status_code=502, detail='MCP server authorization is unavailable')
     try:
         state = await run_blocking(db_executor, create_mcp_oauth_state, app_id, uid)
@@ -2922,17 +2923,12 @@ async def refresh_mcp_tools(app_id: str, uid: str = Depends(auth.get_current_use
 
 
 def _setup_completed_from_response(res: httpx.Response) -> bool:
-    """Read `is_setup_completed` from a third-party setup_completed_url response.
-
-    The body is developer-controlled, so it may be non-JSON or a JSON scalar/array
-    rather than the documented object. Anything that is not an object carrying a
-    truthy `is_setup_completed` means setup is not completed.
-    """
+    """Only boolean `true` in the setup response object confirms completion."""
     try:
         payload: object = res.json()
     except ValueError:
         return False
-    return isinstance(payload, dict) and bool(payload.get('is_setup_completed', False))
+    return isinstance(payload, dict) and payload.get('is_setup_completed') is True
 
 
 @router.post('/v1/apps/enable', response_model=AppMutationResponse)

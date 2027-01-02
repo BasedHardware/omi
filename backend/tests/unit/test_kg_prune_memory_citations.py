@@ -62,6 +62,10 @@ class _CollectionRef:
     def document(self, doc_id):
         return _DocRef(self._db, (*self.path, doc_id))
 
+    def select(self, fields):
+        self._db.masks.append((self.path[-1], fields))
+        return self
+
     def where(self, *, filter):
         return _Query(self._db, self.path, filter)
 
@@ -96,6 +100,7 @@ class _KgFakeDb(StrictFirestore):
         self.reads = 0
         self.transaction_reads = 0
         self.query_count = 0
+        self.masks = []
         self.fail_query_at = None
         self.after_snapshot = None
 
@@ -254,6 +259,15 @@ def test_reverse_index_reduces_reads_and_preserves_global_orphan_cleanup(kg_modu
     for store in (indexed, legacy):
         for row in store.rows.values():
             row.pop('updated_at', None)
+    assert (
+        indexed.masks
+        == legacy.masks
+        == [
+            ('knowledge_nodes', ['memory_ids']),
+            ('knowledge_nodes', []),
+            ('knowledge_edges', ['source_id', 'target_id', 'memory_ids']),
+        ]
+    )
     assert indexed.rows == legacy.rows
     assert indexed.reads == 106
     assert legacy.reads == 206
@@ -301,6 +315,7 @@ def test_missing_native_index_falls_back_before_writes(kg_module):
     assert kg_mod.prune_memory_citations_from_kg(uid, ['old'], db_client=store) == 1
     assert store.query_count == 1
     assert _path(path) not in store.rows
+    assert store.masks[:2] == [('knowledge_nodes', ['memory_ids'])] * 2
 
 
 @pytest.mark.parametrize('memory_id', ['a' * 1501, '\u00e9' * 751])

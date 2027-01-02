@@ -2274,7 +2274,14 @@ _add(
     )
 )
 _add(DriverEntry('database.conversations.get_conversation_ids', base={'uid': UID}))
-_add(DriverEntry('database.conversations.get_conversation_photos', base={'uid': UID, 'conversation_id': 'conv-1'}))
+_add(
+    DriverEntry(
+        'database.conversations.get_conversation_photos',
+        base={'uid': UID, 'conversation_id': 'conv-1'},
+        domains={'include_pixels': [False, True]},
+        neutrals={'limit': _LIMIT_OPT},
+    )
+)
 _add(
     DriverEntry(
         'database.conversations.get_conversation_transcripts_by_model', base={'uid': UID, 'conversation_id': 'conv-1'}
@@ -2327,6 +2334,7 @@ _add(
         ),
         profiles=WITHOUT_PHOTOS_PROFILES,
         neutrals={
+            'fields': (None, 'select projection only; no filter or order effect'),
             'include_recordings': (False, 'post-read visibility only; same query'),
             'hide_home': (False, 'post-read visibility only; same query'),
             'capture_only': (False, 'post-read visibility only; same query'),

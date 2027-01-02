@@ -102,6 +102,7 @@ def _exchange_token(setup_completed_url: str) -> list[str]:
                 state='opaque',
                 csrf_token='matching-csrf-token',
                 oauth_csrf_cookie='matching-csrf-token',
+                oauth_access_cookie=oauth._oauth_access_digest('app-1', set()),
             )
         )
         assert result['uid'] == 'user-1'
