@@ -273,14 +273,26 @@ def test_a_card_of_text_that_waited_over_a_day_sends_nothing(
         (notifications.messaging, 'send_each', 'push'),
         (notifications, '_send_to_user', 'push'),
         (notifications, '_send_to_user_async', 'push'),
-        (webhooks, '_post_dev_webhook', 'webhook'),
-        (process_module, 'conversation_created_webhook', 'webhook'),
         (process_module, 'trigger_conversation_apps', 'apps on the summary'),
         (process_module, 'send_action_item_data_message', 'task push'),
         (process_module, 'auto_sync_action_items_batch', 'task export'),
     ):
         monkeypatch.setattr(module, name, ways_out[way])
     monkeypatch.setattr(created, 'trigger_external_integrations', AsyncMock(side_effect=ways_out['apps on creation']))
+    # The person has a webhook of their own. Its real function runs up to the request.
+    ways_out['webhook'].return_value = Mock(status_code=200)
+    monkeypatch.setattr(webhooks, '_post_dev_webhook', AsyncMock(side_effect=ways_out['webhook']))
+    monkeypatch.setattr(webhooks, 'user_webhook_status_db', lambda uid, kind: True)
+    monkeypatch.setattr(webhooks, 'get_user_webhook_db', lambda uid, kind: 'https://webhook.example.test/new')
+    monkeypatch.setattr(process_module, 'conversation_created_webhook', webhooks.conversation_created_webhook)
+    submit = process_module.submit_with_context
+    monkeypatch.setattr(
+        process_module,
+        'submit_with_context',
+        lambda pool, fn, *args, **kw: (
+            fn(*args, **kw) if fn.__name__ == '_run_webhook' else submit(pool, fn, *args, **kw)
+        ),
+    )
     monkeypatch.setattr(service, 'enqueue_memory', lambda uid: None)
     usage = Mock()
     monkeypatch.setattr(process_module, 'record_usage', usage)
@@ -372,10 +384,16 @@ def test_a_card_of_text_that_waited_over_a_day_sends_nothing(
         asyncio.run(created.deliver('123'))
         assert read_action_items('123')
         assert not any(ways_out[way].called for way in ('push', 'webhook', 'apps on creation'))
+        # Late words send it back to its notes once more, by itself this time and before the card is a day late.
+        again = {'v3_process_pending': True, 'v3_rewrites': 2}
+        seed_conversation('123', {**read_conversation('123', 'late-card'), **again})
+        notes_then_deliveries()
+        assert read_conversation('123', 'late-card')['v3_created_withheld'] is True
+        assert not any(ways_out[way].called for way in ('push', 'webhook', 'apps on creation'))
         # Nothing was delivered, so no delivery time either: the End timing dashboard reads it.
         assert not read_conversation('123', 'late-card').get('v3_created_delivered_at')
     else:
-        assert ways_out['apps on creation'].called and ways_out['apps on the summary'].called
+        assert all(ways_out[way].called for way in ('webhook', 'apps on creation', 'apps on the summary'))
         assert read_action_items('123')
 
 

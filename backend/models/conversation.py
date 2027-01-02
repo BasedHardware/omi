@@ -540,6 +540,8 @@ class Conversation(BaseModel):
     live_summary: Optional[LiveSummaryPreview] = None
     v3_pending: SkipJsonSchema[Optional[bool]] = Field(default=None, exclude=True)
     v3_quiet_repair: SkipJsonSchema[bool] = Field(default=False, exclude=True)
+    # The person asked for the notes of a quiet card again: it is still no new conversation to their webhook or a push.
+    v3_created_withheld: SkipJsonSchema[bool] = Field(default=False, exclude=True)
     v3_derived: SkipJsonSchema[Optional[bool]] = None
     v3_recording_ids: SkipJsonSchema[Optional[List[str]]] = None
     v3_process_pending: SkipJsonSchema[Optional[bool]] = None

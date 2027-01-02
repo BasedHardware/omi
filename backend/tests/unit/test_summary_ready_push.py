@@ -1190,8 +1190,9 @@ def test_the_env_var_off_is_off_whatever_the_rule_says(world: World, monkeypatch
     assert world.reads == []
 
 
-def test_quiet_repair_at_final_read_blocks_summary_push(world):
-    fields = dict(world.rows[UID][0]._asdict(), v3_quiet_repair=True)
+@pytest.mark.parametrize('mark', ['v3_quiet_repair', 'v3_created_withheld', 'go_late_quiet'])
+def test_a_quiet_card_at_final_read_blocks_summary_push(world, mark):
+    fields = dict(world.rows[UID][0]._asdict(), **{mark: True})
     row = push.summary_db._early_conversation('c1', fields)
     assert row is not None and not row.summary_stored
     assert push.first_slots([row, _conv('c2'), _conv('c3'), _conv('c4')])[-1].id == 'c3'
