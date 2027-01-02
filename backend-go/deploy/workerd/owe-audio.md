@@ -7,11 +7,11 @@ playability. Never shorten the staging window on this evidence alone. See the
 
 ## Before starting
 
-Use one Job at a time. Confirm migration 026 and the privacy tables are present.
+Use one Job at a time. Confirm migrations 026 and 030 and the privacy tables are present.
 Record the read budget and check database headroom. This walks only the
-`session_audio_age` partial index, oldest first. It covers complete pieces with
+`session_audio_age_cover` partial index, oldest first. It covers complete pieces with
 a result, a staged object reference and a potentially outstanding playback state.
-Saved and erased copies, other states outside that index and older copies
+Saved and erased copies, copies scheduled for a purge, refused phone retries, other states outside that index and older copies
 outside the staging window are **not measured**. Do not report them as zero.
 Before 2026-12-23T04:29:00Z settlement removed the temporary copy but left its
 URI. Indexed pieces settled before that instant count as `copy_not_kept`.

@@ -53,6 +53,83 @@ func TestInstallMigrationLint(t *testing.T) {
 	}
 }
 
+const oldAudioAge = `CREATE INDEX session_audio_age ON session_chunks
+	((CASE WHEN object_generation>1000000000000000 THEN to_timestamp(object_generation/1000000.0) ELSE received_at END))
+	WHERE state='complete' AND result IS NOT NULL AND object_uri IS NOT NULL
+	AND (audio_state IS NULL OR audio_state IN ('no_retained_text','conflict','row_sync_off','unlisted_card'))`
+
+// 032 never blocks a deploy, never builds or drops an index under load, and never leaves the
+// saver without an age index.
+func checkDropAudioAge(t *testing.T, pool *pgxpool.Pool, sessions *sessionstore.Store, runCommand func(string, string)) {
+	t.Helper()
+	ctx := t.Context()
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldIndex := func(want bool) {
+		t.Helper()
+		var got bool
+		if err := pool.QueryRow(ctx, "SELECT to_regclass('session_audio_age') IS NOT NULL").Scan(&got); err != nil || got != want {
+			t.Fatalf("old index present: %t %v, want %t", got, err, want)
+		}
+	}
+	refused := func(why string) {
+		t.Helper()
+		if err := sessions.Migrate(ctx); err == nil || !strings.Contains(err.Error(), why) {
+			t.Fatalf("migrate = %v, want %q", err, why)
+		}
+		oldIndex(true)
+	}
+	oldIndex(false)
+	exec("UPDATE schema_sessionstore SET checksum=reverse(checksum) WHERE name='032_drop_session_audio_age.sql'")
+	runCommand("migration-plan", "error")
+	if sessions.Ready(ctx) == nil {
+		t.Fatal("accepted changed audio age migration")
+	}
+	exec("DELETE FROM schema_sessionstore WHERE name='032_drop_session_audio_age.sql'")
+	exec(oldAudioAge)
+	runCommand("migration-plan", "current")
+	runCommand("migrate-additive", "current")
+	if err := sessions.Ready(ctx); err != nil {
+		t.Fatalf("session log must stay ready without optional 032: %v", err)
+	}
+	oldIndex(true)
+
+	// Without a valid and ready replacement the old index stays, even on an empty table.
+	const needsCover = "session_audio_age_cover must be valid"
+	for _, column := range []string{"indisvalid", "indisready"} {
+		exec("UPDATE pg_index SET " + column + "=false WHERE indexrelid='session_audio_age_cover'::regclass")
+		refused(needsCover)
+		exec("UPDATE pg_index SET " + column + "=true WHERE indexrelid='session_audio_age_cover'::regclass")
+	}
+	exec("ALTER INDEX session_audio_age_cover RENAME TO held_cover")
+	refused(needsCover)
+	exec("CREATE INDEX session_audio_age_cover ON sessions (uid)")
+	refused(needsCover)
+	exec("DROP INDEX session_audio_age_cover; ALTER INDEX held_cover RENAME TO session_audio_age_cover")
+
+	// A populated table needs the concurrent drop first.
+	exec(`INSERT INTO queue_tenants(uid) VALUES ('owner');
+		INSERT INTO session_chunks(uid,chunk_key,state,capture_start_s,capture_end_s) VALUES ('owner','piece','silent',0,1)`)
+	refused("drop session_audio_age concurrently before migrating")
+	exec("DROP INDEX CONCURRENTLY IF EXISTS session_audio_age")
+	if err := sessions.Migrate(ctx); err != nil {
+		t.Fatalf("recording 032 after the concurrent drop: %v", err)
+	}
+	// An empty installation drops it itself.
+	exec("DELETE FROM session_chunks; DELETE FROM schema_sessionstore WHERE name='032_drop_session_audio_age.sql'")
+	exec(oldAudioAge)
+	if err := sessions.Migrate(ctx); err != nil {
+		t.Fatalf("manual installation of 032 on an empty table: %v", err)
+	}
+	oldIndex(false)
+	runCommand("migration-plan", "current")
+	exec("DELETE FROM queue_tenants WHERE uid='owner'")
+}
+
 func TestInstallSchema(t *testing.T) {
 	ctx := t.Context()
 	url := pgtest.New(t)
@@ -161,6 +238,7 @@ func TestInstallSchema(t *testing.T) {
 	if err = sessions.Migrate(ctx); err != nil || !sessions.CohereInstalled(ctx) {
 		t.Fatalf("manual Cohere lane installation: %v", err)
 	}
+	checkDropAudioAge(t, pool, sessions, runCommand)
 	exec("UPDATE schema_sessionstore SET checksum=reverse(checksum) WHERE name='028_recording.sql'")
 	if sessions.Ready(ctx) == nil {
 		t.Fatal("accepted changed recording migration")

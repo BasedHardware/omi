@@ -1,6 +1,7 @@
 package sessionstore
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,17 +24,25 @@ type audioNode struct {
 	Plans []audioNode `json:"Plans"`
 }
 
-func (p audioNode) check(index string) (found, safe bool) {
-	found = p.Index == index
+// The covering index has replaced session_audio_age. Until migration 032 drops the old one,
+// PostgreSQL may still choose it: the query's predicate implies both.
+func isAudioAge(index string) bool {
+	return index == "session_audio_age_cover" || index == "session_audio_age"
+}
+
+func (p audioNode) check(index string) (found string, safe bool) {
+	if p.Index == index || isAudioAge(p.Index) && isAudioAge(index) {
+		found = p.Index
+	}
 	safe = p.Type != "Sort" && p.Type != "Seq Scan" && p.Type != "Bitmap Heap Scan" &&
-		(p.Index == "" || p.Index == "session_audio_age" || p.Index == "sessions_pkey" || p.Index == "session_chunks_pkey" || p.Index == "session_audio_retry" ||
+		(p.Index == "" || isAudioAge(p.Index) || p.Index == "sessions_pkey" || p.Index == "session_chunks_pkey" || p.Index == "session_audio_retry" ||
 			p.Index == "session_owner_privacy_pkey" || p.Index == "session_privacy_purges_pkey" || p.Index == "session_record_retention_pkey")
-	if p.Index == "session_audio_age" {
+	if isAudioAge(p.Index) {
 		safe = safe && strings.Contains(p.Cond, ">= $1") && strings.Contains(p.Cond, "< $2")
 	}
 	for _, child := range p.Plans {
 		hit, ok := child.check(index)
-		found = found || hit
+		found = cmp.Or(found, hit)
 		safe = safe && ok
 	}
 	return found, safe
@@ -45,7 +54,7 @@ func (a *AudioRepair) CheckPlans(ctx context.Context, apply, undo bool, emit fun
 	type query struct {
 		step, index, sql string
 	}
-	checks := []query{{"inventory", "session_audio_age", audioWindowSQL}}
+	checks := []query{{"inventory", "session_audio_age_cover", audioWindowSQL}}
 	if apply {
 		checks = append(checks, query{"lock", "sessions_pkey", audioLockSQL}, query{"mark", "session_chunks_pkey", audioMarkSQL})
 	}
@@ -67,10 +76,7 @@ func (a *AudioRepair) CheckPlans(ctx context.Context, apply, undo bool, emit fun
 		}
 		root := plan[0].Plan
 		found, safe := root.check(q.index)
-		check := AudioPlanCheck{Step: q.step, Rows: root.Rows, OK: found && safe && root.Rows < 100000}
-		if found {
-			check.Index = q.index
-		}
+		check := AudioPlanCheck{Step: q.step, Rows: root.Rows, Index: found, OK: found != "" && safe && root.Rows < 100000}
 		if err := emit(check); err != nil {
 			return err
 		}

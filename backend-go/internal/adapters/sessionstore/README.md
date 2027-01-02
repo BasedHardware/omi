@@ -51,7 +51,7 @@ that never answers is asked for again after 15 minutes. Which pieces a save gets
 included. NULL is a piece no save has settled. A conflict is not retried on a timer: comparing the same two pieces
 again gives the same answer.
 
-In pull mode, `ClaimAudio` walks `session_audio_age` from the oldest write the bucket can still hold.
+In pull mode, `ClaimAudio` walks `session_audio_age_cover` from the oldest write the bucket can still hold.
 Settlement deleted most staged copies until December 23, 2026 at 04:29 UTC but left their names. Some
 still exist and the row cannot tell which, so they keep their place in write order. The saver checks
 each object once and settles a missing one for good.

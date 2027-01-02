@@ -56,7 +56,7 @@ func TestOweAudioPlanAndSplit(t *testing.T) {
 	if err = a.Read(ctx, now, time.Time{}, time.Minute, false); err == nil || a.Report.Total.Pieces != 0 || !a.Report.Next.Equal(edge) {
 		t.Fatal("unsplittable tie advanced checkpoint")
 	}
-	if _, err = conn.Exec(ctx, "DROP INDEX session_audio_age; DROP INDEX session_audio_retry"); err != nil {
+	if _, err = conn.Exec(ctx, "DROP INDEX session_audio_age_cover; DROP INDEX session_audio_retry"); err != nil {
 		t.Fatal(err)
 	}
 	for _, undo := range []bool{false, true} {

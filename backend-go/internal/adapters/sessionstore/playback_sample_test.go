@@ -32,7 +32,7 @@ func TestPlaybackSamplePlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	plan := strings.Join(lines, "\n")
-	if !strings.Contains(plan, "Index Scan using session_audio_age") || strings.Contains(plan, "Seq Scan on session_chunks") || strings.Contains(plan, "Seq Scan on sessions") {
+	if !strings.Contains(plan, "Index Scan using session_audio_age_cover") || strings.Contains(plan, "Seq Scan on session_chunks") || strings.Contains(plan, "Seq Scan on sessions") {
 		t.Fatal(plan)
 	}
 	for _, line := range lines {
