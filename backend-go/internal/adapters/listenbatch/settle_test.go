@@ -166,8 +166,10 @@ func TestEventsStayQueuedUntilDelivered(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(a.Events(session)) != 2 || len(a.Events(session)) != 2 {
-		t.Fatal("reading removed a receipt")
+	for range 2 {
+		if len(a.Events(session)) != 2 {
+			t.Fatal("reading removed a receipt")
+		}
 	}
 	a.Delivered(session)
 	if left := a.Events(session); len(left) != 1 || string(left[0]) != `{"type":"2"}` {

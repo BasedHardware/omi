@@ -232,7 +232,7 @@ func TestMissingPartNeverStampsAShortFile(t *testing.T) {
 			doc{"id": "kept", "chunk_timestamps": []any{101.0}}, doc{"id": second, "chunk_timestamps": []any{301.0}}}}
 	}
 	for _, payload := range []string{eager, v2} {
-		f := &fake{snapshot: snapshot{owner: owner("lost")}}
+		f := &fake{owner: owner("lost")}
 		w := f.worker()
 		w.sources = partialSources{f}
 		run(t, w, task(t, payload, 0), 200, "dropped")
@@ -240,7 +240,7 @@ func TestMissingPartNeverStampsAShortFile(t *testing.T) {
 			t.Fatalf("encoded %d, published %d, stamped %d, marker %q", f.encoded, f.published, f.stamped, f.marker)
 		}
 	}
-	f := &fake{snapshot: snapshot{owner: owner("also")}}
+	f := &fake{owner: owner("also")}
 	w := f.worker()
 	w.sources = partialSources{f}
 	run(t, w, task(t, eager, 0), 200, "done")
