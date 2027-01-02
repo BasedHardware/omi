@@ -1607,7 +1607,9 @@ class ProjectionStore:
                 # Commit v3's successor proof with the final unit. The later ledger write is best effort.
                 recording = self.client.collection('users').document(binding.owner_id).collection('conversations')
                 transaction.update(recording.document(cid), {capture_end.UNITS_LANDED_FIELD: sealed_at})
-                recording_facts.landed(transaction, recording.document(cid), notes_outputs, native_silent_finish)
+                recording_facts.landed(
+                    transaction, recording.document(cid), notes_outputs, native_silent_finish, landed_row
+                )
                 landed = True
             return result, True, captured_seconds
 

@@ -40,9 +40,14 @@ def emit_for_owner(transaction, user, cid: str, state: str, *, origin_id: str = 
 
 
 def reopened(transaction, conversation_ref, row: Mapping[str, Any], patch: Mapping[str, Any]) -> None:
-    """Queue the seal Go owes for new audio. Workerd claims only Go facts, whichever producer holds it."""
+    """Queue the seal Go owes for new audio. Workerd claims only Go facts, whichever producer holds it.
+
+    Published words outrank any 'open' (recording/rules.Next), so a row that may have them
+    reports them again under Go. Same rule as pushdrecord.observeOpen.
+    """
     if patch.get('record_audio_closed') is False and go_unsealed({**row, **patch}):
-        emit(transaction, conversation_ref, 'open', engine='go')
+        worded = any(row.get(k) for k in ('record_audio_closed', 'transcript_segments', 'transcript_parts_present'))
+        emit(transaction, conversation_ref, 'words_saved' if worded else 'open', engine='go')
 
 
 def summary(transaction, user, cid, stages, row: Optional[Mapping[str, Any]] = None) -> None:
@@ -55,7 +60,10 @@ def summary(transaction, user, cid, stages, row: Optional[Mapping[str, Any]] = N
         emit_for_owner(transaction, user, cid, 'silent')
 
 
-def landed(transaction, conversation_ref, notes_outputs, native_silent_finish) -> None:
+def landed(transaction, conversation_ref, notes_outputs, native_silent_finish, row: Mapping[str, Any]) -> None:
+    # Late audio may have reopened the row while its words were on their way.
+    if go_unsealed(row):
+        return
     if notes_outputs or native_silent_finish:
         emit(transaction, conversation_ref, 'words_saved' if notes_outputs else 'silent')
 

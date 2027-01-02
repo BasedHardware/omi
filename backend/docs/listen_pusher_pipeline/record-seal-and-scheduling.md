@@ -210,7 +210,8 @@ A new `batch_live_v1` row gets `go` when `GO_RECORD_SEAL_OWNER_ENABLED` is on (d
 or account that workerd would refuse, such as custom STT, cloud sync off or a legal hold, is not marked.
 
 On a marked row Go's turn starts when the first upload is registered. That transaction, and any later one that reopens the
-row, writes an `open` Go fact, because workerd claims only those. Python still seals a marked row that never registered
+row, writes a Go fact, because workerd claims only those. The fact is `open`, or `words_saved` when the row was sealed
+before or has words, because published words outrank `open`. Words that land while the row is open again wait for the seal. Python still seals a marked row that never registered
 audio, and its proof-backed repair still handles a failed upload.
 
 ## Record drain pacing

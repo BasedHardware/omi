@@ -1,12 +1,10 @@
 """Mark a new recording for the Go sealer, unless its account is one workerd refuses."""
 
-import logging
-
 from config import record_seal_owner
 from database._client import get_firestore_client
 from database.batch_pipeline_privacy import privacy_owner_key
+from utils.observability.fallback import record_fallback
 
-logger = logging.getLogger(__name__)
 # pushdrecord.recoveryBlocked: any of these stops a seal until the builder runs again.
 _BUILDER_STOPS = (
     'paused',
@@ -53,7 +51,13 @@ def choose(uid: str, row: dict, *, firestore_client=None) -> None:
     try:
         if blocked(uid, firestore_client=firestore_client):
             return
-    except Exception as error:
-        logger.warning('event=record_seal_owner_unread error=%s', type(error).__name__)
+    except Exception:
+        record_fallback(
+            component='firestore_read',
+            from_mode='go_seal',
+            to_mode='python_seal',
+            reason='other',
+            outcome='recovered',
+        )
         return
     row[record_seal_owner.FIELD] = 'go'

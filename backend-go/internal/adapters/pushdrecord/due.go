@@ -249,6 +249,8 @@ func (s Store) recoverRecording(tx *docstore.Tx, uid, cid string, bytes int64, p
 		result = "missing"
 		return result, nil
 	}
+	// Late audio reopens a recording whose words are already saved. It needs a seal, not a card.
+	chase = chase && f[closedField] != false
 	var retryAt time.Time
 	if chase && f["go_record_chase"] == true {
 		retryAt = s.Clock.Now()

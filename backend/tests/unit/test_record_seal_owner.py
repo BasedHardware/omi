@@ -207,13 +207,24 @@ def test_an_unread_account_stays_with_python_and_an_unselected_one_is_not_read(s
     monkeypatch.setattr(record_seal_account, 'blocked', unread)
     turn_on(settings)
     row = capture(record_lane_owner='batch_live_v1')
+    fallbacks = []
+    monkeypatch.setattr(record_seal_account, 'record_fallback', lambda **labels: fallbacks.append(labels))
     record_seal_account.choose('owner', row)
     assert owner.FIELD not in row
+    assert fallbacks == [
+        {
+            'component': 'firestore_read',
+            'from_mode': 'go_seal',
+            'to_mode': 'python_seal',
+            'reason': 'other',
+            'outcome': 'recovered',
+        }
+    ]
     reads = []
     monkeypatch.setattr(record_seal_account, 'blocked', lambda uid, firestore_client=None: reads.append(uid))
     settings(GO_RECORD_SEAL_OWNER_PERCENT='0')
     record_seal_account.choose('owner', row)
-    assert not reads
+    assert not reads and len(fallbacks) == 1
 
 
 def test_python_seals_a_marked_recording_that_never_registered_audio(monkeypatch):
@@ -243,7 +254,41 @@ def test_python_producer_leaves_the_seal_to_go_and_late_audio_queues_it_again(mo
     assert client.rows[PATH]['record_audio_closed'] is False
     client.rows[PATH]['record_audio_closed'] = True  # workerd sealed it
     assert pending(True)
-    assert facts(client) == [('open', 'go')] * 2
+    # Published words outrank 'open' in recording/rules.Next, so the reopen reports words Go can claim.
+    assert facts(client) == [('open', 'go'), ('words_saved', 'go')]
+
+
+@pytest.mark.parametrize(
+    'row,state',
+    [
+        ({}, 'open'),
+        ({'record_audio_closed': True}, 'words_saved'),
+        ({'transcript_segments': [{'text': 'synthetic'}]}, 'words_saved'),
+        ({'transcript_parts_present': True}, 'words_saved'),
+    ],
+    ids=str,
+)
+def test_a_reopen_stays_claimable_after_words(row, state):
+    client = StrictFirestore()
+    patch = {'record_audio_closed': False, 'record_upload_revision': 2}
+    recording_facts.reopened(
+        client.transaction(), client.document('users/owner/conversations/record'), {owner.FIELD: 'go', **row}, patch
+    )
+    assert facts(client) == [(state, 'go')]
+
+
+def test_words_landing_after_a_reopen_leave_the_seal_to_go():
+    row = {owner.FIELD: 'go', 'record_upload_revision': 1, 'record_audio_closed': False}
+    for closed, want in ((False, []), (True, [('words_saved', 'python')])):
+        client = StrictFirestore()
+        recording_facts.landed(
+            client.transaction(),
+            client.document('users/owner/conversations/record'),
+            True,
+            False,
+            {**row, 'record_audio_closed': closed},
+        )
+        assert facts(client) == want
 
 
 def test_python_words_do_not_retire_an_open_go_seal():

@@ -10,6 +10,8 @@ left the recording with no sealer:
 
 - workerd claims only recordings with a Go fact, and Python producers wrote none. Registering
   or reopening audio on a marked row now writes an `open` Go fact in the same transaction.
+- Published words outrank `open`, so late audio after them queued nothing. Python and the pusher now report
+  that reopen as a Go `words_saved`, and workerd seals it when the audio is open.
 - Python facts for words or silence moved the claim away before the seal. They now wait for it.
 - After a clean drain a row has no upload token and no pod, which workerd read as still live. It now
   reads a registered row with no token as drained, as `seal_record_audio` does. The quiet time,
