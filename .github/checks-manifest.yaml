@@ -2447,6 +2447,11 @@ checks:
     triggers: ["plugins/omi-crossref-app/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "#14523: resolver URLs with encoded DOI path characters, query strings, or fragments must normalize to one validated DOI before Crossref lookup"
+  - id: crossref-author-works-tests
+    command: ["python3", "plugins/omi-crossref-app/test_author_works.py"]
+    triggers: ["plugins/omi-crossref-app/**", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Crossref's author search matches anyone who shares part of a name, so an author lookup must keep only papers that list that author"
   - id: open-library-robustness-tests
     command: ["python3", "plugins/omi-open-library-app/test_robustness_and_null_guards.py"]
     triggers: ["plugins/omi-open-library-app/**", ".github/checks-manifest.yaml"]
