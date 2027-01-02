@@ -1,0 +1,11 @@
+{{- if and (eq .Values.environment "prod") (gt (int .Values.replicaCount) 1) }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "workerd.labels" . | nindent 6 }}
+{{- end }}

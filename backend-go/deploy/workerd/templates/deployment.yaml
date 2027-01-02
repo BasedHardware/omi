@@ -20,9 +20,14 @@ spec:
       {{- include "workerd.labels" . | nindent 6 }}
   template:
     metadata:
-      {{- with $.Values.chartSourceCommit }}
+      {{- if or .Values.chartSourceCommit (eq .Values.environment "prod") }}
       annotations:
+        {{- if eq .Values.environment "prod" }}
+        cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
+        {{- end }}
+        {{- with .Values.chartSourceCommit }}
         omi.ai/chart-source-commit: {{ . | quote }}
+        {{- end }}
       {{- end }}
       labels:
         {{- include "workerd.labels" . | nindent 8 }}

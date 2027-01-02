@@ -38,6 +38,24 @@ func OpenDeletionReader(ctx context.Context, cfg Config, accounting ...Accountin
 // Close releases the Firestore connection.
 func (r *DeletionReader) Close() error { return r.client.Close() }
 
+// Warm opens the deletion read stream against a synthetic marker. A missing
+// marker is a complete answer, but an empty stream is not.
+func (r *DeletionReader) Warm(ctx context.Context, probeID string) error {
+	ref, err := Doc(MarkerCollection, probeID)
+	if err != nil {
+		return err
+	}
+	name := r.database + "/documents/" + ref.path
+	docs := map[string]*pb.Document{}
+	if err := r.read(ctx, []string{name}, docs, "deleted"); err != nil {
+		return err
+	}
+	if _, answered := docs[name]; !answered {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+
 // Deleted reports whether every chunk has a deleted binding or is fully erased. Batch by hop
 // across sessions, keeping their decisions separate. Reuse documents within
 // this check so cycles exhaust the hop budget without repeated reads.
