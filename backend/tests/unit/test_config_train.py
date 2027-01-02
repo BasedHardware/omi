@@ -790,7 +790,10 @@ def ops_repository(tmp_path_factory):
     ],
 )
 def test_requested_ref_supplies_ops_data_but_never_code(ops_repository, tmp_path, environment, ref, data):
-    """W8D: the job can mint the deployer identity, so a staging branch's ops_train.py must never be checked out."""
+    """W8D: the job can mint the deployer identity, so a staging branch's ops_train.py must never be checked out.
+
+    Only the target environment's ops file is copied and validated, so a branch's other file cannot block a run.
+    """
 
     import os
     import shutil
@@ -800,6 +803,8 @@ def test_requested_ref_supplies_ops_data_but_never_code(ops_repository, tmp_path
     checkout = job['steps'][0]
     assert checkout['with']['ref'] == '${{ github.workflow_sha }}' and checkout['with']['persist-credentials'] is False
     script = next(step for step in job['steps'] if step.get('id') == 'source')['run']
+    (validate,) = [step['run'] for step in job['steps'] if 'ops_train.py validate' in step.get('run', '')]
+    assert 'ops_train.py validate --env "$OPS_ENV"' in validate
     clone = tmp_path / 'clone'
     shutil.copytree(ops_repository, clone)
     outputs = {name: str(tmp_path / name) for name in ('GITHUB_OUTPUT', 'GITHUB_STEP_SUMMARY')}
@@ -821,8 +826,8 @@ def test_requested_ref_supplies_ops_data_but_never_code(ops_repository, tmp_path
         text=True,
     )
     assert (result.returncode == 0) is (data is not None), result.stderr
-    # The clone starts on main, so any tracked change outside the ops data is code from the requested ref.
-    diff = ['git', 'diff', '--quiet', 'origin/main', '--', '.', ':!backend/deploy/ops']
+    # The clone starts on main, so any tracked change outside the one ops file is code from the requested ref.
+    diff = ['git', 'diff', '--quiet', 'origin/main', '--', '.', f':!backend/deploy/ops/{environment}.yaml']
     assert subprocess.run(diff, cwd=clone).returncode == 0
     assert (clone / f'backend/deploy/ops/{environment}.yaml').read_text() == f'{data or "main"}\n'
 

@@ -14,8 +14,9 @@ RELEASE_NAME="${RELEASE_NAME:-}"
 DRY_RUN="${DRY_RUN:-false}"
 SKIP_BACKEND_SECRETS="${SKIP_BACKEND_SECRETS:-false}"
 LLM_GATEWAY_GSA="${LLM_GATEWAY_GSA:-}"
-# Tree the helper scripts run from. Charts and values always come from the working directory.
-DEPLOY_CONTROL_ROOT="${DEPLOY_CONTROL_ROOT:-.}"
+# Tree the helper scripts run from: this script's own tree unless the caller names one. Never default to
+# the working directory, which may be an unreviewed checkout. Charts and values do come from there.
+DEPLOY_CONTROL_ROOT="${DEPLOY_CONTROL_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 
 if [[ -z "$ENVIRONMENT" ]]; then
   echo "ERROR: ENVIRONMENT or ENV is required" >&2

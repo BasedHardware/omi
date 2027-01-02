@@ -764,6 +764,7 @@ _GATEWAY_DEPLOY_INPUTS = (
     'DRY_RUN',
     'SKIP_BACKEND_SECRETS',
     'LLM_GATEWAY_GSA',
+    'DEPLOY_CONTROL_ROOT',
 )
 _CALL_LOG = '''name="$(basename "$0")"
 printf '%s' "$name" >> "$FAKE_CALLS"
@@ -892,6 +893,66 @@ def _run_gateway_deploy(
     calls = (root / 'calls.txt').read_text(encoding='utf-8').splitlines()
     manifest = root / 'manifest.yaml'
     return result, calls, manifest.read_text(encoding='utf-8') if manifest.exists() else ''
+
+
+@pytest.mark.parametrize(
+    'script, helpers',
+    [
+        ('deploy-llm-gateway.sh', ['validate-llm-gateway-env.py', 'deploy-backend-secrets.sh']),
+        ('deploy-backend-secrets.sh', ['wait_external_secret_refresh.py', 'verify_k8s_secret_keys.py']),
+    ],
+)
+def test_deploy_scripts_run_helpers_from_their_own_tree_not_the_working_directory(tmp_path, script, helpers):
+    """W8D: deploy-backend-stack runs these from its control copy inside an admitted runtime checkout."""
+    control, runtime, binaries = tmp_path / 'control', tmp_path / 'runtime', tmp_path / 'bin'
+    for tree in (control, runtime):
+        scripts = tree / 'backend' / 'scripts'
+        scripts.mkdir(parents=True)
+        for name in helpers:
+            log = f'{tree.name} {name}'
+            python = f"import os\nopen(os.environ['FAKE_CALLS'], 'a').write({log!r} + '\\n')\n"
+            shell = f"#!/usr/bin/env bash\necho '{log}' >> \"$FAKE_CALLS\"\n"
+            (scripts / name).write_text(python if name.endswith('.py') else shell, encoding='utf-8')
+            (scripts / name).chmod(0o755)
+    shutil.copy(BACKEND_ROOT / 'scripts' / script, control / 'backend/scripts' / script)
+    for chart in ('llm-gateway', 'backend-secrets'):
+        shutil.copytree(BACKEND_ROOT / 'charts' / chart, runtime / 'backend' / 'charts' / chart)
+    binaries.mkdir()
+    for name, body in {
+        'helm': ':',
+        'git': 'echo chart-commit',
+        'sleep': ':',
+        'kubectl': 'echo "{}"',
+        'python': 'exec "$FAKE_PYTHON" "$@"',
+        'python3': 'exec "$FAKE_PYTHON" "$@"',
+    }.items():
+        (binaries / name).write_text(f'#!/usr/bin/env bash\n{body}\n', encoding='utf-8')
+        (binaries / name).chmod(0o755)
+
+    env = {key: value for key, value in os.environ.items() if key not in _GATEWAY_DEPLOY_INPUTS}
+    env.update(
+        PATH=f'{binaries}{os.pathsep}{os.environ["PATH"]}',
+        FAKE_CALLS=str(tmp_path / 'calls.txt'),
+        FAKE_PYTHON=sys.executable,
+        ENVIRONMENT='dev',
+        LLM_GATEWAY_GSA='contract-gsa@example.iam.gserviceaccount.com',
+        IMAGE_TAG='abc1234',
+        GCP_PROJECT_ID='contract-project',
+        GKE_CLUSTER='contract-cluster',
+        REGION='us-central1',
+        DRY_RUN='true' if script == 'deploy-llm-gateway.sh' else 'false',
+    )
+    result = subprocess.run(
+        bash_command(bash_path(control / 'backend/scripts' / script, cwd=runtime)),
+        cwd=runtime,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    calls = (tmp_path / 'calls.txt').read_text(encoding='utf-8').splitlines()
+    assert calls == [f'control {name}' for name in helpers]
 
 
 def _live_deployment(helm_operations: tuple[str, ...]) -> dict:

@@ -2648,7 +2648,10 @@ _LANE_SOURCE_BINDINGS = {
     'gcp_backend_auto_dev.yml': '${{ needs.admit_source.outputs.admitted_sha }}',
     'desktop_backend_prod.yml': '${{ steps.admitted-source.outputs.source_sha }}',
     'desktop_backend_auto_dev.yml': '${{ steps.candidate-identity.outputs.source_sha }}',
-    'gcp_llm_gateway.yml': '${{ env.CHECKED_OUT_SHA }}',
+    # W8D: a development branch's registry must not run in this OIDC job; production checks its deployed source.
+    'gcp_llm_gateway.yml': (
+        "${{ github.event.inputs.environment == 'prod' && env.CHECKED_OUT_SHA || github.workflow_sha }}"
+    ),
     'gcp_notifications_job.yml': '${{ env.CHECKED_OUT_SHA }}',
     'gcp_x_connector_sync_job.yml': '${{ env.CHECKED_OUT_SHA }}',
     'gcp_day3_reengagement_email_job.yml': '${{ steps.admitted_source.outputs.admitted_sha }}',

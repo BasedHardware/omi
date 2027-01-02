@@ -584,7 +584,7 @@ checks:
     reason: "2027-01-02 supply-chain audit (W8D): 432 uses lines in jobs with write, OIDC or secret access named a movable tag such as auth@v3; a moved tag would run with those credentials, so privileged jobs pin full commit SHAs"
   - id: docker-base-pins
     command: ["python3", ".github/scripts/test_docker_base_pins.py"]
-    triggers: ["backend/**/Dockerfile*", "plugins/Dockerfile", "backend/scripts/role_images.py", ".github/workflows/gcp_*.yml", ".github/scripts/test_docker_base_pins.py", ".github/checks-manifest.yaml"]
+    triggers: ["backend/**/Dockerfile*", "plugins/Dockerfile", "backend/scripts/role_images.py", ".github/workflows/gcp_*.yml", ".github/workflows/desktop_backend_*.yml", ".github/actions/**", ".github/scripts/test_docker_base_pins.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "2027-01-02 supply-chain audit (W8D): production images built from movable base tags and installed an unverified CUDA .deb as root"
   - id: workflow-apt-network-bounds

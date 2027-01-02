@@ -76,9 +76,52 @@ class UntrustedDeployTreeTests(unittest.TestCase):
                        'git checkout --detach "$sha"'):
             self.assertEqual(len(findings(run(hidden), OPS)), 2, hidden)
 
-    def test_a_skippable_step_is_not_review(self):
-        check = run("git merge-base --is-ancestor HEAD origin/main", "        if: inputs.verify == 'true'\n")
-        self.assertEqual(len(findings(BRANCH, check, OPS)), 2)
+    def test_a_skippable_or_ignored_check_is_not_review(self):
+        check = "git merge-base --is-ancestor HEAD origin/main"
+        for step in (run(check, "        if: inputs.verify == 'true'\n"), run(check, "        continue-on-error: true\n"),
+                     run(check + " || true"), run(check + " || :"), run(check + " \\\n  || true"),
+                     run(check + " || echo 'not on main'")):
+            self.assertEqual(len(findings(BRANCH, step, OPS)), 2, step)
+        for handled in (" || exit 1", " || { echo 'not on main' >&2; exit 1; }", " || {\n  echo no\n  exit 1\n}"):
+            self.assertEqual(findings(BRANCH, run(check + handled), OPS), [], handled)
+
+    def test_every_command_that_replaces_the_tree_counts(self):
+        checkout = "      - uses: actions/checkout@v7\n"
+        env = "        env: {REF: '${{ inputs.branch }}'}\n"
+        for move in ('git reset --hard "$REF"', 'git reset --hard "origin/$REF"', 'git pull origin "$REF"',
+                     'git merge "$REF"', 'git fetch origin "$REF"\ngit reset --hard FETCH_HEAD',
+                     'git -C . checkout "$REF"'):
+            self.assertEqual(len(findings(checkout, run(move, env), OPS)), 2, move)
+            self.assertEqual(len(findings(checkout, run("git merge-base --is-ancestor \"$REF\" origin/main || true\n"
+                                                        + move, env), OPS)), 2, move)
+        for kept in ("git reset --hard HEAD", 'git reset --hard "$GITHUB_SHA"', 'git -C data checkout "$REF"',
+                     'git merge-base --is-ancestor "$REF" origin/main\ngit reset --hard "$REF"'):
+            self.assertEqual(findings(checkout, run(kept, env), OPS), [], kept)
+
+    def test_the_index_gate_must_not_import_an_unreviewed_registry(self):
+        def gate(source: str, extra: str = "") -> str:
+            return ("      - name: gate\n        uses: ./.github/fw/.github/actions/firestore-readiness\n"
+                    f"{extra}        with:\n          source_sha: ${{{{ {source} }}}}\n")
+
+        staged = TRUSTED.replace(".trusted", ".github/fw")
+        split = "github.event.inputs.environment == 'prod' && env.CHECKED_OUT_SHA || "
+        found = findings(PROD_OR_BRANCH, staged, gate("env.CHECKED_OUT_SHA"))
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("imports the index registry", found[0])
+        self.assertIn(" in nonprod from ", found[0])
+        self.assertEqual(findings(PROD_OR_BRANCH, staged, gate(split + "github.workflow_sha")), [])
+        self.assertEqual(len(findings(PROD_OR_BRANCH, staged, gate(split + "inputs.branch"))), 1)
+
+        env = "        env: {SOURCE_SHA: '${{ inputs.branch }}', OTHER: '${{ inputs.other }}'}\n"
+        ancestor = 'git merge-base --is-ancestor "$%s" "$GITHUB_WORKFLOW_SHA"%s'
+        forward = "        if: inputs.mode != 'rollback'\n"
+        self.assertEqual(len(findings(staged, gate("inputs.branch"))), 2)
+        self.assertEqual(findings(staged, run(ancestor % ("SOURCE_SHA", ""), env), gate("inputs.branch")), [])
+        self.assertEqual(findings(staged, run(ancestor % ("SOURCE_SHA", ""), env + forward),
+                                  gate("inputs.branch", forward)), [])
+        for check in (run(ancestor % ("SOURCE_SHA", " || true"), env), run(ancestor % ("OTHER", ""), env),
+                      run(ancestor % ("SOURCE_SHA", ""), env + forward)):
+            self.assertEqual(len(findings(staged, check, gate("inputs.branch"))), 2, check)
 
     def test_prod_steps_and_branches_do_not_see_a_nonprod_branch(self):
         self.assertEqual(findings(PROD_OR_BRANCH, run("python3 .github/scripts/x.py",

@@ -211,6 +211,7 @@ jobs:
         with:
           context: .
           file: ./backend/Dockerfile.desktop_backend
+          build-args: PYTHON_BASE_IMAGE=gcr.io/based-hardware-dev/python:3.11-slim-forky@sha256:c03d17c563e917ae01d419ee176cafcd15768b5b2c08f114707018401d8f97c7
           push: true
           # Keep the image local for smoke tests. Loading disables the action's default provenance.
           load: true

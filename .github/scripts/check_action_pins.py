@@ -4,6 +4,7 @@
 WHY: a tag such as `google-github-actions/auth@v3` can be moved to other code at any time, and the next
 run executes it with this repository's write token, cloud identity or secrets (2027-01-02 supply-chain
 audit, W8D). A 40-hex commit SHA cannot be moved. Keep the tag as a trailing comment: `@<sha> # v3`.
+A `docker://` action has the same problem and must name its image by `@sha256:` digest.
 
 A job is privileged when it can mint an OIDC token (`id-token: write`), holds any other write permission,
 or reads a secret (`secrets.*` or `secrets: inherit`), including through workflow-level permissions or env.
@@ -24,6 +25,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 PINNED = re.compile(r"@[0-9a-f]{40}$")
+DIGEST = re.compile(r"@sha256:[0-9a-f]{64}$")
 SECRET = re.compile(r"\bsecrets\s*[.\[]")
 
 
@@ -57,6 +59,8 @@ def unpinned(uses_lines: list[str], root: Path, where: str, seen: set[Path]) -> 
     found = []
     for uses in uses_lines:
         if uses.startswith("docker://"):
+            if not DIGEST.search(uses):
+                found.append((where, uses))
             continue
         if not uses.startswith("./"):
             if not PINNED.search(uses):
@@ -84,7 +88,7 @@ def check_file(path: Path, root: Path = ROOT) -> list[str]:
         for where, uses in unpinned(uses_lines, root, str(name), set()):
             via = "" if where == str(name) else f" (through {where})"
             findings.append(f"{name}: job {job_id} ({reason}) runs movable `{uses}`{via}; "
-                            "pin it to the tag's 40-hex commit SHA and keep the tag as a comment")
+                            "pin it to the tag's 40-hex commit SHA (docker:// images: @sha256 digest) and keep the tag as a comment")
     return findings
 
 

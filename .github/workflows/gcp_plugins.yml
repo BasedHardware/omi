@@ -170,7 +170,8 @@ jobs:
           GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
         run: |
           repository="gcr.io/${GCP_PROJECT_ID}/plugins"
-          image="$repository:${GITHUB_SHA}"
+          short_sha="$(git -C plugins-source rev-parse --short=7 HEAD)"
+          image="$repository:$short_sha"
           docker build --build-arg "PYTHON_BASE_IMAGE=$PYTHON_BASE_IMAGE" \
             -t "$image" -f plugins-source/plugins/Dockerfile plugins-source
           python3 .trusted/backend/scripts/runtime_image_contracts.py smoke \

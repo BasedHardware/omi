@@ -107,10 +107,8 @@ jobs:
             fi
           fi
           # Never check the ref out: a staging branch is unreviewed and this job can mint the deployer
-          # identity. Copy its ops files as plain data next to the reviewed ops_train.py.
-          for file in staging prod; do
-            git show "$source_sha:backend/deploy/ops/$file.yaml" > "backend/deploy/ops/$file.yaml"
-          done
+          # identity. Copy its one target ops file as plain data next to the reviewed ops_train.py.
+          git show "$source_sha:backend/deploy/ops/$OPS_ENV.yaml" > "backend/deploy/ops/$OPS_ENV.yaml"
           echo "sha=$source_sha" >> "$GITHUB_OUTPUT"
           echo "suffix=cfg-${source_sha:0:7}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
           {
@@ -121,12 +119,12 @@ jobs:
             if [[ "$OPS_ENV" == prod && "$BREAK_GLASS" == true ]]; then echo "- **break-glass: deploy-backend-cloud-run-prod lock skipped**"; fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Validate ops files
+      - name: Validate ops file
         shell: bash
         run: |
           set -euo pipefail
           python3 -m pip install -q PyYAML==6.0.1
-          python3 backend/scripts/ops_train.py validate
+          python3 backend/scripts/ops_train.py validate --env "$OPS_ENV"
 
       - name: Google Auth (prod WIF)
         if: github.event.inputs.environment == 'prod'

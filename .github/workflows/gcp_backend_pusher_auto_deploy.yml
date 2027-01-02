@@ -171,6 +171,7 @@ jobs:
           # and cannot bind it to a commit without the label (SCA-6392).
           docker build \
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --build-arg "PYTHON_BASE_IMAGE=gcr.io/based-hardware-dev/python:3.11-slim-forky@sha256:c03d17c563e917ae01d419ee176cafcd15768b5b2c08f114707018401d8f97c7" \
             -t "${PUSHER_IMAGE_REPOSITORY}:${GITHUB_SHA::7}" -f backend/pusher/Dockerfile .
           python3 backend/scripts/runtime_image_contracts.py smoke \
             --dockerfile backend/pusher/Dockerfile \

@@ -669,13 +669,15 @@ jobs:
         if: env.SERVICE == 'llm-gateway' || (github.event.inputs.environment != 'prod' && github.event.inputs.pusher_role_image_digest == '')
         run: |
           if [[ "$SERVICE" == "llm-gateway" ]]; then
-            docker build -t "gcr.io/${{ vars.GCP_PROJECT_ID }}/${SERVICE}:${IMAGE_TAG}" -f backend/Dockerfile .
+            docker build --build-arg "PYTHON_BASE_IMAGE=gcr.io/based-hardware-dev/python:3.11-slim-forky@sha256:c03d17c563e917ae01d419ee176cafcd15768b5b2c08f114707018401d8f97c7" \
+              -t "gcr.io/${{ vars.GCP_PROJECT_ID }}/${SERVICE}:${IMAGE_TAG}" -f backend/Dockerfile .
             python3 backend/scripts/runtime_image_contracts.py smoke \
               --dockerfile backend/Dockerfile \
               --image "gcr.io/${{ vars.GCP_PROJECT_ID }}/${SERVICE}:${IMAGE_TAG}"
           else
             docker build \
               --label "org.opencontainers.image.revision=${CHECKED_OUT_SHA}" \
+              --build-arg "PYTHON_BASE_IMAGE=gcr.io/based-hardware-dev/python:3.11-slim-forky@sha256:c03d17c563e917ae01d419ee176cafcd15768b5b2c08f114707018401d8f97c7" \
               -t "gcr.io/${{ vars.GCP_PROJECT_ID }}/${SERVICE}:${IMAGE_TAG}" -f backend/pusher/Dockerfile .
             python3 backend/scripts/runtime_image_contracts.py smoke \
               --dockerfile backend/pusher/Dockerfile \
@@ -1769,6 +1771,13 @@ jobs:
             backend/scripts
             backend/database
             backend/deploy
+
+      - name: Require the pinned image source to be on main
+        # The index gate imports this commit's registry in a job that can mint the production identity.
+        if: inputs.pusher_image_only != 'rollback'
+        env:
+          SOURCE_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.branch }}
+        run: git merge-base --is-ancestor "$SOURCE_SHA" "$GITHUB_WORKFLOW_SHA"
 
       - name: Verify serving Firestore indexes for the pinned image source
         if: inputs.pusher_image_only != 'rollback'

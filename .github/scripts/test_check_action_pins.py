@@ -59,8 +59,13 @@ class ActionPinTests(unittest.TestCase):
             self.assertEqual(findings(f"{OIDC}\n" + steps(local), action=f"a/b@{SHA}"), [])
         self.assertEqual(findings(f"{READ}\n" + steps("./.github/actions/side"), action="a/b@v1"), [])
 
-    def test_docker_references_are_out_of_scope(self):
-        self.assertEqual(findings(f"{OIDC}\n" + steps("docker://alpine:3")), [])
+    def test_docker_references_need_a_digest_in_privileged_jobs(self):
+        digest = "sha256:" + "a" * 64
+        for movable in ("docker://alpine:3", f"docker://alpine@{digest[:-1]}", f"docker://alpine:3@{SHA}"):
+            self.assertEqual(len(findings(f"{OIDC}\n" + steps(movable))), 1, movable)
+            self.assertEqual(len(findings(f"{OIDC}\n" + steps("./.github/actions/side"), action=movable)), 1, movable)
+        self.assertEqual(findings(f"{OIDC}\n" + steps(f"docker://alpine:3@{digest}")), [])
+        self.assertEqual(findings(f"{READ}\n" + steps("docker://alpine:3")), [])
 
     def test_the_repository_is_clean(self):
         files = sorted((HERE.parent / "workflows").glob("*.y*ml"))

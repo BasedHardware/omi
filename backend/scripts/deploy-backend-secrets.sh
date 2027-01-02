@@ -15,8 +15,9 @@ WAIT_EXTERNAL_SECRET="${WAIT_EXTERNAL_SECRET:-true}"
 EXTERNAL_SECRET_WAIT_TIMEOUT_SECONDS="${EXTERNAL_SECRET_WAIT_TIMEOUT_SECONDS:-120}"
 EXTERNAL_SECRET_NAME="${EXTERNAL_SECRET_NAME:-}"
 TARGET_SECRET_NAME="${TARGET_SECRET_NAME:-}"
-# Tree the helper scripts run from. Charts and values always come from the working directory.
-DEPLOY_CONTROL_ROOT="${DEPLOY_CONTROL_ROOT:-.}"
+# Tree the helper scripts run from: this script's own tree unless the caller names one. Never default to
+# the working directory, which may be an unreviewed checkout. Charts and values do come from there.
+DEPLOY_CONTROL_ROOT="${DEPLOY_CONTROL_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 
 if [[ -z "$ENVIRONMENT" ]]; then
   echo "ERROR: ENVIRONMENT or ENV is required" >&2

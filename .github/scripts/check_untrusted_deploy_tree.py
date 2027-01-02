@@ -11,10 +11,14 @@ For every job with `id-token: write` the check follows the steps in order, separ
 runs because most deploys admit only merged commits for prod:
 - `actions/checkout` of a ref that reads a dispatch input marks that directory unreviewed. So does a
   `git checkout`/`git switch` to a shell variable that is an input or is computed in the script.
+- `git reset --hard`, `git merge` and `git pull` move a tree the same way, and so does FETCH_HEAD.
 - `git merge-base --is-ancestor`, or equality with the tip of origin/main, makes it reviewed again, but only
-  for the runs that reach it: one inside `if [[ "$ENV" == prod ]]` says nothing about nonprod.
+  for the runs that reach it: one inside `if [[ "$ENV" == prod ]]` says nothing about nonprod. A check whose
+  failure is ignored (`|| true`, continue-on-error) proves nothing.
 - Running a repository script, a `python -m` repository module or a local action from an unreviewed
   directory is a finding.
+- firestore-readiness checks out `source_sha` itself and imports that commit's index registry, so a dispatch
+  input with no ancestor check, or a value computed in an unreviewed workspace, is a finding too.
 
 KNOWN_UNREVIEWED lists nonprod jobs that had this shape before the check existed. It only shrinks: an entry
 whose job is clean fails. This reads workflow text, it is not a sandbox: it stops the shape from returning.
@@ -50,8 +54,15 @@ INPUT = re.compile(r"(?<![\w.])(?:github\.event\.)?inputs\.")
 BY_ENVIRONMENT = re.compile(r"==\s*'prod'\)?\s*&&\s*(.+?)\s*\|\|\s*(.+?)\s*(?:\}\}|$)")
 IS_PROD = re.compile(r"==\s*[\"']?prod[\"']?(?![\w-])")
 NOT_PROD = re.compile(r"!=\s*[\"']?prod[\"']?(?![\w-])|==\s*[\"']?(?:development|dev|staging)[\"']?(?![\w-])")
-MOVE = re.compile(r"\bgit (?:checkout|switch)\b(?!\s+-[bB]\b)(?![^;&|]* -- )[^;&|]*?\$\{?(\w+)")
+MOVE = re.compile(r"\bgit (?:-C (?P<tree>\S+) )?(?:checkout|switch|pull|merge(?!-)|reset\s+--(?:hard|keep|merge))\b"
+                  r"(?!\s+-[bB]\b)(?![^;&|]* -- )[^;&|]*?(?:\$\{?(?P<variable>\w+)|\bFETCH_HEAD\b)")
 REVIEWED = re.compile(r"\bgit (?:-C \S+ )?merge-base --is-ancestor\b|^test .*\bgit rev-parse ['\"]?origin/main\b")
+IGNORED = re.compile(r"\|\|\s*(?:(?:true|:)(?=[\s;)]|$)|(?:echo|printf)\b(?!.*\b(?:exit|return)\b))")
+# Proves that a commit named by `--sha` passed the Release Eligibility push run on main.
+ADMITTED = re.compile(r"\bverify_backend_release_admission\.py\b")
+INPUT_NAME = re.compile(r"(?<![\w.])(?:github\.event\.)?inputs\.([\w-]+)")
+COMPUTED = re.compile(r"(?<![\w.])(?:env|steps|needs)\.")
+READINESS = "/.github/actions/firestore-readiness"
 OPEN = re.compile(r"(?:if|for|while|until|case)\b")
 CLOSE = re.compile(r"\b(?:fi|done|esac)\b")
 # A relative path to a script, optionally behind a variable: "$ROOT/backend/scripts/x.py" or "$ROOT"/backend/...
@@ -121,6 +132,7 @@ def check_job(job: dict) -> list[str]:
     unreviewed: dict[str, dict[str, str]] = {}  # checkout directory -> {prod/nonprod: why}
     runs_of_step: dict[str, frozenset[str]] = {}
     findings = []
+    admitted: list[tuple[str, frozenset[str], str]] = []  # (input, runs, condition of the step that checked it)
 
     def mark(directory: str, runs: frozenset[str], why: str | None) -> None:
         state = unreviewed.setdefault(directory, {})
@@ -129,10 +141,26 @@ def check_job(job: dict) -> list[str]:
             if why:
                 state[run] = why
 
-    def report(path: str, runs: frozenset[str], step: str, shown: str) -> None:
+    def reasons(path: str) -> dict[str, str]:
         path = posixpath.normpath(path)
         holders = [d for d in unreviewed if d == "." or path == d or path.startswith(d + "/")]
-        why = unreviewed[max(holders, key=lambda d: 0 if d == "." else len(d))] if holders else {}
+        return unreviewed[max(holders, key=lambda d: 0 if d == "." else len(d))] if holders else {}
+
+    def report_source(source: str, runs: frozenset[str], step: str, condition: str) -> None:
+        """A firestore-readiness `source_sha` whose registry no reviewed commit vouches for."""
+        for run in sorted(runs):
+            value = by_run(source)[run]
+            for name in re.findall(r"(?<![\w.])env\.(\w+)", value):
+                value = f"{value} {by_run(job_env[name])[run]}" if name in job_env else value
+            checked = {name for name, reached, when in admitted if run in reached and when in ("", condition)}
+            loose = sorted(set(INPUT_NAME.findall(value)) - checked)
+            why = f"input `{loose[0]}` with no ancestor check" if loose else (
+                reasons(".").get(run) if COMPUTED.search(value) else None)
+            if why:
+                findings.append(f"step {step!r} imports the index registry of `source_sha: {source}` in {run} from {why}")
+
+    def report(path: str, runs: frozenset[str], step: str, shown: str) -> None:
+        why = reasons(path)
         for run in sorted(runs & why.keys()):
             findings.append(f"step {step!r} runs {shown} in {run} from {why[run]}")
 
@@ -140,6 +168,7 @@ def check_job(job: dict) -> list[str]:
         name = step.get("name") or step.get("id") or f"#{index + 1}"
         condition = step.get("if", "")
         runs, extra = split_condition(condition) if condition else (BOTH, False)
+        ignored = step.get("continue-on-error", "false") != "false"
         if "||" not in condition:
             for dependency in re.findall(r"steps\.([\w-]+)\.outcome == 'success'", condition):
                 runs &= runs_of_step.get(dependency, BOTH)
@@ -156,22 +185,32 @@ def check_job(job: dict) -> list[str]:
                     mark(directory, frozenset({run}), f"`ref: {ref}`" if INPUT.search(value) else None)
         elif uses.startswith("./"):
             report(uses, runs, name, f"local action `{uses}`")
+            if uses.endswith(READINESS):
+                report_source(options.get("source_sha", ""), runs, name, condition)
 
         workdir = posixpath.normpath(step.get("working-directory") or ".")
         env = {**job_env, **(step.get("env") or {})}
         reviewed: list[Line] = []
         for line in shell_lines(step.get("run", ""), runs):
-            if REVIEWED.search(line.text):
+            proves = not ignored and not IGNORED.search(line.text)
+            if proves and not line.blocks and (REVIEWED.search(line.text) or ADMITTED.search(line.text)):
+                for variable in re.findall(r"\$\{?(\w+)", line.text):
+                    for run, value in by_run(env.get(variable, "")).items():
+                        admitted += [(item, line.runs & {run}, condition if extra else "")
+                                     for item in INPUT_NAME.findall(value)]
+            if proves and REVIEWED.search(line.text):
                 reviewed.append(line)
                 if not line.blocks and not extra:
                     mark(workdir, line.runs, None)
             moved = MOVE.search(line.text)
-            if moved and moved.group(1) not in ("GITHUB_SHA", "GITHUB_WORKFLOW_SHA"):
-                values = by_run(env.get(moved.group(1), "inputs.<computed in the script>"))
+            if moved and moved["variable"] not in ("GITHUB_SHA", "GITHUB_WORKFLOW_SHA"):
+                values = by_run(env.get(moved["variable"], "inputs.<computed in the script>"))
+                tree = (moved["tree"] or ".").strip("\"'")
+                tree = workdir if tree.startswith("$") else posixpath.normpath(posixpath.join(workdir, tree))
                 covered = frozenset().union(*(r.runs for r in reviewed if line.blocks[:len(r.blocks)] == r.blocks))
                 for run in line.runs - covered:
                     if INPUT.search(values[run]):
-                        mark(workdir, frozenset({run}), f"`{line.text}` with no ancestor check")
+                        mark(tree, frozenset({run}), f"`{line.text}` with no ancestor check")
             command = IN_CONTAINER.sub("", line.text)
             for variable, path in SCRIPT.findall(command):
                 if variable and variable not in env:
