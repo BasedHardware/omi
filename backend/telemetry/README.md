@@ -111,10 +111,10 @@ any PostHog filter. No filtering, client changes or reader cutovers ship here.
   reconciliation is not equivalent. They remain eligible client observations
   here; this lane does not claim their replacement or server/client parity.
 
-Worst-case application series **per scrape target**: 91 event/outcome pairs ×
-5 platforms × 3 channels × 2 (`_total`, `_created`) = 2,730; six histograms'
+Worst-case application series **per scrape target**: 96 event/outcome pairs ×
+5 platforms × 3 channels × 2 (`_total`, `_created`) = 2,880; six histograms'
 60 bucket/count children × 15 = 900; upload 4 outcomes × 6 platforms × 4
-channels × 2 = 192; rejection 10 reasons × 2 = 20; total **3,842**.
+channels × 2 = 192; rejection 10 reasons × 2 = 20; total **3,992**.
 The legacy-only bound above excludes the offline-sync pilot. The executable
 `max_series()` includes both contracts.
 Only populated children are exposed; Cloud Run mandatory per-instance target
@@ -164,10 +164,10 @@ especially when one scheduler requests INFO less frequently. For the same beta,
 compare `on` and `holdout` at `fw_band="ge_3_0_20"` alongside eligible samples,
 and report drop increases and full observations per 1,000 eligible installation-hours.
 
-The full fleet exporter and upload counters together have a **7,658-sample**
+The full fleet exporter and upload counters together have a **7,808-sample**
 worst case per process with the four checked-in build numbers, including legacy
 families and `_created` samples where present. At the six-build budget the upper
-bound is 8,282 samples, up to 4,440 additional samples per instance. Before
+bound is 8,432 samples, up to 4,440 additional samples per instance. Before
 expanding the pilot, record total post-relabel scrape size,
 active instances, reporting and eligible counts by build, rate limiter outcomes,
 per-request auth read load, and a verified remote stop. Save a production
@@ -218,7 +218,34 @@ lost, those `refused_*` counts arrive twice. The phone enforces one report a day
 judge a high file count by the phones counter.
 
 An older server answers 422 to the whole summary, so deploy this schema before a build that sends the
-field. The states add up to 424 series per instance, bringing the fleet ceiling to 9,330.
+field. The states add up to 424 series per instance, bringing the fleet ceiling to 9,480.
+
+## WAL Custody Audit
+
+Phones with `custody_durable_audio_release` on report how the audio-receipt audit judged whole
+recordings (WALs) in `omi_client_events_total{event="WAL Custody Audit"}`. The flag is also the
+stop. No other phone sends this event, so the counts describe the release cohort only.
+
+| Outcome | One WAL |
+|---|---|
+| `agree` | receipt intervals cover it and every local frame matches its receipt digest |
+| `disagree` | the interval check and the digest audit gave different answers |
+| `digest_mismatch` | a local frame differs from its receipt, or two receipts contradict each other, and the interval check refused it too |
+| `unknown` | not enough evidence, or the local file could not be read |
+| `released` | moved to synced retention, after the WAL index was saved |
+
+A WAL counts once per outcome for each app start, so it can be `unknown` first and `agree` later.
+Requests are at least 15 minutes apart, or 6 with a `disagree` or `digest_mismatch`.
+
+Unlike the other counters, a request that failed is sent again with the next counts: counting twice
+is acceptable, hiding a disagreement is not. Counts not sent before the app is killed are lost. A
+WAL still pending is judged again at the next start. So zero `disagree` is evidence only beside
+positive `agree` and `released` in the same window, and no rejections as `unknown_event`.
+`released` is the phone's statement that receipts issued after both objects committed cover the WAL.
+It does not read the stored objects back, so it does not prove that they still exist.
+
+There is no build label. Builds before this event send nothing. Deploy the server first: an older
+one answers 422 `unknown_event`, and the phone keeps the counts and tries again.
 
 ## Deploy and verify
 

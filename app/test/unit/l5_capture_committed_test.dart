@@ -11,11 +11,13 @@ import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
+import 'package:omi/services/telemetry/custody_audit_fleet.dart';
 import 'package:omi/services/wals/capture_committed_journal.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/sync_upload_batch.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/utils/platform/platform_manager.dart';
 import '../support/custody_test_helpers.dart';
 import '../support/refactor_flag_adapter.dart';
 
@@ -171,6 +173,63 @@ void main() {
       expect(saved.syncedAt > 0, enabled);
     });
   }
+  group('audit counts', () {
+    final bodies = <Map<String, Object>>[];
+    Map<Object?, Object?> sent() => {
+          for (final body in bodies)
+            for (final counter in body['counters'] as List) (counter as Map)['outcome']: counter['count'],
+        };
+    setUp(() {
+      bodies.clear();
+      PlatformManager.initializeForLocalHarness();
+      CustodyAuditFleet.resetForTests();
+      CustodyAuditFleet.send = (body) async {
+        bodies.add(body);
+        return true;
+      };
+    });
+    tearDown(CustodyAuditFleet.resetForTests);
+
+    for (final (name, payload, enabled, want) in [
+      ('a whole-WAL release', 1, true, {'agree': 1, 'released': 1}),
+      ('intervals that cover bytes the digests refuse', 2, true, {'disagree': 1}),
+      ('nothing outside the release cohort', 1, false, <String, int>{}),
+    ]) {
+      test('count $name', () async {
+        await setRefactorFlags({'custody_durable_audio_release': enabled});
+        final ledger = await custodyLedger();
+        final copy = wal();
+        await writeWal(directory, copy);
+        ledger.testWals = [copy];
+        await ledger.recordCustodyReceipt(audioReceipt(0, 100, payload: payload), owner: 'owner');
+        await pumpEventQueue();
+        expect(sent(), want);
+      });
+    }
+
+    test('a release the index could not save is not counted as released', () async {
+      await setRefactorFlags({'custody_durable_audio_release': true});
+      final ledger = await custodyLedger(persist: (_) async => throw StateError('synthetic save failure'));
+      final copy = wal();
+      await writeWal(directory, copy);
+      ledger.testWals = [copy];
+      await expectLater(ledger.recordCustodyReceipt(audioReceipt(0, 100), owner: 'owner'), throwsStateError);
+      await CustodyAuditFleet.flush();
+      expect(sent(), {'agree': 1});
+    });
+
+    test('a sender that throws leaves the release alone', () async {
+      CustodyAuditFleet.send = (_) async => throw StateError('offline');
+      await setRefactorFlags({'custody_durable_audio_release': true});
+      final ledger = await custodyLedger();
+      final copy = wal();
+      await writeWal(directory, copy);
+      ledger.testWals = [copy];
+      await ledger.recordCustodyReceipt(audioReceipt(0, 100), owner: 'owner');
+      await pumpEventQueue();
+      expect(copy.status, WalStatus.synced);
+    });
+  });
   test('durable proof arriving before the WAL suppresses both single and batch upload after restart', () async {
     await setRefactorFlags({'custody_durable_audio_release': true});
     final ledger = await custodyLedger();

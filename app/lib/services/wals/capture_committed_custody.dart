@@ -138,6 +138,7 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
       final decision = decisions[i];
       final wal = candidates[i];
       final identity = identities[i];
+      if (release) CustodyAuditFleet.note(wal, _auditOutcome(decision));
       if (!decision.covered || decision.audited != true || identity == null) continue;
       // The journal forgets receipts after some minutes of audio, so proof is recorded on the row
       // while it is still there. It changes no custody by itself.
@@ -182,6 +183,9 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
         }
         rethrow;
       }
+      for (final wal in verified.keys) {
+        CustodyAuditFleet.note(wal, CustodyAuditOutcome.released);
+      }
       if (!current()) return false;
       if (evidenceChanged) await _refreshWatchCoverageFor(candidates);
       _notifyUpdated(generation);
@@ -195,8 +199,19 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
       if (!current()) return false;
       if (saved) await _refreshWatchCoverageFor(candidates);
     }
+    if (release) unawaited(CustodyAuditFleet.flush());
     return true;
   }
+
+  /// The interval check and the per-frame digest walk are independent, so a
+  /// difference between them is a fault. Both refusing a WAL whose bytes do not
+  /// match is the audit working.
+  static CustodyAuditOutcome _auditOutcome(({bool covered, bool? audited}) decision) => switch (decision) {
+        (covered: _, audited: null) => CustodyAuditOutcome.unknown,
+        (covered: true, audited: true) => CustodyAuditOutcome.agree,
+        (covered: false, audited: false) => CustodyAuditOutcome.digestMismatch,
+        _ => CustodyAuditOutcome.disagree,
+      };
 
   bool _captureCommitEligible(Wal wal) =>
       !wal.isRingMarker &&
