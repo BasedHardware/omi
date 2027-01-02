@@ -7,6 +7,7 @@ from enum import StrEnum
 from itertools import groupby
 from typing import Any, NamedTuple
 
+from google.api_core.exceptions import NotFound
 from prometheus_client import Counter
 
 from config import audio_archive
@@ -14,6 +15,7 @@ from database.audio_timeline import COVERAGE_TOLERANCE_SECONDS, chunk_span, get_
 from utils import encryption
 from utils.observability.reasons import ReasonFamily, reason_label
 from utils.other.raw_audio_read import COVERED_BY_TIME, read_pack, uncovered_raw_packs
+from utils.pusher_audio_window import AUDIO_TIMELINE_CONTINUITY_TOLERANCE
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +111,38 @@ def _uncovered(start: float, end: float, chunks: list[dict[str, Any]]) -> tuple[
 
 def _identity(pack: dict[str, Any]) -> tuple[Any, ...]:
     return pack.get('bucket'), pack['path'], pack['generation']
+
+
+def _diagnostic_coverage(item: dict[str, Any], chunks: list[dict]) -> tuple[float, float]:
+    """Return audio seconds and missing seconds. Never let an invalid table fall back to its wall span."""
+    overlaps: list[str] = []
+    frames, rate = item['read_frames'](overlaps=overlaps)
+    if rate != int(item['sample_rate']) or 'audio' in overlaps:
+        raise ValueError('invalid diagnostic capture')
+    if item['reason'] == 'bounds':
+        if len(frames) == 1 and frames[0]['samples'] == 0 and _bounds(item) == (frames[0]['start'], frames[0]['start']):
+            return 0.0, 0.0
+        raise ValueError('invalid diagnostic capture bounds')
+    if 'empty' not in overlaps:
+        raise ValueError('no diagnostic overlap')
+
+    audio = []
+    previous_end = None
+    total = 0
+    for frame in frames:
+        start, samples = frame['start'], frame['samples']
+        if not samples:
+            continue
+        # validate_frames compares neighbours. An empty row can hide an overlap between two audio frames.
+        if previous_end is not None and start - previous_end < -AUDIO_TIMELINE_CONTINUITY_TOLERANCE:
+            raise ValueError('capture frames overlap')
+        end = start + samples / rate
+        previous_end = end if previous_end is None else max(previous_end, end)
+        total += samples
+        span = {'start': start, 'samples': max(1, round(samples * 16000 / rate)), 'sample_rate': 16000}
+        audio.append({'timestamp': start, 'raw_end': end, 'span': span})
+    missing = uncovered_raw_packs(audio, chunks)
+    return total / rate, sum(part['span']['samples'] for part in missing) / 16000
 
 
 class _CaptureRun(NamedTuple):
@@ -281,6 +315,22 @@ def require_skipped_audio_covered(
         for item in skipped:
             bounds = _bounds(item)
             reasons.append(item['reason'])
+            if 'read_frames' in item:
+                try:
+                    seconds, missing = _diagnostic_coverage(item, measured)
+                except (KeyError, TypeError, ValueError, NotFound):
+                    unmeasured += 1
+                    stop = True
+                    count_audio(MergeAudioOutcome.STOPPED, 1, 0)
+                    continue
+                skipped_seconds += seconds
+                uncovered += missing
+                if missing:
+                    stop = True
+                    count_audio(MergeAudioOutcome.STOPPED, 1, seconds)
+                else:
+                    moved[_identity(item)] = {**item, 'seconds': seconds}
+                continue
             if bounds is None or not span_valid(*bounds):
                 unmeasured += 1
                 stop = True
