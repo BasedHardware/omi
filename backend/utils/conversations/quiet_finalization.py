@@ -195,7 +195,6 @@ def run(job_id: str, generation: int, *, firestore_client: Any = None) -> str:
             ):
                 raise EmptyExitChanged()
 
-        guards = {'transaction_guard': guard}
         try:
             deleted = lifecycle.delete_empty_recording_conversation(
                 check['uid'],
@@ -204,7 +203,7 @@ def run(job_id: str, generation: int, *, firestore_client: Any = None) -> str:
                 recovery_cutoff=check['recovery_cutoff'],
                 require_expired_recording_lease=True,
                 firestore_client=firestore_client,
-                **guards,
+                transaction_guard=guard,
             )
         except EmptyExitChanged:
             if closed_empty:
