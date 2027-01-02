@@ -10,6 +10,7 @@ import time
 import tomllib
 
 import pytest
+import yaml
 
 from diarizer import batch_pipeline_runtime as runtime
 from tests.support.ast_scan import ImportTreesByPath, cyclic_gc_paused
@@ -86,6 +87,21 @@ def test_sigterm_reaches_the_server_only_after_its_drain():
     assert child.process.signals == []
     time.sleep(0.4)
     assert child.process.signals == [signal.SIGTERM]
+
+
+def test_production_drain_outlasts_neg_detach_and_the_gateway_policy_drains_connections():
+    assert runtime.LIVE_EMBEDDING_DRAIN_SECONDS == 25.0
+    assert runtime.LIVE_EMBEDDING_DRAIN_SECONDS >= 13  # NEG detach measured at up to 12.5s.
+    assert runtime.LIVE_EMBEDDING_DRAIN_SECONDS + 30 <= 480  # Uvicorn's graceful drain fits the pod grace.
+    chart = BACKEND_DIR / 'charts' / 'batch-pipeline-worker'
+    template = (chart / 'templates' / 'live-embedding.yaml').read_text(encoding='utf-8')
+    assert (
+        '    connectionDraining:\n' '      drainingTimeoutSec: {{ int .Values.liveEmbedding.gatewayTimeoutSeconds }}\n'
+    ) in template
+    values = yaml.safe_load((chart / 'prod_omi_batch-pipeline-worker_values.yaml').read_text(encoding='utf-8'))
+    defaults = yaml.safe_load((chart / 'values.yaml').read_text(encoding='utf-8'))
+    merged = {**defaults['liveEmbedding'], **values['liveEmbedding']}
+    assert merged['gatewayTimeoutSeconds'] == 30
 
 
 def test_supervisor_adds_the_server_after_the_pumps_and_restarts_the_pod_when_it_exits():
