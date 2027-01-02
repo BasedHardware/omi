@@ -1,0 +1,88 @@
+import asyncio
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from google.api_core.exceptions import ServiceUnavailable
+
+from tests.support.account_deletion_store import store  # noqa: F401
+from utils import x_connector as x
+
+KEY = ('users', 'u', 'integrations', 'x')
+
+
+@pytest.fixture
+def grant(store, monkeypatch):
+    store.rows[KEY] = {'connected': True, 'access_token': 'old', 'refresh_token': 'R1', 'x_user_id': '123'}
+    monkeypatch.setattr(x, 'get_firestore_client', lambda: store)
+    monkeypatch.setattr(x, 'account_deletion_blocks_user_work', lambda _: False)
+    lock = {}
+
+    def acquire(key, owner, *, nx, ex):
+        assert nx and ex == 30
+        return lock.setdefault(key, owner) == owner
+
+    def release(script, count, key, owner):
+        assert lock.pop(key) == owner
+
+    monkeypatch.setattr(x.redis_db, 'r', Mock(set=acquire, eval=release))
+    monkeypatch.setattr(x, '_unregister_user', Mock())
+    monkeypatch.setattr(x.httpx, 'post', Mock())
+    return store.rows
+
+
+async def test_concurrent_refresh_retries_only_firestore(grant, monkeypatch):
+    async def rotate(refresh):
+        assert refresh == 'R1'
+        await asyncio.sleep(0.02)
+        return {'access_token': 'new', 'refresh_token': 'R2'}
+
+    refresh = AsyncMock(side_effect=rotate)
+    monkeypatch.setattr(x, '_refresh', refresh)
+    fence = x.require_account_not_erasing
+    attempts = []
+
+    def transient(*args):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise ServiceUnavailable('retry')
+        fence(*args)
+
+    monkeypatch.setattr(x, 'require_account_not_erasing', transient)
+    assert await asyncio.gather(x.get_valid_access_token('u'), x.get_valid_access_token('u')) == ['new', 'new']
+    refresh.assert_awaited_once_with('R1')
+    assert len(attempts) == 2
+    assert grant[KEY]['refresh_token'] == 'R2'
+
+
+async def test_lock_unavailable_fails_closed(grant, monkeypatch):
+    monkeypatch.setattr(x.redis_db.r, 'set', Mock(side_effect=ConnectionError()))
+    monkeypatch.setattr(x, '_refresh', AsyncMock())
+    assert await x.get_valid_access_token('u') is None
+    x._refresh.assert_not_awaited()
+
+
+async def test_disconnect_rejects_rotation(grant, monkeypatch):
+    async def rotate(_):
+        x.disconnect('u')
+        return {'access_token': 'new', 'refresh_token': 'R2'}
+
+    monkeypatch.setattr(x, '_refresh', rotate)
+    assert await x.get_valid_access_token('u') is None
+    assert not grant[KEY]['connected'] and grant[KEY]['connection_generation'] == 1
+    assert grant[KEY]['refresh_token'] == grant[KEY]['access_token'] == ''
+    assert [call.kwargs['data']['token'] for call in x.httpx.post.call_args_list] == ['R1', 'R2']
+    assert x.httpx.post.call_args.args == ('https://api.x.com/2/oauth2/revoke',)
+
+
+async def test_disconnect_during_fetch_stops_ingestion(grant, monkeypatch):
+    async def fetch(*args):
+        x.disconnect('u')
+        return [{'id': '1'}], None
+
+    monkeypatch.setattr(x, 'get_valid_access_token', AsyncMock(return_value='old'))
+    monkeypatch.setattr(x, 'fetch_tweets', fetch)
+    monkeypatch.setattr(x, 'fetch_bookmarks', AsyncMock(return_value=([], None)))
+    monkeypatch.setattr(x.x_posts_db, 'get_newest_tweet_id', lambda _: None)
+    monkeypatch.setattr(x.x_posts_db, 'save_x_posts', Mock())
+    assert not (await x.sync_x_for_user('u'))['success']
+    x.x_posts_db.save_x_posts.assert_not_called()

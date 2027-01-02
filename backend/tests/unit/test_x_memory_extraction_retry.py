@@ -27,7 +27,9 @@ def pending_sync(monkeypatch):
     integration_updates = []
 
     monkeypatch.setattr(x_connector, 'run_blocking', _inline_run_blocking)
-    monkeypatch.setattr(x_connector.users_db, 'get_integration', lambda *args: {'x_user_id': 'x-user'})
+    monkeypatch.setattr(
+        x_connector.users_db, 'get_integration', lambda *args: {'x_user_id': 'x-user', 'connected': True}
+    )
     monkeypatch.setattr(
         x_connector.users_db,
         'set_integration',
@@ -43,8 +45,8 @@ def pending_sync(monkeypatch):
     monkeypatch.setattr(x_connector.x_posts_db, 'count_x_posts', lambda _uid: 1)
     monkeypatch.setattr(x_connector, 'upsert_x_post_vectors_batch', lambda *args: None)
     monkeypatch.setattr(x_connector, 'get_valid_access_token', lambda _uid: _async_value('token'))
-    monkeypatch.setattr(x_connector, 'fetch_tweets', lambda *args: _async_value([post]))
-    monkeypatch.setattr(x_connector, 'fetch_bookmarks', lambda *args: _async_value([]))
+    monkeypatch.setattr(x_connector, 'fetch_tweets', lambda *args: _async_value(([post], None)))
+    monkeypatch.setattr(x_connector, 'fetch_bookmarks', lambda *args: _async_value(([], None)))
 
     return post, integration_updates
 
@@ -75,6 +77,7 @@ async def test_sync_retries_pending_raw_posts_when_a_prior_canonical_write_faile
 
 @pytest.fixture
 def failed_extraction(monkeypatch):
+    monkeypatch.setattr(x_connector.x_posts_db, 'record_memory_extraction_failure', Mock())
     extract = Mock(side_effect=MemoryExtractionError('external_text_memory_extractor'))
     ack = Mock()
     monkeypatch.setattr(x_connector, 'extract_memories_from_text', extract)
@@ -237,6 +240,8 @@ def test_provider_5xx_skips_only_the_failed_chunk_and_leaves_it_pending(monkeypa
     acknowledgements = []
     created_batches = []
     recorded = []
+
+    monkeypatch.setattr(x_connector.x_posts_db, 'record_memory_extraction_failure', Mock())
 
     def extract(*_args, **_kwargs):
         chunk_text = _args[1]

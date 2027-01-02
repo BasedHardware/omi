@@ -9,7 +9,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 import logging
@@ -146,6 +146,7 @@ class CalendarCaptureGap(BaseModel):
     start_time: datetime = Field(description="Event start time")
     end_time: datetime = Field(description="Event end time")
     status: str = Field(default="confirmed", description="Calendar event status")
+    truncated: bool = False
     coverage: str = Field(default="not_captured", description="Capture coverage verdict")
 
 
@@ -231,6 +232,7 @@ async def list_google_calendar_events(
     x_app_version: Optional[str] = Header(None, alias='X-App-Version'),
     x_app_build: Optional[str] = Header(None, alias='X-App-Build'),
     uid: str = Depends(auth.get_current_user_uid),
+    response: Response = None,
 ):
     """List Google Calendar events within a time range.
 
@@ -252,10 +254,12 @@ async def list_google_calendar_events(
         app_version=x_app_version,
         app_build=x_app_build,
     )
+    completeness: dict = {}
     emit_sync_attempted(telemetry_context)
 
     try:
         events = await get_google_calendar_events(
+            truncation_out=completeness,
             uid=uid,
             access_token=access_token,
             time_min=time_min,
@@ -273,6 +277,7 @@ async def list_google_calendar_events(
             if new_token:
                 try:
                     events = await get_google_calendar_events(
+                        truncation_out=completeness,
                         uid=uid,
                         access_token=new_token,
                         time_min=time_min,
@@ -298,6 +303,8 @@ async def list_google_calendar_events(
 
     converted_events = [converted for event in events if (converted := _event_to_response(event))]
     emit_sync_succeeded(telemetry_context, item_count=len(converted_events))
+    if response is not None:
+        response.headers['X-Omi-Truncated'] = str(completeness.get('truncated', False)).lower()
     return converted_events
 
 
@@ -310,6 +317,7 @@ async def get_calendar_capture_gaps(
     start: datetime = Query(..., description="Window start (ISO format, inclusive)"),
     end: datetime = Query(..., description="Window end (ISO format, inclusive)"),
     uid: str = Depends(auth.get_current_user_uid),
+    response: Response = None,
 ):
     """Accepted calendar events in [start, end] with no overlapping non-discarded conversation.
 
@@ -333,9 +341,11 @@ async def get_calendar_capture_gaps(
         operation='fetch_events_for_capture_gaps',
         uid=uid,
     )
+    completeness: dict = {}
     emit_sync_attempted(telemetry_context)
     try:
         events = await get_google_calendar_events(
+            truncation_out=completeness,
             uid=uid,
             access_token=access_token,
             time_min=start,
@@ -349,6 +359,7 @@ async def get_calendar_capture_gaps(
             if new_token:
                 try:
                     events = await get_google_calendar_events(
+                        truncation_out=completeness,
                         uid=uid,
                         access_token=new_token,
                         time_min=start,
@@ -380,6 +391,9 @@ async def get_calendar_capture_gaps(
         date_field='started_at',
     )
 
-    gaps = [CalendarCaptureGap(**row) for row in select_capture_gaps(events, conversations or [])]
+    truncated = completeness.get('truncated', False) or len(conversations or []) >= CAPTURE_GAPS_MAX_CONVERSATIONS
+    if response is not None:
+        response.headers['X-Omi-Truncated'] = str(truncated).lower()
+    gaps = [CalendarCaptureGap(**row, truncated=truncated) for row in select_capture_gaps(events, conversations or [])]
     emit_sync_succeeded(telemetry_context, item_count=len(gaps))
     return gaps

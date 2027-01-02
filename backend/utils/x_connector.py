@@ -26,12 +26,14 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlencode
 
 import httpx
+from google.cloud.firestore_v1 import transactional
 
 from database import redis_db
 from database import users as users_db
 from database import x_posts as x_posts_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
-from database._client import db
+from database._client import db, get_firestore_client, run_transactional
+from database.conversation_effect_fence import require_account_not_erasing
 from database.live_account_writes import set_for_account
 from database.vector_db import upsert_x_post_vectors_batch
 from models.memories import MemoryDB
@@ -247,48 +249,114 @@ def _unregister_user(uid: str) -> None:
         logger.warning('x_connector: failed to unregister user %s (error_type=%s)', uid, type(e).__name__)
 
 
+def _fresh_token(integ: Dict) -> Optional[str]:
+    if not integ.get('connected'):
+        return None
+    try:
+        expiry = datetime.fromisoformat(integ['expires_at'])
+        if expiry.tzinfo is None:
+            expiry = expiry.replace(tzinfo=timezone.utc)
+        if expiry > datetime.now(timezone.utc) + timedelta(seconds=60):
+            return integ.get('access_token')
+    except (KeyError, TypeError, ValueError):
+        pass
+    return None
+
+
+def _revoke(refresh: str) -> None:
+    try:
+        response = httpx.post(
+            f'{API_BASE}/oauth2/revoke',
+            data={'token': refresh, 'token_type_hint': 'refresh_token'},
+            headers=_basic_auth_header(),
+            timeout=5,
+        )
+        response.raise_for_status()
+    except Exception as exc:
+        logger.warning('X token revocation failed (error_type=%s)', type(exc).__name__)
+
+
+def _persist_refresh(uid: str, generation: int, previous: str, tokens: Dict) -> bool:
+    client = get_firestore_client()
+    ref = client.collection('users').document(uid).collection('integrations').document(INTEGRATION_KEY)
+    fields = _token_fields(tokens)
+    fields.pop('connected')
+    fields['updated_at'] = datetime.now(timezone.utc)
+    registry = client.collection(_REGISTRY_COLLECTION).document(uid)
+
+    @transactional
+    def persist(transaction):
+        require_account_not_erasing(transaction, client, uid)
+        current = ref.get(transaction=transaction).to_dict() or {}
+        if not current.get('connected') or current.get('connection_generation', 0) != generation:
+            return False
+        if current.get('refresh_token') != previous:
+            # A timed-out commit may already have stored this rotation.
+            return (
+                current.get('refresh_token') == fields.get('refresh_token', previous)
+                and current.get('access_token') == fields['access_token']
+            )
+        transaction.update(ref, fields)
+        transaction.set(registry, {'uid': uid, 'updated_at': fields['updated_at']}, merge=True)
+        return True
+
+    return run_transactional(client, persist, attempts=3, transient=True)
+
+
 async def get_valid_access_token(uid: str) -> Optional[str]:
-    """Return a non-expired access token, refreshing if needed. None if not
-    connected or refresh is impossible."""
-    integ = await run_blocking(db_executor, users_db.get_integration, uid, INTEGRATION_KEY)
-    if not integ or not integ.get('access_token'):
-        return None
-    try:
-        expires_at = datetime.fromisoformat(integ['expires_at'])
-        if expires_at.tzinfo is None:
-            expires_at = expires_at.replace(tzinfo=timezone.utc)
-    except Exception:
-        expires_at = datetime.now(timezone.utc)
+    async def read():
+        return await run_blocking(db_executor, users_db.get_integration, uid, INTEGRATION_KEY) or {}
 
-    if datetime.now(timezone.utc) < expires_at - timedelta(seconds=60):
-        return integ['access_token']
+    integ = await read()
+    fresh = _fresh_token(integ)
+    if fresh or not integ.get('connected') or not integ.get('refresh_token'):
+        return fresh
 
-    refresh = integ.get('refresh_token')
-    if not refresh:
-        return integ['access_token']  # best effort; may be expired
-    telemetry_context = IntegrationTelemetryContext(integration_name=X, operation='refresh_token', uid=uid)
-    emit_auth_refresh_attempted(telemetry_context)
+    key = f'x_connector:refresh_lock:{uid}'
+    owner = secrets.token_hex(16)
+    deadline = asyncio.get_running_loop().time() + 5
     try:
-        token_resp = await _refresh(refresh)
-        # X rotates refresh tokens. Keep the new one during reversible deletion only for this grant.
-        if not await run_blocking(
-            db_executor,
-            users_db.update_integration_tokens,
-            uid,
-            INTEGRATION_KEY,
-            refresh,
-            _token_fields(token_resp),
-            during_grace=True,
-        ):
-            emit_auth_refresh_failed(telemetry_context, 'grant_changed')
+        async with asyncio.timeout_at(deadline):
+            while not await run_blocking(db_executor, redis_db.r.set, key, owner, nx=True, ex=30):
+                await asyncio.sleep(0.1)
+    except Exception as exc:
+        logger.warning('X refresh lock unavailable (error_type=%s)', type(exc).__name__)
+        return _fresh_token(await read())
+
+    try:
+        integ = await read()
+        fresh = _fresh_token(integ)
+        refresh = integ.get('refresh_token')
+        if fresh or not integ.get('connected') or not refresh:
+            return fresh
+        generation = integ.get('connection_generation', 0)
+        context = IntegrationTelemetryContext(integration_name=X, operation='refresh_token', uid=uid)
+        emit_auth_refresh_attempted(context)
+        try:
+            tokens = await _refresh(refresh)
+            if not await run_blocking(db_executor, _persist_refresh, uid, generation, refresh, tokens):
+                if tokens.get('refresh_token'):
+                    await run_blocking(db_executor, _revoke, tokens['refresh_token'])
+                emit_auth_refresh_failed(context, 'connection_changed')
+                return None
+            emit_auth_refresh_succeeded(context)
+            return tokens['access_token']
+        except Exception as exc:
+            logger.warning('X token refresh failed (error_type=%s)', type(exc).__name__)
+            emit_auth_refresh_failed(context, exc)
             return None
-        await run_blocking(db_executor, _register_user, uid)
-        emit_auth_refresh_succeeded(telemetry_context)
-        return token_resp['access_token']
-    except Exception as e:
-        logger.warning('x_connector: token refresh failed for uid=%s (error_type=%s)', uid, type(e).__name__)
-        emit_auth_refresh_failed(telemetry_context, e)
-        return None
+    finally:
+        try:
+            await run_blocking(
+                db_executor,
+                redis_db.r.eval,
+                "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0",
+                1,
+                key,
+                owner,
+            )
+        except Exception as exc:
+            logger.warning('X refresh unlock failed (error_type=%s)', type(exc).__name__)
 
 
 # ----------------------------------------------------------------------------
@@ -319,14 +387,15 @@ def _tweet_to_post(t: Dict, kind: str) -> Dict:
     }
 
 
-async def _fetch_paged(token: str, path: str, kind: str, max_pages: int, extra: Dict) -> List[Dict]:
+async def _fetch_paged(
+    token: str, path: str, kind: str, max_pages: int, extra: Dict, pagination_token: Optional[str] = None
+) -> Tuple[List[Dict], Optional[str]]:
     posts: List[Dict] = []
     params = {
         'max_results': 100,
         'tweet.fields': 'created_at,lang,public_metrics',
     }
     params.update(extra)
-    pagination_token = None
     for _ in range(max_pages):
         if pagination_token:
             params['pagination_token'] = pagination_token
@@ -336,24 +405,28 @@ async def _fetch_paged(token: str, path: str, kind: str, max_pages: int, extra: 
         pagination_token = data.get('meta', {}).get('next_token')
         if not pagination_token:
             break
-    return posts
+    return posts, pagination_token
 
 
-async def fetch_tweets(token: str, x_user_id: str, since_id: Optional[str]) -> List[Dict]:
+async def fetch_tweets(
+    token: str, x_user_id: str, since_id: Optional[str], cursor: Optional[str] = None
+) -> Tuple[List[Dict], Optional[str]]:
     extra = {'exclude': 'retweets'}
     if since_id:
         extra['since_id'] = since_id
-    return await _fetch_paged(token, f'/users/{x_user_id}/tweets', x_posts_db.KIND_TWEET, MAX_TWEET_PAGES, extra)
+    return await _fetch_paged(
+        token, f'/users/{x_user_id}/tweets', x_posts_db.KIND_TWEET, MAX_TWEET_PAGES, extra, cursor
+    )
 
 
-async def fetch_bookmarks(token: str, x_user_id: str) -> List[Dict]:
+async def fetch_bookmarks(token: str, x_user_id: str, cursor: Optional[str] = None) -> Tuple[List[Dict], Optional[str]]:
     try:
         return await _fetch_paged(
-            token, f'/users/{x_user_id}/bookmarks', x_posts_db.KIND_BOOKMARK, MAX_BOOKMARK_PAGES, {}
+            token, f'/users/{x_user_id}/bookmarks', x_posts_db.KIND_BOOKMARK, MAX_BOOKMARK_PAGES, {}, cursor
         )
     except Exception as e:
         logger.info('x_connector: bookmarks fetch skipped/failed (error_type=%s)', type(e).__name__)
-        return []
+        return [], cursor
 
 
 # ----------------------------------------------------------------------------
@@ -393,11 +466,7 @@ def _extract_and_index(
         try:
             extracted = extract_memories_from_text(uid, chunk, 'twitter_tweets', strict=True, llm=llm)
         except MemoryExtractionError as exc:
-            # A provider 5xx on this chunk means the extractor never produced a
-            # batch — not "this chunk has no memories". Do not acknowledge the
-            # raw posts (they stay pending and the next sync replays this chunk),
-            # and keep extracting the remaining chunks so one provider blip does
-            # not starve the batches behind it in the same cycle.
+            x_posts_db.record_memory_extraction_failure(uid, post_ids)
             logger.warning(
                 'x_connector: chunk skipped provider_5xx uid=%s posts=%d extractor=%s',
                 uid,
@@ -478,7 +547,10 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
     # Mark syncing so the desktop can show live progress while this runs in the
     # background (the OAuth callback kicks this off as a background task).
     await run_blocking(db_executor, _save_sync_state, uid, {'syncing': True})
-    since_id = await run_blocking(db_executor, x_posts_db.get_newest_tweet_id, uid)
+    since_id = integ.get('tweet_since_id')
+    if not integ.get('tweet_next_token') and not integ.get('tweet_walk_started'):
+        since_id = await run_blocking(db_executor, x_posts_db.get_newest_tweet_id, uid)
+    cursors = {}
 
     new_posts: List[Dict] = []
     source = None
@@ -500,8 +572,14 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
                         {'x_user_id': x_user_id, 'handle': handle},
                     )
             if x_user_id:
-                tweets = await fetch_tweets(token, x_user_id, since_id)
-                bookmarks = await fetch_bookmarks(token, x_user_id)
+                tweets, tweet_next = await fetch_tweets(token, x_user_id, since_id, integ.get('tweet_next_token'))
+                bookmarks, bookmark_next = await fetch_bookmarks(token, x_user_id, integ.get('bookmark_next_token'))
+                cursors = {
+                    'tweet_walk_started': False,
+                    'tweet_since_id': since_id if tweet_next else None,
+                    'tweet_next_token': tweet_next,
+                    'bookmark_next_token': bookmark_next,
+                }
                 new_posts = tweets + bookmarks
                 source = 'oauth'
         except Exception as e:
@@ -541,6 +619,7 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
                     'text': t.text,
                     'created_at': t.created_at,
                     'kind': x_posts_db.KIND_TWEET,
+                    'sync_source': 'rapidapi',
                 }
                 for t in timeline.timeline
             ]
@@ -561,9 +640,23 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
             return {'success': False, 'error': 'fetch_failed', 'new_posts': 0, 'memories_created': 0}
 
     try:
+        current = await run_blocking(db_executor, users_db.get_integration, uid, INTEGRATION_KEY) or {}
+        if not current.get('connected') or current.get('connection_generation', 0) != integ.get(
+            'connection_generation', 0
+        ):
+            emit_sync_failed(sync_context, 'connection_changed')
+            return {'success': False, 'error': 'not_connected', 'new_posts': 0, 'memories_created': 0}
+        if cursors.get('tweet_next_token') and not integ.get('tweet_next_token'):
+            # If the worker dies between raw storage and checkpointing, replay
+            # the first page with the original lower bound (which may be null).
+            await run_blocking(
+                db_executor, _save_sync_state, uid, {'tweet_walk_started': True, 'tweet_since_id': since_id}
+            )
         written = await run_blocking(db_executor, x_posts_db.save_x_posts, uid, new_posts)
+        if cursors:
+            await run_blocking(db_executor, _save_sync_state, uid, cursors)
         # Raw rows own extraction progress. This includes interrupted prior
-        # writes (and legacy rows without a state), so canonical gate failures
+        # writes and re-fetched legacy rows, so canonical gate failures
         # replay incrementally rather than becoming invisible after raw dedupe.
         pending_posts = await run_blocking(
             db_executor,
@@ -680,7 +773,24 @@ def connection_status(uid: str) -> Dict:
 
 
 def disconnect(uid: str) -> None:
-    users_db.set_integration(uid, INTEGRATION_KEY, {'connected': False, 'access_token': '', 'refresh_token': ''})
+    integ = users_db.get_integration(uid, INTEGRATION_KEY) or {}
+    if integ.get('refresh_token'):
+        _revoke(integ['refresh_token'])
+    users_db.set_integration(
+        uid,
+        INTEGRATION_KEY,
+        {
+            'connected': False,
+            'access_token': '',
+            'refresh_token': '',
+            'syncing': False,
+            'connection_generation': integ.get('connection_generation', 0) + 1,
+            'tweet_walk_started': False,
+            'tweet_since_id': None,
+            'tweet_next_token': None,
+            'bookmark_next_token': None,
+        },
+    )
     _unregister_user(uid)
 
 
