@@ -24,6 +24,7 @@ source = r"""
 #include <stdio.h>
 #include <string.h>
 #include <sys/types.h>
+#define FS_O_READ 8
 #define FS_O_WRITE 1
 #define FS_O_CREATE 2
 #define FS_O_APPEND 4
@@ -42,6 +43,10 @@ static size_t used;
 static void fs_file_t_init(struct fs_file_t *f) { (void)f; }
 static int fs_open(struct fs_file_t *f, const char *path, int flags) {
     opens++;
+    if (!strcmp(path, "/SD:/info.txt")) {
+        assert(flags == FS_O_READ || flags == (FS_O_WRITE | FS_O_CREATE));
+        return open_rc;
+    }
     assert(flags == (FS_O_WRITE | FS_O_CREATE) || flags == (FS_O_WRITE | FS_O_APPEND));
     assert(strcmp(path, "/SD:/audio/a01.txt") == 0);
     return open_rc;
@@ -68,7 +73,37 @@ static void k_msleep(int ms) {}
 static void k_sleep(int ms) {}
 static bool write_to_tx_queue(uint8_t *data, size_t size) { return false; }
 static void k_sem_give(int *sem) { assert(sem == &pusher_wake_sem); wakes++; }
-static uint8_t tx_buffer[100];
+static uint32_t file_num_array[2], audio_size;
+static uint32_t get_file_size(uint8_t num) { assert(num == 1); return audio_size; }
+static int read_rc = 4;
+static ssize_t fs_read(struct fs_file_t *f, void *p, size_t n) {
+    assert(n == 4);
+    if (read_rc > 0) memcpy(p, file, read_rc);
+    return read_rc;
+}
+static void sys_put_le32(uint32_t v, uint8_t *p) {
+    for (int i = 0; i < 4; ++i) p[i] = v >> (8 * i);
+}
+static uint32_t sys_get_le32(const uint8_t *p) {
+    return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24;
+}
+#define CODEC_OUTPUT_MAX_BYTES 320
+#define NET_BUFFER_HEADER_SIZE 3
+#define RING_BUFFER_HEADER_SIZE 2
+#define LOG_DBG(...) ((void)0)
+#define MIN(a,b) ((a) < (b) ? (a) : (b))
+static uint8_t tx_buffer[322], tx_gatt_index;
+static unsigned tx_gatt_offset, received, fragments;
+struct bt_conn { uint16_t mtu; };
+static struct { int attrs[2]; } audio_service;
+static uint16_t bt_gatt_get_mtu(struct bt_conn *conn) { return conn->mtu; }
+static int bt_gatt_notify(struct bt_conn *conn, int *attr, uint8_t *data, unsigned len) {
+    assert(len > 3 && len + 3 <= conn->mtu);
+    assert(data[2] == fragments++);
+    assert(!memcmp(data + 3, tx_buffer + 2 + received, len - 3));
+    received += len - 3;
+    return 0;
+}
 static unsigned tx_buffer_size = 8;
 static bool pending;
 static bool load_tx_frame(void) { return pending; }
@@ -76,7 +111,9 @@ static void consume_tx_frame(void) { pending = false; }
 """
 source += section(sd, "static int audio_path(", "uint32_t get_file_size(")
 source += section(sd, "int move_write_pointer(", "int read_audio_data(")
-source += section(sd, "int write_to_file(", "int get_file_contents(")
+source += section(sd, "int write_to_file(", "static int clear_audio_file_locked(")
+source += section(sd, "int save_offset(", "void sd_off(")
+source += section(tx, "static uint16_t packet_next_index", "#define OPUS_PREFIX_LENGTH")
 source += section(tx, "#define OPUS_PREFIX_LENGTH", "static bool use_storage")
 source += section(sd, "static int delete_audio_file_locked(", "int save_offset(")
 source += section(tx, "int broadcast_audio_packets(", "void accel_off(")
@@ -129,6 +166,43 @@ int main(void) {
     assert(clear_audio_directory() == 0 && !locked && file_count == 1);
     assert(storage_accepted == 0 && buffer_offset == 0);
     assert(write_to_storage() && used == 897 && buffer_offset == 9);
+    int before = closes;
+    used = 0;
+    limit = 4;
+    assert(save_offset(0x87654321U) == 0 && file[0] == 0x21 && file[3] == 0x87);
+    assert(get_offset() == 0x87654321U && closes == before + 2);
+    read_rc = 3;
+    assert(get_offset() == 0 && closes == before + 3);
+    read_rc = -EIO;
+    assert(get_offset() == 0 && closes == before + 4);
+    limit = 2;
+    assert(save_offset(99) == -EIO && closes == before + 5);
+    fail_after = used;
+    assert(save_offset(99) == -ENOSPC && closes == before + 6);
+    close_rc = -EIO;
+    read_rc = 4;
+    assert(get_offset() == 0 && closes == before + 7);
+    open_rc = -ENOENT;
+    assert(get_offset() == 0 && closes == before + 7);
+
+    open_rc = close_rc = 0;
+    audio_size = 440;
+    update_file_size();
+    assert(file_num_array[0] == 440 && file_num_array[1] == 0);
+    sys_put_le32(123, file);
+    update_file_size();
+    assert(file_num_array[0] == 440 && file_num_array[1] == 123);
+
+    const uint16_t mtus[] = {23, 100, 185, 247, 517};
+    tx_buffer_size = 320;
+    for (unsigned i = 0; i < tx_buffer_size; ++i) tx_buffer[i+2] = i;
+    for (unsigned i = 0; i < sizeof(mtus)/sizeof(mtus[0]); ++i) {
+        struct bt_conn conn = {mtus[i]};
+        received = fragments = tx_gatt_index = tx_gatt_offset = 0;
+        pending = true;
+        assert(push_to_gatt(&conn) && !pending && received == tx_buffer_size);
+        assert(fragments == (tx_buffer_size + conn.mtu - 7) / (conn.mtu - 6));
+    }
     assert(broadcast_audio_packets(tx_buffer, 8) == -1 && wakes == 1);
     return 0;
 }

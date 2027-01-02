@@ -31,7 +31,6 @@ extern bool storage_is_on;
 extern uint8_t file_count;
 extern uint32_t file_num_array[2];
 struct bt_conn *current_connection = NULL;
-uint16_t current_mtu = 0;
 uint16_t current_package_index = 0;
 
 //
@@ -418,7 +417,6 @@ static void _transport_connected(struct bt_conn *conn, uint8_t err)
         bt_conn_unref(current_connection);
     }
     current_connection = bt_conn_ref(conn);
-    current_mtu = info.le.data_len->tx_max_len;
     LOG_INF("Transport connected");
     LOG_DBG("Interval: %d, latency: %d, timeout: %d", info.le.interval, info.le.latency, info.le.timeout);
     LOG_DBG("TX PHY %s, RX PHY %s", phy2str(info.le.phy->tx_phy), phy2str(info.le.phy->rx_phy));
@@ -446,7 +444,6 @@ static void _transport_disconnected(struct bt_conn *conn, uint8_t err)
         bt_conn_unref(current_connection);
         current_connection = NULL;
     }
-    current_mtu = 0;
     k_sem_give(&pusher_wake_sem);
 }
 
@@ -479,7 +476,6 @@ static void _le_data_length_updated(struct bt_conn *conn, struct bt_conn_le_data
             info->tx_max_time,
             info->rx_max_len,
             info->rx_max_time);
-    current_mtu = info->tx_max_len;
     k_sem_give(&pusher_wake_sem);
 }
 
@@ -573,6 +569,13 @@ static uint8_t pusher_temp_data[CODEC_OUTPUT_MAX_BYTES + NET_BUFFER_HEADER_SIZE]
 
 static bool push_to_gatt(struct bt_conn *conn)
 {
+    /* The ATT opcode and handle use three bytes before our audio header.
+     * Link-layer data length is independent of the ATT MTU. */
+    const uint16_t mtu = bt_gatt_get_mtu(conn);
+    const uint16_t overhead = 3U + NET_BUFFER_HEADER_SIZE;
+    if (mtu <= overhead) {
+        return false;
+    }
     if (!load_tx_frame()) {
         return false;
     }
@@ -582,7 +585,7 @@ static bool push_to_gatt(struct bt_conn *conn)
 
     while (tx_gatt_offset < tx_buffer_size) {
         uint32_t id = packet_next_index++;
-        uint32_t packet_size = MIN(current_mtu - NET_BUFFER_HEADER_SIZE, tx_buffer_size - tx_gatt_offset);
+        uint32_t packet_size = MIN((uint32_t) (mtu - overhead), tx_buffer_size - tx_gatt_offset);
         pusher_temp_data[0] = id & 0xFF;
         pusher_temp_data[1] = (id >> 8) & 0xFF;
         pusher_temp_data[2] = tx_gatt_index;
@@ -595,7 +598,7 @@ static bool push_to_gatt(struct bt_conn *conn)
 
             if (err) {
                 LOG_DBG("bt_gatt_notify failed (err %d)", err);
-                LOG_DBG("MTU: %d, packet_size: %d", current_mtu, packet_size + NET_BUFFER_HEADER_SIZE);
+                LOG_DBG("MTU: %d, packet_size: %d", mtu, packet_size + NET_BUFFER_HEADER_SIZE);
                 k_sleep(K_MSEC(1));
                 retry_count++;
                 continue;
@@ -690,14 +693,6 @@ static bool use_storage = true;
 #define MAX_AUDIO_FILE_SIZE 300000
 static int recent_file_size_updated = 0;
 static uint8_t heartbeat_count = 0;
-void update_file_size()
-{
-    file_num_array[0] = get_file_size(1);
-    file_num_array[1] = get_offset();
-    // LOG_PRINTK("file size for file count %d %d\n",file_count,file_num_array[0]);
-    // LOG_PRINTK("offset for file count %d %d\n",file_count,file_num_array[1]);
-}
-
 void pusher(void)
 {
     k_msleep(500);
@@ -720,19 +715,12 @@ void pusher(void)
                 conn = bt_conn_ref(conn);
             }
 
-            bool valid = true;
-            if (current_mtu < MINIMAL_PACKET_SIZE) {
-                valid = false;
-            } else if (!conn) {
-                valid = false;
-            } else {
-                valid = bt_gatt_is_subscribed(conn, &audio_service.attrs[1], BT_GATT_CCC_NOTIFY);
-            }
+            bool valid = conn && bt_gatt_is_subscribed(conn, &audio_service.attrs[1], BT_GATT_CCC_NOTIFY);
 
             bool progressed = false;
             if (!valid && !storage_is_on) {
                 bool result = false;
-                if (file_num_array[1] < MAX_STORAGE_BYTES) {
+                if (file_num_array[0] < MAX_STORAGE_BYTES) {
                     k_mutex_lock(&write_sdcard_mutex, K_FOREVER);
                     if (is_sd_on()) {
                         result = write_to_storage();
@@ -800,7 +788,6 @@ int bt_off()
     // Ensure all Bluetooth resources are cleaned up
     is_connected = false;
     storage_is_on = false;
-    current_mtu = 0;
     k_sem_give(&pusher_wake_sem);
 
     return 0;
