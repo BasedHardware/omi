@@ -1,7 +1,10 @@
 """Merge groups build the images they change (#31317, #31616 merged green and failed the release build)."""
 
 import json
+import os
+import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -56,6 +59,92 @@ class Plan(unittest.TestCase):
         done = subprocess.run(["python3", images.__file__, "plan"], input=b"backend-go/cmd/apid/a b.go\0docs/x.md\0",
                               capture_output=True, check=True)
         self.assertEqual(["backend-go/Dockerfile.apid"], json.loads(done.stdout))
+
+    def test_every_edge_build_input_builds_the_edge_image(self):
+        for path in ("src/main.rs", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "Dockerfile"):
+            with self.subTest(path=path):
+                self.assertEqual(["backend/edge/Dockerfile"], images.plan([f"backend/edge/{path}"]))
+        self.assertEqual([images.ROOT_CONTEXT_GO, "backend/edge/Dockerfile"], images.plan([images.SILERO_MODEL]))
+        self.assertEqual([], images.plan(["backend/edge_notes.md"]))
+
+    def test_every_path_the_edge_dockerfile_copies_selects_it(self):
+        lines = (ROOT / images.EDGE_DOCKERFILE).read_text(encoding="utf-8").splitlines()
+        sources = [line.split()[1] for line in lines if line.startswith("COPY ") and "--from=" not in line]
+        self.assertTrue(sources)
+        for source in sources:
+            path = source + "any-file" if source.endswith("/") else source
+            with self.subTest(path=path):
+                self.assertIn(images.EDGE_DOCKERFILE, images.plan([path]))
+
+
+class Discovery(unittest.TestCase):
+    """The scope job plans from a sparse checkout, where a Dockerfile may exist only in HEAD."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        # A Git hook exports GIT_DIR, which would point these commands at the real repository.
+        self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        self.script = self.root / ".github/scripts/merge_image_builds.py"
+        self.script.parent.mkdir(parents=True)
+        shutil.copy(images.__file__, self.script)
+        (self.root / "backend-go").mkdir()
+        (self.root / "backend-go/go.mod").write_text("module fixture\n", encoding="utf-8")
+
+    def add_dockerfiles(self):
+        for name, text in images.go_dockerfiles().items():
+            (self.root / name).write_text(text, encoding="utf-8")
+
+    def git(self, *args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+                        *args], cwd=self.root, env=self.env, check=True, capture_output=True)
+
+    def commit(self):
+        self.git("init", "-q")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "fixture")
+
+    def plan(self, path):
+        return subprocess.run(["python3", str(self.script), "plan"], input=path.encode(), env=self.env, capture_output=True)
+
+    def assert_plans_go_images(self):
+        every = ["backend-go/Dockerfile", "backend-go/Dockerfile.apid", "backend-go/Dockerfile.gatewayd",
+                 "backend-go/Dockerfile.listend"]
+        for path, expected in (("backend-go/internal/a/b.go", every), ("backend-go/go.mod", every),
+                               ("backend-go/cmd/apid/main.go", ["backend-go/Dockerfile.apid"]),
+                               ("backend-go/cmd/pushd/main.go", ["backend-go/Dockerfile"])):
+            with self.subTest(path=path):
+                done = self.plan(path)
+                self.assertEqual(0, done.returncode, done.stderr)
+                self.assertEqual(expected, json.loads(done.stdout))
+
+    def test_a_sparse_checkout_without_dockerfiles_still_plans_every_go_image(self):
+        self.add_dockerfiles()
+        self.commit()
+        self.git("sparse-checkout", "set", "--no-cone", "/.github/")
+        self.assertEqual([], list(self.root.glob("backend-go/Dockerfile*")))
+        self.assert_plans_go_images()
+
+    def test_a_tree_without_git_is_read_from_disk(self):
+        self.add_dockerfiles()
+        self.assert_plans_go_images()
+
+    def assert_plan_fails(self):
+        done = self.plan("backend-go/go.mod")
+        self.assertNotEqual(0, done.returncode)
+        self.assertEqual(b"", done.stdout)
+        return done.stderr.decode()
+
+    def test_finding_no_go_dockerfile_fails(self):
+        self.assertIn("no backend-go/Dockerfile* found", self.assert_plan_fails())
+        self.commit()
+        self.assertIn("no backend-go/Dockerfile* found", self.assert_plan_fails())
+
+    def test_a_git_error_fails_instead_of_reading_the_disk(self):
+        self.add_dockerfiles()
+        self.git("init", "-q")  # HEAD has no commit yet.
+        self.assertIn("CalledProcessError", self.assert_plan_fails())
 
 
 class Commands(unittest.TestCase):

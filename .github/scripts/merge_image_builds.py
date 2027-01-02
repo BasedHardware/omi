@@ -4,7 +4,8 @@
   build DOCKERFILE...                      builds each one; exits 1 if any fails
 
 A Go image compiles its packages, so Go source, go.mod and the ignore file select
-it as well as its Dockerfile. Python images only copy source, which their own
+it as well as its Dockerfile. The Rust edge image compiles backend/edge/, so any
+path there selects it. Python images only copy source, which their own
 checks cover: their Dockerfile or the root .dockerignore selects them, and
 backend/runtime_images.json says which ones a public runner can build.
 """
@@ -22,20 +23,41 @@ GO = "backend-go/"
 # listend copies a model from backend/, so its context is the repository root.
 ROOT_CONTEXT_GO = "backend-go/Dockerfile.listend"
 ROOT_IGNORE = ".dockerignore"
+EDGE = "backend/edge/"
+EDGE_DOCKERFILE = EDGE + "Dockerfile"
+# Dockerfile.listend and the edge Dockerfile both copy it.
+SILERO_MODEL = "backend/utils/stt/assets/silero_vad.onnx"
 # Expanded from the registry when building: the scope job does not check backend/ out.
 ALL_PYTHON = "python-images"
 PRIVATE_PYTHON_BASE = "gcr.io/based-hardware-dev/python:3.11-slim-forky"
 RETRY_DELAYS_SECONDS = (20, 60)
 
 
+def git(*args):
+    return subprocess.run(["git", *args], cwd=ROOT, check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout
+
+
 def go_dockerfiles():
-    return {f"{GO}{path.name}": path.read_text(encoding="utf-8") for path in (ROOT / GO).glob("Dockerfile*")}
+    """Every Go Dockerfile's text, by path.
+
+    Read from HEAD, because the scope job's sparse checkout may leave them off disk.
+    Only a tree that is not a Git checkout is read from disk; a Git error is fatal.
+    """
+    if (ROOT / ".git").exists():
+        names = git("ls-tree", "-z", "--name-only", "HEAD", "--", GO).split("\0")
+        found = {name: git("show", f"HEAD:{name}") for name in names if name.startswith(GO + "Dockerfile")}
+    else:
+        found = {f"{GO}{path.name}": path.read_text(encoding="utf-8") for path in (ROOT / GO).glob("Dockerfile*")}
+    if not found:
+        # An empty plan would skip every Go image build while the gate passes.
+        raise SystemExit(f"::error::no {GO}Dockerfile* found under {ROOT}; refusing to plan without Go images")
+    return found
 
 
 def go_images_for(path, dockerfiles):
     if path in dockerfiles:
         return {path}
-    if path == ROOT_IGNORE or path == "backend/utils/stt/assets/silero_vad.onnx":
+    if path == ROOT_IGNORE or path == SILERO_MODEL:
         return {ROOT_CONTEXT_GO}
     if path == GO + ".dockerignore":
         return set(dockerfiles) - {ROOT_CONTEXT_GO}
@@ -58,6 +80,8 @@ def plan(paths):
         selected |= go_images_for(path, dockerfiles)
         if path == ROOT_IGNORE:
             selected.add(ALL_PYTHON)
+        elif path == SILERO_MODEL or path.startswith(EDGE):
+            selected.add(EDGE_DOCKERFILE)
         elif path.startswith(("backend/", "plugins/")) and Path(path).name.startswith("Dockerfile"):
             selected.add(path)
     return sorted(selected)
