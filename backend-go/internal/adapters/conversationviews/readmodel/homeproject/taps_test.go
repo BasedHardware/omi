@@ -48,7 +48,8 @@ func TestRecordedTaps(t *testing.T) {
 			got = row
 		case oracleTitle:
 			row := cloneMap(of[map[string]any](t, in["row"]))
-			placeholderTitleWire(row, of[bool](t, in["label_recording"]))
+			label, _ := in["label_recording"].(bool) // A call that leaves it out takes Python's False.
+			placeholderTitleWire(row, label)
 			got = row
 		case oracleHistorical:
 			row := cloneMap(of[map[string]any](t, in["row"]))

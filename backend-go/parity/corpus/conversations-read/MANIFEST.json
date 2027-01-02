@@ -142,19 +142,19 @@
     },
     {
       "id": "conversations-read-detail-admission-held-poll",
-      "sha256": "2fec0a37f2de4466750d3a14119c2b7a02ad9e10924769dc276827acb86a3159"
+      "sha256": "34f4df67dd34ebd1a745216f8c3401f20361c29fb98281175812233f4e2ee64b"
     },
     {
       "id": "conversations-read-detail-admission-held",
-      "sha256": "74dda91d00cde8e09c23617776b71827fae94d5d5b8041db6a47ecf1eed293e1"
+      "sha256": "467dfb5ed5a0c069f466fa58de3e591508f37cf2faf1a781436f24688a564409"
     },
     {
       "id": "conversations-read-detail-admission-processing-poll",
-      "sha256": "84f2e5d952209e8afd8736100b8c1d25071eb192a60c5a1c929d8a73716be42f"
+      "sha256": "5413988844da819923d8cba2821f275cd3f88fd068112829ec4fb69b2adcfecd"
     },
     {
       "id": "conversations-read-detail-admission-processing",
-      "sha256": "1ab8e4d7c17683ca6c1ef1616c705947ac5f6458731c4cf9e0e22cd1269325e0"
+      "sha256": "c29df37ccf9934963a1e30246ce8ccd94da1271eb605506612725eeb39ff14ab"
     },
     {
       "id": "conversations-read-detail-citation-repair-poll",
@@ -302,11 +302,11 @@
     },
     {
       "id": "conversations-read-detail-open-hold-fresh",
-      "sha256": "34f2ae7c1044c334b17f707b131f54b600fd832481c3b0d01374f7ea7ebac4ea"
+      "sha256": "2bb2b7a502aeb6059f9013698987a0b2ad442fc710b4c9054160d2c9e0932d68"
     },
     {
       "id": "conversations-read-detail-open-hold-overdue",
-      "sha256": "c9a05e69ed85d1e6d2794fe55a6f564cd4604c89bbcf6ee318933f814d516f73"
+      "sha256": "0699ef10aa331755152a10bc5a39910ed3e78454f35d843d9a75f2574ccd3026"
     },
     {
       "id": "conversations-read-detail-open-live-recap",
@@ -586,11 +586,11 @@
     },
     {
       "id": "conversations-read-detail-poll-hold-fresh",
-      "sha256": "b91ab0fcf74995404273cdfd5bd07962fc4f6c23976de4164e540599ca1b70f4"
+      "sha256": "cb242894d0e4d3da279e383c75c49f032dad59de2a6d5c8e28836d800795496f"
     },
     {
       "id": "conversations-read-detail-poll-hold-overdue",
-      "sha256": "1f02b5cb83c6d0c6061a54cd9b8ea842c0c79b5412d4999c93c47fe4fbee49be"
+      "sha256": "0c53419b9c7e07fe21475d46b42a5927aedafc2ec1e51f4078a18a7e97433792"
     },
     {
       "id": "conversations-read-detail-poll-live-recap",
@@ -674,7 +674,7 @@
     },
     {
       "id": "conversations-read-home-admissions-dev",
-      "sha256": "b2173e410ddda1df410dc1f982703220c6812476da020f01937ff96a4de75ea6"
+      "sha256": "5b801a3fb3bc636a4c15fee275ed32fd083009c50be64f3e25583d152676ce4a"
     },
     {
       "id": "conversations-read-home-cutoff-absent-auto",
@@ -690,11 +690,11 @@
     },
     {
       "id": "conversations-read-home-hold-legacy",
-      "sha256": "bf2a835afb791f9b266267691987a3c3470df2de8a48b54b2da31ea2f8f3a679"
+      "sha256": "712dcf87023e961b5c43374fc197e75442a938141334f99a46fdde134f324470"
     },
     {
       "id": "conversations-read-home-hold-v3-auto",
-      "sha256": "8de887a02dffe299d60ecec8e9918e9e57cebb931a6b5579775a8cbfe79a0118"
+      "sha256": "a322873d821cb12ae0a0df9ca5a4c560cdacc58f9f4c891b2d8f4300b4d21f40"
     },
     {
       "id": "conversations-read-home-index-killed",
@@ -758,7 +758,7 @@
     },
     {
       "id": "conversations-read-scripts-hold",
-      "sha256": "512cf0b2fa77df596c4ad9070731d4b7ce9b3ad4f499eb0a21bf04eefd7a4a74"
+      "sha256": "534a991ef3031e79c0727b6cafa01e08f0c0076de03b1c156f4619e82fcb4c2f"
     },
     {
       "id": "conversations-read-scripts-part-absent",
@@ -832,8 +832,7 @@
     "backend/utils/conversations/list_filters.py": "de5b45b895c7b18abc855c31f6a6c3f9b678aada869fabdaf2bfc8725461565e",
     "backend/utils/conversations/media_disclosure.py": "ee47df4d094db0455eb55b2f50d96c96afd18798fdee08c3366b5093d923d347",
     "backend/utils/conversations/projection_payload.py": "89368a01be35b05faa4f44cc3d19bbf8f2f9d19bbe40e0f97ecb43757b94bcdd",
-    "backend/utils/conversations/render.py": "5424ba3cc0f1d0a859bb4628d272685c39347c5bbc8db3a41026dc44b7499df1",
-    "backend/utils/conversations/transcribing_hold.py": "b66b7ab5b80fe546ad4953a223bda3b4356c43f5b862c05e68b688627b83ea1f"
+    "backend/utils/conversations/render.py": "5424ba3cc0f1d0a859bb4628d272685c39347c5bbc8db3a41026dc44b7499df1"
   },
   "schema": "parity-manifest/v1",
   "unit": "conversations-read"
