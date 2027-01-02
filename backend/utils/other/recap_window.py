@@ -208,11 +208,14 @@ def uncovered_inputs(
 ) -> Tuple[datetime, List[Dict[str, Any]]]:
     """``(since, rows)``: where the previous recap ended, and the rows no recap has covered."""
     earliest = (datetime.strptime(date_str, '%Y-%m-%d').date() - LOOKBACK - timedelta(days=1)).isoformat()
-    recaps = [
-        recap
-        for recap in daily_summaries_db.get_daily_summaries(uid, limit=10, start_date=earliest)
-        if _completed(recap) and recap.get('date') != date_str
-    ]
+    recaps = []
+    offset = 0
+    while True:
+        page = daily_summaries_db.get_daily_summaries(uid, limit=10, offset=offset, start_date=earliest)
+        recaps.extend(r for r in page if r.get('date', '') >= earliest and _completed(r) and r.get('date') != date_str)
+        if len(page) < 10 or page[-1].get('date', '') < earliest:
+            break
+        offset += len(page)
     covered = {cid for recap in recaps for cid in recorded_ids(recap)}
     unrecorded = [recap for recap in recaps if recap.get('coverage_basis') != COVERAGE_BASIS]
     carried = {str(cid) for recap in unrecorded for cid in recap.get('carry_conversation_ids') or []}

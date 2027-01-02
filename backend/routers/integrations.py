@@ -364,6 +364,15 @@ def delete_integration(app_key: str, uid: str = Depends(auth.get_current_user_ui
     if app_key in DERIVED_INTEGRATIONS:
         app_key = DERIVED_INTEGRATIONS[app_key][0]
 
+    if app_key == GOOGLE_INTEGRATION_KEY:
+        integration = users_db.get_integration(uid, app_key) or {}
+        if refresh := integration.get('refresh_token'):
+            try:
+                httpx.post(
+                    'https://oauth2.googleapis.com/revoke', data={'token': refresh}, timeout=5
+                ).raise_for_status()
+            except Exception as exc:
+                logger.warning('Google token revocation failed (error_type=%s)', type(exc).__name__)
     success = users_db.delete_integration(uid, app_key)
 
     if not success:

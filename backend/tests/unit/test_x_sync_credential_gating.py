@@ -11,6 +11,8 @@ from __future__ import annotations
 import importlib.util
 import os
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import fakeredis
 import pytest
@@ -119,3 +121,31 @@ async def test_get_twitter_profile_fails_fast_without_credentials(monkeypatch):
 
     with pytest.raises(social.SocialCredentialsError):
         await social.get_twitter_profile('somebody')
+
+
+async def test_rapidapi_does_not_move_oauth_cursor(monkeypatch):
+    saved = []
+    monkeypatch.setattr(x_connector.redis_db, 'r', fakeredis.FakeRedis())
+    monkeypatch.setattr(x_connector, 'account_deletion_blocks_user_work', lambda _: False)
+    monkeypatch.setattr(x_connector, '_save_sync_state', lambda *_: None)
+    monkeypatch.setattr(
+        x_connector.users_db, 'get_integration', lambda *_: {'connected': True, 'handle': 'h', 'x_user_id': '1'}
+    )
+    monkeypatch.setattr(x_connector, 'get_valid_access_token', AsyncMock(return_value='token'))
+    monkeypatch.setattr(x_connector, 'fetch_tweets', AsyncMock(side_effect=RuntimeError()))
+    monkeypatch.setattr(social, 'is_rapid_api_configured', lambda: True)
+    post = SimpleNamespace(id='999', text='hello', created_at='')
+    monkeypatch.setattr(social, 'get_twitter_timeline', AsyncMock(return_value=SimpleNamespace(timeline=[post])))
+    db = x_connector.x_posts_db
+    coll = Mock()
+    coll.where.return_value.stream.side_effect = lambda: [
+        Mock(id='100', to_dict=lambda: {}),
+        *[Mock(id=p['id'], to_dict=lambda: p) for p in saved],
+    ]
+    monkeypatch.setattr(db, '_posts_ref', lambda _: coll)
+    monkeypatch.setattr(db, 'save_x_posts', lambda _, posts: saved.extend(posts) or len(posts))
+    monkeypatch.setattr(db, 'get_pending_memory_extraction_posts', lambda *_: [])
+    monkeypatch.setattr(db, 'count_x_posts', lambda _: 2)
+    assert (await x_connector.sync_x_for_user('u'))['source'] == 'rapidapi'
+    assert saved[0]['sync_source'] == 'rapidapi'
+    assert db.get_newest_tweet_id('u') == '100'

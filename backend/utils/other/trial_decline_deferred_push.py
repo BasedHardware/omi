@@ -183,12 +183,13 @@ def _consider(marker: store.PendingMarker, now: datetime, job_dry_run: bool, clo
     if not store.reserve_daily_slot(day, MAX_SENDS_PER_DAY):
         return DAILY_CAP
     claimed = redis_db.claim_payment_recovery_notification(uid, invoice_id)
-    # The claim is spent either way; the marker has done its job.
-    store.drop_pending(marker)
     if not claimed:
+        store.drop_pending(marker)
         return 'already_sent'
+    # From here the marker stays until a device takes the push; without one the claim is given back.
     at = clock.admission_time()
     if at is None or _utc_day(at) != day or _local_hour(time_zone, at) != SEND_LOCAL_HOUR:
+        redis_db.release_payment_recovery_notification_claim(uid, invoice_id)
         return PAST_CUTOFF
     declined: list[bool] = []
 
@@ -210,10 +211,10 @@ def _consider(marker: store.PendingMarker, now: datetime, job_dry_run: bool, clo
             before_send=still_admitted,
         )
     )
-    if declined:
-        return PAST_CUTOFF
-    if not outcome.delivered:
-        return NOT_DELIVERED
+    if declined or not outcome.delivered:
+        redis_db.release_payment_recovery_notification_claim(uid, invoice_id)
+        return PAST_CUTOFF if declined else NOT_DELIVERED
+    store.drop_pending(marker)
     logger.info('trial_decline_deferred_push sent uid=%s invoice=%s', uid, invoice_id)
     return SENT
 

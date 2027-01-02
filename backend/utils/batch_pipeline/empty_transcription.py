@@ -8,6 +8,17 @@ FIELD = 'record_transcription_empty'
 EMPTY_OUTCOMES = frozenset({'silence', 'no_recoverable_speech'})
 
 
+# Every field no_audio reads, for readers that project or adapt a row.
+NO_AUDIO_FIELDS = (
+    FIELD,
+    'status',
+    'record_audio_closed',
+    'record_upload_sessions',
+    'record_audio_partial',
+    'transcript_segments',
+)
+
+
 def pending_generation(row):
     return [row.get('home_transcription_pending_at'), row.get('episode_transcription_pending_at')]
 
@@ -21,7 +32,8 @@ def stamp(current, result, span):
     """
     if span.get('terminal_empty_outcome') not in EMPTY_OUTCOMES:
         return
-    previous = current.get(FIELD) or {}
+    stored = current.get(FIELD)
+    previous = stored if isinstance(stored, Mapping) else {}  # no_audio's True carries no spans
     generation = pending_generation(current)
     spans = (
         [dict(span) for span in previous.get('spans') or []]
@@ -42,6 +54,22 @@ def stamp(current, result, span):
         'pending_generation': generation,
         'spans': merged,
     }
+
+
+def no_audio(row):
+    """Workerd closed a batch recording that never had audio (pushdrecord/due.go): no transcript will land.
+
+    Its marker is the boolean True, not a receipt, because nothing was transcribed. A reopened or
+    partial recording owes its transcript again.
+    """
+    return (
+        row.get(FIELD) is True
+        and row.get('status') == 'completed'
+        and row.get('record_audio_closed') is True
+        and not row.get('record_upload_sessions')
+        and not row.get('record_audio_partial')
+        and not row.get('transcript_segments')
+    )
 
 
 def terminal(row):

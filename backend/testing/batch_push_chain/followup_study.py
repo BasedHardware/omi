@@ -1,17 +1,12 @@
-"""The follow-up scan split by age, and the two follow-up pushes: three arms on the whole chain.
+"""Compare paced and unpaced follow-up discovery on the whole chain.
 
 Arms, each in a world of its own on its own Firestore emulator, with the same old stock and the same load:
 
-- ``A``: today. The follow-up discovery read runs on every serving pass of every process.
+- ``A``: The follow-up discovery read runs on every serving pass of every process.
 - ``B``: that read paced to the interval and nothing else
   (``BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS``, the way ``push_pace`` reads it).
-- ``C``: the same pace, plus rule ``batch_followup_recent_read`` (the read of recent commits, on the
-  serving maintenance leader) and rule ``batch_followup_push`` for the cohort accounts.
-- ``D`` (only when asked for with ``--arms``): arm A's read on every pass with arm C's two rules on, the
-  state between switching the rules on and pacing the read.
 
-The world's scan pace is off in every arm, so the first scan (the projection sweep) reads on every pass everywhere and only the follow-up
-step differs.
+The projection sweep runs every pass in both arms. Only the follow-up interval differs.
 
 What runs is the harness of ``tests/integration/test_batch_push_wakes_whole_chain_firestore.py``: the
 production pump with a scripted GPU, several writing instances running ``start_serving_from_env`` and the
@@ -48,8 +43,8 @@ Phases, in every arm, in this order:
 A crash phase ends when every unit of it is closed or at ``crash_cap``; a unit still open then is
 reported as not recovered within the cap, never dropped.
 
-``real`` runs production's durations (serving pass every 20 s, pace 300 s, the recent window 90 s to
-15 min, leases 60 s). ``smoke`` compresses them five to tenfold on a small stock: it checks the driver and
+``real`` runs production's durations (serving pass every 20 s, pace 300 s, leases 60 s).
+``smoke`` compresses them five to tenfold on a small stock: it checks the driver and
 is not a measurement.
 
 Run (starts one emulator per arm on a free loopback port; needs Java, the Firestore emulator jar and
@@ -79,18 +74,13 @@ os.environ.setdefault('ENCRYPTION_SECRET', 'omi_emulator_proof_key_32_bytes_ok')
 os.environ.setdefault('OPENAI_API_KEY', 'fake-key-for-hermetic-tests')
 
 from testing.batch_push_chain import collect as rows  # noqa: E402 - the environment above comes first
-from testing.batch_push_chain.common import PUSH_RULES  # noqa: E402
 from testing.batch_push_chain.plans import COMPRESSED, PRODUCTION, Timing, account, owner_id, unit  # noqa: E402
 from testing.batch_push_chain.stack import Instance, Stack, World, free_port, listening, wait_for  # noqa: E402
 
 INTERVAL_SETTING = 'BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS'
 ARMS = {
-    'A': {'paced': False, 'recent': False, 'push': False},
-    'B': {'paced': True, 'recent': False, 'push': False},
-    'C': {'paced': True, 'recent': True, 'push': True},
-    # Today's interval with both rules on: the state between switching the rules on and pacing the read.
-    # Not in the default run; ask for it with ``--arms``.
-    'D': {'paced': False, 'recent': True, 'push': True},
+    'A': {'paced': False},
+    'B': {'paced': True},
 }
 # The phases that kill a process inside follow-up attempts: phase -> the victim is the maintenance leader.
 CLAIM_PHASES = {'claim': False, 'claim_leader': True}
@@ -105,7 +95,7 @@ class Shape:
 
     name: str
     timing: Timing
-    interval: float  # the follow-up discovery pace of arms B and C
+    interval: float  # the follow-up discovery pace of arm B
     values: dict  # per-instance harness values for compressed time (``instance`` lists them)
     instances: int
     seeders: int  # instances that only write the old stock, stopped before the measuring
@@ -163,8 +153,7 @@ SMOKE = Shape(
     name='smoke',
     timing=COMPRESSED,
     interval=30.0,
-    # ``claim_lease``: the advisory claim's 300 s by the same five as ``time_scale``.
-    values={'lease_ttl': 6.0, 'time_scale': 5.0, 'backoff_base': 6.0, 'claim_lease': 60.0},
+    values={'lease_ttl': 6.0, 'backoff_base': 6.0, 'claim_lease': 60.0},
     instances=4,
     seeders=1,
     seed_tick=2.0,
@@ -320,9 +309,6 @@ def digest(change: dict[str, float]) -> dict:
         ),
         'text_to_closed_count_by_source': by_label(change, 'omi_batch_pipeline_text_to_closed_seconds_count', 'source'),
         'text_to_closed_sum_by_source': by_label(change, 'omi_batch_pipeline_text_to_closed_seconds_sum', 'source'),
-        'recent_reads': by_label(change, 'omi_batch_pipeline_followup_recent_reads_total', 'outcome'),
-        'recent_rows': by_label(change, 'omi_batch_pipeline_followup_recent_rows_total', 'outcome'),
-        'pushes': by_label(change, 'omi_batch_pipeline_followup_push_total', 'push', 'outcome'),
         'source_reuse': by_label(change, 'omi_batch_pipeline_source_reuse_total', 'event'),
     }
 
@@ -605,14 +591,8 @@ def run_arm(arm: str, shape: Shape, root: Path, seed_only: bool = False) -> dict
     try:
         plan = study_plan(stack.run, shape)
         settings = {**timing.settings(), INTERVAL_SETTING: str(shape.interval if spec['paced'] else 0)}
-        rules = PUSH_RULES if spec['push'] else ()
-        # ``pace=False`` in every arm on purpose: that argument is the product's own pace, which also
-        # paces the projection sweep. A paced arm is paced through INTERVAL_SETTING above, the setting
-        # ``push_pace.followup_interval_seconds`` reads before that pace, so only the follow-up step
-        # differs between arms.
-        world = stack.world(
-            f'arm-{arm.lower()}', rules=rules, pace=False, recent=spec['recent'], settings=settings, tick=timing.tick
-        )
+        # Keep the sweep unpaced and vary only the explicit follow-up interval.
+        world = stack.world(f'arm-{arm.lower()}', pace=False, settings=settings, tick=timing.tick)
         marks = {'begin': time.time()}
         # Seeding: the worker commits the whole stock with no instance up, then seeding instances on a
         # short tick write it. Both orders of work contend for the emulator's collection locks otherwise.
@@ -968,11 +948,9 @@ def report(out: Path) -> str:
                 'unit behind the duplicate: commit to first text',
                 'duplicate units stored as a copy of their source',
                 'walks stopped on a duplicate waiting for its source', 'duplicate text copies (must be 0)',
-                'source follow-ups requested', 'owner walks requested',
             )}  # fmt: skip
             for name, arm in arms.items():
                 entry = arm['phases'][phase]
-                pushes = entry['counters']['pushes']
                 more['source upload: kill to closed'][name] = spread(
                     spans(units_of(arm, 'dup', role='canonical'), '', 'closed_at', base=entry['killed'])
                 )
@@ -988,10 +966,6 @@ def report(out: Path) -> str:
                 waits = entry['counters']['source_reuse'].get('alias_wait', 0)
                 more['walks stopped on a duplicate waiting for its source'][name] = f'{waits:.0f}'
                 more['duplicate text copies (must be 0)'][name] = sum(made.get('copies', 0) for made in racers)
-                more['source follow-ups requested'][name] = f'{pushes.get("source_followup/requested", 0):.0f}'
-                more['owner walks requested'][
-                    name
-                ] = f'{pushes.get("owner_walk/requested", 0) + pushes.get("owner_walk/delayed", 0):.0f}'
             entries += list(more.items())
         table(f'{phase}', entries)
     for phase in CLAIM_PHASES:
@@ -1024,8 +998,6 @@ def report(out: Path) -> str:
             'duplicate of the source closed before the kill: commit to written',
             'duplicate units stored as a copy of their source',
             'duplicate text copies (must be 0)',
-            'source follow-ups requested',
-            'owner walks requested or delayed',
             'not closed within the cap',
             'phase length',
         )
@@ -1055,7 +1027,6 @@ def report(out: Path) -> str:
             for one in entry['attempts']:
                 if one['sid'] in claims and one['outcome'] == 'claim_busy':
                     busy[one['source']] = busy.get(one['source'], 0) + 1
-            pushes = entry['counters']['pushes']
             owners_held = {made['owner'] for made in held if made.get('role') == 'canonical'}
             owners_done = {made['owner'] for made in of_kind('closed_before_kill') if made.get('role') == 'canonical'}
             dups = units_of(arm, f'{phase}_dup')
@@ -1109,10 +1080,6 @@ def report(out: Path) -> str:
             copied = sum(1 for made in racers if made.get('disposition') == 'source_alias')
             cells['duplicate units stored as a copy of their source'][name] = f'{copied} of {len(racers)}'
             cells['duplicate text copies (must be 0)'][name] = sum(made.get('copies', 0) for made in racers)
-            cells['source follow-ups requested'][name] = f'{pushes.get("source_followup/requested", 0):.0f}'
-            cells['owner walks requested or delayed'][
-                name
-            ] = f'{pushes.get("owner_walk/requested", 0) + pushes.get("owner_walk/delayed", 0):.0f}'
             cells['not closed within the cap'][
                 name
             ] = f'{len(entry["not_closed_within_cap"])} (cap {entry["cap_seconds"]:.0f} s)'
@@ -1140,26 +1107,6 @@ def report(out: Path) -> str:
             for key in outcomes
         ],
     )
-    for title, field_name in (
-        ('recent-commits read, passes by outcome', 'recent_reads'),
-        ('recent-commits read, rows by outcome', 'recent_rows'),
-        ('follow-up pushes by kind and outcome', 'pushes'),
-    ):
-        keys = sorted({key for arm in arms.values() for key in arm['totals_since_measuring_began'][field_name]})
-        if keys:
-            table(
-                title,
-                [
-                    (
-                        f'`{key}`',
-                        {
-                            name: f'{arm["totals_since_measuring_began"][field_name].get(key, 0):.0f}'
-                            for name, arm in arms.items()
-                        },
-                    )
-                    for key in keys
-                ],
-            )
     wrong = {
         name: sum(
             1
@@ -1185,7 +1132,7 @@ def main() -> None:
     parser.add_argument('--mode', choices=sorted(SHAPES), default='smoke')
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--arm', choices=sorted(ARMS))
-    parser.add_argument('--arms', default='A,B,C')
+    parser.add_argument('--arms', default='A,B')
     parser.add_argument('--stock-cycles', type=int)
     parser.add_argument('--seeders', type=int)
     parser.add_argument('--seed-tick', type=float)

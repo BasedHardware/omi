@@ -340,7 +340,8 @@ def test_real_shaped_tool_loop_reads_ref_blocks_injection_and_edits_default(monk
     assert asyncio.run(run()) is None
     assert 'ref: conversations/attached' in captured[1][-1]['content']
     assert '#segment-1' in captured[1][-1]['content']
-    assert json.loads(captured[2][-1]['content'])['error']['code'] == 'unseen_record_ref'
+    refusal = json.loads(json.loads(captured[2][-1]['content'].split('content_quoted=')[1]))
+    assert refusal['error']['code'] == 'unseen_record_ref'
     assert reads == [('test-owner', 'attached')]
     assert len(writes) == len(receipts) == 1
     assert writes[0][1] == 'attached'

@@ -6,6 +6,7 @@ landed behind a locked card. Synthetic rows only.
 """
 
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -100,6 +101,47 @@ def test_a_landed_or_failed_capture_does_not_hold():
     assert last([spoken(), landed], 100 + 301)['locked']
     failed = capture(status='processing', finished_at=at(150), finalization_status='dead_letter')
     assert last([spoken(), failed], 100 + 301)['locked']
+
+
+NO_AUDIO = {
+    'status': 'completed',
+    'finished_at': at(150),
+    'record_sealed_at': at(150).timestamp(),
+    'v3_pending': True,
+    'record_audio_closed': True,
+    'record_upload_sessions': {},
+    'has_content': False,
+    'record_transcription_empty': True,
+}
+
+
+def test_a_capture_closed_without_audio_does_not_hold():
+    # Workerd's seal (pushdrecord/due.go duePatch): no projection revision ever comes.
+    silent = capture(**NO_AUDIO)
+    assert not policy.awaiting_batch_transcript(silent)
+    assert not policy.awaiting_batch_transcript(SimpleNamespace(**silent))
+    assert last([spoken(), silent], 100 + 301)['locked']
+    pending_hold.keep_visible([silent], at(100 + 301))
+    assert pending_hold.VISIBLE_UNTIL not in silent
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        {'record_audio_closed': False},
+        {'record_upload_sessions': {'late': {'pod': 'pusher'}}},
+        {'record_audio_partial': {'version': 1}},
+        {'status': 'processing'},
+        {'record_transcription_empty': {'version': 1}},  # a transcription receipt is not this marker
+        {'record_transcription_empty': None},
+    ],
+)
+def test_a_reopened_capture_without_audio_holds_again(change):
+    reopened = capture(**{**NO_AUDIO, **change})
+    assert policy.awaiting_batch_transcript(reopened)
+    assert not last([spoken(), reopened], 100 + 301)['locked']
+    pending_hold.keep_visible([reopened], at(100 + 301))
+    assert reopened[pending_hold.VISIBLE_UNTIL] > at(100 + 301)
 
 
 def test_the_hold_is_bounded_by_the_successor_wait():

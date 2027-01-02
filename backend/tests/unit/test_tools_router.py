@@ -282,6 +282,7 @@ class FakeMemoryService:
 memory_service_stub.MemoryService = FakeMemoryService
 boundary_stub = _stub_module("utils.retrieval.tool_result_boundaries")
 boundary_stub.preserve_chat_memory_tool_result_boundary = MagicMock(side_effect=lambda _tool_name, result: result)
+boundary_stub.bound_tool_result = MagicMock(side_effect=lambda _tool_name, result, **_kwargs: result)
 
 
 class FakeCalendarEventTool:

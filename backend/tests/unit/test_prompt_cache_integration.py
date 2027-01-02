@@ -302,6 +302,7 @@ setattr(
     "preserve_chat_memory_tool_result_boundary",
     MagicMock(side_effect=lambda _tool_name, result: result),
 )
+setattr(boundaries_mod, "bound_tool_result", MagicMock(side_effect=lambda _tool_name, result, **_kwargs: result))
 
 # --- MCP client stub ---
 mcp_mod = _stub_module("utils.mcp_client")
@@ -577,10 +578,8 @@ def test_static_prefix_identical_with_and_without_goal():
 
     assert prefix_no_goal == prefix_with_goal, "Static prefix must not change when user has a goal set"
 
-    # But the full prompts should differ (goal section is dynamic)
-    assert prompt_no_goal != prompt_with_goal, "Full prompts should differ when goal is set"
-    assert "<user_goals>" in prompt_with_goal
-    assert "<user_goals>" not in prompt_no_goal
+    # Goal titles ride the quoted user turn, so the system prompt does not change at all.
+    assert prompt_no_goal == prompt_with_goal
 
 
 def test_dynamic_sections_actually_vary_per_user():
@@ -915,7 +914,7 @@ def test_persona_app_keeps_shared_prompt_with_overlay():
 
 def test_plugin_app_does_not_break_static_prefix():
     """
-    Regular (non-persona) apps add a <plugin_instructions> section but
+    Regular (non-persona) apps add a <selected_chat_app> section but
     should NOT affect the static prefix before <assistant_role>.
     """
     chat_mod = _get_chat_module()
@@ -941,7 +940,8 @@ def test_plugin_app_does_not_break_static_prefix():
     prefix_with_app = prompt_with_app[: prompt_with_app.index(marker)]
 
     assert prefix_no_app == prefix_with_app, "Plugin app should not alter the static prefix"
-    assert "<plugin_instructions>" in prompt_with_app, "Plugin section should be in the full prompt"
+    assert "<selected_chat_app>" in prompt_with_app, "Selected app should be in the full prompt"
+    assert "A weather assistant" not in prompt_with_app, "App description belongs on the quoted user turn"
 
 
 # ---------------------------------------------------------------------------

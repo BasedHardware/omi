@@ -113,18 +113,22 @@ func TestDueStreamSessionAndDeletionSpan(t *testing.T) {
 	p := PodProof{s.Clock.Now(), map[string]bool{"worker": true}}
 	write(t, b, conversation, row{"status": "in_progress", "record_seal_engine": "go", "started_at": time.Unix(10, 0), "finished_at": time.Unix(100, 0), "external_data": row{"recording_session_id": "session"}, "pod": "gone", "process_started_at": int64(1)})
 	const session = "users/owner/recording_sessions/session"
-	check := func() {
+	check := func(want string) {
 		t.Helper()
 		got, e := s.RecoverDue(t.Context(), "owner", "capture", 0, p, false)
-		if e != nil || got != "held" || read(t, b, conversation)["status"] != "in_progress" {
+		if e != nil || got != want || read(t, b, conversation)["status"] != "in_progress" {
 			t.Fatalf("unsafe seal %q %v", got, e)
 		}
 	}
 	write(t, b, session, row{"conversation_id": "capture", "lease_expires_at": time.Unix(11000, 0)})
-	check()
+	check("live")
+	write(t, b, session, row{"conversation_id": "other", "lease_expires_at": time.Unix(11000, 0)})
+	check("held")
+	write(t, b, session, row{"conversation_id": "capture"})
+	check("held")
 	write(t, b, session, row{"conversation_id": "capture", "lease_expires_at": time.Unix(110, 0)})
 	write(t, b, "users/owner/deleted_conversations/another", row{"started_at": time.Unix(20, 0), "finished_at": time.Unix(40, 0)})
-	check()
+	check("held")
 }
 
 func TestChaseRetryAfterPark(t *testing.T) {

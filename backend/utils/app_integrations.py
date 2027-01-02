@@ -65,6 +65,7 @@ from utils.conversations.factory import deserialize_conversations
 from utils.conversations.outgoing import as_sent
 from utils.conversations.render import conversations_to_string
 from utils.conversations.search import keyword_search_conversation_ids
+import utils.apps as apps_utils
 from utils.apps import get_available_apps
 from utils.notifications import send_notification
 from utils.notification_dispatch import (
@@ -248,6 +249,23 @@ def _delivery_payload(conversation: Conversation) -> dict:
     return dict(serialize_datetimes(payload))
 
 
+def _is_user_paid_app_safe(app_id: str, uid: str) -> bool:
+    try:
+        return bool(apps_utils.get_is_user_paid_app(app_id, uid))
+    except Exception as error:
+        logger.warning('Paid app entitlement check failed app=%s type=%s', app_id, type(error).__name__)
+        return False
+
+
+async def _entitled_apps(uid: str, apps: List[App]) -> List[App]:
+    return [
+        app
+        for app in apps
+        if getattr(app, 'is_paid', False) is not True
+        or await run_blocking(db_executor, _is_user_paid_app_safe, app.id, uid)
+    ]
+
+
 async def trigger_external_integrations(
     uid: str,
     conversation: Conversation,
@@ -292,6 +310,7 @@ async def trigger_external_integrations(
     )
     apps: List[App] = await run_blocking(db_executor, get_available_apps, uid, enabled_only=True)
     filtered_apps = [app for app in apps if app.triggers_on_conversation_creation() and app.enabled]
+    filtered_apps = await _entitled_apps(uid, filtered_apps)
     if not filtered_apps:
         return []
 
@@ -857,6 +876,7 @@ def _process_proactive_notification(uid: str, app: App, data, ownership=None):
 async def _async_trigger_realtime_audio_bytes(uid: str, sample_rate: int, data: bytearray):
     apps: List[App] = await run_blocking(db_executor, get_available_apps, uid, enabled_only=True)
     filtered_apps = [app for app in apps if app.triggers_realtime_audio_bytes() and app.enabled]
+    filtered_apps = await _entitled_apps(uid, filtered_apps)
     if not filtered_apps:
         return {}
 
@@ -962,6 +982,7 @@ async def _async_trigger_realtime_integrations(
         await ownership.check()
     apps: List[App] = await run_blocking(db_executor, get_available_apps, uid, enabled_only=True)
     filtered_apps = [app for app in apps if app.triggers_realtime() and app.enabled]
+    filtered_apps = await _entitled_apps(uid, filtered_apps)
     if not filtered_apps:
         return {}
 

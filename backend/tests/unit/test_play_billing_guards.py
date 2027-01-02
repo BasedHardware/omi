@@ -1329,11 +1329,17 @@ def test_a_play_build_gets_no_stripe_link_from_any_app_route(link_routes, key, p
         {},
     ],
 )
-def test_every_other_client_gets_mains_bytes_from_every_app_route(link_routes, key, path, headers):
+def test_other_clients_keep_app_responses_except_signed_in_list_attribution(link_routes, key, path, headers):
     for name, value in PLAY.items():
         link_routes.monkeypatch.setenv(name, value)
     head = link_routes.client().get(path, headers=headers)
     base = link_routes.client(base=True).get(path, headers=headers)
+    if path in ('/v1/apps', '/v1/apps/popular'):
+        expected = base.json()
+        expected[0]['payment_link'] += f'?client_reference_id=uid_{UID}'
+        assert head.status_code == base.status_code == 200
+        assert head.json() == expected
+        return
     assert (head.status_code, dict(head.headers), head.content) == (base.status_code, dict(base.headers), base.content)
     assert head.status_code == 200 and 'buy.stripe.com/x' in head.text
 

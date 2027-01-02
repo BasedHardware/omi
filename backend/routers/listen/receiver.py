@@ -43,7 +43,7 @@ from routers.listen.preview_custody import claim_preview_batch_custody, archive_
 from config.server_batch import suppress_live as server_batch_suppresses_live
 from config.cloud_live_stt import resolve_cloud_live_stt_mode, suppresses_provider_stream
 from config.translation import resolve_ondemand_config
-from routers.listen.contracts import ConversationCaptureOrigin
+from routers.listen.contracts import WS_WRITE_TIMEOUT_SECONDS, ConversationCaptureOrigin
 from routers.listen.batch_preview import capture_batch_preview
 from utils.other.audio_opus import opus_decode_capacity
 from routers.listen.local_preview import (
@@ -2743,9 +2743,19 @@ class ListenReceiver(ReplayFilterMixin):
                     if settings != edge_control:
                         operation = ReceiveOperation.EDGE_CONTROL
                         try:
-                            await request.websocket.send_json(
-                                {'type': 'edge_control', 'version': 1, 'coalesce_ms': settings[0], 'vad': settings[1]}
-                            )
+                            async with asyncio.timeout(WS_WRITE_TIMEOUT_SECONDS):
+                                await request.websocket.send_json(
+                                    {
+                                        'type': 'edge_control',
+                                        'version': 1,
+                                        'coalesce_ms': settings[0],
+                                        'vad': settings[1],
+                                    }
+                                )
+                        except asyncio.TimeoutError:
+                            logger.warning('Listen edge control send timed out')
+                            if not early_packets_pending(self.host):
+                                break
                         except (WebSocketDisconnect, RuntimeError):
                             # The phone left, but sound it sent while waiting still has to be stored.
                             if not early_packets_pending(self.host):

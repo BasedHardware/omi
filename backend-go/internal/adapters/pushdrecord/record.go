@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
@@ -68,6 +69,7 @@ type Config struct {
 	ObserveSeal          func(context.Context, Observation)
 	ObserveLedgerFailure func()
 	RecoveryPolicy       func(uid string, pending bool) map[string]any
+	Codec                crypt.Codec // Lets recovery tell an empty stored transcript from words.
 }
 
 // Observation reports a committed transition. The observer is separate from

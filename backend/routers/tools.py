@@ -32,7 +32,7 @@ from utils.user_clock import clock_for_uid
 from utils.retrieval.safety import safe_isoformat
 from utils.retrieval.tool_services.conversations import get_conversations_text, search_conversations_text
 from utils.retrieval.tool_services.memories import get_memories_text, search_memories_text
-from utils.retrieval.tool_result_boundaries import preserve_chat_memory_tool_result_boundary
+from utils.retrieval.tool_result_boundaries import bound_tool_result, preserve_chat_memory_tool_result_boundary
 from utils.retrieval.tool_services.action_items import (
     get_action_items_text,
     create_action_item_text,
@@ -80,7 +80,7 @@ def _ok(tool_name: str, text: str, sources: Optional[list[dict]] = None) -> dict
     is_error = text.startswith("Error")
     return {
         "tool_name": tool_name,
-        "result_text": text,
+        "result_text": bound_tool_result(f"{tool_name}_tool", text, max_chars=None),
         "is_error": is_error,
         "sources": [] if is_error else (sources or []),
     }
@@ -407,8 +407,9 @@ async def create_calendar_event(
         },
         config={"configurable": {"user_id": uid}},
     )
+    is_error = not result.startswith("✅ Successfully created calendar event:")
     return {
         "tool_name": "create_calendar_event",
-        "result_text": result,
-        "is_error": not result.startswith("✅ Successfully created calendar event:"),
+        "result_text": bound_tool_result("create_calendar_event_tool", result, max_chars=None),
+        "is_error": is_error,
     }

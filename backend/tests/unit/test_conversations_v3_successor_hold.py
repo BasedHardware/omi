@@ -112,6 +112,15 @@ SEALED_ONLY = ledger(('sealed', 700))
 TRANSCRIBED = ledger(('sealed', 700), ('transcribed', 760))
 RESEALED = ledger(('sealed', 640), ('transcribed', 650))  # transcribed before the latest seal: a retry is owed
 LANDED = {**UNIT, 'record_units_landed_seal_at': epoch(700)}  # projection's durable proof for this seal
+# Workerd's seal of a capture that never had audio (pushdrecord/due.go): no projection revision ever comes.
+NO_AUDIO = {
+    **SEALED,
+    'v3_pending': True,
+    'record_audio_closed': True,
+    'record_upload_sessions': {},
+    'has_content': False,
+    'record_transcription_empty': True,
+}
 FINISHED = {**SEALED, 'v3_manual_end_requested': True}
 
 
@@ -140,6 +149,10 @@ def finish(at_seconds):
         ({**UNIT, 'sync_processing_hold': {'units_settled_seal_at': epoch(700)}}, 800, TRANSCRIBED, True),  # held
         ({**UNIT, **AUDIO, 'record_transcription_empty': empty_receipt(700)}, 800, SEALED_ONLY, False),  # silent
         ({**UNIT, **AUDIO, 'record_transcription_empty': empty_receipt(210)}, 800, SEALED_ONLY, True),  # silent start
+        (NO_AUDIO, 800, None, False),  # never had audio
+        ({**NO_AUDIO, 'record_audio_closed': False}, 800, None, True),  # reopened by late audio
+        ({**NO_AUDIO, 'record_upload_sessions': {'late': {'pod': 'pusher'}}}, 800, None, True),
+        ({**NO_AUDIO, 'record_audio_partial': {'version': 1}}, 800, None, True),
         ({**SEALED, 'record_upload_failed': True}, 800, None, False),  # failure receipts end the wait
         ({'status': 'processing', 'record_upload_failed': True}, 200, None, False),
         ({**SEALED, 'finalization_status': 'dead_letter'}, 800, None, False),

@@ -424,6 +424,7 @@ def plan(
     receipt: dict,
     generation: int,
     *,
+    deleted_keys: set[str] | None = None,
     donor_rows: dict[str, dict] | None = None,
     donor_receipt: dict | None = None,
     merged: bool = False,
@@ -466,6 +467,7 @@ def plan(
                     (row.get('completed') or row.get('status') == 'completed')
                     and target
                     and key(target.get('description')) == identity
+                    and not protected_donor(target, [identity])
                     and not (
                         target.get('deleted')
                         or target.get('status') in ('cancelled', 'superseded')
@@ -489,7 +491,7 @@ def plan(
             identity = key(item.get('description'))
             if not identity:
                 raise ValueError('refresh requires a nonempty exact task identity')
-            if before.get(identity):
+            if before.get(identity) or (deleted_keys and identity in deleted_keys):
                 counts['skipped_duplicate'] += 1
                 continue
             candidate_tokens = tokens(item.get('description'))

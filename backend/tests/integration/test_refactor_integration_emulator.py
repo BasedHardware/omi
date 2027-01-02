@@ -80,7 +80,12 @@ def test_empty_cleanup_rechecks_lease_and_content_after_evaluation(world, monkey
     now = seed_empty(world)
     monkeypatch.setenv('LIFECYCLE_V2_MODE', 'serve')
     check = checks.arm_quiet_check(owner, 'empty', 120, firestore_client=client)
-    result = checks.evaluate_quiet_check(check['job_id'], check['dispatch_generation'], firestore_client=client)
+    result = checks.evaluate_quiet_check(
+        check['job_id'],
+        check['dispatch_generation'],
+        firestore_client=client,
+        empty_storage_proof=lambda *args: True,
+    )
     assert result['status'] == 'empty_ready'
     if race == 'reconnect':
         user.collection('recording_sessions').document('recording').update(

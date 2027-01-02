@@ -40,14 +40,14 @@ def connection(monkeypatch, sync_runtime):
         count_x_posts=lambda uid: 0,
     )
     token = AsyncMock(return_value=None)
-    fetch, extract = AsyncMock(return_value=[]), Mock(return_value=0)
+    fetch, extract = AsyncMock(return_value=([], None)), Mock(return_value=0)
     fake_redis = fakeredis.FakeRedis()
     monkeypatch.setattr(x_connector.redis_db, 'r', fake_redis)
     monkeypatch.setattr(x_connector, 'users_db', fake_users)
     monkeypatch.setattr(x_connector, 'x_posts_db', fake_posts)
     monkeypatch.setattr(x_connector, 'get_valid_access_token', token)
     monkeypatch.setattr(x_connector, 'fetch_tweets', fetch)
-    monkeypatch.setattr(x_connector, 'fetch_bookmarks', AsyncMock(return_value=[]))
+    monkeypatch.setattr(x_connector, 'fetch_bookmarks', AsyncMock(return_value=([], None)))
     monkeypatch.setattr(x_connector, '_extract_and_index', extract)
     return row, writes, token, fetch, extract, fake_redis
 
@@ -89,10 +89,10 @@ async def test_concurrent_sync_calls_are_serialized_atomically(connection):
     started = asyncio.Event()
     release = asyncio.Event()
 
-    async def slow_fetch(tok, x_user_id, since_id):
+    async def slow_fetch(tok, x_user_id, since_id, pagination_token=None):
         started.set()
         await release.wait()
-        return []
+        return [], None
 
     fetch.side_effect = slow_fetch
 
@@ -135,9 +135,9 @@ async def test_long_running_sync_renews_redis_lease_and_sync_started_at(connecti
     original_interval = x_connector._SYNC_LOCK_RENEW_INTERVAL_SECONDS
     x_connector._SYNC_LOCK_RENEW_INTERVAL_SECONDS = 0.01
 
-    async def slow_fetch(tok, x_user_id, since_id):
+    async def slow_fetch(tok, x_user_id, since_id, pagination_token=None):
         await asyncio.sleep(0.035)
-        return []
+        return [], None
 
     fetch.side_effect = slow_fetch
     try:

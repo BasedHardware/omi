@@ -135,7 +135,6 @@ def _record_loops(monkeypatch, serving):
         '_supervise_archive_followup',
         '_supervise_staging_reap',
         '_supervise_fresh_guard',
-        '_supervise_followup_recent',
         '_supervise_backlog_heartbeat',
     ):
         monkeypatch.setattr(serving, name, loop(name))
@@ -232,7 +231,6 @@ async def test_serving_on_starts_every_loop_regardless_of_residual_switch(monkey
             '_supervise_artifact_cleanup',
             '_supervise_archive_followup',
             '_supervise_fresh_guard',
-            '_supervise_followup_recent',
             '_supervise_backlog_heartbeat',
         ]
     )
@@ -1462,6 +1460,20 @@ def _sweep_instance(store, lease_store=None):
     )
 
 
+@pytest.mark.asyncio
+async def test_idle_sweep_leader_needs_no_additional_followup_pass(monkeypatch, sweep_runtime):
+    monkeypatch.setenv('BATCH_PIPELINE_SWEEP_LEADER_ONLY', 'true')
+    leader = _sweep_instance(MemoryStore())
+    leader.projector.has_async_followups = False
+    await leader.reconcile_async(periodic=True, run_held_expiry=False)
+    leader.projector.sweep.assert_called_once()
+    leader.projector.start_followups.assert_not_awaited()
+
+    leader.projector.owes_followups = True
+    await leader.reconcile_async(periodic=True, run_held_expiry=False)
+    leader.projector.start_followups.assert_awaited_once_with(())
+
+
 def _leader_skips():
     from utils.batch_pipeline.metrics import PROJECTION_STOCK_PASSES
 
@@ -1470,9 +1482,8 @@ def _leader_skips():
 
 @pytest.fixture
 def sweep_runtime(monkeypatch):
-    from utils.batch_pipeline import followup_push, projection_drain
+    from utils.batch_pipeline import projection_drain
 
-    monkeypatch.setattr(followup_push, 'flush', AsyncMock())
     monkeypatch.setattr(projection_drain, '_recurring_sweep', 'serving')
     monkeypatch.setattr(projection_drain, '_sweep_lead', True)
     return projection_drain

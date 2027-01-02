@@ -125,7 +125,7 @@ def overlaps(path, match):
     if key == 'prefixMatch':
         value = value.rsplit('/', 1)[0] + '/**'  # include partial-segment prefixes
     if key == 'pathTemplateMatch':
-        value = re.sub(r'\{[^}]+\}', '*', value)
+        value = canonical_template(value)
     left, right = path.split('/'), value.split('/')
     for a, b in zip(left, right):
         if '**' in (a, b):
@@ -153,6 +153,83 @@ def may_route_to_go(rules, method, path):
                     or (key == 'pathTemplateMatch' and re.sub(r'\{[^}]+\}', '*', value) == path)):
                 return False
     return False
+
+
+def canonical_template(template):
+    return re.sub(r'\{[^}=]+(?:=(\*\*?))?\}', lambda m: m[1] or '*', template)
+
+
+def template_covers(template, path):
+    """Containment for whole-segment ALB templates, including a trailing catch-all."""
+    parts = path.split('/')
+    segments = canonical_template(template).split('/')
+    for i, segment in enumerate(segments):
+        if i >= len(parts):
+            return False
+        if segment == '**':
+            return i == len(segments) - 1
+        if segment == '*' and parts[i] not in ('', '**'):
+            continue
+        if segment != parts[i]:
+            return False
+    return len(segments) == len(parts)
+
+
+def guard_python(snapshot, python, reviewed=None):
+    """Require a fallback and reject unreviewed interception before that fallback."""
+    if not python:
+        raise ValueError('empty Python route dump')
+    matcher = canary._matcher(snapshot)
+    default = urlmap.default_target(matcher)
+    if default == {'service': canary.INCUMBENT}:
+        return {'default': 'backend'}
+    if default != {'service': canary.TARGET} or urlmap.mode(matcher) != 'route':
+        raise ValueError('unexpected api.omi.me default or matcher mode')
+
+    # A reviewed wave owns specific method/pattern pairs, never its entire prefix.
+    # Only grant those exceptions when its deployed predicates match the contract.
+    rules = sorted(matcher['routeRules'], key=lambda r: r['priority'])
+    approved = set()
+    active = set()
+    for rule in rules:
+        contract = (reviewed or {}).get(rule['priority'])
+        if contract and canary._to_apid(rule):
+            description, matches, keys = contract
+            if rule.get('description') == description and rule['matchRules'] == matches:
+                approved.update(keys)
+                active.add(rule['priority'])
+
+    def covered(method, path):
+        for rule in rules:
+            if canary._to_apid(rule):
+                # Reviewed routes can also contain a more specific reviewed Go route.
+                if rule['priority'] in active and (method, path) in approved:
+                    continue
+                for match in rule['matchRules']:
+                    methods = urlmap._methods(match)
+                    if (methods is None or method in methods) and overlaps(path, match):
+                        return False
+            elif rule.get('service'):
+                # A method guard can protect a literal from a later Go template.
+                # Query and other header guards leave some requests exposed.
+                for match in rule['matchRules']:
+                    methods = urlmap._methods(match)
+                    if (methods is not None and method not in methods) or urlmap._value_predicates(match):
+                        continue
+                    if match.get('fullPathMatch') == path and '*' not in path:
+                        return True
+                    if 'prefixMatch' in match and path.partition('*')[0].startswith(match['prefixMatch']):
+                        return True
+                    if 'pathTemplateMatch' in match and template_covers(match['pathTemplateMatch'], path):
+                        return True
+        return False
+
+    missing = sorted({f"{r['method']} {r['path']}" for r in python
+                      if not covered(r['method'], pattern(r['path']))})
+    if missing:
+        raise ValueError('Release must check apid waves and Python exceptions before promotion. '
+                         'Uncovered routes: ' + ', '.join(missing))
+    return {'default': 'apid', 'checked': len(python)}
 
 
 def verified_source(snapshot, apid, python):

@@ -13,6 +13,7 @@ from models.app import (
     redact_app_credentials,
     sent_app_fields,
 )
+from models.app_access import legacy_access, requested_access
 from . import marketplace_drafts, redis_db
 from .redis_claims import claim_key
 from utils.observability.fallback import record_fallback
@@ -124,6 +125,12 @@ app_analytics_collection = 'plugins'
 testers_collection = 'testers'
 APP_SUBSCRIPTION_IDS_FIELD = 'paid_app_subscription_ids'
 _FIRESTORE_IN_LIMIT = 30
+
+
+def record_unattributed_app_checkout(session_id: str, app_id: str, *, firestore_client=None) -> None:
+    """One reconciliation record per paid Stripe session, without unverified buyer data."""
+    client = firestore_client or get_firestore_client()
+    client.collection('unattributed_app_checkouts').document(session_id).set({'app_id': app_id})
 
 
 def record_paid_app_subscription_id(uid: str, app_id: str, subscription_id: str) -> None:
@@ -642,7 +649,12 @@ def change_app_approval_status(app_id: str, approved: bool) -> Optional[Dict[str
         app = _typed_doc(snapshot)
         if app.get('has_draft') or is_creator_deletion_blocked_for_write(app.get('uid'), client=client, transaction=tx):
             return None
-        tx.update(ref, {'approved': approved, 'status': 'approved' if approved else 'rejected'})
+        changes: Dict[str, Any] = {'approved': approved, 'status': 'approved' if approved else 'rejected'}
+        if approved:
+            if app.get('private') is not False:
+                return None
+            changes['legacy_access'] = sorted(legacy_access(app) & requested_access(app))
+        tx.update(ref, changes)
         return app
 
     return change(client.transaction())

@@ -6166,6 +6166,11 @@
             "description": "Event title/summary",
             "title": "Title",
             "type": "string"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
           }
         },
         "required": [
@@ -39226,6 +39231,18 @@
               }
             ],
             "title": "Apple Reminder Id"
+          },
+          "base_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Updated At"
           },
           "completed": {
             "anyOf": [

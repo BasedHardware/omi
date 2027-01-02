@@ -370,6 +370,7 @@ USER_COLLECTIONS: dict[str, Export | str] = {
     'account_authority': _INTERNAL,
     'account_cutover': _INTERNAL,
     'account_operations': _RECEIPT,
+    'action_item_deletions': _RECEIPT,
     'agentVmMigrations': _INTERNAL,
     'audio_resend': _OUTBOX,
     'backfill_state': _INTERNAL,

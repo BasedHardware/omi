@@ -310,6 +310,7 @@ runs:
         # backend.config and sibling scripts, while runtime data stays in the
         # separately checked-out admitted source below.
         cp -a .workflow-source/backend "$control_source/backend"
+        cp -a .workflow-source/backend-go/deploy/apid "$control_source/apid"
         # runtime_image_contracts resolves declared deployment workflows from
         # its repository root, so preserve that immutable workflow surface
         # alongside the control scripts it validates.
@@ -335,6 +336,7 @@ runs:
         mkdir -p "$control_root"
         cp -a "$RUNNER_TEMP/backend-deploy-workflow-source/.github" "$workflow_root/.github"
         cp -a "$RUNNER_TEMP/backend-deploy-control-source/backend" "$control_root/backend"
+        cp -a "$RUNNER_TEMP/backend-deploy-control-source/apid" "$control_root/apid"
         cp -a "$RUNNER_TEMP/backend-deploy-control-source/.github" "$control_root/.github"
         rm -rf "$RUNNER_TEMP/backend-deploy-workflow-source"
         rm -rf "$RUNNER_TEMP/backend-deploy-control-source"
@@ -1860,6 +1862,25 @@ runs:
         if [[ " $SELECTED_CLOUD_RUN_SERVICES " == *" backend-integration "* ]]; then
           test "$(gcloud run services describe backend-integration --project=${{ inputs.project_id }} --region=${{ inputs.region }} --format='value(status.latestCreatedRevisionName)')" = "${{ steps.capture-backend-integration-revision.outputs.revision }}"
         fi
+
+    - name: Set up uv for production Python route inventory
+      if: ${{ inputs.runtime_env == 'prod' }}
+      uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
+      with:
+        version: "0.11.13"
+        enable-cache: false
+
+    - name: Require live Python route coverage before production traffic
+      if: ${{ inputs.runtime_env == 'prod' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        # Export from the admitted runtime checkout, enforce with workflow-owned controls.
+        chart="$GITHUB_WORKSPACE/.deploy-control/apid"
+        OMI_ROLE=all backend/scripts/openapi_runner.sh "$GITHUB_WORKSPACE/backend-go/tools/routeburndown/python_routes.py" > "$RUNNER_TEMP/python.json"
+        map="$(jq -er .urlMap "$chart/canary.json")"
+        gcloud compute url-maps describe "$map" --global --project based-hardware --format=json > "$RUNNER_TEMP/url-map.json"
+        python3 "$chart/wave_plan.py" guard-python "$RUNNER_TEMP/url-map.json" "$RUNNER_TEMP/python.json"
 
     - name: Stage integration-only traffic and persist verified hold
       if: ${{ (inputs.cloud_run_service == 'all' || inputs.cloud_run_service == 'backend-integration') && (inputs.integration_only == 'true') }}
