@@ -24,6 +24,7 @@ import asyncio
 import time
 
 import pytest
+from fastapi import HTTPException
 
 import routers.payment as payment
 from utils import apps as apps_utils
@@ -93,13 +94,28 @@ def test_an_invoice_with_no_subscription_is_left_alone(webhook):
     assert rearmed == []
 
 
-def test_an_unreadable_subscription_does_not_fail_the_webhook(webhook, monkeypatch):
+def test_an_unreadable_subscription_requests_retry(webhook, monkeypatch):
     rearmed = webhook(_invoice_event('invoice.paid', 'sub_1'), {'uid': 'user-1', 'app_id': 'app-1'})
 
     def _boom(sub_id):
         raise RuntimeError('stripe unavailable')
 
     monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', staticmethod(_boom))
+
+    with pytest.raises(HTTPException) as exc_info:
+        _run_webhook()
+
+    assert exc_info.value.status_code == 503
+    assert rearmed == []
+
+
+def test_a_missing_subscription_does_not_fail_the_webhook(webhook, monkeypatch):
+    rearmed = webhook(_invoice_event('invoice.paid', 'sub_1'), {'uid': 'user-1', 'app_id': 'app-1'})
+
+    def _missing(sub_id):
+        raise payment.stripe.error.InvalidRequestError('No such subscription', param=None, code='resource_missing')
+
+    monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', staticmethod(_missing))
 
     assert _run_webhook() == {"status": "success"}
     assert rearmed == []

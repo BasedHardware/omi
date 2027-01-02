@@ -3029,17 +3029,35 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                     subscription = await run_blocking(
                         stripe_executor, lambda: stripe.Subscription.retrieve(subscription_id)
                     )
-                except (stripe.error.APIConnectionError, stripe.error.RateLimitError, stripe.error.APIError) as error:
+                except Exception as error:
+                    if isinstance(error, stripe.error.InvalidRequestError) and error.code == 'resource_missing':
+                        logger.warning('Invoice subscription no longer exists in Stripe')
+                        return {"status": "success"}
                     # A transient read failure must be retried: a 200 here would drop a late
                     # renewal payment (grace restore) or a paid app renewal for good.
-                    raise HTTPException(503, f"Invoice subscription read: {type(error).__name__}") from None
+                    logger.error('Invoice subscription read failed: %s', type(error).__name__)
+                    raise HTTPException(
+                        status_code=503,
+                        detail=f"Invoice subscription read: {type(error).__name__}",
+                    ) from None
                 metadata = subscription.get('metadata') or {}
                 app_id = metadata.get('app_id')
                 uid = metadata.get('uid')
                 if app_id and uid:
                     if await _deletion_webhook_blocks_entitlement(uid, subscription_id):
                         return {"status": "success", "message": "Account deletion is in progress."}
-                    await run_blocking(db_executor, paid_app, app_id, uid, subscription.get('current_period_end'))
+                    try:
+                        await run_blocking(db_executor, paid_app, app_id, uid, subscription.get('current_period_end'))
+                    except Exception as error:
+                        logger.error(
+                            'Paid app entitlement renewal failed for app %s: %s',
+                            app_id,
+                            type(error).__name__,
+                        )
+                        raise HTTPException(
+                            status_code=503,
+                            detail=f"Paid app renewal: {type(error).__name__}",
+                        ) from None
                     logger.info(f"Paid app entitlement renewed for user {uid}. App: {app_id}")
                 if not app_id:
                     try:
@@ -3053,8 +3071,12 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                         raise HTTPException(503, f"Monthly switch void retry: {type(error).__name__}") from None
             except HTTPException:
                 raise
-            except Exception as e:
-                logger.error(f"Error renewing paid app entitlement for subscription {subscription_id}: {e}")
+            except Exception as error:
+                logger.error('Invoice paid webhook processing failed: %s', type(error).__name__)
+                raise HTTPException(
+                    status_code=503,
+                    detail=f"Invoice paid processing: {type(error).__name__}",
+                ) from None
 
     return {"status": "success"}
 
