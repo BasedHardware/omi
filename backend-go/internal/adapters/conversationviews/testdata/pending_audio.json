@@ -24,12 +24,6 @@
       "retry": "",
       "body": "{\"detail\":\"Conversation not found\"}"
     },
-    "disabled": {
-      "id": "ae2e1e6c-4579-53ac-b20a-d0c82740c33c",
-      "status": 404,
-      "retry": "",
-      "body": "{\"detail\":\"Conversation not found\"}"
-    },
     "read_failure": {
       "id": "ae2e1e6c-4579-53ac-b20a-d0c82740c33c",
       "status": 503,

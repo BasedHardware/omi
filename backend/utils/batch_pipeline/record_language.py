@@ -77,23 +77,20 @@ async def classify_wav(item, wav, guard):
     # Scan the original timeline, including gaps and speech strict VAD missed.
     # The worker's model VAD may hear speech outside the strict CPU spans.
     starts = [max(0, min(offset, len(pcm) - step)) for offset in range(0, len(pcm), step)]
-    speech_first = await speech_windows_only(item.owner_id)
-    if speech_first:
-        # speech_first_lid: a window without a second of strict speech has no language to prove, and near-silence
-        # reads as Japanese or Norwegian to the vendor; it must not refuse the whole unit to und.
-        starts = speech_starts(starts, spans, step)
-        if not starts:
-            return refused
+    # A window without a second of strict speech has no language to prove, and near-silence
+    # reads as Japanese or Norwegian to the vendor; it must not refuse the whole unit to und.
+    starts = speech_starts(starts, spans, step)
+    if not starts:
+        return refused
     # Overlap the final short tail, so it is not classified out of context.
     for start in starts:
         window = pcm[start : start + step]
-        if speech_first:
-            packed = b''.join(
-                pcm[max(start, int(span['start'] * 16000) * 2) : min(start + step, int(span['end'] * 16000) * 2)]
-                for span in spans
-            )
-            if len(packed) >= batch_language.SPEECH_FLOOR_SECONDS * 32000:
-                window = packed
+        packed = b''.join(
+            pcm[max(start, int(span['start'] * 16000) * 2) : min(start + step, int(span['end'] * 16000) * 2)]
+            for span in spans
+        )
+        if len(packed) >= batch_language.SPEECH_FLOOR_SECONDS * 32000:
+            window = packed
         probe = audio_unit(0, window).wav
         with server_text_send.sound_of(item.owner_id):
             vendor = await run_blocking(record_language_executor, classify_probe, probe, guard)
@@ -108,13 +105,6 @@ async def classify_wav(item, wav, guard):
         'stt_language_confidence': confidence,
         'stt_language_windows': windows,
     }
-
-
-async def speech_windows_only(owner_id) -> bool:
-    from config import reliability_experiments
-
-    await reliability_experiments.warm(owner_id, reliability_experiments.SPEECH_FIRST_LID_FLAG_KEY)
-    return reliability_experiments.enabled(reliability_experiments.SPEECH_FIRST_LID_FLAG_KEY, owner_id)
 
 
 def speech_starts(starts, spans, step):

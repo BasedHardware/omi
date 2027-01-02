@@ -27,12 +27,10 @@ class ClaimRedis(fakeredis.FakeRedis):
 
 @pytest.fixture
 def wake_lane(lane, monkeypatch):  # noqa: F811
-    from config import reliability_experiments
     from database import batch_pipeline_projection_claim as claims
     from utils.batch_pipeline import commit_to_text, commit_wake
 
     monkeypatch.setenv('BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED', 'true')
-    monkeypatch.setenv(reliability_experiments.ENV, 'commit_wake')
     redis = ClaimRedis()
     monkeypatch.setattr(claims, '_redis_client', lambda: redis)
     monkeypatch.setattr(commit_wake, '_wakes', None)
@@ -42,11 +40,11 @@ def wake_lane(lane, monkeypatch):  # noqa: F811
     return lane
 
 
-def written(lane, path, cohort='on'):
+def written(lane, path):
     """Speech writes observed so far for one path of the commit-to-text series."""
     for metric in lane.commit_to_text.COMMIT_TO_TEXT.collect():
         for sample in metric.samples:
-            if sample.name.endswith('_count') and sample.labels == {'path': path, 'cohort': cohort}:
+            if sample.name.endswith('_count') and sample.labels == {'path': path}:
                 return int(sample.value)
     return 0
 
@@ -155,7 +153,7 @@ def test_the_serving_wake_retries_a_busy_claim_and_then_writes(wake_lane, monkey
             sleep=sleep,
         )
         monkeypatch.setattr(lane.commit_wake, '_wakes', coalescer)
-        assert lane.commit_wake.request([lane.uid]) == 1
+        assert await lane.commit_wake.request([lane.uid]) == 1
         for _ in range(3000):
             if coalescer.pending() == 0:
                 break
@@ -201,7 +199,7 @@ def test_a_claim_held_past_every_retry_leaves_the_row_for_the_sweep(wake_lane, m
             sleep=sleep,
         )
         monkeypatch.setattr(lane.commit_wake, '_wakes', coalescer)
-        lane.commit_wake.request([lane.uid])
+        await lane.commit_wake.request([lane.uid])
         for _ in range(3000):
             if coalescer.pending() == 0:
                 break

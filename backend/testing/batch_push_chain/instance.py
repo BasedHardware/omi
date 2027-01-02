@@ -35,8 +35,7 @@ Harness-only additions, none of them in the product's path:
   ``/harness/state``, and ``GET /harness/attempts``: every follow-up attempt of a planned unit this
   process started, with its source and outcome.
 
-The scan pace of a world (rule batch_scan_pace) is not set here: ``common.connect`` answers it as the
-rule's payload, the way the flag store would.
+The scan pace of a world is not set here: ``common.connect`` sets it.
 
 Usage: python -m testing.batch_push_chain.instance <config.json>   (or forked by ``zygote``)
 """

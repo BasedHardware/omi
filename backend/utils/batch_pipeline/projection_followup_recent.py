@@ -2,7 +2,7 @@
 
 The follow-up discovery cursor pages every unfinished row (``persisted`` or ``ready``) in commit
 order, on every serving process. Almost all of that stock is old: rows of uploads that cannot close
-yet. Pacing the cursor (rule ``batch_scan_pace`` or its setting) makes that stock cheap to carry, but
+yet. Pacing the cursor (``push_pace``) makes that stock cheap to carry, but
 the cursor is also the only thing that finds a follow-up a process lost (killed while it held the
 reminder in memory), and a paced cursor finds it hours later.
 
@@ -130,7 +130,7 @@ def count_rows(outcome: str, rows: int = 1) -> None:
 
 
 def rule_on() -> bool:
-    """Rule batch_followup_recent_read admits every account: one switch per process, like the scan pace."""
+    """Rule batch_followup_recent_read admits every account: one switch per process."""
     return reliability_experiments.enabled_for_everyone(reliability_experiments.BATCH_FOLLOWUP_RECENT_READ_FLAG_KEY)
 
 

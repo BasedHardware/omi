@@ -1,5 +1,5 @@
 # LIFECYCLE: permanent
-"""The gone-head skip and the head-wait timer of rule commit_wake through real Store transactions (sim + Firestore emulator).
+"""The gone-head skip and the head-wait timer through real Store transactions (sim + Firestore emulator).
 
 A ready result behind earlier units that cannot get a result within the head wait commits at once
 (the skip), and a refused commit leaves the instant its wait ends (the timer). These proofs run the production Scheduler, OrderedMerge and Store transaction
@@ -25,10 +25,8 @@ pytest_plugins = ['tests.conftest']
 
 import pytest
 
-from config import reliability_experiments
 from config.batch_pipeline import MERGE_GONE_HEAD_SECONDS
 from testing.store_fixtures import store_backend  # noqa: F401
-from utils.batch_pipeline import merge_wait
 from utils.batch_pipeline.contracts import Priority, WorkItem, WorkResult
 from utils.batch_pipeline.merge import STALE_HEAD_SWITCH, OrderedMerge
 from utils.batch_pipeline.scheduler import Scheduler
@@ -36,23 +34,14 @@ from utils.batch_pipeline.scheduler import Scheduler
 pytestmark = pytest.mark.integration
 NOW = 3_000_000.0
 W = 3  # Shorter than the scheduler's first retry backoff (5 s): a failed unit is "not due" within it.
-# The two parts of rule commit_wake that act in the merge; ``on`` switches them one by one.
-SKIP = 'skip_on'
-TIMER = 'timer_on'
 
 
 @pytest.fixture
 def h(store_backend, monkeypatch):  # noqa: F811
     # Promotion of due retry heads is its own rule with its own proof; keep heads where the scenario put them.
     monkeypatch.setenv(STALE_HEAD_SWITCH, 'false')
-    monkeypatch.delenv(reliability_experiments.ENV, raising=False)
     store_backend.seed_user('owner')
     return store_backend
-
-
-def on(monkeypatch, *names):
-    for part in (SKIP, TIMER):
-        monkeypatch.setattr(merge_wait, part, lambda owner_id, admitted=part in names: admitted)
 
 
 def work(h, segment, capture):
@@ -131,18 +120,7 @@ SCENARIOS = {'failed_backing_off': failed_head, 'lease_expired_long_ago': expire
 
 
 @pytest.mark.parametrize('name', sorted(SCENARIOS))
-def test_off_the_ready_result_waits_out_the_head_wait(h, name):
-    SCENARIOS[name](h)
-    merge = OrderedMerge(h.store, head_wait_seconds=W)
-    assert merge.commit_next(h.uid('owner'), NOW + 1) is None
-    assert merge.wait_due(h.uid('owner')) is None
-    entry = merge.commit_next(h.uid('owner'), NOW + W)
-    assert entry['segment_id'] == 'b' and entry['head_wait_bypass'] is True and 'gone_head_skip' not in entry
-
-
-@pytest.mark.parametrize('name', sorted(SCENARIOS))
-def test_on_the_ready_result_commits_at_once(h, monkeypatch, name):
-    on(monkeypatch, SKIP)
+def test_the_ready_result_commits_at_once(h, name):
     SCENARIOS[name](h)
     merge = OrderedMerge(h.store, head_wait_seconds=W)
     entry = merge.commit_next(h.uid('owner'), NOW + 0.5)
@@ -152,8 +130,7 @@ def test_on_the_ready_result_commits_at_once(h, monkeypatch, name):
     assert merge.commit_next(h.uid('owner'), NOW + 0.6) is None
 
 
-def test_on_the_passed_unit_runs_later_and_appends_late(h, monkeypatch):
-    on(monkeypatch, SKIP)
+def test_the_passed_unit_runs_later_and_appends_late(h):
     queue, due_at = failed_head(h)
     merge = OrderedMerge(h.store, head_wait_seconds=W)
     assert merge.commit_next(h.uid('owner'), NOW + 0.5)['segment_id'] == 'b'
@@ -164,8 +141,7 @@ def test_on_the_passed_unit_runs_later_and_appends_late(h, monkeypatch):
     assert late['segment_id'] == 'a' and late['late_capture'] is True and late['previous_segment_id'] == 'b'
 
 
-def test_on_a_unit_on_a_gpu_now_keeps_the_wait(h, monkeypatch):
-    on(monkeypatch, SKIP)
+def test_a_unit_on_a_gpu_now_keeps_the_wait(h):
     queue = Scheduler(h.store)
     admit(h, queue, 'a', NOW - 500, NOW - 5)
     in_flight = lease(queue, 'a', NOW - 1)
@@ -180,8 +156,7 @@ def test_on_a_unit_on_a_gpu_now_keeps_the_wait(h, monkeypatch):
     assert not first.get('late_capture') and not second.get('late_capture')
 
 
-def test_on_a_privacy_fenced_conversation_still_refuses_the_commit(h, monkeypatch):
-    on(monkeypatch, SKIP)
+def test_a_privacy_fenced_conversation_still_refuses_the_commit(h):
     dead_head(h)
     h.customer.delete_conversation(h.uid('owner'), 'conv-b')
     merge = OrderedMerge(h.store, head_wait_seconds=W)
@@ -194,8 +169,7 @@ def test_on_a_privacy_fenced_conversation_still_refuses_the_commit(h, monkeypatc
     assert row(h, 'b')['state'] != 'committed'
 
 
-def test_timer_rule_reports_when_the_wait_ends(h, monkeypatch):
-    on(monkeypatch, TIMER)
+def test_the_timer_reports_when_the_wait_ends(h):
     queue = Scheduler(h.store)
     admit(h, queue, 'a', NOW - 500, NOW - 5)
     assert lease(queue, 'a', NOW - 1).item.segment_id == 'a'

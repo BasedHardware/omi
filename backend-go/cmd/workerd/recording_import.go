@@ -206,6 +206,9 @@ func countCandidate(totals map[string]int64, changed, apply bool, err error) err
 	case errors.Is(err, docstore.ErrOwnerDeleting):
 		// The fence refused this owner, so nothing was written for it.
 		totals["skipped_deleting"]++
+	case errors.Is(err, pushdrecord.ErrRecord):
+		// Guard runs before any write, so nothing was written for this candidate.
+		totals["skipped_record"]++
 	case err != nil:
 		return errors.New("recording maintenance stopped before completing page")
 	case changed:
