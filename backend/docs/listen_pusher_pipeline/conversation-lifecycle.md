@@ -61,19 +61,18 @@ up to one silence gap before its start, bounded by the previous End and the end 
 conversation. Its reach stops at its End or the start of a later row that begins at or after
 its last stored line, whichever comes first. If historical End records overlap, the earliest
 eligible End owns unclaimed speech. Equal Ends use conversation start and then ID as tie-breaks.
-Before creating a conversation from live words, the builder checks nearby derived conversations,
-any existing owner of the exact End (including a deleted owner), the target ID and its tombstone.
-An incomplete ownership read defers creation.
+Legacy recovery checks nearby rows, all owners of that End (even deleted ones), the target ID
+and its tombstone. Incomplete reads defer creation.
 
-A newly created live-word record keeps the last live-word time and up to 600 expected speech
-timestamps, without word text. Its final summary becomes due once the stored transcript reaches
-the last live word and covers all expected timestamps within the two-second recogniser tolerance.
-Silence between expected words needs no transcript. The builder clears those timestamps and
-the completion marker together, so replaying a chunk cannot schedule another final summary.
+Legacy rows keep the last live-word time and up to 600 speech timestamps without text.
+The final summary waits for stored speech through the last word, covering each timestamp
+within two seconds. Silence needs no transcript. Clearing the times and completion marker
+together prevents a replay from scheduling a second summary.
 
 ## End checkpoint
 
-An opted-in Finish sends the same UUIDv4 on the audio lane and in the HTTP End headers.
+[New builds](changes/2027-01-01-end-display-retirement.md) use ordinary Finish.
+Older builds can still send one UUIDv4 on both the audio lane and HTTP End headers.
 The ordered live frame flushes the current provider utterance and waits for the transcript
 write before returning `end_checkpoint_ack`. The next audio frame opens the successor
 recording. HTTP waits up to five seconds for live audio or thirty seconds for a sealed

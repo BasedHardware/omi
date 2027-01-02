@@ -42,7 +42,6 @@ from utils.conversations.processing_metrics import RETRYABLE_PROCESSING_RESPONSE
 from utils.conversations.v3 import (
     created,
     handoff,
-    live_tail,
     memory,
     pass_budget,
     policy,
@@ -1633,7 +1632,6 @@ async def test_summary_budget_yield_refunds_the_attempt_and_the_next_delivery_se
     row = owed_row()
     key = ('users', UID, 'conversations', row['id'])
     strict.rows[key] = {**row, 'v3_process_attempts': 1, 'v3_process_fingerprint': writers.processing_hash(row)}
-    monkeypatch.setattr(live_tail, 'for_conversation', lambda *_: ('', None, None))
     monkeypatch.setattr(summary_wake, 'publish', lambda *_: None)
     monkeypatch.setattr(created, 'deliver', AsyncMock())
     now = 0.0
@@ -1671,7 +1669,6 @@ async def test_unavailable_markers_exhaust_the_summary_budget_in_the_drain(monke
     delivered = MagicMock()
     monkeypatch.setattr(route.wake_attribution, 'delivered', delivered)
     monkeypatch.setattr(service, 'pending_processing', lambda uid: [strict.rows[key]])
-    monkeypatch.setattr(live_tail, 'for_conversation', lambda *_: ('', None, None))
     monkeypatch.setattr(created, 'deliver', AsyncMock())
     notes = MagicMock(side_effect=ConversationMarkersUnavailable('down'))
     monkeypatch.setattr(processor, 'process_conversation', notes)
@@ -1705,7 +1702,6 @@ async def test_unavailable_markers_leave_backfill_to_its_own_retry_budget(monkey
     row = owed_row(backfilled=True, v3_backfill_process_pending=True, v3_process_attempts=1)
     key = ('users', UID, 'conversations', row['id'])
     strict.rows[key] = row
-    monkeypatch.setattr(live_tail, 'for_conversation', lambda *_: ('', None, None))
     monkeypatch.setattr(processor, 'process_conversation', MagicMock(side_effect=ConversationMarkersUnavailable()))
     body = route.ReconcileRequest(uid=UID, stage='summary', cid=row['id'])
     response = await route.reconcile(body, request_, _retry=0)
@@ -1722,7 +1718,6 @@ async def test_retry_response_off_restores_marker_propagation_and_refund(monkeyp
     row = owed_row()
     key = ('users', UID, 'conversations', row['id'])
     strict.rows[key] = {**row, 'v3_process_attempts': 1, 'v3_process_fingerprint': writers.processing_hash(row)}
-    monkeypatch.setattr(live_tail, 'for_conversation', lambda *_: ('', None, None))
     monkeypatch.setattr(summary_wake, 'publish', lambda *_: None)
 
     def notes(*_args, **_kwargs):
@@ -1833,7 +1828,6 @@ async def test_direct_summary_settles_quiet_repair_past_sweep_limit(monkeypatch,
     assert quiet_late.sweep_age(row, now) > quiet_late.SWEEP_MAX_AGE
     key = ('users', UID, 'conversations', row['id'])
     strict.rows[key] = row
-    monkeypatch.setattr(live_tail, 'for_conversation', lambda *_: ('', None, None))
     monkeypatch.setattr(summary_wake, 'publish', lambda *_: None)
     monkeypatch.setattr(service, 'enqueue_memory', MagicMock())
     monkeypatch.setattr(created, 'deliver', AsyncMock())

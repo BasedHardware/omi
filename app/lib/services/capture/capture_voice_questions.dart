@@ -90,9 +90,8 @@ extension _CaptureVoiceQuestions on CaptureController {
   void _dispatchPendantButtonAction(
     PendantButtonAction action,
     String deviceId,
-    DeviceConnection? link, {
-    int? pendantEndPacket,
-  }) {
+    DeviceConnection? link,
+  ) {
     switch (action) {
       case PendantButtonAction.none:
         return;
@@ -128,7 +127,7 @@ extension _CaptureVoiceQuestions on CaptureController {
           PlatformManager.instance.analytics.omiDoubleTap(feature: 'process_conversation');
           HapticFeedback.lightImpact(); // The tap's only feedback on the phone until the processing row.
           unawaited(
-            forceProcessingCurrentConversation(manualFinish: true, pendantEndPacket: pendantEndPacket).catchError(
+            forceProcessingCurrentConversation(manualFinish: true).catchError(
               (Object error, StackTrace stack) => _reportDetachedCaptureError(
                 'capture_process_now',
                 error,

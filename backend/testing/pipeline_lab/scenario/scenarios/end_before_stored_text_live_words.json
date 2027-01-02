@@ -1,8 +1,8 @@
 {
   "name": "end_before_stored_text_live_words",
-  "description": "The owner presses End 10 s into a capture and sends 20 live words. The ended conversation appears on Home while waiting for transcription. When the transcript lands 150 s later, it joins the same conversation and that row gets its first notes and memory pass.",
+  "description": "Legacy stored End. The owner presses End 10 s into a capture and sends 20 live words. The ended conversation appears on Home while waiting for transcription. When the transcript lands 150 s later, it joins the same conversation and that row gets its first notes and memory pass.",
   "env": {
-    "OMI_RELIABILITY_EXPERIMENTS": "end_open_conversation,vendor_recognizer_on_opened_app,live_words_cascade"
+    "OMI_RELIABILITY_EXPERIMENTS": "end_open_conversation"
   },
   "origins": [
     {

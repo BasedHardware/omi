@@ -166,7 +166,6 @@ void main() {
       preview: live,
       vendor: vendor,
       visibility: state,
-      enabled: () => false,
       fallbackActive: () => capture.liveWordsFallbackActive,
       language: () => 'en',
       log: (_, fields) {},
@@ -493,7 +492,6 @@ void main() {
         preview: live,
         vendor: VendorLiveWords(
             onLines: live.onVendorLines, connect: (_) => throw StateError('opened a display connection')),
-        enabled: () => false,
         language: () => 'en',
         lifecycleState: () => AppLifecycleState.resumed,
       )..start();

@@ -7,12 +7,21 @@ from uuid import uuid4
 
 import pytest
 
+from config.end_checkpoint import UPLOAD_FIELD
 from utils.conversations import end_checkpoint as checkpoint
 
 
 @pytest.fixture(autouse=True)
 def enable_checkpoints(monkeypatch):
     monkeypatch.setenv('END_CHECKPOINT_ENABLED', 'true')
+
+
+def test_released_client_id_still_honors_the_server_kill_switch(monkeypatch):
+    end_id = str(uuid4())
+    assert checkpoint.identifier(None) is None
+    assert checkpoint.identifier(end_id) == end_id
+    monkeypatch.setenv('END_CHECKPOINT_ENABLED', 'false')
+    assert checkpoint.identifier(end_id) is None
 
 
 class Receipts:
@@ -144,7 +153,8 @@ def test_batch_requires_commit_to_the_target(monkeypatch):
 
     client = Mock()
     monkeypatch.setattr(redis_db, 'request_deadline_redis_client', lambda: client)
-    job = dict(uid='owner', end_id=str(uuid4()), target_conversation_id='ending', end_through_s=10)
+    upload = {'end_checkpoint': {'end_id': str(uuid4()), 'end_through_s': 10}}
+    job = dict(uid='owner', target_conversation_id='ending', **upload[UPLOAD_FIELD])
     result = dict(total_segments=1, failed_segments=0, errors=[], outcome='success')
     checkpoint.batch_completed(job, dict(result, updated_memories=['other']), 1)
     client.set.assert_not_called()

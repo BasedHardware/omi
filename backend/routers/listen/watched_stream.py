@@ -44,7 +44,6 @@ from utils.stt.streaming import STTService
 logger = logging.getLogger(__name__)
 
 EXPERIMENT = 'instant_live_text'
-SUPERSEDED_BY = 'vendor_recognizer_on_opened_app'
 PROVIDER = STTService.soniox.value
 # The app repeats its report every 60 s. A visible report older than this is not trusted to still be true.
 STALE_REPORT_SECONDS = 150.0
@@ -97,9 +96,6 @@ def admitted(receiver: Any) -> bool:
     uid = _uid(receiver)
     return bool(
         reliability_experiments.enabled(EXPERIMENT, uid)
-        # Under vendor_recognizer_on_opened_app the phone already has a display stream of its own
-        # (routers/listen/live_words.py) on every screen; a second one here would bill the same audio twice.
-        and not reliability_experiments.enabled(SUPERSEDED_BY, uid)
         and batch_only_live_path(host)
         and owned(getattr(host, 'batch_record_capture', None) or {})
         and getattr(getattr(host, 'client_device_context', None), 'platform', None) in {'ios', 'android'}

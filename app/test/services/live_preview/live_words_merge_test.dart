@@ -4,7 +4,7 @@ import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_engine.dart';
 import 'package:omi/services/live_preview/live_words_merge.dart';
 
-// Reliability experiment vendor_recognizer_on_opened_app: the phone's own recogniser comes first; the
+// Display fallback: the phone's own recogniser comes first; the
 // vendor's words show only for stretches of audio the phone's recogniser has nothing for.
 
 final t0 = DateTime.utc(2026, 11, 25, 12);

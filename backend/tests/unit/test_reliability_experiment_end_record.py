@@ -2,7 +2,7 @@
 
 Off (the default) nothing is kept with an End, the builder reads no End for this and plans exactly as
 before. On, the pass an End wakes writes the ended conversation from that End's live words (they arrive
-only with ``live_words_cascade``) when no conversation holds its speech, stored text that lands later
+from older builds) when no conversation holds its speech, stored text that lands later
 joins that same conversation, and its first landing owes one summary pass outside the one late rewrite.
 """
 
@@ -13,13 +13,11 @@ import pytest
 
 from config import reliability_experiments
 from database import conversations_v3_manual_cuts as cuts_db
-from utils.conversations.v3 import end_record, live_tail, planner, policy
+from utils.conversations.v3 import end_record, planner, policy
 
 NOW = datetime(2026, 12, 1, 20, 54, 50, tzinfo=timezone.utc)
 END = NOW + timedelta(seconds=9)
 ON = 'end_open_conversation'
-# The live words themselves are accepted, stored and read by the summary only under these two.
-WITH_WORDS = ON + ',live_words_cascade,vendor_recognizer_on_opened_app'
 RECORDING = {'language': 'en', 'source': 'omi', 'data_protection_level': 'enhanced', 'private_cloud_sync_enabled': True}
 
 
@@ -132,47 +130,15 @@ def test_two_ends_get_a_row_each_and_a_repeat_of_one_does_not():
     assert [row[planner.CUT_FIELD] for row in end_record.rows('u', [end(), second, end()], [], {})] == [END, later]
 
 
-def test_off_nothing_is_kept_with_an_end_and_nothing_is_read(off, monkeypatch):
-    note, read = Mock(), Mock()
-    monkeypatch.setattr(cuts_db, 'note_recording', note)
+def test_off_no_legacy_ends_are_read(off, monkeypatch):
+    read = Mock()
     monkeypatch.setattr(cuts_db, 'recent_with_words', read)
-    end_record.note_recording('u', 'cut-1', {'recording': True, **RECORDING}, {'v': 1, 'lines': []})
     assert end_record.load('u', END) == []
-    note.assert_not_called()
     read.assert_not_called()
 
 
-def test_on_the_end_keeps_the_recording_attributes_a_conversation_is_built_with(on, monkeypatch):
-    note = Mock()
-    monkeypatch.setattr(cuts_db, 'note_recording', note)
-    row = {'recording': True, 'id': 'rec', 'transcript_segments': 'blob', 'status': 'in_progress', **RECORDING}
-    end_record.note_recording('u', 'cut-1', row, {'v': 1, 'lines': []})
-    note.assert_called_once_with('u', 'cut-1', RECORDING)
-
-
-@pytest.mark.parametrize(
-    'cut_id, row, tail',
-    [
-        (None, {'recording': True}, {'v': 1}),  # the End was not stored
-        ('cut-1', {'recording': True}, None),  # it carries no live words
-        ('cut-1', None, {'v': 1}),  # no listening session
-        ('cut-1', {'recording': False}, {'v': 1}),  # a legacy row, not a recording
-        ('cut-1', {'recording': True, 'is_locked': True}, {'v': 1}),
-        ('cut-1', {'recording': True, 'uses_custom_stt': True}, {'v': 1}),
-        ('cut-1', {'recording': True, 'discarded': True}, {'v': 1}),
-    ],
-)
-def test_on_nothing_is_kept_when_there_is_no_record_to_build(on, monkeypatch, cut_id, row, tail):
-    note = Mock()
-    monkeypatch.setattr(cuts_db, 'note_recording', note)
-    end_record.note_recording('u', cut_id, row, tail)
-    note.assert_not_called()
-
-
-def test_on_the_end_never_fails_on_this_write_and_the_pass_never_fails_on_the_read(on, monkeypatch):
-    monkeypatch.setattr(cuts_db, 'note_recording', Mock(side_effect=RuntimeError('store down')))
+def test_the_pass_never_fails_on_the_read(on, monkeypatch):
     monkeypatch.setattr(cuts_db, 'recent_with_words', Mock(side_effect=RuntimeError('store down')))
-    end_record.note_recording('u', 'cut-1', {'recording': True}, {'v': 1})
     assert end_record.load('u', END) == []
 
 
@@ -482,14 +448,6 @@ def test_no_created_delivery_for_a_listed_conversation_under_the_word_minimum(re
     done = {**record_row(v3_notes_written=True), policy.END_RECORD: False, 'home_hidden': False}
     assert policy.created_eligible({**done, 'home_hidden_reason': 'conversation'}) is True
     assert policy.created_eligible({**done, 'home_hidden_reason': reason}) is False
-
-
-def test_the_summary_reads_the_records_live_words(monkeypatch):
-    monkeypatch.setenv(reliability_experiments.ENV, WITH_WORDS)
-    row = record_row()
-    monkeypatch.setattr(cuts_db, 'tail', Mock(return_value=words((3, 5), (5, 8))))
-    text, used, since = live_tail.for_conversation('u', row, now=END + timedelta(seconds=5))
-    assert text == 'one two three\none two three' and used == 6 and since == NOW + timedelta(seconds=3)
 
 
 def test_the_landing_that_reaches_the_last_live_word_completes_the_transcript():

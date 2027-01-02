@@ -121,22 +121,13 @@ class _LiveConversationEndButtonState extends State<LiveConversationEndButton> {
   // Failure count when a successful close latched End; a later unsuccessful settlement releases it.
   int? _latchedFailures;
 
-  // Experimental design: the wait shown on the button, and the live words kept on screen meanwhile.
   late final EndWait _wait = EndWait(() {
     if (mounted) setState(() {});
   });
-  VoidCallback? _releaseWords;
-
-  void _letWordsGo() {
-    _releaseWords?.call();
-    _releaseWords = null;
-  }
 
   @override
   void dispose() {
     _wait.cancel();
-    // The page is gone: an accepted End may now hide the words it showed.
-    _letWordsGo();
     super.dispose();
   }
 
@@ -193,7 +184,6 @@ class _LiveConversationEndButtonState extends State<LiveConversationEndButton> {
       final setEndSuppressed = widget.onEndSuppressionChanged;
       setEndSuppressed?.call(true);
       if (design) {
-        _releaseWords ??= capture.livePreview?.holdEndCut();
         _wait.start(onUnlock: () {
           _ended = false;
           if (mounted) setEndSuppressed?.call(false);
@@ -239,7 +229,6 @@ class _LiveConversationEndButtonState extends State<LiveConversationEndButton> {
           _ended = false;
           setEndSuppressed?.call(false);
           _wait.stop();
-          _letWordsGo();
         } else {
           _latchedFailures = failuresAtTap;
         }

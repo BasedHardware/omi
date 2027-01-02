@@ -1,6 +1,6 @@
-"""Experiment ``vendor_recognizer_on_opened_app``: the display-only ``/v4/live-words`` connection.
+"""The display-only ``/v4/live-words`` connection.
 
-Off (the default) the endpoint refuses before accepting. On, audio the phone sends is forwarded to
+Only eligible fallback clients are admitted. Audio the phone sends is forwarded to
 Soniox in order (what arrived during the dial first), the provider's words come back as lines timed in
 seconds of audio from the connection's first frame, a second connection from the same app install
 replaces the first. Silence closes only the provider stream: the phone's connection stays open and the
@@ -22,7 +22,6 @@ from config import reliability_experiments
 from routers.listen import live_words as module
 from routers.listen import watched_stream
 
-EXPERIMENT = 'vendor_recognizer_on_opened_app'
 FRAME = b'\x01\x00' * 1600  # 100 ms
 
 
@@ -62,7 +61,11 @@ class Phone:
 @pytest.fixture
 def h(monkeypatch):
     monkeypatch.setattr(module, 'get_async_redis_client', AsyncMock(return_value=FakeAsyncRedis()))
-    monkeypatch.setenv(reliability_experiments.ENV, EXPERIMENT)
+    monkeypatch.setattr(module, 'check_rate_limit', Mock(return_value=(True, 19, 0)))
+    monkeypatch.setattr(module, 'local_preview_batch_owned', lambda uid: True)
+    monkeypatch.setattr(module, 'get_user_private_cloud_sync_enabled', lambda uid: True)
+    monkeypatch.setattr(module, 'has_transcription_credits', lambda uid: True)
+    monkeypatch.setattr(module, 'is_byok_active', lambda uid: False)
     monkeypatch.setattr(module, 'RECEIVE_POLL_SECONDS', 0.02)
     module._sessions.clear()
     raw = SimpleNamespace(send=Mock(return_value=True), finish=Mock(), is_connection_dead=False)
@@ -89,7 +92,6 @@ def word(text, start, end, speaker='SPEAKER_00'):
 
 async def test_off_refuses_before_accepting(monkeypatch, h):
     monkeypatch.setenv('DISPLAY_ONLY_LIVE_WORDS_FALLBACK_ENABLED', 'false')
-    monkeypatch.delenv(reliability_experiments.ENV, raising=False)
     phone = Phone()
     with pytest.raises(WebSocketException) as refused:
         await module.run_live_words(phone, 'owner', language='en', sample_rate=16000, codec='pcm16')
@@ -146,6 +148,9 @@ async def test_words_become_lines_with_word_times_and_text_is_never_logged(h, ca
     phone.audio()
     await until(lambda: h.raw.send.call_count == 1)
     words = h.dial.call_args.args[0]
+    phone.inbox.put_nowait({'type': 'websocket.receive', 'text': '{"type":"end"}'})
+    phone.audio()
+    await until(lambda: h.raw.send.call_count == 2)
     words([word('Hello', 0.0, 0.4)])
     await until(lambda: len(phone.lines()) == 1)
     words([word('there.', 0.5, 0.9)])
@@ -448,7 +453,7 @@ async def test_audio_that_fell_out_of_the_dial_buffer_moves_the_line_clock_on(h,
     await asyncio.wait_for(task, timeout=1)
 
 
-def test_the_page_only_stream_stands_down_while_this_experiment_is_on(monkeypatch):
+def test_page_only_stream_remains_available_for_instant_live_text(monkeypatch):
     host = SimpleNamespace(
         request=SimpleNamespace(uid='owner'),
         client_device_context=SimpleNamespace(platform='ios'),
@@ -461,8 +466,6 @@ def test_the_page_only_stream_stands_down_while_this_experiment_is_on(monkeypatc
     receiver = SimpleNamespace(host=host)
     monkeypatch.setenv(reliability_experiments.ENV, 'instant_live_text')
     assert watched_stream.admitted(receiver)
-    monkeypatch.setenv(reliability_experiments.ENV, f'instant_live_text,{EXPERIMENT}')
-    assert not watched_stream.admitted(receiver)
 
 
 async def test_idle_closed_stream_reopens_before_the_frame_counts_as_sent(monkeypatch, h):
@@ -504,19 +507,8 @@ async def test_failed_reopen_returns_held_audio_to_the_next_stream_before_finish
     await asyncio.wait_for(task, timeout=1)
 
 
-@pytest.fixture
-def fallback(h, monkeypatch):
-    monkeypatch.setattr(module.reliability_experiments, 'enabled', lambda *args: False)
-    monkeypatch.setattr(module, 'check_rate_limit', Mock(return_value=(True, 19, 0)))
-    monkeypatch.setattr(module, 'local_preview_batch_owned', lambda uid: True)
-    monkeypatch.setattr(module, 'get_user_private_cloud_sync_enabled', lambda uid: True)
-    monkeypatch.setattr(module, 'has_transcription_credits', lambda uid: True)
-    monkeypatch.setattr(module, 'is_byok_active', lambda uid: False)
-    return h
-
-
 @pytest.mark.parametrize('refusal', ['batch', 'private', 'credits', 'byok', 'custom', 'rate', 'redis', 'lookup'])
-async def test_fallback_refuses_before_dial(fallback, monkeypatch, refusal):
+async def test_fallback_refuses_before_dial(h, monkeypatch, refusal):
     phone = Phone()
     if refusal == 'batch':
         monkeypatch.setattr(module, 'local_preview_batch_owned', lambda uid: False)
@@ -539,11 +531,11 @@ async def test_fallback_refuses_before_dial(fallback, monkeypatch, refusal):
     assert error.value.code == 1008
     module.check_rate_limit.assert_called_once_with('owner', 'live_words:v4', 20, 300)
     assert not phone.accepted
-    fallback.dial.assert_not_awaited()
+    h.dial.assert_not_awaited()
 
 
 @pytest.mark.parametrize('frame_samples', [320, 320, 160], ids=['opusFS320', 'opus-20ms', 'opus-10ms'])
-async def test_header_stripped_opus_round_trip_and_fallback_kill(fallback, monkeypatch, frame_samples):
+async def test_header_stripped_opus_round_trip_and_fallback_kill(h, monkeypatch, frame_samples):
     import sys
 
     # Protected macOS hook processes strip DYLD_* before Python starts.
@@ -572,10 +564,10 @@ async def test_header_stripped_opus_round_trip_and_fallback_kill(fallback, monke
     before = module.DISPLAY_ONLY_CONNECTED._value.get()
     task = start(phone, codec='opus')
     phone.audio(packet[3:])
-    await until(lambda: fallback.raw.send.called, timeout=5)
+    await until(lambda: h.raw.send.called, timeout=5)
     session = module._sessions[('owner', module.device_key(phone))]
     assert session.undecodable == 0
-    assert len(fallback.raw.send.call_args.args[0]) == frame_samples * 2
+    assert len(h.raw.send.call_args.args[0]) == frame_samples * 2
     session.provider_opened_at -= 11
     await until(lambda: module.DISPLAY_ONLY_CONNECTED._value.get() >= before + 11)
     partial = module.DISPLAY_ONLY_CONNECTED._value.get()
@@ -588,7 +580,7 @@ async def test_header_stripped_opus_round_trip_and_fallback_kill(fallback, monke
         sink.assert_not_called()
 
 
-async def test_fallback_daily_limit_closes_active_session_and_refuses_reconnect(fallback, monkeypatch):
+async def test_fallback_daily_limit_closes_active_session_and_refuses_reconnect(h, monkeypatch):
     redis = FakeAsyncRedis()
     monkeypatch.setattr(module, 'get_async_redis_client', AsyncMock(return_value=redis))
     monkeypatch.setattr(module, 'FALLBACK_DAILY_MAX_SECONDS', 20)
@@ -596,7 +588,7 @@ async def test_fallback_daily_limit_closes_active_session_and_refuses_reconnect(
     phone = Phone()
     task = start(phone)
     phone.audio()
-    await until(lambda: fallback.raw.send.called)
+    await until(lambda: h.raw.send.called)
     session = module._sessions[('owner', module.device_key(phone))]
     session.provider_opened_at -= 21
     await asyncio.wait_for(task, timeout=2)
@@ -608,10 +600,10 @@ async def test_fallback_daily_limit_closes_active_session_and_refuses_reconnect(
     assert error.value.code == 1008
     assert error.value.reason == 'Daily limit reached'
     assert not reconnect.accepted
-    assert fallback.dial.await_count == 1
+    assert h.dial.await_count == 1
 
 
-async def test_fallback_short_sessions_accumulate_daily_budget_on_shutdown(fallback, monkeypatch):
+async def test_fallback_short_sessions_accumulate_daily_budget_on_shutdown(h, monkeypatch):
     redis = FakeAsyncRedis()
     monkeypatch.setattr(module, 'get_async_redis_client', AsyncMock(return_value=redis))
     monkeypatch.setattr(module, 'FALLBACK_DAILY_MAX_SECONDS', 20)
@@ -621,7 +613,7 @@ async def test_fallback_short_sessions_accumulate_daily_budget_on_shutdown(fallb
         phone = Phone(install=f'short-{idx}')
         task = start(phone)
         phone.audio()
-        await until(lambda: fallback.raw.send.call_count >= idx + 1)
+        await until(lambda: h.raw.send.call_count >= idx + 1)
         session = module._sessions[('owner', module.device_key(phone))]
         session.provider_opened_at -= 8
         phone.leave()
@@ -636,7 +628,7 @@ async def test_fallback_short_sessions_accumulate_daily_budget_on_shutdown(fallb
     assert not third.accepted
 
 
-async def test_fallback_daily_budget_redis_read_error_fails_closed(fallback, monkeypatch):
+async def test_fallback_daily_budget_redis_read_error_fails_closed(h, monkeypatch):
     redis = FakeAsyncRedis()
     real_eval = redis.eval
 
@@ -653,10 +645,10 @@ async def test_fallback_daily_budget_redis_read_error_fails_closed(fallback, mon
         await start(phone)
     assert error.value.code == 1013
     assert not phone.accepted
-    fallback.dial.assert_not_awaited()
+    h.dial.assert_not_awaited()
 
 
-async def test_fallback_daily_budget_charge_error_stops_session_fail_closed(fallback, monkeypatch):
+async def test_fallback_daily_budget_charge_error_stops_session_fail_closed(h, monkeypatch):
     redis = FakeAsyncRedis()
     real_eval = redis.eval
     reserve_calls = 0
@@ -675,14 +667,14 @@ async def test_fallback_daily_budget_charge_error_stops_session_fail_closed(fall
     phone = Phone()
     task = start(phone)
     phone.audio()
-    await until(lambda: fallback.raw.send.called)
+    await until(lambda: h.raw.send.called)
     session = module._sessions[('owner', module.device_key(phone))]
     session.provider_opened_at -= 12
     await asyncio.wait_for(task, timeout=2)
     assert phone.closed == (1013, 'budget_unavailable')
 
 
-async def test_fallback_admit_rejects_when_reserve_would_exceed_cap(fallback, monkeypatch):
+async def test_fallback_admit_rejects_when_reserve_would_exceed_cap(h, monkeypatch):
     redis = FakeAsyncRedis()
     key = module._fallback_daily_key('owner')
     await redis.set(key, '3595')
@@ -695,10 +687,10 @@ async def test_fallback_admit_rejects_when_reserve_would_exceed_cap(fallback, mo
     assert error.value.reason == 'Daily limit reached'
     assert not phone.accepted
     assert float(await redis.get(key)) == 3595.0
-    fallback.dial.assert_not_awaited()
+    h.dial.assert_not_awaited()
 
 
-async def test_fallback_short_provider_streams_charge_before_shutdown(fallback, monkeypatch):
+async def test_fallback_short_provider_streams_charge_before_shutdown(h, monkeypatch):
     redis = FakeAsyncRedis()
     monkeypatch.setattr(module, 'get_async_redis_client', AsyncMock(return_value=redis))
     monkeypatch.setattr(module, 'FALLBACK_DAILY_MAX_SECONDS', 15)
@@ -710,7 +702,7 @@ async def test_fallback_short_provider_streams_charge_before_shutdown(fallback, 
     task = start(phone)
     for expected_streams in (1, 2):
         phone.audio()
-        await until(lambda: fallback.dial.await_count >= expected_streams)
+        await until(lambda: h.dial.await_count >= expected_streams)
         session = module._sessions[('owner', module.device_key(phone))]
         await until(lambda: session.provider_opened_at is not None)
         # Each provider stream is <10s and retires via provider_idle while the WebSocket stays open.
@@ -721,26 +713,3 @@ async def test_fallback_short_provider_streams_charge_before_shutdown(fallback, 
 
     await asyncio.wait_for(task, timeout=2)
     assert phone.closed == (1008, 'daily_limit')
-
-
-async def test_experiment_mode_also_enforces_daily_limit(h, monkeypatch):
-    redis = FakeAsyncRedis()
-    monkeypatch.setattr(module, 'get_async_redis_client', AsyncMock(return_value=redis))
-    monkeypatch.setattr(module, 'FALLBACK_DAILY_MAX_SECONDS', 20)
-
-    phone = Phone()
-    task = start(phone)
-    phone.audio()
-    await until(lambda: h.raw.send.called)
-    session = module._sessions[('owner', module.device_key(phone))]
-    assert not session.fallback_mode
-    session.provider_opened_at -= 21
-    await asyncio.wait_for(task, timeout=2)
-    assert phone.closed == (1008, 'daily_limit')
-
-    reconnect = Phone(install='exp-second')
-    with pytest.raises(WebSocketException) as error:
-        await start(reconnect)
-    assert error.value.code == 1008
-    assert error.value.reason == 'Daily limit reached'
-    assert not reconnect.accepted

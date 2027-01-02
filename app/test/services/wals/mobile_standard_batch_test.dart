@@ -368,14 +368,14 @@ void main() {
     expect(published.last.totalFrames, 1);
   });
 
-  test('a sealed prefix still awaiting publication prevents a batch checkpoint wait', () async {
+  test('End seals the open file while a prior seal awaits publication', () async {
     await enable();
     bool append() => buffer.append([1], uid: uid, codec: BleAudioCodec.opus, now: clock, recordingSessionId: 'capture');
     expect(append(), true);
     buffer.seal();
     clock = clock.add(const Duration(seconds: 1));
     expect(append(), true);
-    expect(lane.sealForEnd(endId: 'end', recordingId: 'capture'), false);
+    lane.sealForEnd();
     await buffer.pending;
     expect(published, hasLength(2));
   });

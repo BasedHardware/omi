@@ -217,7 +217,6 @@ extension _CaptureLiveRecovery on CaptureController {
           _preferences.capturePolicy.muted ||
           _preferences.batchModeEnabled ||
           _mobileBatchOwnsSocketAudio ||
-          _pendingEnd != null ||
           SyncWakeScope.syncOnly) {
         return;
       }

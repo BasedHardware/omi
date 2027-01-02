@@ -31,11 +31,8 @@ void main() {
       'receipt_long_poll',
       'receipt_check_during_drain',
       'status_fetch_failure_isolated',
-      'end_checkpoint',
       'fast_end_feedback',
-      'vendor_recognizer_on_opened_app',
       'phone_recogniser_mute',
-      'live_words_cascade',
       'wal_index_journal',
     });
     expect(ReliabilityExperiments.registered.values.every((text) => text.trim().isNotEmpty), isTrue);
@@ -45,7 +42,7 @@ void main() {
     await ReliabilityExperiments.load(documentsDirectory: documents, compileTime: '');
     ReliabilityExperiments.remoteForTesting((name) => name == 'fast_end_feedback');
     expect(ReliabilityExperiments.enabled('fast_end_feedback'), isTrue);
-    expect(ReliabilityExperiments.enabled('end_checkpoint'), isFalse);
+    expect(ReliabilityExperiments.enabled('receipt_long_poll'), isFalse);
     // Read on every call: a flag that arrives after start-up applies from then on.
     ReliabilityExperiments.remoteForTesting((_) => false);
     expect(ReliabilityExperiments.enabled('fast_end_feedback'), isFalse);
@@ -82,12 +79,9 @@ void main() {
   test('every remote key belongs to a registered name, and test-only names have none', () {
     expect(ReliabilityExperiments.registered.keys.toSet().containsAll(ReliabilityFlags.keys.keys), isTrue);
     expect(ReliabilityFlags.keys.keys, {
-      'end_checkpoint',
       'fast_end_feedback',
       'shared_capture_receipts',
       'receipt_long_poll',
-      'vendor_recognizer_on_opened_app',
-      'live_words_cascade',
       'wal_index_journal',
     });
     expect(ReliabilityFlags.keys.values.toSet().length, ReliabilityFlags.keys.length);

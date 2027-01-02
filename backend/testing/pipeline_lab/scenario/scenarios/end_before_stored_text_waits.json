@@ -37,12 +37,7 @@
     }
   ],
   "end": {
-    "at": 10,
-    "live_words": {
-      "from": 1,
-      "to": 9,
-      "words": 20
-    }
+    "at": 10
   },
   "expect": [
     {
