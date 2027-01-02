@@ -9,6 +9,15 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
+// reservedModulateTransport keeps modulateTransport's dial/TLS/idle bounds and
+// disables ambient proxies, without capping synchronous Velma batch transcription
+// headers at 60 s (the caller's context bounds the full batch response).
+func reservedModulateTransport() *http.Transport {
+	t := modulateTransport()
+	t.ResponseHeaderTimeout = 0
+	return t
+}
+
 // NewReservedModulate reuses the existing Modulate wire client. The caller
 // owns the operation in Postgres and uses SendReserved as the only send path.
 func NewReservedModulate(key string, observe429 func()) *Modulate {
@@ -17,7 +26,7 @@ func NewReservedModulate(key string, observe429 func()) *Modulate {
 		http: &http.Client{
 			// No whole-request limit: it would cut off the caller's longer deadline.
 			Timeout:       0,
-			Transport:     modulateTransport(),
+			Transport:     reservedModulateTransport(),
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}
