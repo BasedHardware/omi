@@ -1293,7 +1293,7 @@ class ChatToolExecutor {
     return true
   }
 
-  private nonisolated static func sqlForKeywordScan(_ query: String) -> String {
+  nonisolated static func sqlForKeywordScan(_ query: String) -> String {
     var result = ""
     var index = query.startIndex
 
@@ -1386,9 +1386,14 @@ class ChatToolExecutor {
     }
 
     let query = finalQuery
-    let formatted = try await dbQueue.read { db -> (text: String, count: Int) in
-      let rows = try Row.fetchAll(db, sql: query, arguments: StatementArguments(parameters))
+    let formatted = try await dbQueue.read { db -> (text: String, count: Int)? in
+      let withheld = upper.contains("MEMORIES") ? try MemorySharing.withheldIDs(db) : []
+      guard let shareable = limitedToShareableMemories(query, withheld: withheld) else { return nil }
+      let rows = try Row.fetchAll(db, sql: shareable, arguments: StatementArguments(parameters))
       return SQLQueryResultProjection.format(rows: rows, query: query, timeZone: timeZone)
+    }
+    guard let formatted else {
+      return "Error: read saved memories from the table memories, without a schema name or its search index."
     }
     guard isExpectedOwnerCurrent(expectedOwnerID) else { return authorizedOwnerChangedResult() }
 
@@ -1410,11 +1415,12 @@ class ChatToolExecutor {
     let authorization = LocalMutationAuthorization {
       ownerIsCurrent(expectedOwnerID)
     }
-    let changes: Int
+    let changes: Int?
     do {
       changes = try await authorization.withCommitLeaseSuppressingSupersededResult {
-        try await dbQueue.write { db -> Int in
+        try await dbQueue.write { db -> Int? in
           try authorization.require()
+          if referencesMemoryTable(query), try !MemorySharing.withheldIDs(db).isEmpty { return nil }
           try db.execute(sql: query, arguments: StatementArguments(parameters))
           try authorization.require()
           return db.changesCount
@@ -1425,6 +1431,9 @@ class ChatToolExecutor {
     }
     guard ownerIsCurrent(expectedOwnerID) else { return authorizedOwnerChangedResult() }
 
+    guard let changes else {
+      return "Error: SQL changes to memories are unavailable while some memories are excluded."
+    }
     log("Tool execute_sql write: \(changes) row(s) affected")
 
     // If the query modified the action_items table, refresh TasksStore from local cache
@@ -1660,15 +1669,21 @@ class ChatToolExecutor {
             """)
 
         // Q5: Memories created
+        let withheldMemories = try MemorySharing.withheldIDs(db)
         let memories = try Row.fetchAll(
           db,
           sql: """
-            SELECT backendId, content, category, source FROM memories
+            SELECT id, backendId, content, category, source FROM memories
             WHERE createdAt >= \(lowerBound)
                 AND createdAt < \(upperBound)
                 AND deleted = 0
             ORDER BY createdAt DESC
-            """)
+            """
+        )
+        .filter { row in
+          let id: Int64? = row["id"]
+          return id.map { !withheldMemories.contains($0) } ?? false
+        }
 
         // Q6: Observations (screen context summaries)
         let observations = try Row.fetchAll(
@@ -3557,7 +3572,7 @@ class ChatToolExecutor {
     return typedReadToolResult(toolName: toolName, sections: sections, totals: totals)
   }
 
-  private nonisolated static func renderedRecordSegments(
+  nonisolated static func renderedRecordSegments(
     _ resultText: String,
     toolName: String,
     expectedCount: Int
@@ -3660,12 +3675,16 @@ class ChatToolExecutor {
           expectedOwnerID: expectedOwnerID,
           api: api)
       }
+      let shown =
+        answersWithMemories(toolCall.name)
+        ? await shareableMemories(toolName: toolCall.name, resultText: response.resultText, sources: sources)
+        : (resultText: response.resultText, sources: sources)
       let references = await ChatCitationProvenanceRegistry.shared.register(
-        sources, runID: runID, attemptID: attemptID)
+        shown.sources, runID: runID, attemptID: attemptID)
       return typedBackendReadToolResult(
         toolName: toolCall.name,
-        resultText: response.resultText,
-        sources: sources,
+        resultText: shown.resultText,
+        sources: shown.sources,
         references: references)
     }
 

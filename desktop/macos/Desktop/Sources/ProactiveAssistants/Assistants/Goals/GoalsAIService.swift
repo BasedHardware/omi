@@ -154,7 +154,7 @@ actor GoalsAIService {
   ) {
     // Fetch all context in parallel — no truncation, full items
     async let memoriesFetch = { () async -> [ServerMemory] in
-      do { return try await api.getMemories(limit: 500) } catch {
+      do { return try await MemoryStorage.shared.onlyForModel(api.getMemories(limit: 500)) } catch {
         log("GoalsAI: Failed to fetch memories: \(error.localizedDescription)")
         return []
       }
@@ -349,7 +349,7 @@ actor GoalsAIService {
     }
 
     // 1. Fetch context
-    let memories = try await APIClient.shared.getMemories(limit: 15)
+    let memories = try await MemoryStorage.shared.onlyForModel(APIClient.shared.getMemories(limit: 15))
     let conversations = try await APIClient.shared.getConversations(
       limit: 10, statuses: [.completed])
 

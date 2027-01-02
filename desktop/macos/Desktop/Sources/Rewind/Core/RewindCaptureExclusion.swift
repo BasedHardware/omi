@@ -72,6 +72,7 @@ enum RewindCaptureOwnerGeneration {
 /// so an already queued frame cannot cross the persistence boundary afterward.
 struct RewindCaptureExclusionSnapshot: Equatable, Sendable {
   let appName: String
+  fileprivate var appKey: String { AppExclusions.key(appName) }
   let generation: UInt64
   let ownerSnapshot: RewindCaptureOwnerSnapshot
 }
@@ -101,10 +102,11 @@ enum RewindCaptureExclusionGeneration {
     guard let ownerSnapshot = RewindCaptureOwnerSnapshot.capture() else { return nil }
     state.condition.lock()
     defer { state.condition.unlock() }
-    guard !state.excludedApps.contains(appName) else { return nil }
+    let key = AppExclusions.key(appName)
+    guard !state.excludedApps.contains(key) else { return nil }
     return RewindCaptureExclusionSnapshot(
       appName: appName,
-      generation: state.generations[appName] ?? 0,
+      generation: state.generations[key] ?? 0,
       ownerSnapshot: ownerSnapshot)
   }
 
@@ -116,8 +118,8 @@ enum RewindCaptureExclusionGeneration {
     state.condition.lock()
     defer { state.condition.unlock() }
     return isOwnerCurrent(snapshot)
-      && !state.excludedApps.contains(snapshot.appName)
-      && state.generations[snapshot.appName, default: 0] == snapshot.generation
+      && !state.excludedApps.contains(snapshot.appKey)
+      && state.generations[snapshot.appKey, default: 0] == snapshot.generation
   }
 
   /// Begins a short encoder/DB lease. Returns false for stale or excluded work.
@@ -125,19 +127,19 @@ enum RewindCaptureExclusionGeneration {
     state.condition.lock()
     defer { state.condition.unlock() }
     guard isOwnerCurrent(snapshot),
-      !state.excludedApps.contains(snapshot.appName),
-      state.generations[snapshot.appName, default: 0] == snapshot.generation
+      !state.excludedApps.contains(snapshot.appKey),
+      state.generations[snapshot.appKey, default: 0] == snapshot.generation
     else { return false }
-    state.inFlight[snapshot.appName, default: 0] += 1
+    state.inFlight[snapshot.appKey, default: 0] += 1
     return true
   }
 
   static func end(_ snapshot: RewindCaptureExclusionSnapshot) {
     state.condition.lock()
-    if let count = state.inFlight[snapshot.appName], count > 1 {
-      state.inFlight[snapshot.appName] = count - 1
+    if let count = state.inFlight[snapshot.appKey], count > 1 {
+      state.inFlight[snapshot.appKey] = count - 1
     } else {
-      state.inFlight.removeValue(forKey: snapshot.appName)
+      state.inFlight.removeValue(forKey: snapshot.appKey)
     }
     state.condition.broadcast()
     state.condition.unlock()
@@ -148,10 +150,10 @@ enum RewindCaptureExclusionGeneration {
   /// returns (and is purged) or observes the new generation and is discarded.
   static func setExcluded(_ appName: String, excluded: Bool) {
     state.condition.lock()
-    state.generations[appName, default: 0] &+= 1
-    state.excludedApps =
-      excluded ? state.excludedApps.union([appName]) : state.excludedApps.subtracting([appName])
-    while (state.inFlight[appName] ?? 0) > 0 {
+    let key = AppExclusions.key(appName)
+    state.generations[key, default: 0] &+= 1
+    if excluded { state.excludedApps.insert(key) } else { state.excludedApps.remove(key) }
+    while (state.inFlight[key] ?? 0) > 0 {
       state.condition.wait()
     }
     state.condition.unlock()
@@ -161,7 +163,7 @@ enum RewindCaptureExclusionGeneration {
   /// Seeds the in-memory state once during settings initialization.
   static func setInitialExcludedApps(_ apps: Set<String>) {
     state.condition.lock()
-    state.excludedApps = apps
+    state.excludedApps = Set(apps.map(AppExclusions.key))
     state.condition.unlock()
   }
 }

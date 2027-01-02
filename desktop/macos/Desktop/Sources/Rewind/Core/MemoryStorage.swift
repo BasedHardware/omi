@@ -58,7 +58,7 @@ actor MemoryStorage {
     return databasePool
   }
 
-  private static func applyTierFilter(_ query: QueryInterfaceRequest<MemoryRecord>, tiers: [MemoryLayer]?)
+  static func applyTierFilter(_ query: QueryInterfaceRequest<MemoryRecord>, tiers: [MemoryLayer]?)
     -> QueryInterfaceRequest<MemoryRecord>
   {
     guard let tiers = tiers, !tiers.isEmpty else { return query }

@@ -12,7 +12,7 @@ class MemoryAssistantSettings {
   private let extractionIntervalKey = "memoryExtractionInterval"
   private let minConfidenceKey = "memoryMinConfidence"
   private let notificationsEnabledKey = "memoryNotificationsEnabled"
-  private let excludedAppsKey = "memoryExcludedApps"
+  private nonisolated static let excludedAppsKey = "memoryExcludedApps"
   private let excludedHostsKey = "memoryExcludedHosts"
 
   // MARK: - Default Values
@@ -260,16 +260,20 @@ class MemoryAssistantSettings {
     return true
   }
 
+  nonisolated static var storedExcludedApps: Set<String> {
+    Set(UserDefaults.standard.array(forKey: excludedAppsKey) as? [String] ?? [])
+  }
+
   /// Apps excluded from memory extraction (user's custom list, on top of the shared built-in list)
   var excludedApps: Set<String> {
-    get {
-      if let saved = UserDefaults.standard.array(forKey: excludedAppsKey) as? [String] {
-        return Set(saved)
-      }
-      return []
-    }
+    get { Self.storedExcludedApps }
     set {
-      UserDefaults.standard.set(Array(newValue), forKey: excludedAppsKey)
+      let changed = newValue.symmetricDifference(excludedApps)
+      UserDefaults.standard.set(Array(newValue), forKey: Self.excludedAppsKey)
+      for appName in changed {
+        RewindCaptureExclusionGeneration.setExcluded(
+          appName, excluded: RewindSettings.shared.isAppExcluded(appName))
+      }
       NotificationCenter.default.post(name: .assistantSettingsDidChange, object: nil)
     }
   }

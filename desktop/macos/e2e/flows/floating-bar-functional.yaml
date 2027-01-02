@@ -4,6 +4,7 @@ tier: 2
 description: Ask Omi open + stubbed typed turn on the floating bar (distinct from perf benchmarks)
 app: non-prod
 covers:
+  - desktop/macos/Desktop/Sources/FloatingControlBar/AboutUserCard.swift
   - desktop/macos/Desktop/Sources/FloatingControlBar/FloatingBarMenuBarItem.swift
   - desktop/macos/Desktop/Sources/FloatingControlBar/FloatingBarMotion.swift
   - desktop/macos/Desktop/Sources/FloatingControlBar/FloatingBarNoticePolicy.swift

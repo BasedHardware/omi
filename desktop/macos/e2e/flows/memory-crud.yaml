@@ -14,6 +14,8 @@ covers:
   - desktop/macos/Desktop/Sources/Rewind/Core/MemoryConversationSources.swift
   - desktop/macos/Desktop/Sources/Services/APIClient/APIClient+MemoryDelete.swift
   - desktop/macos/Desktop/Sources/Providers/ChatToolExecutor+MemoryCreation.swift
+  - desktop/macos/Desktop/Sources/Providers/ChatToolExecutor+MemorySharing.swift
+  - desktop/macos/Desktop/Sources/Rewind/Core/MemorySharing.swift
 preconditions:
   - automation_bridge_ready
 
