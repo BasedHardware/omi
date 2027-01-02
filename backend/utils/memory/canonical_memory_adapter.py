@@ -472,6 +472,7 @@ def memory_item_to_memorydb(item: MemoryItem, *, owner_only: bool = False) -> Me
                 "evidence_id": evidence.evidence_id,
                 "source_id": evidence.source_id,
                 "source_type": evidence.source_type,
+                "conversation_id": evidence.conversation_id,
                 "source_signal": evidence.source_signal or ("manual" if item.user_asserted else "unknown"),
                 "extractor_id": evidence.extractor_id or receipt.get("processor_id") or "unknown",
                 "extractor_version": evidence.extractor_version or receipt.get("processor_version") or "unknown",
