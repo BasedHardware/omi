@@ -15783,12 +15783,6 @@ class AppLocalizationsNo extends AppLocalizations {
   String get transcriptHoldLineHint => 'Trykk og hold på en linje for å gi navn til den som snakker.';
 
   @override
-  String get experimentalDesign => 'Eksperimentelt design';
-
-  @override
-  String get experimentalDesignDescription => 'Prøv det nye designet før det lanseres.';
-
-  @override
   String get endConversationShort => 'Avslutt';
 
   @override

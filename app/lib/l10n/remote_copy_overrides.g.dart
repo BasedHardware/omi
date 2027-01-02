@@ -1609,8 +1609,6 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'excellent',
     'expand',
     'experimental',
-    'experimentalDesign',
-    'experimentalDesignDescription',
     'exportAllConversationsToJson',
     'exportAllData',
     'exportBeforeDelete',
@@ -12216,14 +12214,6 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get experimental => RemoteCopy.active?.text('experimental', localeName) ?? super.experimental;
-
-  @override
-  String get experimentalDesign =>
-      RemoteCopy.active?.text('experimentalDesign', localeName) ?? super.experimentalDesign;
-
-  @override
-  String get experimentalDesignDescription =>
-      RemoteCopy.active?.text('experimentalDesignDescription', localeName) ?? super.experimentalDesignDescription;
 
   @override
   String get exportAllConversationsToJson =>

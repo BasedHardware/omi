@@ -4796,8 +4796,6 @@
     "deleteRecordingKeepsConversation": "Buradan silmek telefondaki kopyayı kaldırır. Metne dönüştürülmüş kayıtların konuşmaları kalır.",
     "batteryRestartToRefresh": "Yenilemek için Omi'yi yeniden başlatın",
     "transcriptHoldLineHint": "Kimin konuştuğunu adlandırmak için bir satıra basılı tutun.",
-    "experimentalDesign": "Deneysel tasarım",
-    "experimentalDesignDescription": "Yeni tasarımı yayınlanmadan önce deneyin.",
     "endConversationShort": "Bitir",
     "storageUploadedTitle": "Zaten yüklendi",
     "storageUploadedSubtitle": "Transkripti çıkarıldı. Telefondaki kopyayı silmek hiçbir şey kaybettirmez.",

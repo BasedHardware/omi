@@ -15810,12 +15810,6 @@ class AppLocalizationsUk extends AppLocalizations {
   String get transcriptHoldLineHint => 'Натисніть і утримуйте рядок, щоб указати, хто говорить.';
 
   @override
-  String get experimentalDesign => 'Експериментальний дизайн';
-
-  @override
-  String get experimentalDesignDescription => 'Спробуйте новий дизайн до випуску.';
-
-  @override
   String get endConversationShort => 'Завершити';
 
   @override

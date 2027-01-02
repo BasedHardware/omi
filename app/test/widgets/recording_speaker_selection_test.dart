@@ -27,6 +27,7 @@ import 'package:omi/pages/conversation_detail/widgets/speaker_tag_outcome.dart';
 import 'package:omi/pages/conversation_detail/widgets/transcript_tab.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/people_provider.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/ui/ui.dart';
 import '../helpers/reprocess_fakes.dart';
 
@@ -41,6 +42,10 @@ TranscriptSegment line(String id) => TranscriptSegment(
     end: 2,
     translations: []);
 void main() {
+  // Exercise the earlier layout selected by the remote off switch.
+  setUp(() => ExperimentalDesign.debugOverride = false);
+  tearDown(() => ExperimentalDesign.debugOverride = null);
+
   setUpAll(() => Env.init(RecordingSpeakerFixtureEnv()));
   setUp(() async {
     SharedPreferences.setMockInitialValues({});

@@ -12235,8 +12235,6 @@
     "deleteRecordingKeepsConversation": "Brisanje tukaj odstrani kopijo s telefona. Pogovori že prepisanih posnetkov se ohranijo.",
     "batteryRestartToRefresh": "Ponovno zaženite Omi, da osvežite podatke",
     "transcriptHoldLineHint": "Pritisnite in pridržite vrstico, da poimenujete, kdo govori.",
-    "experimentalDesign": "Poskusni dizajn",
-    "experimentalDesignDescription": "Preizkusite novi videz pred izidom.",
     "endConversationShort": "Končaj",
     "storageUploadedTitle": "Že naloženo",
     "storageUploadedSubtitle": "Prepisano. Z odstranitvijo kopije na telefonu ne izgubite ničesar.",

@@ -15775,12 +15775,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get transcriptHoldLineHint => 'Vajuta ja hoia rida, et anda kõnelejale nimi.';
 
   @override
-  String get experimentalDesign => 'Eksperimentaalne kujundus';
-
-  @override
-  String get experimentalDesignDescription => 'Proovi uut kujundust enne selle avaldamist.';
-
-  @override
   String get endConversationShort => 'Lõpeta';
 
   @override

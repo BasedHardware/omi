@@ -4761,8 +4761,6 @@
     "deleteRecordingKeepsConversation": "Изтриването тук премахва копието от телефона. Разговорите за вече транскрибираните записи остават.",
     "batteryRestartToRefresh": "Рестартирайте Omi, за да опресните стойността",
     "transcriptHoldLineHint": "Натиснете и задръжте ред, за да посочите кой говори.",
-    "experimentalDesign": "Експериментален дизайн",
-    "experimentalDesignDescription": "Изпробвайте новия дизайн преди пускането му.",
     "endConversationShort": "Край",
     "storageUploadedTitle": "Вече качено",
     "storageUploadedSubtitle": "Вече транскрибирано. Нищо не се губи при изтриването на копието от телефона.",

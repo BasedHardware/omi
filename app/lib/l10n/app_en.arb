@@ -19371,14 +19371,6 @@
     "@transcriptHoldLineHint": {
         "description": "Shown above a conversation transcript: how to open the menu on a transcript line. Must read naturally on both iOS and Android."
     },
-    "experimentalDesign": "Experimental Design",
-    "@experimentalDesign": {
-        "description": "Developer Settings toggle title: turn on the experimental look of Home and conversations"
-    },
-    "experimentalDesignDescription": "Try the new design before it's released.",
-    "@experimentalDesignDescription": {
-        "description": "Subtitle for the Experimental Design toggle in Developer Settings"
-    },
     "endConversationShort": "End",
     "@endConversationShort": {
         "description": "Short label of the button that ends the conversation in progress, in a bar beside Pause and Ask Omi; keep it to one short word"

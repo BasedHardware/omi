@@ -15665,12 +15665,6 @@ class AppLocalizationsHe extends AppLocalizations {
   String get transcriptHoldLineHint => 'לחצו לחיצה ארוכה על שורה כדי לתת שם למי שמדבר.';
 
   @override
-  String get experimentalDesign => 'עיצוב ניסיוני';
-
-  @override
-  String get experimentalDesignDescription => 'נסו את העיצוב החדש לפני שהוא משוחרר.';
-
-  @override
   String get endConversationShort => 'סיום';
 
   @override

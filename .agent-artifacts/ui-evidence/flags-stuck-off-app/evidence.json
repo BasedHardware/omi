@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-developer-settings-before.png",
+      "platform": "mobile-ios",
+      "description": "Developer Settings on main: Experimental ends with the Experimental Design switch.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-developer-settings-after.png",
+      "platform": "mobile-ios",
+      "description": "Developer Settings with this change: no Experimental Design switch.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-conversation-flags-unread-before.png",
+      "platform": "mobile-ios",
+      "description": "Conversation page on main when no flag was read, such as with analytics off: the earlier look.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-conversation-flags-unread-after.png",
+      "platform": "mobile-ios",
+      "description": "The same page with this change: the new design.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

@@ -4761,8 +4761,6 @@
     "deleteRecordingKeepsConversation": "การลบจากที่นี่จะนำสำเนาออกจากโทรศัพท์ การสนทนาจากการบันทึกที่ถอดเสียงแล้วจะยังคงอยู่",
     "batteryRestartToRefresh": "รีสตาร์ท Omi เพื่อรีเฟรช",
     "transcriptHoldLineHint": "แตะบรรทัดค้างไว้เพื่อตั้งชื่อผู้พูด",
-    "experimentalDesign": "ดีไซน์ทดลอง",
-    "experimentalDesignDescription": "ลองใช้ดีไซน์ใหม่ก่อนเปิดตัว",
     "endConversationShort": "จบ",
     "storageUploadedTitle": "อัปโหลดแล้ว",
     "storageUploadedSubtitle": "ถอดความแล้ว ลบสำเนาในโทรศัพท์ได้โดยไม่สูญเสียอะไรเลย",

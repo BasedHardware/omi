@@ -27,6 +27,7 @@ import 'package:omi/providers/people_provider.dart';
 import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_coverage.dart';
 import 'package:omi/services/live_preview/live_preview_engine.dart';
@@ -150,6 +151,10 @@ ServerConversation _open({String? device, double end = 4.0}) => ServerConversati
     });
 
 void main() {
+  // Exercise the earlier layout selected by the remote off switch.
+  setUp(() => ExperimentalDesign.debugOverride = false);
+  tearDown(() => ExperimentalDesign.debugOverride = null);
+
   TestWidgetsFlutterBinding.ensureInitialized();
   final platformDeviceId = LiveConversationEndButton.ownDeviceId;
 

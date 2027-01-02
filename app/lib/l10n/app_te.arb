@@ -12235,8 +12235,6 @@
     "deleteRecordingKeepsConversation": "ఇక్కడ తొలగిస్తే ఫోన్‌లోని కాపీ తొలగిపోతుంది. ఇప్పటికే లిప్యంతరీకరించిన రికార్డింగ్‌ల సంభాషణలు అలాగే ఉంటాయి.",
     "batteryRestartToRefresh": "రిఫ్రెష్ చేయడానికి Omi ను రీస్టార్ట్ చేయండి",
     "transcriptHoldLineHint": "ఎవరు మాట్లాడుతున్నారో పేరు పెట్టడానికి ఒక పంక్తిని నొక్కి పట్టుకోండి.",
-    "experimentalDesign": "ప్రయోగాత్మక డిజైన్",
-    "experimentalDesignDescription": "విడుదలకు ముందే కొత్త డిజైన్‌ను ప్రయత్నించండి.",
     "endConversationShort": "ముగించు",
     "storageUploadedTitle": "ఇప్పటికే అప్‌లోడ్ చేయబడింది",
     "storageUploadedSubtitle": "ట్రాన్‌స్క్రిప్ట్ చేయబడింది. ఫోన్‌లోని కాపీని తొలగించినా ఏమీ పోదు.",

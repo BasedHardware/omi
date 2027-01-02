@@ -78,7 +78,7 @@ class ConversationScrollingHeader extends StatelessWidget {
             Positioned.fill(
               child: ValueListenableBuilder<double>(
                 valueListenable: controller.height,
-                builder: (context, height, child) => Opacity(opacity: height > 0 ? 1 : 0, child: child),
+                builder: (context, height, child) => Offstage(offstage: height == 0, child: child),
                 child: body,
               ),
             ),
@@ -86,12 +86,16 @@ class ConversationScrollingHeader extends StatelessWidget {
               top: 0,
               left: 0,
               right: 0,
-              child: AnimatedBuilder(
-                animation: Listenable.merge([tabAnimation, controller.height, ...controller.offsets]),
-                builder: (context, child) => Transform.translate(offset: Offset(0, -_shift()), child: child),
-                child: _SizeReporter(
-                  onHeight: (height) => controller.height.value = height,
-                  child: header,
+              // Move a retained header without repainting either its contents or the
+              // page behind it. The transcript scrolls independently underneath.
+              child: RepaintBoundary(
+                child: AnimatedBuilder(
+                  animation: Listenable.merge([tabAnimation, controller.height, ...controller.offsets]),
+                  builder: (context, child) => Transform.translate(offset: Offset(0, -_shift()), child: child),
+                  child: _SizeReporter(
+                    onHeight: (height) => controller.height.value = height,
+                    child: RepaintBoundary(child: header),
+                  ),
                 ),
               ),
             ),

@@ -4761,8 +4761,6 @@
     "deleteRecordingKeepsConversation": "Pemadaman di sini membuang salinan pada telefon. Perbualan daripada rakaman yang sudah ditranskripsikan akan kekal.",
     "batteryRestartToRefresh": "Mulakan semula Omi untuk memuat semula",
     "transcriptHoldLineHint": "Tekan dan tahan satu baris untuk menamakan siapa yang bercakap.",
-    "experimentalDesign": "Reka bentuk percubaan",
-    "experimentalDesignDescription": "Cuba reka bentuk baharu sebelum ia dikeluarkan.",
     "endConversationShort": "Tamat",
     "storageUploadedTitle": "Sudah dimuat naik",
     "storageUploadedSubtitle": "Telah ditranskrip. Membuang salinan telefon tidak menjejaskan apa-apa.",

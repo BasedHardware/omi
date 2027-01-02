@@ -101,9 +101,9 @@ void main() {
       expect(rect.bottom, tester.getSize(find.byType(MaterialApp)).height - 8);
     });
 
-    test('off unless the setting or the flag turns it on', () {
+    test('the new design is on before any flag response', () {
       ExperimentalDesign.debugOverride = null;
-      expect(ExperimentalDesign.enabled, isFalse);
+      expect(ExperimentalDesign.enabled, isTrue);
     });
   });
 }

@@ -15815,12 +15815,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get transcriptHoldLineHint => 'Nospiediet un turiet rindu, lai nosauktu runātāju.';
 
   @override
-  String get experimentalDesign => 'Eksperimentālais dizains';
-
-  @override
-  String get experimentalDesignDescription => 'Izmēģiniet jauno dizainu pirms tā izlaišanas.';
-
-  @override
   String get endConversationShort => 'Beigt';
 
   @override

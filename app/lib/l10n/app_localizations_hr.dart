@@ -15815,12 +15815,6 @@ class AppLocalizationsHr extends AppLocalizations {
   String get transcriptHoldLineHint => 'Pritisnite i držite redak da imenujete tko govori.';
 
   @override
-  String get experimentalDesign => 'Eksperimentalni dizajn';
-
-  @override
-  String get experimentalDesignDescription => 'Isprobajte novi dizajn prije objave.';
-
-  @override
   String get endConversationShort => 'Završi';
 
   @override

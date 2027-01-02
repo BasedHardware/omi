@@ -10,6 +10,7 @@ import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/ui/components/omi_spinner.dart';
 import 'package:omi/ui/omi_tokens.dart';
 import 'package:omi/widgets/speaker_label_badge.dart';
@@ -20,6 +21,10 @@ import 'package:omi/providers/people_provider.dart';
 import 'package:provider/provider.dart';
 
 void main() {
+  // Exercise the earlier layout selected by the remote off switch.
+  setUp(() => ExperimentalDesign.debugOverride = false);
+  tearDown(() => ExperimentalDesign.debugOverride = null);
+
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
     SharedPreferences.setMockInitialValues({});

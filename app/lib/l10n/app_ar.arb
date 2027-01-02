@@ -4761,8 +4761,6 @@
     "deleteRecordingKeepsConversation": "يؤدي الحذف هنا إلى إزالة النسخة من الهاتف. وتبقى محادثات التسجيلات التي تم تفريغها بالفعل.",
     "batteryRestartToRefresh": "أعد تشغيل Omi لتحديث القراءة",
     "transcriptHoldLineHint": "اضغط مطولاً على أي سطر لتسمية المتحدث.",
-    "experimentalDesign": "التصميم التجريبي",
-    "experimentalDesignDescription": "جرّب التصميم الجديد قبل إصداره.",
     "endConversationShort": "إنهاء",
     "storageUploadedTitle": "تم الرفع بالفعل",
     "storageUploadedSubtitle": "تم تفريغها نصيًا. حذف النسخة من الهاتف لن يفقدك شيئًا.",

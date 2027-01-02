@@ -12235,8 +12235,6 @@
     "deleteRecordingKeepsConversation": "Бришењето овде ја отстранува копијата од телефонот. Разговорите за веќе транскрибираните снимки остануваат.",
     "batteryRestartToRefresh": "Рестартирајте го Omi за освежување",
     "transcriptHoldLineHint": "Притиснете и задржете ред за да именувате кој зборува.",
-    "experimentalDesign": "Експериментален дизајн",
-    "experimentalDesignDescription": "Испробајте го новиот дизајн пред објавување.",
     "endConversationShort": "Заврши",
     "storageUploadedTitle": "Веќе е подигнато",
     "storageUploadedSubtitle": "Транскрибирано. Отстранувањето на копијата од телефонот не губи ништо.",

@@ -15799,12 +15799,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get transcriptHoldLineHint => 'Tekan dan tahan sebuah baris untuk menamai siapa yang berbicara.';
 
   @override
-  String get experimentalDesign => 'Desain eksperimental';
-
-  @override
-  String get experimentalDesignDescription => 'Coba desain baru sebelum dirilis.';
-
-  @override
   String get endConversationShort => 'Akhiri';
 
   @override

@@ -1,54 +1,42 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/schema/gen/flags_wire.g.dart' show GeneratedClientFlag;
+import 'package:omi/services/auth/auth_token_result.dart' show AuthSessionSnapshot;
+import 'package:omi/services/experiments/default_on_flags.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 
 void main() {
-  setUp(() async {
-    SharedPreferences.setMockInitialValues({});
-    await SharedPreferencesUtil.init();
-    ExperimentalDesign.debugOverride = null;
-    ExperimentalDesign.debugSetFlag(false);
-  });
+  tearDown(DefaultOnFlags.debugReset);
 
-  tearDown(() {
-    ExperimentalDesign.debugSetFlag(false);
-    ExperimentalDesign.manual = false;
-  });
-
-  test('off by default; on by the Developer Settings choice, which is saved', () {
-    expect(ExperimentalDesign.enabled, isFalse);
-    ExperimentalDesign.manual = true;
-    expect(ExperimentalDesign.enabled, isTrue);
-    expect(SharedPreferencesUtil().getBool(ExperimentalDesign.prefKey), isTrue);
-    ExperimentalDesign.manual = false;
-    expect(ExperimentalDesign.enabled, isFalse);
-  });
-
-  test('the flag turns it on whatever the saved choice, and off again when it goes', () {
-    ExperimentalDesign.debugSetFlag(true);
-    expect(ExperimentalDesign.enabled, isTrue);
-    expect(ExperimentalDesign.byFlag, isTrue);
-    expect(ExperimentalDesign.manual, isFalse);
-    ExperimentalDesign.debugSetFlag(false);
-    expect(ExperimentalDesign.enabled, isFalse);
-  });
-
-  testWidgets('a widget under the scope rebuilds when the answer changes', (tester) async {
+  testWidgets('the first frame is the new design; only an explicit false brings the earlier look back', (tester) async {
+    var session = const AuthSessionSnapshot(ownerUid: 'a', generation: 1);
+    DefaultOnFlags.debugConfigure(
+      session: () => session,
+      isCurrent: (s) => s.ownerUid == session.ownerUid && s.generation == session.generation,
+      fetch: () async => ApiSuccess([
+        if (session.ownerUid == 'a') const GeneratedClientFlag(key: ExperimentalDesign.enabledFlag, enabled: false),
+      ]),
+    );
+    ExperimentalDesign.start();
     await tester.pumpWidget(ExperimentalDesignScope(
       child: Builder(
         builder: (context) => Text(ExperimentalDesign.of(context) ? 'new' : 'old', textDirection: TextDirection.ltr),
       ),
     ));
+    expect(find.text('new'), findsOneWidget);
+
+    DefaultOnFlags.refreshIfDue();
+    await tester.pump();
+    await tester.pump();
     expect(find.text('old'), findsOneWidget);
-    ExperimentalDesign.manual = true;
+
+    // The next account does not inherit the answer.
+    session = const AuthSessionSnapshot(ownerUid: 'b', generation: 2);
+    DefaultOnFlags.refreshIfDue();
+    await tester.pump();
     await tester.pump();
     expect(find.text('new'), findsOneWidget);
-    ExperimentalDesign.debugSetFlag(true);
-    ExperimentalDesign.manual = false;
-    await tester.pump();
-    expect(find.text('new'), findsOneWidget, reason: 'the flag keeps it on');
   });
 }

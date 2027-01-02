@@ -15856,12 +15856,6 @@ class AppLocalizationsIt extends AppLocalizations {
   String get transcriptHoldLineHint => 'Tieni premuta una riga per dare un nome a chi parla.';
 
   @override
-  String get experimentalDesign => 'Design sperimentale';
-
-  @override
-  String get experimentalDesignDescription => 'Prova il nuovo design prima del rilascio.';
-
-  @override
   String get endConversationShort => 'Termina';
 
   @override

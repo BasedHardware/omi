@@ -24,6 +24,9 @@ void main() {
       const AuditVariant('large-text', size: Size(320, 568), textScale: 3.1),
       inspect: (step, surface) async {
         if (!step.endsWith('-summary')) return const [];
+        final tabs = tester.getRect(find.byKey(const Key('conversation_tab_summary')));
+        final fade = tester.getRect(find.byKey(const ValueKey('detail_bar_backdrop')));
+        expect(tabs.bottom, lessThanOrEqualTo(fade.top), reason: 'the tabs open above the footer fade');
         for (var drags = 0; drags < 6 && !reachable; drags++) {
           await tester.dragFrom(const Offset(120, 110), const Offset(0, -90));
           await tester.pump(const Duration(milliseconds: 400));

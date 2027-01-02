@@ -56,6 +56,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart' show ConversationTileState;
 import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
+import 'package:omi/services/experiments/default_on_flags.dart';
 import 'package:omi/services/experiments/home_sample_conversation_gate.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_words_log.dart';
@@ -487,6 +488,9 @@ class _ConversationsPageState extends State<ConversationsPage>
         conversations.hasCachedRowsToShow;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
+      // A sign-in can open Home without a resume. Background launches wait for resume.
+      final lifecycle = WidgetsBinding.instance.lifecycleState;
+      if (lifecycle == null || lifecycle == AppLifecycleState.resumed) DefaultOnFlags.refreshIfDue();
       _v3 = context.read<ConversationsV3Provider?>();
       _syncV3Watch();
       final conversationProvider = context.read<ConversationProvider>();

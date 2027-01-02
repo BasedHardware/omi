@@ -4854,8 +4854,6 @@
     "deleteRecordingKeepsConversation": "Az itteni törlés eltávolítja a másolatot a telefonról. A már átírt felvételekhez tartozó beszélgetések megmaradnak.",
     "batteryRestartToRefresh": "Indítsa újra az Omit a frissítéshez",
     "transcriptHoldLineHint": "Tartsd lenyomva a sort, hogy elnevezd a beszélőt.",
-    "experimentalDesign": "Kísérleti dizájn",
-    "experimentalDesignDescription": "Próbáld ki az új dizájnt a kiadás előtt.",
     "endConversationShort": "Befejezés",
     "storageUploadedTitle": "Már feltöltve",
     "storageUploadedSubtitle": "Átírva. A telefonon lévő másolat törlésével semmi nem vész el.",

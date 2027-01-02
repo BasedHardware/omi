@@ -550,7 +550,9 @@ Future<void> runLiveScenario(WidgetTester tester, PerfWorld world, String name) 
       await settleLiveEpisode(tester, world);
       expect(find.byKey(const ValueKey('live_episode_page')), findsOneWidget,
           reason: 'the live episode page must be showing the episode layout');
-      // Summary first: it holds the moments, the captured items and the preview.
+      // Summary first: it holds the moments, the captured items and the preview. The page opens on Transcript.
+      await tester.tap(find.descendant(of: find.byType(TabBar), matching: find.byType(Tab)).first);
+      await pumpFrames(tester, 30);
       await liveScrollRoundTripOnKey(tester, world, const Key('live_episode_summary'));
       // Then the live transcript itself, with lines still arriving.
       final tab = find.descendant(of: find.byType(TabBar), matching: find.byType(Tab)).at(1);

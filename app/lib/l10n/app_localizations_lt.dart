@@ -15804,12 +15804,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String get transcriptHoldLineHint => 'Paspauskite ir palaikykite eilutę, kad pavadintumėte kalbantįjį.';
 
   @override
-  String get experimentalDesign => 'Eksperimentinis dizainas';
-
-  @override
-  String get experimentalDesignDescription => 'Išbandykite naują dizainą prieš jį išleidžiant.';
-
-  @override
   String get endConversationShort => 'Baigti';
 
   @override

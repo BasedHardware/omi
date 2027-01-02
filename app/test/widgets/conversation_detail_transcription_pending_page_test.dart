@@ -17,6 +17,7 @@ import 'package:omi/backend/schema/message_event.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_telemetry.dart';
 import 'package:omi/widgets/transcript.dart';
@@ -215,6 +216,10 @@ class _LiveCapture extends ChangeNotifier implements CaptureProvider {
 }
 
 void main() {
+  // Exercise the earlier layout selected by the remote off switch.
+  setUp(() => ExperimentalDesign.debugOverride = false);
+  tearDown(() => ExperimentalDesign.debugOverride = null);
+
   setUpAll(initHeldWireEnv);
   setUp(() async {
     SharedPreferences.setMockInitialValues({'has_first_conversation': true});
