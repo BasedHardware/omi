@@ -10,6 +10,7 @@ from config.historical_tier import STAND_IN_TITLE_PROVENANCES, TITLE_PROVENANCE
 
 from utils.conversations import recording_state
 from utils.conversations.deterministic_minimum import fallback_title, first_sentence, truncate_on_word_boundary
+from utils.conversations.fragment_visibility import is_user_curated
 from utils.conversations.summary_delivery import field, present
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 from utils.summary_quality import safe_body, valid_title
@@ -286,22 +287,17 @@ READ_FIELDS = (
 
 
 def hidden_legacy_recording(row):
+    """A completed batch recording from before Go checkpoints, with no words or notes and nothing its owner kept."""
     if (
         row.get('go_recording_state')
         or row.get('status') != 'completed'
         or row.get('record_lane_owner') not in ('batch_live_v1', 'batch_sync_v1')
+        or row.get('record_projection_revision')
+        or is_user_curated(row)
     ):
         return False
-    structured, segments = row.get('structured'), row.get('transcript_segments')
-    if not isinstance(structured, Mapping):
-        structured = {}
-    return not (
-        str(row.get('user_title') or '').strip()
-        or str(structured.get('title') or '').strip()
-        or str(structured.get('overview') or '').strip()
-        or row.get('record_projection_revision')
-        or any(
-            isinstance(seg, dict) and str(seg.get('text') or '').strip()
-            for seg in (segments if isinstance(segments, list) else ())
-        )
+    segments = row.get('transcript_segments')
+    return notes_pending(row.get('structured')) and not any(
+        isinstance(seg, Mapping) and str(seg.get('text') or '').strip()
+        for seg in (segments if isinstance(segments, list) else ())
     )

@@ -11926,7 +11926,7 @@
     "presentation": true
    },
    "origin": "boundary",
-   "want": false
+   "want": true
   },
   {
    "case": "visible-transcribing-user-title-blank-include-discarded",
@@ -13135,6 +13135,1284 @@
    },
    "origin": "boundary",
    "want": "raises"
+  },
+  {
+   "case": "visible-legacy-recording-empty-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-empty-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-legacy-recording-empty-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-empty-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-placeholder-title-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Discussion notes"
+    }
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-placeholder-title-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Discussion notes"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-legacy-recording-placeholder-title-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Discussion notes"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-placeholder-title-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Discussion notes"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-real-title-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Garden plans"
+    }
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-real-title-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Garden plans"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-real-title-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Garden plans"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-real-title-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Garden plans"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-overview-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We planned the garden."
+    }
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-overview-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We planned the garden."
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-overview-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We planned the garden."
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-overview-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We planned the garden."
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-tasks-only-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "action_items": [
+      {
+       "description": "Buy seeds"
+      }
+     ]
+    }
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-tasks-only-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "action_items": [
+      {
+       "description": "Buy seeds"
+      }
+     ]
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-tasks-only-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "action_items": [
+      {
+       "description": "Buy seeds"
+      }
+     ]
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-tasks-only-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "action_items": [
+      {
+       "description": "Buy seeds"
+      }
+     ]
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-blank-words-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {},
+    "transcript_segments": [
+     {
+      "text": " "
+     }
+    ]
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-blank-words-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {},
+    "transcript_segments": [
+     {
+      "text": " "
+     }
+    ]
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-legacy-recording-blank-words-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {},
+    "transcript_segments": [
+     {
+      "text": " "
+     }
+    ]
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-blank-words-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {},
+    "transcript_segments": [
+     {
+      "text": " "
+     }
+    ]
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-words-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {},
+    "transcript_segments": [
+     {
+      "text": "hello"
+     }
+    ]
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-words-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {},
+    "transcript_segments": [
+     {
+      "text": "hello"
+     }
+    ]
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-words-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {},
+    "transcript_segments": [
+     {
+      "text": "hello"
+     }
+    ]
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-words-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {},
+    "transcript_segments": [
+     {
+      "text": "hello"
+     }
+    ]
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-projected-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "record_projection_revision": 1,
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-projected-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "record_projection_revision": 1,
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-projected-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "record_projection_revision": 1,
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-projected-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "record_projection_revision": 1,
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-checkpoint-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "go_recording_state": "transcribing",
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-checkpoint-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "go_recording_state": "transcribing",
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-checkpoint-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "go_recording_state": "transcribing",
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-checkpoint-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "go_recording_state": "transcribing",
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-starred-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "starred": true,
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-starred-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "starred": true,
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-starred-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "starred": true,
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-starred-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "starred": true,
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-photos-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "has_photos": true,
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-photos-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "has_photos": true,
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-photos-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "has_photos": true,
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-photos-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "has_photos": true,
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-folder-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "folder_user_set": true,
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-folder-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "folder_user_set": true,
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-folder-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "folder_user_set": true,
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-folder-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "folder_user_set": true,
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-in-progress-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "in_progress",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-in-progress-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "in_progress",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-in-progress-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "in_progress",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-legacy-recording-in-progress-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "in_progress",
+    "structured": {}
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": true
   },
   {
    "case": "visible-raise-owner-in-hold-none",
@@ -21725,7 +23003,7 @@
    "fn": "detail",
    "include_discarded": false,
    "origin": "boundary",
-   "want": false
+   "want": true
   },
   {
    "case": "detail-truthy-recording-zero-omitted",
@@ -22542,6 +23820,906 @@
    "include_discarded": false,
    "origin": "boundary",
    "want": "raises"
+  },
+  {
+   "case": "detail-legacy-recording-empty-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-empty-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-empty-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "detail-legacy-recording-placeholder-title-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Discussion notes"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-placeholder-title-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Discussion notes"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-placeholder-title-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Discussion notes"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "detail-legacy-recording-real-title-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Garden plans"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-real-title-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Garden plans"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-real-title-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Garden plans"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-overview-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We planned the garden."
+    }
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-overview-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We planned the garden."
+    }
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-overview-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We planned the garden."
+    }
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-tasks-only-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "action_items": [
+      {
+       "description": "Buy seeds"
+      }
+     ]
+    }
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-tasks-only-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "action_items": [
+      {
+       "description": "Buy seeds"
+      }
+     ]
+    }
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-tasks-only-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "action_items": [
+      {
+       "description": "Buy seeds"
+      }
+     ]
+    }
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-blank-words-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {},
+    "transcript_segments": [
+     {
+      "text": " "
+     }
+    ]
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-blank-words-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {},
+    "transcript_segments": [
+     {
+      "text": " "
+     }
+    ]
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-blank-words-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {},
+    "transcript_segments": [
+     {
+      "text": " "
+     }
+    ]
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "detail-legacy-recording-words-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {},
+    "transcript_segments": [
+     {
+      "text": "hello"
+     }
+    ]
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-words-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {},
+    "transcript_segments": [
+     {
+      "text": "hello"
+     }
+    ]
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-words-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {},
+    "transcript_segments": [
+     {
+      "text": "hello"
+     }
+    ]
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-projected-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "record_projection_revision": 1,
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-projected-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "record_projection_revision": 1,
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-projected-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "record_projection_revision": 1,
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-checkpoint-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "go_recording_state": "transcribing",
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-checkpoint-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "go_recording_state": "transcribing",
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-checkpoint-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "go_recording_state": "transcribing",
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-starred-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "starred": true,
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-starred-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "starred": true,
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-starred-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "starred": true,
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-photos-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "has_photos": true,
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-photos-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "has_photos": true,
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-photos-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "has_photos": true,
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-folder-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "folder_user_set": true,
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-folder-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "folder_user_set": true,
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-folder-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "folder_user_set": true,
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {}
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-in-progress-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "in_progress",
+    "structured": {}
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-in-progress-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "in_progress",
+    "structured": {}
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-legacy-recording-in-progress-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-12T04:00:00.123456Z"
+    },
+    "record_lane_owner": "batch_live_v1",
+    "started_at": {
+     "$t": "2026-12-12T03:55:00.123456Z"
+    },
+    "status": "in_progress",
+    "structured": {}
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": true
   },
   {
    "case": "detail-raise-owner-in-hold-omitted",
