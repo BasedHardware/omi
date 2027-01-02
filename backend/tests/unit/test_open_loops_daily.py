@@ -272,6 +272,26 @@ def test_new_loop_gets_the_stable_key_identity_and_source_meta():
     assert id_map['maya-vendor-writeup'] == loop['id']
 
 
+def test_two_russian_follow_ups_from_one_day_stay_two_loops():
+    entries = [
+        {
+            'loop_id': loop_id,
+            'kind': 'owed_to_user',
+            'who': who,
+            'what': what,
+            'status': 'opened',
+            'source_conversation_ids': ['c1'],
+        }
+        for loop_id, who, what in (
+            ('contract', 'Иван', 'отправить подписанный договор'),
+            ('hotel', 'Мария', 'забронировать отель в Берлине'),
+        )
+    ]
+    loops, _, ids = daily.ingest_model_loops(entries, [], [], today=TODAY, conversation_meta={}, now=NOW)
+    assert [loop['who'] for loop in loops] == ['Иван', 'Мария']
+    assert ids['contract'] != ids['hotel']
+
+
 def test_task_loop_uses_the_task_identity_and_links_strongly():
     entry = {
         'loop_id': 'task-7',
