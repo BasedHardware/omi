@@ -83,6 +83,11 @@ DELETE_UNCONFIRMED = (
     "Error: Google Calendar did not confirm the deletion, so the event may already be gone. Do not say it was deleted "
     "or that it failed; check the calendar before deleting it again."
 )
+DELETE_SEARCH_LIMIT = 50
+DELETE_LIMIT_NOTE = (
+    f"Only the first {DELETE_SEARCH_LIMIT} events found were checked, so more may remain. "
+    "Tell the user and offer to delete the rest."
+)
 
 
 def _is_gone(error: BaseException) -> bool:
@@ -122,14 +127,17 @@ def _note_delete_failure(result: CalendarMutationResult, title: str, error: Base
         result.failed.append((title, reason))
 
 
-def _deleted_text(result: CalendarMutationResult) -> str:
+def _deleted_text(result: CalendarMutationResult, events_read: int) -> str:
     if result.succeeded and result.failed:
         report_outcome('partly_done')
     elif result.unconfirmed:
         report_outcome('unconfirmed')
     elif result.succeeded:
         report_outcome('done')
-    return format_deleted_calendar_events(result)
+    text = format_deleted_calendar_events(result)
+    if result.succeeded and events_read >= DELETE_SEARCH_LIMIT:
+        text += f"\n\n{DELETE_LIMIT_NOTE}"
+    return text
 
 
 def _log_failure(context: str, error: BaseException) -> None:
@@ -1466,7 +1474,7 @@ async def delete_calendar_event_tool(
                 access_token=access_token,
                 time_min=time_min,
                 time_max=time_max,
-                max_results=50,  # Get more results to find all matches
+                max_results=DELETE_SEARCH_LIMIT,
                 search_query=event_title,
             )
 
@@ -1504,7 +1512,7 @@ async def delete_calendar_event_tool(
                     logger.error("Failed to delete calendar event: %s", sanitize_provider_error(e))
                     _note_delete_failure(mutation_result, event_title_found, e)
 
-            return _deleted_text(mutation_result)
+            return _deleted_text(mutation_result, len(events))
 
         except GoogleAPIError as e:
             _log_failure("Google API error searching events to delete", e)
@@ -1519,7 +1527,7 @@ async def delete_calendar_event_tool(
                             access_token=new_token,
                             time_min=time_min,
                             time_max=time_max,
-                            max_results=50,
+                            max_results=DELETE_SEARCH_LIMIT,
                             search_query=event_title,
                         )
 
@@ -1550,7 +1558,7 @@ async def delete_calendar_event_tool(
                                     )
                                     _note_delete_failure(mutation_result, event_title_found, delete_error)
 
-                        return _deleted_text(mutation_result)
+                        return _deleted_text(mutation_result, len(events))
                     except Exception as retry_error:
                         _log_failure("Error after token refresh deleting events", retry_error)
                         return "Error deleting calendar events. Please try again."

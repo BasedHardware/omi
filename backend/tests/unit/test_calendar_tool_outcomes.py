@@ -261,6 +261,23 @@ async def test_one_unanswered_delete_of_several_is_named_apart(google, monkeypat
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('expired', [False, True])
+async def test_deleting_a_full_page_says_more_may_remain(google, expired):
+    for n in range(60):
+        google.add(f'evt-{n}', 'Standup', days=n + 1)
+    if expired:
+        google.expired_tokens.add('token')
+
+    text = await _delete(event_title='Standup')
+    assert 'Successfully deleted 50 calendar event(s)' in text and 'more may remain' in text
+    assert len(google.events) == 10
+
+    text = await _delete(event_title='Standup')
+    assert 'Successfully deleted 10 calendar event(s)' in text and 'more may remain' not in text
+    assert not google.events
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     'answers',
     [[LOST, LOST, LOST], [504, 504, 504], [LOST, DOWN, DOWN], [CUT], [LOST, 403]],
