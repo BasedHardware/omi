@@ -19,6 +19,7 @@ import (
 )
 
 func TestDreamCohort(t *testing.T) {
+	t.Parallel()
 	dir := unpackCases(t, "dream-cohort")
 	auth := supportAuth(t, parityCase{})
 	replay(t, dir, func(t *testing.T, e env) apix.Unit {

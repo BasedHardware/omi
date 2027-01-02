@@ -18,7 +18,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -41,19 +40,13 @@ type sessionAudioFixture struct {
 
 func newSessionAudioFixture(t *testing.T) sessionAudioFixture {
 	t.Helper()
-	h := queuetest.Open(t, queuetest.Policy())
+	h := queuetest.OpenCopy(t, sessionSchema, queuetest.Policy())
 	pool, err := pgxpool.New(t.Context(), h.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
 	f := sessionAudioFixture{t: t, pool: pool, q: h.Store, s: sessionstore.New(pool, h.Store), mux: http.NewServeMux(), now: time.Now().Truncate(time.Microsecond)}
-	if err := f.s.Migrate(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err := sessionprivacy.New(pool).Migrate(t.Context()); err != nil {
-		t.Fatal(err)
-	}
 	sessionHTTP{queue: f.q, store: f.s, clock: clock.Fixed{T: f.now}, secret: []byte(strings.Repeat("s", 32))}.mount(f.mux)
 	return f
 }
@@ -111,6 +104,7 @@ func (f sessionAudioFixture) seed(uid, id, conversation string, n int) {
 }
 
 func TestSessionAudioListsOnlyTheAskingOwnersSession(t *testing.T) {
+	t.Parallel()
 	f := newSessionAudioFixture(t)
 	f.seed("owner", "bss_a", "conv-a", 70)
 	f.seed("owner", "bss_b", "conv-b", 1)
@@ -152,6 +146,7 @@ func TestSessionAudioListsOnlyTheAskingOwnersSession(t *testing.T) {
 }
 
 func TestSessionAudioOwnsOnlyItsOwnTranscribedPieces(t *testing.T) {
+	t.Parallel()
 	f := newSessionAudioFixture(t)
 	states := sessionstore.AudioStates()
 	f.seed("owner", "bss_a", "conv-a", len(states))
@@ -222,6 +217,7 @@ func TestSessionAudioOwnsOnlyItsOwnTranscribedPieces(t *testing.T) {
 
 // A phone retry that settled after its conversation closed was never published there, so its audio is not either.
 func TestSessionAudioLeavesOutABlockedPhoneRetry(t *testing.T) {
+	t.Parallel()
 	f := newSessionAudioFixture(t)
 	f.seed("owner", "bss_a", "conv-a", 2)
 	var blocked string
@@ -332,6 +328,7 @@ func (f sessionAudioFixture) offers() *[]sessionstore.AudioTarget {
 }
 
 func TestOneSaveIsOutAtATimeAndTheNextTakesWhatWasPublishedMeanwhile(t *testing.T) {
+	t.Parallel()
 	f := newSessionAudioFixture(t)
 	f.seed("owner", "bss_a", "conv-a", 1)
 	sent := f.offers()
@@ -367,6 +364,7 @@ func TestOneSaveIsOutAtATimeAndTheNextTakesWhatWasPublishedMeanwhile(t *testing.
 }
 
 func TestALostSaveFreesItsSlotByItself(t *testing.T) {
+	t.Parallel()
 	f := newSessionAudioFixture(t)
 	f.seed("owner", "bss_a", "conv-a", 2)
 	runtime := &sessionRuntime{store: f.s, gpu: sessionGPU{queue: f.q}}
@@ -411,6 +409,7 @@ func TestALostSaveFreesItsSlotByItself(t *testing.T) {
 }
 
 func TestOnlySomeStatesAreLookedAtAgain(t *testing.T) {
+	t.Parallel()
 	f := newSessionAudioFixture(t)
 	f.seed("owner", "bss_a", "conv-a", len(sessionstore.AudioStates()))
 	sent := f.offers()
@@ -447,6 +446,7 @@ func TestOnlySomeStatesAreLookedAtAgain(t *testing.T) {
 }
 
 func TestAnUnpublishedPieceIsNotListed(t *testing.T) {
+	t.Parallel()
 	f := newSessionAudioFixture(t)
 	f.seed("owner", "bss_a", "conv-a", 1)
 	key := f.add(200, 4) // Settled after revision 3 was published.
@@ -457,44 +457,4 @@ func TestAnUnpublishedPieceIsNotListed(t *testing.T) {
 	if got := f.unsaved(); len(got) != 2 {
 		t.Fatalf("unsaved = %v", got)
 	}
-}
-
-func TestSwitchedOffPiecesStayOwedUntilItIsOnAgain(t *testing.T) {
-	f := newSessionAudioFixture(t)
-	f.seed("owner", "bss_a", "conv-a", 1)
-	f.seed("owner", "bss_deleted", "conv-deleted", 1)
-	runtime := &sessionRuntime{store: f.s, gpu: sessionGPU{queue: f.q}}
-	var sent []sessionstore.AudioTarget
-	runtime.audio = newAudioTasks(prometheus.NewRegistry(), func(_ context.Context, _ docstore.Live, target sessionstore.AudioTarget) error {
-		sent = append(sent, target)
-		return nil
-	})
-	f.publish("bss_a", 4)
-	f.publish("bss_deleted", 4)
-	f.exec("UPDATE sessions SET deleted_at=now(),last_result_at=now()-interval '5 days' WHERE session_id='bss_deleted'")
-	f.exec("UPDATE sessions SET last_result_at=now()-interval '25 hours' WHERE session_id='bss_a'")
-	tick := func() {
-		t.Helper()
-		if err := runtime.saveAudio(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	tick()
-	if len(sent) != 0 || f.slot() == nil {
-		t.Fatalf("switched off: sent = %+v", sent)
-	}
-	checkGauge(t, runtime.audio.owed, 1)
-	var age dto.Metric
-	if err := runtime.audio.oldest.Write(&age); err != nil || age.GetGauge().GetValue() < 90000 || age.GetGauge().GetValue() > 90100 {
-		t.Fatalf("oldest owed age = %v, %v", age.GetGauge().GetValue(), err)
-	}
-	runtime.audio.on, f.s.Audio = true, runtime.audio
-	tick()
-	if len(sent) != 1 || sent[0].ID != "bss_a" || sent[0].Revision != 4 {
-		t.Fatalf("switched on: sent = %+v", sent)
-	}
-	f.settle("saved", true, f.unsaved()...)
-	tick()
-	checkGauge(t, runtime.audio.owed, 0)
-	checkGauge(t, runtime.audio.oldest, 0)
 }

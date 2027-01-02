@@ -144,7 +144,7 @@ func (s Snapshot) attach(rows []Row, key, collection string) error {
 			if err := s.load(cache, collection, id); err != nil {
 				return err
 			}
-			if doc := cache[id]; doc != nil && !playback.Quarantined(doc) {
+			if doc := cache[id]; doc != nil && !playback.Quarantined(doc) && !playback.Withdrawn(doc) {
 				linked = append(linked, doc)
 			}
 		}

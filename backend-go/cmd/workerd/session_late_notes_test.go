@@ -100,11 +100,13 @@ func finishedNotes(t *testing.T, card map[string]any) *notesQueue {
 }
 
 func TestLateWordsReachTheNotes(t *testing.T) {
+	t.Parallel()
 	for name, card := range map[string]map[string]any{
 		"finished notes":        {"structured": map[string]any{"title": "Notes", "overview": "Text."}, "summary_output_present": true},
 		"title-only short clip": {"structured": map[string]any{"title": "Clip", "title_provenance": "server_minimum"}, "summary_title_provenance": "server_minimum", "summary_due_at": nil},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			q := finishedNotes(t, card)
 			if err := q.publishExternal(q.runtime.writer); err != nil {
 				t.Fatal(err)
@@ -130,6 +132,7 @@ func TestLateWordsReachTheNotes(t *testing.T) {
 }
 
 func TestSilenceAndRepeatedSettlementAskNothing(t *testing.T) {
+	t.Parallel()
 	q := finishedNotes(t, nil)
 	if err := q.publishExternal(q.runtime.writer); err != nil {
 		t.Fatal(err)
@@ -175,6 +178,7 @@ func TestSilenceAndRepeatedSettlementAskNothing(t *testing.T) {
 }
 
 func TestCrashAfterTheLateRequestAsksOnce(t *testing.T) {
+	t.Parallel()
 	q := finishedNotes(t, nil)
 	if err := q.publishExternal(q.runtime.writer); err != nil {
 		t.Fatal(err)
@@ -205,6 +209,7 @@ func TestCrashAfterTheLateRequestAsksOnce(t *testing.T) {
 }
 
 func TestRefusedLateWordsAskOnlyForTheirOwnConversation(t *testing.T) {
+	t.Parallel()
 	q := finishedNotes(t, map[string]any{"user_title": "Mine"})
 	first := q.sid
 	if err := q.publishExternal(q.runtime.writer); err != nil {

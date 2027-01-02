@@ -23,7 +23,7 @@ import (
 // Screen cursors encode the recorded UID. Keep it fixed in a fresh project
 // and include the credential cache and revocation marker in the Redis delta.
 func TestDeveloperReads(t *testing.T) {
-	host, db := desktopStores(t)
+	host, db := desktopStores(t), leaseRedis(t)
 	files, err := filepath.Glob("testdata/developer-reads/developer-reads-*.json")
 	if err != nil || len(files) == 0 {
 		t.Fatalf("missing developer reads: %v", err)

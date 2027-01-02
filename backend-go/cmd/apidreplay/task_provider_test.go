@@ -256,6 +256,7 @@ func (s unavailableState) Issue(ctx context.Context, c apix.Call, k, id, uri str
 }
 
 func TestIntegrationURLPython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "integration-url"), func(t *testing.T, e env) apix.Unit {
 		t.Helper()
 		state := taskintegrationsstore.GoogleState{Redis: e.Redis}

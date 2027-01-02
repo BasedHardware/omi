@@ -90,6 +90,7 @@ func TestSettleWakesOnlyCommittedTerminalUploads(t *testing.T) {
 }
 
 func TestReceiptRedisTLSFollowsPythonEnv(t *testing.T) {
+	t.Parallel()
 	env := map[string]string{"REDIS_DB_HOST": "10.0.0.1", "REDIS_DB_PORT": "6379", "OMI_FLAGS_FIRESTORE_PROJECT": "demo"}
 	var off receiptConfig
 	if err := off.read(envLookup(env)); err != nil || off.tls || off.tlsCA != "" {

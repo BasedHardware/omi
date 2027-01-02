@@ -30,6 +30,7 @@ func publishedNative(t *testing.T) *recordFixture {
 }
 
 func TestUploadAfterNativePublication(t *testing.T) {
+	t.Parallel()
 	f := publishedNative(t)
 	ctx := t.Context()
 	// The phone supplies the first second, before the native recognizer heard words.
@@ -63,6 +64,7 @@ func TestUploadAfterNativePublication(t *testing.T) {
 // refused as it is after any publication, and starts its own conversation. An unedited row,
 // and one with no words yet, still takes it.
 func TestUploadLeavesAnEditedNativeRecording(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		edit    map[string]any
 		refused bool
@@ -75,6 +77,7 @@ func TestUploadLeavesAnEditedNativeRecording(t *testing.T) {
 		"starred, no words": {map[string]any{"starred": true, "has_content": false, "transcript_segments": []any{}}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := publishedNative(t)
 			ctx := t.Context()
 			f.edit("recording", map[string]any{"recording": true, "client_device_id": "ios_01234567"})

@@ -97,6 +97,7 @@ const addPurge = `INSERT INTO session_privacy_purges(uid,conversation_id,fenced_
 
 // A refusal that can still lift is answered 503, and one that cannot stays 410. Neither admits the audio.
 func TestUploadRefusalSaysWhetherItCanLift(t *testing.T) {
+	t.Parallel()
 	const at = 1000.0
 	for name, tc := range map[string]struct {
 		purges, conversation, tag string
@@ -112,6 +113,7 @@ func TestUploadRefusalSaysWhetherItCanLift(t *testing.T) {
 		"another owner's purge":                 {"('other','gone',NULL,NULL,NULL)", "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := openPendingFixture(t)
 			f.exec(addPurge + tc.purges)
 			status := map[string]int{"": 200, "privacy": 410, "privacy_pending": 503}[tc.tag]
@@ -131,6 +133,7 @@ func TestUploadRefusalSaysWhetherItCanLift(t *testing.T) {
 
 // The authority decides whether an owner's refusal can lift. The upload is refused in every case.
 func TestOwnerRefusalLiftsOnlyWithoutALastingReason(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		authority map[string]any
 		purges    string
@@ -148,6 +151,7 @@ func TestOwnerRefusalLiftsOnlyWithoutALastingReason(t *testing.T) {
 		"cleanup over a fenced deletion": {map[string]any{"purging": true}, "('owner','gone',now(),900,1100)", "privacy"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := openPendingFixture(t)
 			if err := f.privacy.Apply(t.Context(), sessionprivacy.Notice{UID: "owner", Revision: time.Unix(1234, 0), Refused: true}); err != nil {
 				t.Fatal(err)
@@ -178,6 +182,7 @@ func TestOwnerRefusalLiftsOnlyWithoutALastingReason(t *testing.T) {
 
 // The same upload, retried after the purge is fenced, gets its real answer.
 func TestPendingUploadGetsItsAnswerOnceThePurgeIsFenced(t *testing.T) {
+	t.Parallel()
 	f := openPendingFixture(t)
 	f.exec(`INSERT INTO queue_tenants(uid) VALUES ('owner');
 		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s) VALUES ('owner','s','gone',100,200)`)

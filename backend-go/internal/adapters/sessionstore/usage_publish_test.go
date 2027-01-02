@@ -59,6 +59,7 @@ func speechOf(t *testing.T, s *Store, uid string) float64 {
 }
 
 func TestOnlyOrdinarySettledSpeechIsRecordedForPublishing(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"ordinary": {}, "journal": {}, "byok": {}, "failed": {}})
 	speech := session.Result{SpeechSeconds: 30, Paid: true, Payload: []byte(`{"speech_seconds":1}`)}
 	for i, tc := range []struct {
@@ -88,6 +89,7 @@ func TestOnlyOrdinarySettledSpeechIsRecordedForPublishing(t *testing.T) {
 // Go reserves clip length; the ledger counts speech. A settled chunk keeps only its
 // speech seconds and a failed one nothing, whichever path settled it.
 func TestSettlingGivesBackWhatTheChunkDidNotUse(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"free": {}})
 	month := "monthly:" + thisMonth()
 	edge := &session.AllowanceClaim{Seconds: 600, Period: thisMonth()}
@@ -112,6 +114,7 @@ func TestSettlingGivesBackWhatTheChunkDidNotUse(t *testing.T) {
 }
 
 func TestFreshLaneSpeechIsRecordedApartAndNeverAddsToReservationSums(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"mixed": {}})
 	speech := session.Result{SpeechSeconds: 30, Payload: []byte(`{"speech_seconds":1}`)}
 	admitWithMetadata(t, s, "mixed", 1000, 100, `{"fresh":true}`, funded)
@@ -127,6 +130,7 @@ func TestFreshLaneSpeechIsRecordedApartAndNeverAddsToReservationSums(t *testing.
 // Only what was reserved under the monthly claim is added back by the edge, and a
 // chunk is counted in the month it was admitted in, even when it settles later.
 func TestOnlyClaimedSpeechIsTaggedAndItKeepsItsAdmissionMonth(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"claimed": {}, "promo": {}})
 	s.Plans.Clock = clock.System{}
 	speech := session.Result{SpeechSeconds: 30, Payload: []byte(`{"speech_seconds":1}`)}
@@ -148,6 +152,7 @@ func TestOnlyClaimedSpeechIsTaggedAndItKeepsItsAdmissionMonth(t *testing.T) {
 // The stored decision sits in the same table as the receipts. Its allowance and
 // its clock time must never be published as speech.
 func TestPublishedSpeechIgnoresTheStoredDecision(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"o": {}})
 	s.Plans.Clock = clock.System{}
 	speech := session.Result{SpeechSeconds: 30, Payload: []byte(`{"speech_seconds":1}`)}
@@ -174,6 +179,7 @@ func TestPublishedSpeechIgnoresTheStoredDecision(t *testing.T) {
 // A funded owner's decision is stored as a huge stand-in, and a later engine may
 // store rows this one does not know. None of them is speech.
 func TestOnlyTheThreeReceiptsAreEverSpeech(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"o": {}})
 	s.Plans.Clock = clock.System{}
 	admitWithMetadata(t, s, "o", 1000, 100, `{}`, funded)
@@ -195,6 +201,7 @@ func TestOnlyTheThreeReceiptsAreEverSpeech(t *testing.T) {
 // like claimed ones, so the edge adds them back and they come off once, and
 // settling gives back what they did not use.
 func TestProcessedSecondsComeOffOnce(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"free": {}})
 	s.Plans.Clock = clock.System{}
 	month := thisMonth()
@@ -231,6 +238,7 @@ func setDecision(t *testing.T, s *Store, uid string, seconds float64) {
 // of speech in all. Go reserves clip length, so three are held at first; the
 // seconds the others give back release them, oldest first, with no new upload.
 func TestHeldAudioThatFitsIsReleasedWhenSettlingGivesSecondsBack(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"free": {}})
 	s.Plans.Clock = clock.System{}
 	month := thisMonth()
@@ -264,6 +272,7 @@ func TestHeldAudioThatFitsIsReleasedWhenSettlingGivesSecondsBack(t *testing.T) {
 // Python's own use since an old decision is unknown, so settling releases
 // nothing on its word; the next upload brings a fresh one and releases then.
 func TestHeldAudioWaitsForACurrentDecision(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"free": {}})
 	s.Plans.Clock = clock.System{}
 	claim := func(seconds int64) *session.AllowanceClaim {
@@ -291,6 +300,7 @@ func TestHeldAudioWaitsForACurrentDecision(t *testing.T) {
 // A failed file gives its seconds back. When the phone sends it again it takes them again, or other audio would
 // use them too, and its speech, which is published as used, would never be taken off what Go has left.
 func TestAFileThatSucceedsOnlyWhenSentAgainIsCharged(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"free": {}})
 	s.Plans.Clock, s.SecondTranscriber = clock.System{}, true
 	month := "monthly:" + thisMonth()
@@ -335,6 +345,7 @@ func TestAFileThatSucceedsOnlyWhenSentAgainIsCharged(t *testing.T) {
 }
 
 func TestSilentGPUHandoverReleasesHeldAudio(t *testing.T) {
+	t.Parallel()
 	s := claimStore(t, map[string]map[string]any{"free": {}})
 	s.Plans.Clock = clock.System{}
 	claim := &session.AllowanceClaim{Seconds: 600, Period: thisMonth()}

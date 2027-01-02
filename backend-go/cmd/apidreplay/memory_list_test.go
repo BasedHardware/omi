@@ -12,6 +12,7 @@ import (
 )
 
 func TestMemoryListPython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "memory-list"), func(_ *testing.T, e env) apix.Unit {
 		return memories.ListUnit(memoryProduct(e))
 	}, func(d *apitest.Deps) {

@@ -18,6 +18,7 @@ func settlePhone(t *testing.T, f coverFixture, metadata string) {
 }
 
 func TestClosedRecordingIsNeverChargedAgain(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	f.conversation("live", recording(900, span{900, 1100}))
 	settlePhone(t, f, iPhoneClip)
@@ -37,6 +38,7 @@ const (
 )
 
 func TestFileBeforeSealKeepsItsReservationUntilProof(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	live := recording(900, span{900, 1100})
 	f.conversation("live", with(live, "record_units_landed_seal_at", nil))
@@ -82,6 +84,7 @@ func publishTogether(t *testing.T, f coverFixture, want float64) {
 }
 
 func TestUnprovenFilesCountOnceInAdmissionMonth(t *testing.T) {
+	t.Parallel()
 	for name, row := range map[string]map[string]any{
 		"no recording":       nil,
 		"not enough overlap": recording(900, span{1000, 1029}),
@@ -89,6 +92,7 @@ func TestUnprovenFilesCountOnceInAdmissionMonth(t *testing.T) {
 		"other source":       with(recording(900, span{900, 1100}), "source", "phone"),
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newCoverFixture(t)
 			if row != nil {
 				f.conversation("live", row)
@@ -112,6 +116,7 @@ func TestUnprovenFilesCountOnceInAdmissionMonth(t *testing.T) {
 }
 
 func TestUnprovenSpeechKeepsReservationAfterADay(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	settlePhone(t, f, freshPhone)
 	f.exec(twoHours)
@@ -131,6 +136,7 @@ func TestUnprovenSpeechKeepsReservationAfterADay(t *testing.T) {
 }
 
 func TestImmediateSettlementStaysCountedOnNewPod(t *testing.T) {
+	t.Parallel()
 	for name, metadata := range map[string]string{
 		"switch off": iPhoneClip,
 		"android":    `{"client_device_id":"android_0123abcd"}`,
@@ -138,6 +144,7 @@ func TestImmediateSettlementStaysCountedOnNewPod(t *testing.T) {
 		"undated":    `{"client_device_id":"ios_0123abcd","untrusted_capture":true}`,
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newCoverFixture(t)
 			f.DisableRepeatCheck = name == "switch off"
 			settlePhone(t, f, metadata)
@@ -151,6 +158,7 @@ func TestImmediateSettlementStaysCountedOnNewPod(t *testing.T) {
 }
 
 func TestDroppedSpeechReleasesHeldAudioInSameRead(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	f.conversation("live", recording(900, span{900, 1100}))
 	settlePhone(t, f, iPhoneClip)
@@ -181,6 +189,7 @@ func TestLastOverdueRepeatReleasesHeldAudioWithoutAnotherSettlement(t *testing.T
 }
 
 func TestSettlementsShareRecordingReadAcrossStores(t *testing.T) {
+	t.Parallel()
 	f := heldRepeat(t)
 	f.docs.Mark(t, "owner", map[string]any{})
 	attempts := 0
@@ -203,6 +212,7 @@ func TestSettlementsShareRecordingReadAcrossStores(t *testing.T) {
 }
 
 func TestReplayedVendorSpeechAndRepeatedSettlementShareOneDecision(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	f.Plans.Clock = clock.System{}
 	ctx := t.Context()

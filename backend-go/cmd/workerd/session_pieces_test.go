@@ -95,6 +95,7 @@ func (f sessionAudioFixture) piece(uid, name string, p seededPiece) {
 }
 
 func TestSessionPiecesNameWhatHappenedToEachPiece(t *testing.T) {
+	t.Parallel()
 	f := newSessionAudioFixture(t)
 	f.session("owner", "s", "card", "", 2)
 	want := map[string]string{}
@@ -165,6 +166,7 @@ func TestSessionPiecesNameWhatHappenedToEachPiece(t *testing.T) {
 }
 
 func TestSessionPiecesKeepUncertainAudioApart(t *testing.T) {
+	t.Parallel()
 	const phone, other, nameless = `{"source":"omi","client_device_id":"phone"%s}`, `{"source":"omi","client_device_id":"mac"%s}`, `{"source":"omi"%s}`
 	silent := func(metadata, extra string) seededPiece {
 		return seededPiece{state: "silent", metadata: fmt.Sprintf(metadata, extra)}
@@ -207,6 +209,7 @@ func TestSessionPiecesKeepUncertainAudioApart(t *testing.T) {
 		"the same from another device":          {heard("rematched", other), ""},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newSessionAudioFixture(t)
 			f.session("owner", "bound", "card", "", 3)
 			f.session("owner", "aimed", "", "card", 0)
@@ -239,6 +242,7 @@ func TestSessionPiecesKeepUncertainAudioApart(t *testing.T) {
 		})
 	}
 	t.Run("a record without a device", func(t *testing.T) {
+		t.Parallel()
 		f := newSessionAudioFixture(t)
 		f.exec("INSERT INTO queue_tenants(uid) VALUES ('owner')")
 		for name, metadata := range map[string]string{"phone": phone, "nameless": nameless} {
@@ -256,6 +260,7 @@ func TestSessionPiecesKeepUncertainAudioApart(t *testing.T) {
 }
 
 func TestSessionPiecesReadOnlyTheWindowOfTheAskingOwner(t *testing.T) {
+	t.Parallel()
 	f := newSessionAudioFixture(t)
 	f.session("owner", "s", "card", "", 3)
 	f.session("other", "s", "card", "", 3)
@@ -288,6 +293,7 @@ func TestSessionPiecesReadOnlyTheWindowOfTheAskingOwner(t *testing.T) {
 }
 
 func TestSessionPiecesAnswerWholeOrNotAtAll(t *testing.T) {
+	t.Parallel()
 	f := newSessionAudioFixture(t)
 	f.session("owner", "s", "card", "", 3)
 	seed := func(from, to int, session, state, device string) {
@@ -315,6 +321,7 @@ func TestSessionPiecesAnswerWholeOrNotAtAll(t *testing.T) {
 
 // A session that is too long to look through, or a crowd of sessions, never answers with a guess.
 func TestSessionPiecesStopAtTooMuchToRead(t *testing.T) {
+	t.Parallel()
 	f := newSessionAudioFixture(t)
 	f.session("owner", "loose", "", "", 0)
 	seed := func(from, to int) {
@@ -345,6 +352,7 @@ func TestSessionPiecesStopAtTooMuchToRead(t *testing.T) {
 }
 
 func TestSessionPiecesRefuseABadQuestion(t *testing.T) {
+	t.Parallel()
 	f := newSessionAudioFixture(t)
 	for name, body := range map[string]string{
 		"no body":         `{}`,
