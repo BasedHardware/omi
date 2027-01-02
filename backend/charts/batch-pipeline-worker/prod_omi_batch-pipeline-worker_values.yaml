@@ -48,7 +48,7 @@ autoscaling:
   enabled: true
   # Rollback: useClaimableReady: false (HPA-only Helm update, zero pod restarts)
   useClaimableReady: true
-  # Rollback: useGpuStageBusy: false (HPA-only Helm update, zero pod restarts)
+  # For whole-flight rollback set useGpuStageBusy: false and targetChainBusyPerWorker: "0.56".
   useGpuStageBusy: true
   # SCA-5987: idle-only DEEP work no longer holds replicas through the backlog.
   # Rollback: claimableExcludesDeep: false (HPA-only Helm update, zero pod restarts)
@@ -82,6 +82,7 @@ rollout:
 # to 0. Needs batch-pipeline-t4-pool (n1-standard-8 + T4, zones a/b/c/f).
 t4Fallback:
   enabled: true
+  ioConcurrency: 3
   # Before scaling a dormant live Deployment, verify the worker has FIRESTORE_DATABASE_ID
   # from firestoreDatabaseId above and OMI_CUSTOMER_DATA_PROJECT from dataPlaneProject.
   # Image-only rolls preserve stale env. Reconcile both bindings before scaling.
@@ -149,7 +150,8 @@ worker:
   BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: "true"
   # CP-02. Roll back to two processes and remove the per-client cap together.
   processes: 3
-  mpsClientMemoryLimit: 7G
+  # Leave room for the 2560M embedding client and driver overhead on the same L4.
+  mpsClientMemoryLimit: 6G
   # Four pump lanes overlap claims per process. Roll back depth and I/O concurrency to 3.
   pipelineDepth: 4
   servingMetricsMinRefreshSeconds: 60

@@ -34,6 +34,7 @@ from scripts.diff_prod_adapter import (
     LISTEN_WS_QUERIES,
     PARAKEET_QUEUE_RULES,
     RECORD_SEAL_RULE,
+    RETIRED_BATCH_FLOOR,
     compare,
     expected_config,
     hpa_adapter_metric_names,
@@ -846,10 +847,15 @@ def test_rollback_may_drop_the_gpu_stage_rule_only_while_no_live_hpa_reads_it():
     assert any('live HPAs consume' in error and GPU_STAGE in error for error in errors)
 
 
-def test_upgrade_retires_only_the_unused_floor():
-    live = _values_config()
-    before = normalized_config(live)
-    retired = 'omi_batch_pipeline_scheduled_floor_replicas'
-    assert all(rule['name']['as'] != retired for rule in live['externalRules'])
-    live['externalRules'].append({'name': {'as': retired}, 'metricsQuery': 'vector(6)'})
-    assert expected_config(live) == before
+def test_retire_batch_floor_only_after_live_hpa_cutover():
+    live = _live_config()
+    live['externalRules'].append({'name': {'as': RETIRED_BATCH_FLOOR}})
+    hpa = _live_hpa('prod-omi-backend', 'batch', _external_hpa_metric(RETIRED_BATCH_FLOOR))
+    for capture in (None, {}, {'items': [hpa]}):
+        with pytest.raises(ValueError, match='retired batch floor'):
+            expected_config(live, capture)
+    hpa['spec']['metrics'] = [_external_hpa_metric(BATCH_PIPELINE_GPU_STAGE_RULE['name']['as'])]
+    target = expected_config(live, {'items': [hpa]})
+    assert target == normalized_config(_values_config())
+    assert expected_config(target) == target
+    assert RETIRED_BATCH_FLOOR not in str(target)

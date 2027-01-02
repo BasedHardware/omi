@@ -574,6 +574,7 @@ def test_production_cutover_preserves_single_od_hpa_min4_max12():
     assert len(primary['metrics']) == 2
     assert primary['metrics'][1]['external']['target']['averageValue'] == '0.72'
     assert primary['behavior']['scaleDown']['stabilizationWindowSeconds'] == 3600
+    assert primary['behavior']['scaleDown']['policies'] == [{'type': 'Pods', 'value': 1, 'periodSeconds': 600}]
     assert primary['minReplicas'] == 4
     assert hpas['synthetic-worker']['spec']['maxReplicas'] == 12
     assert not [name for name in hpas if name.endswith('-spot')]
@@ -589,9 +590,8 @@ def test_production_cutover_preserves_single_od_hpa_min4_max12():
         container = by_name(docs, 'Deployment')[name]['spec']['template']['spec']['containers'][0]
         env = {v['name']: v.get('value') for v in container['env']}
         assert env['BATCH_PIPELINE_WORKER_PROCESSES'] == processes
-        if processes == '3':
-            assert env['BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT'] == '7G'
-            assert env['BATCH_PIPELINE_WORKER_IO_CONCURRENCY'] == '5'
+        assert env.get('BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT') == ('6G' if processes == '3' else None)
+        assert env['BATCH_PIPELINE_WORKER_IO_CONCURRENCY'] == ('5' if processes == '3' else '3')
         assert env['BATCH_PIPELINE_WORKER_PIPELINE_DEPTH'] == ('4' if processes == '3' else '2')
 
 
@@ -1498,7 +1498,7 @@ def test_t4_fallback_refuses_three_processes():
 
 
 # SCA-6800: one fixed-size 3-core sibling of the primary GPU worker, default off.
-CPU_CANARY_ON = ('--set', 'cpuCanary.enabled=true,cpuCanary.mainReplicasWhenEnabled=2')
+CPU_CANARY_ON = ('--set', 'cpuCanary.enabled=true,cpuCanary.mainReplicasWhenEnabled=3')
 PROD_PRESERVED = yaml.safe_load((CHART / 'prod_omi_batch-pipeline-worker_values.yaml').read_text())['worker'][
     'preserveLiveEnv'
 ]
@@ -1748,11 +1748,11 @@ def test_cpu_canary_takes_one_worker_from_the_primary_and_nothing_else(tmp_path)
     assert off.returncode == 0 and on.returncode == 0, on.stderr
     primary_off = document_text(off, 'Deployment', 'synthetic-worker')
     primary_on = document_text(on, 'Deployment', 'synthetic-worker')
-    assert primary_on == primary_off.replace('  replicas: 3\n', '  replicas: 2\n', 1)
+    assert primary_on == primary_off.replace('  replicas: 4\n', '  replicas: 3\n', 1)
     assert primary_on != primary_off
     hpa_off = yaml.safe_load(document_text(off, 'HorizontalPodAutoscaler', 'synthetic-worker'))
     hpa_on = yaml.safe_load(document_text(on, 'HorizontalPodAutoscaler', 'synthetic-worker'))
-    assert hpa_on['spec']['minReplicas'] == 2
+    assert hpa_on['spec']['minReplicas'] == 3
     hpa_on['spec']['minReplicas'] = hpa_off['spec']['minReplicas']
     assert hpa_on == hpa_off
     # Every other workload renders byte for byte as before.

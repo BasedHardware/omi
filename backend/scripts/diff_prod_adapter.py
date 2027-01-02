@@ -201,7 +201,7 @@ BATCH_PIPELINE_CHAIN_RULE_LIVE: dict[str, Any] = {
 # SCA-5987 (David, 2026-12-17): GPU leaf stage time, deep-split per process, with a
 # worker_flight lock backstop and a fleet fail-to-max branch. A pinned addition: the
 # batch HPA reads it only when the chart sets autoscaling.useGpuStageBusy.
-GPU_STAGE_LOCK_BACKSTOP = 0.66  # Original chain target 0.56 / 0.85 queueing lock occupancy
+GPU_STAGE_LOCK_BACKSTOP = 0.66  # Original lock backstop, independent of the production busy target
 GPU_STAGE_FAIL_TO_MAX_SHARE = 0.05  # fleet GPU share of flight time; 7d min 0.17
 BATCH_PIPELINE_GPU_STAGE_RULE: dict[str, Any] = {
     'seriesQuery': 'omi_batch_pipeline_stage_seconds_sum{namespace!="",stage="worker_flight"}',
@@ -295,6 +295,9 @@ LISTEN_WS_QUERIES = {
         'pod!~"prod-omi-backend-listen-slot-b-.*"})',
     ),
 }
+# Only retire this name after the live worker HPA has stopped reading it.
+RETIRED_BATCH_FLOOR = 'omi_batch_pipeline_scheduled_floor_replicas'
+
 # SCA-11819: inputs of the Cohere worker HPA, pinned additions no other HPA reads.
 COHERE_RULES: list[dict[str, Any]] = [
     {
@@ -367,7 +370,7 @@ def _apply_reviewed_transition(expected, metric, label, changes):
         rule[field] = queries[-1]
 
 
-def expected_config(live):
+def expected_config(live, hpas=None):
     """Captured live rules plus reviewed transitions and pinned additions."""
     expected = copy.deepcopy(live)
     for metric, (label, changes) in REVIEWED_TRANSITIONS.items():
@@ -389,12 +392,16 @@ def expected_config(live):
         expected['externalRules'].append(copy.deepcopy(FOREGROUND_CLAIMABLE_RULE))
     elif foreground != [FOREGROUND_CLAIMABLE_RULE]:
         raise ValueError('Unexpected live foreground claimable rule: reconcile and review first')
-    # The upgrade workflow checks live HPA consumers before retiring this metric.
-    expected['externalRules'] = [
-        rule
-        for rule in expected['externalRules']
-        if rule['name']['as'] != 'omi_batch_pipeline_scheduled_floor_replicas'
-    ]
+    retired = [r for r in expected['externalRules'] if r['name']['as'] == RETIRED_BATCH_FLOOR]
+    if retired:
+        if (
+            len(retired) != 1
+            or hpas is None
+            or 'items' not in hpas
+            or RETIRED_BATCH_FLOOR in hpa_adapter_metric_names(hpas)
+        ):
+            raise ValueError('Verify live HPAs no longer use the retired batch floor before removing its rule')
+        expected['externalRules'].remove(retired[0])
     for cohere_rule in COHERE_RULES:
         found = [r for r in expected['externalRules'] if r['name']['as'] == cohere_rule['name']['as']]
         if not found:
@@ -469,13 +476,13 @@ def canary_overlay(external):
     return external + aliases
 
 
-def compare(rendered, configmap, deployment, apiservices, allow_reviewed_changes=True, phrase_boost=False):
+def compare(rendered, configmap, deployment, apiservices, allow_reviewed_changes=True, phrase_boost=False, hpas=None):
     config = yaml.safe_load(next(obj for obj in rendered if obj['kind'] == 'ConfigMap')['data']['config.yaml'])
     live = yaml.safe_load(configmap['data']['config.yaml'])
     actual = normalized_config(config)
     reports = [diff('config.yaml', normalized_config(live), actual)]
     errors = []
-    expected = expected_config(live) if allow_reviewed_changes else normalized_config(live)
+    expected = expected_config(live, hpas) if allow_reviewed_changes else normalized_config(live)
     if phrase_boost:
         expected['externalRules'] = canary_overlay(expected['externalRules'])
         expected = normalized_config(expected)
@@ -619,7 +626,7 @@ def main():
     parser.add_argument(
         '--hpas',
         type=Path,
-        help='captured kubectl get hpa -A -o json; required with --rollback-target and --hpa-reads',
+        help='captured kubectl get hpa -A -o json; required for rule removal, --rollback-target and --hpa-reads',
     )
     parser.add_argument(
         '--require-live-config', action='store_true', help='require exact live rules for rollback review'
@@ -674,25 +681,14 @@ def main():
         if not errors:
             print('PASS: rollback target keeps live rules, Deployment args and APIService specs.')
         return bool(errors)
-    configmap = yaml.safe_load(args.configmap.read_text())
-    live = yaml.safe_load(configmap['data']['config.yaml'])
-    if not args.require_live_config:
-        removed = _rule_names(live) - _rule_names(expected_config(live))
-        if removed:
-            # The adapter upgrade captures all HPAs alongside the live ConfigMap.
-            snapshot = args.hpas or args.configmap.with_name('hpas.json')
-            if not snapshot.is_file():
-                parser.error('removing rules requires a live HPA snapshot (--hpas)')
-            consumed = removed & hpa_adapter_metric_names(json.loads(snapshot.read_text()))
-            if consumed:
-                parser.error(f'live HPAs consume removed rules: {sorted(consumed)}')
     reports, errors = compare(
         rendered,
-        configmap,
+        yaml.safe_load(args.configmap.read_text()),
         yaml.safe_load(args.deployment.read_text()),
         yaml.safe_load(args.apiservices.read_text()),
         allow_reviewed_changes=not args.require_live_config,
         phrase_boost=args.phrase_boost,
+        hpas=json.loads(args.hpas.read_text()) if args.hpas else None,
     )
     for report in reports:
         print(report, end='')
