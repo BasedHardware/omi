@@ -174,16 +174,77 @@ def test_window_is_read_in_pages(count, complete):
     assert client.reads <= 2 + intervals._PAGES and set(client.timeouts) == {2.0}
 
 
-def test_incomplete_memory_window_reports_exhausted_pages(caplog):
-    probe = [Doc(f'cut-{i}', record(transcript_segments=[])) for i in range(65)]
-    window = [Doc(str(i), {'started_at': AT}) for i in range(intervals._PAGES * intervals._LIMIT)]
-    client = Client(probe, window)
+def old_cuts(count):
+    far = AT - timedelta(days=9)
+    old = dict(started_at=far, deleted_spans=[dict(start=far, end=far, conversation_id='old')])
+    return [Doc(f'old-{i}', old) for i in range(count)]
+
+
+def dense_window():
+    return [Doc(str(i), {'started_at': AT}) for i in range(intervals._PAGES * intervals._LIMIT)]
+
+
+def test_memory_probe_keeps_a_deletion_after_the_first_65_hits_without_a_range_scan():
+    client = Client([*old_cuts(65), PROOF], marker=PERSON)
     budget = ListReadBudget.for_request(None, route='memories')
+    sources = intervals.evidence('u', [card()], client=client, budget=budget)
+    assert not intervals.unavailable(sources) and omitted(sources)
+    assert client.reads == 2
+
+
+@pytest.mark.parametrize('field', intervals.PROBE_FIELDS)
+def test_memory_checks_cuts_after_eight_full_pages(field):
+    row = PROOF.to_dict()
+    row[field] = row.pop('deleted_spans')
+    client = Client(old_cuts(intervals._LIMIT), [*dense_window(), Doc('late', row)], marker=PERSON)
+    budget = ListReadBudget.for_request(None, route='memories')
+    sources = intervals.evidence('u', [card()], client=client, budget=budget)
+    assert list(sources) == ['late'] and not intervals.unavailable(sources) and omitted(sources)
+    assert client.reads == 2 + intervals._PAGES + 1 and set(client.timeouts) == {2.0}
+
+
+def test_memory_damaged_late_cut_is_not_skipped():
+    bad = Doc('late', dict(started_at=AT, send_blocked_spans=None))
+    client = Client(old_cuts(intervals._LIMIT), [*dense_window(), bad])
+    budget = ListReadBudget.for_request(None, route='memories')
+    assert intervals.unavailable(intervals.evidence('u', [card()], client=client, budget=budget))
+
+
+def test_memory_prefetched_full_probe_still_requires_the_window():
+    client = Client([], [PROOF], marker=PERSON)
+    probes = {'deleted_spans': old_cuts(65), 'send_blocked_spans': []}
+    budget = ListReadBudget.for_request(None, route='memories')
+    sources = intervals.evidence('u', [card()], client=client, budget=budget, prefetched=probes)
+    assert omitted(sources) and client.reads == 1
+
+
+def test_memory_timeout_on_continuation_leaves_evidence_incomplete():
+    class SlowClient(Client):
+        def stream(self, *, timeout, retry):
+            if self.ordered and self.first == intervals._PAGES * intervals._LIMIT:
+                assert timeout <= 2.0 and retry is None
+                raise TimeoutError
+            return super().stream(timeout=timeout, retry=retry)
+
+    client = SlowClient(old_cuts(intervals._LIMIT), dense_window())
+    budget = ListReadBudget.for_request(None, route='memories')
+    sources = intervals.evidence('u', [card()], client=client, budget=budget)
+    assert sources.incomplete and intervals.can_retry(sources)
+
+
+@pytest.mark.parametrize('extra, reason', [(0, 'evidence_window_limit'), (3, 'budget_exhausted')])
+def test_incomplete_memory_window_reports_exhausted_pages(caplog, extra, reason):
+    window = dense_window()
+    limit = 2 * intervals._LIMIT + len(window) + extra
+    window.extend(Doc(f'extra-{i}', {'started_at': AT}) for i in range(4))
+    client = Client(old_cuts(intervals._LIMIT), [*window, PROOF])
+    budget = ListReadBudget.for_request(None, route='memories', max_documents=limit)
     with pytest.raises(ConversationMarkersUnavailable), memory_source_diagnostics.observe(budget):
         sources = intervals.evidence('u', [card()], client=client, budget=budget)
         assert sources.incomplete
         raise ConversationMarkersUnavailable()
-    assert 'memory source verification failure=evidence_window_limit conversation_id=unknown' in caplog.messages
+    assert budget.docs_scanned == limit
+    assert f'memory source verification failure={reason} conversation_id=unknown' in caplog.messages
 
 
 def test_build_waits_only_while_the_recording_is_newly_due():

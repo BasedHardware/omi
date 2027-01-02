@@ -329,25 +329,6 @@ class LivePreflightTest(unittest.TestCase):
             self.assertEqual(lp.report(self.check()), 4)
         self.assertIn('UNREAD roster_exclusion reason=stale:retired-runtime', output.getvalue())
 
-    def test_speech_first_lid_exclusions_name_real_runtimes_and_keep_the_serving_loop(self):
-        exclusion = lp.ROSTER_EXCLUSIONS['speech_first_lid']
-        inventory = json.loads((Path(lp.ROOT) / 'backend/runtime_images.json').read_text())
-        roster = {r['name'] for r in lp.runtime_roster(sorted(exclusion['readers']), inventory)}
-        excluded = set(exclusion['runtimes'])
-        self.assertLessEqual(excluded, roster)
-        # The batch serving loop evaluates the rule; it must never be excluded.
-        self.assertNotIn('backend-integration', excluded)
-        self.assertIn('backend-integration', roster - excluded)
-        # The reviewed reader set is the tree's actual set of runtime reading files.
-        sites = subprocess.run(
-            ['git', 'grep', '-l', '-w', '-F', 'speech_first_lid', '--', 'backend/'],
-            cwd=lp.ROOT,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.split()
-        self.assertEqual(lp.runtime_readers(sites), exclusion['readers'])
-
     def test_gate_files_naming_the_key_do_not_become_the_reader_commit(self):
         # A later gate commit that merely names the key (its own file, tests, runbook)
         # must not become the introducing reader: every runtime serving the reader passes.

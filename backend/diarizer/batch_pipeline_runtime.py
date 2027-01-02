@@ -437,7 +437,6 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
             # GPU batch hands over after the TTL. Fails open on store errors.
             leader=pump_leader,
             inline_metrics=False,  # supervise() samples on its own task.
-            # Reliability experiment commit_wake: the hook decides per owner and sends nothing while it is off.
             on_committed=commit_wake_sender_from_env(count=commit_wake_count) if local else None,
         )
         # One child per pod publishes the local heartbeat and contends for the

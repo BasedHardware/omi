@@ -128,7 +128,7 @@ class World:
     dir: Path = field(default_factory=Path)
     instances: list[Instance] = field(default_factory=list)
     workers: list[Worker] = field(default_factory=list)
-    # Rule batch_scan_pace: on for every account or off, and the pace an instance of this world uses.
+    # Whether this world's scans are paced, and at what interval (None: the product's own).
     pace: bool = False
     pace_seconds: float | None = None
     # Rule batch_followup_recent_read: on for every account or off.

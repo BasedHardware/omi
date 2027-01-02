@@ -1,18 +1,13 @@
-"""A user's End that arrives while a background builder pass holds the account's lock, on a real database
-(experiment ``end_lock_priority``), against the baseline.
+"""A user's End that arrives while a background builder pass holds the account's lock, on a real database.
 
-Two synthetic accounts in one database get the same story. Each has an open conversation from a running
-capture. Four older recordings land late, and the background task that follows starts a row of outline
-model calls under the account's builder lock. While its second call is in flight the user presses End
-(a stored owner-level cut), and the End's task is delivered on the user lane, with the test playing the
-queue: a busy answer is delivered again after the queue's own backoff (2 s, 4 s, 8 s).
-
-- Baseline account: the End's task is answered busy at once, as on main, and the background pass keeps
-  the lock for the rest of its calls. The End gets its turn at whichever retry follows.
-- Account with the experiment on (a per-account rule: the same process serves both): the End's task
-  waits, the background pass stops before its next model call, commits nothing and frees the lock (the
-  way out of a pass that lost a race), and the End's own pass commits the ended conversation. That pass makes the outline calls the background
-  pass had not made yet (one pass plans the whole account), which the test measures.
+Two synthetic accounts in one database. Each has an open conversation from a running capture, and four older
+recordings land late. In account ``on`` the background task that follows starts a row of outline model calls
+under the account's builder lock. While its second call is in flight the user presses End (a stored
+owner-level cut), and the End's task is delivered on the user lane, with the test playing the queue. The End's
+task waits, the background pass stops before its next model call, commits nothing and frees the lock (the way
+out of a pass that lost a race), and the End's own pass commits the ended conversation. That pass makes the
+outline calls the background pass had not made yet (one pass plans the whole account), which the test measures.
+In account ``first`` the End is pressed just before the background task runs, so it meets a free lock.
 
 In both accounts every stretch is put to the model exactly once, and after the account's next wake the
 two accounts hold the same documents.
@@ -64,7 +59,6 @@ from utils.conversations.v3 import end_priority, handoff, manual_cuts, metrics, 
 
 pytestmark = pytest.mark.integration
 
-EXPERIMENT = 'end_lock_priority'
 # Both accounts: the stored End (an owner-level cut) the builder applies.
 BASE = 'end_open_conversation'
 MODEL_SECONDS = 1.0
@@ -72,9 +66,6 @@ BACKLOG = 4
 # conversations-v3-user in backend/deploy/ops/prod.yaml: min_backoff 2 s, doubling.
 QUEUE_BACKOFF = (2, 4, 8, 16)
 REQUEST = Request({'type': 'http', 'headers': []})
-# What differs between two accounts only because one committed the backlog in a pass of its own and the
-# other in the End's pass: how many times a row was written, not what it holds.
-COMMIT_COUNTERS = frozenset({'sync_content_revision'})
 # The lane of the pass a model call belongs to (run_blocking carries context variables to the model's thread).
 PASS_LANE: ContextVar = ContextVar('test_pass_lane', default=None)
 
@@ -130,12 +121,9 @@ def world(monkeypatch):
     world.client = client
     # One start instant for the running capture of every account: a prompt names each line's clock minute.
     world.live_at = live_start()
-    world.users = {arm: client.collection('users').document(f'{arm}-{run}') for arm in ('off', 'on', 'first')}
+    world.users = {arm: client.collection('users').document(f'{arm}-{run}') for arm in ('on', 'first')}
     for user in world.users.values():
         user.set({'time_zone': 'UTC', 'ai_user_profile': {'profile_text': 'Synthetic owner who plans trips.'}})
-    on = world.users['on'].id
-    # The rule is per account: the experiment is on for one of the two accounts this process serves.
-    monkeypatch.setattr(reliability_experiments, '_resolver', lambda name, uid: name == EXPERIMENT and uid == on)
 
     real_announce = end_priority.announce
 
@@ -233,11 +221,10 @@ async def _story(world, arm, *, end_first=False):
         coll.document(f'older-{index}').set(recording(f'older-{index}', DAY + timedelta(hours=2 * index), 20))
     ref = coll.document('live')
     ref.update(more_speech(ref.get().to_dict(), 2))
-    waits = {outcome: (wait_count(outcome), waited(outcome)) for outcome in ('free', 'busy', 'got', 'gave_up')}
+    waits = {outcome: (wait_count(outcome), waited(outcome)) for outcome in ('free', 'got', 'gave_up')}
     background = None
     if not end_first:
-        if end_priority.enabled(uid):
-            world.awaiting_marker[uid] = threading.Event()
+        world.awaiting_marker[uid] = threading.Event()
         background = asyncio.create_task(deliver(route.ReconcileRequest(uid=uid)))
         assert await asyncio.to_thread(world.second_call[uid].wait, 30)
 
@@ -281,7 +268,7 @@ async def _story(world, arm, *, end_first=False):
     seen['mark_left'] = redis_db.r.exists(end_priority.mark_key(uid))
     seen['yields_counted'] = int(redis_db.r.get(end_priority.yields_key(uid)) or 0)
 
-    # The account's next wake (for the experiment's account it is the one the pass that stepped aside asked for).
+    # The account's next wake (after a pass that stepped aside, the one it asked for).
     calls = len(world.prompts(uid))
     seen['next_wake'] = await deliver(route.ReconcileRequest(uid=uid))
     seen['calls_in_next_wake'] = len(world.prompts(uid)) - calls
@@ -320,30 +307,15 @@ def next_minute(wakes):
     return [seconds for seconds in wakes if 58 <= seconds <= 63]
 
 
-def without_commit_counters(value):
-    if isinstance(value, dict):
-        return {key: without_commit_counters(item) for key, item in value.items() if key not in COMMIT_COUNTERS}
-    if isinstance(value, list):
-        return [without_commit_counters(item) for item in value]
-    return value
-
-
-def model_answer_of_the_ended_conversation(path):
-    """Whether a differing field belongs to the ended conversation's outline answer: the title the row takes
-    from it, its stored outline, or the attempt counted under that question's fingerprint."""
-    return path.startswith(('/outline_cache[', '/lease/outline_attempts/')) or path.endswith('/structured/title')
-
-
 @pytest.mark.asyncio
 async def test_an_end_gets_the_lock_from_a_background_pass_and_both_accounts_end_with_the_same_documents(world):
     yielded = metrics.END_LOCK_YIELDS.labels('yielded')._value.get()
-    off = await story(world, 'off')
     first = await story(world, 'first', end_first=True)
     assert metrics.END_LOCK_YIELDS.labels('yielded')._value.get() == yielded
     on = await story(world, 'on')
     strip = lambda seen: [prompt.replace(world.users[seen['arm']].id, 'UID') for prompt in seen['prompts']]
 
-    for seen in (off, first, on):
+    for seen in (first, on):
         assert seen['firestore']['reads'] > 0 and seen['firestore']['writes'] > 0
         assert seen['end_deliveries'][-1][1] == 'committed' and seen['ended_rows'] == 1
         # The End's pass went on to the summary stage on the user lane.
@@ -353,31 +325,21 @@ async def test_an_end_gets_the_lock_from_a_background_pass_and_both_accounts_end
         assert len(set(seen['prompts'])) == len(seen['prompts']) == BACKLOG + 1
         assert seen['next_wake'] == 'committed' and seen['calls_in_next_wake'] == 0
 
-    # Baseline, as on main: busy at once (no wait, no Redis key, no yield), and the background pass makes
-    # all four calls and commits before the End gets a turn at a later retry.
-    assert off['lock_held_at_end'] is True
-    assert off['end_deliveries'][0][1] == 409 and off['end_deliveries'][0][2] - off['end_deliveries'][0][0] < 2.0
-    assert off['lock_waits']['busy'][0] >= 1 and off['lock_waits']['got'] == (0, 0)
-    assert off['background'] == 'committed' and off['calls_by_background'] == BACKLOG
-    assert off['calls_by_end'] == 1 and off['yields_counted'] == 0 and not next_minute(off['wakes_at'])
-
-    # Experiment: the first delivery waits and is not answered busy. The background pass stops before its
+    # The first delivery waits and is not answered busy. The background pass stops before its
     # next model call (the call in flight is the last it makes), commits nothing and asks for the
     # next-minute wake. The End's pass has the lock within one model call and a claim step.
     assert on['lock_held_at_end'] is True
     assert [answered for _, answered, _ in on['end_deliveries']] == ['committed']
     assert on['background'] == 'raced' and on['calls_by_background'] == 2
-    assert on['lock_waits']['got'][0] == 1 and on['lock_waits']['busy'][0] == 0
+    assert on['lock_waits']['got'][0] == 1
     assert on['end_to_lock'] <= MODEL_SECONDS + 2 * end_priority.STEP_SECONDS + 1.0
     assert on['yields_counted'] == 1 and len(next_minute(on['wakes_at'])) == 1
     assert metrics.END_LOCK_YIELDS.labels('yielded')._value.get() == yielded + 1
     # The End's own pass inherits the calls the background pass had not made: the two stretches left of the
     # backlog, then its own conversation.
     assert on['calls_by_end'] == BACKLOG - 2 + 1
-    # The End was committed sooner than on the baseline's retry schedule.
-    assert on['end_to_commit'] < off['end_to_commit']
 
-    # What the account ends with is what the baseline writes when the End's pass is the one that plans the
+    # What the account ends with is what is written when the End's pass is the one that plans the
     # late recordings (the End pressed just before their background task ran): the same questions to the
     # model in the same order, and the same documents, lock document and stored outlines included.
     assert first['lock_held_at_end'] is False and first['calls_by_end'] == BACKLOG + 1
@@ -392,14 +354,3 @@ async def test_an_end_gets_the_lock_from_a_background_pass_and_both_accounts_end
     assert first_keys.isdisjoint(on_keys)
     expected = [f'/outline_cache[{i}]/paid_digest' for i in range(BACKLOG + 1)]
     assert [path for path, _, _ in found] == expected, found[:12]
-
-    # Against the baseline account whose background pass finished first, the late recordings' four
-    # questions are the same. The ended conversation's question differs in its context only: outlined in
-    # the pass that also outlined the late recordings, it names them as earlier titles and as the
-    # conversation before it, which is what any pass that plans several stretches does.
-    assert strip(on)[:BACKLOG] == strip(off)[:BACKLOG]
-    assert strip(on)[BACKLOG] != strip(off)[BACKLOG]
-    apart = differences(without_commit_counters(off['state']), without_commit_counters(on['state']))
-    print(json.dumps({'off_against_on': apart}, default=str))
-    assert all(model_answer_of_the_ended_conversation(path) for path, _, _ in apart), apart[:12]
-    assert len([path for path, _, _ in apart if path.endswith('/structured/title')]) == 1

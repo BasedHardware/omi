@@ -388,8 +388,9 @@ async def test_reconcile_histogram_counts_one_recursive_chain_and_excludes_notes
     ):
         assert await service.reconcile(user.id) == 'committed'
 
-    assert confirmed_paths == (['conversation_v3_leases/builder'] * 3 + ['test_followup/notes']) * 2
-    observe.assert_called_once_with(6)
+    # Each pass writes the lease to claim and to release it; a pass this short does not renew it.
+    assert confirmed_paths == (['conversation_v3_leases/builder'] * 2 + ['test_followup/notes']) * 2
+    observe.assert_called_once_with(4)
 
 
 @pytest.mark.parametrize('legacy_plaintext', [False, True], ids=['oversized', 'legacy-plaintext'])

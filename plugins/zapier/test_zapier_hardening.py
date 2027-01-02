@@ -503,7 +503,6 @@ class ZapierTransportTests(unittest.TestCase):
         )
         env.start()
         self.addCleanup(env.stop)
-        os.environ.pop('OMI_ZAPIER_AUTH_MODE', None)
         os.environ.pop('OMI_PLUGIN_APP_ID', None)
 
         records = {f'zapier_user_status:{self.uid}': b'enabled'}
@@ -572,7 +571,7 @@ class ZapierTransportTests(unittest.TestCase):
                 self.assertEqual(probe.status_code, 200)
                 self.assertEqual(probe.json(), {})
 
-                with patch.dict(os.environ, OMI_ZAPIER_AUTH_MODE='enforce', OMI_PLUGIN_VERIFY_KEYS=''):
+                with patch.dict(os.environ, OMI_PLUGIN_VERIFY_KEYS=''):
                     self.assertEqual(client.get('/zapier/health').status_code, 503)
                     for path in ('/health', '/notifications/health'):
                         response = client.get(path)
@@ -653,9 +652,7 @@ class ZapierTransportTests(unittest.TestCase):
         with patch.object(conversation_created, 'store_zapier_subscribes') as store, patch.object(
             conversation_created, 'remove_zapier_subscribes'
         ) as remove:
-            for mode in ('transition', 'enforce'):
-                with self.subTest(mode=mode), patch.dict(os.environ, OMI_ZAPIER_AUTH_MODE=mode):
-                    self.assertEqual(self.http.get('/zapier/me', headers=headers).status_code, 200)
+            self.assertEqual(self.http.get('/zapier/me', headers=headers).status_code, 200)
             for method, mutation in [('POST', store), ('DELETE', remove)]:
                 response = self.http.request(method, url, params=params, headers=headers, json={'target_url': target})
                 self.assertEqual(response.status_code, 200)
@@ -685,7 +682,6 @@ class ZapierTransportTests(unittest.TestCase):
         ):
             with (
                 self.subTest(label=label),
-                patch.dict(os.environ, OMI_ZAPIER_AUTH_MODE='enforce'),
                 patch.object(conversation_created, 'get_zapier_user_status') as lookup,
             ):
                 response = self.http.get(self.setup_path, params={'uid': uid, 'omi_token': token})
@@ -706,7 +702,6 @@ class ZapierTransportTests(unittest.TestCase):
             ('POST', self.delivery_path, {'json': self.conversation}),
         )
         with (
-            patch.dict(os.environ, OMI_ZAPIER_AUTH_MODE='enforce'),
             patch.object(conversation_created, 'get_zapier_user_status') as lookup,
             patch.object(conversation_created, 'store_zapier_connection') as store,
             patch.object(conversation_created, 'get_omi') as omi,
@@ -722,36 +717,41 @@ class ZapierTransportTests(unittest.TestCase):
             store.assert_not_called()
             omi.assert_not_called()
 
-    def test_default_transition_keeps_legacy_calls_working_and_counts_them(self):
+    def test_uid_alone_never_authenticates(self):
+        # An enabled account without a connection credential, as left by setups before v2.
+        calls = (
+            ('GET', '/zapier/me', {}),
+            ('GET', '/zapier/trigger/memory/sample', {}),
+            ('POST', '/zapier/trigger/subscribe', {'json': {'target_url': 'https://hooks.example.test/zapier'}}),
+            ('DELETE', '/zapier/trigger/subscribe', {'json': {'target_url': 'https://hooks.example.test/zapier'}}),
+            ('POST', '/zapier/action/memories', {'json': {'text': 'Test', 'source': 'other_text'}}),
+        )
         with (
-            self.assertLogs('zapier.security', level='WARNING') as logs,
-            patch.object(conversation_created, 'create_zapier_conversation') as send,
+            # The retired setting must not reopen these routes.
+            patch.dict(os.environ, {'OMI_ZAPIER_AUTH_MODE': 'transition'}),
+            patch.object(conversation_created, 'get_omi') as omi,
+            patch.object(conversation_created, 'store_zapier_subscribes') as store,
+            patch.object(conversation_created, 'remove_zapier_subscribes') as remove,
         ):
-            params = {'uid': self.uid}
-            self.assertEqual(self.http.get('/zapier/me', params=params).status_code, 200)
-            self.assertEqual(
-                self.http.get('/zapier/me', params=params, headers={'Authorization': 'Bearer legacy-token'}).status_code,
-                200,
-            )
-            self.assertEqual(self.http.get(self.status_path, params=params).status_code, 401)
-            self.assertEqual(self.http.post(self.delivery_path, params=params, json=self.conversation).status_code, 401)
-            del os.environ['OMI_PLUGIN_VERIFY_KEYS']
-            self.assertEqual(self.http.get(self.status_path, params=params).status_code, 503)
-            self.assertEqual(self.http.get('/zapier/health').status_code, 503)
-            self.assertEqual(self.http.post(self.delivery_path, params=params, json=self.conversation).status_code, 503)
-            send.assert_not_called()
-            self.assertEqual(self.http.get('/zapier/me', params=params).status_code, 200)
-        self.assertEqual([record.getMessage() for record in logs.records], ['zapier_unsigned_request_count=1'] * 3)
+            for method, url, body in calls:
+                for headers in ({}, {'X-UID': self.uid}, {'Authorization': 'Bearer legacy-token'}):
+                    with self.subTest(method=method, url=url, headers=headers):
+                        response = self.http.request(
+                            method, url, params={'uid': self.uid}, headers=headers, **body
+                        )
+                        self.assertEqual(response.status_code, 401)
+            omi.assert_not_called()
+            store.assert_not_called()
+            remove.assert_not_called()
 
-    def test_enforce_requires_connection_scope_and_matching_subject(self):
+    def test_connection_scope_and_subject_must_match(self):
         token = self.connect()
-        with patch.dict(os.environ, OMI_ZAPIER_AUTH_MODE='enforce'):
-            for uid, credential in (
-                ('another-test-account', token),
-                (self.uid, self.launch_token()),
-            ):
-                response = self.http.get('/zapier/me', params={'uid': uid}, headers={'Authorization': f'Bearer {credential}'})
-                self.assertEqual(response.status_code, 401)
+        for uid, credential in (
+            ('another-test-account', token),
+            (self.uid, self.launch_token()),
+        ):
+            response = self.http.get('/zapier/me', params={'uid': uid}, headers={'Authorization': f'Bearer {credential}'})
+            self.assertEqual(response.status_code, 401)
 
     def test_disconnect_and_replacement_revoke_the_previous_credential(self):
         token = self.connect()
@@ -805,7 +805,7 @@ class ZapierTransportTests(unittest.TestCase):
         self.assertEqual(plugin_db.get_zapier_user_status(self.uid), 'disabled')
         self.assertEqual(self.http.get('/zapier/me', headers={'Authorization': f'Bearer {token}'}).status_code, 401)
 
-    def test_malformed_credentials_never_enter_transition_fallback(self):
+    def test_malformed_credentials_are_rejected_before_lookup(self):
         with patch.object(conversation_created, 'get_zapier_user_status') as lookup:
             for authorization in ('Bearer oz2', 'Bearer  oz2.abc.abc', 'Bearer\toz2.bad', 'Basic oz2.bad'):
                 with self.subTest(authorization=authorization):
@@ -841,7 +841,6 @@ class ZapierTransportTests(unittest.TestCase):
     def test_signed_delivery_uses_subject_and_original_json(self):
         headers = self.transport.delivery_headers(self.uid, f'{self.transport.base_url}{self.delivery_path}?uid={self.uid}', self.conversation)
         with (
-            patch.dict(os.environ, OMI_ZAPIER_AUTH_MODE='enforce'),
             patch.object(conversation_created, 'create_zapier_conversation') as send,
         ):
             response = self.http.post(self.delivery_path, params={'uid': self.uid}, headers=headers, json=self.conversation)
@@ -866,15 +865,13 @@ class ZapierTransportTests(unittest.TestCase):
             ('wrong path', self.transport.delivery_headers(self.uid, url + f'/other?uid={self.uid}', self.conversation), self.uid, self.conversation),
             ('changed JSON', valid_headers, self.uid, {**self.conversation, 'discarded': False}),
         ):
-            for mode in ('transition', 'enforce'):
-                with (
-                    self.subTest(label=label, mode=mode),
-                    patch.dict(os.environ, OMI_ZAPIER_AUTH_MODE=mode),
-                    patch.object(conversation_created, 'get_zapier_user_status') as lookup,
-                ):
-                    response = self.http.post(self.delivery_path, params={'uid': uid}, headers=headers, json=payload)
-                    self.assertEqual(response.status_code, 401)
-                    lookup.assert_not_called()
+            with (
+                self.subTest(label=label),
+                patch.object(conversation_created, 'get_zapier_user_status') as lookup,
+            ):
+                response = self.http.post(self.delivery_path, params={'uid': uid}, headers=headers, json=payload)
+                self.assertEqual(response.status_code, 401)
+                lookup.assert_not_called()
 
 
 if __name__ == "__main__":

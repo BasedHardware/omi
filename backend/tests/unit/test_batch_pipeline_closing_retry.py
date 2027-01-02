@@ -1,8 +1,8 @@
-"""A failed owed or targeted closing attempt is tried again by its own process (rule ``commit_wake``).
+"""A failed owed or targeted closing attempt is tried again by its own process.
 
 Two layers. ``ClosingRetries`` alone, with its sleep held by the test: which attempts get another try,
 how long each waits, the bounds, and that nothing starts after close. Then the real
-``ProjectionFollowups`` scheduler with the rule off and on for the row's owner: the retry runs through
+``ProjectionFollowups`` scheduler: the retry runs through
 the ordinary queue (same slots, same segment claim), learns the owner without a read of its own, and
 leaves a row it cannot retry to the discovery read exactly as before.
 """
@@ -12,25 +12,11 @@ from unittest.mock import Mock
 
 import pytest
 
-from config import reliability_experiments
 from tests.unit.test_batch_pipeline_projection_followup import followup, owner_claim  # noqa: F401 (fixtures)
 from utils.batch_pipeline import projection_closing_retry as closing
 from utils.batch_pipeline import projection_followup
 from utils.batch_pipeline.projection_closing_retry import RETRIED, RETRY_DELAYS, ClosingRetries, OwnerHints
 from utils.batch_pipeline.scheduler import owner_key
-
-WAKE = reliability_experiments.COMMIT_WAKE_FLAG_KEY
-
-
-@pytest.fixture(autouse=True)
-def admitted(monkeypatch):
-    """Rule commit_wake as the flag store answers it: on for the accounts in the returned set only."""
-    accounts: set[str] = set()
-    monkeypatch.delenv(reliability_experiments.ENV, raising=False)
-    monkeypatch.setattr(reliability_experiments, '_resolver', lambda name, uid: name == WAKE and uid in accounts)
-    monkeypatch.setattr(reliability_experiments, '_warmer', None)
-    monkeypatch.setattr(reliability_experiments, '_rule_warmer', None)
-    return accounts
 
 
 def counted(event):
@@ -92,7 +78,7 @@ class Table:
         self.gate = asyncio.Event()
 
     async def fail(self, segment='row', outcome='retry', source='owed', owner='owner'):
-        """An attempt ended; returns whether a retry is waiting once its timer has read the rule."""
+        """An attempt ended; returns whether a retry is waiting once its timer is asleep."""
         asleep = len(self.slept)
         if not self.retries.settle(segment, outcome, source, owner):
             return False
@@ -101,38 +87,9 @@ class Table:
         return segment in self.retries.rows
 
 
-async def test_with_the_rule_off_a_failed_attempt_sets_no_retry():
-    table = Table()
-    before, scheduled = counted('rule_off'), counted('scheduled')
-    assert await table.fail() is False
-    assert not table.retries.timers and not table.retries.rows and table.slept == []
-    assert (counted('rule_off'), counted('scheduled')) == (before + 1, scheduled)
-    await table.wake()
-    assert table.relaunched == []
-
-
-def test_settling_an_attempt_never_waits_on_the_rule():
-    """The attempt's own task ends as before: the rule is read by the timer, not by ``settle``."""
-
-    async def run():
-        asked = []
-
-        async def admits(owner):
-            asked.append(owner)
-            return True
-
-        table = Table(admits=admits)
-        assert table.retries.settle('row', 'retry', 'owed', 'owner') is True
-        assert asked == []  # nothing has run yet: settle only set the timer
-        table.retries.close()
-
-    asyncio.run(run())
-
-
 @pytest.mark.parametrize('outcome', ['retry', 'claim_busy', 'timeout'])
 @pytest.mark.parametrize('source', ['owed', 'targeted'])
-async def test_with_the_rule_on_each_retryable_failure_is_tried_again(admitted, outcome, source):
-    admitted.add('owner')
+async def test_each_retryable_failure_is_tried_again(outcome, source):
     table = Table()
     scheduled, fired = counted('scheduled'), counted('fired')
     assert await table.fail(outcome=outcome, source=source) is True
@@ -156,15 +113,13 @@ async def test_with_the_rule_on_each_retryable_failure_is_tried_again(admitted, 
         ('retry', 'outbox'),  # the outbox redelivers its own
     ],
 )
-async def test_other_outcomes_and_discovered_rows_are_not_retried(admitted, outcome, source):
-    admitted.add('owner')
+async def test_other_outcomes_and_discovered_rows_are_not_retried(outcome, source):
     table = Table()
     assert await table.fail(outcome=outcome, source=source) is False
     assert not table.retries.timers and not table.retries.rows
 
 
-async def test_the_delays_grow_and_after_the_last_try_the_row_is_left_alone(admitted):
-    admitted.add('owner')
+async def test_the_delays_grow_and_after_the_last_try_the_row_is_left_alone():
     table = Table()
     exhausted = counted('exhausted')
     assert await table.fail(source='targeted') is True
@@ -180,8 +135,7 @@ async def test_the_delays_grow_and_after_the_last_try_the_row_is_left_alone(admi
     assert counted('exhausted') == exhausted + 1
 
 
-async def test_a_timeout_gets_one_further_try_after_the_longest_delay(admitted):
-    admitted.add('owner')
+async def test_a_timeout_gets_one_further_try_after_the_longest_delay():
     table = Table()
     exhausted = counted('exhausted')
     assert await table.fail(outcome='timeout') is True
@@ -198,8 +152,7 @@ async def test_a_timeout_gets_one_further_try_after_the_longest_delay(admitted):
     assert await table.fail('other', source=RETRIED) is False
 
 
-async def test_each_delay_is_stretched_by_its_jitter_and_never_shortened(admitted):
-    admitted.add('owner')
+async def test_each_delay_is_stretched_by_its_jitter_and_never_shortened():
     stretched = Table(jitter=lambda: closing.RETRY_JITTER)
     await stretched.fail()
     assert stretched.slept == [RETRY_DELAYS[0] * (1 + closing.RETRY_JITTER)]
@@ -210,8 +163,7 @@ async def test_each_delay_is_stretched_by_its_jitter_and_never_shortened(admitte
         table.retries.close()
 
 
-async def test_the_table_is_bounded_and_a_refused_row_is_left_to_discovery(admitted):
-    admitted.add('owner')
+async def test_the_table_is_bounded_and_a_refused_row_is_left_to_discovery():
     table = Table(max_rows=2)
     dropped = counted('dropped_full')
     assert await table.fail('a') is True
@@ -226,8 +178,7 @@ async def test_the_table_is_bounded_and_a_refused_row_is_left_to_discovery(admit
     table.retries.close()
 
 
-async def test_a_row_whose_owner_nothing_told_is_not_retried(admitted):
-    admitted.add('owner')
+async def test_a_row_whose_owner_nothing_told_is_not_retried():
     table = Table()
     unknown = counted('owner_unknown')
     assert await table.fail(owner=None) is False
@@ -235,9 +186,8 @@ async def test_a_row_whose_owner_nothing_told_is_not_retried(admitted):
     assert not table.retries.timers and counted('owner_unknown') == unknown + 2
 
 
-async def test_a_series_remembers_its_owner_for_a_later_try_that_read_nothing(admitted):
+async def test_a_series_remembers_its_owner_for_a_later_try_that_read_nothing():
     """A retry that ends ``claim_busy`` has read nothing; the series still knows whose row it is."""
-    admitted.add('owner')
     table = Table()
     assert await table.fail() is True
     await table.wake()
@@ -246,38 +196,7 @@ async def test_a_series_remembers_its_owner_for_a_later_try_that_read_nothing(ad
     assert table.relaunched == ['row', 'row']
 
 
-async def test_a_rule_read_that_fails_is_off():
-    async def broken(owner):
-        raise RuntimeError('flag store unavailable')
-
-    table = Table(admits=broken)
-    assert await table.fail() is False and not table.retries.timers and not table.retries.rows
-
-
-async def test_a_rule_read_slower_than_its_bound_is_off(monkeypatch):
-    async def slow(owner):
-        await asyncio.sleep(60)
-        return True
-
-    monkeypatch.setattr(closing, 'ADMIT_TIMEOUT_SECONDS', 0.5)
-    table = Table(admits=slow)
-    table.retries.settle('row', 'retry', 'owed', 'owner')
-    await settled(lambda: not table.retries.timers)
-    assert not table.retries.timers and not table.retries.rows and table.slept == []
-
-
-async def test_a_rule_switched_off_between_tries_ends_the_series(admitted):
-    admitted.add('owner')
-    table = Table()
-    assert await table.fail() is True
-    await table.wake()
-    admitted.discard('owner')
-    assert await table.fail(source=RETRIED) is False
-    assert table.relaunched == ['row'] and not table.retries.rows
-
-
-async def test_close_cancels_every_timer_and_nothing_is_relaunched(admitted):
-    admitted.add('owner')
+async def test_close_cancels_every_timer_and_nothing_is_relaunched():
     table = Table()
     await table.fail('a')
     await table.fail('b')
@@ -291,29 +210,16 @@ async def test_close_cancels_every_timer_and_nothing_is_relaunched(admitted):
     assert await table.fail('c') is False
 
 
-@pytest.mark.parametrize('phase', ['reading the rule', 'asleep'])
-async def test_a_timer_cancelled_by_shutdown_closes_the_scheduler(admitted, phase):
-    admitted.add('owner')
-    reading = asyncio.Event()
-
-    async def held(owner):
-        await reading.wait()
-        return True
-
-    table = Table(**({'admits': held} if phase == 'reading the rule' else {}))
-    if phase == 'asleep':
-        await table.fail()
-    else:
-        table.retries.settle('row', 'retry', 'owed', 'owner')
-        await asyncio.sleep(0)
+async def test_a_timer_cancelled_by_shutdown_closes_the_scheduler():
+    table = Table()
+    await table.fail()
     timer = table.retries.timers['row']
     timer.cancel()
     await asyncio.gather(timer, return_exceptions=True)
     assert timer.cancelled() and table.cancelled == 1 and table.relaunched == [] and not table.retries.timers
 
 
-async def test_nothing_is_relaunched_once_the_scheduler_has_closed(admitted):
-    admitted.add('owner')
+async def test_nothing_is_relaunched_once_the_scheduler_has_closed():
     table = Table()
     await table.fail()
     table.closed = True
@@ -322,8 +228,7 @@ async def test_nothing_is_relaunched_once_the_scheduler_has_closed(admitted):
     assert await table.fail('later') is False
 
 
-async def test_a_row_settled_while_its_timer_sleeps_is_not_tried_again(admitted):
-    admitted.add('owner')
+async def test_a_row_settled_while_its_timer_sleeps_is_not_tried_again():
     table = Table()
     await table.fail()
     # Another attempt (a discovery read's, another walk's) closed the upload meanwhile.
@@ -332,8 +237,7 @@ async def test_a_row_settled_while_its_timer_sleeps_is_not_tried_again(admitted)
     assert table.relaunched == []
 
 
-async def test_a_row_that_fails_again_after_being_settled_keeps_the_sleeping_timer_as_its_retry(admitted):
-    admitted.add('owner')
+async def test_a_row_that_fails_again_after_being_settled_keeps_the_sleeping_timer_as_its_retry():
     table = Table()
     await table.fail()
     assert table.retries.settle('row', 'incomplete', 'discovered', 'owner') is False
@@ -343,8 +247,7 @@ async def test_a_row_that_fails_again_after_being_settled_keeps_the_sleeping_tim
     assert table.relaunched == ['row']
 
 
-async def test_a_retry_that_finds_the_row_already_queued_gives_way_and_the_series_goes_on(admitted):
-    admitted.add('owner')
+async def test_a_retry_that_finds_the_row_already_queued_gives_way_and_the_series_goes_on():
     table = Table()
     table.accepts = False
     superseded = counted('superseded')
@@ -362,8 +265,7 @@ async def test_a_retry_that_finds_the_row_already_queued_gives_way_and_the_serie
     assert not table.retries.rows
 
 
-async def test_a_second_failure_of_the_row_while_a_timer_sleeps_sets_no_second_timer(admitted):
-    admitted.add('owner')
+async def test_a_second_failure_of_the_row_while_a_timer_sleeps_sets_no_second_timer():
     table = Table()
     assert await table.fail() is True
     assert table.retries.settle('row', 'retry', 'targeted', 'owner') is True
@@ -426,30 +328,26 @@ def scripted(runner, *outcomes):
     return calls
 
 
-@pytest.mark.parametrize('on', [False, True])
 @pytest.mark.parametrize('outcome', ['retry', 'timeout', 'claim_busy'])
-async def test_a_failed_owed_attempt_is_retried_only_for_an_admitted_owner(followup, admitted, on, outcome):
+async def test_a_failed_owed_attempt_is_retried(followup, outcome):
     f = followup
-    if on:
-        admitted.add('owner')
     slept = no_wait(f.runner)
     calls = scripted(f.runner, outcome, 'completed')
     f.projector.followup_owners.note('owner', ['head'])  # what the walk that wrote the row told
     failed, closed = by_source(outcome, 'owed'), by_source('completed', RETRIED)
     await start_owed(f.runner, 'head')
     await idle(f.runner)
-    assert calls == (['head', 'head'] if on else ['head'])
+    assert calls == ['head', 'head']
     assert by_source(outcome, 'owed') == failed + 1
-    assert by_source('completed', RETRIED) == closed + (1 if on else 0)
+    assert by_source('completed', RETRIED) == closed + 1
     first = RETRY_DELAYS[-1] if outcome == 'timeout' else RETRY_DELAYS[0]
-    assert len(slept) == (1 if on else 0) and all(first <= delay <= first * 1.5 for delay in slept)
-    # Settled either way: nothing about the row stays in memory.
+    assert len(slept) == 1 and all(first <= delay <= first * 1.5 for delay in slept)
+    # Settled: nothing about the row stays in memory.
     assert not f.runner.retries.rows and len(f.runner.owner_hints) == 0
 
 
-async def test_a_failed_targeted_attempt_is_retried_until_it_closes(followup, admitted):
+async def test_a_failed_targeted_attempt_is_retried_until_it_closes(followup):
     f = followup
-    admitted.add('owner')
     slept = no_wait(f.runner)
     calls = scripted(f.runner, 'retry', 'claim_busy', 'timeout', 'completed')
     f.projector.followup_owners.note('owner', ['head'])
@@ -460,9 +358,8 @@ async def test_a_failed_targeted_attempt_is_retried_until_it_closes(followup, ad
     assert slept == sorted(slept)
 
 
-async def test_after_the_last_retry_the_row_is_left_as_it_always_was(followup, admitted):
+async def test_after_the_last_retry_the_row_is_left_as_it_always_was(followup):
     f = followup
-    admitted.add('owner')
     no_wait(f.runner)
     calls = scripted(f.runner, 'retry')
     f.projector.followup_owners.note('owner', ['head'])
@@ -474,9 +371,8 @@ async def test_after_the_last_retry_the_row_is_left_as_it_always_was(followup, a
     assert not f.runner.retries.rows and len(f.runner.owner_hints) == 0
 
 
-async def test_a_fault_while_setting_the_retry_never_changes_the_attempts_outcome(followup, admitted):
+async def test_a_fault_while_setting_the_retry_never_changes_the_attempts_outcome(followup):
     f = followup
-    admitted.add('owner')
     scripted(f.runner, 'retry')
 
     def broken(*args):
@@ -489,9 +385,8 @@ async def test_a_fault_while_setting_the_retry_never_changes_the_attempts_outcom
 
 
 @pytest.mark.parametrize('outcome', ['blocked', 'incomplete'])
-async def test_blocked_and_incomplete_attempts_are_never_retried(followup, admitted, outcome):
+async def test_blocked_and_incomplete_attempts_are_never_retried(followup, outcome):
     f = followup
-    admitted.add('owner')
     no_wait(f.runner)
     calls = scripted(f.runner, outcome)
     f.projector.followup_owners.note('owner', ['head'])
@@ -500,9 +395,8 @@ async def test_blocked_and_incomplete_attempts_are_never_retried(followup, admit
     assert calls == ['head']
 
 
-async def test_a_retry_that_ends_incomplete_or_blocked_stops_there(followup, admitted):
+async def test_a_retry_that_ends_incomplete_or_blocked_stops_there(followup):
     f = followup
-    admitted.add('owner')
     no_wait(f.runner)
     calls = scripted(f.runner, 'retry', 'incomplete')
     f.projector.followup_owners.note('owner', ['head'])
@@ -511,9 +405,8 @@ async def test_a_retry_that_ends_incomplete_or_blocked_stops_there(followup, adm
     assert calls == ['head', 'head'] and not f.runner.retries.rows
 
 
-async def test_a_discovered_row_that_fails_is_not_retried(followup, admitted):
+async def test_a_discovered_row_that_fails_is_not_retried(followup):
     f = followup
-    admitted.add('owner')
     no_wait(f.runner)
     calls = scripted(f.runner, 'retry')
     f.projector.followup_owners.note('owner', ['head', 'later'])
@@ -522,10 +415,9 @@ async def test_a_discovered_row_that_fails_is_not_retried(followup, admitted):
     assert sorted(calls) == ['head', 'later']
 
 
-async def test_a_busy_segment_claim_is_retried_on_the_owner_the_walk_named(followup, admitted):
+async def test_a_busy_segment_claim_is_retried_on_the_owner_the_walk_named(followup):
     """``claim_busy`` ends before the attempt reads anything, so only the walk's hint names the owner."""
     f = followup
-    admitted.add('owner')
     no_wait(f.runner)
     claim = ('synthetic:followup', owner_key('head'))
     f.owner_claim.add(claim)
@@ -553,9 +445,8 @@ async def test_a_busy_segment_claim_is_retried_on_the_owner_the_walk_named(follo
     assert counted('owner_unknown') == unknown + 1
 
 
-async def test_an_attempt_that_read_its_row_knows_the_owner_without_a_hint(followup, admitted):
+async def test_an_attempt_that_read_its_row_knows_the_owner_without_a_hint(followup):
     f = followup
-    admitted.add('owner')
     no_wait(f.runner)
     f.projector.store.mark_enrichment.side_effect = [RuntimeError('synthetic contention'), None, None]
     reads = f.projector.store.read.call_count
@@ -567,9 +458,8 @@ async def test_an_attempt_that_read_its_row_knows_the_owner_without_a_hint(follo
     f.projector.complete_content.assert_called_once_with('head', f.binding, silence=False)
 
 
-async def test_a_timed_out_attempt_is_retried(followup, admitted, monkeypatch):
+async def test_a_timed_out_attempt_is_retried(followup, monkeypatch):
     f = followup
-    admitted.add('owner')
     no_wait(f.runner)
     monkeypatch.setattr(projection_followup, 'FOLLOWUP_TIMEOUT_SECONDS', 0.5)
     calls: list[str] = []
@@ -588,9 +478,8 @@ async def test_a_timed_out_attempt_is_retried(followup, admitted, monkeypatch):
     assert calls == ['head', 'head'] and by_source('timeout', 'owed') == timed_out + 1
 
 
-async def test_a_retry_waits_for_a_slot_like_any_attempt(followup, admitted, monkeypatch):
+async def test_a_retry_waits_for_a_slot_like_any_attempt(followup, monkeypatch):
     f = followup
-    admitted.add('owner')
     no_wait(f.runner)
     monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_SLOTS', '1')
     release = asyncio.Event()
@@ -615,9 +504,8 @@ async def test_a_retry_waits_for_a_slot_like_any_attempt(followup, admitted, mon
     assert calls == ['head', 'later', 'head']
 
 
-async def test_a_retry_gives_way_to_a_copy_of_the_row_already_queued(followup, admitted):
+async def test_a_retry_gives_way_to_a_copy_of_the_row_already_queued(followup):
     f = followup
-    admitted.add('owner')
     gate = asyncio.Event()
 
     async def sleep(delay):
@@ -639,9 +527,8 @@ async def test_a_retry_gives_way_to_a_copy_of_the_row_already_queued(followup, a
     assert calls == ['head', 'head']
 
 
-async def test_shutdown_drops_sleeping_retries_and_starts_nothing(followup, admitted):
+async def test_shutdown_drops_sleeping_retries_and_starts_nothing(followup):
     f = followup
-    admitted.add('owner')
     gate = asyncio.Event()
 
     async def sleep(delay):
@@ -665,9 +552,8 @@ async def test_shutdown_drops_sleeping_retries_and_starts_nothing(followup, admi
     assert f.runner.relaunch('head') is False
 
 
-async def test_a_cancelled_followup_also_cancels_the_sleeping_retries(followup, admitted):
+async def test_a_cancelled_followup_also_cancels_the_sleeping_retries(followup):
     f = followup
-    admitted.add('owner')
     gate = asyncio.Event()
 
     async def sleep(delay):
@@ -692,9 +578,8 @@ async def test_a_cancelled_followup_also_cancels_the_sleeping_retries(followup, 
     assert timer.cancelled() and not f.runner.retries.timers
 
 
-async def test_a_queued_retry_taken_over_by_a_targeted_wake_leaves_no_mark_behind(followup, admitted, monkeypatch):
+async def test_a_queued_retry_taken_over_by_a_targeted_wake_leaves_no_mark_behind(followup, monkeypatch):
     f = followup
-    admitted.add('owner')
     no_wait(f.runner)
     monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_SLOTS', '1')
     release = asyncio.Event()

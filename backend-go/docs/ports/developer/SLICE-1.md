@@ -7,7 +7,7 @@ parameterized conversation detail route. The full unit cannot use MountReadOnly.
 * Supply the decoded query names, including empty values, through Ports.QueryNames.
   The card route uses apix.Input.QueryNames. Unit construction rejects
   a missing provider so strict unknown-parameter checks cannot silently disappear.
-* Bind the developer authenticator to Store.TouchDeveloperCredential, Redis and
+* Bind the developer authenticator to Store.StampDeveloperCredential, Redis and
   the service clock. Use FirebaseBearer for the inventory and scope endpoints.
   Supply the cutover, directory, daily cap and rate bucket ports exactly once.
 * Bind canonical reads for action items, folders, conversation cards and detail,

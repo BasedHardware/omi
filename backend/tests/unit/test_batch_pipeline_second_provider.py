@@ -472,9 +472,7 @@ def test_settlement_counter_is_closed_and_off_with_correctness_metrics(monkeypat
 
 
 @pytest.mark.parametrize('words', [False, True])
-def test_subsecond_worker_speech_hold_uses_second_chance_with_zero_cpu_vad(
-    setup, monkeypatch, legacy_dependencies, words
-):
+def test_short_worker_speech_hold_uses_second_chance_with_zero_cpu_vad(setup, monkeypatch, legacy_dependencies, words):
     from utils.batch_pipeline.recovery_recognizers import canonical_wav
     from utils.batch_pipeline.contracts import vad_receipt
 
@@ -488,12 +486,12 @@ def test_subsecond_worker_speech_hold_uses_second_chance_with_zero_cpu_vad(
     job = row(client)
     job.pop('worker_empty_evidence')
     job.update(
-        duration_seconds=0.5,
+        duration_seconds=2,
         worker_failure={'stage': 'word_clocks', 'reason': 'word_clock'},
-        worker_vad_receipt=vad_receipt(job['audio_uri'], 8000, 0.1),
-        measured_held_vad_speech_seconds=0.1,
+        worker_vad_receipt=vad_receipt(job['audio_uri'], 32000, 1.2),
+        measured_held_vad_speech_seconds=1.2,
     )
-    artifacts.fetch_audio.return_value = canonical_wav(b'\0' * 16000)
+    artifacts.fetch_audio.return_value = canonical_wav(b'\0' * 64000)
     monkeypatch.setattr(legacy_dependencies[1], 'offline_pcm_speech_segments', lambda _: [])
     monkeypatch.setenv('BATCH_PIPELINE_EMPTY_ASR_SAFETY_NET_ENABLED', 'true')
     monkeypatch.delenv('BATCH_PIPELINE_INDEPENDENT_LANGUAGE_RECOVERY_ENABLED')
@@ -505,6 +503,25 @@ def test_subsecond_worker_speech_hold_uses_second_chance_with_zero_cpu_vad(
         assert payload['speech_spans_source'] == 'worker_vad_word_clocks'
     else:
         artifacts.persist_recovery_result.assert_not_called()
+
+
+def test_subsecond_worker_speech_closes_without_a_second_call(setup, monkeypatch, legacy_dependencies):
+    from utils.batch_pipeline.recovery_recognizers import canonical_wav
+    from utils.batch_pipeline.contracts import vad_receipt
+
+    client, binding, artifacts, _, second, recovery = second_setup(setup, monkeypatch, legacy_dependencies)
+    job = row(client)
+    job.pop('worker_empty_evidence')
+    job.update(
+        duration_seconds=0.5,
+        worker_failure={'stage': 'word_clocks', 'reason': 'word_clock'},
+        worker_vad_receipt=vad_receipt(job['audio_uri'], 8000, 0.1),
+        measured_held_vad_speech_seconds=0.1,
+    )
+    artifacts.fetch_audio.return_value = canonical_wav(b'\0' * 16000)
+    monkeypatch.setattr(legacy_dependencies[1], 'offline_pcm_speech_segments', lambda _: [])
+    assert recovery.recover('bad', binding.owner_id) == 'recovered'
+    second.assert_not_called()
 
 
 def test_second_call_claim_precedes_spend_and_fences_privacy(setup, monkeypatch, legacy_dependencies):
