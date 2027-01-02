@@ -791,7 +791,7 @@ def generate_wrapped_2025(uid: str, year: int = 2025, generation_id: Optional[st
         )
 
         total_tasks, completed_tasks = len(action_items), _completed(action_items)
-        action_items_capped = len(listed_items) >= action_items_db._ACTION_ITEMS_LIST_HARD_MAX
+        action_items_capped = len(listed_items) >= int(getattr(action_items_db, '_ACTION_ITEMS_LIST_HARD_MAX', 2000))
         logger.info(f"[Wrapped]   - Completed: {completed_tasks}, Pending: {total_tasks - completed_tasks}")
 
         # Step 3: Compute basic stats

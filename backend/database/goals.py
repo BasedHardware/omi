@@ -604,14 +604,17 @@ def _append_goal_progress_event(
     first_write_wins: bool = False,
     firestore_client: Any = None,
 ) -> GoalProgressEvent:
-    return FirestoreGoals(uid, firestore_client=firestore_client).append_progress_document(
-        goal_id,
-        event,
-        idempotency_key=idempotency_key,
-        account_generation=account_generation,
-        authority_account_generation=authority_account_generation,
-        authority_source_generation=authority_source_generation,
-        first_write_wins=first_write_wins,
+    return cast(
+        GoalProgressEvent,
+        FirestoreGoals(uid, firestore_client=firestore_client).append_progress_document(
+            goal_id,
+            event,
+            idempotency_key=idempotency_key,
+            account_generation=account_generation,
+            authority_account_generation=authority_account_generation,
+            authority_source_generation=authority_source_generation,
+            first_write_wins=first_write_wins,
+        ),
     )
 
 
@@ -1399,13 +1402,18 @@ class FirestoreGoals:
     def append_progress_event(
         self, goal_id: str, event: dict[str, Any], *, idempotency_key: str, account_generation: int
     ) -> GoalProgressEventEntity:
-        result = self.append_progress_document(
-            goal_id,
-            parse_payload_strict(
-                GoalProgressEventCreate, event, document_path=f'users/{self.space_id}/goals/{goal_id}/events/<input>'
+        result = cast(
+            GoalProgressEvent,
+            self.append_progress_document(
+                goal_id,
+                parse_payload_strict(
+                    GoalProgressEventCreate,
+                    event,
+                    document_path=f'users/{self.space_id}/goals/{goal_id}/events/<input>',
+                ),
+                idempotency_key=idempotency_key,
+                account_generation=account_generation,
             ),
-            idempotency_key=idempotency_key,
-            account_generation=account_generation,
         )
         return GoalProgressEventEntity.model_construct(**result.model_dump(mode='python'))
 
