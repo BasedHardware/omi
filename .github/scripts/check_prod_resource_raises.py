@@ -311,6 +311,8 @@ def render(chart):
             args += [
                 '--set',
                 'appIntegrations.authorizationApproved=true,appIntegrations.headroomApproved=true',
+                '--set-string',
+                r'recordProducerProofCoverage=pusher\,pushd',
                 '--set',
                 'speakerLearning.readback=approved,speakerLearning.handlerUrl=https://sync.example/learn,'
                 'speakerLearning.invokerServiceAccount=learn@example.com',

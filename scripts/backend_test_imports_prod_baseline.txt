@@ -354,10 +354,7 @@ test_realtime_integrations_usage_tracking.py
 test_rebuild_workstream_association_index.py
 test_reconcile_listen_neg_zones.py
 test_record_census_snapshot_incident.py
-test_record_seal_row_import_graph.py
 test_record_seal_sweeper_deploy.py
-test_record_seal_target_patch.py
-test_record_seal_worker_deploy.py
 test_record_wal_handoff_prod_pin.py
 test_recovered_release_sim.py
 test_registry_cleanup_dry_run.py
