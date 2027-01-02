@@ -69,11 +69,9 @@ internal class QueuedCharacteristicCommand<T>(
     private val slots: MutableMap<String, QueuedCharacteristicCommand<T>>,
     private val deadlines: GattCommandDeadline,
     private val completeCommand: (Runnable) -> Unit,
-    private val registerSlot: Boolean = true,
     private val rejectedMessage: String,
     private val timeoutMessage: String,
     private val start: () -> Boolean,
-    private val onStartRejected: (() -> Unit)? = null,
     private val onTimeout: (() -> Unit)? = null,
     private val onSettle: (Result<T>) -> Unit,
 ) : Runnable {
@@ -92,44 +90,31 @@ internal class QueuedCharacteristicCommand<T>(
             completeCommand(this)
             return
         }
-        if (registerSlot) {
-            // Arm before publishing the slot so an immediate/concurrent callback cancels this exact timer.
-            cancelDeadline = deadlines.arm(this) {
-                if (slots.remove(key, this)) {
-                    onTimeout?.invoke()
-                    settle(Result.failure(Exception(timeoutMessage)))
-                }
+        // Android also reports local completion for WRITE_TYPE_NO_RESPONSE.
+        // Arm before publishing the slot so an immediate/concurrent callback cancels this exact timer.
+        cancelDeadline = deadlines.arm(this) {
+            if (slots.remove(key, this)) {
+                onTimeout?.invoke()
+                settle(Result.failure(Exception(timeoutMessage)))
             }
-            slots[key] = this
-            if (settled.get()) {
-                slots.remove(key, this)
-                cancelDeadline?.invoke()
-                cancelDeadline = null
-                completeCommand(this)
-                return
-            }
+        }
+        slots[key] = this
+        if (settled.get()) {
+            slots.remove(key, this)
+            cancelDeadline?.invoke()
+            cancelDeadline = null
+            completeCommand(this)
+            return
         }
         val accepted = try {
             start()
         } catch (e: Exception) {
-            if (registerSlot) slots.remove(key, this)
-            if (!settled.get()) {
-                onStartRejected?.invoke()
-                settle(Result.failure(e))
-            }
+            fail(e)
             completeCommand(this)
             return
         }
         if (!accepted) {
-            if (registerSlot) slots.remove(key, this)
-            if (!settled.get()) {
-                onStartRejected?.invoke()
-                settle(Result.failure(Exception(rejectedMessage)))
-            }
-            completeCommand(this)
-            return
-        }
-        if (!registerSlot) {
+            fail(Exception(rejectedMessage))
             completeCommand(this)
         }
     }
@@ -140,7 +125,7 @@ internal class QueuedCharacteristicCommand<T>(
     }
 
     fun fail(error: Exception) {
-        if (registerSlot) slots.remove(key, this)
+        slots.remove(key, this)
         settle(Result.failure(error))
     }
 

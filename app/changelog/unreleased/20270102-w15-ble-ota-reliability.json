@@ -1,0 +1,1 @@
+{"change": "Improved Bluetooth pairing and recording transfers when using multiple devices. OmiGlass now checks that a firmware update finished before showing success.", "platforms": ["ios", "android"]}

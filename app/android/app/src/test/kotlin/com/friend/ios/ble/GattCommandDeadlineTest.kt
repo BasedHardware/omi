@@ -236,53 +236,27 @@ class GattCommandDeadlineTest {
     }
 
     @Test
-    fun rejectedWriteDoesNotClobberUnrelatedActiveSlotOnSameKey() {
+    fun noResponseWriteRejectsOnceAndAcceptedWritesWaitForCallbackOrDeadline() {
         val fixture = CharacteristicQueueFixture()
-        val foreignResults = mutableListOf<Result<Unit>>()
-        val foreignCmd = fixture.createWrite("aa:bb:svc:char", foreignResults)
-        fixture.writeSlots["aa:bb:svc:char"] = foreignCmd
-
-        val rejectedResults = mutableListOf<Result<Unit>>()
-        val rejectedCmd = fixture.createWrite("aa:bb:svc:char", rejectedResults, registerSlot = false, acceptStart = false)
-        fixture.queue.add(rejectedCmd)
+        val rejected = mutableListOf<Result<Unit>>()
+        val accepted = mutableListOf<Result<Unit>>()
+        val next = mutableListOf<Result<Unit>>()
+        val first = fixture.createWrite("first", rejected, acceptStart = false)
+        fixture.queue.addAll(listOf(first, fixture.createWrite("second", accepted), fixture.createWrite("third", next)))
         fixture.isProcessing = true
-        rejectedCmd.run()
-
-        // A no-response rejection does not touch writeCompletions[key] and releases the queue.
-        assertSame(foreignCmd, fixture.writeSlots["aa:bb:svc:char"])
-        assertTrue(foreignResults.isEmpty())
-        assertTrue(rejectedResults.isEmpty())
+        first.run()
+        assertTrue(rejected.single().isFailure)
+        assertFalse(fixture.ackWrite("first", Result.success(Unit)))
+        assertEquals(listOf("first", "second"), fixture.started)
+        assertTrue(accepted.isEmpty())
+        assertTrue(fixture.ackWrite("second", Result.success(Unit)))
+        assertTrue(accepted.single().isSuccess)
+        assertEquals("third", fixture.started.last())
+        assertTrue(next.isEmpty())
+        fixture.scheduled.single().task.run()
+        assertTrue(next.single().isFailure)
         assertTrue(fixture.queue.isEmpty())
-    }
-
-    @Test
-    fun noResponseWriteRejectionCallsOnStartRejectedDoesNotTouchWriteSlotsAndAdvancesQueue() {
-        val fixture = CharacteristicQueueFixture()
-        val activeResults = mutableListOf<Result<Unit>>()
-        val nextResults = mutableListOf<Result<Unit>>()
-        val noResponseResults = mutableListOf<Result<Unit>>()
-        var rejectedHookCalls = 0
-
-        val active = fixture.createWrite("aa:bb:svc:char", activeResults)
-        fixture.writeSlots["aa:bb:svc:char"] = active
-
-        val noResponse = fixture.createWrite(
-            key = "aa:bb:svc:char",
-            results = noResponseResults,
-            registerSlot = false,
-            acceptStart = false,
-            onStartRejected = { rejectedHookCalls++ },
-        )
-        val next = fixture.createWrite("aa:bb:svc:other", nextResults)
-        fixture.queue.addAll(listOf(noResponse, next))
-        fixture.isProcessing = true
-        noResponse.run()
-
-        assertEquals(1, rejectedHookCalls)
-        assertSame(active, fixture.writeSlots["aa:bb:svc:char"])
-        assertTrue(activeResults.isEmpty())
-        assertTrue(noResponseResults.isEmpty())
-        assertSame(next, fixture.queue.firstOrNull())
+        assertTrue(fixture.writeSlots.isEmpty())
     }
 
     @Test
@@ -322,7 +296,6 @@ class GattCommandDeadlineTest {
 
         // Case 2: callback fires synchronously inside start() even though start() returns false.
         val syncFalse = mutableListOf<Result<Unit>>()
-        var rejectedHookCalls = 0
         val cmd2 = QueuedCharacteristicCommand<Unit>(
             address = "AA:BB",
             key = "aa:bb:svc:sync2",
@@ -344,13 +317,11 @@ class GattCommandDeadlineTest {
                 )
                 false
             },
-            onStartRejected = { rejectedHookCalls++ },
             onSettle = { syncFalse.add(it) },
         )
         fixture.enqueueRaw(cmd2)
         assertEquals(1, syncFalse.size)
         assertTrue(syncFalse.single().isSuccess)
-        assertEquals(0, rejectedHookCalls)
         assertTrue(fixture.scheduled.isEmpty())
         assertTrue(fixture.queue.isEmpty())
 
@@ -454,9 +425,7 @@ class GattCommandDeadlineTest {
             key: String,
             results: MutableList<Result<Unit>>,
             gatt: Any = this.gatt,
-            registerSlot: Boolean = true,
             acceptStart: Boolean = true,
-            onStartRejected: (() -> Unit)? = null,
         ): QueuedCharacteristicCommand<Unit> = QueuedCharacteristicCommand(
             address = "AA:BB",
             key = key,
@@ -465,15 +434,13 @@ class GattCommandDeadlineTest {
             slots = writeSlots,
             deadlines = deadlines,
             completeCommand = ::complete,
-            registerSlot = registerSlot,
             rejectedMessage = "Write request rejected",
             timeoutMessage = "Write timed out",
             start = {
                 started += key
                 acceptStart
             },
-            onStartRejected = onStartRejected,
-            onSettle = { if (registerSlot) results.add(it) },
+            onSettle = { results.add(it) },
         )
 
         fun enqueueWrite(

@@ -67,6 +67,74 @@ class DartReconnectStuckAutoConnectTest {
         ReflectionHelpers.setStaticField(OmiBleManager::class.java, "_instance", null)
     }
 
+    @Test fun unmanageStopsOnlyAfterLastDeviceAndDartRestartsClearStopRequest() {
+        val other = "AA:BB:CC:DD:EE:01"
+        val start = Intent().putExtra("device_address", address).putExtra("caller", "Dart")
+        host.configureSavedReconnect(address, true)
+        service.onStartCommand(start, 0, 7)
+        service.onConnectRequest(other, false, "Dart")
+        val prefs = service.getSharedPreferences("ble_config", Context.MODE_PRIVATE)
+        host.unmanageDevice(address)
+        assertFalse(prefs.getBoolean("user_disconnected", false))
+        assertFalse(ReflectionHelpers.getField<Boolean>(service, "stopRequested"))
+        assertTrue(manager.connectedGatts.containsKey(other))
+        host.unmanageDevice(other)
+        assertTrue(prefs.getBoolean("user_disconnected", false))
+        assertTrue(ReflectionHelpers.getField<Boolean>(service, "stopRequested"))
+        service.onStartCommand(start.putExtra("device_address", other), 0, 8)
+        assertFalse(ReflectionHelpers.getField<Boolean>(service, "stopRequested"))
+        assertEquals(8, ReflectionHelpers.getField<Int>(service, "lastStartId"))
+    }
+
+    @Test fun cleanupPreservesOtherDeviceQueueHeadAndAdvancesPastRemovedHead() {
+        val first = parkAutoConnect()
+        val other = "AA:BB:CC:DD:EE:01"
+        service.onConnectRequest(other, false, "Dart")
+        val second = manager.connectedGatts.getValue(other)
+        manager.discoverServices(first)
+        manager.discoverServices(second)
+        val queue = ReflectionHelpers.getField<java.util.Queue<*>>(manager, "gattQueue")
+        val head = queue.peek()
+        assertEquals(2, queue.size)
+        manager.cleanupPeripheral(other)
+        assertSame(head, queue.peek())
+        assertEquals(1, queue.size)
+        manager.discoverServices(second)
+        manager.cleanupPeripheral(address.lowercase())
+        assertEquals(1, queue.size)
+        assertNotSame(head, queue.peek())
+        assertTrue(ReflectionHelpers.getField<Boolean>(manager, "isProcessingCommand"))
+    }
+
+    @Test fun busyBondAndUnrelatedDisconnectPreserveOriginalReplyUntilBonded() {
+        val device = parkAutoConnect().device
+        shadowOf(device).setBondState(BluetoothDevice.BOND_BONDING)
+        val first = mutableListOf<Result<Boolean>>()
+        val second = mutableListOf<Result<Boolean>>()
+        manager.requestBond(address) { first.add(it) }
+        val timeout = ReflectionHelpers.getField<Runnable>(manager, "bondTimeoutRunnable")
+        manager.requestBond(address) { second.add(it) }
+        assertTrue(second.single().isFailure)
+        manager.cleanupPeripheral("AA:BB:CC:DD:EE:01")
+        assertTrue(first.isEmpty())
+        assertSame(timeout, ReflectionHelpers.getField<Runnable>(manager, "bondTimeoutRunnable"))
+        shadowOf(device).setBondState(BluetoothDevice.BOND_BONDED)
+        manager.requestBond(address.lowercase()) { second.add(it) }
+        assertTrue(first.single().getOrThrow())
+        assertTrue(second.last().getOrThrow())
+        assertNull(ReflectionHelpers.getField<Runnable?>(manager, "bondTimeoutRunnable"))
+    }
+
+    @Test fun rejectedBondReleasesReplyAndTimerImmediately() {
+        val device = parkAutoConnect().device
+        shadowOf(device).setCreatedBond(false)
+        val replies = mutableListOf<Result<Boolean>>()
+        manager.requestBond(address) { replies.add(it) }
+        assertFalse(replies.single().getOrThrow())
+        assertNull(ReflectionHelpers.getField<String?>(manager, "bondingAddress"))
+        assertNull(ReflectionHelpers.getField<Runnable?>(manager, "bondTimeoutRunnable"))
+    }
+
     @Test fun `Dart forces a fresh connection for a saved pendant parked on autoConnect`() {
         val parked = parkAutoConnect()
 
@@ -143,5 +211,21 @@ class DartReconnectStuckAutoConnectTest {
         host.manageDevice(address, requiresBond = false)
 
         assertNull(manager.connectedGatts[address])
+    }
+
+    @Test fun `unmanaging the persisted device replaces managed_device with a remaining peer`() {
+        val second = "CC:DD:EE:FF:00:11"
+        val startA = Intent().putExtra("device_address", address).putExtra("requires_bond", true).putExtra("caller", "Dart")
+        service.onStartCommand(startA, 0, 1)
+        val startB = Intent().putExtra("device_address", second).putExtra("requires_bond", false).putExtra("caller", "Dart")
+        service.onStartCommand(startB, 0, 2)
+
+        val prefs = service.getSharedPreferences("ble_config", Context.MODE_PRIVATE)
+        assertEquals("$second|false", prefs.getString("managed_device", null))
+
+        service.unmanageDevice(second)
+
+        assertEquals("$address|true", prefs.getString("managed_device", null))
+        assertFalse(prefs.getBoolean("user_disconnected", false))
     }
 }
