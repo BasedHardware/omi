@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto"
 	"encoding/hex"
+	"slices"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/edge/rules"
@@ -14,7 +15,8 @@ import (
 // Gate answers a reliability experiment per account from the Omi flag store, as Python's
 // config/reliability_experiments.enabled does through utils/omi_flags.resolve: the rule for
 // the key is evaluated with no platform and the PostHog SHA-1 bucket. No rule, no snapshot,
-// an unauthenticated call or a build without SHA-1 reads as off.
+// an unauthenticated call or a build without SHA-1 reads as off, except that a defaultOn key
+// with no rule or no snapshot is on.
 type Gate struct {
 	// Snapshot is edgestore.Flags.Snapshot: the held rules, refreshed on their cadence.
 	Snapshot func(context.Context, apix.Call) rules.FlagSnapshot
@@ -22,13 +24,24 @@ type Gate struct {
 
 var _ api.Experiments = Gate{}
 
+// defaultOn mirrors DEFAULT_ON in Python's config/reliability_experiments.py for the keys Go
+// reads: released for everyone, so only a rule can turn them off.
+var defaultOn = map[string]bool{"end_button_by_device": true, "instant_live_text": true}
+
 // Enabled reports whether the key's rule admits the caller's account.
 func (g Gate) Enabled(ctx context.Context, c apix.Call, key string) bool {
 	uid := c.Tenant()
-	if g.Snapshot == nil || uid == "" || !rolloutHash.Available() {
+	if uid == "" || !rolloutHash.Available() {
 		return false
 	}
-	return enabled(g.Snapshot(ctx, c), uid, key)
+	if g.Snapshot == nil {
+		return defaultOn[key]
+	}
+	snapshot := g.Snapshot(ctx, c)
+	if defaultOn[key] && !slices.ContainsFunc(snapshot.Rules, func(r rules.FlagRule) bool { return r.Key == key }) {
+		return true
+	}
+	return enabled(snapshot, uid, key)
 }
 
 // FreshPayload is the payload of the key's rule when it admits the caller's account. A snapshot
