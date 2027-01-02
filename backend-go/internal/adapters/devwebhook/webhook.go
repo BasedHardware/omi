@@ -117,12 +117,18 @@ func New(redis *redisx.Client, c clock.Clock, notify Notifier, obs Observer, cfg
 	return newWithTransport(redis, c, notify, obs, cfg, transport)
 }
 
+const liveMaxRetryDelay = 250 * time.Millisecond
+
 func newWithTransport(redis *redisx.Client, c clock.Clock, notify Notifier, obs Observer, cfg Config, rt http.RoundTripper) (*Webhooks, error) {
 	if redis == nil || c == nil || notify == nil || obs == nil {
 		return nil, errors.New("devwebhook: redis, clock, notifier and observer are required")
 	}
 	if cfg.RetryDelays == nil {
 		cfg.RetryDelays = []time.Duration{time.Second, 5 * time.Second, 30 * time.Second}
+	}
+	var delays []time.Duration
+	if len(cfg.RetryDelays) > 0 {
+		delays = []time.Duration{min(cfg.RetryDelays[0], liveMaxRetryDelay)}
 	}
 	if cfg.ResponseTimeout <= 0 {
 		cfg.ResponseTimeout = 30 * time.Second
@@ -139,7 +145,7 @@ func newWithTransport(redis *redisx.Client, c clock.Clock, notify Notifier, obs 
 	}
 	return &Webhooks{
 		redis: redis, client: client, clock: c, breakers: safehttp.NewBreakers(c), notify: notify, obs: obs,
-		delays: cfg.RetryDelays, slots: make(chan struct{}, cfg.Concurrency), locks: uidLocks{held: map[string]*uidLock{}},
+		delays: delays, slots: make(chan struct{}, cfg.Concurrency), locks: uidLocks{held: map[string]*uidLock{}},
 	}, nil
 }
 
@@ -201,15 +207,43 @@ func (w *Webhooks) Audio(ctx context.Context, uid string, item pushd.AudioItem) 
 	}
 	defer unlock()
 	chunk := max(item.SampleRate, 1) * 2
-	var resp response
+	hadFailure := false
+	anySucceeded := false
 	for start := 0; start < len(item.Data); start += chunk {
-		resp, err = w.post(ctx, delivery{hook: AudioBytes, uid: uid, target: target,
-			body: item.Data[start:min(start+chunk, len(item.Data))], contentType: "application/octet-stream"})
-		if err != nil || !success(resp.status) {
+		if start > 0 && !w.breakers.Allow(target) {
+			w.obs.Delivery(AudioBytes, BreakerOpen)
+			hadFailure = true
 			break
 		}
+		resp, err := w.post(ctx, delivery{hook: AudioBytes, uid: uid, target: target,
+			body: item.Data[start:min(start+chunk, len(item.Data))], contentType: "application/octet-stream"})
+		if ctx.Err() != nil {
+			w.breakers.Release(target)
+			w.obs.Delivery(AudioBytes, Cancelled)
+			return ctx.Err()
+		}
+		if err != nil {
+			return w.settle(ctx, AudioBytes, uid, target, resp, err)
+		}
+		if !success(resp.status) {
+			hadFailure = true
+			w.breakers.Failure(target)
+			w.obs.Delivery(AudioBytes, Rejected)
+			if w.recordFailure(ctx, uid, AudioBytes, resp.status, "HTTP "+strconv.Itoa(resp.status)) {
+				return w.disable(ctx, uid, AudioBytes)
+			}
+			continue
+		}
+		anySucceeded = true
 	}
-	return w.settle(ctx, AudioBytes, uid, target, resp, err)
+	if anySucceeded {
+		w.breakers.Success(target)
+	}
+	if !hadFailure {
+		w.recordSuccess(ctx, uid, AudioBytes)
+		w.obs.Delivery(AudioBytes, Delivered)
+	}
+	return nil
 }
 
 // target reads the webhook's toggle and stored setting from Redis. A non-empty outcome means
