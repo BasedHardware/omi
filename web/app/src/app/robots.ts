@@ -13,7 +13,7 @@ export default function robots(): Robots {
       {
         userAgent: '*',
         allow: '/',
-        disallow: ['/api/', '/_next/', '/auth/'],
+        disallow: ['/api/', '/_next/', '/auth/', '/pendant-recovery'],
       },
     ],
     sitemap: 'https://omi.me/sitemap.xml',
