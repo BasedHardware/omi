@@ -6,20 +6,10 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/firebaseauth/jwksfixture"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
 )
-
-// In-process tests use the apidfixture build's hook (fixture.go) without the tag.
-func TestMain(m *testing.M) {
-	localAuth = fixtureAuth
-	m.Run()
-	if err := sessionSchema.Drop(); err != nil {
-		panic(err)
-	}
-}
 
 // fixtureAuth is the copy of fixture.go's hook for untagged test builds.
 func fixtureAuth(project, emulator string, github *githubreleases.Config) (http.RoundTripper, bool, error) {

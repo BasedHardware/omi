@@ -62,11 +62,12 @@ func (p *Template) create(admin string) {
 		p.err = err
 		return
 	}
+	// Drop must know the name first: a lost reply can report a database that exists as failed.
+	p.admin, p.name = admin, name
 	if err = run(admin, "CREATE DATABASE "+name); err != nil {
 		p.err = err
 		return
 	}
-	p.admin, p.name = admin, name
 	url, err := databaseURL(admin, name)
 	if err != nil {
 		p.err = err
@@ -107,14 +108,15 @@ func create(tb testing.TB, admin, options string) string {
 	if err != nil {
 		tb.Fatal(err)
 	}
+	// Registered first: a lost reply can report a database that exists as failed.
+	tb.Cleanup(func() {
+		if dropErr := run(admin, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)"); dropErr != nil {
+			tb.Fatal(dropErr)
+		}
+	})
 	if err = run(admin, "CREATE DATABASE "+name+options); err != nil {
 		tb.Fatal(err)
 	}
-	tb.Cleanup(func() {
-		if err := run(admin, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)"); err != nil {
-			tb.Fatal(err)
-		}
-	})
 	return url
 }
 

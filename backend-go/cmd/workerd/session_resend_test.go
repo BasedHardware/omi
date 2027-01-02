@@ -145,19 +145,18 @@ func TestFailedVendorSendGetsOneMoreFromTheOther(t *testing.T) {
 	t.Parallel()
 	for _, order := range [][2]session.Route{{session.Modulate, session.Soniox}, {session.Soniox, session.Modulate}} {
 		first, second := order[0], order[1]
-		for reason, tc := range map[string]struct {
-			vendor sessionVendor
-		}{
+		// Each parallel subtest makes its own vendor, because a countingVendor is not safe to share.
+		for reason, newVendor := range map[string]func() sessionVendor{
 			// A real client with an unusable input refuses before any send.
-			"refused":    {&speech.Modulate{}},
-			"unresolved": {refusingVendor{}},
-			"no_words":   {&countingVendor{}},
+			"refused":    func() sessionVendor { return &speech.Modulate{} },
+			"unresolved": func() sessionVendor { return refusingVendor{} },
+			"no_words":   func() sessionVendor { return &countingVendor{} },
 		} {
 			t.Run(string(first)+"/"+reason+"/recovers", func(t *testing.T) {
 				t.Parallel()
 				f := newHandoverFixture(t)
 				f.admitVendor(first)
-				f.fail(first, tc.vendor)
+				f.fail(first, newVendor())
 				f.want(session.Pending, second)
 				f.wantPaidCalls(0)
 				f.vendor(second, &countingVendor{words: heardWords()})
@@ -168,8 +167,9 @@ func TestFailedVendorSendGetsOneMoreFromTheOther(t *testing.T) {
 				t.Parallel()
 				f := newHandoverFixture(t)
 				f.admitVendor(first)
-				f.fail(first, tc.vendor)
-				f.fail(second, tc.vendor)
+				vendor := newVendor()
+				f.fail(first, vendor)
+				f.fail(second, vendor)
 				f.wantExhausted(second, reason)
 				f.wantPaidCalls(0)
 			})
