@@ -816,8 +816,8 @@ overlay:
           GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
-          # Restore 'true' on backend, backend-sync and backend-integration to reopen manual admission.
-          MANUAL_CONVERSATION_MERGE_ENABLED: {value: 'false', category: ops_kill}
+          # Set 'false' on backend, backend-sync and backend-integration to pause manual admission.
+          MANUAL_CONVERSATION_MERGE_ENABLED: {value: 'true', category: ops_kill}
           CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # David 2026-12-14 & 2026-12-28 (#28603): enforce shared per-UID daily MCP/developer API caps (basic 100/d
           # with once-daily 80% nudge; legacy paid plans bypass). Rollback: set 'false' (never delete: Cloud Run carries omitted keys).
@@ -1017,9 +1017,6 @@ overlay:
           # app server writes paid_since and creates conversations, so it serves the
           # guarantee as well. Rollback: set false.
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'true', category: ops_kill}
-          FIRST_WEEK_FORCED_CLOSE_ENABLED: {value: 'false', category: ops_kill}
-          FIRST_WEEK_CLOSE_RESERVE_HOURS: {value: '24', category: config}
-          FIRST_WEEK_REPAIR_ADMISSION_LIMIT: {value: '4', category: config}
           ENRICHMENT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: reliability}
           ENRICHMENT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: service_auth}
 
@@ -1436,7 +1433,7 @@ overlay:
           GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
-          MANUAL_CONVERSATION_MERGE_ENABLED: {value: 'false', category: ops_kill}
+          MANUAL_CONVERSATION_MERGE_ENABLED: {value: 'true', category: ops_kill}
           CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # Nonempty pin binds the matching Secret Manager version during composition.
           RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
@@ -1632,9 +1629,6 @@ overlay:
           ENRICHMENT_FIRST_WEEK_TASKS_QUEUE: {value: enrichment-first-week, category: reliability}
           FIRST_WEEK_SUMMARY_DEADLINE_HOURS: {value: '168', category: config}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'true', category: ops_kill}
-          FIRST_WEEK_FORCED_CLOSE_ENABLED: {value: 'false', category: ops_kill}
-          FIRST_WEEK_CLOSE_RESERVE_HOURS: {value: '24', category: config}
-          FIRST_WEEK_REPAIR_ADMISSION_LIMIT: {value: '4', category: config}
           ENRICHMENT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: reliability}
           ENRICHMENT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: service_auth}
           # Plan C8: provider-STT wakes (BYOK and non-Parakeet units) on the provider-stt queue, served by
@@ -2215,9 +2209,6 @@ overlay:
           ENRICHMENT_FIRST_WEEK_TASKS_QUEUE: {value: enrichment-first-week, category: reliability}
           FIRST_WEEK_SUMMARY_DEADLINE_HOURS: {value: '168', category: config}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
-          FIRST_WEEK_FORCED_CLOSE_ENABLED: {value: 'false', category: ops_kill}
-          FIRST_WEEK_CLOSE_RESERVE_HOURS: {value: '24', category: config}
-          FIRST_WEEK_REPAIR_ADMISSION_LIMIT: {value: '4', category: config}
           ENRICHMENT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: reliability}
           ENRICHMENT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: service_auth}
 
@@ -2544,7 +2535,7 @@ overlay:
           GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
-          MANUAL_CONVERSATION_MERGE_ENABLED: {value: 'false', category: ops_kill}
+          MANUAL_CONVERSATION_MERGE_ENABLED: {value: 'true', category: ops_kill}
           # SCA-11369: off after the one-hour CPU sampler run. Never delete the lines while a serving revision
           # has the sampler on: the deployer carries omitted keys over from it.
           OMI_CPU_SAMPLER: {value: '0', category: rollout}
@@ -2773,9 +2764,6 @@ overlay:
           ENRICHMENT_FIRST_WEEK_TASKS_QUEUE: {value: enrichment-first-week, category: reliability}
           FIRST_WEEK_SUMMARY_DEADLINE_HOURS: {value: '168', category: config}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'true', category: ops_kill}
-          FIRST_WEEK_FORCED_CLOSE_ENABLED: {value: 'false', category: ops_kill}
-          FIRST_WEEK_CLOSE_RESERVE_HOURS: {value: '24', category: config}
-          FIRST_WEEK_REPAIR_ADMISSION_LIMIT: {value: '4', category: config}
           ENRICHMENT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: reliability}
           ENRICHMENT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: service_auth}
           # Plan C8: provider-STT wakes (BYOK and non-Parakeet units) on the provider-stt queue, served by
@@ -2822,9 +2810,7 @@ overlay:
           BATCH_PIPELINE_RECOVERY_DISPATCH_BATCH_SIZE:
             value: '64'
             category: reliability
-          # Window pass for lately refused units, beside the sweep. It acts only on owners the
-          # recovery_fresh_dispatch rule admits, so with no rule it reads and hands over nothing.
-          # Short on purpose while the rule is partial. Rollback: delete this entry.
+          # Window pass for lately refused units, beside the sweep. Rollback: delete this entry.
           BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS:
             value: '900'
             category: reliability

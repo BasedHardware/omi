@@ -173,7 +173,7 @@ def _fresh_pick(
     row has waited ``wait`` behind it, the earliest ready one (the bounded head
     wait among fresh rows; the skipped row appends later as late_capture).
 
-    ``skip_gone`` (gone-head skip, rule commit_wake): the earliest ready one also when every
+    ``skip_gone`` (gone-head skip): the earliest ready one also when every
     earlier row is gone (``_gone``), without the wait. ``timed`` false leaves out the wait-based
     pick: for a caller whose own gate has already refused it."""
     if not rows:
@@ -470,7 +470,7 @@ class OrderedMerge:
         # Owners whose last promotion stopped at a bound: LRU-capped, entries expire.
         self._stale_owners: OrderedDict[str, float] = OrderedDict()
         self._stale_lock = threading.Lock()
-        # Owners (head-wait timer, rule commit_wake) whose last commit attempt was refused only because a
+        # Owners (head-wait timer) whose last commit attempt was refused only because a
         # ready row had not yet waited out the head wait, and the instant that wait ends.
         self._wait_due: OrderedDict[str, float] = OrderedDict()
         self._wait_lock = threading.Lock()
@@ -480,15 +480,13 @@ class OrderedMerge:
             return 0.0
         return self.head_wait_seconds if self.head_wait_seconds is not None else merge_head_wait_seconds()
 
-    def _note_wait(self, owner_id: str, due_at: float | None, *, accelerated: bool = False) -> None:
+    def _note_wait(self, owner_id: str, due_at: float | None) -> None:
         """Remember (or forget) when the owner's longest-waiting ready row has waited out the head wait."""
-        timed = due_at is not None and (accelerated or merge_wait.timer_on(owner_id))
-        kept = due_at if timed else None
         with self._wait_lock:
             self._wait_due.pop(owner_id, None)
-            if kept is None:
+            if due_at is None:
                 return
-            self._wait_due[owner_id] = kept
+            self._wait_due[owner_id] = due_at
             while len(self._wait_due) > WAIT_DUE_TRACKED:
                 self._wait_due.popitem(last=False)
 
@@ -496,7 +494,7 @@ class OrderedMerge:
         """Epoch seconds at which the owner's refused commit is worth trying again, taken once.
 
         Set only when the last ``commit_next`` for the owner committed nothing because a ready row
-        was still inside the head wait, and either accelerated or admitted by commit_wake."""
+        was still inside the head wait."""
         with self._wait_lock:
             return self._wait_due.pop(owner_id, None)
 
@@ -707,10 +705,10 @@ class OrderedMerge:
         A due ``retry`` row read at the owner's head is promoted before the
         head wait, so it runs (or parks) now instead of blocking newer rows.
 
-        Gone-head skip (rule commit_wake): a ready row skips the head wait when every earlier pending
+        Gone-head skip: a ready row skips the head wait when every earlier pending
         row is gone (``_gone``); the skipped rows append later as late_capture, as after the wait.
 
-        Head-wait timer (rule commit_wake): a call that commits nothing only because a ready row is still inside
+        Head-wait timer: a call that commits nothing only because a ready row is still inside
         the head wait leaves the instant that wait ends for ``wait_due``. ``waiting`` is this
         method's own argument for that: callers leave it out.
 
@@ -732,25 +730,12 @@ class OrderedMerge:
                     backlog_release.REFUSED.labels(refusal).inc()
             if entry is None and fenced is not None:
                 raise fenced
-            self._note_wait(
-                owner_id,
-                None if entry is not None else waiting.get('due_at'),
-                accelerated=bool(waiting.get('accelerated')),
-            )
+            self._note_wait(owner_id, None if entry is not None else waiting.get('due_at'))
             return entry
         key = owner_key(owner_id)
         wait = self._head_wait()
-        rule: dict = {}
-
-        def gone_rule() -> bool:
-            # Read once, and only by an attempt that found something to wait behind.
-            if 'gone' not in rule:
-                rule['gone'] = wait > 0 and merge_wait.skip_on(owner_id)
-            return rule['gone']
 
         def wait_until(since: float, delay: float = wait) -> None:
-            if delay < wait:
-                waiting['accelerated'] = True
             waiting['due_at'] = min(waiting.get('due_at', math.inf), since + delay)
 
         depth = self._catch_up_depth()
@@ -1345,7 +1330,7 @@ class OrderedMerge:
                 # carry its conclusive empty result into both aged-release paths.
                 fresh_probe_succeeded = gate['fresh_check_clear']
                 probe = not gate['determined']
-                if not probe and entry is None and gate['gone_first'] and gone_rule():
+                if not probe and entry is None and gate['gone_first'] and wait > 0:
                     # Gone-head skip: the gate refused only for the wait and the first fresh row is
                     # gone. The probe reads every earlier fresh row and may take the skip, and
                     # nothing else: the gate has already refused the wait-based pick.
@@ -1464,7 +1449,7 @@ class OrderedMerge:
                 )
                 pending = []
             fresh, skipped = (None, None) if gone_only else _fresh_pick(pending, now, wait)
-            if fresh is None and gone_rule():
+            if fresh is None and wait > 0:
                 fresh, skipped = _fresh_pick(pending, now, wait, skip_gone=True, timed=not gone_only)
             if fresh is None and wait > 0 and not gone_only:
                 waits = [
@@ -1605,7 +1590,7 @@ class OrderedMerge:
             skip_wait = waited < delay
             canary = bool(strict_blocked.get('starved') and merge_stale_head_skip(owner_id))
             skip_gone = None
-            if skip_wait and not canary and strict_blocked.get('gone') and gone_rule():
+            if skip_wait and not canary and strict_blocked.get('gone') and wait > 0:
                 skip_gone = self._probe_gone_ahead(key, now, wait)
             if skip_wait:
                 wait_until(since, delay)

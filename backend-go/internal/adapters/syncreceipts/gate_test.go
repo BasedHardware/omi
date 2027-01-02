@@ -59,7 +59,7 @@ func TestGateEvaluatesTheAccountsRule(t *testing.T) {
 	}{
 		{"no snapshot", Gate{}, false},
 		{"no rule", Gate{Snapshot: snapshot()}, false},
-		{"another key", Gate{Snapshot: snapshot(rule(func(r *rules.FlagRule) { r.Key = "commit_wake" }))}, false},
+		{"another key", Gate{Snapshot: snapshot(rule(func(r *rules.FlagRule) { r.Key = "another_key" }))}, false},
 		{"everyone", Gate{Snapshot: snapshot(rule(func(*rules.FlagRule) {}))}, true},
 		{"inactive", Gate{Snapshot: snapshot(rule(func(r *rules.FlagRule) { r.Active = false }))}, false},
 		{"denied", Gate{Snapshot: snapshot(rule(func(r *rules.FlagRule) { r.DenyUIDs = []string{uid} }))}, false},

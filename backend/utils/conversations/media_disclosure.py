@@ -595,6 +595,11 @@ def _load_page(
             try:
                 sources.update(_load(client, user, batch, **_load_options(generation), **limits))
                 break
+            except KeyError:
+                # A missing BatchGet result is different from an explicit absent snapshot.
+                # Recaps retry it once under the same deadline as their top-level source rows.
+                if attempt or not isinstance(budget, ListReadBudget) or budget.route != 'daily_summaries':
+                    raise
             except READ_ERRORS as exc:
                 if attempt:
                     diagnostics.note_read(exc, batch[0] if len(batch) == 1 else None)

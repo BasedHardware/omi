@@ -13,7 +13,7 @@ import (
 )
 
 // Settled sessions with a retryable piece and deleted sessions both stay in
-// session_audio_age. The first due session has thousands of pieces of its own.
+// the age index. The first due session has thousands of pieces of its own.
 func TestAudioClaimPlan(t *testing.T) {
 	s, _ := testStore(t)
 	ctx := t.Context()

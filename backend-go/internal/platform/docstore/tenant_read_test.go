@@ -67,6 +67,44 @@ func TestReadTenantPreservesFence(t *testing.T) {
 	}
 }
 
+// The marker read after the snapshot decides whether its result is released.
+func TestReadTenantThenCheckRefusesWhatTheMarkerBlocks(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	failed := errors.New("unreadable marker")
+	for name, tc := range map[string]struct {
+		fields map[string]any
+		err    error
+		want   error
+	}{
+		"absent":     {},
+		"restored":   {fields: map[string]any{"wipe_status": "cancelled"}},
+		"deleting":   {fields: map[string]any{"wipe_status": "pending"}, want: docstore.ErrOwnerDeleting},
+		"malformed":  {fields: map[string]any{}, want: docstore.ErrOwnerDeleting},
+		"unreadable": {err: failed, want: failed},
+	} {
+		read := false
+		err := b.Store.ReadTenantThenCheck(t.Context(), &alive{tenant: "reader"}, func(_ context.Context, owner string) (map[string]any, error) {
+			if !read || owner != "reader" {
+				t.Errorf("%s: checked %q before the read", name, owner)
+			}
+			return tc.fields, tc.err
+		}, func(tx docstore.TenantReadTx) error {
+			read = true
+			_, err := tx.Get(nil, &struct{}{})
+			return err
+		})
+		if !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v, want %v", name, err, tc.want)
+		}
+	}
+	b.Mark(t, "deleting", map[string]any{"wipe_status": "pending"})
+	err := b.Store.ReadTenantThenCheck(t.Context(), &alive{tenant: "deleting"}, b.Store.ReadDeletionMarker, func(docstore.TenantReadTx) error { return nil })
+	if !errors.Is(err, docstore.ErrOwnerDeleting) {
+		t.Errorf("stored marker: %v", err)
+	}
+}
+
 func TestTenantCountChildren(t *testing.T) {
 	t.Parallel()
 	b := open(t)

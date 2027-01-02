@@ -107,7 +107,7 @@ pandas==3.0.3
 pillow==13.0.0
 propcache==0.5.2
 protobuf==6.33.6
-pyarrow==24.0.0
+pyarrow==26.0.1
 pyasn1==0.6.5
 pyasn1-modules==0.4.2
 pycparser==3.0

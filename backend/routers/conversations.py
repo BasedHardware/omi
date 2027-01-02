@@ -1745,7 +1745,7 @@ def _log_abandoned_list_page_failure(future: Future) -> None:
 
 
 def _pending_audio_served(uid: str, request: Optional[Request]) -> bool:
-    """Experiment pending_audio_card: the phone app on a v3 Home, for the list and the read by id alike."""
+    """The phone app on a v3 Home, for the list and the read by id alike."""
     return (
         request is not None
         and v3_pending_audio.serves(uid, request.headers.get('X-App-Platform'))
@@ -2234,14 +2234,14 @@ def get_conversations(
         raise unavailable('empty_truncated')
 
     if default_home and not offset and cursor is None and not budget.truncated and _pending_audio_served(uid, request):
-        # Experiment pending_audio_card: audio on the server that is not a conversation yet. The row is
+        # Audio on the server that is not a conversation yet (v3/pending_audio.py). The row is
         # not a storage row, so the page headers (offset advance, cursor, has-more) are computed without it.
         try:
             pending_card = v3_pending_audio.card(uid)
         except v3_pending_audio.CardReadError:
             record_fallback(
                 component='other',
-                from_mode='pending_audio_card',
+                from_mode='waiting_audio_card',
                 to_mode='none',
                 reason='other',
                 outcome='degraded',
@@ -2464,7 +2464,7 @@ def get_conversation_by_id(
     background_tasks: BackgroundTasks = None,
 ):
     if source is None and conversation_id == v3_pending_audio.card_id(uid) and _pending_audio_served(uid, request):
-        # Experiment pending_audio_card: the unstored Home row, read back by the app that listed it.
+        # The unstored Home row for waiting audio, read back by the app that listed it.
         try:
             pending_card = v3_pending_audio.card(uid, read_budget=v3_pending_audio.DETAIL_READ_BUDGET_SECONDS)
         except v3_pending_audio.CardReadError as error:

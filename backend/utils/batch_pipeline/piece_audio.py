@@ -17,9 +17,9 @@ TOLERANCE = 0.001
 # Encoding is the largest part of a save's CPU. Effort 5 takes about half the CPU of libopus's own 9, at the same size
 # and nearly the same sound.
 OPUS_COMPLEXITY = 5
-# Two connections can record different sound from the same millisecond, and a name is that millisecond. The second one
-# goes a millisecond further on, at most this many times.
-BESIDE = 5
+# A stalled client clock can give many distinct pieces the same integer second.
+# Try create-only names one millisecond apart, up to this far past the original start.
+BESIDE = 50
 
 
 def retained_segments(row: dict, segments: list[dict], start: float, end: float, unit: str) -> list[dict]:

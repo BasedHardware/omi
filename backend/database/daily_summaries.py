@@ -234,6 +234,8 @@ def get_daily_summaries(
     stream = budgeted_stream_iter(query, read_budget)
     skipped = 0
     pending: List[Dict[str, Any]] = []
+    # Check the default owner page together so the sparse source probes run once.
+    window = 30 if read_budget is not None and read_budget.route == 'daily_summaries' else 25
 
     def append_visible() -> None:
         nonlocal skipped
@@ -255,7 +257,7 @@ def get_daily_summaries(
             if record_filter is not None and not record_filter(row):
                 continue
             pending.append(row)
-            if len(pending) >= min(25, offset - skipped + limit - len(summaries)):
+            if len(pending) >= min(window, offset - skipped + limit - len(summaries)):
                 append_visible()
                 if len(summaries) >= limit:
                     break

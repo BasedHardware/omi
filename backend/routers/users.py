@@ -206,6 +206,7 @@ from utils.memory.recap_review import refresh_recap_learning_refs
 from utils.other import endpoints as auth
 from utils.other import recap_window
 from utils.other.list_budget import finish_list_budget
+from utils.other.request_deadline import deadline_within_request
 from utils.billing_reads import billing_read_budget, read_billing_db, read_billing_stripe, run_billing_read, stripe_read
 from utils.other.storage import (
     delete_all_conversation_recordings,
@@ -720,10 +721,8 @@ def update_onboarding_state(data: OnboardingStateUpdate, uid: str = Depends(auth
 
 @router.post('/v1/users/private-cloud-sync', tags=['v1'], response_model=UserStatusResponse)
 def set_private_cloud_sync(request: Request, value: bool, uid: str = Depends(auth.get_current_user_uid)):
-    started = getattr(request.state, 'omi_request_started_monotonic', rpc_deadline.now())
-    outer_deadline = getattr(request.state, 'omi_request_deadline_monotonic', float('inf'))
     # Leave room for rollback and response serialization below the HTTP cutoff.
-    deadline = min(started + 20, outer_deadline - 2)
+    deadline = deadline_within_request(request.state, 20, reserve=2)
     trace = trace_context(dict(request.scope.get('headers', ())))
     try:
         set_user_private_cloud_sync_enabled(uid, value, request_deadline=deadline, trace_id=trace[0] if trace else '-')

@@ -52,7 +52,7 @@ def sparse_sources(uid, *, client=None, budget=None, raise_on_unavailable=False)
     """Return IDs needing direct verification, or None if the whole page needs it.
 
     Markers can affect unrelated cards through claims, aliases or duplicate speech.
-    Only locks and redirects can be isolated with a bounded reverse lookup.
+    The owner recap list can also isolate withdrawn recordings by reverse lookup.
     """
     from google.api_core.exceptions import GoogleAPICallError, RetryError
     from google.cloud.firestore_v1.base_query import FieldFilter, Or
@@ -96,9 +96,13 @@ def sparse_sources(uid, *, client=None, budget=None, raise_on_unavailable=False)
                 return None
         # Both a timestamp and True withdraw a recording. Explicit nulls are
         # harmless, but a truncated response cannot prove absence.
+        affected = set()
         for field in WITHDRAWAL_FIELDS:
             hits = probe(coll.where(filter=FieldFilter(field, '!=', False)), [field], cap + 1)
-            if len(hits) > cap or any((hit.to_dict() or {}).get(field) for hit in hits):
+            affected.update(hit.id for hit in hits if (hit.to_dict() or {}).get(field))
+            if len(hits) > cap or len(affected) > cap:
+                return None
+            if affected and getattr(budget, 'route', None) != 'daily_summaries':
                 return None
         hits = probe(
             coll.where(filter=Or(filters)),
@@ -113,7 +117,6 @@ def sparse_sources(uid, *, client=None, budget=None, raise_on_unavailable=False)
             ],
             cap + 1,
         )
-        affected = set()
         for hit in hits:
             row = hit.to_dict() or {}
             if (

@@ -219,7 +219,6 @@ func (b *batch) listConfig() conversationviews.ListConfig {
 	}
 	if b.flags != nil {
 		gate := syncreceipts.Gate{Snapshot: b.flags.Snapshot}
-		list.ExperimentEnabled = gate.Enabled
 		list.FreeHistory = func(ctx context.Context, call apix.Call) (string, bool) {
 			return gate.FreshPayload(ctx, call, historygate.Key, historygate.MaxFlagAge)
 		}

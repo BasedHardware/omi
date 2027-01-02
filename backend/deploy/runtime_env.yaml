@@ -4926,7 +4926,7 @@ environments:
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
             MANUAL_CONVERSATION_MERGE_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             LADDER_V1_MCP_DAILY_CAPS_ENABLED: {value: 'true', category: rollout}
             RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
@@ -5141,15 +5141,6 @@ environments:
             FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
               value: 'true'
               category: ops_kill
-            FIRST_WEEK_FORCED_CLOSE_ENABLED:
-              value: 'false'
-              category: ops_kill
-            FIRST_WEEK_CLOSE_RESERVE_HOURS:
-              value: '24'
-              category: config
-            FIRST_WEEK_REPAIR_ADMISSION_LIMIT:
-              value: '4'
-              category: config
             ENRICHMENT_TASKS_HANDLER_URL:
               value: https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run
               category: reliability
@@ -5723,7 +5714,7 @@ environments:
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
             MANUAL_CONVERSATION_MERGE_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
             OMI_LEXICAL_RECALL_ENABLED:
@@ -5936,15 +5927,6 @@ environments:
             FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
               value: 'true'
               category: ops_kill
-            FIRST_WEEK_FORCED_CLOSE_ENABLED:
-              value: 'false'
-              category: ops_kill
-            FIRST_WEEK_CLOSE_RESERVE_HOURS:
-              value: '24'
-              category: config
-            FIRST_WEEK_REPAIR_ADMISSION_LIMIT:
-              value: '4'
-              category: config
             ENRICHMENT_TASKS_HANDLER_URL:
               value: https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run
               category: reliability
@@ -6695,15 +6677,6 @@ environments:
             FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
               value: 'false'
               category: ops_kill
-            FIRST_WEEK_FORCED_CLOSE_ENABLED:
-              value: 'false'
-              category: ops_kill
-            FIRST_WEEK_CLOSE_RESERVE_HOURS:
-              value: '24'
-              category: config
-            FIRST_WEEK_REPAIR_ADMISSION_LIMIT:
-              value: '4'
-              category: config
             ENRICHMENT_TASKS_HANDLER_URL:
               value: https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run
               category: reliability
@@ -7202,7 +7175,7 @@ environments:
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
             MANUAL_CONVERSATION_MERGE_ENABLED:
-              value: 'false'
+              value: 'true'
               category: ops_kill
             OMI_CPU_SAMPLER: {value: '0', category: rollout}
             OMI_CPU_SAMPLER_FRACTION: {value: '1', category: rollout}
@@ -7454,15 +7427,6 @@ environments:
             FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
               value: 'true'
               category: ops_kill
-            FIRST_WEEK_FORCED_CLOSE_ENABLED:
-              value: 'false'
-              category: ops_kill
-            FIRST_WEEK_CLOSE_RESERVE_HOURS:
-              value: '24'
-              category: config
-            FIRST_WEEK_REPAIR_ADMISSION_LIMIT:
-              value: '4'
-              category: config
             ENRICHMENT_TASKS_HANDLER_URL:
               value: https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run
               category: reliability

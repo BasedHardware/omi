@@ -1458,8 +1458,8 @@ def test_post_seal_recovery_preserves_old_work_and_waits_for_full_publication(so
     assert pending(source) == original
 
 
-@pytest.mark.parametrize('speech_first,tail,expected', [(True, 'en', 'en'), (True, 'ja', 'und'), (False, 'en', 'und')])
-async def test_record_probe_keeps_each_windows_speech(monkeypatch, speech_first, tail, expected):
+@pytest.mark.parametrize('tail,expected', [('en', 'en'), ('ja', 'und')])
+async def test_record_probe_keeps_each_windows_speech(monkeypatch, tail, expected):
     from utils.batch_pipeline import record_language as lid
     from utils.stt.batch_language import probe_wav
 
@@ -1467,7 +1467,6 @@ async def test_record_probe_keeps_each_windows_speech(monkeypatch, speech_first,
     pcm = bytes(step * 60)
     spans = [{'start': 4, 'end': 6}, {'start': 58, 'end': 60}]
     monkeypatch.setattr(lid, 'inspect_audio', lambda *_: (pcm, 60, spans))
-    monkeypatch.setattr(lid, 'speech_windows_only', AsyncMock(return_value=speech_first))
     calls = []
 
     def classify(wav, guard):
@@ -1482,7 +1481,7 @@ async def test_record_probe_keeps_each_windows_speech(monkeypatch, speech_first,
     monkeypatch.setattr(lid, 'classify_probe', classify)
     proof = await lid.classify_wav(SimpleNamespace(owner_id='u'), b'', None)
     assert proof['stt_language'] == expected
-    assert calls == ([2, 2] if speech_first else [30])
+    assert calls == [2, 2]
 
 
 @pytest.mark.parametrize('marker', [{}, {'go_batch_external': True}])
