@@ -25,14 +25,14 @@ The row is a user-ended conversation waiting for transcription. It keeps the End
   The landing that covers the End's expected speech schedules the final summary pass (``caught_up``).
   Neither pass spends the row's one late rewrite.
 
-The live words stay with the stored End. Notes wait for a transcript on the conversation itself.
+Only a stored transcript can supply the notes. The builder removes legacy drafts after deletion or coverage.
 
-Off, nothing here runs: no attribute is kept with an End, no End is read by the pass, and an End with no
-stored text waits for it.
+With recovery off, new Ends wait for stored text. Cleanup of legacy drafts is independent of recovery.
 """
 
 import logging
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from uuid import NAMESPACE_URL, uuid5
 
 from database import conversations_v3 as store
@@ -224,6 +224,28 @@ def first_stored_words(prior, stored_before: int, new_words: int) -> bool:
 # Stored text and live words are timed by different recognisers: the last stored line may end this much
 # before the last live word and still be that word.
 CAUGHT_UP_SLACK = timedelta(seconds=2)
+
+
+def cleanup_drafts(uid, existing, rows) -> None:
+    """After commit, clear deleted Ends even when no recording produced a window.
+
+    A legacy cut may predate the row's expected-word markers. On a transcript landing,
+    compare its own word times without changing summary or transcript eligibility.
+    """
+    for prior in existing.values():
+        if prior.get('deleted') and prior.get(planner.CUT_FIELD):
+            cuts_db.clear_tail(uid, prior[planner.CUT_FIELD])
+    for row in rows:
+        prior = existing.get(row['id']) or {}
+        cut = row.get(planner.CUT_FIELD) or prior.get(planner.CUT_FIELD)
+        segments = row.get('transcript_segments')
+        if not cut or not segments or prior.get('deleted'):
+            continue
+        if prior.get(policy.END_WORDS_UNTIL):
+            if caught_up(prior, row):
+                cuts_db.clear_tail(uid, cut)
+        elif segments != prior.get('transcript_segments') or not prior.get(planner.CUT_FIELD):
+            cuts_db.clear_tail(uid, cut, covered=partial(live_tail.covered_by, row))
 
 
 def caught_up(prior, row) -> bool:

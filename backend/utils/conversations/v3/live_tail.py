@@ -11,6 +11,12 @@ def word_count(lines) -> int:
     return sum(text_word_count(entry[0]) for line in lines or () for entry in line)
 
 
+def covered_by(row, lines) -> bool:
+    """Legacy Ends without summary timing markers still have per-word times on the cut."""
+    stored = stored_word_coverage(row)
+    return all(stored((start + end) / 2) for line in lines for _, start, end in line)
+
+
 def stored_word_coverage(row):
     """Return a timestamp lookup over the row's nonempty stored segments, with recogniser timing slack."""
     started = row['started_at']

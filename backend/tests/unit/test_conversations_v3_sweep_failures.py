@@ -10,8 +10,10 @@ from unittest.mock import AsyncMock, Mock
 import httpx
 import pytest
 from fastapi import FastAPI
+from google.cloud import firestore
 
 from database import conversations_v3 as store
+from database import conversations_v3_manual_cuts as cuts_db
 from database.recording_purge_proof import Refused
 from utils.conversations.v3 import purge_plan
 from routers import conversations_v3_tasks as route
@@ -25,7 +27,7 @@ class Scans:
     """The sweep's collection-group scans, answered by the first filtered field."""
 
     def __init__(self):
-        self.rows = {'v3_pending': [], 'v3_process_pending': [], 'v3_audio_purge_pending': []}
+        self.rows = {'v3_pending': [], 'v3_process_pending': [], 'v3_audio_purge_pending': [], 'at': []}
         self.broken = set()
         self.stale_pages = 0
         self.stale_reads = 0
@@ -54,14 +56,16 @@ class Scan:
         self.after = None
         self.fields = None
         self.bounds = []
+        self.orders = []
 
     def where(self, *, filter):
         self.field = self.field or filter.field_path
-        if filter.field_path == 'v3_pending_since':
+        if filter.field_path in ('v3_pending_since', 'at'):
             self.bounds.append((filter.op_string, filter.value))
         return self
 
-    def order_by(self, *_args):
+    def order_by(self, field, *_args):
+        self.orders.append(field)
         return self
 
     def limit(self, cap):
@@ -101,6 +105,13 @@ class Scan:
         if self.field in self.scans.broken:
             raise RuntimeError('synthetic scan error')
         rows = self.scans.rows[self.field]
+        if self.field == 'at':
+            assert self.fields == ['at']
+            assert self.orders == ['at', 'live_tail_words']
+            assert self.cap == cuts_db.TAIL_SWEEP_LIMIT
+            ((op, cutoff),) = self.bounds
+            assert op == '<'
+            rows = [doc for doc in rows if doc.data['at'] < cutoff and all(key in doc.data for key in self.orders)]
         if self.field == 'v3_pending':
             self.scans.stale_pages += 1
             assert self.fields == ['v3_pending_since']
@@ -369,6 +380,50 @@ async def test_a_failed_scan_does_not_stop_later_phases(sweep, field):
     assert (await post_sweep()).status_code == 500
     assert sweep.purged == [('third', 'released')]
     sweep.redrive.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_draft_expiry_without_recordings_drains_beyond_builder_window(sweep):
+    def add(at, **fields):
+        data = {'at': at, 'source': 'client_finalize', **fields}
+
+        def update(patch):
+            assert patch == {'live_tail': firestore.DELETE_FIELD, 'live_tail_words': firestore.DELETE_FIELD}
+            for key in patch:
+                data.pop(key, None)
+
+        path = f'users/u/{cuts_db.COLLECTION}/{len(sweep.scans.rows["at"])}'
+        ref = SimpleNamespace(path=path, update=update)
+        sweep.scans.rows['at'].append(SimpleNamespace(data=data, reference=ref))
+        return data
+
+    old = STALE - timedelta(days=15)
+    for _ in range(cuts_db.READ_LIMIT + 1):
+        add(old)
+    expired = [add(old, live_tail='encrypted', live_tail_words=1) for _ in range(cuts_db.TAIL_SWEEP_LIMIT)]
+    count_only = add(old, live_tail_words=2)
+    fresh = add(STALE, live_tail='encrypted', live_tail_words=1)
+    assert await service.sweep() == 0
+    assert all(doc == {'at': old, 'source': 'client_finalize'} for doc in expired)
+    assert count_only['live_tail_words'] == 2
+    assert await service.sweep() == 0
+    assert count_only == {'at': old, 'source': 'client_finalize'}
+    assert fresh['live_tail'] == 'encrypted' and fresh['live_tail_words'] == 1
+    assert not sweep.woken and not sweep.purged
+
+
+@pytest.mark.asyncio
+async def test_failed_draft_expiry_does_not_hide_the_next_cut(sweep):
+    failed, next_cut = Mock(), Mock()
+    failed.side_effect = RuntimeError('unavailable')
+    for i, update in enumerate((failed, next_cut)):
+        ref = SimpleNamespace(path=f'users/u/{cuts_db.COLLECTION}/{i}', update=update)
+        data = {'at': STALE - timedelta(days=2), 'live_tail_words': 1}
+        sweep.scans.rows['at'].append(SimpleNamespace(data=data, reference=ref))
+    with pytest.raises(service.SweepIncomplete):
+        await service.sweep()
+    failed.assert_called_once()
+    next_cut.assert_called_once_with({'live_tail': firestore.DELETE_FIELD, 'live_tail_words': firestore.DELETE_FIELD})
 
 
 def test_total_sweep_budget_leaves_response_time_under_scheduler_deadline():

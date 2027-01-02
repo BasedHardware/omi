@@ -122,6 +122,12 @@ INDEX_ONLY_REQUIREMENTS = (
         (_asc('v3_pending'), _asc('v3_pending_since'), _asc('__name__')),
     ),
     FirestoreIndexRequirement(
+        'conversations_v3_legacy_end_draft_expiry',
+        'conversation_v3_manual_cuts',
+        'COLLECTION_GROUP',
+        (_asc('at'), _asc('live_tail_words'), _asc('__name__')),
+    ),
+    FirestoreIndexRequirement(
         'conversations_v3_pending_age_sweep',
         'conversations',
         'COLLECTION_GROUP',

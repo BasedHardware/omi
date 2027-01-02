@@ -1651,7 +1651,6 @@ async def _plan_projection(
             if complete:
                 row[policy.END_WORDS_UNTIL] = None
                 row[policy.END_WORD_TIMES] = None
-                await effect(cuts_db.clear_tail, uid, prior.get(planner.CUT_FIELD))
             ended = window['finished'] and not deferred_lock
             if revoked_native:
                 # The natural window, not the stale summary attempt, now owns scheduling.
@@ -2447,6 +2446,7 @@ async def reconcile(
             raise
         pass_timing.mark('commit')
         if not derive and not on_open:
+            await run_blocking(db_executor, end_record.cleanup_drafts, uid, existing, rows)
             metrics.safe_metric(lambda: _observe_first_locks(rows, existing, datetime.now(timezone.utc)))
             metrics.safe_metric(lambda: quiet_late.log_saved(rows, existing))
         if not derive and continuity:
@@ -3448,6 +3448,7 @@ async def sweep():
         ('audio_purges', partial(_sweep_audio_purges, client, now)),
         ('transcript_parts', partial(recovery_sweep.retire_parts, now)),
         ('memory', partial(memory.redrive_pending, client, now)),
+        ('end_drafts', partial(run_blocking, db_executor, cuts_db.expire_tails, now, firestore_client=client)),
     ):
         if phase == 'audio_purges' and released_audio_purge_paused() and not controlled_recording_purge():
             recovery_sweep.paused(phase)

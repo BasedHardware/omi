@@ -123,7 +123,12 @@ class Account:
             lambda *a: '{"conversations":[{"first_line":1,"title":"A talk","line":"You talked.","kind":"conversation"}]}',
         )
         self.cleared = []
-        monkeypatch.setattr(cuts_db, 'clear_tail', lambda uid, at: self.cleared.append((uid, at)))
+
+        def clear(uid, at, *, covered=None):
+            if covered is None or any(end['at'] == at and covered(end['lines']) for end in self.ends):
+                self.cleared.append((uid, at))
+
+        monkeypatch.setattr(cuts_db, 'clear_tail', clear)
         monkeypatch.setattr(cuts_db, 'load', self._cuts)
         monkeypatch.setattr(cuts_db, 'recent_with_words', self._ends)
 
@@ -210,6 +215,23 @@ def offsets(row):
 
 A, B, C = segment('a', 0, 1.84), segment('b', 1.84, 7.0), segment('c', 7.0, 13.48)
 WHOLE = [('a', 0.0, 1.84), ('b', 1.84, 7.0), ('c', 7.0, 13.48)]
+
+
+@pytest.mark.asyncio
+async def test_deleted_prior_without_eligible_recordings_still_clears_its_draft(off, monkeypatch):
+    account = Account(monkeypatch, ends=[stored_end()])
+    account.rows['old'] = {
+        'id': 'old',
+        'deleted': True,
+        'v3_derived': True,
+        'started_at': T0,
+        'finished_at': END,
+        planner.CUT_FIELD: END,
+    }
+    await account.builds(2)
+    assert account.cleared == [('u', END)]
+    assert account.end_reads == 0
+    assert not account.home()
 
 
 @pytest.mark.asyncio

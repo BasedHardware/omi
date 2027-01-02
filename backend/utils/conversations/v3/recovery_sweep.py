@@ -27,7 +27,8 @@ WAKE_FAILURE_LIMIT = 3
 CLIENT_SECONDS = 15
 BACKFILL_SECONDS = 30
 PHASE_SECONDS = {
-    'stale_owners': 240,
+    'stale_owners': 225,
+    'end_drafts': 15,
     'processing': 90,
     'audio_purges': 60,
     'transcript_parts': 45,
