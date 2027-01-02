@@ -17,6 +17,7 @@ Global flags:
 
 from __future__ import annotations
 
+import codecs
 import os
 import sys
 from dataclasses import dataclass, field
@@ -290,6 +291,10 @@ def main() -> None:
     """
     global _LAST_RENDERER
     _LAST_RENDERER = None
+    # Redirected output can use a legacy code page (cp1252 on Windows) that lacks some characters.
+    if getattr(sys.stdout, "errors", None) in ("strict", "surrogateescape"):
+        if codecs.lookup(sys.stdout.encoding).name != "utf-8":
+            sys.stdout.reconfigure(errors="replace")  # type: ignore[union-attr]
     try:
         app(standalone_mode=False)
     except CliError as exc:
