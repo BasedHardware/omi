@@ -29,7 +29,10 @@ EDGE_DOCKERFILE = EDGE + "Dockerfile"
 SILERO_MODEL = "backend/utils/stt/assets/silero_vad.onnx"
 # Expanded from the registry when building: the scope job does not check backend/ out.
 ALL_PYTHON = "python-images"
-PRIVATE_PYTHON_BASE = "gcr.io/based-hardware-dev/python:3.11-slim-forky"
+PRIVATE_PYTHON_BASE = (
+    "gcr.io/based-hardware-dev/python:3.11-slim-forky"
+    "@sha256:c03d17c563e917ae01d419ee176cafcd15768b5b2c08f114707018401d8f97c7"
+)
 RETRY_DELAYS_SECONDS = (20, 60)
 
 
@@ -111,7 +114,12 @@ def commands(names, registry):
             command = ["docker", "buildx", "build", "--platform", "linux/amd64", "--output", "type=cacheonly"]
             if not name.startswith(GO):
                 # Queue runs hold no GCP credential; stand in the public base role_images.yml uses.
-                command += ["--build-context", f"{PRIVATE_PYTHON_BASE}=docker-image://{os.environ['PUBLIC_PYTHON_BASE']}"]
+                command += [
+                    "--build-arg",
+                    f"PYTHON_BASE_IMAGE={os.environ['PUBLIC_PYTHON_BASE']}",
+                    "--build-context",
+                    f"{PRIVATE_PYTHON_BASE}=docker-image://{os.environ['PUBLIC_PYTHON_BASE']}",
+                ]
             if target:
                 command += ["--target", target]
             built.append(command + ["--file", name, context])

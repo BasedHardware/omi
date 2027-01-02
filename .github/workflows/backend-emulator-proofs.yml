@@ -640,7 +640,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: lifecycle-bundle-${{ github.run_attempt }}
       - name: Publish once per runner image and pinned package closure

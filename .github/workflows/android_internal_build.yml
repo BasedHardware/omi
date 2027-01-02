@@ -44,7 +44,7 @@ jobs:
     steps:
       - name: Checkout code
         id: checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         # Retried by the recovery step below: the lazy blob hydration inside
         # this action has no retry of its own.
         continue-on-error: true
@@ -172,7 +172,7 @@ jobs:
           sudo docker image prune --all --force
           df -h /
 
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: '21'
@@ -183,7 +183,7 @@ jobs:
           flutter-version: 3.44.5
           cache: true
 
-      - uses: gradle/actions/setup-gradle@v6
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
         with:
           cache-provider: basic
           cache-read-only: true

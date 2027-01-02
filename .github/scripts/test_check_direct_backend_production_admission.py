@@ -94,14 +94,13 @@ class DirectBackendProductionAdmissionTests(unittest.TestCase):
                 self.assertFalse(CHECKER.listend_dark_checkouts_are_bound(legacy + separator + dark.replace(old, new, 1)))
 
     def test_exact_pin_and_existing_alias_are_both_admitted(self):
-        for spelling in ('v7', CHECKER.CHECKOUT_PIN):
+        for spelling in ('v7', CHECKER.CHECKOUT_PIN, CHECKER.CHECKOUT_V7):
             with self.subTest(spelling=spelling), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 for relative in CHECKER.WORKFLOWS:
                     target = root / relative
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    text = (ROOT / relative).read_text().replace('@' + CHECKER.CHECKOUT_PIN + ' # v7', '@v7')
-                    text = text.replace('@' + CHECKER.CHECKOUT_PIN, '@v7')
+                    text = CHECKER.normalize_checkout((ROOT / relative).read_text())
                     target.write_text(text.replace('actions/checkout@v7', 'actions/checkout@' + spelling))
                 self.assertEqual(CHECKER.validate(root), [])
 
@@ -126,7 +125,7 @@ class DirectBackendProductionAdmissionTests(unittest.TestCase):
                         f"{relative} must not check out a second source after production admission",
                         CHECKER.validate(root),
                     )
-            for spelling in ('v7', CHECKER.CHECKOUT_PIN):
+            for spelling in ('v7', CHECKER.CHECKOUT_PIN, CHECKER.CHECKOUT_V7):
                 with self.subTest(relative=relative, spelling=spelling), tempfile.TemporaryDirectory() as directory:
                     root = Path(directory)
                     for fixture in CHECKER.WORKFLOWS:
@@ -193,7 +192,7 @@ class DirectBackendProductionAdmissionTests(unittest.TestCase):
                     target.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(ROOT / relative, target)
                 target = root / CHECKER.LISTEN_WORKFLOW
-                text = target.read_text()
+                text = CHECKER.normalize_checkout(target.read_text())
                 self.assertIn(CHECKER.CONTROL_CHECKOUT, text)
                 target.write_text(text.replace(CHECKER.CONTROL_CHECKOUT, CHECKER.CONTROL_CHECKOUT.replace(old, new), 1))
                 self.assertTrue(CHECKER.validate(root))

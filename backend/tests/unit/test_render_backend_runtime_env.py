@@ -1329,7 +1329,7 @@ def test_cloud_run_omitted_price_updates_preserve_existing_identity(monkeypatch,
     ]
     assert len(deploys) == 2
     for deploy in deploys:
-        assert deploy['uses'] == 'google-github-actions/deploy-cloudrun@v3'
+        assert deploy['uses'] == 'google-github-actions/deploy-cloudrun@2028e2d7d30a78c6910e0632e48dd561b064884d'
         assert deploy['with'].get('env_vars_update_strategy', 'merge') == 'merge'
         assert all(key not in deploy['with'].get('flags', '') for key in keys)
     from scripts.attach_cloud_run_gmp_sidecar import _validate_expected_literal_env
