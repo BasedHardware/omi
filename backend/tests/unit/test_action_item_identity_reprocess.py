@@ -21,6 +21,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import pytest
 from google.api_core.exceptions import NotFound
+from google.cloud import firestore
 
 os.environ.setdefault(
     "ENCRYPTION_SECRET",

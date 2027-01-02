@@ -2693,7 +2693,6 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
         return JSONResponse(status_code=409, content={'status': 'locked'})
 
     release_lock = True
-    build_in_flight = False
     try:
         if await run_blocking(db_executor, should_skip_background_account_mutation, uid):
             return JSONResponse(status_code=200, content={'status': 'skipped', 'reason': 'account_cutover'})
@@ -2717,7 +2716,6 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
 
         try:
             with PLAYBACK_BUILD_SECONDS.labels('file').time() if playback_on_demand() else nullcontext():
-                build_in_flight = True
                 try:
                     mp3_data = await _await_build_holding_lock(
                         lock_key,
@@ -2735,8 +2733,9 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
                             ),
                         ),
                     )
-                finally:
-                    build_in_flight = False
+                except asyncio.CancelledError:
+                    release_lock = False
+                    raise
         except PlaybackSourceChanged:
             return await _refuse_changed_playback_source(payload)
         except FileNotFoundError:
@@ -2827,12 +2826,6 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
             record_playback_ready(payload, 'file')
         logger.debug(f'audio_merge: built artifact conv={conversation_id} file={audio_file_id} size={len(mp3_data)}')
         return JSONResponse(status_code=200, content={'status': 'done'})
-    except asyncio.CancelledError:
-        # When cancelled while the executor build is running, _await_build_holding_lock
-        # releases the lock as soon as the build finishes. Pre-build cancellations release immediately.
-        if build_in_flight:
-            release_lock = False
-        raise
     finally:
         if release_lock:
             await run_blocking(db_executor, release_job_run_lock, lock_key, lock_token)
@@ -2866,7 +2859,6 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
         return JSONResponse(status_code=409, content={'status': 'locked'})
 
     release_lock = True
-    build_in_flight = False
     try:
         if await run_blocking(db_executor, should_skip_background_account_mutation, uid):
             return JSONResponse(status_code=200, content={'status': 'skipped', 'reason': 'account_cutover'})
@@ -2939,7 +2931,6 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
 
         try:
             with PLAYBACK_BUILD_SECONDS.labels('conversation').time() if demand else nullcontext():
-                build_in_flight = True
                 try:
                     mp3_size, spans = await _await_build_holding_lock(
                         lock_key,
@@ -2960,8 +2951,9 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
                             ),
                         ),
                     )
-                finally:
-                    build_in_flight = False
+                except asyncio.CancelledError:
+                    release_lock = False
+                    raise
             captured_duration = round(sum(s['len'] for s in spans), 3)
             wall_duration = round(spans[-1]['wall_offset'] + spans[-1]['len'], 3)
             await run_blocking(
@@ -3099,12 +3091,6 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
             payload.get('piece_readiness_deferrals', 0),
         )
         return JSONResponse(status_code=200, content={'status': 'done'})
-    except asyncio.CancelledError:
-        # When cancelled while the executor build is running, _await_build_holding_lock
-        # releases the lock as soon as the build finishes. Pre-build cancellations release immediately.
-        if build_in_flight:
-            release_lock = False
-        raise
     finally:
         if release_lock:
             await run_blocking(db_executor, release_job_run_lock, lock_key, lock_token)
