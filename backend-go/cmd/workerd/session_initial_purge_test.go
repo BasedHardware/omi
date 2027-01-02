@@ -120,8 +120,8 @@ func TestNamedPurgeAfterLostInitialize(t *testing.T) {
 		wire.Chunks[0].Capture = recordCapture + 1 + float64(i)
 		id := f.loseInitialize(wire)
 		ids = append(ids, id)
-		// Represent prior journal generations, each with its own session.
-		if _, err := f.pool.Exec(ctx, "UPDATE sessions SET journal_generation=$1 WHERE session_id=$2", i, id); err != nil {
+		// A closed session takes no more audio, so the next upload opens its own.
+		if _, err := f.pool.Exec(ctx, "UPDATE sessions SET closed_at=clock_timestamp() WHERE session_id=$1", id); err != nil {
 			t.Fatal(err)
 		}
 	}
