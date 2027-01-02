@@ -16,6 +16,7 @@ Those two fields are the write-time form of the Python defaults True / 22.
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.time_zone_admission import is_schedulable_time_zone
 
+from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.cloud.firestore_v1.base_query import FieldFilter
 from google.cloud import firestore
 from google.cloud.firestore import DELETE_FIELD
@@ -513,24 +514,39 @@ def remove_bulk_tokens(refused: Mapping[str, str]) -> int:
 
         # The legacy field has no registration timestamp. Never clear a rotated token.
         users = db.collection('users').where(filter=FieldFilter('fcm_token', 'in', chunk))
-        batch = db.batch()
-        count = 0
+        pending = []
         for doc in users.stream():
             legacy = _typed_doc(doc).get('fcm_token')
             if not isinstance(legacy, str) or not legacy or legacy not in refused:
                 continue
-            batch.update(doc.reference, {'fcm_token': DELETE_FIELD}, option=firestore.LastUpdateOption(doc.update_time))
-            removed += 1
-            count += 1
-            if count == 500:
-                batch.commit()
-                batch = db.batch()
-                count = 0
-
-        if count > 0:
-            batch.commit()
+            pending.append(doc)
+            if len(pending) == 500:
+                removed += _clear_legacy_tokens(pending)
+                pending = []
+        if pending:
+            removed += _clear_legacy_tokens(pending)
 
     return removed
+
+
+def _clear_legacy_tokens(profiles: List[Any]) -> int:
+    batch = db.batch()
+    patch = {'fcm_token': DELETE_FIELD}
+    for doc in profiles:
+        batch.update(doc.reference, patch, option=firestore.LastUpdateOption(doc.update_time))
+    try:
+        batch.commit()
+        return len(profiles)
+    except (FailedPrecondition, NotFound):
+        # An atomic commit failed. Keep the version check on each independent retry.
+        removed = 0
+        for doc in profiles:
+            try:
+                doc.reference.update(patch, option=firestore.LastUpdateOption(doc.update_time))
+                removed += 1
+            except (FailedPrecondition, NotFound):
+                continue
+        return removed
 
 
 def get_users_token_in_timezones(timezones: list[str]) -> List[str]:

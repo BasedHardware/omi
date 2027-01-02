@@ -93,17 +93,14 @@ func (f FirestoreTokens) Remove(ctx context.Context, uid string, refused map[str
 			}
 			doomed = append(doomed, ref)
 		}
-		if legacy, ok := profile["fcm_token"].(string); ok && legacy != "" {
-			if _, listed := refused[legacy]; listed {
-				if updateErr := tx.Update(user, map[string]any{"fcm_token": docstore.DeleteField}); updateErr != nil {
-					return updateErr
-				}
-			}
-		}
 		for _, ref := range doomed {
 			if delErr := tx.Delete(ref); delErr != nil {
 				return delErr
 			}
+		}
+		legacy, _ := profile["fcm_token"].(string)
+		if _, listed := refused[legacy]; listed && legacy != "" {
+			return tx.Update(user, map[string]any{"fcm_token": docstore.DeleteField})
 		}
 		return nil
 	})
