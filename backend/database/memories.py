@@ -388,11 +388,14 @@ def _decrypt_memory_data(memory_data: Dict[str, Any], uid: str) -> Dict[str, Any
     in_portability_export = current_portability_read() is not None
     if 'content' in data and isinstance(data['content'], str):
         raw_content = data['content']
-        try:
-            data['content'] = encryption.decrypt(raw_content, uid)
-        except Exception:
-            pass
-        data['content'] = verified_encrypted_read(raw_content, data['content'])
+        if data.get('data_protection_level') == 'e2ee':
+            data['content'] = encryption.decrypt_legacy_plaintext(raw_content, uid)
+        else:
+            try:
+                data['content'] = encryption.decrypt(raw_content, uid)
+            except Exception:
+                pass
+            data['content'] = verified_encrypted_read(raw_content, data['content'])
     if 'evidence' in data and isinstance(data['evidence'], str):
         try:
             decrypted = verified_encrypted_read(data['evidence'], encryption.decrypt(data['evidence'], uid))
@@ -404,7 +407,7 @@ def _decrypt_memory_data(memory_data: Dict[str, Any], uid: str) -> Dict[str, Any
 
 
 def _prepare_data_for_write(data: Dict[str, Any], uid: str, level: str) -> Dict[str, Any]:
-    if level == 'enhanced':
+    if encryption.uses_at_rest_encryption(level):
         return _encrypt_memory_data(data, uid)
     return data
 
@@ -414,7 +417,7 @@ def _prepare_memory_for_read(memory_data: Optional[Dict[str, Any]], uid: str) ->
         return None
 
     level = memory_data.get('data_protection_level')
-    if level == 'enhanced':
+    if encryption.uses_at_rest_encryption(level):
         return _decrypt_memory_data(memory_data, uid)
 
     return memory_data
@@ -1383,7 +1386,7 @@ def add_evidence(uid: str, memory_id: str, evidence: Dict[str, Any], *, firestor
     updated_evidence: List[Any] = existing + [evidence]
     update_payload: Dict[str, Any] = {'evidence': updated_evidence, 'updated_at': datetime.now(timezone.utc)}
     doc_level = memory_data.get('data_protection_level', 'standard')
-    if doc_level == 'enhanced':
+    if encryption.uses_at_rest_encryption(doc_level):
         update_payload = _encrypt_memory_data(update_payload, uid)
     memory_ref.update(update_payload)
 
@@ -1452,7 +1455,7 @@ def _detach_conversation_transaction(
         'evidence': evidence,
         'updated_at': datetime.now(timezone.utc),
     }
-    if stored.get('data_protection_level') == 'enhanced':
+    if encryption.uses_at_rest_encryption(stored.get('data_protection_level')):
         update_payload = _encrypt_memory_data(update_payload, uid)
     transaction.update(memory_ref, update_payload)
     return True
@@ -1477,13 +1480,14 @@ def edit_memory(uid: str, memory_id: str, value: str, *, firestore_client: Any =
 
     doc_level = _typed_doc(doc_snapshot).get('data_protection_level', 'standard')
     content = value
-    if doc_level == 'enhanced':
+    encrypted = encryption.uses_at_rest_encryption(doc_level)
+    if encrypted:
         content = encryption.encrypt(content, uid)
 
     update_time = datetime.now(timezone.utc)
-    value_for_commit = content if doc_level == 'enhanced' else value
+    value_for_commit = content if encrypted else value
     content_change: Dict[str, Any] = {'to': value_for_commit}
-    if doc_level == 'enhanced':
+    if encrypted:
         content_change['to_sha256'] = hashlib.sha256(value.encode('utf-8')).hexdigest()
 
     def write_projection(transaction: Any) -> None:
@@ -1808,7 +1812,11 @@ def migrate_memories(prev_uid: str, new_uid: str, app_id: Optional[str] = None, 
         # encrypted for prev_uid is unreadable to new_uid. Decrypt with the previous user's key and
         # re-encrypt with the new user's key before copying, so the new owner can read them.
         content = memory.get('content')
-        if memory.get('data_protection_level') == 'enhanced' and isinstance(content, str) and content:
+        if (
+            encryption.uses_at_rest_encryption(memory.get('data_protection_level'))
+            and isinstance(content, str)
+            and content
+        ):
             plaintext = encryption.decrypt(content, prev_uid)
             if plaintext == content:
                 # encryption.decrypt returns its input unchanged when it cannot decrypt (wrong key or
