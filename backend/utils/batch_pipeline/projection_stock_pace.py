@@ -2,7 +2,7 @@
 
 The newest-commits read is not paced, so a freshly committed row is offered on every pass
 whatever the interval. Process-local on purpose: a restart reads the stock at once. The interval
-is ``push_pace.stock_interval_seconds``: above zero only while rule batch_scan_pace is on.
+is ``push_pace.stock_interval_seconds``.
 """
 
 import time
@@ -20,16 +20,12 @@ class StockPace:
         self.async_seen = False
 
     def due(self) -> bool:
-        """True when this pass reads the stock. Interval 0 is always due."""
-        interval = push_pace.stock_interval_seconds()
-        if interval <= 0 or self.last is None:
-            return True
-        return self.monotonic() - self.last >= interval
+        """True when this pass reads the stock; a new process's first pass always does."""
+        return self.last is None or self.monotonic() - self.last >= push_pace.stock_interval_seconds()
 
     def read(self, async_seen: bool) -> None:
         """A pass read the stock."""
-        if push_pace.stock_interval_seconds() > 0:
-            PROJECTION_STOCK_PASSES.labels('read').inc()
+        PROJECTION_STOCK_PASSES.labels('read').inc()
         self.last = self.monotonic()
         self.async_seen = async_seen
 

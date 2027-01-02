@@ -16,7 +16,7 @@ from database.batch_pipeline_projection_followup_clock import DUE_FIELD as FOLLO
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_batch_pipeline_owner_chain_projection import BURST, ResultLog, chain, projector_for
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
-from utils.batch_pipeline import projection, projection_finish_page, projection_followup, serving
+from utils.batch_pipeline import projection, projection_finish_page, projection_followup, push_pace, serving
 from utils.batch_pipeline.projection_followup_clock import FollowupClock
 from utils.batch_pipeline.serving import Serving
 
@@ -211,6 +211,7 @@ def finish_log(n=2):
 
 
 def test_a_parked_finish_row_costs_no_read_until_due_and_off_reads_it_again(monkeypatch):
+    monkeypatch.setattr(push_pace, 'SCAN_PACE_SECONDS', 0.0)  # both sweeps are due their stock read
     monkeypatch.setenv('BATCH_PROJECTION_FINISH_ASYNC_SKIP_ENABLED', 'true')
     log, ids, projector = finish_log()
     projector._finish = Mock(return_value=None)

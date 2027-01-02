@@ -11,7 +11,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from starlette.responses import Response
 
-from config import reliability_experiments
 from config.batch_pipeline import read_only_metrics_enabled
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
@@ -265,15 +264,13 @@ class CommitWakeRequest(WorkerRequest):
 
 @router.post('/commit-wake', include_in_schema=False)
 async def commit_wake(body: CommitWakeRequest):
-    # Reliability experiment commit_wake: a hint only. An owner it is off for is not accepted and nothing runs.
+    # A hint only: the sweep finds the rows of a wake that is lost.
     from utils.batch_pipeline import commit_wake as wake
 
     if body.stage != current_stage():
         raise HTTPException(status_code=409, detail='Worker stage mismatch')
     owners = [owner_id for owner_id in dict.fromkeys(body.owner_ids) if 0 < len(owner_id) <= 128]
-    for owner_id in owners:
-        await reliability_experiments.warm(owner_id)
-    return {'accepted': wake.request(owners) if owners else 0}
+    return {'accepted': await wake.request(owners) if owners else 0}
 
 
 @router.post('/reconcile', include_in_schema=False)

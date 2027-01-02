@@ -500,7 +500,7 @@ def test_recovery_both_branches_gate_on_single_language_and_omit_parakeet_pins(
         'transcription_preferences': {'single_language_mode': single_mode},
         'live_stt_language_sessions_v2': live_sessions,
     }
-    inherited = profile_inherited_language(target, user, inherit=True, keep_unsupported=False)
+    inherited = profile_inherited_language(target, user, inherit=True)
     binding_language = inherited or target.get('language')
 
     item = WorkItem('seg-1', 'owner-he', 10, 'gs://synthetic/audio/seg-1', 2.0, Priority.FRESH)

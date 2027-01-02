@@ -35,7 +35,7 @@ readers cannot silently reject a newly written name.
 
 `ROSTER_EXCLUSIONS` in `live_preflight.py` can drop named runtimes from one key's
 roster when reviewed call-path evidence shows they never evaluate the key and their
-serving builds handle everything it writes (first use: `speech_first_lid`, SCA-6889).
+serving builds handle everything it writes.
 Each dropped runtime prints `RAMP_PREFLIGHT NOTE roster_excluded key=<K> runtime=<name>`.
 An exclusion is bound to the reviewed set of runtime reading files. If a reader is
 added or removed, it prints `RAMP_PREFLIGHT NOTE roster_exclusion_void key=<K>

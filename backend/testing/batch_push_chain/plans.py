@@ -1,7 +1,7 @@
 """Timings and synthetic account plans for the push-wakes whole-chain worlds.
 
-``Timing`` holds every duration a world runs with. ``PRODUCTION`` is what production runs (the paced
-intervals are the values meant for it); ``COMPRESSED`` shortens the ones that have a setting so a whole
+``Timing`` holds every duration a world runs with. ``PRODUCTION`` is what production runs;
+``COMPRESSED`` shortens the ones that have a setting so a whole
 run fits a CI job. What each mode scales, and what no setting can scale, is spelled out on the class.
 """
 
@@ -22,11 +22,9 @@ class Timing:
     ``recent_window`` (BATCH_PIPELINE_PROJECTION_RECENT_DISCOVERY_SECONDS), ``idle_poll`` (the worker's
     empty-lane back-off ceiling, BATCH_PIPELINE_IDLE_POLL_MAX_SECONDS).
 
-    ``stock_interval`` and ``followup_interval``: the pace of the two scans in a world where rule
-    batch_scan_pace is on. The product has one default for both (``push_pace.SCAN_PACE_SECONDS``, 300 s);
-    a compressed world names a shorter one on the rule's payload (``common.connect``). The product takes
-    ``interval_seconds`` from 10 to 900 s from that payload; a missing or invalid value, or one outside
-    those bounds, falls back to 300 s.
+    ``stock_interval`` and ``followup_interval``: the pace of the two scans in a paced world. The
+    product has one for both (``push_pace.SCAN_PACE_SECONDS``, 900 s); ``common.connect`` sets a
+    compressed world's shorter one.
 
     ``serving_tick`` is the pause between serving passes (BATCH_PIPELINE_SERVING_TICK_SECONDS; the
     product clamps it to 10 s or more). ``tick``, when set, is a shorter pause put on the instance's loop
@@ -89,8 +87,8 @@ PRODUCTION = Timing(
     serving_tick=20,
     tick=None,
     recent_window=120,
-    stock_interval=300.0,
-    followup_interval=300.0,
+    stock_interval=900.0,
+    followup_interval=900.0,
     idle_poll=10.0,
     flights=1,  # 4 on the production worker chart; see above
     publish=1,  # 4 by default; see above
@@ -108,8 +106,8 @@ COMPRESSED = Timing(
     serving_tick=10,
     tick=2.0,  # 20 s in production: 10x
     recent_window=12,  # 120 s in production: 10x
-    stock_interval=20.0,  # 300 s meant for production: 15x
-    followup_interval=20.0,  # 300 s meant for production: 15x
+    stock_interval=20.0,  # 900 s in production: 45x
+    followup_interval=20.0,  # 900 s in production: 45x
     idle_poll=2.0,  # 10 s in production: 5x
     flights=1,
     publish=1,
@@ -179,14 +177,13 @@ def _behind(units: list) -> list:
 
 
 def arm_plan(run: str, timing: Timing) -> dict:
-    """The measured load of an arm: every class, admitted and not admitted accounts side by side."""
+    """The measured load of an arm: every class."""
     owners, units = [], []
-    cells = [(kind, admitted) for kind in CLASSES for admitted in (True, False)]
-    total = len(cells) * timing.owners_per_cell
+    total = len(CLASSES) * timing.owners_per_cell
     slot = 0
     for index in range(timing.owners_per_cell):
-        for kind, admitted in cells:
-            uid = owner_id(run, kind, admitted, index)
+        for kind in CLASSES:
+            uid = owner_id(run, kind, True, index)
             owners.append({'id': uid, 'kind': kind, 'old': 1 + index % 3})
             # Held units first: their hold is the longest wait of the run. The others spread over ``spacing``.
             start = 1.5 * slot / total if kind == 'held' else timing.spacing * slot / total
@@ -234,29 +231,26 @@ def stock_reads(plan: dict, page_rows: int | None = None) -> int:
     return -(-result_rows(plan) // stock_page_rows(page)) + 1
 
 
-def text_ceiling(plan: dict, timing: Timing, *, paced: bool = True) -> float:
-    """The longest a row of an account without a wake may wait for its text.
+def text_ceiling(plan: dict, timing: Timing) -> float:
+    """The longest a row no wake carried may wait for its text while the scans are paced.
 
-    Where the scans are paced, the newest-commits read samples a random half page inside its window on every
+    The newest-commits read samples a random half page inside its window on every
     pass, so a row it did not offer during its window is carried by the paced stock scan: that window, the
-    stock reads that reach it, two serving passes and the fixed slack. Unpaced, the same stock read runs on
-    every pass and one stock interval covers the row."""
-    if not paced:
-        return timing.stock_interval + 2 * timing.pass_period + 2
+    stock reads that reach it, two serving passes and the fixed slack."""
     return timing.recent_window + stock_reads(plan) * timing.stock_interval + 2 * timing.pass_period + 2
 
 
 def small_plan(
-    run: str, timing: Timing, cells: list[tuple[str, bool, int]], *, spacing=None, first: int = 0, gate: str = ''
+    run: str, timing: Timing, cells: list[tuple[str, int]], *, spacing=None, first: int = 0, gate: str = ''
 ) -> dict:
-    """A scenario's handful of accounts: ``cells`` is (class, admitted, units) per account.
+    """A scenario's handful of accounts: ``cells`` is (class, units) per account.
 
     ``first`` numbers the accounts from there on (two plans of one world must not share ids); ``gate``
     makes the worker hold these units until the driver opens that gate."""
     owners, units = [], []
     spacing = timing.spacing if spacing is None else spacing
-    for index, (kind, admitted, count) in enumerate(cells):
-        uid = owner_id(run, kind, admitted, first + index)
+    for index, (kind, count) in enumerate(cells):
+        uid = owner_id(run, kind, True, first + index)
         owners.append({'id': uid, 'kind': kind, 'old': 1 + index % 2})
         units += account(uid, kind, timing, units=count, start=0.3 * index, spacing=spacing)
     for made in units if gate else []:

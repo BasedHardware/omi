@@ -34,31 +34,22 @@ ENV = 'OMI_RELIABILITY_EXPERIMENTS'
 
 # Flag store keys. The names double as the experiment names used at call sites.
 RECEIPT_LONG_POLL_FLAG_KEY = 'receipt_long_poll'
-BATCH_FRAME_OUTCOMES_FLAG_KEY = 'batch_frame_outcomes'
 END_OPEN_CONVERSATION_FLAG_KEY = 'end_open_conversation'
 FAST_END_FEEDBACK_FLAG_KEY = 'fast_end_feedback'
 END_BUTTON_BY_DEVICE_FLAG_KEY = 'end_button_by_device'
 INSTANT_LIVE_TEXT_FLAG_KEY = 'instant_live_text'
-COMMIT_WAKE_FLAG_KEY = 'commit_wake'
-BATCH_SCAN_PACE_FLAG_KEY = 'batch_scan_pace'
 BATCH_CLEANUP_PACE_FLAG_KEY = 'batch_cleanup_pace'
 BATCH_RESULT_ATTACH_RETIREMENT_FLAG_KEY = 'batch_result_attach_retirement'
-END_LOCK_PRIORITY_FLAG_KEY = 'end_lock_priority'
 BATCH_FOLLOWUP_RECENT_READ_FLAG_KEY = 'batch_followup_recent_read'
 BATCH_FOLLOWUP_PUSH_FLAG_KEY = 'batch_followup_push'
-RECOVERY_FRESH_DISPATCH_FLAG_KEY = 'recovery_fresh_dispatch'
 MANUAL_END_LANDING_WAKE_FLAG_KEY = 'manual_end_landing_wake'
 VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY = 'vendor_recognizer_on_opened_app'
 LIVE_WORDS_CASCADE_FLAG_KEY = 'live_words_cascade'
 STAGE_QUEUES_FLAG_KEY = 'stage_queues'
 FRESH_CLASS_FOR_NEW_AUDIO_FLAG_KEY = 'fresh_class_for_new_audio'
-DECLARED_UNSUPPORTED_LANGUAGE_ROUTE_FLAG_KEY = 'declared_unsupported_language_route'
 OUTLINE_KEEP_STORED_FLAG_KEY = 'outline_keep_stored'
 LATE_ROLLOVER_UPLOAD_FLAG_KEY = 'late_rollover_upload'
-LEAN_BUILDER_PASS_FLAG_KEY = 'lean_builder_pass'
 OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY = 'outline_context_on_demand'
-PENDING_AUDIO_CARD_FLAG_KEY = 'pending_audio_card'
-SPEECH_FIRST_LID_FLAG_KEY = 'speech_first_lid'
 GPU_PAST_HELD_HEAD_FLAG_KEY = 'gpu_past_held_head'
 HELD_BACKLOG_SUMMARIES_FLAG_KEY = 'held_backlog_summaries'
 ACCOUNT_ANALYTICS_ERASE_FLAG_KEY = 'account_analytics_erase'
@@ -76,11 +67,6 @@ EXPERIMENTS = {
         'gets the finished ones together. Finished legacy and batch jobs leave a one-hour Redis note before '
         'publishing a wake. Only named jobs are read; the mobile app polls older jobs as a backstop. '
         'Off, the path returns 404 and neither notes nor wakes are written.'
-    ),
-    BATCH_FRAME_OUTCOMES_FLAG_KEY: (
-        'A completed batch upload that carried capture-evidence claims reports frame_outcomes_v1 in its status '
-        'result: text or empty per source-frame range, no verdict for a held, failed or unattributable unit. '
-        'Intake and projection record the two small inputs on the intake row. Off, nothing is written or added.'
     ),
     END_OPEN_CONVERSATION_FLAG_KEY: (
         'POST /v1/conversations (every way of ending) also stores an owner-level cut for a v3 owner, at the End '
@@ -137,71 +123,9 @@ EXPERIMENTS = {
         '(routers/listen/watched_stream.py); the lines are sent to the phone only and never stored, so the '
         'record stays what batch makes of the audio. Off, a batch-only session opens no provider stream.'
     ),
-    COMMIT_WAKE_FLAG_KEY: (
-        'Batch pipeline, push in place of polling: everything that can be switched per account. (1) Commit '
-        'wake. A GPU worker that commits a result to an owner\'s log tells the serving backend at once which '
-        'owner it was (POST /v2/batch-pipeline/commit-wake, owner ids only, over the worker\'s existing OIDC '
-        'channel), and the backend walks that owner\'s log and writes the result into the conversation without '
-        'waiting for the next serving sweep (10 s tick). A walk that meets a busy owner claim is retried after '
-        '0.5, 1, 2 and 4 s, then left to the sweep. A commit made by a serving maintenance pass, for which no '
-        'worker sends a wake, asks the in-process owner drain for that owner. (2) Head-wait timer. A result '
-        'that is ready behind an earlier unit of the owner with no result yet commits once it has been ready '
-        'for the head wait (60 s); the GPU worker refused for that reason alone tries the owner again when the '
-        'wait ends (one timer per owner, held in memory, bounded, spread over two seconds, two drains at a '
-        'time, a failed drain retried twice), and sets the same timer two seconds after a drain that failed '
-        'outright after publication. The rule that decides the commit is unchanged. (3) Gone-head skip. A '
-        'ready result does not wait the head wait behind earlier units of the owner that cannot get a result '
-        'within it: a dead unit, a queued or retrying unit not due for longer than the wait, or a unit '
-        'admitted a day ago that has also gone that long on its own clock without a result (due, or its '
-        'lease expired, a day ago; a vendor-route unit about to be sent again is not one). A unit on a GPU '
-        'or in a vendor call right now, and a privacy-blocked unit, always keep the wait. Every earlier pending unit must be one of those: read '
-        'once outside the commit transaction, then each read again inside it. The skipped units append later '
-        'as late_capture, exactly as after the wait. (4) Closing retry. A follow-up attempt a walk asked for '
-        '(owed or targeted) that ends retry, claim_busy or timeout is tried again by the same serving process '
-        'after about 2, 6 and 15 s (each stretched by up to half; a timeout once, after the longest), '
-        'through the ordinary follow-up queue, so '
-        'it takes the same slots, segment claim and receipt fences; at most 256 rows wait per process. '
-        'Blocked and incomplete attempts and discovered rows are not retried. Every push is a hint held in '
-        'memory: a lost one is found '
-        'by the scans as before, and every fence of the projection and of the merge transaction is unchanged. '
-        'Off, the worker sends nothing, the endpoint accepts nothing, no timer is set, every unready head '
-        'makes later results wait and a failed closing attempt waits for the follow-up discovery read. What '
-        'cannot be switched per account is rule batch_scan_pace.'
-    ),
-    BATCH_SCAN_PACE_FLAG_KEY: (
-        'Batch pipeline, the serving scans: one switch for every account, because a scan page holds rows of '
-        'all accounts and its pace cannot differ between them. It is read once per process and counts as on '
-        'only when the rule admits everyone (active, 100 %, nobody denied); an allow list alone does not '
-        'switch it. The interval below is 300 s unless the rule\'s payload names another one, '
-        '{"interval_seconds": N} with N from 10 to 900; any other payload, or a value outside those bounds, '
-        'keeps 300. On: (1) the projection sweep reads its old stock (the main cursor over every pending row '
-        'and the finish page) at most once per interval per process; its read of the newest commits still runs '
-        'on every pass with the same size, so a freshly committed row is offered as before, with or without a '
-        'commit wake; a pass whose newest-commits read fails or is off reads whole pages, and a new process '
-        'reads the stock on its first pass. (2) The follow-up scan reads its discovery page at most once per '
-        'interval per process, unless BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS is set: a set '
-        'value decides for that process, and an explicit 0 reads every pass. (3) While that read is paced, the rows a walk just wrote start their follow-ups '
-        'without waiting for it, and the per-owner drain starts the follow-ups it owes at once. Nothing '
-        'durable changes. Meant to follow commit_wake for every account. Off, the sweep reads everything on '
-        'every pass and the follow-up scan follows its setting alone (unset: every pass).'
-    ),
-    END_LOCK_PRIORITY_FLAG_KEY: (
-        'A user\'s End goes first on the account\'s builder lock (utils/conversations/v3/end_priority.py). The '
-        'End\'s builder task (the user lane) that finds the lock held by another pass of the same account waits '
-        'for it, for at most 8 s with a claim attempt every 1 s, instead of answering busy at once and leaving '
-        'the retry to the queue\'s backoff; while it waits it keeps a short-lived Redis key that says an End is '
-        'waiting for this account. A background pass of the same account reads that key before each outline model '
-        'call and, when it is set, stops there the way a pass that lost a race does: it commits nothing, '
-        'schedules the next-minute wake and releases the lock; the outlines it already paid for stay stored, and '
-        'the End\'s pass, which plans the whole account, takes over. At most 4 passes of one account step aside '
-        'per 60-second window starting at its first yield. Later yields do not extend it. A Redis fault means '
-        'nobody is waiting for the background pass, and a wait without the key on the failed step '
-        'for the End. The lock itself, what a pass writes and the busy answer after a wait that ran out are '
-        'unchanged. Off, the End\'s task answers busy at once and no pass reads the key.'
-    ),
     BATCH_FOLLOWUP_RECENT_READ_FLAG_KEY: (
-        'Batch pipeline, the follow-up scan split by age: one switch for every account, read like '
-        'batch_scan_pace (on only when the rule admits everyone). On: the serving maintenance leader, and '
+        'Batch pipeline, the follow-up scan split by age: one switch for every account '
+        '(on only when the rule admits everyone). On: the serving maintenance leader, and '
         'only a process that really holds that lease, also reads the unfinished rows committed between 90 s '
         'and 15 minutes ago (two pages of 100 per pass, at most one read per 10 s, in commit order, starting '
         'again at the old edge when it reaches the young one), offers each row once and hands it to the '
@@ -210,8 +134,8 @@ EXPERIMENTS = {
         'checked again right before it. A row whose attempt answers incomplete or blocked is not offered again; one '
         'whose attempt broke (retry, timeout), or met another process\'s claim (claim_busy, offered again '
         '150 s later), is offered up to three times in all. A new leader starts at the old edge with an empty '
-        'memory. The cursor over the whole stock is unchanged and stays on every process, paced by '
-        'batch_scan_pace or its setting; this read is what finds a lost follow-up within minutes while that '
+        'memory. The cursor over the whole stock is unchanged and stays on every process, paced at 900 s or by '
+        'BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS; this read is what finds a lost follow-up within minutes while that '
         'cursor is slow. The page is the cursor\'s own query (same states, order and index), started at a '
         'commit time. With leases switched off or the lease store failing nobody runs the read. Nothing is '
         'durable. Off, no process makes the read.'
@@ -228,15 +152,6 @@ EXPERIMENTS = {
         'a follow-up cannot keep calling each other. Both are hints held in memory (4,096 rows): a lost '
         'one is found by the sweep as before, and every claim and fence of the walk and of the attempt is '
         'unchanged. Off, the duplicate waits for the next sweep pass that walks its owner.'
-    ),
-    RECOVERY_FRESH_DISPATCH_FLAG_KEY: (
-        'A batch unit a GPU worker refused (a language Parakeet cannot serve, an empty answer) is handed to the '
-        'paid recovery recognizer within seconds: with BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS set, a pass '
-        'of its own on the serving backend (every 5 s, beside the recovery sweep) reads the units admitted inside '
-        'that window that still wait for a recovery intent, oldest first, and dispatches those of admitted '
-        'owners. The sweep of every quarantined unit in document order is unchanged and still reaches every '
-        'unit. Every fence of the recovery is unchanged (prepare, wake lease, the paid-once start). Off, or with '
-        'the window unset, a refused unit waits until the document-order sweep reaches its id.'
     ),
     MANUAL_END_LANDING_WAKE_FLAG_KEY: (
         'When the v3 builder holds a manual End for batch transcripts, it remembers the awaited recordings '
@@ -314,27 +229,6 @@ EXPERIMENTS = {
         'N up to the ceiling until that time, at most 14 days ahead. Absent, below 100 %, unreadable, malformed, '
         'expired or out of bounds: the shipped keep-pace value. Nothing durable depends on the value.'
     ),
-    SPEECH_FIRST_LID_FLAG_KEY: (
-        'Native-record language proof hears speech, not silence (utils/batch_pipeline/record_language.py). Each 30 s '
-        'window with less than 1 s of strict-VAD speech is skipped instead of probed, so a silent stretch can no '
-        'longer refuse the whole unit to und, the worker barrier and multilingual vendor recovery. Every window '
-        'with speech must still pass both classifiers. Quarantine recovery (utils/batch_pipeline/quarantine_recovery.py) '
-        'closes a unit whose strict-VAD speech, worker VAD and census are all under the same 1 s floor as no '
-        'recoverable speech (words_provider strict_vad_speech_floor) with no vendor call. Off: every window of the '
-        'timeline is probed, any failure freezes the unit und, and recovery sends any unit with speech to Velma multi.'
-    ),
-    DECLARED_UNSUPPORTED_LANGUAGE_ROUTE_FLAG_KEY: (
-        'Batch upload intake, for a multilingual-profile user only (config/batch_pipeline_language.py '
-        'pin_untrusted: not in single-language mode, recent live speech in a language batch Parakeet cannot '
-        'transcribe). When the declared language of the upload (the conversation\'s, else the user\'s) is itself a '
-        'known language Parakeet cannot serve, it stays the declaration and the inherited language, so the '
-        'upload is admitted on the vendor route (policy.stt_route provider, provider_reason '
-        'unsupported_language) with no language probe and none of its units is leased to a GPU worker. A '
-        'supported or unknown declaration is still dropped and classified on audio. Serving intake and shadow '
-        'intake decide through one helper (unsupported_declaration_kept). Off, every declaration of such a user '
-        'is dropped: the upload is admitted as multi on the GPU route, each unit is probed, and a unit the probe '
-        'names unsupported is refused by the worker and waits for the recovery sweep.'
-    ),
     OUTLINE_KEEP_STORED_FLAG_KEY: (
         'A live builder or on-open pass keeps the stored outlines of stretches it did not visit, instead of '
         'replacing the stored list with only the stretches it loaded. A later pass that loads such a stretch '
@@ -350,19 +244,6 @@ EXPERIMENTS = {
         'has split (utils/batch_pipeline/late_rollover.py), for accounts in Go custody. Only what no conversation holds '
         'is transcribed, into a conversation of its own. Off, the upload is refused as before, with no added read.'
     ),
-    LEAN_BUILDER_PASS_FLAG_KEY: (
-        'The live builder pass (utils/conversations/v3/service.py reconcile, not on-open, not backfill) reads and '
-        'writes its own bookkeeping less often. It stores the same conversations: every change is to how the pass '
-        'fetches documents or keeps its lease, never to what it plans or commits. (1) The back-off state is read '
-        'inside the transaction that takes the builder lease, and that copy of the lease document serves the load, '
-        'instead of two more reads of it. (2) The lease is renewed only once a third of its 240 s has passed, '
-        'instead of before every stretch and before the commit; the commit and every other lease-fenced write '
-        'still check the token and the expiry. (3) The pending recording rows the terminal-marker scan read seed '
-        'the load instead of the same query run again, and with no terminal marker on that page the fenced clear '
-        'transaction (a read of the lease and of the deletion marker) is not run. (4) Source recording rows of a '
-        'closure round and planned ids outside the closure are fetched in batched reads instead of one read each. '
-        'Off, the pass is unchanged.'
-    ),
     OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY: (
         'The outline step reads the account background for its prompt (profile, bound people, the day\'s earlier '
         'titles: up to 53 documents) only when a stretch needs a model call. A stored outline also carries a key '
@@ -373,19 +254,6 @@ EXPERIMENTS = {
         'difference in outcome: an outline whose lines are unchanged is kept when only the background changed '
         '(an earlier conversation renamed, the profile edited); off, that stretch is asked about again. Off, '
         'the background is read on every pass that has a stretch and outlines match by fingerprint only.'
-    ),
-    PENDING_AUDIO_CARD_FLAG_KEY: (
-        'The first default Home page of the phone app (GET /v1/conversations, X-App-Platform ios or android) '
-        'carries one unstored row, status processing and tile_state transcribing, while the owner has audio '
-        'on the server that is not transcribed yet: batch units without a result, captured in the last 2 hours, '
-        'at least 60 s of audio in one stretch whose last unit ended at least 120 s ago, from the moment '
-        'it is queued, not held by the allowance. The row is left out when one of the '
-        'owner\'s conversations, listed or hidden, covers that time, or an open one\'s last speech is within '
-        '5 minutes of it. GET /v1/conversations/{id} answers the same row for its id (one id per owner) from '
-        'the same decision, so the app keeps it until the list would drop it. One indexed read of the '
-        'owner\'s pending units per such page or read by id, and one bounded read of the owner\'s recent '
-        'conversations only when a stretch qualifies. Nothing is stored. Off, nothing is read and Home shows '
-        'nothing for that audio until its transcript lands.'
     ),
     GPU_PAST_HELD_HEAD_FLAG_KEY: (
         'Batch merge (utils/batch_pipeline/merge.py). When an owner\'s merge head is a ready vendor-route result '
@@ -479,7 +347,7 @@ def enabled(name: str, uid: str | None = None) -> bool:
 
 def enabled_for_everyone(name: str) -> bool:
     """True when ``name`` is on for every account: its rule is active at 100 % with nobody denied, or
-    the local override names it. For a choice a process makes once for all accounts (a scan's pace),
+    the local override names it. For a choice a process makes once for all accounts (a scan's extra read),
     which must not be made while some account is still on the baseline."""
     _check(name)
     names = selected()
@@ -496,13 +364,13 @@ def enabled_for_everyone(name: str) -> bool:
 def payload_for_everyone(name: str) -> str | None:
     """The payload (JSON text) of ``name``'s rule while that rule admits every account, else None.
 
-    For a value a process uses for all accounts at once (a scan's interval), read through the same
+    For a value a process uses for all accounts at once (the cleanup pace), read through the same
     "admits everyone" read as ``enabled_for_everyone``. The local override switches a name on without
     a rule, so it carries no payload."""
     _check(name)
     names = selected()
     if name in names or 'all' in names or _everyone_payload is None or _expired(name):
-        return None  # The override's interval is the default, whatever a reachable flag store holds.
+        return None  # The override's value is the default, whatever a reachable flag store holds.
     try:
         payload = _everyone_payload(name)
     except Exception:

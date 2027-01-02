@@ -367,6 +367,9 @@ async def test_a_process_that_loses_and_regains_the_lease_reads_the_window_again
 
 @pytest.mark.asyncio
 async def test_recent_rows_start_ahead_of_discovered_rows_and_behind_a_wake(monkeypatch):
+    monkeypatch.setenv(
+        'BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', '0'
+    )  # both passes read the cursor
     rule(monkeypatch)
     rig = Rig(monkeypatch, rows_aged(500, 400, 300))
     await rig.pass_()  # three recent rows take three of the four slots
@@ -393,6 +396,9 @@ async def test_recent_rows_start_ahead_of_discovered_rows_and_behind_a_wake(monk
 
 @pytest.mark.asyncio
 async def test_a_named_row_anywhere_in_the_queue_is_never_made_to_wait_for_a_recent_row(monkeypatch):
+    monkeypatch.setenv(
+        'BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', '0'
+    )  # both passes read the cursor
     rule(monkeypatch)
     rig = Rig(monkeypatch, rows_aged(500, 400, 300))
     await rig.pass_()
