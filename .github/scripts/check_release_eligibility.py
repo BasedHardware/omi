@@ -250,8 +250,10 @@ def validate_workflow(text: str) -> list[str]:
     ]:
         errors.append("release eligibility action invocation must not be conditionally skipped or tolerated")
     permissions = mapping_block(text, "permissions", 0)
-    if permissions is None or [line.strip() for line in permissions.splitlines() if line.strip()] != ["contents: read", "actions: read"]:
-        errors.append("release eligibility must use only contents: read and actions: read permissions")
+    if permissions is None or [line.strip() for line in permissions.splitlines() if line.strip()] != [
+        "contents: read", "actions: read", "pull-requests: read"
+    ]:
+        errors.append("release eligibility must use only contents: read, actions: read and pull-requests: read permissions")
     if re.search(r"(?m)^    permissions:", job or ""):
         errors.append("release eligibility result job must not override least-privilege workflow permissions")
     return errors
