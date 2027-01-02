@@ -84,7 +84,7 @@ class NobelPrizesRequest(BaseModel):
         6,
         ge=1,
         le=25,
-        description="Maximum number of prizes to return (1-25, default 6, one for each category).",
+        description="Maximum number of prizes to return (1-25, default 6).",
     )
 
     @field_validator("year")
