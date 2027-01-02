@@ -562,7 +562,7 @@ async def execute_independent_tool_calls(
             return None
         # Bounded here, after the status checks above, so error text is quoted too. First-party
         # reads keep their own limits; app, MCP, web and device output is also capped.
-        max_chars = None if tool_name in STANDARD_TOOL_NAMES else 8000
+        max_chars = None if tool_name in STANDARD_TOOL_NAMES and tool_name not in DEVICE_TOOL_NAMES else 8000
         tool_results.append(result_factory(call, bound_tool_result(tool_name, result, max_chars=max_chars)))
 
     if stub is not None:

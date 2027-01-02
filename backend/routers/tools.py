@@ -397,8 +397,9 @@ async def create_calendar_event(
         },
         config={"configurable": {"user_id": uid}},
     )
+    is_error = not result.startswith("✅ Successfully created calendar event:")
     return {
         "tool_name": "create_calendar_event",
-        "result_text": result,
-        "is_error": not result.startswith("✅ Successfully created calendar event:"),
+        "result_text": bound_tool_result("create_calendar_event_tool", result, max_chars=None),
+        "is_error": is_error,
     }

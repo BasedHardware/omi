@@ -384,15 +384,15 @@ def _get_agentic_qa_prompt(  # type: ignore[reportUnusedFunction]  # imported by
     current_datetime_iso = CURRENT_DATETIME_PLACEHOLDER
     logger.info(f"🌍 _get_agentic_qa_prompt - User timezone: {tz}")
 
-    # Handle persona apps - they override the default identity and response style
+    # Handle selected apps — only explicit chat_prompt/persona_prompt enter the system prompt.
+    # Promptless apps carry their name and description solely in the quoted user-turn context.
     selected_app_prompt = ''
     if app and app.is_a_persona():
         selected_app_prompt = (app.persona_prompt or '').strip() or (app.chat_prompt or '').strip()
     elif app:
         selected_app_prompt = (app.chat_prompt or '').strip()
     selected_app_section = ''
-    if app:
-        selected_app_prompt = selected_app_prompt or f'Name: {app.name}\nDescription: {app.description}'
+    if app and selected_app_prompt:
         selected_app_section = f"""
 
 <selected_chat_app>

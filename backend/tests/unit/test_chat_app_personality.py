@@ -124,12 +124,15 @@ def test_ordinary_chat_app_uses_chat_prompt():
     assert CHAT_APP_MARKER in prompt
 
 
-def test_app_without_prompt_text_falls_back_to_name_and_description():
-    prompt = _prompt(_app(capabilities=("chat",), name="Coach", description="A helpful coach"))
+def test_app_without_prompt_text_keeps_name_and_description_out_of_system_prompt():
+    app = _app(capabilities=("chat",), name="Coach", description="A helpful coach")
+    prompt = _prompt(app)
 
-    instructions = _overlay_instructions(prompt)
-    assert "Name: Coach" in instructions
-    assert "Description: A helpful coach" in instructions
+    assert "<selected_app_instructions>" not in prompt
+    assert "A helpful coach" not in prompt
+    user_turn_block = llm_chat.build_untrusted_context_block(app, [], [])
+    assert '"Coach"' in user_turn_block
+    assert '"A helpful coach"' in user_turn_block
 
 
 def test_app_instructions_cannot_close_the_wrapper_tags():

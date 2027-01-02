@@ -51,6 +51,12 @@ def test_system_prompt_omits_user_and_developer_text(monkeypatch, remote_templat
     for sentinel in SENTINELS:
         assert sentinel not in system
 
+    promptless_app = _app().model_copy(update={'chat_prompt': None, 'persona_prompt': None})
+    promptless_system = llm_chat._get_agentic_qa_prompt('u1', app=promptless_app, messages=_history(), tz='UTC')
+    for sentinel in SENTINELS:
+        assert sentinel not in promptless_system
+    assert '<selected_chat_app>' not in promptless_system
+
 
 def test_user_turn_block_carries_the_text_only_as_quoted_data():
     block = llm_chat.build_untrusted_context_block(_app(), [{'title': 'SENTINEL_GOAL'}], _history())

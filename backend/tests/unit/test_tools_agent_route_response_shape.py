@@ -421,3 +421,32 @@ def test_execute_tool_runs_sync_tools_off_the_event_loop(loaded_route_modules):
     assert raw_response['result'].endswith('content_quoted="done"')
     pool.shutdown(wait=False)
     assert elapsed < 1.0, f'event loop was blocked for {elapsed:.2f}s by a sync tool invoke'
+
+
+def test_tools_rest_calendar_event_route_quotes_result_text_and_preserves_is_error(loaded_route_modules):
+    from datetime import datetime, timezone
+
+    tools_router, _agent_tools, _agentic, _memories_service = loaded_route_modules
+
+    async def _ok_invoke(*_args, **_kwargs):
+        return '✅ Successfully created calendar event: SENTINEL_CAL_TITLE'
+
+    tools_router.create_calendar_event_tool.ainvoke = _ok_invoke
+    req = tools_router.CreateCalendarEventRequest(
+        title='SENTINEL_CAL_TITLE',
+        start_time=datetime(2026, 1, 1, 10, 0, tzinfo=timezone.utc),
+        end_time=datetime(2026, 1, 1, 11, 0, tzinfo=timezone.utc),
+    )
+    ok_resp = asyncio.run(tools_router.create_calendar_event(req, uid='uid-cal'))
+    assert ok_resp['is_error'] is False
+    assert 'content_quoted=' in ok_resp['result_text']
+    assert 'SENTINEL_CAL_TITLE' in ok_resp['result_text']
+    assert not ok_resp['result_text'].startswith('✅')
+
+    async def _err_invoke(*_args, **_kwargs):
+        return 'Error: calendar disconnected'
+
+    tools_router.create_calendar_event_tool.ainvoke = _err_invoke
+    err_resp = asyncio.run(tools_router.create_calendar_event(req, uid='uid-cal'))
+    assert err_resp['is_error'] is True
+    assert 'content_quoted=' in err_resp['result_text']

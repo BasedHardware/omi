@@ -176,3 +176,44 @@ def test_bound_tool_result_keeps_complete_memory_boundary_and_fail_closed_state(
 
     assert bound_tool_result('search_memories_tool', page) == page
     assert bound_tool_result('search_memories_tool', partial) == 'No memories available for this request.'
+
+
+async def test_agentic_caps_device_tool_results_at_8000_chars():
+    import json
+    from unittest.mock import AsyncMock, MagicMock
+
+    from utils.retrieval import agentic
+
+    class _FakeDeviceTool:
+        name = 'search_contacts'
+
+        async def ainvoke(self, _args, config=None):
+            return 'x' * 12000
+
+    callback = MagicMock()
+    callback.put_thought = AsyncMock()
+    callback.put_memory_action = AsyncMock()
+    callback.end = AsyncMock()
+    guard = MagicMock()
+    guard.validate_tool_call = MagicMock()
+    guard.should_warn_user = MagicMock(return_value=None)
+    guard.check_context_size = MagicMock()
+
+    results = await agentic.execute_independent_tool_calls(
+        [{'name': 'search_contacts', 'input': {'query': 'sam'}, 'id': 'call-1'}],
+        name_of=lambda c: c['name'],
+        input_of=lambda c: c['input'],
+        id_of=lambda c: c['id'],
+        tool_registry={'search_contacts': _FakeDeviceTool()},
+        configurable={'user_id': 'u1'},
+        safety_guard=guard,
+        callback=callback,
+        full_response=[],
+        result_factory=lambda call, content: (call['id'], content),
+    )
+
+    assert results is not None and len(results) == 1
+    _call_id, bounded = results[0]
+    quoted_line = next(line for line in bounded.splitlines() if line.startswith('content_quoted='))
+    decoded = json.loads(quoted_line.removeprefix('content_quoted='))
+    assert len(decoded) == 8000
