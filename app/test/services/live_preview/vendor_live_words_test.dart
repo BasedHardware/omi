@@ -8,7 +8,7 @@ import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/vendor_live_words.dart';
 import 'package:omi/services/sockets/pure_socket.dart';
 
-// Reliability experiment vendor_recognizer_on_opened_app: the phone's end of the display-only
+// Display fallback: the phone's end of the display-only
 // live-words connection. Audio comes from the capture taps; a connection exists only while capture is
 // active and the app is in front; the last 3 s go first; lines come back on the phone's capture clock.
 

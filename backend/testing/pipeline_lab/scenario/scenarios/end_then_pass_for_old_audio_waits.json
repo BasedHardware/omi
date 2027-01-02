@@ -1,6 +1,6 @@
 {
   "name": "end_then_pass_for_old_audio_waits",
-  "description": "The same story as end_then_pass_for_old_audio_live_words for an End whose live words do not reach the server (end_open_conversation alone, live_words_cascade off, so live_tail is dropped unread): the baseline. No End carries words, so the pass the old upload wakes has nothing to write a conversation from. The pair holds both arms to the same result: one conversation for the End, the old audio apart.",
+  "description": "The same story as end_then_pass_for_old_audio_live_words for an End whose live words do not reach the server (the server ignores live_tail): the baseline. No End carries words, so the pass the old upload wakes has nothing to write a conversation from. The pair holds both arms to the same result: one conversation for the End, the old audio apart.",
   "env": {
     "OMI_RELIABILITY_EXPERIMENTS": "end_open_conversation"
   },
@@ -95,12 +95,7 @@
     }
   ],
   "end": {
-    "at": 6075,
-    "live_words": {
-      "from": 6000.8,
-      "to": 6072,
-      "words": 120
-    }
+    "at": 6075
   },
   "expect": [
     {

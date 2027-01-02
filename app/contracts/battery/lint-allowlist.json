@@ -207,12 +207,6 @@
     },
     {
       "rule": "periodic-without-pause",
-      "path": "app/lib/pages/episodes/live_transcript_view.dart",
-      "count": 1,
-      "reason": "10 s transcript hole report while the live transcript view is mounted, behind the vendor_recognizer_on_opened_app experiment. NOT stopped on lock."
-    },
-    {
-      "rule": "periodic-without-pause",
       "path": "app/lib/pages/episodes/previous_episode_link.dart",
       "count": 1,
       "reason": "Episode recovery poll at EpisodeProvider.pollInterval while the previous-episode page is mounted. NOT stopped on lock."

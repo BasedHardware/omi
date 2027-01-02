@@ -4,7 +4,7 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
-/// Reliability experiment `vendor_recognizer_on_opened_app`: a local record of what the live-words
+/// Display fallback: a local record of what the live-words
 /// layer did, one JSON object per line in the app's Documents folder. Counts, times and closed names
 /// only: never a word of transcript. It never leaves the phone by itself; a test reads it off the
 /// phone over the cable. Bounded: the file starts again when it passes [maxBytes].

@@ -1,8 +1,8 @@
 {
   "name": "end_then_pass_for_old_audio_live_words",
-  "description": "Reliability experiment end_open_conversation with live words (the production shape of 2026-12-02, Ends 2 and 3: two Home rows for one End). A talk on the phone-file route already has an open conversation built from stored text when the owner presses End; the End carries 120 live words over the same time, and its own builder pass closes that conversation. 25 s later the phone uploads a file recorded long before (production: files days old, re-sent). The pass that upload wakes loads the old file and nothing near the End, and every pass reads the Ends of the last ten minutes. Before the fix that pass judged the End against the rows it had loaded, found none, and wrote a second conversation from the live words: no transcript, the same End. The End's conversation must stay the only one that carries it, the rest of the talk's stored text joins it, and the old audio is a conversation of its own.",
+  "description": "Legacy stored End. Reliability experiment end_open_conversation with live words (the production shape of 2026-12-02, Ends 2 and 3: two Home rows for one End). A talk on the phone-file route already has an open conversation built from stored text when the owner presses End; the End carries 120 live words over the same time, and its own builder pass closes that conversation. 25 s later the phone uploads a file recorded long before (production: files days old, re-sent). The pass that upload wakes loads the old file and nothing near the End, and every pass reads the Ends of the last ten minutes. Before the fix that pass judged the End against the rows it had loaded, found none, and wrote a second conversation from the live words: no transcript, the same End. The End's conversation must stay the only one that carries it, the rest of the talk's stored text joins it, and the old audio is a conversation of its own.",
   "env": {
-    "OMI_RELIABILITY_EXPERIMENTS": "end_open_conversation,vendor_recognizer_on_opened_app,live_words_cascade"
+    "OMI_RELIABILITY_EXPERIMENTS": "end_open_conversation"
   },
   "origins": [
     {

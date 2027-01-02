@@ -34,8 +34,6 @@ import 'package:omi/pages/episodes/live_preview_setup_row.dart';
 import 'package:omi/pages/episodes/live_transcript_view.dart' show LivePreviewTail;
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_coverage.dart';
-import 'package:omi/services/live_preview/live_words_hole.dart';
-import 'package:omi/services/live_preview/live_words_log.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/pages/conversation_detail/widgets/streamed_lines_tail.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
@@ -1689,9 +1687,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
           !identical(capture.livePreview, preview) ||
           !capture.liveWordsShown ||
           !preview.admitted ||
-          // Reliability experiment live_words_cascade: live words outlast a pendant link that is being
-          // verified again, as they outlast everything but stored text covering them.
-          !(capture.pendantCaptureVerified || LivePreviewController.cascadeEnabled())) {
+          !capture.pendantCaptureVerified) {
         return false;
       }
       final current = _providerInitialized ? _detailProvider.conversationOrNull : widget.conversation;
@@ -1704,24 +1700,13 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
           current.isHiddenFromDefaultList) {
         return false;
       }
-      if (current.status != ConversationStatus.in_progress || !_isLiveV3(current)) {
-        // Reliability experiment live_words_cascade: a conversation that has ended keeps the live words
-        // spoken inside its own time range until stored text replaces them (or they are five minutes
-        // old), exactly as an open one does. Which words those are is decided by time alone, below.
-        // Off: only the conversation in progress shows live words.
-        return LivePreviewController.cascadeEnabled() &&
-            current.v3 != null &&
-            (context.read<ConversationsV3Provider?>()?.v3 ?? false);
-      }
+      if (current.status != ConversationStatus.in_progress || !_isLiveV3(current)) return false;
       final recordingId = capture.verifiedLiveServerRecordingId;
       if (recordingId != null && (current.v3?.recordingIds.contains(recordingId) ?? false)) return true;
       // Default-on flag instant_live_text: a phone that uploads its speech as files never has its
       // listening recording among the sources. The server's device stamp on the open conversation says the
       // latest speech came from this install, which is the same fact.
-      // Reliability experiment vendor_recognizer_on_opened_app shows its merged words by the same fact.
-      if (!InstantLiveText.enabled &&
-          !ReliabilityExperiments.enabled('vendor_recognizer_on_opened_app') &&
-          !preview.vendorFallbackActive) {
+      if (!InstantLiveText.enabled && !preview.vendorFallbackActive) {
         return false;
       }
       final v3 = context.read<ConversationsV3Provider?>();
@@ -1742,48 +1727,13 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
       whenEmpty: whenEmpty,
       lines: () {
         if (!isVerified()) return const [];
-        final lines = LivePreviewController.cascadeEnabled()
-            // Cascade clips words to this conversation before excluding stored text.
-            ? preview.wordsFor(startedAt: startedAt, until: _liveWordsUntil())
-            : [
-                for (final line in preview.lines)
-                  if (line.startedAt case final lineStart?)
-                    if (!lineStart.isBefore(startedAt)) line,
-              ];
-        _recordLiveWordsHole(conversation, startedAt, lines);
-        return lines;
+        return [
+          for (final line in preview.lines)
+            if (line.startedAt case final lineStart?)
+              if (!lineStart.isBefore(startedAt)) line,
+        ];
       },
     );
-  }
-
-  /// Reliability experiment live_words_cascade: where this page's conversation stops owning live words.
-  /// The End that closed it when the server has stamped one; for a conversation that ended by itself, a
-  /// little after its last stored line; null while it is open (the live-words layer then stops it at an
-  /// End pressed on this phone that the page has not heard of yet).
-  DateTime? _liveWordsUntil() {
-    final current = _providerInitialized ? _detailProvider.conversationOrNull : widget.conversation;
-    if (current == null) return null;
-    final closedBy = current.v3?.manualCutAt;
-    if (closedBy != null) return closedBy;
-    if (current.status == ConversationStatus.in_progress) return null;
-    return current.finishedAt?.add(LivePreviewController.conversationLead);
-  }
-
-  // Reliability experiment vendor_recognizer_on_opened_app, step 4: a local record, numbers only, of
-  // the stored lines, the live lines and the hole between them on this page, when its live lines are
-  // first built and at most every 10 s after. Off, nothing is recorded.
-  DateTime? _liveWordsHoleRecordedAt;
-
-  void _recordLiveWordsHole(ServerConversation conversation, DateTime startedAt, List<LivePreviewLine> lines) {
-    if (!ReliabilityExperiments.enabled('vendor_recognizer_on_opened_app')) return;
-    final now = DateTime.now();
-    final last = _liveWordsHoleRecordedAt;
-    if (last != null && now.difference(last) < const Duration(seconds: 10)) return;
-    _liveWordsHoleRecordedAt = now;
-    LiveWordsLog.event('open_conversation_page', {
-      'opened': last == null,
-      ...LiveWordsHole.measure(stored: conversation.transcriptSegments, origin: startedAt, live: lines, now: now),
-    });
   }
 
   /// The page menu's rows for the experimental design's card: the same items, in the same groups.
@@ -2033,9 +1983,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     final capture = context.read<CaptureProvider?>();
     final needsPreviewSetup = context.select<CaptureProvider?, bool>((c) => c?.livePreviewNeedsSetup ?? false);
     context.select<ConversationsV3Provider?, bool>((provider) => provider?.v3 ?? false);
-    if (needsPreviewSetup ||
-        InstantLiveText.enabled ||
-        ReliabilityExperiments.enabled('vendor_recognizer_on_opened_app')) {
+    if (needsPreviewSetup || InstantLiveText.enabled) {
       // The device stamp arrives on the live read; rebuild when it does.
       context.select<ConversationsV3Provider?, (String?, String?)>(
           (provider) => (provider?.live?.id, provider?.live?.v3?.captureDeviceId));

@@ -33,7 +33,6 @@ class LockedUplinkParkInputs {
     required this.callActive,
     required this.batchMode,
     required this.keepAudioLocal,
-    required this.endPending,
     required this.autoSyncOn,
   });
 
@@ -57,7 +56,6 @@ class LockedUplinkParkInputs {
   final bool callActive;
   final bool batchMode;
   final bool keepAudioLocal;
-  final bool endPending;
 
   /// Settings > Offline recordings > auto-sync. Parking defers the uplink to the WAL upload, so a user
   /// who turned that upload off would see nothing until they tapped sync: never park for them.
@@ -84,7 +82,6 @@ enum LockedUplinkParkBlocker {
   call,
   batchMode,
   keepAudioLocal,
-  endPending,
   autoSyncOff,
 }
 
@@ -110,7 +107,6 @@ LockedUplinkParkBlocker? lockedUplinkParkBlocker(LockedUplinkParkInputs i) {
   if (i.callActive) return LockedUplinkParkBlocker.call;
   if (i.batchMode) return LockedUplinkParkBlocker.batchMode;
   if (i.keepAudioLocal) return LockedUplinkParkBlocker.keepAudioLocal;
-  if (i.endPending) return LockedUplinkParkBlocker.endPending;
   if (!i.autoSyncOn) return LockedUplinkParkBlocker.autoSyncOff;
   return null;
 }

@@ -11,12 +11,9 @@ import 'package:omi/utils/analytics/analytics_manager.dart';
 /// key here has no remote switch and can only be selected in a local development build.
 abstract final class ReliabilityFlags {
   static const Map<String, String> keys = {
-    'end_checkpoint': _EndCheckpoint.enabledFlag,
     'fast_end_feedback': _FastEndFeedback.enabledFlag,
     'shared_capture_receipts': _SharedCaptureReceipts.enabledFlag,
     'receipt_long_poll': _ReceiptLongPoll.enabledFlag,
-    'vendor_recognizer_on_opened_app': _VendorRecognizerOnOpenedApp.enabledFlag,
-    'live_words_cascade': _LiveWordsCascade.enabledFlag,
     'wal_index_journal': _WalIndexJournal.enabledFlag,
   };
 
@@ -34,24 +31,12 @@ abstract final class ReliabilityFlags {
 }
 
 // One class per key: the flag registry check reads `enabledFlag` literals in this folder.
-abstract final class _EndCheckpoint {
-  static const enabledFlag = 'end_checkpoint';
-}
-
 abstract final class _FastEndFeedback {
   static const enabledFlag = 'fast_end_feedback';
 }
 
 abstract final class _ReceiptLongPoll {
   static const enabledFlag = 'receipt_long_poll';
-}
-
-abstract final class _VendorRecognizerOnOpenedApp {
-  static const enabledFlag = 'vendor_recognizer_on_opened_app';
-}
-
-abstract final class _LiveWordsCascade {
-  static const enabledFlag = 'live_words_cascade';
 }
 
 abstract final class _WalIndexJournal {

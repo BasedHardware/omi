@@ -2019,11 +2019,6 @@
     "disclosure": "shared_read_rule",
     "reason": "Check current speech and linked sources before returning search evidence or cached text."
   },
-  "backend/utils/conversations/v3/end_title.py:get_conversation": {
-    "policy": "conversations",
-    "disclosure": "shared_read_rule",
-    "reason": "Owner-scoped conversation input. The consuming reader must apply shared disclosure before output."
-  },
   "backend/utils/enrichment/callback.py:get_sync_redirected_conversation": {
     "policy": "conversations",
     "disclosure": "shared_read_rule",

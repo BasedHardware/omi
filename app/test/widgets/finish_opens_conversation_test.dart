@@ -128,16 +128,6 @@ class _Preview extends ChangeNotifier implements LivePreviewController {
   @override
   int get sessionGeneration => 1;
 
-  /// Experimental design: holds the page took on its words at End, and those it gave back.
-  int holds = 0;
-  int releases = 0;
-
-  @override
-  VoidCallback holdEndCut() {
-    holds++;
-    return () => releases++;
-  }
-
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -620,11 +610,8 @@ void main() {
     final page = await _finishAndCapturePushed(tester, harness.capture);
 
     expect(page, isNull, reason: 'no page slides in over the live one');
-    // The page keeps its live words while it closes, and lets them go once it is gone.
-    expect((preview.holds, preview.releases), (1, 0));
     await tester.pumpAndSettle();
     expect(find.byType(LiveEpisodePage), findsNothing);
-    expect((preview.holds, preview.releases), (1, 1));
     expect(harness.home.selectedIndex, HomeProvider.homeTab);
     await tester.pumpWidget(const SizedBox());
   });
@@ -650,7 +637,6 @@ void main() {
     final first = state.debugStopConversation(capture) as Future<void>;
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.byKey(const Key('end_wait_spinner')), findsNothing, reason: 'a quick End shows no spinner');
-    expect((preview.holds, preview.releases), (1, 0));
     await tester.pump(const Duration(milliseconds: 600));
     expect(find.byKey(const Key('end_wait_spinner')), findsOneWidget);
     // Locked: a second tap sends nothing.
@@ -662,7 +648,6 @@ void main() {
     await first;
     await tester.pumpAndSettle();
     expect(find.byType(LiveEpisodePage), findsNothing);
-    expect((preview.holds, preview.releases), (1, 1));
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -691,7 +676,6 @@ void main() {
     expect(find.byKey(const Key('end_wait_spinner')), findsNothing);
     expect(find.byType(LiveEpisodePage), findsOneWidget);
     expect(find.text('Try Again'), findsNothing, reason: 'no message');
-    expect(preview.releases, 0, reason: 'the words stay');
 
     // Free again: the next tap sends the End again.
     final second = state.debugStopConversation(capture) as Future<void>;
@@ -703,7 +687,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(LiveEpisodePage), findsNothing);
     expect(find.text('Try Again'), findsNothing);
-    expect(preview.releases, 1);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -716,7 +699,6 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     expect(find.byType(LiveEpisodePage), findsOneWidget);
     expect(find.byKey(const Key('end_wait_spinner')), findsNothing);
-    expect((preview.holds, preview.releases), (1, 1));
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpWidget(const SizedBox());
   });
