@@ -1006,3 +1006,30 @@ def send_action_item_completed_notification(user_id: str, action_item_descriptio
 
     send_notification(user_id, title, body)
     logger.info(f"Action item completed notification sent to user {user_id}")
+
+
+def send_notification_detailed(
+    user_id: str, title: str, body: str, data: Dict[str, Any], *, tokens: List[str]
+) -> tuple[list[str], list[str], list[str]]:
+    """Return acknowledged, permanently rejected, and retryable devices for a recap."""
+    tokens = list(dict.fromkeys(tokens))
+    try:
+        if account_deletion_blocks_user_work(user_id):
+            return [], [], tokens
+        body = to_plain_text(body)
+        tag = _generate_notification_tag(user_id, title, body, data)
+        notification = messaging.Notification(title=title, body=body)
+        response = _send_messages([_build_message(token, tag, notification, data) for token in tokens])
+        _, invalid = _collect_send_results(response, tokens)
+        succeeded = [token for token, result in zip(tokens, response.responses) if result.success]
+    except Exception as exc:
+        logger.warning('recap_push_unacknowledged type=%s', type(exc).__name__)
+        return [], [], tokens
+    if invalid:
+        try:
+            removed = notification_db.remove_bulk_tokens(invalid)
+            if removed:
+                _emit_tokens_invalidated(user_id, removed)
+        except Exception as exc:
+            logger.warning('recap_push_cleanup_failed type=%s', type(exc).__name__)
+    return succeeded, list(invalid), [token for token in tokens if token not in succeeded and token not in invalid]

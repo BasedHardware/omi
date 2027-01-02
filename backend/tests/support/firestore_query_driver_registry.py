@@ -2504,9 +2504,21 @@ _add(
 )
 _add(
     CoveredByEntry(
+        'database.daily_summaries._date_candidates',
+        covered_by=(
+            'database.daily_summaries.get_daily_summary_by_date',
+            'database.daily_summaries.create_daily_summary',
+        ),
+        reason='Both legacy date scans page by document name, with and without a transaction.',
+    )
+)
+_add(
+    DriverEntry(
         'database.daily_summaries.create_daily_summary_if_absent',
-        covered_by=('database.daily_summaries.create_daily_summary',),
-        reason='The UUID-returning wrapper exercises the transactional date lookup with no existing marker.',
+        base={'uid': UID, 'summary_data': {'id': 'summary-1', 'date': '2026-01-01'}},
+        patchers=(
+            lambda client: unittest.mock.patch('database.daily_summaries.get_firestore_client', return_value=client),
+        ),
     )
 )
 _add(

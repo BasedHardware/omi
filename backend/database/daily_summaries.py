@@ -132,6 +132,22 @@ def create_daily_summary(uid: str, summary_data: Dict[str, Any]) -> str:
     return create_daily_summary_if_absent(uid, summary_data)[0]
 
 
+def _date_candidates(summaries, date_str, *, transaction=None, read_budget=None):
+    """Scan at most twenty legacy UUIDs in a stable order, stopping on reuse."""
+    query = summaries.where(filter=FieldFilter('date', '==', date_str)).order_by('__name__').limit(5)
+    for _ in range(4):
+        stream = (
+            query.stream(transaction=transaction)
+            if transaction is not None
+            else budgeted_stream_iter(query, read_budget)
+        )
+        page = list(stream)
+        yield from page
+        if len(page) < 5:
+            break
+        query = query.start_after(page[-1])
+
+
 def create_daily_summary_if_absent(
     uid: str, summary_data: Dict[str, Any], *, firestore_client: Any = None
 ) -> tuple[str, bool, Dict[str, Any]]:
@@ -165,8 +181,7 @@ def create_daily_summary_if_absent(
                         return found_id, found_id == candidate_id, raw
 
             # Recaps written before the date marker was introduced.
-            query = summaries.where(filter=FieldFilter('date', '==', date_str)).limit(5)
-            for doc in query.stream(transaction=transaction):
+            for doc in _date_candidates(summaries, date_str, transaction=transaction):
                 raw = _reusable_summary(doc.to_dict())
                 if raw is not None:
                     found_id = str(raw.get('id') or doc.id)
@@ -222,9 +237,7 @@ def get_daily_summary_by_date(
         Summary data dict or None if not found
     """
     user_ref = db.collection('users').document(uid)
-    query = user_ref.collection(DAILY_SUMMARIES_COLLECTION).where(filter=FieldFilter('date', '==', date)).limit(5)
-
-    for doc in budgeted_stream_iter(query, read_budget):
+    for doc in _date_candidates(user_ref.collection(DAILY_SUMMARIES_COLLECTION), date, read_budget=read_budget):
         raw: object = doc.to_dict()
         if isinstance(raw, dict) and not _is_hidden_daily_summary(raw):
             if visible_records(uid, [raw], client=db, summaries=True, budget=read_budget):
@@ -377,6 +390,15 @@ def update_daily_summary(uid: str, summary_id: str, summary_data: Dict[str, Any]
     # where readers key off summary['id'].
     payload: Dict[str, Any] = {**summary_data, 'id': summary_id}
     set_for_account(uid, summary_ref, payload, client=db, during_grace=True)
+
+
+def record_daily_summary_pushes(
+    uid: str, summary_id: str, token_hashes: list[str], *, firestore_client: Any = None
+) -> None:
+    """Union acknowledged devices without storing FCM addresses in a user-visible recap."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    ref = client.collection('users').document(uid).collection(DAILY_SUMMARIES_COLLECTION).document(summary_id)
+    ref.update({'notification_delivered_hashes': firestore.ArrayUnion(token_hashes)})
 
 
 def mark_daily_summary_delivery_completed(uid: str, summary_id: str, *, firestore_client: Any = None) -> bool:

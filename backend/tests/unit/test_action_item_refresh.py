@@ -784,3 +784,52 @@ def test_several_phrasings_of_one_finished_task_stay_finished():
     items = [said(text, 's') for text in ('Email Morgan the budget report', 'Share the budget report to Morgan')]
     ledger, creates, _, _ = policy.rewrite(rows, set(), items, {})
     assert not creates and all(ledger[key(item['description'])] == ['done'] for item in items)
+
+
+@pytest.mark.parametrize('edited', [True, False])
+def test_completion_only_folds_onto_untouched_open_target(edited):
+    from datetime import timedelta
+
+    target = item('Call', updated_at=NOW + timedelta(minutes=int(edited)))
+    _, _, changes, _ = policy.plan(
+        'survivor', {'target': target}, [], {}, 0, donor_rows={'source': item('Call', completed=True)}
+    )
+    assert bool(changes.get('target', {}).get('completed')) is not edited
+
+
+def test_side_receipts_only_suppress_matching_generation(world):
+    del world.store.rows[task_path('original')]
+    for generation, desc in enumerate(['Send report', 'Call Sam']):
+        world.store.rows[('users', UID, 'action_item_deletions', str(generation))] = {
+            'conversation_id': 'survivor',
+            'generation': generation,
+            'description_key': key(desc),
+        }
+    world.write(['Send report', 'Call Sam'])
+    assert [row['description'] for path, row in world.store.rows.items() if path[-2] == 'action_items'] == ['Call Sam']
+
+
+@pytest.mark.parametrize('failure', [False, True])
+def test_oversize_delete_stages_side_receipt_before_delete(monkeypatch, failure):
+    from contextlib import nullcontext
+    from database import action_items as tasks
+    from google.api_core.exceptions import InvalidArgument
+
+    client, tx = MagicMock(), MagicMock()
+    task, conv = MagicMock(id='task'), MagicMock(id='survivor')
+    task.to_dict.return_value = item('Call')
+    conv.to_dict.return_value = {}
+    client.get_all.side_effect = [[task], [conv], [task], [conv]]
+    tx.update.side_effect = InvalidArgument(
+        'Document cannot be written because its size (1,100,000 bytes) exceeds the maximum allowed size of 1,048,576 bytes.'
+    )
+    if failure:
+        tx.set.side_effect = RuntimeError('unavailable')
+    monkeypatch.setattr(tasks, 'db', client)
+    monkeypatch.setattr(tasks, 'run_in_transaction', lambda db, fn: fn(tx))
+    monkeypatch.setattr(tasks, 'fenced_action_item_commit', lambda uid: nullcontext())
+    monkeypatch.setattr(tasks, '_purge_proactivity_source', MagicMock())
+    monkeypatch.setattr(tasks, 'bump_action_items_list_version', MagicMock())
+    assert tasks._remove(UID, ['task']) == int(not failure)
+    assert tx.set.call_args.args[1] == {'description_key': key('Call'), 'generation': 0, 'conversation_id': 'survivor'}
+    assert tx.delete.call_count == int(not failure)
