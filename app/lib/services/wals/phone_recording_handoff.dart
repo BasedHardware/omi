@@ -15,11 +15,24 @@ extension _PhoneRecordingHandoff on LocalWalSyncImpl {
       _sealCurrentSession(generation, retainUnconfirmed: true, notifyListeners: false);
       final cut = _wals.where((w) => w.storage == WalStorage.mem || w.data.isNotEmpty).toList();
       if (cut.isEmpty) return;
-      await _flush(generation);
-      if (!current() || cut.any((w) => w.storage != WalStorage.disk || w.data.isNotEmpty)) {
-        throw StateError('Audio is still waiting for durable storage');
+      for (var attempt = 0; attempt < 2; attempt++) {
+        try {
+          await _flush(generation);
+        } catch (_) {
+          if (!current()) throw StateError('Recording owner changed');
+          if (attempt == 1) rethrow;
+          continue;
+        }
+        if (!current()) throw StateError('Recording owner changed');
+        if (!cut.any((w) => w.storage != WalStorage.disk || w.data.isNotEmpty)) {
+          _notifyUpdated(generation);
+          return;
+        }
+        // Storage admission already queued a retention sweep on disk-reserve
+        // refusal; another immediate flush will not free space synchronously.
+        if (_retentionRisk?.refusesAudio == true) break;
       }
-      _notifyUpdated(generation);
+      throw StateError('Audio is still waiting for durable storage');
     });
   }
 

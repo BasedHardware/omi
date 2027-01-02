@@ -1,0 +1,3 @@
+{
+  "change": "Switching transcription to This phone during a live recording now retries transient save races, shows an inline loading indicator while switching, and avoids false save errors when only the live socket reconnect fails."
+}

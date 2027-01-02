@@ -45,6 +45,7 @@ import 'package:omi/services/services.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/sockets/transcription_service.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 
@@ -73,6 +74,7 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
   bool _showAdvanced = false;
   bool _isSaving = false;
   TranscriptionMode? _sourceBeforeSave;
+  TranscriptionMode? _pendingMode;
   bool _sendRawAudioToOmi = true;
   String? _validationError;
 
@@ -582,7 +584,16 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
   Future<void> _applySource() async {
     try {
       await _persistSource();
-    } catch (_) {
+    } catch (e, stack) {
+      unawaited(DebugLogManager.logError(
+        e,
+        stack,
+        'Transcription source switch failed',
+        {
+          'targetMode': (_pendingMode ?? _currentMode).name,
+          'previousMode': _sourceBeforeSave?.name,
+        },
+      ));
       if (!mounted) return;
       _loadConfig();
       OmiFeedback.error(context, context.l10n.settingNotSaved);
@@ -609,7 +620,23 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
       prefs.transcriptionModel = _omiParakeet ? 'parakeet' : 'soniox';
     }
     if (prefs.customSttConfig.sttConfigId != previousConfigId || prefs.transcriptionModel != previousModel) {
-      await capture.onTranscriptionSettingsChanged();
+      try {
+        await capture.onTranscriptionSettingsChanged();
+      } catch (e, stack) {
+        unawaited(DebugLogManager.logError(
+          e,
+          stack,
+          'Transcription source reconnect failed',
+          {
+            'targetMode': (_pendingMode ?? _currentMode).name,
+            'previousMode': _sourceBeforeSave?.name,
+          },
+        ));
+        if (!mounted) return;
+        _loadConfig();
+        OmiFeedback.error(context, context.l10n.errorWithMessage(readableError(e)));
+        return;
+      }
     }
     if (mounted) setState(() {});
   }
@@ -941,11 +968,19 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
 
   Future<void> _selectMode(TranscriptionMode mode) async {
     if (_sourceBeforeSave != null || _isSaving) return;
-    setState(() => _sourceBeforeSave = _currentMode);
+    setState(() {
+      _sourceBeforeSave = _currentMode;
+      _pendingMode = mode;
+    });
     try {
       await _selectSource(mode);
     } finally {
-      if (mounted) setState(() => _sourceBeforeSave = null);
+      if (mounted) {
+        setState(() {
+          _sourceBeforeSave = null;
+          _pendingMode = null;
+        });
+      }
     }
   }
 
