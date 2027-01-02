@@ -78,6 +78,45 @@ def test_edit_and_visibility_use_same_baseline(db, field):
     assert view('other')[field] == value and DRAFT not in db.rows
 
 
+PHONE_INTEGRATION = {
+    'triggers_on': 'memory_creation',
+    'webhook_url': 'https://example.invalid/hook',
+    'setup_completed_url': '',
+    'setup_instructions_file_path': '',
+    'app_home_url': 'https://example.invalid',
+    'auth_steps': [],
+    'actions': [{'action': 'create_conversation'}],
+}
+
+
+@pytest.mark.parametrize(
+    'change,reviewed',
+    [
+        ({}, False),
+        ({'setup_completed_url': None, 'chat_messages_enabled': False, 'is_instructions_url': True}, False),
+        ({'app_home_url': ''}, True),
+        ({'actions': []}, True),
+        ({'is_instructions_url': False}, True),
+        ({'setup_completed_url': 'https://example.invalid/done'}, True),
+    ],
+)
+def test_empty_boxes_are_not_a_change(db, change, reviewed):
+    db.rows[PARENT].update(external_integration=dict(PHONE_INTEGRATION), memory_prompt='')
+    filled = {key: value for key, value in PHONE_INTEGRATION.items() if value}
+    apps.update_app_in_db({'id': 'one', 'thumbnails': [], 'external_integration': {**filled, **change}})
+    assert (DRAFT in db.rows) is reviewed
+    assert db.rows[PARENT]['external_integration'] == PHONE_INTEGRATION
+
+
+def test_turning_push_off_is_a_change_for_an_app_without_the_setting(db):
+    stored = {**PHONE_INTEGRATION, 'chat_messages_enabled': True}
+    db.rows[PARENT]['external_integration'] = stored
+    apps.update_app_in_db({'id': 'one', 'external_integration': {**stored, 'chat_messages_notify': True}})
+    assert DRAFT not in db.rows
+    apps.update_app_in_db({'id': 'one', 'external_integration.chat_messages_notify': False})
+    assert db.rows[DRAFT]['fields']['external_integration']['chat_messages_notify'] is False
+
+
 @pytest.mark.parametrize(
     'key,value', [('app_id', 'other'), ('uid', 'other'), ('revision', 77), ('baseline_revision', 77)]
 )

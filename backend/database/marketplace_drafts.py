@@ -6,7 +6,7 @@ from google.cloud.firestore import transactional
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from pydantic import TypeAdapter, ValidationError
-from models.app import ChatTool, is_persona, redact_app_credentials
+from models.app import ChatTool, ExternalIntegration, is_persona, redact_app_credentials
 from models.app_access import legacy_access, requested_access
 from .cache import invalidate_owner
 
@@ -60,17 +60,24 @@ def _fields(app, reviewed=FIELDS):
 _TOOLS = TypeAdapter(list[ChatTool])
 
 
+def _filled(fields):
+    # Clients send an empty box as '', as null, or not at all.
+    return {key: value for key, value in fields.items() if value not in (None, '', [])}
+
+
 def _same_content(left, right):
     def normalize(fields):
-        if 'chat_tools' not in fields:
-            return fields
+        fields = _filled(fields)
         try:
-            return {
-                **fields,
-                'chat_tools': _TOOLS.dump_python(_TOOLS.validate_python(fields['chat_tools'] or []), mode='json'),
-            }
+            if 'chat_tools' in fields:
+                fields['chat_tools'] = _TOOLS.dump_python(_TOOLS.validate_python(fields['chat_tools']), mode='json')
+            if isinstance(ext := fields.get('external_integration'), dict):
+                # An older app without the setting still sends push.
+                ext = {'chat_messages_notify': bool(ext.get('chat_messages_enabled')), **ext}
+                fields['external_integration'] = _filled(ext | ExternalIntegration.model_validate(ext).model_dump())
         except ValidationError:
-            return fields
+            pass
+        return fields
 
     return normalize(left) == normalize(right)
 
