@@ -380,7 +380,7 @@ async def pinned_request(
     max_bytes: int | None = None,
     headers_for_attempt: Callable[[], dict] | None = None,
     before_attempt: Callable[[Exception | None], Awaitable[None]] | None = None,
-    **kwargs,
+    **kwargs: Any,
 ) -> httpx.Response:
     """Request a developer-controlled URL (MCP server, chat tool, OAuth endpoint).
 
@@ -394,7 +394,7 @@ async def pinned_request(
         if before_attempt is not None:
             await before_attempt(last_error)
         try:
-            options = dict(
+            options: dict[str, Any] = dict(
                 headers={**(headers or {}), **(headers_for_attempt() if headers_for_attempt else {}), **pin['headers']},
                 extensions=pin['extensions'],
                 follow_redirects=False,
