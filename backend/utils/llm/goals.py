@@ -159,6 +159,10 @@ def _safe_optional_float(val: Any) -> Optional[float]:
         return None
 
 
+def _metric_text(value: float) -> str:
+    return f"{value:,.0f}" if value == int(value) else f"{value:,.4f}".rstrip("0").rstrip(".")
+
+
 def _safe_float_field(value: Any, default: float) -> float:
     """Coerce an individual suggestion numeric field to float, falling back per-field."""
     if value is None or isinstance(value, bool):
@@ -294,13 +298,13 @@ def get_goal_advice(uid: str, goal_id: str) -> str:
         # Build progress description safely supporting numeric and qualitative goals
         if current_val is not None and target_val is not None and target_val > 0:
             progress_pct = (current_val / target_val) * 100
-            progress_line = f"PROGRESS: {current_val:,.0f} / {target_val:,.0f} ({progress_pct:.1f}%)"
+            progress_line = f"PROGRESS: {_metric_text(current_val)} / {_metric_text(target_val)} ({progress_pct:.1f}%)"
         elif current_val is not None and target_val is not None:
-            progress_line = f"PROGRESS: {current_val:,.0f} / {target_val:,.0f}"
+            progress_line = f"PROGRESS: {_metric_text(current_val)} / {_metric_text(target_val)}"
         elif current_val is not None:
-            progress_line = f"PROGRESS: {current_val:,.0f} (no numeric target set)"
+            progress_line = f"PROGRESS: {_metric_text(current_val)} (no numeric target set)"
         elif target_val is not None:
-            progress_line = f"PROGRESS: Target {target_val:,.0f} (current progress not tracked numerically)"
+            progress_line = f"PROGRESS: Target {_metric_text(target_val)} (current progress not tracked numerically)"
         else:
             progress_line = "PROGRESS: Qualitative goal (no numeric metric set)"
 
