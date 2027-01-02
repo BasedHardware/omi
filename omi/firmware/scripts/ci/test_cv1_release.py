@@ -804,6 +804,8 @@ class NcsCacheTests(unittest.TestCase):
         workflow = (Path(__file__).parents[4] / '.github/workflows/firmware_release.yml').read_text()
         step = workflow.split('- name: Cache nRF Connect SDK workspace', 1)[1].split('- name:', 1)[0]
         self.assertIn(f'key: ncs-{revision}-${{{{ runner.os }}}}\n', step)
+        self.assertIn('omi/firmware/v2.9.0/.west\n', step)
+        self.assertIn('omi/firmware/v2.9.0/*\n', step)
         self.assertIn('!omi/firmware/v2.9.0/build\n', step)
         self.assertIn('!omi/firmware/v2.9.0/build-*\n', step)
         self.assertIn("if: ${{ inputs.publish != 'publish' }}", step)

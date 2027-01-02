@@ -23,8 +23,13 @@ quote="'"
 escaped="\\'"
 for name in "${required[@]}" "${optional[@]}"; do
   value="${!name:-}"
-  value="${value#"${value%%[![:space:]]*}"}"
-  value="${value%"${value##*[![:space:]]}"}"
+  # Reject line breaks before trimming so leading/trailing newlines cannot be silently dropped.
+  if [[ "$value" == *$'\n'* || "$value" == *$'\r'* ]]; then
+    echo "ERROR: $name contains a line break." >&2
+    exit 1
+  fi
+  value="${value#"${value%%[![:blank:]]*}"}"
+  value="${value%"${value##*[![:blank:]]}"}"
   if [[ -z "$value" ]]; then
     if [[ " ${required[*]} " == *" $name "* ]]; then
       echo "ERROR: required environment variable $name is unset or empty." >&2
@@ -33,9 +38,9 @@ for name in "${required[@]}" "${optional[@]}"; do
     continue
   fi
   # Envied reads single-quoted values literally (only \' is unescaped); it cannot
-  # represent a line break or a trailing backslash.
-  if [[ "$value" == *$'\n'* || "$value" == *$'\r'* || "$value" == *\\ ]]; then
-    echo "ERROR: $name contains a line break or ends with a backslash." >&2
+  # represent a trailing backslash.
+  if [[ "$value" == *\\ ]]; then
+    echo "ERROR: $name ends with a backslash." >&2
     exit 1
   fi
   printf "%s='%s'\n" "$name" "${value//$quote/$escaped}" >>"$tmp"

@@ -64,7 +64,7 @@ if output="$(write_env '' 2>&1)"; then
   exit 1
 fi
 [[ "$output" == *POSTHOG_API_KEY* ]] || { echo "FAIL: unexpected diagnostic: $output" >&2; exit 1; }
-for bad in $'two\nlines' 'trailing\'; do
+for bad in $'two\nlines' $'trailing\n' $'\nleading' 'trailing\'; do
   if write_env "$bad" >/dev/null 2>&1; then
     echo 'FAIL: writer accepted a value Envied cannot represent.' >&2
     exit 1
@@ -83,6 +83,23 @@ INTERCOM_APP_ID='app'
 INTERCOM_IOS_API_KEY='ios'
 GOOGLE_CLIENT_ID='id'
 GOOGLE_CLIENT_SECRET='it\'s'
+ENV
+
+# Android requires INTERCOM_ANDROID_API_KEY (not INTERCOM_IOS_API_KEY).
+rm -f .env
+if env -i PATH="$PATH" POSTHOG_API_KEY=ph INTERCOM_APP_ID=app INTERCOM_IOS_API_KEY=ios \
+    GOOGLE_CLIENT_ID=id GOOGLE_CLIENT_SECRET=sec "$script_dir/write_app_env.sh" android >/dev/null 2>&1; then
+  echo 'FAIL: android writer accepted missing INTERCOM_ANDROID_API_KEY.' >&2
+  exit 1
+fi
+env -i PATH="$PATH" POSTHOG_API_KEY=ph INTERCOM_APP_ID=app INTERCOM_ANDROID_API_KEY=and \
+  GOOGLE_CLIENT_ID=id GOOGLE_CLIENT_SECRET=sec "$script_dir/write_app_env.sh" android
+diff .env - <<'ENV'
+POSTHOG_API_KEY='ph'
+INTERCOM_APP_ID='app'
+INTERCOM_ANDROID_API_KEY='and'
+GOOGLE_CLIENT_ID='id'
+GOOGLE_CLIENT_SECRET='sec'
 ENV
 
 codemagic="$script_dir/../../codemagic.yaml"
