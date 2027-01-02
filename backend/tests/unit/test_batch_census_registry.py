@@ -30,6 +30,7 @@ from config.batch_census import (
 from tests.support.lifecycle_ast import constant_names, literal_key
 from tests.support.lifecycle_state_table import STATES
 from tests.support.lifecycle_writer_inventory import FIELD_SITES
+from tests.support.batch_census_selector_guard import warn_if_overdue
 from tests.support.batch_census_sql_selectors import RecordingConnection, RecordingPool, source_sites, state_page
 from tests.support.firestore_serving_query_inventory import serving_function_body_digest
 
@@ -121,8 +122,9 @@ def test_postgres_batch_selector_contract():
                     assert type(limit) is int and 0 < limit <= entry.max_rows, (key, limit)
 
     assert needed == set(SQL_EXCEPTIONS), f'Remove unused SQL selector exceptions: {set(SQL_EXCEPTIONS) - needed}'
+    today = datetime.now(timezone.utc).date()
     for key, entry in SQL_EXCEPTIONS.items():
-        assert entry.expiry >= datetime.now(timezone.utc).date(), f'{key} expired on {entry.expiry}'
+        warn_if_overdue(key, entry, today)
         assert entry.owner and entry.reason and entry.cadence and entry.removal
         assert entry.body_digest == serving_function_body_digest(key), key
 

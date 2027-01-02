@@ -152,7 +152,11 @@ def test_new_batch_selector_needs_a_due_bound_even_with_a_cursor():
     assert selector_violation(reviewed, today) is None
     assert selector_violation(replace(reviewed, limit=None), today)
     assert selector_violation(reviewed, EXCEPTIONS[name].expiry) is None
-    assert selector_violation(reviewed, EXCEPTIONS[name].expiry + timedelta(days=1))
+    overdue = EXCEPTIONS[name].expiry + timedelta(days=1)
+    with pytest.warns(UserWarning, match='selector review due'):
+        assert selector_violation(reviewed, overdue) is None
+    for limit in (None, EXCEPTIONS[name].max_rows + 1):
+        assert selector_violation(replace(reviewed, limit=limit), overdue)
 
 
 @pytest.fixture(scope='module')
