@@ -19,9 +19,6 @@ from models.product_memory import (
     MemoryTier,
 )
 
-# Neutral fact-source string for new durable-memory patch ledger writes (schema literal unchanged).
-DURABLE_MEMORY_PATCH_FACT_SOURCE = "durable_memory_patch"
-
 
 class MemoryExtractionError(RuntimeError):
     """A strict memory extraction failed before producing a valid batch.
@@ -460,14 +457,12 @@ WorkingObservation = WorkingMemoryObservation
 WorkingObservationArchiveItem = L1MemoryArchiveItem
 
 __all__ = [
-    "DURABLE_MEMORY_PATCH_FACT_SOURCE",
     "DurableMemoryPatch",
     "DurablePatchDecision",
     "EvidenceRef",
     "L1MemoryArchiveClass",
     "L1MemoryArchiveItem",
     "LifecycleState",
-    "DURABLE_MEMORY_PATCH_FACT_SOURCE",
     "WorkingMemoryObservation",
     "WorkingObservation",
     "WorkingObservationArchiveItem",
