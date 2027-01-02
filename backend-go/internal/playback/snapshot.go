@@ -92,9 +92,49 @@ func Withheld(d Doc) bool {
 	})
 }
 
-// Active rejects locked, deleted or quarantined owners.
+// WithdrawalReadFields is what Withdrawn reads, for queries that name their fields. It is
+// conversation_disclosure.WITHDRAWAL_FIELDS.
+func WithdrawalReadFields() []string {
+	return []string{
+		"is_deleted", "v3_owner_deleted", "v3_recording_text_erased", "v3_text_erased",
+		"v3_audio_erased", "v3_audio_purge_pending",
+	}
+}
+
+// Withdrawn matches conversation_disclosure.withdrawn: the owner deleted this conversation or
+// recording, or its text or audio is erased. A writer may store true or the time it happened,
+// so a field counts by Python's truth value.
+func Withdrawn(d Doc) bool {
+	return slices.ContainsFunc(WithdrawalReadFields(), func(name string) bool { return stored(d[name]) })
+}
+
+func stored(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return x
+	case string:
+		return x != ""
+	case []byte:
+		return len(x) > 0
+	case []any:
+		return len(x) > 0
+	case Doc:
+		return len(x) > 0
+	case int:
+		return x != 0
+	case int64:
+		return x != 0
+	case float64:
+		return x != 0
+	}
+	return true
+}
+
+// Active rejects locked, deleted, withdrawn or quarantined owners.
 func Active(d Doc) bool {
-	return d != nil && !Quarantined(d) && (d["deleted"] == nil || d["deleted"] == false) && (d["is_locked"] == nil || d["is_locked"] == false)
+	return d != nil && !Quarantined(d) && !Withdrawn(d) && (d["deleted"] == nil || d["deleted"] == false) && (d["is_locked"] == nil || d["is_locked"] == false)
 }
 
 // Resolve takes recordings from the owner's tenant snapshot only. Missing claims
@@ -111,6 +151,7 @@ func Resolve(id string, owner, alias Doc, recordings map[string]Doc) (Doc, Doc) 
 		return alias, owner
 	}
 	r := recordings[rid]
+	// A recording's audio flag that is not plainly unset holds its audio back.
 	if !Active(r) || (r["v3_audio_erased"] != nil && r["v3_audio_erased"] != false) ||
 		(r["v3_audio_purge_pending"] != nil && r["v3_audio_purge_pending"] != false) {
 		return nil, nil

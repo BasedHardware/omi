@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
@@ -103,13 +104,14 @@ func TestTasksOfAnEarlyRecordingAreNotListed(t *testing.T) {
 	a := serve(t, options{search: []string{"marked", "task-later"}})
 	for id, mark := range map[string]map[string]any{
 		"flag": {"pre_pairing_quarantined": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"}, "later": {"title": "x"},
+		"withdrawn": {"v3_owner_deleted": true}, "withdrawn-at": {"v3_owner_deleted": time.Now()}, "unset": {"v3_owner_deleted": false},
 	} {
 		if _, err := a.docs.Raw.Doc("users/"+a.uid+"/conversations/"+id).Set(t.Context(), mark); err != nil {
 			t.Fatal(err)
 		}
 		a.seed(t, "task-"+id, map[string]any{"description": "synthetic", "completed": false, "conversation_id": id})
 	}
-	for id, want := range map[string]int{"flag": 0, "reason": 0, "unknown": 0, "later": 1} {
+	for id, want := range map[string]int{"flag": 0, "reason": 0, "unknown": 0, "later": 1, "withdrawn": 0, "withdrawn-at": 0, "unset": 1} {
 		body := a.ok(t, "GET /v1/action-items", request{query: map[string]string{"conversation_id": id}})
 		if rows := cast[[]any](body["action_items"]); len(rows) != want {
 			t.Errorf("%s: %v", id, body)

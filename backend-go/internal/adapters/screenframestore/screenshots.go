@@ -12,6 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/transcriptparts"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 const (
@@ -79,6 +80,9 @@ func (s Store) readFrameSet(ctx context.Context, live docstore.Live, owner, id, 
 		row, err := tenantConversation(tx, id)
 		if err != nil {
 			return err
+		}
+		if (trusted || shared) && playback.Withdrawn(row) {
+			return nil // generation_disclosure.whole is false: an empty set, never a 404
 		}
 		if shared && (!shareable(row, owner, id) || !boolField(row, sharingField, true)) {
 			return nil

@@ -19,7 +19,7 @@ const cardKind = "developer_conversations"
 
 // Only the Developer card mask. No transcript, pictures, application output,
 // private speaker data, attachments or conversation-detail hydration.
-const cardFields = "deleted_spans send_blocked_spans v3_recording_ids claims recording id status discarded deleted dream_duplicate_of sync_merged_into sync_bridge_pending relevance_decision sync_relevance_user_kept has_photos starred folder_user_set created_at started_at finished_at arrival_at clock language is_locked data_protection_level user_title source structured geolocation folder_id home_hidden_reason pre_pairing_quarantined summary_blocked_reason home_transcription_pending_at home_transcription_deadline_at record_lane_owner record_projection_revision record_upload_failed finalization_status record_admitted_at home_transcription_queue_observed_at has_content episode_transcription_pending_at episode_transcription_deadline_at sync_content_revision server_batch_audio_received server_batch_audio_closed"
+const cardFields = "is_deleted v3_owner_deleted v3_recording_text_erased v3_text_erased v3_audio_erased v3_audio_purge_pending deleted_spans send_blocked_spans v3_recording_ids v3_derived external_data.merge_metadata merge_target_job_id claims recording id status discarded deleted dream_duplicate_of sync_merged_into sync_bridge_pending relevance_decision sync_relevance_user_kept has_photos starred folder_user_set created_at started_at finished_at arrival_at clock language is_locked data_protection_level user_title source structured geolocation folder_id home_hidden_reason pre_pairing_quarantined summary_blocked_reason home_transcription_pending_at home_transcription_deadline_at record_lane_owner record_projection_revision record_upload_failed finalization_status record_admitted_at home_transcription_queue_observed_at has_content episode_transcription_pending_at episode_transcription_deadline_at sync_content_revision server_batch_audio_received server_batch_audio_closed"
 
 type cardPosition struct {
 	Stamp string `json:"ts"`
@@ -93,6 +93,9 @@ func (c cardCursor) encode(pos cardPosition) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
+// CardSources checks what stands behind a window of rows before they are projected.
+type CardSources = func([]docstore.ScanRow) error
+
 // CardProjection decides storage visibility before pagination. A nil visible
 // row still consumes a slot (locked and malformed records are filtered later).
 type CardProjection = func(docstore.ScanRow) (developer.Document, bool, error)
@@ -101,7 +104,7 @@ type CardProjection = func(docstore.ScanRow) (developer.Document, bool, error)
 type FolderNames func(docstore.TenantReadTx) (map[string]string, error)
 
 // Cards binds the conversation and folder projections to one read-only snapshot.
-func (s *Store) Cards(project func(docstore.TenantReadTx, string, time.Time) CardProjection, folders FolderNames, now func() time.Time) developer.CardPage {
+func (s *Store) Cards(project func(docstore.TenantReadTx, string, time.Time) (CardSources, CardProjection), folders FolderNames, now func() time.Time) developer.CardPage {
 	return func(ctx context.Context, call apix.Call, q developer.PageQuery) (developer.Page, error) {
 		uid := call.Tenant()
 		scan, cursor, err := cardQuery(uid, q)
@@ -112,7 +115,8 @@ func (s *Store) Cards(project func(docstore.TenantReadTx, string, time.Time) Car
 		at := now()
 		err = s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 			var e error
-			page, e = scanCards(tx, scan, cursor, q.Limit, project(tx, uid, at))
+			sources, body := project(tx, uid, at)
+			page, e = scanCards(tx, scan, cursor, q.Limit, sources, body)
 			if e != nil {
 				return e
 			}
@@ -148,13 +152,14 @@ type cardWindow struct {
 	last, visibleLast cardPosition
 	seen              int
 	limit             int
+	sources           CardSources
 	project           CardProjection
 }
 
 // Stop at the lookahead without advancing past it. Under a long hidden
 // run resume at the last scanned position instead of claiming exhaustion.
-func scanCards(tx docstore.TenantReadTx, scan docstore.GroupScan, cursor cardCursor, limit int, project CardProjection) (developer.Page, error) {
-	w := cardWindow{limit: limit, project: project, page: developer.Page{Progress: &developer.PageProgress{}}}
+func scanCards(tx docstore.TenantReadTx, scan docstore.GroupScan, cursor cardCursor, limit int, sources CardSources, project CardProjection) (developer.Page, error) {
+	w := cardWindow{limit: limit, sources: sources, project: project, page: developer.Page{Progress: &developer.PageProgress{}}}
 	for left := 500; left > 0; {
 		scan.Limit = min(left, limit+1-w.seen)
 		rows, err := tx.ScanChildren(nil, scan)
@@ -204,13 +209,17 @@ type card struct {
 // cards projects a window's rows and reads the deletion markers of the visible ones in the same
 // snapshot: a deleted conversation whose row still exists is hidden, not a taken slot.
 func (w *cardWindow) cards(tx docstore.TenantReadTx, rows []docstore.ScanRow) ([]card, error) {
+	unavailable := &apix.Error{Status: 503, Reason: developer.ReasonUnavailable, Detail: "Conversations temporarily unavailable"}
+	if err := w.sources(rows); err != nil {
+		return nil, unavailable
+	}
 	cards := make([]card, len(rows))
 	var ids []string
 	var checked []int
 	for i, r := range rows {
 		body, visible, err := w.project(r)
 		if err != nil {
-			return nil, &apix.Error{Status: 503, Reason: developer.ReasonUnavailable, Detail: "Conversations temporarily unavailable"}
+			return nil, unavailable
 		}
 		cards[i] = card{r, body, visible}
 		if visible {
@@ -219,7 +228,7 @@ func (w *cardWindow) cards(tx docstore.TenantReadTx, rows []docstore.ScanRow) ([
 	}
 	markers, err := tx.GetMany("deleted_conversations", ids)
 	if err != nil {
-		return nil, &apix.Error{Status: 503, Reason: developer.ReasonUnavailable, Detail: "Conversations temporarily unavailable"}
+		return nil, unavailable
 	}
 	for i, marker := range markers {
 		if marker.Exists {

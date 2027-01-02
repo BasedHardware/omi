@@ -33,3 +33,22 @@ func TestScreenshotsOfAnEarlyRecordingStayClosed(t *testing.T) {
 		}
 	}
 }
+
+// The public route answers a withdrawn recording with no picture.
+func TestScreenshotsOfAWithdrawnRecordingAreNotShared(t *testing.T) {
+	t.Parallel()
+	r := makeRig(t)
+	now := r.store.Clock.Now()
+	r.seed(t, "users/"+testOwner, map[string]any{"meeting_note_screenshots_enabled": true})
+	for id, value := range map[string]any{"flag": true, "stamp": now, "unset": false} {
+		conv := "users/" + testOwner + "/conversations/" + id
+		r.seed(t, conv, map[string]any{
+			"id": id, "owner_uid": testOwner, "visibility": "shared", "started_at": now, "finished_at": now, "v3_owner_deleted": value,
+		})
+		r.seed(t, conv+"/screen_frames/f", map[string]any{"id": "f", "role": "banner", "captured_at": now, "storage_bucket": testBucket})
+		out := string(r.want(t, http.MethodGet, "/v1/conversations/"+id+"/shared/screenshots", "", "", http.StatusOK))
+		if strings.Contains(out, "https://screenshots.invalid/") != (id == "unset") {
+			t.Errorf("%s: %s", id, out)
+		}
+	}
+}

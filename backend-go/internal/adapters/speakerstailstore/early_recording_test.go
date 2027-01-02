@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
 // "Who is this?" never plays a voice from a recording with the pre-pairing mark.
@@ -70,6 +72,20 @@ func TestAnEarlyRecordingIsNotThere(t *testing.T) {
 		b.request(t, 8, renameBody, "", 404, "")
 		if after := b.read(t, path); len(after) != len(before) || after["manual_speaker_assignments"] != nil {
 			t.Fatal("changed")
+		}
+	}
+}
+
+// "Who is this?" plays nothing from a withdrawn recording.
+func TestRecentLeavesOutAWithdrawnRecording(t *testing.T) {
+	now := time.Now()
+	for id, tc := range map[string]struct {
+		value any
+		want  int
+	}{"flag": {true, 0}, "stamp": {now, 0}, "unset": {false, 1}, "null": {nil, 1}} {
+		rows := []docstore.ScanRow{{Path: "users/u/conversations/" + id, Fields: row{"started_at": now, "v3_owner_deleted": tc.value}}}
+		if got := recent(rows, nil, now.Add(-time.Hour)); len(got) != tc.want {
+			t.Errorf("%s: %v", id, got)
 		}
 	}
 }

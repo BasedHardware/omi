@@ -13,14 +13,22 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowvisible"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
-// DeveloperCards shares the MCP card-page disclosure rule. Only ranged
-// rows need a transcript reload, and no lines enter the Developer response.
-func (s *Store) DeveloperCards(tx docstore.TenantReadTx, uid string, now time.Time) func(docstore.ScanRow) (map[string]any, bool, error) {
-	list := s.newMCPList(tx, uid, &viewBudget{MaxDocuments: 500, ReadDeadline: now.Add(24 * time.Second), clk: clock.System{}})
-	return func(r docstore.ScanRow) (map[string]any, bool, error) {
-		if disclosure.StandaloneRanges(r.Fields) {
+// DeveloperCards shares the MCP card-page disclosure rule. Only ranged rows, and rows with a
+// withdrawn source, need a transcript reload, and no lines enter the Developer response. The
+// first function checks the sources of a window before the second projects its rows.
+func (s *Store) DeveloperCards(tx docstore.TenantReadTx, uid string, now time.Time) (func([]docstore.ScanRow) error, func(docstore.ScanRow) (map[string]any, bool, error)) {
+	list := s.newMCPList(tx, uid, &viewBudget{MaxDocuments: 25_000, ReadDeadline: now.Add(24 * time.Second), clk: clock.System{}})
+	withdrawn := map[string]bool{}
+	check := func(rows []docstore.ScanRow) error { return withdrawnCards(list.cards, rows, withdrawn) }
+	return check, func(r docstore.ScanRow) (map[string]any, bool, error) {
+		if playback.Withdrawn(r.Fields) {
+			_, visible := s.list.cfg.developerCard(r, now)
+			return nil, visible, nil // dropped after paging, as a locked row is
+		}
+		if withdrawn[r.Path] || disclosure.StandaloneRanges(r.Fields) {
 			// The reduced view deliberately omits relevance, merge and
 			// protection fields. Check the original before reading speech.
 			if body, visible := s.list.cfg.developerCard(r, now); !visible || body == nil {
@@ -69,6 +77,9 @@ func (cfg ListConfig) developerCard(r docstore.ScanRow, now time.Time) (map[stri
 	delete(body, "send_blocked_spans")
 	delete(body, "v3_recording_ids")
 	delete(body, "claims")
+	for _, name := range append(playback.WithdrawalReadFields(), "external_data", "merge_target_job_id", "v3_derived") {
+		delete(body, name)
+	}
 	body["id"] = id
 	body["structured"] = note
 	if err := homeproject.CardHold(body, now, cfg.Home); err != nil {

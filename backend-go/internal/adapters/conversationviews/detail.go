@@ -311,7 +311,7 @@ func readOwnerRow(tx docstore.TenantReadTx, owner, id string, fields ...string) 
 	if err != nil {
 		return storedDetail{}, time.Time{}, err
 	}
-	if len(rows) == 0 || rows[0].Path != target || playback.Quarantined(rows[0].Fields) {
+	if len(rows) == 0 || rows[0].Path != target || playback.Quarantined(rows[0].Fields) || playback.Withdrawn(rows[0].Fields) {
 		return storedDetail{}, time.Time{}, ErrMissing
 	}
 	version := rows[0].UpdateTime

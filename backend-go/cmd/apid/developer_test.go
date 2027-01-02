@@ -368,3 +368,66 @@ func TestDeveloperCardStandaloneRanges(t *testing.T) {
 		t.Fatalf("got %q", ids)
 	}
 }
+
+// A withdrawn conversation keeps its slot and is not listed, as a locked one. A conversation whose
+// recording was withdrawn is not listed either.
+func TestDeveloperCardsHideWithdrawnRows(t *testing.T) {
+	c, _ := openCards(t, false)
+	rows := "users/" + c.owner + "/conversations/"
+	saved, err := c.fs.Raw.Doc(rows + "w").Get(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := map[string]map[string]any{"w": saved.Data()}
+	listed := func(query string) string {
+		w, _ := c.request(t, query, c.token, 200)
+		var out []struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		ids := ""
+		for _, row := range out {
+			ids += row.ID
+		}
+		return ids
+	}
+	merge := func(id string, fields map[string]any) {
+		row := stored[id]
+		if row == nil {
+			row = map[string]any{}
+			stored[id] = row
+		}
+		maps.Copy(row, fields)
+		if _, err := c.fs.Raw.Doc(rows+id).Set(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, field := range []string{"is_deleted", "v3_owner_deleted", "v3_recording_text_erased", "v3_text_erased"} {
+		for _, value := range []any{true, time.Now()} {
+			merge("w", map[string]any{field: value})
+			if ids := listed(""); ids != "zvur" {
+				t.Errorf("%s=%v: %q", field, value, ids)
+			}
+			if ids := listed("?limit=3"); ids != "z" {
+				t.Errorf("%s=%v limit 3: %q, want the slot of w kept", field, value, ids)
+			}
+		}
+		merge("w", map[string]any{field: false})
+		if ids := listed(""); ids != "zwvur" {
+			t.Errorf("%s=false: %q", field, ids)
+		}
+	}
+	merge("w", map[string]any{"v3_recording_ids": []any{"source"}, "v3_derived": true})
+	for _, value := range []any{true, time.Now()} {
+		merge("source", map[string]any{"recording": true, "v3_owner_deleted": value})
+		if ids := listed(""); ids != "zvur" {
+			t.Errorf("recording withdrawn (%v): %q", value, ids)
+		}
+	}
+	merge("source", map[string]any{"v3_owner_deleted": false})
+	if ids := listed(""); ids != "zwvur" {
+		t.Errorf("recording kept: %q", ids)
+	}
+}
