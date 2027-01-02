@@ -289,7 +289,8 @@ BODY_DIGEST = {
     'database.batch_pipeline_projection_release.release_page_settled': 'd863e83874910f88595eb18925f58f8129e1665d7b14dbde81179c443a75c632',
     'database.batch_pipeline_projection_release.release_scan_pass': '92308c42482933a9adde1ca3fc20dff803d3c7c3be88d134d608e532061a1d22',
     'database.batch_pipeline_projection_release.release_scan_pass_settled': '0b064975a7115e66ee082bdf546b2b9bcfc75cbdf14bf08e67ccb595027c4de2',
-    'database.monthly_usage_totals._rebuild': 'ecd0bcbd7572ede667257feb6c7905df3e510baf0dd999b2536c50d81a9ad0aa',
+    # Re-reviewed 2027-01-02: swapped @firestore.transactional to per-call @transactional; query body unchanged.
+    'database.monthly_usage_totals._rebuild': '2392df8414c1eaeefb0bf4c0648857b41b5110c1f832ccfbff27888478b1aa54',
     # Re-reviewed 2026-11-01: intake-outcome evidence kwarg only; no query or read added.
     'database.batch_ramp.ramp_admission_policy': '2d702e87308e65426820bbe9b4b89f492a966a01bc056fa39d63ed3a8545d649',
     # Re-reviewed 2026-11-05: forward presentation visibility only; cursor/query/budget bounds unchanged.

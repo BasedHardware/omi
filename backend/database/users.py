@@ -33,6 +33,7 @@ from typing import Any, Literal, Mapping, NotRequired, Optional, TypedDict
 
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter, transactional
+from ._client import transactional as per_call_transactional
 from ._client import db, delete_collection_recursive, document_id_from_seed, get_firestore_client
 from ._client import get_data_plane_firestore_client, run_transactional
 from database.go_queue_erase import ARMED_AT, PROTECTED_ATTEMPT, mark_wipe_running, running_stale_window
@@ -457,7 +458,7 @@ def is_byok_active(uid: str, *, firestore_client: Any | None = None, user_data: 
     return age <= BYOK_HEARTBEAT_TTL_SECONDS
 
 
-@transactional
+@per_call_transactional
 def _set_byok_active_transaction(transaction, client, user_ref, fingerprints: dict):
     require_active_account(transaction, client, user_ref.id)
     snapshot = user_ref.get(transaction=transaction)
@@ -541,7 +542,7 @@ def mark_user_deletion_wipe_running(uid: str, job_id: str | None = None, claim: 
     return started
 
 
-@transactional
+@per_call_transactional
 def _heartbeat_user_deletion_wipe_txn(transaction, doc_ref, protected: bool = False) -> bool | None:
     snapshot = doc_ref.get(transaction=transaction)
     data = (snapshot.to_dict() or {}) if snapshot.exists else {}
@@ -577,7 +578,7 @@ def mark_user_deletion_auth_deleted(uid: str) -> None:
     )
 
 
-@transactional
+@per_call_transactional
 def _mark_user_deletion_wipe_intent_txn(transaction, doc_ref, wipe_job_id: str) -> DeletionWipeIntent:
     snapshot = doc_ref.get(transaction=transaction)
     if snapshot.exists:
@@ -644,7 +645,7 @@ def mark_user_deletion_wipe_intent(uid: str) -> DeletionWipeIntent:
     return result
 
 
-@transactional
+@per_call_transactional
 def _mark_user_deletion_wipe_started_txn(transaction, doc_ref, wipe_job_id: str) -> bool:
     """Promote a newly-created intent to pending exactly once.
 
@@ -716,7 +717,7 @@ def mark_user_deletion_wipe_failed(uid: str):
     )
 
 
-@transactional
+@per_call_transactional
 def _mark_user_deletion_wipe_hold_blocked_txn(transaction, doc_ref, *, operation_id: str, legal_hold: bool) -> bool:
     snapshot = doc_ref.get(transaction=transaction)
     marker = (snapshot.to_dict() or {}) if snapshot.exists else {}
@@ -842,7 +843,7 @@ def set_pending_chat_provider_files(uid: str, file_ids: list[str]) -> None:
     )
 
 
-@transactional
+@per_call_transactional
 def _ensure_deletion_wipe_job_id_txn(transaction, doc_ref, generated_job_id: str) -> str | None:
     snapshot = doc_ref.get(transaction=transaction)
     if not snapshot.exists:
@@ -890,7 +891,7 @@ def resolve_deletion_wipe_job_id(wipe_job_id: str) -> DeletionWipeTaskResolution
     return {'outcome': 'resolved', 'uid': doc.id}
 
 
-@transactional
+@per_call_transactional
 def _mark_user_deletion_billing_failed_txn(
     transaction, doc_ref, uid: str, subscription_id: str | None, error: str, *, operation_id: str
 ):
@@ -1176,7 +1177,7 @@ def _legal_hold_still_active(transaction, uid: str, marker: dict) -> bool:
     return hold is not None and hold['active'] is True
 
 
-@transactional
+@per_call_transactional
 def _claim_deletion_wipe_txn(
     transaction, doc_ref, stale_after: timedelta, running_stale_after: timedelta, *, operation_id: str
 ) -> str | None:
@@ -1310,7 +1311,7 @@ def claim_deletion_wipe(
     return claimed
 
 
-@transactional
+@per_call_transactional
 def _claim_deletion_wipe_task_txn(
     transaction, doc_ref, running_stale_after: timedelta, *, operation_id: str, expected_job_id: str | None = None
 ) -> str:
@@ -1502,7 +1503,7 @@ def get_person_speech_samples_count(uid: str, person_id: str) -> int:
     return len(person_data.get('speech_samples', []))
 
 
-@transactional
+@per_call_transactional
 def _replace_speech_profile_transaction(
     transaction,
     person_ref,
@@ -1597,7 +1598,7 @@ def replace_person_speech_profile(
     )
 
 
-@transactional
+@per_call_transactional
 def _invalidate_speech_profile_transaction(transaction, person_ref, conversation_id, segment_ids, retain=False):
     snapshot = person_ref.get(transaction=transaction)
     if not snapshot.exists:
@@ -1635,7 +1636,7 @@ def invalidate_person_speech_profile(
     return _invalidate_speech_profile_transaction(db.transaction(), ref, conversation_id, segment_ids, retain)
 
 
-@transactional
+@per_call_transactional
 def _remove_sample_transaction(transaction, person_ref, sample_path: str) -> bool:
     """Atomically remove a sample and its aligned transcript."""
     snapshot = person_ref.get(transaction=transaction)
@@ -3598,7 +3599,7 @@ def update_ai_user_profile(
     return existing
 
 
-@transactional
+@per_call_transactional
 def _write_ai_user_profile_if_unchanged_txn(
     transaction,
     client,

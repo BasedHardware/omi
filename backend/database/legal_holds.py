@@ -22,7 +22,7 @@ from typing import Any, Callable, Iterator
 from uuid import uuid4
 
 from google.api_core.exceptions import Aborted, GoogleAPICallError
-from google.cloud.firestore_v1 import transactional
+from database._client import transactional
 
 from database import rpc_deadline
 from database.account_deletion_marker import account_deletion_firestore_client

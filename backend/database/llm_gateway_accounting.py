@@ -39,7 +39,7 @@ from google.api_core.exceptions import AlreadyExists
 from google.cloud import firestore
 from prometheus_client import Counter
 
-from database._client import get_data_plane_firestore_client, get_firestore_client
+from database._client import get_data_plane_firestore_client, get_firestore_client, transactional
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from database.llm_usage import resolve_usage_plan_id
@@ -273,7 +273,7 @@ def halt_selfheal_pilot_cost_meter(event: Mapping[str, Any], reason: str, *, fir
     )
 
 
-@firestore.transactional
+@transactional
 def _create_fenced_attempt(transaction, client, uid, data, rollup):
     marker = account_deletion_document(uid, firestore_client=client).get(['wipe_status'], transaction=transaction)
     DELETION_MARKER_READS_TOTAL.inc()

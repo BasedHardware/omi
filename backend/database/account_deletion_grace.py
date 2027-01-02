@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Literal, TypedDict
 
-from google.cloud.firestore_v1 import transactional
+from database._client import transactional
 
 from database.account_deletion_marker import (
     account_deletion_document,
