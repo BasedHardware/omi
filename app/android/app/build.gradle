@@ -69,9 +69,10 @@ def firebaseSdkVersion = new Properties().tap { props ->
     new File(firebaseCorePlugin.path, 'android/gradle.properties').withInputStream { props.load(it) }
 }.getProperty('FirebaseSDKVersion')
 
-// Keep both SDKs used by @Config in src/test aligned with Robolectric 4.16.1's
-// DefaultSdkProvider. Resolve each version separately so Gradle keeps both jars.
+// Keep the SDKs used by @Config in src/test aligned with Robolectric 4.16.1's
+// DefaultSdkProvider. Resolve each version separately so Gradle keeps all jars.
 def robolectricSdkJars = [
+        '12-robolectric-7732740-i7',
         '15-robolectric-13954326-i7',
         '16-robolectric-13921718-i7',
 ].collect { version ->
