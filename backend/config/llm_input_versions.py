@@ -18,7 +18,8 @@ construction): those must not re-buy anything.
 
 from __future__ import annotations
 
-NOTES_PROMPT_VERSION = 'notes-21'
+NOTES_PROMPT_VERSION = 'notes-22'
+# notes-22 bounds long transcripts/photos/notes prompts at 24k chars while keeping <=24k inputs identical; keep completed notes reusable.
 # Reject partial action lists on new extractions. Keep completed notes for identical inputs reusable.
 # notes-20 excludes withdrawn speech and tasks from prior context. Keep checkpoints for identical inputs.
 # notes-19 adds the one-shot output-language script mismatch retry (CONVERSATION_NOTES_LANGUAGE_RETRY_ENABLED) in
@@ -62,6 +63,7 @@ NOTES_PROMPT_VERSION = 'notes-21'
 # Unchanged notes-4 checkpoints are filtered locally, not invalidated by the
 # quality prompt. Retain the earlier unscaled notes-3 alias.
 NOTES_REUSABLE_PREVIOUS_VERSIONS = (
+    'notes-21',
     'notes-20',
     'notes-19',
     'notes-18',
@@ -81,12 +83,13 @@ NOTES_REUSABLE_PREVIOUS_VERSIONS = (
     'notes-4',
 )
 NOTES_UNSCALED_PREVIOUS_VERSION = 'notes-3'
-L1_PROMPT_VERSION = 'l1-3'
+L1_PROMPT_VERSION = 'l1-4'
+# l1-4 bounds long L1 source text at 24k chars while keeping <=24k inputs identical; keep earlier checkpoints reusable.
 # l1-2 adds the joke, self-introduction, insurance and name rules (MEMORY_BIOGRAPHY_GUARD_ENABLED). They govern new
 # extractions only: a conversation already extracted under l1-1 from identical input is not re-bought.
 # l1-3 adds the unlabelled-owner prompt (MEMORY_L1_OWNER_INFERENCE_ENABLED, default on). The owner-labelled prompt is
 # unchanged, so l1-2 and l1-1 checkpoints for identical inputs stay reusable.
-L1_REUSABLE_PREVIOUS_VERSIONS = ('l1-2', 'l1-1')
+L1_REUSABLE_PREVIOUS_VERSIONS = ('l1-3', 'l1-2', 'l1-1')
 
 PROMPT_VERSIONS: dict[str, str] = {
     'notes': NOTES_PROMPT_VERSION,

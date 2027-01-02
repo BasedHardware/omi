@@ -344,14 +344,22 @@ def build_conversation_prompt_prefix(
     # Apps and memory extraction share one context block. Reserve space for
     # the surrounding evidence before selecting turns, without parsing user text.
     context = '\n\n'.join(context_parts)
-    turns = getattr(speaker_map, 'compact_turns', None)
-    turns_match_transcript = bool(turns) and transcript == render_turns(turns)
+    raw_turns = getattr(speaker_map, 'compact_turns', None)
+    turns = list(raw_turns) if raw_turns else []
+    rendered_turns = render_turns(turns) if turns else ''
+    turns_match_transcript = bool(turns) and (
+        transcript == rendered_turns or transcript.startswith(rendered_turns + '\n')
+    )
+    trailing_transcript_suffix = transcript[len(rendered_turns) :] if turns_match_transcript else ''
     context_selected_turns = None
     if len(context) > LLM_TEXT_LIMIT and turns_match_transcript:
         metadata = bound_llm_text(context_parts[0], LLM_TEXT_LIMIT // 4)
         photos_block = bound_llm_text('\n\n'.join(context_parts[2:]), LLM_TEXT_LIMIT // 4)
         before = metadata + '\n\nFULL TRANSCRIPT\n'
-        after = '\n\n' + photos_block if photos_block else ''
+        bounded_suffix = (
+            bound_llm_text(trailing_transcript_suffix, LLM_TEXT_LIMIT // 8) if trailing_transcript_suffix else ''
+        )
+        after = bounded_suffix + ('\n\n' + photos_block if photos_block else '')
         context_selected_turns = bounded_turns(turns, LLM_TEXT_LIMIT - len(before) - len(after))
         context = before + render_turns(context_selected_turns) + after
 
@@ -405,10 +413,15 @@ def build_conversation_prompt_prefix(
                 if isinstance(source_context, dict) and source_context.get('notes'):
                     source_context['notes'] = bound_llm_text(source_context['notes'], LLM_TEXT_LIMIT // 8)
             shaped_header = json.dumps(evidence, ensure_ascii=False) + '\nFULL TRANSCRIPT\n'
-            transcript_budget = LLM_TEXT_LIMIT - len(shaped_header)
+            bounded_suffix = (
+                bound_llm_text(trailing_transcript_suffix.rstrip(), LLM_TEXT_LIMIT // 8)
+                if trailing_transcript_suffix
+                else ''
+            )
+            transcript_budget = LLM_TEXT_LIMIT - len(shaped_header) - len(bounded_suffix)
             if turns_match_transcript and transcript_budget > 0:
                 shaped_selected_turns = bounded_turns(turns, transcript_budget)
-                shaped_transcript = render_turns(shaped_selected_turns)
+                shaped_transcript = render_turns(shaped_selected_turns) + bounded_suffix
                 shaped_context = shaped_header + shaped_transcript
             elif transcript_budget > 0:
                 shaped_context = shaped_header + bound_llm_text(shaped_transcript, transcript_budget)
