@@ -212,14 +212,12 @@ the Go fact workerd claims: `open`, or `words_saved` when the row was sealed bef
 words outrank `open`. Words landing on a reopened row await the seal. Python still seals a marked row that never
 registered audio and repairs failed uploads.
 
-Every 5s workerd claims up to 8 batches of 16 due rows, active ones (empty `recordings.reason`) first. `held` and
-`missing` back off 15m, 1h, 6h; `partial` 6h; non-Go owners 24h. A newer fact ends the wait. A stopped `batch_live_v1`
-row with no content, a readable transcript decoding to an empty list and no [audio or batch
-evidence](changes/2027-01-02-go-sealer-queue-no-audio-and-held-backoff.md) (`record_upload_revision`,
-`record_upload_sessions` and others) ends `no_audio`; else, without a valid tail, it stays `missing`. `no_audio` is
-Firestore `completed`, `has_content: false`, `record_transcription_empty: true`, and Postgres `deadline_at` NULL; V3
-recognizes it. A legal hold, cloud sync off, migration or stopped builder mid-recording holds the row unsealed; Python
-never takes it back. It resumes after the block; deletion ends it as `erased`.
+Every 5s workerd claims up to 8×16 due rows, active (`reason=''`) first; `held`/`missing` back off 15m/1h/6h, `partial`
+6h, non-Go 24h (new facts reset). Stopped `batch_live_v1` rows with no content, readable empty transcript and no
+[audio/batch evidence](changes/2027-01-02-go-sealer-queue-no-audio-and-held-backoff.md) (empty `record_upload_sessions`,
+even with `record_upload_revision`) end `no_audio` (`completed`, `has_content: false`, `record_transcription_empty:
+true`, `deadline_at` NULL; V3 recognizes it); else without a tail they stay `missing`. Mid-recording blocks hold
+unsealed (Python never retakes); deletion ends `erased`.
 
 ## Record drain pacing
 

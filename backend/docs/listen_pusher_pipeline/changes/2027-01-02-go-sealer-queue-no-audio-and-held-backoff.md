@@ -29,9 +29,13 @@ A pass stops early after a short claim, at shutdown, or when Kubernetes cannot l
 
 ## What counts as audio evidence
 
-Observed bytes, `audio_files`, `audio_bytes`, `server_batch_audio_received`, archive bounds, `record_upload_revision`, `record_upload_sessions`, a phone WAL handoff or a Go upload. Any of these prevents `no_audio`, and so do words, an unreadable transcript or other content such as photos. Without a valid audio tail the recording then stays `missing`. With one it takes the normal `waiting`, `partial` or `sealed` path.
+Observed bytes, `audio_files`, `audio_bytes`, `server_batch_audio_received`, archive bounds, an undrained or abandoned upload session (`record_upload_sessions`), a phone WAL handoff or a Go upload. Any of these prevents `no_audio`, and so do words, an unreadable transcript or other content such as photos. Without a valid audio tail the recording then stays `missing`. With one it takes the normal `waiting`, `partial` or `sealed` path.
 
-Registering an upload raises `record_upload_revision`, and for a recording marked at creation that registration is also what queues it for Go. Such a recording therefore stays `missing`, looked at every 6 hours at most, even if no frame followed. Today only an imported recording that never registered an upload can end as `no_audio`.
+A creation-marked recording that registered an upload (`record_upload_revision >= 1`), drained cleanly (`record_upload_sessions` empty) and never received audio or words ends as `no_audio` once the producer is proven gone (`p.stopped` and grace passed).
+
+## Observability
+
+The sampler leader exports `omi_go_batch_recordings_active_overdue` and `omi_go_batch_recordings_active_overdue_oldest_seconds` every 30 seconds (5-second query timeout; series disappear after 3 minutes without a sample).
 
 ## Rollout
 

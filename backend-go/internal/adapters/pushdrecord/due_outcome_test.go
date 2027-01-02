@@ -10,11 +10,12 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 )
 
-// A batch recording whose producer is gone and never registered an upload.
+// A batch recording whose producer drained without sending a frame (record_upload_revision set,
+// record_upload_sessions empty) — the exact shape a creation-marked Go recording leaves behind.
 func emptyBatch(change row) row {
 	f := row{
 		"status": "in_progress", "record_seal_engine": "go", "record_lane_owner": "batch_live_v1", "private_cloud_sync_enabled": true,
-		"server_batch_audio_received": false, "has_content": false, closedField: false, "pod": "gone", "process_started_at": int64(1),
+		"server_batch_audio_received": false, "has_content": false, revisionField: int64(1), closedField: false, sessionsField: row{},
 		"started_at": time.Unix(10, 0), "finished_at": time.Unix(100, 0),
 	}
 	maps.Copy(f, change)
@@ -37,27 +38,27 @@ func TestDueBatchWithoutAudioIsFinal(t *testing.T) {
 		bytes  int64
 		want   string
 	}{
-		"never sent a frame":    {nil, 0, "no_audio"},
-		"completed by producer": {row{"status": "completed"}, 0, "no_audio"},
-		"empty list":            {row{"transcript_segments": []any{}}, 0, "no_audio"},
-		"stored empty":          {row{"transcript_segments": stored("[]", false), "transcript_segments_compressed": true}, 0, "no_audio"},
-		"encrypted empty":       {row{"transcript_segments": stored("[]", true), "transcript_segments_compressed": true}, 0, "no_audio"},
-		"stored words":          {row{"transcript_segments": stored(words, false), "transcript_segments_compressed": true}, 0, "missing"},
-		"encrypted words":       {row{"transcript_segments": stored(words, true), "transcript_segments_compressed": true}, 0, "missing"},
-		"unreadable words":      {row{"transcript_segments": "damaged", "transcript_segments_compressed": true}, 0, "missing"},
-		"offloaded words":       {row{"transcript_segments": row{"format": "parts"}}, 0, "missing"},
-		"words":                 {row{"transcript_segments": []any{row{"text": "hello"}}}, 0, "missing"},
-		"words in parts":        {row{"transcript_parts_present": true}, 0, "missing"},
-		"observed bytes":        {nil, 1, "missing"},
-		"manifest":              {row{"audio_files": []any{row{"id": "audio"}}}, 0, "missing"},
-		"registered upload":     {row{revisionField: int64(1)}, 0, "missing"},
-		"abandoned upload":      {row{sessionsField: row{"one": row{"pod": "gone", "process_started_at": int64(12)}}}, 0, "missing"},
-		"first frame":           {row{"server_batch_audio_received": true}, 0, "missing"},
-		"archive bounds":        {row{"server_batch_audio_end": int64(100)}, 0, "missing"},
-		"document bytes":        {row{"audio_bytes": int64(1)}, 0, "missing"},
-		"phone copy":            {row{"record_wal_handoff_present": true}, 0, "missing"},
-		"Go upload":             {row{"sync_batch_session_id": "session"}, 0, "missing"},
-		"other content":         {row{"status": "completed", "has_content": true}, 0, "missing"},
+		"never sent a frame":      {nil, 0, "no_audio"},
+		"never registered upload": {row{revisionField: nil, "pod": "gone", "process_started_at": int64(1)}, 0, "no_audio"},
+		"completed by producer":   {row{"status": "completed"}, 0, "no_audio"},
+		"empty list":              {row{"transcript_segments": []any{}}, 0, "no_audio"},
+		"stored empty":            {row{"transcript_segments": stored("[]", false), "transcript_segments_compressed": true}, 0, "no_audio"},
+		"encrypted empty":         {row{"transcript_segments": stored("[]", true), "transcript_segments_compressed": true}, 0, "no_audio"},
+		"stored words":            {row{"transcript_segments": stored(words, false), "transcript_segments_compressed": true}, 0, "missing"},
+		"encrypted words":         {row{"transcript_segments": stored(words, true), "transcript_segments_compressed": true}, 0, "missing"},
+		"unreadable words":        {row{"transcript_segments": "damaged", "transcript_segments_compressed": true}, 0, "missing"},
+		"offloaded words":         {row{"transcript_segments": row{"format": "parts"}}, 0, "missing"},
+		"words":                   {row{"transcript_segments": []any{row{"text": "hello"}}}, 0, "missing"},
+		"words in parts":          {row{"transcript_parts_present": true}, 0, "missing"},
+		"observed bytes":          {nil, 1, "missing"},
+		"manifest":                {row{"audio_files": []any{row{"id": "audio"}}}, 0, "missing"},
+		"abandoned upload":        {row{sessionsField: row{"one": row{"pod": "gone", "process_started_at": int64(12)}}}, 0, "missing"},
+		"first frame":             {row{"server_batch_audio_received": true}, 0, "missing"},
+		"archive bounds":          {row{"server_batch_audio_end": int64(100)}, 0, "missing"},
+		"document bytes":          {row{"audio_bytes": int64(1)}, 0, "missing"},
+		"phone copy":              {row{"record_wal_handoff_present": true}, 0, "missing"},
+		"Go upload":               {row{"sync_batch_session_id": "session"}, 0, "missing"},
+		"other content":           {row{"status": "completed", "has_content": true}, 0, "missing"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b, s := recordBench(t)

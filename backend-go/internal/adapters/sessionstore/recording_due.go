@@ -22,6 +22,23 @@ type DueRecording struct {
 	Reason                         string // Why an earlier pass deferred the row. Empty when it is active.
 }
 
+// RecordingDueSample counts active overdue Go recordings and the age of the oldest one.
+type RecordingDueSample struct {
+	ActiveOverdue int64
+	OldestSeconds float64
+}
+
+// ActiveOverdueRecordings counts active overdue Go rows (reason=”) and the age in seconds
+// since deadline_at of the oldest one (0 when none is overdue). Uses recordings_due.
+func (s *Store) ActiveOverdueRecordings(ctx context.Context, now time.Time) (RecordingDueSample, error) {
+	var sample RecordingDueSample
+	err := s.pool.QueryRow(ctx, `SELECT count(*), COALESCE(GREATEST(extract(epoch FROM $1::timestamptz-min(deadline_at)),0),0)::float8
+ FROM recordings
+ WHERE deadline_at IS NOT NULL AND deadline_at<=$1
+ AND engine='go' AND state IN ('open','sealed','words_saved') AND reason=''`, now).Scan(&sample.ActiveOverdue, &sample.OldestSeconds)
+	return sample, err
+}
+
 // ClaimRecordings uses recordings_due. A lost worker merely delays the next turn.
 // Deferred rows only fill what active rows leave, so they never hold one back.
 func (s *Store) ClaimRecordings(ctx context.Context) ([]DueRecording, error) {
