@@ -21,6 +21,7 @@ import android.bluetooth.BluetoothGattService
 import android.content.*
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -232,12 +233,21 @@ class OmiBleForegroundService : Service() {
         }
     }
     // Main thread, like every read and write of these two.
-    private val networkWatch by lazy {
-        BleNetworkWatch(getSystemService(ConnectivityManager::class.java), handler) { available ->
-            if (available) retryServer() else reconcileUnattendedCapture()
+    private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
+    private var online = false
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            if (isDestroying) return
+            online = true
+            retryServer()
+        }
+
+        override fun onLost(network: Network) {
+            if (isDestroying) return
+            online = false
+            reconcileUnattendedCapture()
         }
     }
-    private val online get() = networkWatch.online
     private var serverUnreachable = false
     private val alarms by lazy { getSystemService(AlarmManager::class.java) }
     private val retryServerAlarm by lazy {
@@ -322,6 +332,8 @@ class OmiBleForegroundService : Service() {
 
             if (services.isEmpty()) {
                 Log.w(TAG, "No services discovered for $addr")
+            } else {
+                managed.retryCount = 0
             }
             val readDiagnostics = { readFirmwareDiagnosticsIfDue(addr) }
 
@@ -331,7 +343,6 @@ class OmiBleForegroundService : Service() {
                     val bonded = result.getOrDefault(false)
                     Log.i(TAG, "Bond result for $addr: $bonded")
                     if (bonded) {
-                        managed.retryCount = 0
                         managed.requiresBond = false
                     }
                     requestMtuThenNotifyReady(addr, gatt, services, readDiagnostics)
@@ -773,7 +784,11 @@ class OmiBleForegroundService : Service() {
         // Discovery retirements take precedence and never spend the CCCD budget.
         val cccdTimeout = status == OmiBleManager.CCCD_TIMEOUT_STATUS
         val base = if (cccdTimeout) RECONNECT_DELAY_MS
-            else bleManager.discoveryReconnectPolicy.ordinaryDelayMs(managed.retryCount + 1)
+            else bleManager.discoveryReconnectPolicy.ordinaryDelayMs(
+                attempt = managed.retryCount + 1,
+                established = managed.currentAttemptEstablished,
+                status = status,
+            )
         val delayMs = discoveryBackoffMs
             ?: bleManager.cccdReconnectPolicy.reconnectDelay(addr, cccdTimeout, base)
             ?: return false
@@ -946,7 +961,14 @@ class OmiBleForegroundService : Service() {
         )
         registerReceiver(powerReceiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED), RECEIVER_NOT_EXPORTED)
         registerReceiver(retryServerReceiver, IntentFilter(ACTION_RETRY_SERVER), RECEIVER_NOT_EXPORTED)
-        networkWatch.start()
+        connectivity?.let { manager ->
+            online = manager.activeNetwork != null
+            try {
+                manager.registerDefaultNetworkCallback(networkCallback, handler)
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "Network watch unavailable", e)
+            }
+        }
         bleManager.connectionListener = connectionListener
         bleManager.characteristicValueListener = object : OmiBleManager.CharacteristicValueListener {
             override fun onCharacteristicValue(
@@ -1070,7 +1092,11 @@ class OmiBleForegroundService : Service() {
     override fun onDestroy() {
         Log.d(TAG, "Service destroying")
         isDestroying = true
-        networkWatch.stop()
+        try {
+            connectivity?.unregisterNetworkCallback(networkCallback)
+        } catch (_: RuntimeException) {
+            // Registration may have been refused.
+        }
         if (serverUnreachable) alarms.cancel(retryServerAlarm)
         backgroundAudioStreamer.stop("service_destroyed")
         batchAudioWriter.stop("service_destroyed")

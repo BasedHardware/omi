@@ -149,7 +149,7 @@ torch allocator cap. It is a child like the pumps: its exit replaces the pod,
 and the pod's `/health`, `/ready` and `/metrics` (`omi_diarizer_request*`,
 `worker_process` = the process count) include it, so the pod enters the
 `<release>-live-embedding` Service only after the model loads. On SIGTERM it
-keeps serving for 25 s before its own graceful stop, while endpoint removal
+keeps serving for 16 s before its own graceful stop, while endpoint removal
 propagates. The dev L4 bench (Bench B, 2026-12-17) measured batch throughput
 -0.90% and embedding p95 125-128 ms at 6 req/s beside two stock pumps. The
 diarizer release's `liveEmbeddingL4.percent` moves callers. Rollback is that

@@ -90,7 +90,7 @@ def test_sigterm_reaches_the_server_only_after_its_drain():
 
 
 def test_production_drain_outlasts_neg_detach_and_the_gateway_policy_drains_connections():
-    assert runtime.LIVE_EMBEDDING_DRAIN_SECONDS == 25.0
+    assert runtime.LIVE_EMBEDDING_DRAIN_SECONDS == 16.0
     assert runtime.LIVE_EMBEDDING_DRAIN_SECONDS >= 13  # NEG detach measured at up to 12.5s.
     assert runtime.LIVE_EMBEDDING_DRAIN_SECONDS + 30 <= 480  # Uvicorn's graceful drain fits the pod grace.
     chart = BACKEND_DIR / 'charts' / 'batch-pipeline-worker'

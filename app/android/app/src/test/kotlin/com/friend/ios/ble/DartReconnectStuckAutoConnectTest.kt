@@ -8,6 +8,7 @@ import android.bluetooth.BluetoothGattCallback
 import android.content.Context
 import android.content.Intent
 import android.os.Looper
+import com.friend.ios.BleService
 import java.time.Duration
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -175,11 +176,23 @@ class DartReconnectStuckAutoConnectTest {
             gatt = manager.connectedGatts.getValue(address)
         }
 
+        // An established drop (non-133) re-parks at 3 s instead of inheriting the 60 s failure backoff.
         listener.onGattConnected(address, gatt)
-        main.idleFor(Duration.ofSeconds(60))
         listener.onGattDisconnected(address, gatt.hashCode(), 8)
         main.idleFor(Duration.ofSeconds(3))
-        assertNotSame(gatt, manager.connectedGatts.getValue(address))
+        val afterEstablishedDrop = manager.connectedGatts.getValue(address)
+        assertNotSame(gatt, afterEstablishedDrop)
+
+        // Successful non-empty GATT discovery resets retryCount immediately without waiting 60 s.
+        listener.onGattConnected(address, afterEstablishedDrop)
+        listener.onGattServicesDiscovered(
+            address,
+            afterEstablishedDrop,
+            listOf(BleService(uuid = "19b10000-e8f2-537e-4f6c-d104768a1214", characteristicUuids = emptyList())),
+        )
+        listener.onGattDisconnected(address, afterEstablishedDrop.hashCode(), 133)
+        main.idleFor(Duration.ofSeconds(3))
+        assertNotSame(afterEstablishedDrop, manager.connectedGatts.getValue(address))
     }
 
     @Test fun `Dart reconnect starts immediately during retry backoff`() {
