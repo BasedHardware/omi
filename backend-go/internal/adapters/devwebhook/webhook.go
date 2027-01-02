@@ -206,6 +206,10 @@ func (w *Webhooks) Audio(ctx context.Context, uid string, item pushd.AudioItem) 
 		return err
 	}
 	defer unlock()
+	return w.sendAudioChunks(ctx, uid, target, item)
+}
+
+func (w *Webhooks) sendAudioChunks(ctx context.Context, uid, target string, item pushd.AudioItem) error {
 	chunk := max(item.SampleRate, 1) * 2
 	hadFailure := false
 	anySucceeded := false
