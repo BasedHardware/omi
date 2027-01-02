@@ -60,6 +60,7 @@ from config.pusher_creator_filter import creator_filter_first_enabled
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversations import get_conversations
 from database._client import db as firestore_db
+from utils.async_tasks import gather_safe
 from utils.memory.memory_service import MemoryService
 from database.redis_db import (
     get_app_cache_by_id,
@@ -1322,7 +1323,6 @@ def update_personas_async(uid: str):
     if not can_update_persona(uid):
         logger.info(f"[PERSONAS] Rate limited - uid={uid} already updated today")
         return
-
     logger.info(f"[PERSONAS] Starting persona updates in background thread for uid={uid}")
     personas = get_omi_personas_by_uid_db(uid)
     if personas:
@@ -1333,17 +1333,15 @@ def update_personas_async(uid: str):
 
         async def _batch():
             # Read once, before anything is generated: a failed read then costs no generation and not the day.
-            private = any(
-                persona.get('private_sources') != 'public_only' and _prompt_is_refreshed(persona)
-                for persona in personas
-            )
+            private = any(p.get('private_sources') != 'public_only' and _prompt_is_refreshed(p) for p in personas)
             try:
                 recent = await _recent_conversations(uid) if private else None
             except ConversationMarkersUnavailable:
                 await run_blocking(db_executor, clear_persona_update_timestamp, uid, mark)
                 logger.warning(f"[PERSONAS] Conversations could not be read for uid={uid}")
                 return
-            await asyncio.gather(*[update_persona_prompt(persona, recent=recent) for persona in personas])
+            updates = (update_persona_prompt(p, recent=recent) for p in personas)
+            await gather_safe(*updates, label='persona_refresh', max_concurrency=4)
 
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
