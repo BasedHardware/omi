@@ -2401,3 +2401,31 @@ def test_go_audio_age_does_not_need_a_task_and_share_covers_both_savers():
         share = rules['omi-go-session-audio-unsaved-share']['data'][0]['model']['expr']
         assert share.count('job="go-playback-saver"') == share.count('cluster="__run__"') == 3
         assert '>= 100' in share
+
+
+def test_live_translation_failure_rate_pages_on_the_dashboard_population():
+    for rules in _all_rule_exports().values():
+        rule = rules['omi-live-translation-failure-rate']
+        query, threshold, reduce = rule['data']
+        assert query['datasourceUid'] == 'gmp-cloud-run'
+        assert query['relativeTimeRange']['from'] == 86400
+        # Success and failure counters have distinct labels. Union before summing
+        # keeps either side alone and leaves the denominator absent if both vanish.
+        scope = (
+            '{project_id="based-hardware",cluster=~"prod-omi-gke|__run__",'
+            'job=~"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics"}'
+        )
+        errors = f'increase(omi_translation_errors_total{scope}[24h])'
+        successes = f'increase(omi_translation_requests_total{scope}[24h])'
+        assert query['model']['expr'] == f'(sum({errors}) or vector(0)) / clamp_min(sum({successes} or {errors}), 1)'
+        assert threshold['model']['expression'] == '$A > 0.005'
+        assert reduce['model']['expression'] == threshold['refId']
+        assert rule['condition'] == reduce['refId']
+        assert rule['noDataState'] == 'NoData'
+        assert not rule['isPaused']
+        assert rule['labels']['tier'] == 'page'
+        assert not rule['notification_settings'].get('mute_time_intervals')
+        assert (
+            rule['notification_settings']['receiver']
+            == rules['omi-slo-live-warning']['notification_settings']['receiver']
+        )

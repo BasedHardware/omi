@@ -62,6 +62,7 @@ overlay:
       values_file: backend/charts/parakeet/prod_omi_parakeet_lid_values.yaml
     backend-listen:
       env:
+        TRANSLATION_ONDEMAND_DEADLINE_SECONDS: {value: '10', category: rollout}
         GO_RECORDING_STATE_READS: {value: 'true', category: ops_kill}
         GO_OWNER_RETRY: {value: 'true', category: ops_kill}
         GO_RECORD_SEAL: {value: 'true', category: ops_kill}
