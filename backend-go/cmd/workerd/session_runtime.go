@@ -88,6 +88,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	store.Copies = objects
 	configureRecording(startup, cfg, store, objects, logger)
 	store.RegisterFinalTry(registry)
+	store.ObserveNoWords = noWordsLogger(logger, []byte(s.edgeKey), clock.System{})
 	ops, intakes, invalid, steps, paidReleases := registerSessionMetrics(registry, store)
 	sampler, ages, custodyFailures, err := registerSamplers(registry, store, cfg)
 	if err != nil {

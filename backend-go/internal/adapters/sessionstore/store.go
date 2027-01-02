@@ -64,6 +64,8 @@ type Store struct {
 	ObserveCompleted func(outcome string, count int)
 	observeRoute     func(session.Route, string)
 	observeHandover  func(string)
+	// ObserveNoWords runs only after a no_words transition commits. The boolean means a retry was queued.
+	ObserveNoWords func(session.Chunk, bool)
 	// observeInterrupted counts granted chunks that ended without a transcript.
 	observeInterrupted func(route session.Route, cause VendorFailure, outcome string, count int)
 	// observeAudioEvent counts audio seconds per committed transition (RegisterAudioEvents).

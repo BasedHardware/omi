@@ -604,6 +604,12 @@ compute reports. Expiry and privacy fences can also reduce depth.
 `omi_go_batch_interrupted_chunks_total{route,cause,outcome}` counts vendor sends
 without a transcript and grants whose worker was lost. `outcome="failed"` is a
 chunk with no attempt or resend left; its row keeps the cause as `failure_reason`.
+For its `no_words` cause, workerd logs `go_batch_no_words` after a committed retry or failure.
+This includes unusable replies. Empty GPU handovers handled separately bypass this counter and log.
+`piece_id` is a keyed pseudonym that changes at midnight UTC and when the edge key changes.
+`vendor_order` describes routing through this attempt. It cannot establish who replied or billed.
+`source_seconds` covers the whole piece. `heard` and `speech_seconds` describe measured voice activity
+and are null when evidence is missing, including full-piece fallbacks.
 `omi_session_vendor_deletion_checks_total{stage,outcome}` counts the deletion checks
 around each vendor send. `send_blocked` is speech of a deleted card that is not cut from
 its recording yet, `span_overlap` a chunk that a cut covers in part, `span_unknown` a cut
