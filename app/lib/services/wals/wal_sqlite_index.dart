@@ -279,8 +279,6 @@ WalSqliteCommit walSqliteCommitSync(String path, List<Object?> changePairs, List
 /// One custody shadow pass (SCA-9544); null when the store is not the index or the shadow is off.
 CustodyShadowReport? walSqliteCustodyShadowSync(String path,
     {required bool? on, required String? owner, required Set<String> pairedDevices, required bool takeCounts}) {
-  // omi-perf-allow: sync-file-io -- runs in a wal_sqlite isolate.
-  if (!File(path).existsSync()) return null;
   return withWalSqliteStore(path, (store) {
     if (!store.authoritative) return null;
     if (on != null) store.setCustodyShadow(on: on);
