@@ -620,67 +620,68 @@ static bool push_to_gatt(struct bt_conn *conn)
 #define OPUS_PADDED_LENGTH 80
 #define MAX_WRITE_SIZE 440
 static uint8_t storage_temp_data[MAX_WRITE_SIZE];
-static uint32_t offset = 0;
 static uint16_t buffer_offset = 0;
-// bool write_to_storage(void)
-// {
-//     if (!load_tx_frame())
-//     {
-//         return false;
-//     }
 
-//     uint8_t *buffer = tx_buffer+2;
-//     const uint32_t packet_size = tx_buffer_size;
-//     //load into write at 400 bytes at a time. is faster
-//     memcpy(storage_temp_data + OPUS_PREFIX_LENGTH + buffer_offset, buffer, packet_size);
-//     storage_temp_data[buffer_offset] = (uint8_t)tx_buffer_size;
+/* A short append owns the buffer until its suffix has been accepted. */
+static uint32_t storage_accepted;
 
-//     buffer_offset = buffer_offset+OPUS_PADDED_LENGTH;
-//     if(buffer_offset >= OPUS_PADDED_LENGTH*5) {
-//     uint8_t *write_ptr = (uint8_t*)storage_temp_data;
-//     write_to_file(write_ptr,OPUS_PADDED_LENGTH*5);
+/* Called under write_sdcard_mutex when the backing file has been removed. */
+void storage_reset_pending_append(void)
+{
+    /* DELETE also runs after normal sync. Only a suffix whose prefix
+     * belonged to the removed file is invalid. Unwritten frames were
+     * never part of the phone's transfer. Scrub stale record padding. */
+    if (storage_accepted != 0) {
+        buffer_offset = 0;
+        storage_accepted = 0;
+    }
+    memset(storage_temp_data + buffer_offset, 0, MAX_WRITE_SIZE - buffer_offset);
+}
 
-//     buffer_offset = 0;
-//     }
+static bool flush_storage_record(void)
+{
+    uint32_t accepted;
+    int rc = write_to_file(storage_temp_data + storage_accepted, MAX_WRITE_SIZE - storage_accepted, &accepted);
+    storage_accepted += accepted;
+    if (storage_accepted == MAX_WRITE_SIZE) {
+        /* A failed close is ambiguous. Never append the same bytes twice. */
+        storage_accepted = 0;
+        buffer_offset = 0;
+    }
+    if (rc < 0) {
+        LOG_ERR("SD record append failed: %d", rc);
+        return false;
+    }
+    return true;
+}
 
-//     return true;
-// }
-// for improving ble bandwidth
 bool write_to_storage(void)
-{ // max possible packing
+{
+    if (buffer_offset == MAX_WRITE_SIZE && !flush_storage_record()) {
+        return false;
+    }
     if (!load_tx_frame()) {
         return false;
     }
 
     uint8_t *buffer = tx_buffer + 2;
     uint8_t packet_size = (uint8_t) (tx_buffer_size + OPUS_PREFIX_LENGTH);
-
-    // buffer_offset = buffer_offset+amount_to_fill;
-    // check if adding the new packet will cause a overflow
     if (buffer_offset + packet_size > MAX_WRITE_SIZE - 1) {
-
         storage_temp_data[buffer_offset] = tx_buffer_size;
-        uint8_t *write_ptr = storage_temp_data;
-        write_to_file(write_ptr, MAX_WRITE_SIZE);
-
-        buffer_offset = packet_size;
-        storage_temp_data[0] = tx_buffer_size;
-        memcpy(storage_temp_data + 1, buffer, tx_buffer_size);
-
-    } else if (buffer_offset + packet_size == MAX_WRITE_SIZE - 1) { // exact frame needed
-        storage_temp_data[buffer_offset] = tx_buffer_size;
-        memcpy(storage_temp_data + buffer_offset + 1, buffer, tx_buffer_size);
-        buffer_offset = 0;
-        uint8_t *write_ptr = (uint8_t *) storage_temp_data;
-        write_to_file(write_ptr, MAX_WRITE_SIZE);
-
-    } else {
-        storage_temp_data[buffer_offset] = tx_buffer_size;
-        memcpy(storage_temp_data + buffer_offset + 1, buffer, tx_buffer_size);
-        buffer_offset = buffer_offset + packet_size;
+        buffer_offset = MAX_WRITE_SIZE;
+        if (!flush_storage_record()) {
+            return false;
+        }
     }
 
+    storage_temp_data[buffer_offset] = tx_buffer_size;
+    memcpy(storage_temp_data + buffer_offset + 1, buffer, tx_buffer_size);
+    buffer_offset += packet_size;
     consume_tx_frame();
+    if (buffer_offset == MAX_WRITE_SIZE - 1) {
+        buffer_offset = MAX_WRITE_SIZE;
+        return flush_storage_record();
+    }
     return true;
 }
 
@@ -895,6 +896,9 @@ int broadcast_audio_packets(uint8_t *buffer, size_t size)
     }
 
     if (retry_count >= max_retries) {
+        /* A failed SD append can leave the queue full. A failed put
+         * must still wake the consumer so it can retry after recovery. */
+        k_sem_give(&pusher_wake_sem);
         LOG_ERR("Failed to write to tx queue after %d retries", max_retries);
         return -1;
     }
