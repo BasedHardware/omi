@@ -5607,7 +5607,7 @@
     "pairingBluetoothUnavailableTitle": "Bluetooth niedostępny",
     "setupGetOmiDevice": "Kup Omi",
     "pairingErrorTryAgain": "Nie udało się połączyć. Spróbujmy jeszcze raz.",
-    "sharedTasksNeedPlan": "These shared tasks need a paid plan.",
-    "sharedTasksAlreadySaved": "You've already added these tasks to your list.",
-    "sharedTasksOwnShare": "You can't add tasks you shared yourself."
+    "sharedTasksNeedPlan": "Te udostępnione zadania wymagają płatnego planu.",
+    "sharedTasksAlreadySaved": "Te zadania masz już na swojej liście.",
+    "sharedTasksOwnShare": "Nie możesz dodać zadań udostępnionych przez siebie."
 }

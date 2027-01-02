@@ -5572,7 +5572,7 @@
     "pairingBluetoothUnavailableTitle": "Bluetooth tidak tersedia",
     "setupGetOmiDevice": "Dapatkan Omi",
     "pairingErrorTryAgain": "Kami tidak dapat menyambung. Mari cuba lagi.",
-    "sharedTasksNeedPlan": "These shared tasks need a paid plan.",
-    "sharedTasksAlreadySaved": "You've already added these tasks to your list.",
-    "sharedTasksOwnShare": "You can't add tasks you shared yourself."
+    "sharedTasksNeedPlan": "Tugas yang dikongsi ini memerlukan pelan berbayar.",
+    "sharedTasksAlreadySaved": "Anda sudah menambahkan tugas-tugas ini ke senarai anda.",
+    "sharedTasksOwnShare": "Anda tidak boleh menambahkan tugas yang anda kongsi sendiri."
 }

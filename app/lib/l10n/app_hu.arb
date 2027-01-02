@@ -5665,7 +5665,7 @@
     "pairingBluetoothUnavailableTitle": "A Bluetooth nem érhető el",
     "setupGetOmiDevice": "Omi beszerzése",
     "pairingErrorTryAgain": "Nem sikerült csatlakozni. Próbáljuk újra.",
-    "sharedTasksNeedPlan": "These shared tasks need a paid plan.",
-    "sharedTasksAlreadySaved": "You've already added these tasks to your list.",
-    "sharedTasksOwnShare": "You can't add tasks you shared yourself."
+    "sharedTasksNeedPlan": "Ezekhez a megosztott feladatokhoz fizetős csomag szükséges.",
+    "sharedTasksAlreadySaved": "Már hozzáadtad ezeket a feladatokat a listádhoz.",
+    "sharedTasksOwnShare": "Nem adhatod hozzá az általad megosztott feladatokat."
 }

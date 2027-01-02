@@ -5572,7 +5572,7 @@
     "pairingBluetoothUnavailableTitle": "Bluetooth nav pieejams",
     "setupGetOmiDevice": "Iegādājieties Omi",
     "pairingErrorTryAgain": "Neizdevās savienoties. Mēģināsim vēlreiz.",
-    "sharedTasksNeedPlan": "These shared tasks need a paid plan.",
-    "sharedTasksAlreadySaved": "You've already added these tasks to your list.",
-    "sharedTasksOwnShare": "You can't add tasks you shared yourself."
+    "sharedTasksNeedPlan": "Šiem kopīgotajiem uzdevumiem ir nepieciešams maksas plāns.",
+    "sharedTasksAlreadySaved": "Jūs jau pievienojāt šos uzdevumus savam sarakstam.",
+    "sharedTasksOwnShare": "Jūs nevarat pievienot savus kopīgotos uzdevumus."
 }

@@ -5572,7 +5572,7 @@
     "pairingBluetoothUnavailableTitle": "Bluetooth không khả dụng",
     "setupGetOmiDevice": "Mua Omi",
     "pairingErrorTryAgain": "Không thể kết nối. Cùng thử lại nhé.",
-    "sharedTasksNeedPlan": "These shared tasks need a paid plan.",
-    "sharedTasksAlreadySaved": "You've already added these tasks to your list.",
-    "sharedTasksOwnShare": "You can't add tasks you shared yourself."
+    "sharedTasksNeedPlan": "Các nhiệm vụ được chia sẻ này cần gói trả phí.",
+    "sharedTasksAlreadySaved": "Bạn đã thêm các nhiệm vụ này vào danh sách rồi.",
+    "sharedTasksOwnShare": "Bạn không thể thêm các nhiệm vụ do chính bạn chia sẻ."
 }

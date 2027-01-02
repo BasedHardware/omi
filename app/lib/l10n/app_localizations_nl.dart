@@ -18781,11 +18781,11 @@ class AppLocalizationsNl extends AppLocalizations {
   String get pairingErrorTryAgain => 'We konden geen verbinding maken. Laten we het opnieuw proberen.';
 
   @override
-  String get sharedTasksNeedPlan => 'These shared tasks need a paid plan.';
+  String get sharedTasksNeedPlan => 'Voor deze gedeelde taken heb je een betaald abonnement nodig.';
 
   @override
-  String get sharedTasksAlreadySaved => 'You\'ve already added these tasks to your list.';
+  String get sharedTasksAlreadySaved => 'Je hebt deze taken al aan je lijst toegevoegd.';
 
   @override
-  String get sharedTasksOwnShare => 'You can\'t add tasks you shared yourself.';
+  String get sharedTasksOwnShare => 'Je kunt geen taken toevoegen die je zelf hebt gedeeld.';
 }

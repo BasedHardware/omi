@@ -5572,7 +5572,7 @@
     "pairingBluetoothUnavailableTitle": "Bluetooth nedostupný",
     "setupGetOmiDevice": "Zakúpiť Omi",
     "pairingErrorTryAgain": "Nepodarilo sa pripojiť. Skúsime to znova.",
-    "sharedTasksNeedPlan": "These shared tasks need a paid plan.",
-    "sharedTasksAlreadySaved": "You've already added these tasks to your list.",
-    "sharedTasksOwnShare": "You can't add tasks you shared yourself."
+    "sharedTasksNeedPlan": "Tieto zdieľané úlohy vyžadujú platený plán.",
+    "sharedTasksAlreadySaved": "Tieto úlohy ste už pridali do svojho zoznamu.",
+    "sharedTasksOwnShare": "Nemôžete pridať úlohy, ktoré ste zdieľali vy."
 }

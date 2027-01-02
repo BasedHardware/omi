@@ -18748,11 +18748,11 @@ class AppLocalizationsLt extends AppLocalizations {
   String get pairingErrorTryAgain => 'Nepavyko prisijungti. Bandykime dar kartą.';
 
   @override
-  String get sharedTasksNeedPlan => 'These shared tasks need a paid plan.';
+  String get sharedTasksNeedPlan => 'Šioms bendrinamoms užduotims reikia mokamo plano.';
 
   @override
-  String get sharedTasksAlreadySaved => 'You\'ve already added these tasks to your list.';
+  String get sharedTasksAlreadySaved => 'Jau pridėjote šias užduotis į savo sąrašą.';
 
   @override
-  String get sharedTasksOwnShare => 'You can\'t add tasks you shared yourself.';
+  String get sharedTasksOwnShare => 'Negalite pridėti užduočių, kuriomis patys pasidalijote.';
 }

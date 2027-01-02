@@ -18746,11 +18746,11 @@ class AppLocalizationsId extends AppLocalizations {
   String get pairingErrorTryAgain => 'Kami tidak dapat terhubung. Mari coba lagi.';
 
   @override
-  String get sharedTasksNeedPlan => 'These shared tasks need a paid plan.';
+  String get sharedTasksNeedPlan => 'Tugas yang dibagikan ini memerlukan paket berbayar.';
 
   @override
-  String get sharedTasksAlreadySaved => 'You\'ve already added these tasks to your list.';
+  String get sharedTasksAlreadySaved => 'Anda sudah menambahkan tugas-tugas ini ke daftar Anda.';
 
   @override
-  String get sharedTasksOwnShare => 'You can\'t add tasks you shared yourself.';
+  String get sharedTasksOwnShare => 'Anda tidak dapat menambahkan tugas yang Anda bagikan sendiri.';
 }

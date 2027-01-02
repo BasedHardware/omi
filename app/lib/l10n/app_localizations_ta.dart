@@ -18878,11 +18878,11 @@ class AppLocalizationsTa extends AppLocalizations {
   String get pairingErrorTryAgain => 'இணைக்க முடியவில்லை. மீண்டும் முயற்சிப்போம்.';
 
   @override
-  String get sharedTasksNeedPlan => 'These shared tasks need a paid plan.';
+  String get sharedTasksNeedPlan => 'இந்தப் பகிரப்பட்ட பணிகளுக்கு கட்டணத் திட்டம் தேவை.';
 
   @override
-  String get sharedTasksAlreadySaved => 'You\'ve already added these tasks to your list.';
+  String get sharedTasksAlreadySaved => 'இந்தப் பணிகளை ஏற்கனவே உங்கள் பட்டியலில் சேர்த்துவிட்டீர்கள்.';
 
   @override
-  String get sharedTasksOwnShare => 'You can\'t add tasks you shared yourself.';
+  String get sharedTasksOwnShare => 'நீங்களே பகிர்ந்த பணிகளைச் சேர்க்க முடியாது.';
 }

@@ -5572,7 +5572,7 @@
     "pairingBluetoothUnavailableTitle": "Bluetooth pole saadaval",
     "setupGetOmiDevice": "Hankige Omi",
     "pairingErrorTryAgain": "Ühendust ei saanud luua. Proovime uuesti.",
-    "sharedTasksNeedPlan": "These shared tasks need a paid plan.",
-    "sharedTasksAlreadySaved": "You've already added these tasks to your list.",
-    "sharedTasksOwnShare": "You can't add tasks you shared yourself."
+    "sharedTasksNeedPlan": "Need jagatud ülesanded nõuavad tasulist paketti.",
+    "sharedTasksAlreadySaved": "Oled need ülesanded juba oma loendisse lisanud.",
+    "sharedTasksOwnShare": "Sa ei saa lisada ülesandeid, mida oled ise jaganud."
 }

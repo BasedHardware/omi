@@ -5572,7 +5572,7 @@
     "pairingBluetoothUnavailableTitle": "Bluetoothを利用できません",
     "setupGetOmiDevice": "Omiを入手",
     "pairingErrorTryAgain": "接続できませんでした。もう一度試しましょう。",
-    "sharedTasksNeedPlan": "These shared tasks need a paid plan.",
-    "sharedTasksAlreadySaved": "You've already added these tasks to your list.",
-    "sharedTasksOwnShare": "You can't add tasks you shared yourself."
+    "sharedTasksNeedPlan": "これらの共有タスクには有料プランが必要です。",
+    "sharedTasksAlreadySaved": "これらのタスクはすでにリストに追加されています。",
+    "sharedTasksOwnShare": "自分で共有したタスクは追加できません。"
 }

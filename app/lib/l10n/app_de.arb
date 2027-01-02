@@ -5572,7 +5572,7 @@
     "pairingBluetoothUnavailableTitle": "Bluetooth nicht verfügbar",
     "setupGetOmiDevice": "Omi kaufen",
     "pairingErrorTryAgain": "Wir konnten keine Verbindung herstellen. Versuchen wir es erneut.",
-    "sharedTasksNeedPlan": "These shared tasks need a paid plan.",
-    "sharedTasksAlreadySaved": "You've already added these tasks to your list.",
-    "sharedTasksOwnShare": "You can't add tasks you shared yourself."
+    "sharedTasksNeedPlan": "Diese geteilten Aufgaben erfordern einen kostenpflichtigen Tarif.",
+    "sharedTasksAlreadySaved": "Sie haben diese Aufgaben bereits zu Ihrer Liste hinzugefügt.",
+    "sharedTasksOwnShare": "Sie können keine Aufgaben hinzufügen, die Sie selbst geteilt haben."
 }

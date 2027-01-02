@@ -13046,7 +13046,7 @@
     "pairingBluetoothUnavailableTitle": "بلوتوث در دسترس نیست",
     "setupGetOmiDevice": "خرید Omi",
     "pairingErrorTryAgain": "اتصال برقرار نشد. دوباره تلاش کنید.",
-    "sharedTasksNeedPlan": "These shared tasks need a paid plan.",
-    "sharedTasksAlreadySaved": "You've already added these tasks to your list.",
-    "sharedTasksOwnShare": "You can't add tasks you shared yourself."
+    "sharedTasksNeedPlan": "برای این وظایف مشترک به طرح پولی نیاز است.",
+    "sharedTasksAlreadySaved": "قبلاً این وظایف را به فهرستتان اضافه کرده‌اید.",
+    "sharedTasksOwnShare": "نمی‌توانید وظایفی را که خودتان به اشتراک گذاشته‌اید اضافه کنید."
 }

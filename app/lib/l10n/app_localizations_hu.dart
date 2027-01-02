@@ -18793,11 +18793,11 @@ class AppLocalizationsHu extends AppLocalizations {
   String get pairingErrorTryAgain => 'Nem sikerült csatlakozni. Próbáljuk újra.';
 
   @override
-  String get sharedTasksNeedPlan => 'These shared tasks need a paid plan.';
+  String get sharedTasksNeedPlan => 'Ezekhez a megosztott feladatokhoz fizetős csomag szükséges.';
 
   @override
-  String get sharedTasksAlreadySaved => 'You\'ve already added these tasks to your list.';
+  String get sharedTasksAlreadySaved => 'Már hozzáadtad ezeket a feladatokat a listádhoz.';
 
   @override
-  String get sharedTasksOwnShare => 'You can\'t add tasks you shared yourself.';
+  String get sharedTasksOwnShare => 'Nem adhatod hozzá az általad megosztott feladatokat.';
 }

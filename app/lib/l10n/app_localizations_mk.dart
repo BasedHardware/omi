@@ -18798,11 +18798,11 @@ class AppLocalizationsMk extends AppLocalizations {
   String get pairingErrorTryAgain => 'Не успеавме да се поврземе. Да пробаме повторно.';
 
   @override
-  String get sharedTasksNeedPlan => 'These shared tasks need a paid plan.';
+  String get sharedTasksNeedPlan => 'За овие споделени задачи е потребен платен план.';
 
   @override
-  String get sharedTasksAlreadySaved => 'You\'ve already added these tasks to your list.';
+  String get sharedTasksAlreadySaved => 'Веќе ги додадовте овие задачи во вашата листа.';
 
   @override
-  String get sharedTasksOwnShare => 'You can\'t add tasks you shared yourself.';
+  String get sharedTasksOwnShare => 'Не можете да додавате задачи што самите сте ги споделиле.';
 }

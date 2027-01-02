@@ -18820,11 +18820,11 @@ class AppLocalizationsCa extends AppLocalizations {
   String get pairingErrorTryAgain => 'No ens hem pogut connectar. Torneu-ho a provar.';
 
   @override
-  String get sharedTasksNeedPlan => 'These shared tasks need a paid plan.';
+  String get sharedTasksNeedPlan => 'Aquestes tasques compartides requereixen un pla de pagament.';
 
   @override
-  String get sharedTasksAlreadySaved => 'You\'ve already added these tasks to your list.';
+  String get sharedTasksAlreadySaved => 'Ja heu afegit aquestes tasques a la vostra llista.';
 
   @override
-  String get sharedTasksOwnShare => 'You can\'t add tasks you shared yourself.';
+  String get sharedTasksOwnShare => 'No podeu afegir les tasques que heu compartit vosaltres.';
 }

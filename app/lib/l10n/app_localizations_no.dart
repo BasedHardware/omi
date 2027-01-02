@@ -18711,11 +18711,11 @@ class AppLocalizationsNo extends AppLocalizations {
   String get pairingErrorTryAgain => 'Vi klarte ikke å koble til. La oss prøve igjen.';
 
   @override
-  String get sharedTasksNeedPlan => 'These shared tasks need a paid plan.';
+  String get sharedTasksNeedPlan => 'Disse delte oppgavene krever et betalt abonnement.';
 
   @override
-  String get sharedTasksAlreadySaved => 'You\'ve already added these tasks to your list.';
+  String get sharedTasksAlreadySaved => 'Du har allerede lagt til disse oppgavene i listen din.';
 
   @override
-  String get sharedTasksOwnShare => 'You can\'t add tasks you shared yourself.';
+  String get sharedTasksOwnShare => 'Du kan ikke legge til oppgaver du selv har delt.';
 }

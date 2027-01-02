@@ -18752,11 +18752,11 @@ class AppLocalizationsBe extends AppLocalizations {
   String get pairingErrorTryAgain => 'Не ўдалося падключыцца. Паспрабуем яшчэ раз.';
 
   @override
-  String get sharedTasksNeedPlan => 'These shared tasks need a paid plan.';
+  String get sharedTasksNeedPlan => 'Для гэтых агульных задач патрэбны платны план.';
 
   @override
-  String get sharedTasksAlreadySaved => 'You\'ve already added these tasks to your list.';
+  String get sharedTasksAlreadySaved => 'Вы ўжо дадалі гэтыя задачы ў свой спіс.';
 
   @override
-  String get sharedTasksOwnShare => 'You can\'t add tasks you shared yourself.';
+  String get sharedTasksOwnShare => 'Вы не можаце дадаваць задачы, якімі падзяліліся самі.';
 }

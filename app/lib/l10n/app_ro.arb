@@ -5572,7 +5572,7 @@
     "pairingBluetoothUnavailableTitle": "Bluetooth indisponibil",
     "setupGetOmiDevice": "Cumpără un Omi",
     "pairingErrorTryAgain": "Nu am reușit să ne conectăm. Hai să încercăm din nou.",
-    "sharedTasksNeedPlan": "These shared tasks need a paid plan.",
-    "sharedTasksAlreadySaved": "You've already added these tasks to your list.",
-    "sharedTasksOwnShare": "You can't add tasks you shared yourself."
+    "sharedTasksNeedPlan": "Aceste sarcini partajate necesită un plan plătit.",
+    "sharedTasksAlreadySaved": "Ai adăugat deja aceste sarcini în lista ta.",
+    "sharedTasksOwnShare": "Nu poți adăuga sarcini pe care le-ai partajat chiar tu."
 }

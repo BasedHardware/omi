@@ -18775,11 +18775,11 @@ class AppLocalizationsRu extends AppLocalizations {
   String get pairingErrorTryAgain => 'Не удалось подключиться. Давайте попробуем снова.';
 
   @override
-  String get sharedTasksNeedPlan => 'These shared tasks need a paid plan.';
+  String get sharedTasksNeedPlan => 'Эти общие задачи доступны только в платном плане.';
 
   @override
-  String get sharedTasksAlreadySaved => 'You\'ve already added these tasks to your list.';
+  String get sharedTasksAlreadySaved => 'Вы уже добавили эти задачи в свой список.';
 
   @override
-  String get sharedTasksOwnShare => 'You can\'t add tasks you shared yourself.';
+  String get sharedTasksOwnShare => 'Вы не можете добавлять задачи, которыми поделились сами.';
 }

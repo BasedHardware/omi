@@ -18878,11 +18878,11 @@ class AppLocalizationsTl extends AppLocalizations {
   String get pairingErrorTryAgain => 'Hindi nakakonekta. Subukan natin ulit.';
 
   @override
-  String get sharedTasksNeedPlan => 'These shared tasks need a paid plan.';
+  String get sharedTasksNeedPlan => 'Kailangan ng bayad na plan para sa mga ibinahaging gawaing ito.';
 
   @override
-  String get sharedTasksAlreadySaved => 'You\'ve already added these tasks to your list.';
+  String get sharedTasksAlreadySaved => 'Naidagdag mo na ang mga gawaing ito sa listahan mo.';
 
   @override
-  String get sharedTasksOwnShare => 'You can\'t add tasks you shared yourself.';
+  String get sharedTasksOwnShare => 'Hindi mo maidaragdag ang mga gawaing ikaw mismo ang nagbahagi.';
 }

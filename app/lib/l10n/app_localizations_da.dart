@@ -18722,11 +18722,11 @@ class AppLocalizationsDa extends AppLocalizations {
   String get pairingErrorTryAgain => 'Vi kunne ikke oprette forbindelse. Lad os prøve igen.';
 
   @override
-  String get sharedTasksNeedPlan => 'These shared tasks need a paid plan.';
+  String get sharedTasksNeedPlan => 'Disse delte opgaver kræver et betalt abonnement.';
 
   @override
-  String get sharedTasksAlreadySaved => 'You\'ve already added these tasks to your list.';
+  String get sharedTasksAlreadySaved => 'Du har allerede føjet disse opgaver til din liste.';
 
   @override
-  String get sharedTasksOwnShare => 'You can\'t add tasks you shared yourself.';
+  String get sharedTasksOwnShare => 'Du kan ikke tilføje opgaver, du selv har delt.';
 }

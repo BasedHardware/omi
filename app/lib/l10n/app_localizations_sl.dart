@@ -18740,11 +18740,11 @@ class AppLocalizationsSl extends AppLocalizations {
   String get pairingErrorTryAgain => 'Nismo se mogli povezati. Poskusimo še enkrat.';
 
   @override
-  String get sharedTasksNeedPlan => 'These shared tasks need a paid plan.';
+  String get sharedTasksNeedPlan => 'Te deljene naloge zahtevajo plačljiv paket.';
 
   @override
-  String get sharedTasksAlreadySaved => 'You\'ve already added these tasks to your list.';
+  String get sharedTasksAlreadySaved => 'Te naloge ste že dodali na svoj seznam.';
 
   @override
-  String get sharedTasksOwnShare => 'You can\'t add tasks you shared yourself.';
+  String get sharedTasksOwnShare => 'Svojih deljenih nalog ne morete dodati.';
 }

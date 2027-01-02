@@ -5614,7 +5614,7 @@
     "pairingBluetoothUnavailableTitle": "Bluetooth er ikke tilgængelig",
     "setupGetOmiDevice": "Få en Omi",
     "pairingErrorTryAgain": "Vi kunne ikke oprette forbindelse. Lad os prøve igen.",
-    "sharedTasksNeedPlan": "These shared tasks need a paid plan.",
-    "sharedTasksAlreadySaved": "You've already added these tasks to your list.",
-    "sharedTasksOwnShare": "You can't add tasks you shared yourself."
+    "sharedTasksNeedPlan": "Disse delte opgaver kræver et betalt abonnement.",
+    "sharedTasksAlreadySaved": "Du har allerede føjet disse opgaver til din liste.",
+    "sharedTasksOwnShare": "Du kan ikke tilføje opgaver, du selv har delt."
 }

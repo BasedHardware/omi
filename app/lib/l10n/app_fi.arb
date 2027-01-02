@@ -5572,7 +5572,7 @@
     "pairingBluetoothUnavailableTitle": "Bluetooth ei ole käytettävissä",
     "setupGetOmiDevice": "Hanki Omi",
     "pairingErrorTryAgain": "Yhteyttä ei saatu muodostettua. Yritetään uudelleen.",
-    "sharedTasksNeedPlan": "These shared tasks need a paid plan.",
-    "sharedTasksAlreadySaved": "You've already added these tasks to your list.",
-    "sharedTasksOwnShare": "You can't add tasks you shared yourself."
+    "sharedTasksNeedPlan": "Nämä jaetut tehtävät edellyttävät maksullista tilausta.",
+    "sharedTasksAlreadySaved": "Olet jo lisännyt nämä tehtävät listallesi.",
+    "sharedTasksOwnShare": "Et voi lisätä itse jakamiasi tehtäviä."
 }

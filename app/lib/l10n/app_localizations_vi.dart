@@ -18720,11 +18720,11 @@ class AppLocalizationsVi extends AppLocalizations {
   String get pairingErrorTryAgain => 'Không thể kết nối. Cùng thử lại nhé.';
 
   @override
-  String get sharedTasksNeedPlan => 'These shared tasks need a paid plan.';
+  String get sharedTasksNeedPlan => 'Các nhiệm vụ được chia sẻ này cần gói trả phí.';
 
   @override
-  String get sharedTasksAlreadySaved => 'You\'ve already added these tasks to your list.';
+  String get sharedTasksAlreadySaved => 'Bạn đã thêm các nhiệm vụ này vào danh sách rồi.';
 
   @override
-  String get sharedTasksOwnShare => 'You can\'t add tasks you shared yourself.';
+  String get sharedTasksOwnShare => 'Bạn không thể thêm các nhiệm vụ do chính bạn chia sẻ.';
 }

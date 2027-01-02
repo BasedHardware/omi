@@ -18710,11 +18710,11 @@ class AppLocalizationsEt extends AppLocalizations {
   String get pairingErrorTryAgain => 'Ühendust ei saanud luua. Proovime uuesti.';
 
   @override
-  String get sharedTasksNeedPlan => 'These shared tasks need a paid plan.';
+  String get sharedTasksNeedPlan => 'Need jagatud ülesanded nõuavad tasulist paketti.';
 
   @override
-  String get sharedTasksAlreadySaved => 'You\'ve already added these tasks to your list.';
+  String get sharedTasksAlreadySaved => 'Oled need ülesanded juba oma loendisse lisanud.';
 
   @override
-  String get sharedTasksOwnShare => 'You can\'t add tasks you shared yourself.';
+  String get sharedTasksOwnShare => 'Sa ei saa lisada ülesandeid, mida oled ise jaganud.';
 }

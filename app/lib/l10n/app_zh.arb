@@ -5572,7 +5572,7 @@
     "pairingBluetoothUnavailableTitle": "蓝牙不可用",
     "setupGetOmiDevice": "购买 Omi",
     "pairingErrorTryAgain": "无法连接，让我们再试一次。",
-    "sharedTasksNeedPlan": "These shared tasks need a paid plan.",
-    "sharedTasksAlreadySaved": "You've already added these tasks to your list.",
-    "sharedTasksOwnShare": "You can't add tasks you shared yourself."
+    "sharedTasksNeedPlan": "这些共享任务需要付费套餐。",
+    "sharedTasksAlreadySaved": "您已将这些任务添加到您的列表中。",
+    "sharedTasksOwnShare": "您无法添加自己分享的任务。"
 }

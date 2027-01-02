@@ -18796,11 +18796,11 @@ class AppLocalizationsRo extends AppLocalizations {
   String get pairingErrorTryAgain => 'Nu am reușit să ne conectăm. Hai să încercăm din nou.';
 
   @override
-  String get sharedTasksNeedPlan => 'These shared tasks need a paid plan.';
+  String get sharedTasksNeedPlan => 'Aceste sarcini partajate necesită un plan plătit.';
 
   @override
-  String get sharedTasksAlreadySaved => 'You\'ve already added these tasks to your list.';
+  String get sharedTasksAlreadySaved => 'Ai adăugat deja aceste sarcini în lista ta.';
 
   @override
-  String get sharedTasksOwnShare => 'You can\'t add tasks you shared yourself.';
+  String get sharedTasksOwnShare => 'Nu poți adăuga sarcini pe care le-ai partajat chiar tu.';
 }

@@ -18704,11 +18704,11 @@ class AppLocalizationsFa extends AppLocalizations {
   String get pairingErrorTryAgain => 'اتصال برقرار نشد. دوباره تلاش کنید.';
 
   @override
-  String get sharedTasksNeedPlan => 'These shared tasks need a paid plan.';
+  String get sharedTasksNeedPlan => 'برای این وظایف مشترک به طرح پولی نیاز است.';
 
   @override
-  String get sharedTasksAlreadySaved => 'You\'ve already added these tasks to your list.';
+  String get sharedTasksAlreadySaved => 'قبلاً این وظایف را به فهرستتان اضافه کرده‌اید.';
 
   @override
-  String get sharedTasksOwnShare => 'You can\'t add tasks you shared yourself.';
+  String get sharedTasksOwnShare => 'نمی‌توانید وظایفی را که خودتان به اشتراک گذاشته‌اید اضافه کنید.';
 }

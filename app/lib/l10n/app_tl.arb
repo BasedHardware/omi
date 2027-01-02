@@ -13046,7 +13046,7 @@
     "pairingBluetoothUnavailableTitle": "Hindi available ang Bluetooth",
     "setupGetOmiDevice": "Kumuha ng Omi",
     "pairingErrorTryAgain": "Hindi nakakonekta. Subukan natin ulit.",
-    "sharedTasksNeedPlan": "These shared tasks need a paid plan.",
-    "sharedTasksAlreadySaved": "You've already added these tasks to your list.",
-    "sharedTasksOwnShare": "You can't add tasks you shared yourself."
+    "sharedTasksNeedPlan": "Kailangan ng bayad na plan para sa mga ibinahaging gawaing ito.",
+    "sharedTasksAlreadySaved": "Naidagdag mo na ang mga gawaing ito sa listahan mo.",
+    "sharedTasksOwnShare": "Hindi mo maidaragdag ang mga gawaing ikaw mismo ang nagbahagi."
 }
