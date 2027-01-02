@@ -91,7 +91,7 @@ struct WatchRecorderView<Recorder: WatchRecorderControlling>: View {
                 }
             }
         }
-        .onAppear { viewModel.retryRecoveryTransfers() }
+        .onAppear { viewModel.resumeRecoveryTransfers() }
         .task(id: viewModel.recordingStartedAt) {
             await presentationController.update(
                 isRecording: viewModel.isRecording,

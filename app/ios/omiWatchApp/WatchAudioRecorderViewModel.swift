@@ -12,6 +12,8 @@ class WatchAudioRecorderViewModel: NSObject, WatchRecorderControlling {
     private var archive: WatchRecordingStore?
     private var recoveryTimer: Timer?
     private var lastTransferAttempt: [String: TimeInterval] = [:]
+    private var refusals: [String: WatchRecordingRefusal] = [:]
+    private var refusalNotice: String?
     private var recordingGeneration = UUID()
     private var archiveSessionID = ""
     private var isStarting = false
@@ -467,11 +469,25 @@ class WatchAudioRecorderViewModel: NSObject, WatchRecorderControlling {
         recoveryError = String(localized: "watch.recovery.captureStopped")
     }
 
+    /// The app came to the front: offer waiting files again, leaving running transfers alone.
+    func resumeRecoveryTransfers() { restartRecovery(cancelled: []) }
+
+    /// "Retry transfer": also replaces transfers that stopped moving, which otherwise fill every slot.
     func retryRecoveryTransfers() {
+        let cancelled = WatchRecoveryTransferQueue.cancelStuck(
+            session.outstandingFileTransfers, name: { $0.file.fileURL.lastPathComponent },
+            attempts: lastTransferAttempt, uptime: ProcessInfo.processInfo.systemUptime, cancel: { $0.cancel() })
+        refusals.removeAll()
+        restartRecovery(cancelled: cancelled)
+    }
+
+    private func restartRecovery(cancelled: Set<String>) {
         checkCaptureHealth()
-        lastTransferAttempt.removeAll()
+        // A running transfer keeps its start time, so a later tap can tell it from a stuck one.
+        let running = Set(session.outstandingFileTransfers.map { $0.file.fileURL.lastPathComponent }).subtracting(cancelled)
+        lastTransferAttempt = lastTransferAttempt.filter { running.contains($0.key) }
         if session.activationState == .notActivated { session.activate() }
-        drainRecoveryTransfers()
+        drainRecoveryTransfers(cancelled: cancelled)
     }
 
     private var recoveryOwnerUID: String {
@@ -481,7 +497,7 @@ class WatchAudioRecorderViewModel: NSObject, WatchRecorderControlling {
         )
     }
 
-    private func drainRecoveryTransfers() {
+    private func drainRecoveryTransfers(cancelled: Set<String> = []) {
         guard let archive else { return }
         let owner = recoveryOwnerUID
         do {
@@ -494,16 +510,43 @@ class WatchAudioRecorderViewModel: NSObject, WatchRecorderControlling {
             try archive.pruneAcknowledged(excluding: inFlight)
             let files = try archive.pending()
             pendingRecoverySegments = WatchRecoveryTransferQueue.filesForOwner(files, ownerUID: owner).count
+            updateRefusalNotice(files)
             lastTransferAttempt = lastTransferAttempt.filter { entry in files.contains { $0.0.lastPathComponent == entry.key } }
             let uptime = ProcessInfo.processInfo.systemUptime
             let candidates = WatchRecoveryTransferQueue.candidates(files, ownerUID: owner,
-                inFlight: inFlight, attempts: lastTransferAttempt, uptime: uptime)
+                inFlight: inFlight.subtracting(cancelled), attempts: lastTransferAttempt, uptime: uptime)
             for (url, metadata) in candidates {
                 session.transferFile(url, metadata: ["method": "watchRecordingFile", "recording": try JSONEncoder().encode(metadata)])
                 lastTransferAttempt[url.lastPathComponent] = uptime
             }
         } catch {
             recoveryError = String(localized: "watch.recovery.storageError")
+        }
+    }
+
+    private func receiveRecoveryRefusal(_ message: [String: Any]) {
+        guard let name = message["fileName"] as? String, let reason = message["reason"] as? String else { return }
+        refusals[name] = WatchRecordingRefusal(rawValue: reason) ?? .unavailable
+        drainRecoveryTransfers()
+    }
+
+    /// Shows why the iPhone refused a file until that file is taken. Other messages keep priority.
+    private func updateRefusalNotice(_ files: [(URL, WatchRecordingMetadata)]) {
+        let waiting = Set(files.map { $0.0.lastPathComponent })
+        refusals = refusals.filter { waiting.contains($0.key) }
+        guard !isRecording else { return }
+        let notice = WatchRecordingRefusal.first(of: refusals.values).map(Self.text(for:))
+        if recoveryError == nil || recoveryError == refusalNotice { recoveryError = notice }
+        refusalNotice = notice
+    }
+
+    private static func text(for refusal: WatchRecordingRefusal) -> String {
+        switch refusal {
+        case .signedOut: return String(localized: "watch.recovery.refused.signedOut")
+        case .otherAccount: return String(localized: "watch.recovery.refused.otherAccount")
+        case .noSpace: return String(localized: "watch.recovery.refused.noSpace")
+        case .incomplete: return String(localized: "watch.recovery.refused.incomplete")
+        case .unavailable: return String(localized: "watch.recovery.refused.unavailable")
         }
     }
 
@@ -578,6 +621,8 @@ extension WatchAudioRecorderViewModel: WCSessionDelegate {
             switch method {
             case "watchRecordingReceipt":
                 self.receiveRecoveryReceipt(userInfo)
+            case "watchRecordingRefused":
+                self.receiveRecoveryRefusal(userInfo)
             case "stopRecording":
                 self.stopRecording()
             case "requestBattery":

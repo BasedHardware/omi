@@ -24,6 +24,32 @@ enum WatchRecordingError: Error {
     case invalidMetadata, storageFull, invalidAudio, wrongOwner, conflictingReceipt
 }
 
+/// Why the iPhone did not take a recording. Raw values cross WatchConnectivity between
+/// app versions: never rename one. Cases are ordered by what the person should fix first.
+enum WatchRecordingRefusal: String, CaseIterable {
+    case signedOut, otherAccount, noSpace, incomplete, unavailable
+
+    init(_ error: Error) {
+        switch error {
+        case WatchRecordingError.wrongOwner: self = .otherAccount
+        case WatchRecordingError.invalidAudio, WatchRecordingError.invalidMetadata: self = .incomplete
+        case WatchRecordingError.storageFull: self = .noSpace
+        default: self = Self.isOutOfSpace(error as NSError) ? .noSpace : .unavailable
+        }
+    }
+
+    static func first(of refusals: some Sequence<WatchRecordingRefusal>) -> WatchRecordingRefusal? {
+        let present = Set(refusals)
+        return allCases.first(where: present.contains)
+    }
+
+    private static func isOutOfSpace(_ error: NSError) -> Bool {
+        if error.domain == NSCocoaErrorDomain, error.code == NSFileWriteOutOfSpaceError { return true }
+        if error.domain == NSPOSIXErrorDomain, error.code == Int(ENOSPC) { return true }
+        return (error.userInfo[NSUnderlyingErrorKey] as? NSError).map(isOutOfSpace) ?? false
+    }
+}
+
 final class WatchRecordingStore: @unchecked Sendable {
     private struct Tail: Codable { let offset: UInt64; let bytes: Data }
     static let frameBytes = 320 // 10 ms, 16 kHz mono PCM16
@@ -280,6 +306,19 @@ final class WatchRecordingStore: @unchecked Sendable {
 /// Do not repeatedly send another account's retained recordings ahead of the
 /// current account. Retry timing uses uptime so a clock correction cannot stall it.
 enum WatchRecoveryTransferQueue {
+    static let retryInterval: TimeInterval = 60
+
+    /// Cancels transfers that had a full retry interval to finish, or were left by an earlier launch,
+    /// so they stop holding the few transfer slots. Cancelling never touches the stored recording:
+    /// only a matching iPhone receipt releases it.
+    static func cancelStuck<Transfer>(_ transfers: [Transfer], name: (Transfer) -> String,
+                                      attempts: [String: TimeInterval], uptime: TimeInterval,
+                                      cancel: (Transfer) -> Void) -> Set<String> {
+        let stuck = transfers.filter { uptime - (attempts[name($0)] ?? -.infinity) >= retryInterval }
+        stuck.forEach(cancel)
+        return Set(stuck.map(name))
+    }
+
     static func resolveOwnerUID(saved: String?, received: String?) -> String {
         // A saved empty owner is an explicit sign-out; only a missing value falls back.
         saved ?? received ?? ""
@@ -294,7 +333,7 @@ enum WatchRecoveryTransferQueue {
                            inFlight: Set<String>, attempts: [String: TimeInterval], uptime: TimeInterval) -> [(URL, WatchRecordingMetadata)] {
         return Array(filesForOwner(files, ownerUID: ownerUID).filter { url, _ in
             !inFlight.contains(url.lastPathComponent)
-                && uptime - (attempts[url.lastPathComponent] ?? -.infinity) >= 60
+                && uptime - (attempts[url.lastPathComponent] ?? -.infinity) >= retryInterval
         }.sorted { left, right in
             let leftAttempt = attempts[left.0.lastPathComponent] ?? -.infinity
             let rightAttempt = attempts[right.0.lastPathComponent] ?? -.infinity
@@ -310,6 +349,15 @@ enum WatchRecoveryTransferQueue {
 enum WatchRecordingInbox {
     private struct Receipt: Codable { let metadata: WatchRecordingMetadata; let digest: String }
     private static let lock = NSLock()
+
+    /// The saved folder is an absolute path, stale once an iOS update moves the app container.
+    /// The recordings list always scans the documents folder, so that is the safe fallback.
+    static func directory(configured: String, documents: URL) -> URL {
+        var isDirectory: ObjCBool = false
+        let exists = FileManager.default.fileExists(atPath: configured, isDirectory: &isDirectory)
+        return exists && isDirectory.boolValue ? URL(fileURLWithPath: configured, isDirectory: true) : documents
+    }
+
     static func receive(_ source: URL, metadata: WatchRecordingMetadata, directory: URL, ownerUID: String) throws -> String {
         lock.lock(); defer { lock.unlock() }
         guard metadata.isValid else { throw WatchRecordingError.invalidMetadata }
