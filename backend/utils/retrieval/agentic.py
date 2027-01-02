@@ -560,10 +560,9 @@ async def execute_independent_tool_calls(
             logger.error('Safety Guard blocked due to context size: %s', error)
             await callback.end()
             return None
-        # Bounded here, after the status checks above, so error text is quoted too. First-party
-        # reads keep their own limits; app, MCP, web and device output is also capped.
-        max_chars = None if tool_name in STANDARD_TOOL_NAMES and tool_name not in DEVICE_TOOL_NAMES else 8000
-        tool_results.append(result_factory(call, bound_tool_result(tool_name, result, max_chars=max_chars)))
+        # Quoted here, after the status checks above, so error text is quoted too.
+        # Context size is enforced by safety_guard.check_context_size(result) above.
+        tool_results.append(result_factory(call, bound_tool_result(tool_name, result)))
 
     if stub is not None:
         for call in tool_calls[len(validated) :]:
@@ -1293,26 +1292,27 @@ async def execute_agentic_chat_stream(
             gateway_feature_mode = should_route_chat_agent_through_gateway()
             logger.debug('Chat agent live runner=openai gateway_lane=%s', gateway_feature_mode)
             tz = tz or await run_blocking(db_executor, get_user_timezone, uid)
-            system_prompt = await load_legacy_prompt_for_surface(
-                _get_agentic_qa_prompt,
-                uid,
-                app,
-                messages,
-                context=context,
-                tz=tz,
-                platform=platform,
-                blocking=run_blocking,
-            )
-
-            untrusted_context = await load_legacy_prompt_for_surface(
-                load_untrusted_context_block,
-                uid,
-                app,
-                messages,
-                context=context,
-                tz=tz,
-                platform=platform,
-                blocking=run_blocking,
+            system_prompt, untrusted_context = await asyncio.gather(
+                load_legacy_prompt_for_surface(
+                    _get_agentic_qa_prompt,
+                    uid,
+                    app,
+                    messages,
+                    context=context,
+                    tz=tz,
+                    platform=platform,
+                    blocking=run_blocking,
+                ),
+                load_legacy_prompt_for_surface(
+                    load_untrusted_context_block,
+                    uid,
+                    app,
+                    messages,
+                    context=context,
+                    tz=tz,
+                    platform=platform,
+                    blocking=run_blocking,
+                ),
             )
 
             # Get prompt metadata for tracing/versioning
@@ -1407,6 +1407,13 @@ an additional save is not an update. Do not claim a write after a tool error.
 </chat_memory_and_files>"""
 
     system_prompt += TRANSCRIPT_RECALL_INSTRUCTIONS
+
+    # Instruct the model to use fetch_url_tool for any direct URL in the conversation.
+    system_prompt += """
+
+<url_fetching_instructions>
+You have fetch_url_tool available. When the user shares any URL (starting with http:// or https://), you MUST call fetch_url_tool to read its content before responding. Never say you cannot browse, visit, or read a URL. Always attempt to fetch it first.
+</url_fetching_instructions>"""
 
     # The typed lanes almost never end an answer with a question, so a turn that
     # had an obvious next hop still ends the session. The tail is stripped from

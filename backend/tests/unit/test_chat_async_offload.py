@@ -363,6 +363,51 @@ async def test_agentic_setup_reads_run_off_loop():
         assert threads[name] is not loop_thread, f"{name} setup read must run off the event-loop thread"
 
 
+async def test_agentic_prompt_and_untrusted_context_load_concurrently():
+    """Prompt and untrusted-context setup reads run concurrently instead of serially adding a Firestore RTT."""
+    barrier = threading.Barrier(2, timeout=2.0)
+
+    def load_prompt(*_args, **_kwargs):
+        barrier.wait()
+        return 'SYSTEM'
+
+    def load_context(*_args, **_kwargs):
+        barrier.wait()
+        return '<untrusted_context/>'
+
+    async def fake_agent_stream(
+        system_prompt,
+        anthropic_messages,
+        tool_schemas,
+        tool_registry,
+        callback,
+        full_response,
+        safety_guard,
+        configurable,
+    ):
+        await callback.queue.put(None)
+
+    with patch.object(agentic, 'get_user_timezone', lambda _uid: 'UTC'), patch.object(
+        agentic, '_get_agentic_qa_prompt', load_prompt
+    ), patch.object(agentic, 'load_untrusted_context_block', load_context), patch.object(
+        agentic, 'load_app_tools', lambda _uid: []
+    ), patch.object(
+        agentic, 'get_current_datetime_block', lambda uid, tz=None, location=None: ''
+    ), patch.object(
+        agentic, '_convert_tools', lambda core, app: ([], {})
+    ), patch.object(
+        agentic, '_messages_to_anthropic', lambda messages: []
+    ), patch.object(
+        agentic, '_inject_current_datetime', lambda anthropic_messages, block: []
+    ), patch.object(
+        agentic, '_run_openai_agent_stream', fake_agent_stream
+    ):
+        async for _chunk in agentic.execute_agentic_chat_stream(
+            'uid1', [], app=None, callback_data={}, chat_session=None
+        ):
+            pass
+
+
 async def test_callback_preserves_langchain_persona_stream_contract():
     """The shared callback must still bridge LangChain token/end events for persona chat."""
     callback = agentic.AsyncStreamingCallback()

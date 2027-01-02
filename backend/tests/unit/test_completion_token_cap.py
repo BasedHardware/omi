@@ -1,4 +1,4 @@
-"""Check the final route and LangChain request, including structured-output binding."""
+"""Check the final route and LangChain request keep cache options without tight completion caps."""
 
 import asyncio
 
@@ -10,7 +10,7 @@ from utils.llm import clients
 from utils.llm.gateway_client import GatewayContextChatOpenAI
 from utils.llm.shaped_notes_transport import isolated_notes_model
 from utils.llm.model_config import LUNA_MODEL
-from utils.llm.prompt_cache import EXPLICIT_CACHE_OPTIONS, structured_with_request_options
+from utils.llm.prompt_cache import EXPLICIT_CACHE_OPTIONS
 
 
 class _Answer(BaseModel):
@@ -29,22 +29,23 @@ def model(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    'feature, cap',
+    'feature',
     [
-        ('conv_structure', 1500),
-        ('conv_action_items', 2000),
-        ('conv_app_result', 2000),
-        ('memories', 1500),
-        ('memory_l1', 1500),
-        ('knowledge_graph', 1500),
-        ('external_structure', 1500),
-        ('chat_extraction', 800),
+        'conv_structure',
+        'conv_action_items',
+        'conv_app_result',
+        'memories',
+        'memory_l1',
+        'knowledge_graph',
+        'external_structure',
+        'chat_extraction',
     ],
 )
-def test_cap_keeps_resolved_identity_and_cache_options(model, feature, cap):
+def test_get_llm_keeps_resolved_identity_and_cache_options_without_completion_cap(model, feature):
     bound = clients.get_llm(feature, cache_key='stable', prompt_cache_options=EXPLICIT_CACHE_OPTIONS)
     payload = bound.bound._get_request_payload('test', **bound.kwargs)
-    assert payload['max_completion_tokens'] == cap
+    assert 'max_completion_tokens' not in payload
+    assert 'max_tokens' not in payload
     assert payload['prompt_cache_key'] == 'stable'
     assert payload['extra_body'] == {'prompt_cache_options': EXPLICIT_CACHE_OPTIONS}
     assert bound.metadata == {'existing': True, 'omi_resolved_model': LUNA_MODEL}
@@ -52,15 +53,8 @@ def test_cap_keeps_resolved_identity_and_cache_options(model, feature, cap):
     assert 'max_completion_tokens' not in clients.get_llm('chat_agent')._default_params
 
 
-@pytest.mark.parametrize('provider', ['gemini', 'anthropic', 'openrouter'])
-def test_key_switch_off_openai_drops_cap(monkeypatch, model, provider):
-    monkeypatch.setattr(clients, 'get_byok_key', lambda candidate: 'user-key' if candidate == provider else None)
-    monkeypatch.setattr(clients, '_create_byok_client', lambda *a, **kw: model)
-    assert not getattr(clients.get_llm('chat_extraction'), 'kwargs', {}).get('max_completion_tokens')
-
-
-@pytest.mark.parametrize('feature, cap', [('chat_extraction', 800), ('external_structure', 1500)])
-def test_structured_call_reaches_provider_with_cap_and_cache_options(model, monkeypatch, feature, cap):
+@pytest.mark.parametrize('feature', ['chat_extraction', 'external_structure'])
+def test_structured_call_reaches_provider_without_completion_cap(model, monkeypatch, feature):
     captured = {}
 
     class RequestCaptured(Exception):
@@ -71,25 +65,25 @@ def test_structured_call_reaches_provider_with_cap_and_cache_options(model, monk
         raise RequestCaptured
 
     monkeypatch.setattr(ChatOpenAI, '_generate', capture)
-    bound = clients.get_llm(feature, cache_key='stable', prompt_cache_options=EXPLICIT_CACHE_OPTIONS)
+    llm = clients.get_llm(feature)
     with pytest.raises(RequestCaptured):
-        structured_with_request_options(bound, _Answer).invoke('test')
-    assert captured['max_completion_tokens'] == cap
-    assert captured['prompt_cache_key'] == 'stable'
-    assert captured['extra_body']['prompt_cache_options'] == EXPLICIT_CACHE_OPTIONS
+        llm.with_structured_output(_Answer).invoke('test')
+    assert 'max_completion_tokens' not in captured
+    assert 'max_tokens' not in captured
     assert captured['response_format']
 
 
-def test_notes_keep_concrete_gateway_and_cap_through_transport_copy(model, monkeypatch):
+def test_notes_keep_concrete_gateway_without_completion_cap_through_transport_copy(model, monkeypatch):
     gateway = GatewayContextChatOpenAI(model='omi:auto:conv_structure', api_key='fake')
     monkeypatch.setattr(clients, 'get_or_create_omi_gateway_llm', lambda *a, **kw: gateway)
     notes = clients.get_llm('conv_structure')
     assert isinstance(notes, GatewayContextChatOpenAI)
     assert gateway.max_tokens is None
+    assert notes.max_tokens is None
 
     async def run():
         async with isolated_notes_model(notes) as isolated:
             assert isinstance(isolated, GatewayContextChatOpenAI)
-            assert isolated._get_request_payload('test')['max_completion_tokens'] == 1500
+            assert 'max_completion_tokens' not in isolated._get_request_payload('test')
 
     asyncio.run(run())

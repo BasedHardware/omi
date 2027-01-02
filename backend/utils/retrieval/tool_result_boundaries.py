@@ -44,18 +44,19 @@ def preserve_chat_memory_tool_result_boundary(tool_name: str, result: str) -> st
     return CHAT_MEMORY_SAFE_NO_RESULT
 
 
-def bound_tool_result(tool_name: str, result: str, max_chars: Optional[int] = 8000) -> str:
+def bound_tool_result(tool_name: str, result: str, max_chars: Optional[int] = None) -> str:
     """Quote a tool result as untrusted data before it re-enters a model.
 
     A memory result that already carries the complete adapter boundary is returned unchanged.
-    ``max_chars=None`` keeps the whole result, for first-party reads with their own limits.
     """
     text = preserve_chat_memory_tool_result_boundary(tool_name, str(result))
     if tool_name in CHAT_MEMORY_TOOL_NAMES:
         structure = _QUOTED_MEMORY_BODY.sub(r'\1""', text)
         if text == CHAT_MEMORY_SAFE_NO_RESULT or _has_required_memory_memory_boundary(structure):
             return text
-    return f'{UNTRUSTED_TOOL_RESULT_NOTICE}\ncontent_quoted={json.dumps(text[:max_chars], ensure_ascii=False)}'
+    if max_chars is not None:
+        text = text[:max_chars]
+    return f'{UNTRUSTED_TOOL_RESULT_NOTICE}\ncontent_quoted={json.dumps(text, ensure_ascii=False)}'
 
 
 def _looks_like_memory_memory_evidence(text: str) -> bool:

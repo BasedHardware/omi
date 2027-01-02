@@ -32,7 +32,6 @@ from utils.conversations.location import get_google_maps_location
 from utils.conversations.render import conversations_to_string
 from utils.conversations.owner_attribution import speaker_role_projection
 from utils.llm.clients import get_llm, parser
-from utils.llm.prompt_cache import structured_with_request_options
 from utils.llm.usage_tracker import track_usage, Features
 from utils.llm.output_language import normalize_language
 from utils.llms.memory import get_prompt_memories
@@ -283,7 +282,7 @@ def summarize_experience_text(
       '''.replace('    ', '').strip()
 
     response = _coerce_structured(
-        structured_with_request_options(get_llm('external_structure'), StructuredExtraction).invoke(prompt)
+        get_llm('external_structure').with_structured_output(StructuredExtraction).invoke(prompt)
     )
 
     # Set created_at for action items if not already set
