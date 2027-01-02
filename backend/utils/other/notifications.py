@@ -15,7 +15,7 @@ from uuid import uuid4
 
 import pytz
 
-import database.conversations as conversations_db
+import database.conversations as conversations_db  # pyright: ignore[reportUnusedImport]
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from database.durable_queue import ProcessOutcome, drain_isolated_async
 import database.notifications as notification_db

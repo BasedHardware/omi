@@ -65,3 +65,33 @@ def test_unanchored_visible_recap_wins_but_hidden_recap_does_not():
     assert store.rows == {PATH: legacy}
     store.rows[PATH]['hidden'] = True
     assert create('uid-abc', candidate, firestore_client=store) == ('new', True, candidate)
+
+
+def test_suppressed_source_recap_is_not_reused_and_is_replaced(monkeypatch):
+    marker = ('users', 'uid-abc', 'daily_summary_generation', '2026-06-02')
+    stale = {'id': 'stale-id', 'date': '2026-06-02', 'conversation_refs': [{'id': 'deleted-conv'}]}
+    store = StrictFirestore({marker: {'summary_id': 'stale-id'}, PATH[:-1] + ('stale-id',): stale})
+    monkeypatch.setattr(
+        daily_summaries,
+        'visible_records',
+        lambda uid, rows, **kwargs: [r for r in rows if r.get('id') != 'stale-id'],
+    )
+    fresh = {'id': 'fresh-id', 'date': '2026-06-02', 'conversation_refs': [{'id': 'live-conv'}]}
+    assert daily_summaries.create_daily_summary_if_absent('uid-abc', fresh, firestore_client=store) == (
+        'fresh-id',
+        True,
+        fresh,
+    )
+    assert store.rows[marker]['summary_id'] == 'fresh-id'
+    assert store.rows[PATH[:-1] + ('fresh-id',)] == fresh
+
+
+def test_ambiguous_commit_retry_preserves_created_true():
+    marker = ('users', 'uid-abc', 'daily_summary_generation', '2026-06-02')
+    candidate = {'id': 'same-uuid', 'date': '2026-06-02', 'headline': 'Committed'}
+    store = StrictFirestore({marker: {'summary_id': 'same-uuid'}, PATH[:-1] + ('same-uuid',): candidate})
+    assert daily_summaries.create_daily_summary_if_absent('uid-abc', candidate, firestore_client=store) == (
+        'same-uuid',
+        True,
+        candidate,
+    )

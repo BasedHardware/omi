@@ -1884,11 +1884,6 @@
     "disclosure": "storage_metadata_only",
     "reason": "Owner-scoped state, counts or attribution only. No conversation content is returned."
   },
-  "backend/routers/users.py:get_conversations": {
-    "policy": "conversations",
-    "disclosure": "shared_read_rule",
-    "reason": "Owner-scoped conversation input. The consuming reader must apply shared disclosure before output."
-  },
   "backend/routers/users.py:get_conversations_to_migrate": {
     "policy": "conversations",
     "disclosure": "storage_metadata_only",
@@ -2108,11 +2103,6 @@
     "policy": "conversations",
     "disclosure": "storage_metadata_only",
     "reason": "Owner-scoped identifier, timing or activity metadata only."
-  },
-  "backend/utils/other/notifications.py:get_conversations": {
-    "policy": "conversations",
-    "disclosure": "shared_read_rule",
-    "reason": "Owner-scoped conversation input. The consuming reader must apply shared disclosure before output."
   },
   "backend/utils/other/recap_window.py:get_conversations": {
     "policy": "conversations",

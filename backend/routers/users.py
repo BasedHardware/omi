@@ -2098,11 +2098,12 @@ def test_daily_summary(
         raise HTTPException(status_code=502, detail='Daily recap generation returned invalid data') from None
     # Store in database
     summary_data['coverage_basis'] = recap_window.COVERAGE_BASIS
-    summary_id = daily_summaries_db.create_daily_summary(uid, summary_data)
+    summary_id, _created, stored = daily_summaries_db.create_daily_summary_if_absent(uid, summary_data)
+    displayed = stored or summary_data
 
     # Send notification
-    daily_summary_title = f"{summary_data.get('day_emoji', '📅')} {summary_data.get('headline', 'Your Daily Summary')}"
-    summary_body = summary_data.get('overview', 'Tap to see your daily summary')
+    daily_summary_title = f"{displayed.get('day_emoji', '📅')} {displayed.get('headline', 'Your Daily Summary')}"
+    summary_body = displayed.get('overview', 'Tap to see your daily summary')
     if len(summary_body) > 150:
         summary_body = summary_body[:147] + "..."
 
@@ -2112,7 +2113,7 @@ def test_daily_summary(
     review_block = memory_review_card_block(
         summary_id,
         date=date_str,
-        memories_learned=summary_data.get('memories_learned') or [],
+        memories_learned=displayed.get('memories_learned') or [],
     )
 
     ai_message = NotificationMessage(
@@ -2512,6 +2513,7 @@ def regenerate_daily_summary(
     try:
         validated = require_daily_summary({**summary_data, 'id': summary_id}, uid=uid, operation='regenerate_result')
     except DailySummaryUnavailable:
+        release_generic_cache(cooldown_key, attempt)
         raise HTTPException(status_code=502, detail='Daily recap generation returned invalid data') from None
     daily_summaries_db.update_daily_summary(uid, summary_id, summary_data)
 

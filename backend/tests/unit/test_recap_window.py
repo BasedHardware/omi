@@ -211,3 +211,22 @@ def test_repeating_full_page_stops_without_duplicates(rw, caplog):
     assert rw.read_full_started_between('u', DAY_START, NOW) == page
     assert read.call_count == 2
     assert 'recap_window_page_repeated' in caplog.text
+
+
+def test_full_read_continues_past_short_page_when_cursor_page_has_more(rw, caplog):
+    first_page = [_row('c1', 3), _row('c2', 2)]
+    second_page = [_row('c3', 1)]
+    seen_offsets = []
+
+    def paged(uid, *, limit=1000, offset=0, start_date=None, end_date=None, date_field='started_at', cursor_page=None):
+        seen_offsets.append(offset)
+        if offset == 0:
+            cursor_page.update(storage_rows=66, has_more=True)
+            return first_page
+        cursor_page.update(storage_rows=1, has_more=False)
+        return second_page
+
+    rw.conversations_db.get_conversations = paged
+    assert rw.read_full_started_between('u', DAY_START, NOW) == first_page + second_page
+    assert seen_offsets == [0, 66]
+    assert caplog.text.count('recap_window_page_full') == 1

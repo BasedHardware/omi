@@ -252,3 +252,76 @@ def test_bad_generation_reply_returns_502_without_saving(monkeypatch, route, err
     db.update_daily_summary.assert_not_called()
     if route == 'regenerate':
         release.assert_called_once_with('daily_summary_regen:u:s', reserve.call_args.args[1])
+
+
+def test_test_daily_summary_notifies_from_stored_recap_when_date_already_exists(monkeypatch):
+    existing = {
+        'id': 'existing-recap-id',
+        'date': '2026-08-20',
+        'day_emoji': '🌟',
+        'headline': 'Existing Headline',
+        'overview': 'Existing stored overview',
+        'memories_learned': [],
+    }
+    fresh = {
+        'id': 'discarded-id',
+        'date': '2026-08-20',
+        'day_emoji': '🔥',
+        'headline': 'Discarded Headline',
+        'overview': 'Discarded overview',
+        'memories_learned': [],
+    }
+    sent = {}
+    db = MagicMock()
+    db.create_daily_summary_if_absent.return_value = ('existing-recap-id', False, existing)
+    notification = MagicMock()
+    notification.get_user_time_zone.return_value = 'UTC'
+    notification.get_all_tokens.return_value = ['tok1']
+    monkeypatch.setattr(users_router.recap_window, 'read_full_started_between', lambda *a, **k: [{'id': 'c'}])
+    with patch.multiple(
+        users_router,
+        daily_summaries_db=db,
+        notification_db=notification,
+        enforce_chat_quota=MagicMock(),
+        require_generated_compute=MagicMock(),
+        deserialize_conversations=MagicMock(),
+        bound_daily_summary_conversations=MagicMock(),
+        _memories_learned_payload=MagicMock(return_value=[]),
+        generate_comprehensive_daily_summary=MagicMock(return_value=fresh),
+        send_notification=lambda uid, title, body, data, tokens=None: sent.update(title=title, body=body, data=data),
+    ):
+        users_router.test_daily_summary(
+            users_router.TestDailySummaryRequest(date='2026-08-20'), uid='u', x_app_platform='web'
+        )
+    assert sent['title'] == '🌟 Existing Headline'
+    assert sent['body'] == 'Existing stored overview'
+    assert sent['data']['navigate_to'] == '/daily-summary/existing-recap-id'
+
+
+def test_regenerate_releases_cooldown_on_post_generation_validation_failure(monkeypatch):
+    db = MagicMock()
+    db.get_daily_summary.return_value = {'id': 's', 'date': '2026-08-20'}
+    notification = MagicMock()
+    notification.get_user_time_zone.return_value = 'UTC'
+    release, reserve = MagicMock(), MagicMock()
+    monkeypatch.setattr(users_router.recap_window, 'read_full_started_between', lambda *a, **k: [{'id': 'c'}])
+    with patch.multiple(
+        users_router,
+        daily_summaries_db=db,
+        notification_db=notification,
+        enforce_chat_quota=MagicMock(),
+        require_generated_compute=MagicMock(),
+        get_generic_cache=MagicMock(return_value=None),
+        set_generic_cache=reserve,
+        release_generic_cache=release,
+        deserialize_conversations=MagicMock(),
+        bound_daily_summary_conversations=MagicMock(),
+        _memories_learned_payload=MagicMock(return_value=[]),
+        generate_comprehensive_daily_summary=MagicMock(
+            return_value={'id': 'bad', 'stats': {'watching_minutes': 'bad'}}
+        ),
+    ):
+        with pytest.raises(HTTPException) as exc:
+            users_router.regenerate_daily_summary('s', uid='u', x_app_platform='web')
+    assert exc.value.status_code == 502
+    release.assert_called_once_with('daily_summary_regen:u:s', reserve.call_args.args[1])

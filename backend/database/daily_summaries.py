@@ -141,29 +141,39 @@ def create_daily_summary_if_absent(
     summaries = user_ref.collection(DAILY_SUMMARIES_COLLECTION)
     summary_ref = summaries.document(summary_data['id'])
     date_str = summary_data.get('date')
+    anchor = user_ref.collection('daily_summary_generation').document(date_str) if date_str else None
+    candidate_id = str(summary_data['id'])
+
+    def _reusable_summary(raw: object) -> Optional[Dict[str, Any]]:
+        if not isinstance(raw, dict) or _is_hidden_daily_summary(raw):
+            return None
+        if not visible_records(uid, [raw], client=client, summaries=True):
+            return None
+        return cast(Dict[str, Any], raw)
 
     @firestore.transactional
     def write(transaction):
         require_account_not_erasing(transaction, client, uid)
-        if date_str:
-            anchor = user_ref.collection('daily_summary_generation').document(date_str)
+        if anchor is not None and date_str:
             marker = anchor.get(transaction=transaction)
             if marker.exists and (existing_id := (marker.to_dict() or {}).get('summary_id')):
                 existing = summaries.document(str(existing_id)).get(transaction=transaction)
                 if existing.exists:
-                    raw = existing.to_dict()
-                    if isinstance(raw, dict) and not _is_hidden_daily_summary(raw):
-                        return str(raw.get('id') or existing_id), False, raw
+                    raw = _reusable_summary(existing.to_dict())
+                    if raw is not None:
+                        found_id = str(raw.get('id') or existing_id)
+                        return found_id, found_id == candidate_id, raw
 
             # Recaps written before the date marker was introduced.
             query = summaries.where(filter=FieldFilter('date', '==', date_str)).limit(5)
             for doc in query.stream(transaction=transaction):
-                raw = doc.to_dict()
-                if isinstance(raw, dict) and not _is_hidden_daily_summary(raw):
-                    return str(raw.get('id') or doc.id), False, raw
+                raw = _reusable_summary(doc.to_dict())
+                if raw is not None:
+                    found_id = str(raw.get('id') or doc.id)
+                    return found_id, found_id == candidate_id, raw
 
         transaction.set(summary_ref, summary_data)
-        if date_str:
+        if anchor is not None and date_str:
             transaction.set(
                 anchor,
                 {'summary_id': summary_data['id'], 'date': date_str, 'updated_at': datetime.now(timezone.utc)},

@@ -1122,7 +1122,13 @@ class TestUsersLockEnforcement:
         monkeypatch.setattr(users.conversations_db, 'get_conversations', MagicMock(return_value=data))
         monkeypatch.setattr(users.notification_db, 'get_user_time_zone', MagicMock(return_value=None))
         monkeypatch.setattr(users.notification_db, 'get_all_tokens', MagicMock(return_value=['token1']))
-        monkeypatch.setattr(users.daily_summaries_db, 'create_daily_summary', MagicMock(return_value='summary-1'))
+        monkeypatch.setattr(
+            users.daily_summaries_db,
+            'create_daily_summary_if_absent',
+            MagicMock(
+                return_value=('summary-1', True, {'id': 'summary-1', 'headline': 'Test', 'overview': 'Overview'})
+            ),
+        )
         monkeypatch.setattr(users, 'require_generated_compute', MagicMock())
         monkeypatch.setattr(users, 'enforce_chat_quota', MagicMock())
         monkeypatch.setattr(users, '_memories_learned_payload', MagicMock(return_value=[]))

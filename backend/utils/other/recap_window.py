@@ -12,6 +12,7 @@ recap is younger than ``LOOKBACK``.
 (since the previous recap) and the fields shipped clients read.
 """
 
+import inspect
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -122,12 +123,20 @@ def tasks_as_shown(uid: str, tasks: List[Dict[str, Any]]) -> List[Dict[str, Any]
     return [task for index, task in enumerate(tasks) if index not in hidden]
 
 
+def _accepts_cursor_page(reader: Any) -> bool:
+    try:
+        return 'cursor_page' in inspect.signature(reader).parameters
+    except (TypeError, ValueError):
+        return False
+
+
 def _paged_conversations(
     uid: str, start: datetime, end: datetime, *, metadata_only: bool, complete: bool = False
 ) -> List[Dict[str, Any]]:
     offset = 0
     seen_ids: set[str] = set()
     collected: List[Dict[str, Any]] = []
+    use_cursor_page = not metadata_only and _accepts_cursor_page(conversations_db.get_conversations)
     while True:
         kwargs: Dict[str, Any] = dict(limit=MAX_ROWS, start_date=start, end_date=end, date_field='started_at')
         if metadata_only:
@@ -136,6 +145,9 @@ def _paged_conversations(
             kwargs['complete'] = True
         if offset:
             kwargs['offset'] = offset
+        page_state: Optional[Dict[str, Any]] = {} if use_cursor_page else None
+        if page_state is not None:
+            kwargs['cursor_page'] = page_state
         page = conversations_db.get_conversations(uid, **kwargs) or []
         before = len(collected)
         for row in page:
@@ -145,6 +157,22 @@ def _paged_conversations(
                     continue
                 seen_ids.add(row_id)
             collected.append(row)
+        if page_state is not None and 'has_more' in page_state:
+            if not page_state['has_more']:
+                break
+            step = int(page_state.get('storage_rows') or 0)
+            logger.warning(
+                'recap_window_page_full uid=%s page_rows=%d storage_rows=%d offset=%d',
+                uid,
+                len(page),
+                step,
+                offset,
+            )
+            if step <= 0:
+                logger.warning('recap_window_page_repeated uid=%s offset=%d', uid, offset)
+                break
+            offset += step
+            continue
         if len(page) < MAX_ROWS:
             break
         logger.warning('recap_window_page_full uid=%s page_rows=%d offset=%d', uid, len(page), offset)
