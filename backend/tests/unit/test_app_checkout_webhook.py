@@ -149,6 +149,20 @@ def test_other_purchase_preserves_entitlement(revocation, kind, status):
         redis_db.r.delete.assert_not_called()
 
 
+@pytest.mark.parametrize('other_uid', [None, 'other'])
+def test_unstamped_receipt_preserves_entitlement_while_other_uid_does_not(revocation, other_uid):
+    first = payment.stripe.Subscription.retrieve.return_value
+    second_metadata = {'app_id': 'app'} if other_uid is None else {'app_id': 'app', 'uid': other_uid}
+    second = {**first, 'id': 'sub_2', 'status': 'active', 'metadata': second_metadata}
+    payment.stripe.Subscription.retrieve.side_effect = {'sub_1': first, 'sub_2': second}.__getitem__
+    apps_db.get_paid_app_subscription_ids.return_value = ['sub_1', 'sub_2']
+    revocation('customer.subscription.deleted')
+    if other_uid is None:
+        redis_db.r.delete.assert_not_called()
+    else:
+        redis_db.r.delete.assert_called_once_with('users:buyer:paid_apps:app')
+
+
 @pytest.mark.parametrize('discovery', [True, False])
 def test_transient_stripe_error_retries_revocation(revocation, discovery):
     payment.stripe_utils.find_app_subscription_ids.return_value = ['sub_2']

@@ -2198,9 +2198,9 @@ class _GraceUntouched(Exception):
 async def _revoke_app_subscription(uid: str, app_id: str, subscription_id: str) -> None:
     """Revoke the shared app key only after ruling out other purchases."""
     try:
-        receipts = await run_blocking(db_executor, apps_db.get_paid_app_subscription_ids, uid, app_id)
+        receipt_ids = set(await run_blocking(db_executor, apps_db.get_paid_app_subscription_ids, uid, app_id))
         discovered = await run_blocking(stripe_executor, stripe_utils.find_app_subscription_ids, app_id, uid)
-        for candidate_id in set(receipts).union(discovered) - {subscription_id}:
+        for candidate_id in receipt_ids.union(discovered) - {subscription_id}:
             try:
                 candidate = await run_blocking(stripe_executor, stripe.Subscription.retrieve, candidate_id)
             except stripe.error.InvalidRequestError as error:
@@ -2210,8 +2210,8 @@ async def _revoke_app_subscription(uid: str, app_id: str, subscription_id: str) 
             metadata = candidate.get('metadata') or {}
             if (
                 candidate.get('status') in ('active', 'trialing')
-                and metadata.get('uid') == uid
                 and metadata.get('app_id') == app_id
+                and (metadata.get('uid') == uid or (candidate_id in receipt_ids and not metadata.get('uid')))
             ):
                 return
         await run_blocking(db_executor, delete_user_paid_app, app_id, uid, raise_on_error=True)
