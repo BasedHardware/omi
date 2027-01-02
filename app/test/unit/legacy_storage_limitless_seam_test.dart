@@ -1054,12 +1054,15 @@ void main() {
       ],
     );
     final gate = Completer<void>();
-    final local = _FakeLocalSync()..addGate = gate.future;
+    final entered = Completer<void>();
+    final local = _FakeLocalSync()
+      ..addGate = gate.future
+      ..addEntered = entered;
     final wal = storageWal();
     final syncs = walSyncsWith(local, card, [wal]);
 
     final drain = syncs.storage.syncAll();
-    await Future.delayed(const Duration(milliseconds: 200));
+    await entered.future;
     final refused = expectLater(syncs.syncWal(wal: wal), throwsException);
     gate.complete();
     await drain;
