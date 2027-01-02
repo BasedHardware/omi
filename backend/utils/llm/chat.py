@@ -15,13 +15,14 @@ from models.app import App
 from models.chat import ChatLocationContext, Message, PageContext
 from models.conversation_metadata import ConversationMetadata
 from models.conversation_photo import ConversationPhoto
+from utils.conversations.prompt_budget import bound_llm_text
 from utils.llms.memory import get_prompt_memories
 from utils.llm.usage_tracker import track_usage, Features
 from utils.llm.temporal import MAX_EXTRACTED_DATE_LOOKAHEAD_DAYS, date_in_tz, normalize_extracted_dates
 from utils.model_text import DisplayClock, format_instant
 
 from .clients import get_llm
-from utils.llm.prompt_cache import with_cache_write_opt_out
+from utils.llm.prompt_cache import structured_with_request_options, with_cache_write_opt_out
 import logging
 
 logger = logging.getLogger(__name__)
@@ -98,7 +99,7 @@ def requires_context(question: str) -> bool:
     User's Question:
     {question}
     '''
-    with_parser = get_llm('chat_extraction').with_structured_output(RequiresContext)
+    with_parser = structured_with_request_options(get_llm('chat_extraction'), RequiresContext)
     response = cast(RequiresContext, with_parser.invoke(prompt))
     try:
         return response.value
@@ -776,7 +777,7 @@ def retrieve_metadata_fields_from_transcript(
     if not context_parts:
         return {'people': [], 'topics': [], 'entities': [], 'dates': []}
 
-    full_context = "\n\n".join(context_parts)
+    full_context = bound_llm_text("\n\n".join(context_parts))
     today = date_in_tz(created_at, tz)
 
     prompt = f'''
@@ -800,7 +801,7 @@ def retrieve_metadata_fields_from_transcript(
     '''.replace('    ', '')
     try:
         with track_usage(uid, Features.CONVERSATION_PROCESSING):
-            structured = get_llm('chat_extraction').with_structured_output(ExtractedInformation)
+            structured = structured_with_request_options(get_llm('chat_extraction'), ExtractedInformation)
             result = cast(ExtractedInformation, with_cache_write_opt_out(structured).invoke(prompt))
     except Exception as e:
         logger.error(f'e {e}')
@@ -861,7 +862,7 @@ def retrieve_metadata_from_message(
 
     Message Content:
     ```
-    {message_text}
+    {bound_llm_text(message_text)}
     ```
     '''.replace('    ', '')
 
@@ -896,7 +897,7 @@ def retrieve_metadata_from_text(
 
     Text Content:
     ```
-    {text}
+    {bound_llm_text(text)}
     ```
     '''.replace('    ', '')
 
@@ -907,7 +908,7 @@ def _process_extracted_metadata(uid: str, prompt: str, reference_date: str) -> d
     """Process the extracted metadata from any source"""
     try:
         with track_usage(uid, Features.CONVERSATION_PROCESSING):
-            structured = get_llm('chat_extraction').with_structured_output(ExtractedInformation)
+            structured = structured_with_request_options(get_llm('chat_extraction'), ExtractedInformation)
             result = cast(ExtractedInformation, with_cache_write_opt_out(structured).invoke(prompt))
     except Exception as e:
         logger.error(f'Error extracting metadata: {e}')
