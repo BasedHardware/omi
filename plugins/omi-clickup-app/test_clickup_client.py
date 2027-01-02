@@ -5,7 +5,7 @@ import importlib.util
 import sys
 import types
 import unittest
-from unittest.mock import patch, MagicMock
+from unittest.mock import AsyncMock, patch, MagicMock
 
 # clickup_client.py imports requests and dotenv at load time. The suite never
 # performs real I/O (requests.get is patched per test), so stub both modules
@@ -339,6 +339,64 @@ class _FakePytz(types.ModuleType):
     @staticmethod
     def timezone(name):
         return _FakeIndiaTz()
+
+
+class AssigneeMatchTests(unittest.TestCase):
+    members = [
+        {"id": 1, "username": "Jordan Lee", "email": "jordan@danube.io"},
+        {"id": 2, "username": "Dan Brown", "email": "dan.brown@danube.io"},
+        {"id": 3, "username": "Priya Shah", "email": "priya_s@danube.io"},
+    ]
+
+    def assignees(self, spoken, members=None):
+        reply = MagicMock()
+        reply.choices[0].message.content = f"LIST: Tasks\nTASK: Ship build\nASSIGNEES: {spoken}"
+        client = MagicMock()
+        client.chat.completions.create = AsyncMock(return_value=reply)
+        with patch.object(task_detector_mod, "get_openai_client", return_value=client):
+            details = asyncio.run(task_detector_mod.TaskDetector.ai_extract_task_details(
+                "ship build", [{"id": "l1", "name": "Tasks"}], members or self.members))
+        return details[6]
+
+    def test_a_first_name_is_not_matched_inside_another_name(self):
+        self.assertEqual(self.assignees("Dan"), ["2"])
+
+    def test_a_name_inside_another_word_assigns_nobody(self):
+        for spoken, username in [("Dan", "Jordan Lee"), ("Ann", "Joanna Li"), ("me", "James Lee"), ("Sally Jones", "Al")]:
+            member = {"id": 9, "username": username, "email": "someone@danube.io"}
+            self.assertEqual(self.assignees(spoken, [member]), [], spoken)
+
+    def test_names_in_other_scripts_match_the_right_person(self):
+        members = [
+            {"id": 1, "username": "अमित कुमार", "email": "amit@danube.io"},
+            {"id": 2, "username": "राम शर्मा", "email": "ram@danube.io"},
+            {"id": 3, "username": "김민수", "email": "minsu@danube.io"},
+        ]
+        self.assertEqual(self.assignees("राम", members[:1]), [])
+        self.assertEqual(self.assignees("राम, 민수", members), ["2", "3"])
+
+    def test_full_names_partial_names_and_emails_still_match(self):
+        self.assertEqual(self.assignees("Dan Brown, Priya"), ["2", "3"])
+        self.assertEqual(self.assignees("Jord"), ["1"])
+        self.assertEqual(self.assignees("dan.brown@danube.io"), ["2"])
+
+    def test_a_name_shared_by_two_members_assigns_nobody(self):
+        members = self.members + [{"id": 4, "username": "Dan Smith", "email": "dsmith@danube.io"}]
+        self.assertEqual(self.assignees("Dan", members), [])
+        twins = [{"id": n, "username": "John Smith", "email": f"john{n}@danube.io"} for n in (1, 2)]
+        self.assertEqual(self.assignees("John Smith", twins), [])
+
+    def test_exact_handles_and_stray_punctuation(self):
+        members = [
+            {"id": 1, "username": "Dan Brown", "email": "dan@danube.io"},
+            {"id": 2, "username": "Dan Smith", "email": "dsmith@danube.io"},
+            {"id": 3, "username": "Lena"},
+            {"id": 4, "username": "J. Kowalski", "email": "jkowalski@danube.io"},
+        ]
+        self.assertEqual(self.assignees("Dan, Lena", members), ["1", "3"])
+        self.assertEqual(self.assignees("Smith., Kowalski", members), ["2", "4"])
+        self.assertEqual(self.assignees("-", members), [])
+        self.assertEqual(self.assignees("Smith", [{"id": 5, "username": "Jo", "email": "jsmith@danube.io"}]), [])
 
 
 class CreateTaskTests(unittest.TestCase):
