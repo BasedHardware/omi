@@ -1,3 +1,4 @@
+import json
 import os
 
 os.environ.setdefault(
@@ -112,16 +113,22 @@ def test_renewal_is_explicit_and_bound_to_current_access(monkeypatch, legacy):
         install()
         assert pending() is None
     app['legacy_access'] = ['capability:memories']
+    app['chat_tools'] = [{'name': 'read', 'description': 'Read', 'endpoint': 'https://example.test/read'}]
+    if not legacy:
+        assert pending() is None
+    assert service.get_app_for_execution('app-1', 'user')['chat_tools'] == app['chat_tools']
     app['capabilities'].add('chat')
     install()  # ordinary retries cannot widen a grant
     assert set(service.get_app_for_execution('app-1', 'user')['capabilities']) == {'memories'}
     headers = [(b'x-app-access-review', pending().encode())]
+    assert b'chat_tool' not in headers[0][1]
     app['capabilities'].add('other')
     with pytest.raises(apps.HTTPException) as error:
         install(headers)
     assert error.value.status_code == 409
     current = [(b'x-app-access-review', pending().encode())]
     install(current)
+    assert redis_db.get_app_grants('user', ['app-1'])['app-1'] == apps.install_access(app)
     assert pending() is None
     assert set(service.get_app_for_execution('app-1', 'user')['capabilities']) == app['capabilities']
     redis_db.disable_app('user', 'app-1')
@@ -164,7 +171,9 @@ def test_personas_onboarding_respects_access_review(monkeypatch):
     client = TestClient(api)
     for req in requests:
         assert client.request(**req).status_code == 200
-    assert redis_db.get_app_grants('user', ids) == {key: {'capability:memories'} for key in ids}
+    assert redis_db.get_app_grants('user', ids) == {
+        key: {'capability:memories', 'migration:chat_tools_v1'} for key in ids
+    }
 
     key = ids[0]
     catalog[key]['capabilities'].add('chat')
@@ -175,3 +184,66 @@ def test_personas_onboarding_respects_access_review(monkeypatch):
     headers = {**requests[0]['headers'], 'X-App-Access-Review': details.headers['X-App-Access-Review']}
     assert client.request(**dict(requests[0], headers=headers)).status_code == 200
     assert set(service.get_app_for_execution(key, 'user')['capabilities']) == {'memories', 'chat'}
+
+
+def test_snapshot_counts_then_marks_legacy_grants_once():
+    from scripts.snapshot_chat_tool_grants import snapshot
+
+    fake = fakeredis.FakeRedis()
+    key = 'users:user:app_grants'
+    fake.sadd('users:user:enabled_plugins', 'missing', 'empty', 'saved', 'zero', 'gone')
+    fake.hset(key, mapping={'empty': '[]', 'saved': '["scope:original"]'})
+    tool = {'name': 'read', 'description': 'Read', 'endpoint': 'https://example.test/read'}
+    app = dict(_public_app(), legacy_access=['scope:legacy'], chat_tools=[tool])
+
+    def lookup(app_id, uid):
+        assert uid == 'user'
+        if app_id == 'gone':
+            return None
+        return dict(app, chat_tools=[]) if app_id == 'zero' else app
+
+    before = fake.hgetall(key)
+    counts, unavailable = snapshot(fake, lookup)
+    assert unavailable == ['gone']
+    assert counts == dict(
+        eligible=4, unavailable=1, missing_with_tools=1, empty_with_tools=1, nonempty_with_tools=1, missing_zero_tools=1
+    )
+    assert fake.hgetall(key) == before
+    assert snapshot(fake, lookup, apply=True)[0]['applied'] == 4
+    tools = apps.tool_access(app)
+    assert len(tools) == 2
+    saved = fake.hgetall(key)
+    assert {name.decode(): set(json.loads(value)) for name, value in saved.items()} == {
+        'missing': tools | {'scope:legacy'},
+        'empty': tools,
+        'saved': tools | {'scope:original'},
+        'zero': {'scope:legacy', 'migration:chat_tools_v1'},
+    }
+    app['chat_tools'].append(dict(tool, name='new'))
+    assert snapshot(fake, lambda *_: app, apply=True)[0] == {'marked': 4, 'applied': 1, 'missing_with_tools': 1}
+    assert all(fake.hget(key, name) == value for name, value in saved.items())
+
+
+def test_snapshot_rereads_changed_grants_and_skips_removed_installs():
+    from scripts.snapshot_chat_tool_grants import snapshot
+
+    fake = fakeredis.FakeRedis()
+    members = 'users:user:enabled_plugins'
+    key = 'users:user:app_grants'
+    fake.sadd(members, 'changed', 'removed', 'renewed')
+
+    def lookup(app_id, uid):
+        if app_id == 'removed':
+            fake.srem(members, app_id)
+        elif app_id == 'renewed':
+            fake.hset(key, app_id, '["migration:chat_tools_v1","scope:renewed"]')
+        else:
+            fake.hsetnx(key, app_id, '[]')
+        return _public_app()
+
+    counts, _ = snapshot(fake, lookup, apply=True)
+    assert counts == dict(removed=1, marked=1, applied=1, empty_zero_tools=1)
+    assert fake.hgetall(key) == {
+        b'changed': b'["migration:chat_tools_v1"]',
+        b'renewed': b'["migration:chat_tools_v1","scope:renewed"]',
+    }

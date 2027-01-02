@@ -20,7 +20,7 @@ from utils.request_validation import is_web_url
 from database.redis_db import enable_app
 from utils.apps import is_user_app_enabled, get_is_user_paid_app, is_tester
 from models.app import App as AppModel, ActionType
-from models.app_access import requested_access
+from models.app_access import install_access
 
 logger = logging.getLogger(__name__)
 
@@ -275,7 +275,7 @@ async def oauth_token(
                 and app.uid != uid
                 and not await run_blocking(db_executor, is_tester, uid)
             )
-            access = requested_access(app.model_dump(mode='json'))
+            access = install_access(app.model_dump(mode='json'))
             await run_blocking(db_executor, enable_app, uid, app_id, counted, access)
         except Exception as e:
             raise HTTPException(
