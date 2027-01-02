@@ -129,6 +129,7 @@ async def settle(projector):
 @pytest.mark.asyncio
 async def test_admission_diagnostics_on_off_preserve_real_admissions_rows_and_order(monkeypatch, claims, caplog):
     """Real chain walk; a fresh commit lands after exhaustion but before finished()."""
+    paced_followups(monkeypatch, '0')  # a paced drain starts follow-ups beside itself, and their reads race the count
     caplog.set_level('INFO', logger=diagnostic.__name__)
     monkeypatch.setattr(projection_drain, 'MAX_OWNER_DRAINS', 1)
     monkeypatch.setattr(projection, 'OWNER_DRAIN_STEP_ROWS', 1)
