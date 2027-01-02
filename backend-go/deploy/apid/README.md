@@ -1263,8 +1263,26 @@ Use the merged oracle result for that revision. Registration in `parity/port_gol
 alone proves nothing. A UTC `qualifiedAt` attests **all** R-20261222-01 item 2 conditions,
 including the declared sample, time, safety and rollback checks. Null means checked and
 not yet qualified. Omission means unknown. At 24 hours after qualification, cleanup takes
-precedence over any new port. Set `cleanupVerified` only with evidence that both the switch
-and Python fallback are gone. The tool recommends work and grants no ramp or deletion authority.
+precedence over any new port. The tool recommends work and grants no ramp or deletion authority.
+
+The tool reads these hazards from the checkout, so none needs a checklist:
+
+- **Shared routers.** A route whose router both `backend/app_roles.py` and
+  `backend/desktop_backend.py` mount is never offered for plain deletion. `next` names the
+  router and asks for a move to a `desktop_only` router. Evidence of `"desktopRequests": 0`
+  (measured on `desktop-backend`) lifts this.
+- **Probes.** GET and HEAD on a path that a production values file probes on the `backend`
+  image are held until the probe moves.
+- **Exclusions and tiers.** `graduate_policy.json` lists killed, unequal and partial-slice
+  routes, and route tiers. A route with no tier is Tier 2. `"exclude": "reason"` in the evidence
+  holds one more route. A wave slice at 100% whose other requests stay on Python is held too.
+- **Deleted handlers.** The Python dump proves deletion. If the checkout still declares the
+  handler, `next` asks to reconcile the dump. A route with a running `qualifiedAt` also needs
+  `"graduated": true` in `waves.json`, or `cleanupVerified` in the evidence.
+
+A `go_100` route with no Go requests cannot qualify on traffic. `next` reports
+`parity_replay_required`. Set `"parityReplayGreen": true` once its replay passes.
+`list` shows each row's `held`, `cleanup`, `desktopMount` and `tier`.
 
 `test_prod_env.py` runs in the shared local and CI check manifest. It compares Helm output
 against the composed production overlay for backend, sync and integration, including Secret
