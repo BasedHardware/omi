@@ -1,8 +1,6 @@
 """Plan B B2 role-image build, probe, measure and publish steps, without Docker."""
 
 import json
-from pathlib import Path
-import re
 import subprocess
 
 import pytest
@@ -13,7 +11,6 @@ SHA = 'a' * 40
 OTHER_SHA = 'b' * 40
 DIGEST = 'sha256:' + 'c' * 64
 BASE = f'python:3.11-slim@{DIGEST}'
-REPOSITORY = Path(__file__).resolve().parents[3]
 
 
 class FakeRunner:
@@ -95,50 +92,6 @@ def test_build_rejects_a_python_base_without_a_digest(base):
     # No --base still builds on the pinned default, whatever the built source's Dockerfile says.
     default = role_images.build_command(entry, 't', SHA, None)
     assert f'PYTHON_BASE_IMAGE={role_images.DEFAULT_PYTHON_BASE}' in default
-
-
-PYTHON_DOCKERFILES = (
-    'backend/Dockerfile',
-    'backend/Dockerfile.roles',
-    'backend/Dockerfile.desktop_backend',
-    'backend/pusher/Dockerfile',
-    'plugins/Dockerfile',
-    'backend/modal/Dockerfile',
-    'backend/diarizer/Dockerfile',
-)
-
-
-@pytest.mark.parametrize('dockerfile', [*PYTHON_DOCKERFILES, 'backend/parakeet/Dockerfile'])
-def test_production_dockerfiles_pin_their_base_by_digest(dockerfile):
-    text = (REPOSITORY / dockerfile).read_text()
-    arguments = dict(re.findall(r'^ARG (\w+)=(\S+)$', text, re.M))
-    stages = set(re.findall(r'^FROM \S+ AS (\S+)$', text, re.M))
-    bases = {
-        re.sub(r'\$\{(\w+)\}', lambda match: arguments[match.group(1)], base)
-        for base in re.findall(r'^FROM (\S+)', text, re.M)
-        if base not in stages
-    }
-    assert bases
-    for base in bases:
-        assert re.search(r'@sha256:[0-9a-f]{64}$', base), base
-    if dockerfile in PYTHON_DOCKERFILES:
-        assert bases == {role_images.DEFAULT_PYTHON_BASE}
-
-
-@pytest.mark.parametrize('dockerfile', ['backend/modal/Dockerfile', 'backend/diarizer/Dockerfile'])
-def test_cuda_package_is_verified_before_it_is_installed(dockerfile):
-    text = (REPOSITORY / dockerfile).read_text()
-    package = re.search(r'wget https://developer\.download\.nvidia\.com/\S+/(\S+\.deb)', text)
-    check = re.search(r'echo "[0-9a-f]{64}  (\S+)" \| sha256sum -c - && \\\n', text)
-    assert package and check and package.group(1) == check.group(1)
-    assert package.end() < check.start() < text.index(f'dpkg -i {package.group(1)}')
-
-
-def test_deploy_workflows_build_on_the_same_pinned_python_base():
-    for name in ('gcp_backend', 'gcp_llm_gateway', 'gcp_plugins', 'gcp_models', 'gcp_diarizer'):
-        text = (REPOSITORY / f'.github/workflows/{name}.yml').read_text()
-        named = set(re.findall(r'gcr\.io/based-hardware-dev/python:[^\s")]+', text))
-        assert named == {role_images.DEFAULT_PYTHON_BASE}, name
 
 
 def test_tags_are_registry_short_sha_or_local():

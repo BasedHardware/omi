@@ -821,7 +821,9 @@ def test_requested_ref_supplies_ops_data_but_never_code(ops_repository, tmp_path
         text=True,
     )
     assert (result.returncode == 0) is (data is not None), result.stderr
-    assert (clone / 'backend/scripts/ops_train.py').read_text() == 'main\n'
+    # The clone starts on main, so any tracked change outside the ops data is code from the requested ref.
+    diff = ['git', 'diff', '--quiet', 'origin/main', '--', '.', ':!backend/deploy/ops']
+    assert subprocess.run(diff, cwd=clone).returncode == 0
     assert (clone / f'backend/deploy/ops/{environment}.yaml').read_text() == f'{data or "main"}\n'
 
 
