@@ -125,8 +125,8 @@ static struct bt_gatt_attr storage_service_attr[] = {
 
 struct bt_gatt_service storage_service = BT_GATT_SERVICE(storage_service_attr);
 
-static uint8_t storage_buffer[STORAGE_BUFFER_SIZE];
-static uint8_t data_notify_buf[STORAGE_NOTIFY_VALUE_MAX_LEN];
+/* Leave room before the first audio byte for the DATA opcode. */
+static uint8_t storage_buffer[STORAGE_BUFFER_SIZE + 1U];
 static uint8_t control_notify_buf[STORAGE_CONTROL_NOTIFY_SIZE];
 
 bool storage_is_on = false;
@@ -830,7 +830,7 @@ static void write_to_gatt(uint32_t bound_epoch)
     uint32_t bytes_read = 0;
     uint32_t packets_read = 0;
     int ret = sd_ring_read(
-        current_read_seq, storage_buffer, packets_to_read * RAW_AUDIO_PACKET_BYTES, &bytes_read, &packets_read);
+        current_read_seq, storage_buffer + 1U, packets_to_read * RAW_AUDIO_PACKET_BYTES, &bytes_read, &packets_read);
     if (ret < 0) {
         transfer_end_status = storage_status_from_error(ret, STORAGE_NOT_READY);
         done_pending = true;
@@ -861,10 +861,12 @@ static void write_to_gatt(uint32_t bound_epoch)
 
         uint16_t ble_chunk = get_ble_data_chunk_size(conn);
         uint32_t payload = MIN(bytes_read - bytes_sent, (uint32_t) ble_chunk);
-        data_notify_buf[0] = NOTIFY_DATA;
-        memcpy(data_notify_buf + 1, storage_buffer + bytes_sent, payload);
-
-        int err = storage_notify_data(conn, data_notify_buf, payload + 1U);
+        /* Zephyr copies each successful notification into its ATT buffer before
+         * returning. Reuse the last sent byte for the next opcode. A retry
+         * keeps the same offset and leaves all unsent audio intact. */
+        uint8_t *packet = storage_buffer + bytes_sent;
+        packet[0] = NOTIFY_DATA;
+        int err = storage_notify_data(conn, packet, payload + 1U);
         if (err == -ENOMEM) {
             bt_conn_unref(conn);
             storage_nomem_backoff();
