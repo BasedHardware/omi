@@ -156,18 +156,21 @@ def test_mcp_callback_does_not_enable_a_disabled_app(monkeypatch):
         },
     }
     enable = Mock()
-    monkeypatch.setattr(routes, 'consume_mcp_oauth_state', lambda _state: ('one', 'owner'))
-    monkeypatch.setattr(routes, 'get_app_by_id_db', lambda _id: deepcopy(app))
-    monkeypatch.setattr(routes, 'is_app_creator_deletion_blocked', lambda _app: False)
-    monkeypatch.setattr(routes, 'exchange_oauth_code', AsyncMock(return_value={'access_token': 'access'}))
-    monkeypatch.setattr(
-        routes, 'discover_mcp_tools', AsyncMock(return_value=[SimpleNamespace(endpoint='https://mcp.test', name='t')])
-    )
-    monkeypatch.setattr(routes, '_serialize_chat_tools_for_firestore', lambda _tools: [])
-    monkeypatch.setattr(routes, 'complete_mcp_oauth_authorization', lambda *_args: True)
-    for name in ('delete_app_cache_by_id', 'invalidate_approved_apps_cache', 'invalidate_popular_apps_cache'):
-        monkeypatch.setattr(routes, name, Mock())
-    monkeypatch.setattr(routes, 'enable_app', enable)
+    tools = [SimpleNamespace(endpoint='https://mcp.test', name='t')]
+    for name, stub in {
+        'consume_mcp_oauth_state': lambda _state: ('one', 'owner'),
+        'get_app_by_id_db': lambda _id: deepcopy(app),
+        'is_app_creator_deletion_blocked': lambda _app: False,
+        'exchange_oauth_code': AsyncMock(return_value={'access_token': 'access'}),
+        'discover_mcp_tools': AsyncMock(return_value=tools),
+        '_serialize_chat_tools_for_firestore': lambda _tools: [],
+        'complete_mcp_oauth_authorization': lambda *_args: True,
+        'delete_app_cache_by_id': Mock(),
+        'invalidate_approved_apps_cache': Mock(),
+        'invalidate_popular_apps_cache': Mock(),
+        'enable_app': enable,
+    }.items():
+        monkeypatch.setattr(routes, name, stub)
 
     response = asyncio.run(routes.mcp_oauth_callback(code='code', state='state'))
 
