@@ -1212,7 +1212,6 @@ def test_phone_wake_matcher_cannot_route_the_five_rules_or_snapshot_blindness():
     module = _rendered_rules()
     by_uid = {rule['uid']: rule for rule in module.rules()}
     expected = {
-        'omi-flow-no-drain-1-page',
         'omi-flow-no-drain-6-page',
         'omi-erasure-account-deadline',
         'omi-staged-transcript-deadline',
@@ -1264,7 +1263,7 @@ def test_phone_wake_matcher_cannot_route_the_five_rules_or_snapshot_blindness():
                 'labels': {
                     'alert_identity': module.SNAPSHOT_BLIND_UID,
                     'paging_target': 'prod-queue-flow',
-                    'queue': 'batch_backlog_release',
+                    'queue': 'batch_result_ready',
                 },
                 'status': 'firing',
                 'startsAt': now.isoformat(),

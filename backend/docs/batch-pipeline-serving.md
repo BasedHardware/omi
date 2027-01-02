@@ -634,40 +634,9 @@ privacy, allowance, result, merge and projection fences remain authoritative.
 This change needs a backend/integration image release; no GPU model or decoder
 change is required. Keep the new flag off until an owner-scoped canary succeeds.
 
-`backend/scripts/batch_pipeline_speech_redrive.py` is the historical operator.
-It requires one owner, a UTC cutoff, the **full original strict-VAD census
-SHA256**, exact total/speech counts and explicit `--paid-epoch 2`. It caps the
-approved set at 67 speech-positive units and scans at most 1000 owner jobs. The
-new plan digest binds the original census (including immutable audio/run/privacy
-bindings), alternate provider, operation and paid epoch. Dry-run uses only
-read-only Firestore transactions and encrypted audio reads, with at most four
-concurrent read operations. It never calls STT or registers/writes artifacts.
 
-Apply also requires `--approve-plan-sha256`, the new flag and the existing
-recovery owner gate. Its default `--apply-limit 1` always selects the same sorted
-speech prefix. A separate `speech_redrive` intent preserves the original
-`recovery` map verbatim, records paid epoch 2, and uses CAS to spend the one new
-provider call. Prepared intents can resume; running intents only reconcile their
-create-only encrypted result. An uncertain/lost provider response stays held;
-after 900 seconds it becomes terminal without another call. A lost storage reply
-can reconcile the deterministic artifact. Increasing the limit to 67 includes
-already-attempted canary receipts rather than selecting 67 additional units.
-Successful results use the ordinary merge/projection/client completion path.
-The silence operator refuses a job that already has a speech-redrive intent.
-
-Supply secrets using the existing secure runtime injection; scripts never fetch
-or print keys. Tier names do not grant permissions: the current `ro-prod` cannot
-read the batch bucket, and `prod-operator` cannot write Firestore. The lead's
-existing human-tier secure runner can supply both the encryption secret and,
-for apply only, the configured Modulate key. The operator accepts that tier and
-still enforces all owner/digest/privacy/CAS fences. Do not substitute a user's
-public API token or call `api.omi.me`.
-
-Rollback disables `BATCH_PIPELINE_SPEECH_EMPTY_MULTILINGUAL_ENABLED` and stops the
-operator. Do not erase or reset either paid epoch, content claims or result
-receipts. Disabling the flag prevents new dispatches; an already-running provider
-may finish. Completed transcripts are real historical writes and are not undone
-by a flag rollback; correct them only through the normal reviewed content path.
+The paid speech redrive operator has retired. Keep existing paid intents and result receipts for replay protection.
+The [retirement procedure](listen_pusher_pipeline/changes/2027-01-02-batch-retirement.md) covers historical queue metadata.
 
 ### Terminal empty recognition (dark)
 
@@ -756,23 +725,13 @@ material or use a user API. No secret fetching is embedded in the tool.
 For old rows lacking provenance, `--attest-pre-provenance-exhaustion` explicitly
 attests the reviewed padded-empty evidence and the multilingual-empty provenance
 of legacy `response_validation/empty_asr` intents. This declaration, all original
-paid intents, VAD decisions, owner, cutoff and any canary epoch are digest-bound.
-It never treats generic failure as empty. The old GPU canary's **spent** epoch 1
-remains intact: strict no-speech creates silence without STT. Positive VAD selects
-`canary_recovery`, requiring explicit `--canary-paid-epoch 2` in both the dry-run
-and approved apply. That is at most **one** independent Modulate call, with normal
-provider/cap/privacy/CAS fences. Words publish normally; a definite empty response
-becomes terminal-empty; an uncertain call stays held. This is separate from the
-previous authorization for 67 other units. Do not enable a canary paid epoch
-without the owner's authorization.
+paid intents, VAD decisions, owner and cutoff are digest-bound. The old GPU canary retains its first paid intent. Strict no-speech can create silence without STT. Positive VAD stays held.
 
 ```sh
 # Existing secure runtime injection; no credentials or owner printed.
 nice -n 19 backend/.venv/bin/python backend/scripts/batch_pipeline_terminal_empty.py \
   --stage prod --quarantined-before 2026-10-17T10:30:00Z --expect-count 6 \
   --attest-pre-provenance-exhaustion
-# If the canary is VAD-positive and epoch 2 is authorized, repeat the dry-run with
-# --canary-paid-epoch 2. It changes the approval digest.
 # Then repeat the SAME arguments plus --apply --approve-plan-sha256 "$PLAN" \
 # --apply-limit 1; validate the canary, then increase the fixed prefix to 6.
 ```

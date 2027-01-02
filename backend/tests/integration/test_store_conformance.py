@@ -877,7 +877,6 @@ def vendor_overflow(h, monkeypatch):
     monkeypatch.setenv('BATCH_VENDOR_OVERFLOW_ENABLED', 'true')
     monkeypatch.setenv('BATCH_VENDOR_OVERFLOW_ENTER_SECONDS', '1200')
     monkeypatch.setenv('BATCH_PIPELINE_PROVIDER_MERGE_MEMBERSHIP_ENABLED', 'true')
-    monkeypatch.setenv('BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED', 'false')
     monkeypatch.setenv('BATCH_PIPELINE_PROVIDER_FRESH_CAPTURE_LAG_SECONDS', '3600')
     now = 1_800_000_000.0
     wakes = []
@@ -2191,7 +2190,6 @@ def test_unready_fresh_or_legacy_head_does_not_hide_fresh_behind_held_provider(
 ):
     from utils.batch_pipeline.merge import OrderedMerge
 
-    monkeypatch.setenv('BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED', 'false')
     monkeypatch.setenv('BATCH_PIPELINE_PROVIDER_MERGE_MEMBERSHIP_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_MERGE_TX_FRESH_GATE_ENABLED', 'true')
     uid = h.uid('o')

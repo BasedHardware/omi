@@ -1335,7 +1335,6 @@ def test_committed_queue_flow_counts_runnable_ownership_and_skips_blind_writes(m
         [
             ('batch_jobs', 'parked', 1),
             ('batch_allowance', 'parked', 1),
-            ('batch_backlog_release', 'in', 1),
             ('provider_stt_outbox', 'in', 1),
         ]
     )
@@ -1345,7 +1344,7 @@ def test_committed_queue_flow_counts_runnable_ownership_and_skips_blind_writes(m
     view.patches = {peer: {'state': 'committed'}}
     view.provider_admissions.clear()
     flow.observe_commit(view)
-    assert events == [('batch_backlog_release', 'done', 1)]
+    assert events == []
 
 
 def test_each_committed_row_measures_its_own_stage_admission(monkeypatch):

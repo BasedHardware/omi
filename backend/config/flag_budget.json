@@ -166,39 +166,6 @@
     "BATCH_PIPELINE_ASR_LEFT_CONTEXT_UNITS": {
       "seeded": "2026-10-25"
     },
-    "BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED": {
-      "owner": "SCA-2015",
-      "review_by": "2026-12-14",
-      "registry": "config/feature-flags.yaml"
-    },
-    "BATCH_PIPELINE_BACKLOG_RELEASE_MODE": {
-      "owner": "quality-12h/Q12-BB",
-      "review_by": "2026-12-16"
-    },
-    "BATCH_PIPELINE_BACKLOG_RELEASE_OWNER_KEYS": {
-      "owner": "quality-12h/Q12-BB",
-      "review_by": "2026-12-16"
-    },
-    "BATCH_PIPELINE_BACKLOG_RELEASE_PAUSE_ON_FRESH": {
-      "owner": "Goal: Pipeline",
-      "review_by": "2027-01-15"
-    },
-    "BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR": {
-      "owner": "quality-12h/Q12-BB",
-      "review_by": "2026-12-16"
-    },
-    "BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS": {
-      "owner": "quality-12h/Q12-BB",
-      "review_by": "2026-12-16"
-    },
-    "BATCH_PIPELINE_BACKLOG_RELEASE_STATE": {
-      "owner": "quality-12h/Q12-BB",
-      "review_by": "2026-12-16"
-    },
-    "BATCH_PIPELINE_BACKLOG_RELEASE_WRITER": {
-      "owner": "quality-12h/Q12-BB",
-      "review_by": "2026-12-16"
-    },
     "BATCH_PIPELINE_CONTENTION_RETRY_ENABLED": {
       "owner": "batch record lane / rollout lead",
       "review_by": "2026-12-05",
@@ -362,15 +329,6 @@
       "owner": "cl2-gpueff",
       "review_by": "2026-12-05"
     },
-    "BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_COHORT": {
-      "owner": "uicleanup / omi-lifecycle",
-      "review_by": "2026-12-06"
-    },
-    "BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_ENABLED": {
-      "owner": "uicleanup / omi-lifecycle",
-      "review_by": "2026-12-06",
-      "registry": "config/feature-flags.yaml"
-    },
     "BATCH_PIPELINE_PROJECTION_GONE_TARGET_HEAD_ENABLED": {
       "owner": "omi-pipeline",
       "review_by": "2027-01-15",
@@ -434,12 +392,6 @@
       "owner": "Pipeline / SCA-1894",
       "review_by": "2026-12-06",
       "reason": "SCA-6173: incident floor while the released free backlog drains; review with the protected-share keep-or-retire decision (SCA-3850)."
-    },
-    "BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED": {
-      "owner": "provider-stt drain",
-      "review_by": "2026-12-04",
-      "reason": "SCA-2015: the November 28 metered-release contract review will inform whether to remove the legacy switch or give it a permanent budget slot.",
-      "registry": "config/feature-flags.yaml"
     },
     "BATCH_PIPELINE_PROVIDER_FRESH_CAPTURE_LAG_SECONDS": {
       "owner": "provider-stt drain",

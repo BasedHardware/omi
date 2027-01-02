@@ -258,7 +258,6 @@ def test_catch_up_head_with_older_fresh_stock_behind_it(monkeypatch, tx_gate, li
 
 
 def test_a_refused_skip_of_a_backlog_held_unit_commits_and_holds_nothing(listed, monkeypatch):
-    monkeypatch.setenv('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_MERGE_TX_FRESH_GATE_ENABLED', 'true')
     # The head-promotion transaction spends a process-wide token budget, so whether it runs
     # here depends on what earlier tests in the file spent. Turn it off: this test counts the

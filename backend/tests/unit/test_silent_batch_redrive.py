@@ -5,47 +5,14 @@ from unittest.mock import Mock
 
 import pytest
 
-from tests.unit.test_batch_pipeline_quarantine_recovery import setup, legacy_dependencies, row
-from tests.unit.test_batch_pipeline_speech_redrive import enabled
-from tests.unit.test_batch_pipeline_empty_disposition import SERVING_ENV
-from utils.batch_pipeline.speech_redrive import redrive_one
+from tests.unit.test_batch_pipeline_quarantine_recovery import (
+    setup as setup,
+    legacy_dependencies as legacy_dependencies,
+)
 from utils.conversations.silent_redrive import is_silent_redrive
 from database.batch_pipeline_projection import ProjectionStore
-from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from models.conversation_enums import ConversationSource
 from utils.enrichment import callback
-
-
-def test_silent_intent_is_persisted_and_cannot_change_on_replay(setup, monkeypatch, legacy_dependencies):
-    client, store, binding, artifacts, _, alternate, old = enabled(setup, monkeypatch, legacy_dependencies)
-    assert (
-        redrive_one(
-            store,
-            artifacts,
-            'bad',
-            binding.owner_id,
-            'plan',
-            old,
-            server_flags=SERVING_ENV,
-            clock=lambda: 100,
-            silent=True,
-        )
-        == 'recovered'
-    )
-    assert row(client)['speech_redrive']['silent'] is True
-    with pytest.raises(ProjectionBlocked):
-        redrive_one(
-            store,
-            artifacts,
-            'bad',
-            binding.owner_id,
-            'plan',
-            old,
-            server_flags=SERVING_ENV,
-            clock=lambda: 101,
-            silent=False,
-        )
-    alternate.assert_called_once()
 
 
 def test_projection_stamps_silence_in_same_assignment_transaction(setup):

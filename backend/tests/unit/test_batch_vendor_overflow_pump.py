@@ -266,7 +266,7 @@ def late_unit(store, segment_id, lag):
 def test_a_moved_unit_carries_the_vendor_routes_merge_class(store):
     """2026-12-06: every sampled moved unit uploaded over ten minutes after capture (6,864) kept the
     GPU class, was transcribed by the vendor and held with the provider backlog; none merged."""
-    from utils.batch_pipeline.merge import _backlog_held
+    from utils.batch_pipeline.merge import _held_provider
 
     assert late_unit(store, 'quarter-hour', 900)['fresh_capture'] is False  # the GPU lane's ten-minute bar
     gpu_unit(store, 'on-time', OWNERS[1], enqueued_at=NOW - ENTER - 50)
@@ -275,7 +275,7 @@ def test_a_moved_unit_carries_the_vendor_routes_merge_class(store):
     # What provider admission stamps for the same upload: fresh for the merge, backfill for conflicts.
     assert late['state'] == PENDING and late['fresh_capture'] is True and late['late_upload'] is True
     assert on_time['fresh_capture'] is True and 'late_upload' not in on_time
-    assert not _backlog_held(late) and not _backlog_held(on_time)
+    assert not _held_provider(late) and not _held_provider(on_time)
 
 
 def test_a_unit_the_merge_would_hold_stays_on_the_gpu(store, monkeypatch):
@@ -299,8 +299,6 @@ def test_without_merge_membership_the_gpu_class_decides(store, monkeypatch):
 
 
 def test_open_commit_gate_cannot_send_idle_gpu_stock_to_a_vendor(store, monkeypatch):
-    monkeypatch.setenv('BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED', 'true')
-    monkeypatch.setenv('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', 'false')
     monkeypatch.setenv(PROVIDER_BAR, '3600')
     late_unit(store, 'past-the-bar', 2 * HOUR)
     assert run(store, Outbox(), health()).moved == 0

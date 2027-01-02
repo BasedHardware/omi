@@ -25,7 +25,6 @@ BUDGET = 'BATCH_PIPELINE_READY_DISCOVERY_OWNERS_PER_TICK'
 def test_stale_serving_page_preserves_pump_progress_and_reaches_fresh(monkeypatch, sim):
     monkeypatch.setenv(SWITCH, 'true')
     monkeypatch.setenv(BUDGET, '1')
-    monkeypatch.setenv('BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED', 'false')
     store, owners = stock(sim)
     service = Serving(store)
     serving = ready_discovery.ReadyDiscovery(store, 'serving')
@@ -137,7 +136,6 @@ def test_ready_owners_skips_blocks_and_filters(backend, monkeypatch):
 async def test_quiet_owner_commits_within_one_pass_without_markers(monkeypatch, sim, pump, enabled):
     monkeypatch.setenv(SWITCH, str(enabled))
     monkeypatch.setenv(BUDGET, '1')
-    monkeypatch.setenv('BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED', 'false')
     store, _ = stock(sim)
     service = Pump(Scheduler(store), Mock()) if pump else Serving(store)
     # Two held owners with 51 rows each fill the old 100-row page, so one tick shows the old path's miss;

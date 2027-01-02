@@ -6,7 +6,7 @@ Injected runtime encryption material only. Audio is read/decrypted in RAM. The
 historical attestation asserts GPU padded empty and (for exhausted legacy rows)
 multilingual empty, since old intents did not persist provider provenance. It
 never asserts multilingual exhaustion for the old GPU canary. Its positive-VAD
-route needs explicit epoch-2 authorization and a new, at-most-once paid token.
+units remain held.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 from dataclasses import fields
-from datetime import datetime, timezone
+from datetime import datetime
 import hashlib
 import json
 import logging
@@ -46,7 +46,6 @@ from utils.batch_pipeline.recovery_disposition import (
     result_outcome,
     result_vad_evidence,
 )
-from utils.batch_pipeline.speech_redrive import redrive_one
 
 OPERATION = 'terminal-empty-disposition-v1'
 require = held.require
@@ -58,7 +57,7 @@ def fingerprint(job):
     ).hexdigest()
 
 
-def plan_digest(uid, cutoff, units, attestation, paid_epoch):
+def plan_digest(uid, cutoff, units, attestation):
     return hashlib.sha256(
         json.dumps(
             {
@@ -68,7 +67,6 @@ def plan_digest(uid, cutoff, units, attestation, paid_epoch):
                 'cutoff': cutoff,
                 'units': sorted(units),
                 'historical_attestation': attestation,
-                'canary_paid_epoch': paid_epoch,
             },
             sort_keys=True,
             separators=(',', ':'),
@@ -117,16 +115,13 @@ def inspect_unit(store, artifacts, sid, uid, key, attestation):
         or attestation
         and not job.get('worker_empty_evidence')
     )
-    if spent_canary(job):
-        require(has_padded_empty, 'missing_padded_retry_evidence')
-        return 'canary_recovery'
+    require(not spent_canary(job), 'paid_redrive_retired')
     require(has_padded_empty, 'missing_padded_retry_evidence')
     return 'no_recoverable_speech'
 
 
-def apply_one(store, artifacts, sid, uid, key, decision, digest, attestation, paid_epoch, *, server_flags):
-    if decision == 'canary_recovery':
-        require(paid_epoch == 2, 'canary_epoch_2_authorization_required')
+def apply_one(store, artifacts, sid, uid, key, decision, digest, attestation, *, server_flags):
+    require(decision in ('silence', 'no_recoverable_speech'), 'paid_redrive_retired')
     job = checked_job(store, sid, uid, key)
     protocol = TerminalEmptyStore(store, server_flags=server_flags)
     try:
@@ -136,20 +131,6 @@ def apply_one(store, artifacts, sid, uid, key, decision, digest, attestation, pa
     marker = job['terminal_disposition']
     if marker['state'] == 'completed':
         return 'already_applied'
-    if decision == 'canary_recovery':
-        require(paid_epoch == 2, 'canary_epoch_2_authorization_required')
-        # Epoch 1 stays untouched; the existing paid-epoch CAS handles provider,
-        # cap, privacy, lost replies, and no retry after an uncertain call.
-        return redrive_one(
-            store,
-            artifacts,
-            sid,
-            uid,
-            digest,
-            job['recovery'],
-            server_flags=server_flags,
-            gpu_padded_retry_empty=attestation,
-        )
     item = WorkItem(**{f.name: job[f.name] for f in fields(WorkItem) if f.name in job})
     recovered = artifacts.recover_result(item, marker['token'])
     if recovered is not None:
@@ -184,12 +165,6 @@ def main():
     parser.add_argument('--quarantined-before', required=True)
     parser.add_argument('--expect-count', required=True, type=int)
     parser.add_argument('--attest-pre-provenance-exhaustion', action='store_true')
-    parser.add_argument(
-        '--canary-paid-epoch',
-        choices=[2],
-        type=int,
-        help='Explicit separate authorization only for a positive-VAD GPU canary',
-    )
     parser.add_argument('--metadata-only', action='store_true', help='Read-only eligibility, no VAD or executable plan')
     parser.add_argument('--apply', action='store_true')
     parser.add_argument('--approve-plan-sha256')
@@ -310,8 +285,7 @@ def main():
         for sid, key in sorted(selected)
     ]
     counts = Counter(decision for _, _, decision in units)
-    require(counts['canary_recovery'] <= 1, 'canary_paid_budget')
-    digest = plan_digest(uid, cutoff, units, args.attest_pre_provenance_exhaustion, args.canary_paid_epoch)
+    digest = plan_digest(uid, cutoff, units, args.attest_pre_provenance_exhaustion)
     output = {
         'operation': OPERATION,
         'mode': 'apply' if args.apply else 'dry_run',
@@ -319,7 +293,7 @@ def main():
         'units': len(units),
         'dispositions': dict(counts),
         'plan_sha256': digest,
-        'maximum_additional_paid_calls': counts['canary_recovery'],
+        'maximum_additional_paid_calls': 0,
         'unpinned_policy': 'server_flags' if server_flags else 'refuse',
         'firestore_writes': 0,
         'paid_stt_calls': 0,
@@ -327,7 +301,6 @@ def main():
     if args.apply:
         # Per-unit mutation consumes its persisted recovery owner part.
         require(args.approve_plan_sha256 == digest, 'approval_digest_changed')
-        require(not counts['canary_recovery'] or args.canary_paid_epoch == 2, 'canary_epoch_2_authorization_required')
         outcomes = Counter(
             apply_one(
                 store,
@@ -338,7 +311,6 @@ def main():
                 decision,
                 digest,
                 args.attest_pre_provenance_exhaustion,
-                args.canary_paid_epoch,
                 server_flags=server_flags,
             )
             for sid, key, decision in units[: args.apply_limit]

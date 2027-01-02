@@ -402,7 +402,6 @@ def test_serving_composition_roots_bind_private_cohort_runtime():
         'scripts/dream-agent.py',
         'scripts/dream-replay.py',
         'scripts/batch_pipeline_held_disposition.py',
-        'scripts/batch_pipeline_speech_redrive.py',
         'scripts/batch_pipeline_terminal_empty.py',
     ):
         text = (Path(__file__).parents[2] / relative).read_text()

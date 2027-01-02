@@ -69,7 +69,6 @@ def test_ready_without_clock_uses_probe_wait_of_later_ready_row(monkeypatch):
     )
     complete(queue, leases, 'c')
     store.rows['jobs', 'c']['stt_route'] = {'stt_route': 'provider'}
-    monkeypatch.setenv('BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED', 'false')
     complete(queue, leases, 'f1')
     complete(queue, leases, 'f2')
     store.rows['jobs', 'f1'].pop('ready_at')
@@ -115,7 +114,6 @@ def test_head_wait_off_never_passes_an_unready_earlier_fresh_row(monkeypatch):
     store, queue, leases = admitted({'c': (1000, CATCH_UP), 'f0': (90000, FRESH), 'f1': (90010, FRESH)})
     complete(queue, leases, 'c')
     store.rows['jobs', 'c']['stt_route'] = {'stt_route': 'provider'}
-    monkeypatch.setenv('BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED', 'false')
     complete(queue, leases, 'f1')
     assert merge_for(store, wait=0).commit_next('heavy', NOW + 86400) is None
     assert store.rows['jobs', 'f1']['state'] == 'result_ready'

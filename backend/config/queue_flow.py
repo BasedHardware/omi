@@ -54,7 +54,6 @@ QUEUES = {
     'sync_dead_letters': Queue(),
     'batch_jobs': Queue(growth_floor=20_000, stock='batch:ready_runnable'),
     'batch_result_ready': Queue(growth_floor=20_000),
-    'batch_backlog_release': Queue(window_hours=1, growth_floor=5_000),
     'batch_quarantine': Queue(growth_floor=20_000),
     'batch_recovery': Queue(growth_floor=20_000),
     'batch_allowance': Queue(),
@@ -118,7 +117,7 @@ HOLDS = (
     Hold('paid_cap', 'goal-pipeline', 'backend/utils/sync/cap_hold_redrive.py', date(2026, 12, 10)),
     Hold('allowance', 'goal-pipeline', 'backend/docs/runbooks/batch-allowance-parking.md', date(2026, 12, 10)),
     Hold('provider_policy', 'goal-pipeline', 'backend/database/outbox_provider_stt.py', date(2026, 12, 10)),
-    Hold('staged_transcript', 'goal-pipeline', 'backend/utils/batch_pipeline/backlog_release.py', date(2026, 12, 7)),
+    Hold('staged_transcript', 'goal-pipeline', 'backend/utils/batch_pipeline/merge.py', date(2026, 12, 7)),
     Hold('quarantine', 'goal-pipeline', 'backend/utils/batch_pipeline/CONTRACT.md', date(2026, 12, 10)),
     Hold('enrichment_age_gate', 'goal-pipeline', 'backend/scripts/unpark_enrichment_age_gate.py', date(2026, 12, 10)),
 )

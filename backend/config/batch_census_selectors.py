@@ -183,27 +183,6 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'Use an explicit predecessor pointer on the scoped row',
         '836c8042c4375b7c745bca10f5ad0d7a97d9ab47e350e0e567975625b0e022da',
     ),
-    'database.batch_pipeline_projection_release.assignment_held_page_ids': _legacy(
-        'Legacy held assignment without indexed recheck deadline',
-        128,
-        'held release pass or bounded continuation',
-        'Select only due held assignment obligations',
-        '9d78139625c8b2e6ad26ddeca7b7112a97c38cf12591ec37bad882ee25d4dbe1',
-    ),
-    'database.batch_pipeline_projection_release.expired_page_ids': _legacy(
-        'Legacy terminal-hold audit page can wrap',
-        128,
-        'held release pass or bounded continuation',
-        'Use terminal disposition and expiry events',
-        '663f9a4e441c9736c8b9535063053406db89757a2837fd5691747a9b11274401',
-    ),
-    'database.batch_pipeline_projection_release.held_page_ids': _legacy(
-        'Legacy projection holds lack a per-row wait deadline',
-        128,
-        'held release pass or bounded continuation',
-        'Select only due held projection obligations',
-        'c11beeb296e7598f70469206b31c5f380c1ce146a769f11f3eb1622bacf2bd60',
-    ),
     'database.batch_pipeline_quarantine_recovery.dead_held_candidates': _legacy(
         'Revisits dead-letter rows during compatibility recovery',
         64,

@@ -1,13 +1,11 @@
 """Retained projection expiry and nightly target-only release contracts."""
 
 from copy import deepcopy
-from unittest.mock import Mock
 
 import pytest
 
 from config.batch_pipeline import HELD_DEAD_LETTER_SECONDS
-from utils.batch_pipeline import held_dead_letter as held_sweep
-from database.batch_pipeline_projection_release import ProjectionReleaseStore, expired_page_ids
+from database.batch_pipeline_projection_release import ProjectionReleaseStore
 from tests.unit.test_batch_pipeline_projection_release import rows, store_for, OWNER, TARGET
 
 RESULT = ('batch_pipeline_prod_results', 'held')
@@ -125,75 +123,6 @@ def test_expired_rechecks_previous_day_cutoff_and_does_not_hot_loop():
     assert release.release('held', 101, dead_before=101)
 
 
-def test_expired_page_is_bounded_and_keyset():
-    query = Mock()
-    for method in ('where', 'order_by', 'start_after', 'limit'):
-        getattr(query, method).return_value = query
-    query.stream.return_value = []
-    client = Mock()
-    client.collection.return_value = query
-    assert expired_page_ids(client, 'ns', 10000, 'after') == []
-    assert [call.args for call in query.where.call_args_list] == [
-        ('projection_state', '==', 'quarantine_held'),
-        ('held_expired_reason', '==', 'held_expired'),
-    ]
-    query.limit.assert_called_once_with(128)
-    query.order_by.assert_called_once_with('__name__')
-    query.start_after.assert_called_once_with({'__name__': query.document.return_value})
-
-
-def test_nightly_cursor_survives_restart_continues_full_pages_and_sleeps(monkeypatch):
-    from database import batch_pipeline_projection_release as release_module
-    from utils.batch_pipeline.held_dead_letter import ProjectionHeldDeadLetter, INTERVAL_SECONDS
-
-    client, projection = store_for(rows())
-    store = projection.store
-    seen = []
-    order = [f'row-{i:02}' for i in range(35)]
-
-    def page(_client, _namespace, limit, after):
-        start = order.index(after) + 1 if after else 0
-        return order[start : start + limit]
-
-    monkeypatch.setattr(held_sweep, 'expired_page_ids', page)
-
-    def redrive(_self, sid, now, *, dead_before):
-        seen.append((sid, dead_before))
-        if sid == 'row-00':
-            raise ValueError('synthetic poison')
-        return True
-
-    monkeypatch.setattr(release_module.ProjectionReleaseStore, 'release', redrive)
-    monkeypatch.setenv('BATCH_HELD_DEAD_LETTER_ENABLED', 'false')
-    assert ProjectionHeldDeadLetter(store).tick(86401) == 31
-    assert ProjectionHeldDeadLetter(store).tick(86402) == 0
-    assert ProjectionHeldDeadLetter(store).tick(86401 + INTERVAL_SECONDS) == 3
-    assert ProjectionHeldDeadLetter(store).tick(86401 + 2 * INTERVAL_SECONDS) == 0
-    assert [sid for sid, _ in seen] == order
-    assert {cutoff for _, cutoff in seen} == {86400}
-    assert ProjectionHeldDeadLetter(store).tick(172801) == 31
-
-
-def test_nightly_time_budget_checkpoints_last_examined_row(monkeypatch):
-    from database import batch_pipeline_projection_release as release_module
-    from utils.batch_pipeline import held_dead_letter as sweep
-
-    _, projection = store_for(rows())
-    store = projection.store
-    clock = [0.0]
-    monkeypatch.setattr(sweep.time, 'monotonic', lambda: clock[0])
-    monkeypatch.setattr(held_sweep, 'expired_page_ids', lambda *args: ['one', 'two', 'three'])
-
-    def slow_release(*args, **kwargs):
-        clock[0] += 3
-        return True
-
-    monkeypatch.setattr(release_module.ProjectionReleaseStore, 'release', slow_release)
-    assert sweep.ProjectionHeldDeadLetter(store).tick(86401) == 2
-    cursor = store.run(lambda tx: tx.get('leases', sweep.ProjectionHeldDeadLetter.CURSOR))
-    assert cursor['after_id'] == 'two' and not cursor['redrive_done']
-
-
 def test_flag_off_restored_hold_preserves_legacy_metadata(monkeypatch):
     monkeypatch.setenv('BATCH_HELD_DEAD_LETTER_ENABLED', 'false')
     client, store = store_for(rows(held_deadline_at=1))
@@ -202,7 +131,7 @@ def test_flag_off_restored_hold_preserves_legacy_metadata(monkeypatch):
 
 
 def test_expired_stock_is_visible_but_not_a_runnable_projection():
-    from tests.unit.test_batch_pipeline_timeliness import _sample, EPOCH, NOW
+    from tests.unit.test_batch_pipeline_timeliness import _sample, EPOCH
     from database.batch_pipeline_store import PROJECTION_OBLIGATION_STATES
 
     sample = _sample(
@@ -216,24 +145,6 @@ def test_expired_stock_is_visible_but_not_a_runnable_projection():
     assert sample['drain_oldest'] is None
     assert 'quarantine_held' in PROJECTION_OBLIGATION_STATES
     assert 'held_expired' not in PROJECTION_OBLIGATION_STATES
-
-
-def test_unfinished_nightly_pass_keeps_cursor_across_midnight(monkeypatch):
-    from database import batch_pipeline_projection_release as release_module
-    from utils.batch_pipeline.held_dead_letter import ProjectionHeldDeadLetter
-
-    _, projection = store_for(rows())
-    seen = []
-
-    def page(_client, _namespace, limit, after):
-        seen.append(after)
-        return [f'blocked-{i}' for i in range(32)] if after is None else ['restored-tail']
-
-    monkeypatch.setattr(held_sweep, 'expired_page_ids', page)
-    monkeypatch.setattr(release_module.ProjectionReleaseStore, 'release', lambda *a, **kw: a[1] == 'restored-tail')
-    assert ProjectionHeldDeadLetter(projection.store).tick(172790) == 0
-    assert ProjectionHeldDeadLetter(projection.store).tick(173090) == 1
-    assert seen == [None, 'blocked-31']
 
 
 @pytest.mark.parametrize('attempts', [0, 2, 3])

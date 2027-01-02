@@ -8,7 +8,7 @@ from config import batch_pipeline_ambient as ambient, historical_tier
 from utils.observability import ambient as ambient_metrics
 from config.stt_cap_dispatch import execution_admission_enabled as cap_dispatch_enabled
 from config.batch_idle_backlog import stamp_idle_contributor
-from config.policy import ProjectionPolicy, kill_switch
+from config.policy import ProjectionPolicy
 from config.policy.batch import cohort_bucket
 from config.policy.stages import projection_phase_sample_percent
 from collections.abc import Iterator
@@ -34,7 +34,6 @@ from config.batch_pipeline import (
     projection_pending_page_enabled,
     projection_predecessor_replay_enabled,
     projection_prefetch_depth,
-    projection_hold_recovery_enabled,
     sweep_owner_chain_enabled,
     serving_sweep_page_rows,
     silence_read_skip_enabled,
@@ -408,8 +407,6 @@ class Projector:
         # Upload dedupe of the held-partial pass in flight; spans budget stops
         # and wraps only when the scan's cursor does.
         self.held_pass_seen: set[tuple[str, str]] = set()
-        # Resume point of the held-release scan; a short page wraps it.
-        self.release_after: str | None = None
 
     def has_outbox_coverage(self) -> bool:
         return self.outbox_coverage is not None and self.outbox_coverage()
@@ -929,42 +926,6 @@ class Projector:
                 return counts
             if max_pages is not None and counts['pages'] >= max_pages:
                 return counts
-
-    def release_held_scan(self, limit: int | None = None) -> dict[str, int]:
-        """One bounded page of held units whose record target may be restored."""
-        from database.batch_pipeline_projection_release import (
-            RELEASE_PAGE,
-            RELEASE_TICK_SECONDS,
-            GHOST_SKIP_CLASSES,
-            GHOST_AGE_BUCKETS,
-            release_scan_pass_settled,
-        )
-
-        enabled = projection_hold_recovery_enabled()
-        started = time.monotonic()
-        counts, self.release_after, settled = release_scan_pass_settled(
-            self.store,
-            limit=limit if limit is not None else RELEASE_PAGE if enabled else HELD_PARTIAL_PAGE,
-            after_id=self.release_after,
-            now=self.clock(),
-            deadline=time.monotonic() + RELEASE_TICK_SECONDS if enabled else None,
-        )
-        if settled and kill_switch('BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_WAKE_ENABLED'):
-            self.owe_followups(settled)
-        if counts.get('examined'):
-            logger.info(
-                'event=batch_projection action=release_held outcome=summary released=%d examined=%d waiting=%d error=%d elapsed_ms=%d ghost_settled=%d classified=%d skipped_by_class=%s age_buckets=%s',
-                counts['released'],
-                counts['examined'],
-                counts['waiting'],
-                counts['error'],
-                int((time.monotonic() - started) * 1000),
-                counts['ghost_settled'],
-                counts['ghost_classified'],
-                ','.join(f'{name}:{counts[f"ghost_skipped_{name}"]}' for name in GHOST_SKIP_CLASSES),
-                ','.join(f'{name}:{counts[f"ghost_age_{name}"]}' for name in GHOST_AGE_BUCKETS),
-            )
-        return counts
 
     def assign_record_silence(self, item, binding, session, *, hint=None):
         incoming = {

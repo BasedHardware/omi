@@ -159,8 +159,6 @@ def test_an_expired_hold_is_released_only_past_every_other_fence(monkeypatch):
 
 
 def test_the_command_never_settles_a_ghost(monkeypatch):
-    """A finished piece whose hint still says held, which the ordinary scan may settle."""
-    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_ENABLED', 'true')
     lane = account(monkeypatch, [('a', T.CAPTURE_AT, 10.0)])
     lane.row('a').update(projection={'state': 'ready'}, projection_parts=None)
     lane.client.rows[(JOBS, 'a')].pop('recovery_state')
@@ -168,9 +166,9 @@ def test_the_command_never_settles_a_ghost(monkeypatch):
     before = deepcopy(lane.client.rows)
     store = ProjectionReleaseStore(lane.projector.store)
     assert not store.release('a', T.CAPTURE_AT + 90 * 86400, placeable=lambda *args: True)
-    assert lane.client.rows == before and not store.ghost_settled
+    assert lane.client.rows == before
     store.release('a', T.CAPTURE_AT + 90 * 86400)
-    assert store.ghost_settled
+    assert lane.client.rows == before
 
 
 # Replays whole runs per stop point; the [9-1] case sits just over the 1.0 s

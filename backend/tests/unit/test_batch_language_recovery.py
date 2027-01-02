@@ -12,22 +12,18 @@ import pytest
 from config.batch_language_recovery import allowed, below_silence_threshold, language_guarded
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_projection import ProjectionStore
-from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from database.batch_pipeline_recognizer_receipts import record_recognizer
 from database.batch_pipeline_quarantine_recovery import recovery_candidates
-from database.batch_pipeline_speech_redrive import SpeechRedriveStore
 from tests.unit.test_batch_pipeline_quarantine_recovery import (
-    setup,
-    legacy_dependencies,
+    setup as setup,
+    legacy_dependencies as legacy_dependencies,
     row,
     PARTIAL_ACCOUNTING,
     _CandidateQuery,
 )
-from tests.unit.test_batch_pipeline_speech_redrive import enabled
-from tests.unit.test_batch_pipeline_empty_disposition import SERVING_ENV
+from tests.unit.test_batch_multilingual_dispatch import enabled
 from utils.batch_pipeline.recovery_recognizers import transcribe
 from utils.batch_pipeline.recovery_disposition import RecoveryFailure, independent_silence_payload, result_outcome
-from utils.batch_pipeline.speech_redrive import redrive_one
 from utils.batch_pipeline.contracts import vad_receipt
 from utils.batch_pipeline import quarantine_recovery as recovery_module
 from utils.batch_pipeline.provider_stt import PENDING, ProviderSttStage, SttRoute
@@ -72,7 +68,6 @@ def guarded(setup, monkeypatch, legacy_dependencies, *, speech=1, automatic=True
     monkeypatch.setattr(soniox_batch, 'transcribe_async', AsyncMock(side_effect=soniox))
     monkeypatch.setenv('SONIOX_API_KEY', 'synthetic-only-key')
     monkeypatch.setattr('utils.batch_pipeline.quarantine_recovery.sync_allowed', lambda *a, **kw: True)
-    monkeypatch.setattr('utils.batch_pipeline.speech_redrive.sync_allowed', lambda *a, **kw: True)
     modulate.return_value = ([], 'multi')
     recovery = setup[-1]
     recovery.stt = transcribe
@@ -195,12 +190,6 @@ def test_hard_duration_refusal_retains_audio_without_repeating_inspection(
     artifacts.persist_recovery_result.assert_not_called()
     modulate.assert_not_called()
     soniox.assert_not_called()
-    # Retaining an unspent intent must not fabricate eligibility for the paid
-    # redrive tool, whose ownership proof requires a previously started epoch.
-    with pytest.raises(ProjectionBlocked, match='speech redrive ownership changed'):
-        SpeechRedriveStore(store, server_flags=SERVING_ENV).prepare(
-            'bad', binding.owner_id, 'reviewed-plan', deepcopy(held['recovery']), 101
-        )
     # The client can finish its successful sibling while the original audio
     # remains held for a reviewed redrive. No held seconds are charged.
     assert ProjectionStore(store).complete_partial(binding, 101, PARTIAL_ACCOUNTING)[0]['held_segments'] == 1
@@ -350,148 +339,6 @@ def test_second_claim_is_cas_and_requires_current_privacy_token(setup, monkeypat
         record_recognizer(store, 'bad', 'foreign-token', 'recovery', 'soniox', 'empty', 0, 1)
 
 
-@pytest.mark.parametrize('previous_paid', [False, True])
-@pytest.mark.parametrize(
-    'speech,outcome', [(0, 'recovered'), (0.016, 'recovered'), (0.064, 'failed_held'), (4.384, 'failed_held')]
-)
-def test_explicit_independent_redrive_preserves_both_spent_epochs(
-    setup, monkeypatch, legacy_dependencies, previous_paid, speech, outcome
-):
-    client, store, binding, artifacts, modulate, soniox, _, old = guarded(
-        setup, monkeypatch, legacy_dependencies, speech=speech, automatic=False
-    )
-    previous = None
-    if previous_paid:
-        previous = {
-            'provider': 'modulate',
-            'paid_epoch': 2,
-            'state': 'failed_held',
-            'token': 'old-paid-token',
-            'plan_digest': 'old-paid-plan',
-            'started_at': 3,
-            'settled_at': 4,
-            'privacy_generation': 0,
-            'prior_recovery': deepcopy(old),
-            'failure': {'stage': 'response_validation', 'reason': 'empty_asr'},
-        }
-        row(client)['speech_redrive'] = deepcopy(previous)
-    for _ in range(2):
-        result = redrive_one(
-            store,
-            artifacts,
-            'bad',
-            binding.owner_id,
-            'independent-plan',
-            old,
-            server_flags=SERVING_ENV,
-            clock=lambda: 100,
-            independent_language=True,
-        )
-        assert result in ({'recovered', 'already_applied'} if outcome == 'recovered' else {'failed_held'})
-    job = row(client)
-    assert job['recovery'] == old
-    assert job['speech_redrive']['provider'] == 'soniox' and job['speech_redrive']['paid_epoch'] == 3
-    assert job['speech_redrive'].get('prior_speech_redrive') == previous
-    assert job['speech_redrive']['recognizers']['soniox']['vad_speech_seconds'] == speech
-    modulate.assert_not_called()
-    soniox.assert_called_once()
-
-
-def test_old_modulate_plan_cannot_implicitly_buy_soniox(setup, monkeypatch, legacy_dependencies):
-    client, store, binding, artifacts, modulate, soniox, _, old = guarded(
-        setup, monkeypatch, legacy_dependencies, automatic=False
-    )
-    assert (
-        redrive_one(store, artifacts, 'bad', binding.owner_id, 'old-plan', old, server_flags=SERVING_ENV)
-        == 'independent_plan_required'
-    )
-    assert not row(client).get('speech_redrive')
-    modulate.assert_not_called()
-    soniox.assert_not_called()
-
-
-def test_redrive_result_reconciles_without_repeating_paid_call(setup, monkeypatch, legacy_dependencies):
-    client, store, binding, artifacts, modulate, soniox, _, old = guarded(
-        setup, monkeypatch, legacy_dependencies, automatic=False
-    )
-    soniox.return_value = (WORDS, 'vi')
-    artifacts.persist_recovery_result.side_effect = RuntimeError('synthetic storage fault')
-    args = (store, artifacts, 'bad', binding.owner_id, 'independent-plan', old)
-    kwargs = dict(server_flags=SERVING_ENV, clock=lambda: 100, independent_language=True)
-    with pytest.raises(RuntimeError):
-        redrive_one(*args, **kwargs)
-    assert redrive_one(*args, **kwargs) == 'running_held'
-    artifacts.recover_result.return_value = ('gs://synthetic/reconciled', artifacts.load_result.return_value)
-    assert redrive_one(*args, **kwargs) == 'reconciled'
-    soniox.assert_called_once()
-    modulate.assert_not_called()
-
-
-def test_auto_independent_attempt_cannot_be_bought_again_by_operator(setup, monkeypatch, legacy_dependencies):
-    client, store, binding, artifacts, modulate, soniox, recovery, _ = guarded(setup, monkeypatch, legacy_dependencies)
-    assert recovery.recover('bad', binding.owner_id) == 'failed_held'
-    old = deepcopy(row(client)['recovery'])
-    from database.batch_pipeline_projection_protocol import ProjectionBlocked
-
-    with pytest.raises(ProjectionBlocked, match='already attempted'):
-        redrive_one(
-            store,
-            artifacts,
-            'bad',
-            binding.owner_id,
-            'new-plan',
-            old,
-            server_flags=SERVING_ENV,
-            independent_language=True,
-        )
-    soniox.assert_called_once()
-    modulate.assert_called_once()
-
-
-@pytest.mark.parametrize('guard', ['kill', 'cap', 'allowance'])
-def test_redrive_refusal_keeps_measured_vad_without_spending_intent(setup, monkeypatch, legacy_dependencies, guard):
-    client, store, binding, artifacts, modulate, soniox, _, old = guarded(
-        setup, monkeypatch, legacy_dependencies, automatic=False
-    )
-    if guard == 'kill':
-        monkeypatch.setenv('BATCH_PIPELINE_INDEPENDENT_LANGUAGE_RECOVERY_ENABLED', 'false')
-    elif guard == 'cap':
-        monkeypatch.setenv('BATCH_PIPELINE_INDEPENDENT_RECOVERY_MAX_SECONDS', '1')
-    else:
-        monkeypatch.setattr('utils.batch_pipeline.speech_redrive.sync_allowed', lambda *a, **kw: False)
-    outcome = redrive_one(
-        store, artifacts, 'bad', binding.owner_id, 'plan', old, server_flags=SERVING_ENV, independent_language=True
-    )
-    assert outcome in {'independent_budget_held', 'allowance_held'}
-    assert not row(client).get('speech_redrive')
-    assert row(client)['measured_held_vad_speech_seconds'] == 1
-    modulate.assert_not_called()
-    soniox.assert_not_called()
-
-
-def test_independent_plan_binds_spent_paid_token(setup, monkeypatch, legacy_dependencies):
-    client, _, _, _, _, _, _, old = guarded(setup, monkeypatch, legacy_dependencies, automatic=False)
-    import importlib.util
-    from pathlib import Path
-    import sys
-
-    scripts = Path(__file__).parents[2] / 'scripts'
-    monkeypatch.syspath_prepend(str(scripts))
-    spec = importlib.util.spec_from_file_location('independent_operator', scripts / 'batch_pipeline_speech_redrive.py')
-    operator = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(operator)
-    job = row(client)
-    marker = {'provider': 'modulate', 'token': 'first-paid-token', 'paid_epoch': 2, 'state': 'failed_held'}
-    job['speech_redrive'] = marker
-    before = operator.fingerprint(job, True)
-    marker['token'] = 'different-paid-token'
-    assert before != operator.fingerprint(job, True)
-    previous = deepcopy(marker)
-    job['speech_redrive'] = {'provider': 'soniox', 'prior_speech_redrive': previous, 'token': 'independent-token'}
-    assert operator.fingerprint(job, True) == operator.fingerprint({**job, 'speech_redrive': previous}, True)
-    assert operator.paid_digest('census', 1, 3, independent=True) != operator.paid_digest('census', 1, 3)
-
-
 def test_privacy_change_after_modulate_blocks_independent_dispatch(setup, monkeypatch, legacy_dependencies):
     client, _, binding, artifacts, modulate, soniox, recovery, _ = guarded(setup, monkeypatch, legacy_dependencies)
     from database.batch_pipeline_privacy import privacy_owner_key
@@ -504,40 +351,6 @@ def test_privacy_change_after_modulate_blocks_independent_dispatch(setup, monkey
     assert recovery.recover('bad', binding.owner_id) == 'cancelled'
     soniox.assert_not_called()
     artifacts.persist_recovery_result.assert_not_called()
-
-
-def test_customer_funding_cannot_bypass_company_soniox_allowance(setup, monkeypatch, legacy_dependencies):
-    client, store, binding, artifacts, modulate, soniox, _, old = guarded(
-        setup, monkeypatch, legacy_dependencies, automatic=False
-    )
-    row(client)['policy'] = {'provider_reason': 'byok'}
-    allowance = Mock(return_value=False)
-    monkeypatch.setattr('utils.batch_pipeline.speech_redrive.sync_allowed', allowance)
-    assert (
-        redrive_one(
-            store, artifacts, 'bad', binding.owner_id, 'plan', old, server_flags=SERVING_ENV, independent_language=True
-        )
-        == 'allowance_held'
-    )
-    assert allowance.call_args.args[2] == 'soniox'
-    modulate.assert_not_called()
-    soniox.assert_not_called()
-
-
-def test_guarded_obligation_drains_with_older_multilingual_snapshot_off(setup, monkeypatch, legacy_dependencies):
-    client, store, binding, artifacts, modulate, soniox, _, old = guarded(
-        setup, monkeypatch, legacy_dependencies, automatic=False
-    )
-    monkeypatch.setenv('BATCH_PIPELINE_SPEECH_EMPTY_MULTILINGUAL_ENABLED', 'false')
-    soniox.return_value = (WORDS, 'vi')
-    assert (
-        redrive_one(
-            store, artifacts, 'bad', binding.owner_id, 'plan', old, server_flags=SERVING_ENV, independent_language=True
-        )
-        == 'recovered'
-    )
-    soniox.assert_called_once()
-    modulate.assert_not_called()
 
 
 def test_guarded_zero_vad_requires_both_empty_recognizers_before_silence(setup, monkeypatch, legacy_dependencies):
@@ -602,45 +415,6 @@ def test_zero_vad_spend_refusal_keeps_prepared_obligation(setup, monkeypatch, le
     soniox.assert_not_called()
 
 
-def test_spent_epoch2_empty_is_independent_evidence_when_epoch1_failed(setup, monkeypatch, legacy_dependencies):
-    client, store, binding, artifacts, modulate, soniox, _, _ = guarded(
-        setup, monkeypatch, legacy_dependencies, speech=0.016, automatic=False
-    )
-    row(client)['recovery']['failure'] = {'stage': 'provider', 'reason': 'provider_failed'}
-    old = deepcopy(row(client)['recovery'])
-    previous = {
-        'provider': 'modulate',
-        'paid_epoch': 2,
-        'state': 'failed_held',
-        'token': 'old-paid-token',
-        'plan_digest': 'old-paid-plan',
-        'started_at': 3,
-        'settled_at': 4,
-        'privacy_generation': 0,
-        'prior_recovery': deepcopy(old),
-        'failure': {'stage': 'response_validation', 'reason': 'empty_asr'},
-    }
-    row(client)['speech_redrive'] = deepcopy(previous)
-    assert (
-        redrive_one(
-            store,
-            artifacts,
-            'bad',
-            binding.owner_id,
-            'independent-plan',
-            old,
-            server_flags=SERVING_ENV,
-            independent_language=True,
-            clock=lambda: 100,
-        )
-        == 'recovered'
-    )
-    assert row(client)['speech_redrive']['prior_speech_redrive'] == previous
-    assert result_outcome(artifacts.persist_recovery_result.call_args.args[1]) == 'silence'
-    modulate.assert_not_called()
-    soniox.assert_called_once()
-
-
 def test_recorded_provider_error_cannot_be_promoted_to_valid_empty():
     from config.batch_language_recovery import prior_modulate_empty
 
@@ -652,31 +426,6 @@ def test_recorded_provider_error_cannot_be_promoted_to_valid_empty():
         }
     }
     assert not prior_modulate_empty(job)
-
-
-def test_missing_soniox_key_does_not_burn_the_independent_attempt(setup, monkeypatch, legacy_dependencies):
-    client, store, binding, artifacts, _, soniox, recovery, _ = guarded(setup, monkeypatch, legacy_dependencies)
-    from config.batch_language_recovery import independent_attempted
-
-    monkeypatch.delenv('SONIOX_API_KEY', raising=False)
-    assert recovery.recover('bad', binding.owner_id) == 'failed_held'
-    assert not independent_attempted(row(client))
-    soniox.assert_not_called()
-    monkeypatch.setenv('SONIOX_API_KEY', 'synthetic-only-key')
-    soniox.return_value = (WORDS, 'vi')
-    assert (
-        redrive_one(
-            store,
-            artifacts,
-            'bad',
-            binding.owner_id,
-            'new-plan',
-            deepcopy(row(client)['recovery']),
-            server_flags=SERVING_ENV,
-            independent_language=True,
-        )
-        == 'recovered'
-    )
 
 
 @pytest.mark.parametrize('case', ['disabled', 'cap', 'allowance', 'empty', 'error', 'worker_vad_words'])
@@ -716,36 +465,6 @@ def test_cpu_zero_never_erases_positive_worker_census(setup, monkeypatch, legacy
         assert all(r['vad_speech_seconds'] == 0 for r in final['recovery']['recognizers'].values())
 
 
-@pytest.mark.parametrize('case', ['disabled', 'empty', 'error'])
-def test_operator_zero_never_erases_positive_held_census(setup, monkeypatch, legacy_dependencies, case):
-    client, store, binding, artifacts, _, soniox, _, old = guarded(
-        setup, monkeypatch, legacy_dependencies, speech=0, automatic=False
-    )
-    row(client)['measured_held_vad_speech_seconds'] = 2
-    if case == 'disabled':
-        monkeypatch.setenv('BATCH_PIPELINE_INDEPENDENT_LANGUAGE_RECOVERY_ENABLED', 'false')
-    elif case == 'error':
-        soniox.side_effect = TimeoutError('synthetic')
-    expected = 'independent_budget_held' if case == 'disabled' else 'failed_held'
-    assert (
-        redrive_one(
-            store,
-            artifacts,
-            'bad',
-            binding.owner_id,
-            'new-plan',
-            old,
-            server_flags=SERVING_ENV,
-            independent_language=True,
-        )
-        == expected
-    )
-    assert row(client)['measured_held_vad_speech_seconds'] == 2
-    artifacts.persist_recovery_result.assert_not_called()
-    if case != 'disabled':
-        assert row(client)['speech_redrive']['recognizers']['soniox']['vad_speech_seconds'] == 0
-
-
 @pytest.mark.parametrize('prior,new,expected', [(None, None, None), (None, 0, 0), (2, None, 2), (2, 0, 2), (2, 4, 4)])
 def test_held_vad_census_is_monotone(prior, new, expected):
     from utils.batch_pipeline.contracts import attach_held_vad, held_vad_census
@@ -754,31 +473,6 @@ def test_held_vad_census_is_monotone(prior, new, expected):
     assert held_vad_census(job, new) == expected
     attach_held_vad(job, new)
     assert job['measured_held_vad_speech_seconds'] == expected
-
-
-@pytest.mark.parametrize('prior', [None, 2])
-@pytest.mark.parametrize('operator', [False, True])
-def test_saved_silence_cannot_discharge_unknown_or_positive_held_evidence(
-    setup, monkeypatch, legacy_dependencies, prior, operator
-):
-    client, store, binding, _, _, _, recovery, old = guarded(
-        setup, monkeypatch, legacy_dependencies, speech=0, automatic=not operator
-    )
-    row(client)['measured_held_vad_speech_seconds'] = prior
-    if operator:
-        protocol = SpeechRedriveStore(store, server_flags=SERVING_ENV)
-        job = protocol.prepare('bad', binding.owner_id, 'new-plan', old, 100)
-        token = job['speech_redrive']['token']
-        assert protocol.start('bad', token, 'new-plan', 100)
-        assert not protocol.settle('bad', token, 'new-plan', 101, 'encrypted:stale-silence', outcome='silence')
-    else:
-        protocol = recovery.protocol
-        job = protocol.prepare('bad', binding.owner_id, 100)
-        token = job['recovery']['token']
-        assert protocol.start('bad', token, 100, provider='modulate')
-        assert not protocol.settle('bad', token, 101, 'encrypted:stale-silence', outcome='silence')
-    assert row(client)['measured_held_vad_speech_seconds'] == prior
-    assert not row(client).get('result')
 
 
 def worker_receipt(client, seconds):
@@ -926,30 +620,6 @@ def test_words_without_independent_worker_speech_still_fail_closed(setup, monkey
     artifacts.persist_recovery_result.assert_not_called()
 
 
-def test_independent_redrive_uses_worker_vad_for_words(setup, monkeypatch, legacy_dependencies):
-    client, store, binding, artifacts, modulate, soniox, _, old = guarded(
-        setup, monkeypatch, legacy_dependencies, speech=0, automatic=False
-    )
-    worker_receipt(client, 1.5)
-    soniox.return_value = (WORDS, 'vi')
-    outcome = redrive_one(
-        store,
-        artifacts,
-        'bad',
-        binding.owner_id,
-        'independent-plan',
-        old,
-        server_flags=SERVING_ENV,
-        clock=lambda: 100,
-        independent_language=True,
-    )
-    assert outcome == 'recovered'
-    assert row(client)['speech_redrive']['recognizers']['soniox']['word_count'] == 1
-    assert_worker_vad_result(client, artifacts.persist_recovery_result.call_args.args[1], 1.5)
-    modulate.assert_not_called()
-    soniox.assert_called_once()
-
-
 def accounting(payload):
     """Every speech-accounting input a recovered result feeds: settlement evidence,
     projection usage (per-part and total) and the T2 denominator (part speech)."""
@@ -1012,182 +682,6 @@ def settled_words_without_vad(setup, monkeypatch, legacy_dependencies, *, soniox
     assert job['recovery']['recognizers']['soniox']['outcome'] == ('words' if soniox_words else 'empty')
     artifacts.persist_recovery_result.assert_not_called()
     return client, store, binding, artifacts, modulate, soniox, deepcopy(job['recovery'])
-
-
-@pytest.mark.parametrize('multilingual', [True, False])
-@pytest.mark.parametrize('soniox_words', [False, True])
-def test_words_repair_buys_one_modulate_call_for_soniox_empty_or_words_units(
-    setup, monkeypatch, legacy_dependencies, multilingual, soniox_words
-):
-    # Lead a3af50: the 14 Soniox-empty and the 16 Soniox-words units take the same route.
-    client, store, binding, artifacts, modulate, soniox, old = settled_words_without_vad(
-        setup, monkeypatch, legacy_dependencies, soniox_words=soniox_words, multilingual=multilingual
-    )
-    args = (store, artifacts, 'bad', binding.owner_id, 'repair-plan', old)
-    for expected in ('recovered', 'already_applied'):
-        assert redrive_one(*args, server_flags=SERVING_ENV, clock=lambda: 100, repair=True) == expected
-    marker = row(client)['speech_redrive']
-    assert (marker['provider'], marker['paid_epoch'], marker['state']) == ('modulate', 4, 'completed')
-    assert marker['recognizers']['modulate'] == {
-        'provider': 'modulate',
-        'outcome': 'words',
-        'word_count': 1,
-        'vad_speech_seconds': 0,
-    }
-    # The spent intent and both of its receipts are untouched audit facts.
-    assert row(client)['recovery'] == old
-    assert_worker_vad_result(client, artifacts.persist_recovery_result.call_args.args[1], 1.5)
-    assert modulate.call_count == 2
-    soniox.assert_called_once()
-
-
-@pytest.mark.parametrize(
-    'change', ['no_receipt', 'subframe_receipt', 'independent_plan', 'both_empty', 'soniox_error', 'epoch4_marker']
-)
-def test_words_repair_refuses_every_other_unit_without_spend(setup, monkeypatch, legacy_dependencies, change):
-    from database.batch_pipeline_projection_protocol import ProjectionBlocked
-
-    client, store, binding, artifacts, modulate, soniox, old = settled_words_without_vad(
-        setup, monkeypatch, legacy_dependencies
-    )
-    receipts = row(client)['recovery']['recognizers']
-    if change == 'both_empty':
-        receipts['modulate'].update(outcome='empty', word_count=0)
-    elif change == 'soniox_error':
-        receipts['soniox'].update(outcome='error', word_count=None)
-    old = deepcopy(row(client)['recovery'])
-    if change == 'epoch4_marker':
-        # Any unit already carrying an epoch-4 repair intent never buys another call.
-        row(client)['speech_redrive'] = marker = {
-            'provider': 'modulate',
-            'paid_epoch': 4,
-            'state': 'failed_held',
-            'token': 'spent-repair-token',
-            'plan_digest': 'earlier-repair-plan',
-            'privacy_generation': 0,
-            'prior_recovery': deepcopy(old),
-            'silent': False,
-        }
-        with pytest.raises(ProjectionBlocked, match='different speech redrive intent'):
-            redrive_one(
-                store, artifacts, 'bad', binding.owner_id, 'repair-plan', old, server_flags=SERVING_ENV, repair=True
-            )
-        assert row(client)['speech_redrive'] == marker
-        assert modulate.call_count == 1
-        return
-    if change == 'no_receipt':
-        row(client).pop('worker_vad_receipt')
-    elif change == 'subframe_receipt':
-        worker_receipt(client, 0.016)
-    outcome = redrive_one(
-        store,
-        artifacts,
-        'bad',
-        binding.owner_id,
-        'repair-plan',
-        old,
-        server_flags=SERVING_ENV,
-        repair=True,
-        independent_language=change == 'independent_plan',
-    )
-    assert outcome == 'repair_not_eligible'
-    assert not row(client).get('speech_redrive') and row(client)['recovery'] == old
-    assert row(client)['recovery_state'] == 'failed_held'
-    assert modulate.call_count == 1
-    soniox.assert_called_once()
-
-
-def test_words_repair_is_capped_at_one_call_per_unit(setup, monkeypatch, legacy_dependencies):
-    from database.batch_pipeline_projection_protocol import ProjectionBlocked
-
-    client, store, binding, artifacts, modulate, soniox, old = settled_words_without_vad(
-        setup, monkeypatch, legacy_dependencies
-    )
-    modulate.return_value = ([], 'vi')
-    args = (store, artifacts, 'bad', binding.owner_id, 'repair-plan', old)
-    assert redrive_one(*args, server_flags=SERVING_ENV, clock=lambda: 100, repair=True) == 'failed_held'
-    receipt = row(client)['speech_redrive']['recognizers']['modulate']
-    assert (receipt['outcome'], receipt['word_count']) == ('empty', 0)
-    assert redrive_one(*args, server_flags=SERVING_ENV, clock=lambda: 101, repair=True) == 'failed_held'
-    with pytest.raises(ProjectionBlocked, match='different speech redrive intent'):
-        redrive_one(store, artifacts, 'bad', binding.owner_id, 'new-plan', old, server_flags=SERVING_ENV, repair=True)
-    assert modulate.call_count == 2
-    artifacts.persist_recovery_result.assert_not_called()
-    # Lead a3af50: a failed repair is ledgered failed_held with its audio retained.
-    job = row(client)
-    assert (job['state'], job['recovery_state'], job['speech_redrive']['state']) == (
-        'quarantined',
-        'failed_held',
-        'failed_held',
-    )
-    assert job['speech_redrive']['failure'] == {'stage': 'response_validation', 'reason': 'empty_asr'}
-    assert job['audio_uri'] == 'gs://synthetic/audio' and not job.get('result')
-    assert not [call for call in artifacts.method_calls if 'delete' in call[0]]
-
-
-def test_words_repair_leaves_shared_redrive_plans_unchanged(setup, monkeypatch, legacy_dependencies):
-    from database.batch_pipeline_projection_protocol import ProjectionBlocked
-
-    client, store, binding, artifacts, modulate, soniox, old = settled_words_without_vad(
-        setup, monkeypatch, legacy_dependencies
-    )
-    args = (store, artifacts, 'bad', binding.owner_id, 'plan', old)
-    assert redrive_one(*args, server_flags=SERVING_ENV) == 'independent_plan_required'
-    with pytest.raises(ProjectionBlocked, match='already attempted'):
-        redrive_one(*args, server_flags=SERVING_ENV, independent_language=True)
-    assert not row(client).get('speech_redrive')
-    assert modulate.call_count == 1
-    soniox.assert_called_once()
-
-
-def test_operator_repair_census_selects_the_modulate_words_cohort(setup, monkeypatch, legacy_dependencies):
-    import importlib.util
-    from pathlib import Path
-
-    scripts = Path(__file__).parents[2] / 'scripts'
-    monkeypatch.syspath_prepend(str(scripts))
-    spec = importlib.util.spec_from_file_location('repair_operator', scripts / 'batch_pipeline_speech_redrive.py')
-    operator = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(operator)
-    client, *_ = settled_words_without_vad(setup, monkeypatch, legacy_dependencies)
-    job = deepcopy(row(client))
-    job['quarantined_at'] = 50
-    assert operator.eligible(job, 0, 100, repair=True)
-    assert not operator.eligible(job, 0, 100, independent=True)  # Soniox already spent.
-    soniox_words = deepcopy(job)
-    soniox_words['recovery']['recognizers']['soniox'].update(outcome='words', word_count=1)
-    assert operator.eligible(soniox_words, 0, 100, repair=True)
-    both_empty = deepcopy(job)
-    both_empty['recovery']['recognizers']['modulate'].update(outcome='empty', word_count=0)
-    assert not operator.eligible(both_empty, 0, 100, repair=True)
-    assert not operator.eligible({**job, 'speech_redrive': {'paid_epoch': 4}}, 0, 100, repair=True)
-    assert operator.paid_digest('census', 1, 4, repair=True) not in {
-        operator.paid_digest('census', 1, 4),
-        operator.paid_digest('census', 1, 4, independent=True),
-    }
-
-
-@pytest.mark.parametrize('fault', ['decoded_over_cap', 'missing_audio_uri'])
-def test_words_repair_bounds_decoded_audio_and_fails_closed_on_malformed_jobs(
-    setup, monkeypatch, legacy_dependencies, fault
-):
-    from config.batch_language_recovery import words_repair_eligible
-
-    client, store, binding, artifacts, modulate, soniox, old = settled_words_without_vad(
-        setup, monkeypatch, legacy_dependencies
-    )
-    if fault == 'missing_audio_uri':
-        job = deepcopy(row(client))
-        job.pop('audio_uri')
-        assert not words_repair_eligible(job)
-        return
-    monkeypatch.setattr('utils.batch_pipeline.speech_redrive.MAX_AUDIO_SECONDS', 4.99)
-    outcome = redrive_one(
-        store, artifacts, 'bad', binding.owner_id, 'repair-plan', old, server_flags=SERVING_ENV, repair=True
-    )
-    assert outcome == 'repair_budget_held'
-    assert not row(client).get('speech_redrive')
-    assert modulate.call_count == 1
 
 
 @pytest.mark.parametrize(

@@ -43,8 +43,13 @@ QUALITY = {
     'HOME_TRANSCRIPTION_MAX_AGE_SECONDS': '86400',
     'RECORD_SEAL_REPAIR_FRESH_ENABLED': 'true',
 }
-RETIRED_BATCH_ENV = frozenset({'BATCH_PROJECTION_FINISH_BACKOFF_ENABLED', 'BATCH_HELD_POLL_SKIP_ENABLED'})
-PROVIDER = 'BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED'
+RETIRED_BATCH_ENV = frozenset(
+    {
+        'BATCH_PROJECTION_FINISH_BACKOFF_ENABLED',
+        'BATCH_HELD_POLL_SKIP_ENABLED',
+        'BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED',
+    }
+)
 
 
 def app_env(revision):
@@ -130,7 +135,7 @@ def compose(config, snapshot, source):
             else:
                 secrets.pop(key, None)
                 env[key] = {'value': entry.get('value', ''), 'category': 'ops_kill'}
-        for key, value in {**QUALITY, 'OMI_BACKEND_RELEASE_SHA': source, PROVIDER: 'false'}.items():
+        for key, value in {**QUALITY, 'OMI_BACKEND_RELEASE_SHA': source}.items():
             secrets.pop(key, None)
             env[key] = {'value': value, 'category': 'rollout'}
         for key in RETIRED_BATCH_ENV:

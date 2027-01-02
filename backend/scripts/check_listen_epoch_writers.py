@@ -631,10 +631,6 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'Writes archive delivery receipts and owner purge jobs only. Conversation and deletion evidence is read only.',
     ),
-    'backend/utils/batch_pipeline/backlog_release_checks.py::next_piece': _writer(
-        NOT_LIVE,
-        "Writes only the batch pipeline's owner row, never a conversation: FIELD is 'backlog_release' in this module, the release's progress, not the listen producer map.",
-    ),
     'backend/utils/batch_pipeline/intake.py::durable_status': _writer(
         NOT_LIVE,
         'Reads intake/ledger/jobs, re-drives batch job docs (intake.py:384) and returns status dicts. No conversation row is written.',

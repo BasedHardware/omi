@@ -332,7 +332,7 @@ class PagerFixture(unittest.TestCase):
                     self.assertEqual(send(queue_alert(uid, queue)).status_code, 400)
         blind = self.alert(
             alert_identity='omi-census-snapshot-blind',
-            queue='batch_backlog_release',
+            queue='batch_result_ready',
             paging_target=QUEUE_TARGET,
         )
         self.assertEqual(send(blind).status_code, 400)

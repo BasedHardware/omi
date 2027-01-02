@@ -10,13 +10,16 @@ from unittest.mock import Mock
 
 import pytest
 
-from tests.unit.test_batch_pipeline_quarantine_recovery import setup, legacy_dependencies, row
-from tests.unit.test_batch_pipeline_speech_redrive import enabled
-from tests.unit.test_batch_pipeline_empty_disposition import wav, work, SERVING_ENV
+from tests.unit.test_batch_pipeline_quarantine_recovery import (
+    setup as setup,
+    legacy_dependencies as legacy_dependencies,
+    row,
+)
+from tests.unit.test_batch_multilingual_dispatch import enabled
+from tests.unit.test_batch_pipeline_empty_disposition import wav, SERVING_ENV
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
-from database.batch_pipeline_quarantine_recovery import RecoveryStore
-from database.batch_pipeline_terminal_empty import TerminalEmptyStore, intent_snapshot, exhausted, CANARY_OPERATION
+from database.batch_pipeline_terminal_empty import TerminalEmptyStore, intent_snapshot, CANARY_OPERATION
 from utils.batch_pipeline.recovery_recognizers import transcribe
 from utils.batch_pipeline.recovery_disposition import terminal_empty_payload, result_outcome, RecoveryFailure
 from utils.batch_pipeline.merge import OrderedMerge
@@ -171,7 +174,6 @@ def test_operator_exhausted_never_dispatches_and_replays_after_ledger_completion
             'no_recoverable_speech',
             'plan',
             True,
-            None,
             server_flags=SERVING_ENV,
         ) in {'completed', 'already_applied'}
     assert row(client)['recovery'] == old
@@ -188,7 +190,6 @@ def test_operator_exhausted_never_dispatches_and_replays_after_ledger_completion
             'no_recoverable_speech',
             'plan',
             True,
-            None,
             server_flags=SERVING_ENV,
         )
         == 'already_applied'
@@ -206,10 +207,17 @@ def test_gpu_canary_vad_routes_without_resetting_spent_intent(setup, monkeypatch
     )
     module = load_operator()
     key = module.fingerprint(row(client))
+    if speech:
+        before = deepcopy(client.rows)
+        with pytest.raises(module.held.Refused):
+            module.inspect_unit(store, artifacts, 'bad', binding.owner_id, key, True)
+        assert client.rows == before
+        alternate.assert_not_called()
+        return
     decision = module.inspect_unit(store, artifacts, 'bad', binding.owner_id, key, True)
-    assert decision == ('canary_recovery' if speech else 'silence')
+    assert decision == 'silence'
     assert module.apply_one(
-        store, artifacts, 'bad', binding.owner_id, key, decision, 'plan', True, 2, server_flags=SERVING_ENV
+        store, artifacts, 'bad', binding.owner_id, key, decision, 'plan', True, server_flags=SERVING_ENV
     ) in {
         'completed',
         'recovered',
@@ -218,29 +226,12 @@ def test_gpu_canary_vad_routes_without_resetting_spent_intent(setup, monkeypatch
     assert row(client)['result']['outcome'] == ('no_recoverable_speech' if speech else 'silence')
     assert (
         module.apply_one(
-            store, artifacts, 'bad', binding.owner_id, key, decision, 'plan', True, 2, server_flags=SERVING_ENV
+            store, artifacts, 'bad', binding.owner_id, key, decision, 'plan', True, server_flags=SERVING_ENV
         )
         == 'already_applied'
     )
     assert alternate.call_count == int(speech)
     legacy.assert_not_called()
-
-
-def test_canary_recovery_success_keeps_real_words(setup, monkeypatch, legacy_dependencies):
-    client, store, binding, artifacts, _, alternate, _ = terminal_setup(setup, monkeypatch, legacy_dependencies)
-    historical(client, canary=True)
-    alternate.return_value = ([{'text': 'Synthetic.', 'timestamp': [1, 2]}], 'vi')
-    module = load_operator()
-    key = module.fingerprint(row(client))
-    assert (
-        module.apply_one(
-            store, artifacts, 'bad', binding.owner_id, key, 'canary_recovery', 'plan', True, 2, server_flags=SERVING_ENV
-        )
-        == 'recovered'
-    )
-    assert row(client)['result']['outcome'] == 'success'
-    assert row(client)['ready_at'] > 0  # Re-entry restarts the bounded merge head wait.
-    alternate.assert_called_once()
 
 
 @pytest.mark.parametrize(
@@ -282,7 +273,6 @@ def test_operator_fences_reject_without_provider(setup, monkeypatch, legacy_depe
             'no_recoverable_speech',
             'plan',
             True,
-            None,
             server_flags=SERVING_ENV,
         )
     alternate.assert_not_called()
@@ -305,7 +295,6 @@ def test_terminal_empty_releases_real_sibling_transcript_and_client_completion(
         'no_recoverable_speech',
         'plan',
         True,
-        None,
         server_flags=SERVING_ENV,
     )
     row(client)['measured_held_vad_speech_seconds'] = measured
@@ -335,14 +324,13 @@ def test_terminal_empty_releases_real_sibling_transcript_and_client_completion(
     assert projector.project('bad') == result
 
 
-def test_digest_binds_attestation_canary_epoch_owner_and_decision():
+def test_digest_binds_attestation_owner_and_decision():
     module = load_operator()
     units = [('synthetic', 'key', 'no_recoverable_speech')]
-    digest = module.plan_digest('owner', 1, units, True, None)
-    assert digest != module.plan_digest('owner', 1, units, False, None)
-    assert digest != module.plan_digest('owner', 1, units, True, 2)
-    assert digest != module.plan_digest('other', 1, units, True, None)
-    assert digest != module.plan_digest('owner', 1, [('synthetic', 'key', 'silence')], True, None)
+    digest = module.plan_digest('owner', 1, units, True)
+    assert digest != module.plan_digest('owner', 1, units, False)
+    assert digest != module.plan_digest('other', 1, units, True)
+    assert digest != module.plan_digest('owner', 1, [('synthetic', 'key', 'silence')], True)
 
 
 def test_operator_dry_run_is_read_only_and_calls_no_provider(setup, monkeypatch, legacy_dependencies):
@@ -360,7 +348,7 @@ def test_operator_dry_run_is_read_only_and_calls_no_provider(setup, monkeypatch,
     alternate.assert_not_called()
 
 
-def test_canary_paid_authorization_is_required_before_any_write(setup, monkeypatch, legacy_dependencies):
+def test_retired_canary_is_refused_before_any_write(setup, monkeypatch, legacy_dependencies):
     client, store, binding, artifacts, legacy, alternate, _ = terminal_setup(setup, monkeypatch, legacy_dependencies)
     historical(client, canary=True)
     module = load_operator()
@@ -375,7 +363,6 @@ def test_canary_paid_authorization_is_required_before_any_write(setup, monkeypat
             'canary_recovery',
             'plan',
             True,
-            None,
             server_flags=SERVING_ENV,
         )
     assert client.rows == before
@@ -403,7 +390,6 @@ def test_operator_storage_loss_reconciles_and_counts_terminal_once(setup, monkey
             'no_recoverable_speech',
             'plan',
             True,
-            None,
             server_flags=SERVING_ENV,
         )
     assert row(client)['terminal_disposition']['state'] == 'prepared'
@@ -421,7 +407,6 @@ def test_operator_storage_loss_reconciles_and_counts_terminal_once(setup, monkey
             'no_recoverable_speech',
             'plan',
             True,
-            None,
             server_flags=SERVING_ENV,
         ) in {'completed', 'already_applied'}
     meter.assert_called_once_with('no_recoverable_speech', seconds=5)
@@ -540,12 +525,6 @@ def test_skipped_oversized_padded_retry_does_not_terminal_complete_empty_recover
     if duration == 117:
         assert job['recovery_state'] == 'failed_held'
         assert job['worker_empty_evidence'] == {'padded_retry': 'skipped_oversize', 'version': 1}
-        from database.batch_pipeline_speech_redrive import SpeechRedriveStore
-
-        with pytest.raises(ProjectionBlocked):
-            SpeechRedriveStore(store, server_flags=SERVING_ENV).prepare(
-                'bad', binding.owner_id, 'plan', job['recovery'], 101, gpu_padded_retry_empty=True
-            )
         with pytest.raises(ProjectionBlocked):
             TerminalEmptyStore(store, server_flags=SERVING_ENV).prepare(
                 'bad', binding.owner_id, 'plan', intent_snapshot(job), 'no_recoverable_speech', True, 101
@@ -609,28 +588,3 @@ def test_skipped_oversized_padded_retry_still_recovers_when_multilingual_succeed
     assert row(client)['ready_at'] > 0  # Re-entry restarts the bounded merge head wait.
     alternate.assert_called_once()
     legacy.assert_not_called()
-
-
-@pytest.mark.parametrize('empty', [True, False])
-def test_paid_epoch_meters_cap_audio_only_for_recognized_speech(setup, monkeypatch, legacy_dependencies, empty):
-    from types import SimpleNamespace
-    from utils.batch_pipeline import speech_redrive
-
-    client, store, binding, artifacts, _, alternate, old = terminal_setup(setup, monkeypatch, legacy_dependencies)
-    if not empty:
-        alternate.return_value = ([{'text': 'Synthetic.', 'timestamp': [1, 2], 'speaker': 'SPEAKER_00'}], 'vi')
-    monkeypatch.setattr(speech_redrive, 'sync_allowed', lambda *args, **kwargs: True)
-    monkeypatch.setattr(speech_redrive, 'cap_enabled', lambda uid, lane: True)
-    monkeypatch.setattr(speech_redrive, 'funded_allowance', lambda *args, **kwargs: SimpleNamespace(reason='managed'))
-    meter = Mock()
-    monkeypatch.setattr(speech_redrive, 'record_audio', meter)
-    assert (
-        speech_redrive.redrive_one(
-            store, artifacts, 'bad', binding.owner_id, 'plan', old, server_flags=SERVING_ENV, clock=lambda: 100
-        )
-        == 'recovered'
-    )
-    assert row(client)['result']['outcome'] == ('no_recoverable_speech' if empty else 'success')
-    # A terminal-empty span meters zero speech, matching the automatic recovery path.
-    assert meter.call_count == int(not empty)
-    alternate.assert_called_once()

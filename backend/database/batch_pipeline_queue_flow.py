@@ -25,10 +25,10 @@ def _processing_state(row):
 def result_queue(row):
     if row.get('state') != 'result_ready':
         return None
-    # Stable across gate flips: ordinary fresh completions cannot mask a stopped releaser.
+    # Retained provider stock has no automatic consumer.
     route = row.get('stt_route')
     if isinstance(route, dict) and route.get('stt_route') == 'provider' and row.get('fresh_capture') is not True:
-        return 'batch_backlog_release'
+        return None
     return 'batch_result_ready'
 
 
@@ -87,13 +87,13 @@ def _job_drain(queue, before, after):
         queue == 'batch_recovery' and after.get('recovery_state') == 'cancelled'
     ):
         disposition = 'retired'
-    elif queue in ('batch_result_ready', 'batch_backlog_release', 'batch_quarantine', 'batch_recovery'):
+    elif queue in ('batch_result_ready', 'batch_quarantine', 'batch_recovery'):
         disposition = 'released'
     else:
         disposition = 'done'
     if queue == 'batch_jobs':
         return before.get('enqueued_at'), disposition
-    if queue in ('batch_result_ready', 'batch_backlog_release'):
+    if queue == 'batch_result_ready':
         # GPU completion and all recovery writers stamp the entry to result_ready.
         # Older provider completions stamp only their successful intent settlement.
         accepted = before.get('ready_at')

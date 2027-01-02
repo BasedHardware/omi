@@ -285,10 +285,6 @@ BODY_DIGEST = {
     'database.batch_pipeline_store.FirestoreStore.ready_for_capacity': 'bc3e99b5cb4b5c16a5798c797c156c0a2c64161d5f5ae37b2466365ddb10e9fa',
     'database.batch_pipeline_store.FirestoreStore.oldest_admissible_ready': '293687cc6708d7ab2f673cb2984e6bb8cbfe581fa526db8c1040fd011dc00107',
     'database.batch_pipeline_store.FirestoreStore.aged_ready': '6abad08ce99a709aa262fa609c2c64274f92f2522a28585d3fb0dfab5633ebe4',
-    'database.batch_pipeline_projection_release.release_page': '15ce4bf78a33ea401c5eeb56e895c088a75ffc45471d268784f7f174e6474f30',
-    'database.batch_pipeline_projection_release.release_page_settled': 'd863e83874910f88595eb18925f58f8129e1665d7b14dbde81179c443a75c632',
-    'database.batch_pipeline_projection_release.release_scan_pass': '92308c42482933a9adde1ca3fc20dff803d3c7c3be88d134d608e532061a1d22',
-    'database.batch_pipeline_projection_release.release_scan_pass_settled': '0b064975a7115e66ee082bdf546b2b9bcfc75cbdf14bf08e67ccb595027c4de2',
     # Re-reviewed 2027-01-02: swapped @firestore.transactional to per-call @transactional; query body unchanged.
     'database.monthly_usage_totals._rebuild': '2392df8414c1eaeefb0bf4c0648857b41b5110c1f832ccfbff27888478b1aa54',
     # Re-reviewed 2026-11-01: intake-outcome evidence kwarg only; no query or read added.
@@ -2247,14 +2243,6 @@ _add(
         base={'uid': UID, 'since': T0, 'transaction': ref_transaction()},
     )
 )
-_add(
-    DriverEntry(
-        'database.backlog_release_reads.recordings_started_between',
-        base={'uid': UID, 'start': T0, 'end': T1, 'limit': 200},
-    )
-)
-_add(DriverEntry('database.backlog_release_reads.first_recordings', base={'uid': UID, 'limit': 20}))
-_add(DriverEntry('database.backlog_release_reads.deletion_markers', base={'uid': UID, 'limit': 2000}))
 _add(
     DriverEntry(
         'database.late_rollover_reads.deletions_since',

@@ -10,7 +10,6 @@ CASE = Path(__file__).resolve().parents[3] / 'backend-go/cmd/workerd/testdata/sp
 
 
 def test_pl1169_late_recording_part_advances_under_fresh_arrivals(monkeypatch):
-    monkeypatch.setenv('BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED', 'false')
     monkeypatch.setenv('BATCH_PIPELINE_PROVIDER_MERGE_MEMBERSHIP_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_MERGE_TX_FRESH_GATE_ENABLED', 'true')
     case = json.loads(CASE.read_text())

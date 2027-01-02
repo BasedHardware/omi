@@ -221,7 +221,6 @@ def test_stock_samples_on_existing_leader_tick_and_flag_off_is_zero_io(monkeypat
     monkeypatch.setenv('BATCH_HELD_DEAD_LETTER_ENABLED', str(enabled).lower())
     store = MemoryStore()
     store.client, store.namespace = Mock(), 'batch_pipeline_dev'
-    monkeypatch.setattr(held_dead_letter, 'expired_page_ids', lambda *args: [])
     monkeypatch.setattr(held_dead_letter, 'held_expired_stock', lambda *args: 0)
     sample = Mock(return_value=42)
     monkeypatch.setattr(held_dead_letter, 'record_dead_letter_stock', sample)
@@ -245,7 +244,6 @@ def test_stock_sample_failure_does_not_refresh_freshness(monkeypatch):
     monkeypatch.setenv('BATCH_HELD_DEAD_LETTER_ENABLED', 'true')
     store = MemoryStore()
     store.client, store.namespace = Mock(), 'batch_pipeline_dev'
-    monkeypatch.setattr(held_dead_letter, 'expired_page_ids', lambda *args: [])
     monkeypatch.setattr(held_dead_letter, 'held_expired_stock', lambda *args: 0)
     monkeypatch.setattr(held_dead_letter, 'record_dead_letter_stock', Mock(side_effect=RuntimeError('unavailable')))
     metrics = Mock()

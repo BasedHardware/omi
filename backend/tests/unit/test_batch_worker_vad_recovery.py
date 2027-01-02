@@ -1,70 +1,17 @@
 """Ordinary worker failures retain the same acoustic evidence as language guards."""
 
 import pytest
-from copy import deepcopy
 import io
 import wave
 
 from tests.unit.test_batch_pipeline_quarantine_recovery import setup, legacy_dependencies, row  # noqa: F401
 from tests.unit.test_batch_language_recovery import guarded, worker_receipt, WORDS, assert_worker_vad_result
-from tests.unit.test_batch_pipeline_empty_disposition import SERVING_ENV
-from utils.batch_pipeline.recovery_disposition import RecoveryFailure
-from utils.batch_pipeline.speech_redrive import redrive_one
 
 
 def ordinary(setup, monkeypatch, legacy_dependencies, *, automatic=True):
     values = guarded(setup, monkeypatch, legacy_dependencies, speech=0, automatic=automatic)
     row(values[0])['worker_failure'] = {'stage': 'assemble_words', 'reason': 'no_owned_words'}
     return values
-
-
-@pytest.mark.parametrize('route', ['automatic', 'redrive'])
-@pytest.mark.parametrize('safety_net', ['true', 'false'])
-def test_terminal_empty_policy_cannot_dispose_positive_worker_speech_without_cpu_spans(
-    setup, monkeypatch, legacy_dependencies, route, safety_net
-):
-    monkeypatch.setenv('BATCH_PIPELINE_TERMINAL_EMPTY_DISPOSITION_ENABLED', 'true')
-    client, store, binding, artifacts, modulate, soniox, recovery, _ = ordinary(
-        setup, monkeypatch, legacy_dependencies, automatic=route == 'automatic'
-    )
-    monkeypatch.setenv('BATCH_PIPELINE_EMPTY_ASR_SAFETY_NET_ENABLED', safety_net)
-    worker_receipt(client, 1.5)
-    job = row(client)
-    job['worker_empty_evidence'] = {'padded_retry': 'empty', 'version': 1}
-    prior = deepcopy(job.get('recovery'))
-    modulate.return_value = ([], 'vi')
-
-    def apply():
-        if route == 'automatic':
-            return recovery.recover('bad', binding.owner_id)
-        return redrive_one(
-            store,
-            artifacts,
-            'bad',
-            binding.owner_id,
-            'reviewed-empty-plan',
-            prior,
-            server_flags=SERVING_ENV,
-            clock=lambda: 100,
-        )
-
-    assert apply() == 'failed_held'
-    job = row(client)
-    intent = job['recovery'] if route == 'automatic' else job['speech_redrive']
-    assert intent['failure'] == {'stage': 'response_validation', 'reason': 'empty_asr'}
-    assert job['recovery_state'] == 'failed_held'
-    assert job['state'] == 'quarantined' and not job.get('result')
-    assert job['measured_held_vad_speech_seconds'] == 1.5
-    assert apply() == ('held' if route == 'automatic' else 'failed_held')
-    if route == 'redrive':
-        assert row(client)['recovery'] == prior
-    artifacts.persist_recovery_result.assert_not_called()
-    modulate.assert_called_once()
-    if route == 'automatic':
-        soniox.assert_called_once()
-        assert intent['recognizers']['soniox']['outcome'] == 'empty'
-    else:
-        soniox.assert_not_called()
 
 
 @pytest.mark.parametrize('seconds', [1.5, 4.384])
@@ -157,65 +104,6 @@ def test_ordinary_bound_worker_vad_does_not_bypass_funding(setup, monkeypatch, l
     assert not row(client)['recovery'].get('recognizers')
     artifacts.persist_recovery_result.assert_not_called()
     modulate.assert_not_called()
-    soniox.assert_not_called()
-
-
-@pytest.mark.parametrize('proof', ['bound', 'missing', 'wrong_input', 'funding', 'privacy'])
-def test_reviewed_ordinary_redrive_uses_worker_proof_and_preserves_paid_intent(
-    setup, monkeypatch, legacy_dependencies, proof
-):
-    from database.batch_pipeline_privacy import BatchPrivacyBlocked
-
-    client, store, binding, artifacts, modulate, soniox, _, _ = ordinary(
-        setup, monkeypatch, legacy_dependencies, automatic=False
-    )
-    receipt = worker_receipt(client, 1.5)
-    job = row(client)
-    prior = deepcopy(job['recovery'])
-    if proof == 'missing':
-        job.pop('worker_vad_receipt')
-    elif proof == 'wrong_input':
-        receipt['input_uri_sha256'] = '0' * 64
-    elif proof == 'funding':
-        monkeypatch.setattr('utils.batch_pipeline.speech_redrive.sync_allowed', lambda *a, **kw: False)
-    elif proof == 'privacy':
-        client.rows[('users', binding.owner_id)]['migration_status'] = 'pending'
-    modulate.return_value = (WORDS, 'vi')
-
-    def apply():
-        return redrive_one(
-            store,
-            artifacts,
-            'bad',
-            binding.owner_id,
-            'reviewed-ordinary-plan',
-            prior,
-            server_flags=SERVING_ENV,
-            clock=lambda: 100,
-        )
-
-    if proof in {'missing', 'wrong_input'}:
-        with pytest.raises(RecoveryFailure):
-            apply()
-    elif proof == 'privacy':
-        with pytest.raises(BatchPrivacyBlocked):
-            apply()
-    elif proof == 'funding':
-        assert apply() == 'allowance_held'
-    else:
-        assert apply() == 'recovered'
-        payload = artifacts.persist_recovery_result.call_args.args[1]
-        assert payload['speech_seconds'] == 1.5 and payload['words']
-        assert payload['speech_spans_source'] == 'worker_vad_word_clocks'
-        job = row(client)
-        assert job['recovery'] == prior
-        assert job['speech_redrive']['prior_recovery'] == prior
-        assert job['speech_redrive']['paid_epoch'] == 2
-        assert apply() == 'already_applied'
-        modulate.assert_called_once()
-    if proof != 'bound':
-        modulate.assert_not_called()
-        artifacts.persist_recovery_result.assert_not_called()
     soniox.assert_not_called()
 
 

@@ -8,14 +8,15 @@ import sys
 
 import pytest
 
-from tests.unit.test_batch_pipeline_quarantine_recovery import setup, legacy_dependencies, row
-from tests.unit.test_batch_pipeline_speech_redrive import enabled
-from database.batch_pipeline_policy import UNPINNED_REFUSAL, UnpinnedPolicyRefused, load_stage_policy
-from database.batch_pipeline_projection_protocol import ProjectionBlocked
+from tests.unit.test_batch_pipeline_quarantine_recovery import (
+    setup as setup,
+    legacy_dependencies as legacy_dependencies,
+    row,
+)
+from tests.unit.test_batch_multilingual_dispatch import enabled
+from database.batch_pipeline_policy import UnpinnedPolicyRefused, load_stage_policy
 from database.batch_pipeline_quarantine_recovery import SilenceDispositionStore
-from database.batch_pipeline_speech_redrive import SpeechRedriveStore
 from database.batch_pipeline_terminal_empty import TerminalEmptyStore, intent_snapshot
-from utils.batch_pipeline.speech_redrive import redrive_one
 
 OWNER = 'synthetic-owner'
 SERVER = {
@@ -42,30 +43,6 @@ def unpinned(client):
     return job
 
 
-@pytest.mark.parametrize('enabled_locally', [True, False])
-def test_operator_without_server_flags_refuses_unpinned_unit_and_writes_nothing(
-    setup, monkeypatch, legacy_dependencies, enabled_locally
-):
-    client, store, binding, artifacts, legacy, alternate, old = enabled(setup, monkeypatch, legacy_dependencies)
-    laptop_env(monkeypatch, enabled_locally=enabled_locally)
-    unpinned(client)
-    before = deepcopy(client.rows)
-    assert (
-        redrive_one(store, artifacts, 'bad', binding.owner_id, 'plan', old, server_flags=None, clock=lambda: 100)
-        == 'policy_unpinned'
-    )
-    with pytest.raises(UnpinnedPolicyRefused) as refused:
-        SpeechRedriveStore(store, server_flags=None).prepare('bad', binding.owner_id, 'plan', old, 100)
-    assert str(refused.value) == UNPINNED_REFUSAL and refused.value.stage == 'recovery'
-    assert isinstance(refused.value, ProjectionBlocked)
-    with pytest.raises(UnpinnedPolicyRefused):
-        load_stage_policy(store, 'bad', 'recovery', server_flags=None)
-    assert client.rows == before
-    artifacts.fetch_audio.assert_not_called()
-    legacy.assert_not_called()
-    alternate.assert_not_called()
-
-
 def test_other_operator_stores_refuse_unpinned_unit_without_writes(setup, monkeypatch, legacy_dependencies):
     client, store, binding, _, _, _, _ = enabled(setup, monkeypatch, legacy_dependencies)
     monkeypatch.setenv('BATCH_PIPELINE_EMPTY_ASR_DISPOSITION_ENABLED', 'true')
@@ -83,50 +60,9 @@ def test_other_operator_stores_refuse_unpinned_unit_without_writes(setup, monkey
 
 def test_operator_stores_require_an_explicit_choice(setup):
     _, store, *_ = setup
-    for cls in (SpeechRedriveStore, TerminalEmptyStore, SilenceDispositionStore):
+    for cls in (TerminalEmptyStore, SilenceDispositionStore):
         with pytest.raises(TypeError):
             cls(store)
-
-
-def test_operator_with_server_flags_pins_server_values_not_its_own(setup, monkeypatch, legacy_dependencies):
-    client, store, binding, artifacts, _, alternate, old = enabled(setup, monkeypatch, legacy_dependencies)
-    laptop_env(monkeypatch, enabled_locally=False)
-    unpinned(client)
-    assert (
-        redrive_one(store, artifacts, 'bad', binding.owner_id, 'plan', old, server_flags=SERVER, clock=lambda: 100)
-        == 'recovered'
-    )
-    job = row(client)
-    part = job['policy_parts']['recovery']
-    assert part['source_role'] == 'synthetic-serving-role'
-    assert part['recovery_enabled'] and part['speech_empty_multilingual'] and part['terminal_empty_disposition']
-    assert job['policy_part_sources']['recovery'] == 'operator_server_flags'
-    alternate.assert_called_once()
-
-
-def test_operator_server_flags_disable_even_when_local_env_enables(setup, monkeypatch, legacy_dependencies):
-    client, store, binding, artifacts, _, alternate, old = enabled(setup, monkeypatch, legacy_dependencies)
-    laptop_env(monkeypatch, enabled_locally=True)
-    server = {**SERVER, 'BATCH_PIPELINE_SPEECH_EMPTY_MULTILINGUAL_ENABLED': 'false'}
-    assert (
-        redrive_one(store, artifacts, 'bad', binding.owner_id, 'plan', old, server_flags=server, clock=lambda: 100)
-        == 'disabled'
-    )
-    part = row(client)['policy_parts']['recovery']
-    assert part['source_role'] == 'synthetic-serving-role' and not part['speech_empty_multilingual']
-    alternate.assert_not_called()
-
-
-def test_operator_reuses_a_pinned_policy_without_server_flags(setup, monkeypatch, legacy_dependencies):
-    client, store, binding, artifacts, _, alternate, old = enabled(setup, monkeypatch, legacy_dependencies)
-    _, pinned = load_stage_policy(store, 'bad', 'recovery', server_flags=SERVER)
-    laptop_env(monkeypatch, enabled_locally=False)
-    assert (
-        redrive_one(store, artifacts, 'bad', binding.owner_id, 'plan', old, server_flags=None, clock=lambda: 100)
-        == 'recovered'
-    )
-    assert row(client)['policy_parts']['recovery'] == pinned.to_dict()
-    alternate.assert_called_once()
 
 
 @pytest.mark.parametrize('server_flags', [None, SERVER])

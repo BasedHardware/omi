@@ -10,7 +10,7 @@ import pytest
 
 from config.policy import ProjectionPolicy
 from database import conversations
-from database.batch_pipeline_projection_release import ProjectionReleaseStore, release_page
+from database.batch_pipeline_projection_release import ProjectionReleaseStore
 from database.sync_ledger import sync_content_ledger_ref
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_batch_pipeline_owner_chain_projection import (
@@ -325,17 +325,6 @@ def test_landed_ordinary_target_is_releasable_without_record_route(real_projecti
     )
     lane.assign()
     assert lane.client.rows[lane.target_key] == projected
-
-
-def test_release_scan_resumes_after_last_examined_row_at_time_bound(monkeypatch):
-    import database.batch_pipeline_projection_release as release
-
-    monkeypatch.setattr(release, 'held_page_ids', lambda *a: ['first', 'second', 'third'])
-    monkeypatch.setattr(release.ProjectionReleaseStore, 'release', lambda *a: False)
-    monkeypatch.setattr(release.time, 'monotonic', lambda: 10)
-    counts, cursor = release_page(Mock(), limit=3, after_id=None, now=100, deadline=9)
-    assert counts['examined'] == 1
-    assert cursor == 'first'
 
 
 def test_multipart_release_preserves_committed_suffix_and_rebuilds_summary(real_projection, monkeypatch):

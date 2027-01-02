@@ -12,7 +12,6 @@ from utils.batch_pipeline.merge import OrderedMerge
 
 @pytest.fixture(autouse=True)
 def switches(monkeypatch):
-    monkeypatch.setenv('BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED', 'false')
     monkeypatch.setenv('BATCH_PIPELINE_PROVIDER_MERGE_MEMBERSHIP_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_MERGE_TX_FRESH_GATE_ENABLED', 'true')
 

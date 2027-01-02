@@ -1067,20 +1067,15 @@ server admission timestamp and wait the existing orphan age bound.
 Surviving speech stamps the canonical row historical in the assignment transaction.
 The v3 builder skips model outlines for historical stretches. Cards retain the tier and existing
 notes stay readable. Owners can request missing notes through the capped historical summary endpoint.
-Close release before disabling the switch. Stored tiers remain intact.
+Stored tiers remain intact.
 
 A builder can load an ordinary recording just before a historical append. Each paid v3 outline attempt checks the current tier inside its existing lease transaction, before debiting an attempt. This costs one masked read per distinct source in that group per attempted route. A missing or historical source invalidates the pass. A pass already authorized before the append can finish only on its earlier speech. The projection commit rejects a changed tier. A known historical group skips admission entirely. Rollout order: [released batch speech stays transcript-only](changes/2026-12-17-batch-historical-only.md).
 
 ### Release of held provider speech
 
-The gate releases only accounts it names: `allowlist_only`, at most 10 accounts while open, an empty list releases
-nothing. The account must be on a paid plan ([plan lookup](changes/2026-12-23-held-release.md)). The committer then takes the next piece, in capture order, that passes every check in
-`utils/batch_pipeline/backlog_release_checks.py`. A refused piece is passed over and keeps its row and its stored
-input; one refused for a reason that can pass is judged again later. A check that cannot be read refuses and passes nothing
-over. Released pieces are marked transcript-only. An open gate is `schema_version` 3, which older committers read as
-closed. Close the gate before rolling back.
-The unmetered legacy path (meter off and the legacy switch on) has no list and stays off.
-[Checks, limits and how to stop](changes/2026-12-25-named-account-release.md).
+The Python provider meter and heartbeat are retired. Fresh provider results still enter the ordered log.
+Unstamped and catch-up provider results stay held. Historical receipts keep their transcript-only semantics.
+See [the archive procedure](changes/2027-01-02-batch-retirement.md).
 
 ### Server-held backfill custody
 

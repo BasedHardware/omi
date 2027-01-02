@@ -100,14 +100,13 @@ def test_generated_recording_manifest_and_log_metric_transport():
     assert set(age_metric['labelExtractors']) == {'queue', 'disposition', 'upper'}
 
 
-def test_replay_checks_both_known_stop_dates_and_a_healthy_default():
+def test_replay_checks_memory_stall_and_a_healthy_default():
     from tests.promql.queue_flow import fixture
 
     _, cases = fixture()
     checks = cases['tests'][0]['alert_rule_test']
     assert [(check['eval_time'], [r['exp_labels']['queue'] for r in check['exp_alerts']]) for check in checks] == [
         ('3h', ['memory_outbox']),
-        ('1h', ['batch_backlog_release']),
         ('3h', []),
     ]
 
