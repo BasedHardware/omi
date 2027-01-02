@@ -8,6 +8,7 @@ from functools import lru_cache, partial
 
 from config.conversations_v3 import multipart_transcript_reclamation_enabled
 from database import conversations_v3 as store
+from database import conversations_v3_manual_cuts as cuts_db
 from database import transcript_part_retirement
 from database._client import get_data_plane_firestore_client
 from database.redis_connection import create_bounded_redis_client
@@ -27,12 +28,12 @@ WAKE_FAILURE_LIMIT = 3
 CLIENT_SECONDS = 15
 BACKFILL_SECONDS = 30
 PHASE_SECONDS = {
-    'stale_owners': 225,
-    'end_drafts': 15,
+    'stale_owners': 240,
     'processing': 90,
     'audio_purges': 60,
     'transcript_parts': 45,
     'memory': 75,
+    'end_drafts': 15,  # Only the dedicated parts job (120s deadline).
 }
 # Stop between rows while there is still time for one in-flight call and the resume hint.
 STALE_WORK_SECONDS = 210
@@ -121,10 +122,21 @@ async def retire_parts(now):
         logger.warning('event=v3_transcript_retirement outcome=retry exception_type=%s', type(error).__name__)
 
 
+async def _expire_end_drafts(now, client):
+    failures = await run_blocking(db_executor, cuts_db.expire_tails, now, firestore_client=client)
+    if failures:
+        raise SweepIncomplete(f'{failures} End drafts could not be cleared')
+
+
 async def sweep_transcript_parts():
     client = await open_client(get_data_plane_firestore_client)
-    run = partial(_sweep_transcript_parts, datetime.now(timezone.utc), firestore_client=client, raise_on_error=True)
-    if await run_phase('transcript_parts', run):
+    now = datetime.now(timezone.utc)
+    run = partial(_sweep_transcript_parts, now, firestore_client=client, raise_on_error=True)
+    parts_failed = await run_phase('transcript_parts', run)
+    # This job runs even while full recovery is paused. Record draft failures separately
+    # and leave the HTTP result specific to transcript reclamation.
+    await run_phase('end_drafts', partial(_expire_end_drafts, now, client))
+    if parts_failed:
         raise SweepIncomplete('transcript part sweep failed')
 
 

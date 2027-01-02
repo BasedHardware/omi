@@ -14,7 +14,6 @@ from config.llm_spend import (
 )
 from database import transcript_multipart
 from database import conversations_v3_leases as leases
-from database import conversations_v3_manual_cuts as cuts_db
 from database import conversations_v3_processing as writers
 from database import conversations_v3_backfill_runs as backfill_runs
 from database import conversations_v3_rederive as rederive_store
@@ -3448,7 +3447,6 @@ async def sweep():
         ('audio_purges', partial(_sweep_audio_purges, client, now)),
         ('transcript_parts', partial(recovery_sweep.retire_parts, now)),
         ('memory', partial(memory.redrive_pending, client, now)),
-        ('end_drafts', partial(run_blocking, db_executor, cuts_db.expire_tails, now, firestore_client=client)),
     ):
         if phase == 'audio_purges' and released_audio_purge_paused() and not controlled_recording_purge():
             recovery_sweep.paused(phase)

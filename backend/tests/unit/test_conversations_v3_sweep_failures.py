@@ -193,9 +193,9 @@ async def test_parts_route_is_internal_and_requires_task_oidc():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('failure', [None, 'client', 'disabled', 'retirement', 'timeout'])
-async def test_only_transcript_parts_run_even_on_failure(sweep, monkeypatch, failure):
+async def test_scheduled_cleanup_isolated_from_full_sweep(sweep, monkeypatch, failure):
     def forbidden(*args, **kwargs):
-        pytest.fail('parts-only sweep reached unrelated work')
+        pytest.fail('scheduled cleanup reached unrelated work')
 
     for module, names in (
         (
@@ -244,10 +244,17 @@ async def test_only_transcript_parts_run_even_on_failure(sweep, monkeypatch, fai
 
         monkeypatch.setattr(recovery_sweep, 'run_blocking', stall)
 
+    expire = Mock(return_value=0)
+    monkeypatch.setattr(cuts_db, 'expire_tails', expire)
     phase = 'client' if failure == 'client' else 'transcript_parts'
     failed, finished = steps(phase, 'failed'), steps('transcript_parts', 'finished')
     response = await asyncio.wait_for(post_sweep(PARTS), timeout=2)
     client.assert_called_once_with()
+    if failure == 'client':
+        expire.assert_not_called()
+    else:
+        expire.assert_called_once()
+        assert expire.call_args.kwargs == {'firestore_client': sweep.scans}
     assert response.status_code == (500 if failure else 200)
     assert steps(phase, 'failed') == failed + int(bool(failure))
     assert steps('transcript_parts', 'finished') == finished + int(not failure)
@@ -382,8 +389,17 @@ async def test_a_failed_scan_does_not_stop_later_phases(sweep, field):
     sweep.redrive.assert_awaited_once()
 
 
+@pytest.fixture
+def parts_job(sweep, monkeypatch):
+    monkeypatch.setattr(recovery_sweep, 'get_data_plane_firestore_client', lambda: sweep.scans)
+    monkeypatch.setattr(recovery_sweep, 'multipart_transcript_reclamation_enabled', lambda: True)
+    retire = Mock(return_value=3)
+    monkeypatch.setattr(recovery_sweep.transcript_part_retirement, 'sweep_due_parts', retire)
+    return retire
+
+
 @pytest.mark.asyncio
-async def test_draft_expiry_without_recordings_drains_beyond_builder_window(sweep):
+async def test_draft_expiry_without_recordings_drains_beyond_builder_window(sweep, parts_job):
     def add(at, **fields):
         data = {'at': at, 'source': 'client_finalize', **fields}
 
@@ -403,33 +419,60 @@ async def test_draft_expiry_without_recordings_drains_beyond_builder_window(swee
     expired = [add(old, live_tail='encrypted', live_tail_words=1) for _ in range(cuts_db.TAIL_SWEEP_LIMIT)]
     count_only = add(old, live_tail_words=2)
     fresh = add(STALE, live_tail='encrypted', live_tail_words=1)
-    assert await service.sweep() == 0
+    # No conversation or recording remains for the builder to revisit.
+    assert (await post_sweep(PARTS)).status_code == 200
     assert all(doc == {'at': old, 'source': 'client_finalize'} for doc in expired)
     assert count_only['live_tail_words'] == 2
-    assert await service.sweep() == 0
+    assert (await post_sweep(PARTS)).status_code == 200
+    assert parts_job.call_count == 2
     assert count_only == {'at': old, 'source': 'client_finalize'}
     assert fresh['live_tail'] == 'encrypted' and fresh['live_tail_words'] == 1
     assert not sweep.woken and not sweep.purged
 
 
 @pytest.mark.asyncio
-async def test_failed_draft_expiry_does_not_hide_the_next_cut(sweep):
+async def test_failed_draft_expiry_does_not_hide_the_next_cut(sweep, parts_job):
     failed, next_cut = Mock(), Mock()
     failed.side_effect = RuntimeError('unavailable')
     for i, update in enumerate((failed, next_cut)):
         ref = SimpleNamespace(path=f'users/u/{cuts_db.COLLECTION}/{i}', update=update)
         data = {'at': STALE - timedelta(days=2), 'live_tail_words': 1}
         sweep.scans.rows['at'].append(SimpleNamespace(data=data, reference=ref))
-    with pytest.raises(service.SweepIncomplete):
-        await service.sweep()
+    before = steps('end_drafts', 'failed')
+    assert (await post_sweep(PARTS)).status_code == 200
+    parts_job.assert_called_once()
+    assert steps('end_drafts', 'failed') == before + 1
     failed.assert_called_once()
     next_cut.assert_called_once_with({'live_tail': firestore.DELETE_FIELD, 'live_tail_words': firestore.DELETE_FIELD})
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('failure', ['scan', 'timeout'])
+async def test_draft_failure_preserves_transcript_result(sweep, parts_job, monkeypatch, failure):
+    if failure == 'scan':
+        sweep.scans.broken.add('at')
+    else:
+        monkeypatch.setitem(recovery_sweep.PHASE_SECONDS, 'end_drafts', 0)
+        inline = recovery_sweep.run_blocking
+
+        async def stall(pool, fn, *args, **kwargs):
+            if fn is cuts_db.expire_tails:
+                await asyncio.Event().wait()
+            return await inline(pool, fn, *args, **kwargs)
+
+        monkeypatch.setattr(recovery_sweep, 'run_blocking', stall)
+    before = steps('end_drafts', 'failed')
+    response = await asyncio.wait_for(post_sweep(PARTS), timeout=2)
+    assert response.status_code == 200 and response.json() == {'outcome': 'finished'}
+    parts_job.assert_called_once()
+    assert steps('end_drafts', 'failed') == before + 1
+
+
 def test_total_sweep_budget_leaves_response_time_under_scheduler_deadline():
-    seconds = (
-        recovery_sweep.CLIENT_SECONDS + sum(recovery_sweep.PHASE_SECONDS.values()) + recovery_sweep.BACKFILL_SECONDS
-    )
+    phases = recovery_sweep.PHASE_SECONDS.copy()
+    drafts = phases.pop('end_drafts')
+    assert recovery_sweep.CLIENT_SECONDS + phases['transcript_parts'] + drafts <= 75
+    seconds = recovery_sweep.CLIENT_SECONDS + sum(phases.values()) + recovery_sweep.BACKFILL_SECONDS
     assert seconds <= 555
     assert recovery_sweep.STALE_WORK_SECONDS < recovery_sweep.PHASE_SECONDS['stale_owners']
 
