@@ -249,12 +249,20 @@ def _delivery_payload(conversation: Conversation) -> dict:
     return dict(serialize_datetimes(payload))
 
 
+def _is_user_paid_app_safe(app_id: str, uid: str) -> bool:
+    try:
+        return bool(apps_utils.get_is_user_paid_app(app_id, uid))
+    except Exception as error:
+        logger.warning('Paid app entitlement check failed app=%s type=%s', app_id, type(error).__name__)
+        return False
+
+
 async def _entitled_apps(uid: str, apps: List[App]) -> List[App]:
-    check_paid = redis_db.try_catch_decorator(apps_utils.get_is_user_paid_app)
     return [
         app
         for app in apps
-        if getattr(app, 'is_paid', False) is not True or await run_blocking(db_executor, check_paid, app.id, uid)
+        if getattr(app, 'is_paid', False) is not True
+        or await run_blocking(db_executor, _is_user_paid_app_safe, app.id, uid)
     ]
 
 
