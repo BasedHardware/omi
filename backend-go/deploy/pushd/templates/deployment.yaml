@@ -72,6 +72,16 @@ spec:
             - {name: PUSHD_MODE, value: {{ .Values.mode | quote }}}
             - {name: PUSHD_SETTINGS, value: {{ .Values.settings | quote }}}
             - {name: PUSHD_CUSTODY, value: {{ .Values.custody | quote }}}
+            {{- $offWords := dict
+              "AUDIO_DURABLE_OUTBOX_ENABLED" "false"
+              "PIPELINE_LEDGER" "false"
+              "PUSHER_RECORD_SEAL_WAKE_ENABLED" "false"
+              "RECORD_SEAL_REFUSED_STAMP_ENABLED" "false"
+            }}
+            {{- range $name := .Values.switchedOff | default list | uniq }}
+            {{- if not (hasKey $offWords $name) }}{{ fail (printf "switchedOff: pushd has no kill switch named %q" $name) }}{{ end }}
+            - {name: {{ $name }}, value: {{ get $offWords $name | quote }}}
+            {{- end }}
             - {name: AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED, value: "false"}
             - {name: PUSHD_APP_INTEGRATIONS, value: {{ .Values.appIntegrations.mode | quote }}}
             {{- if eq .Values.appIntegrations.mode "live" }}

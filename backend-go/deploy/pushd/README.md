@@ -89,6 +89,19 @@ matches the pod template or existing release pods. Both checks assume any
 Neither mode changes Listen mirroring.
 After rollout, record the running pod image ID and effective Helm values on the Release issue.
 
+## Kill switches
+
+List the switches to disable in the release values, for example
+`switchedOff: [PIPELINE_LEDGER, PUSHER_RECORD_SEAL_WAKE_ENABLED]`.
+The Deployment sets each selected variable to `"false"` on rollout. Remove the name
+and roll out again to restore its default. The empty list leaves all four unset.
+
+- `PIPELINE_LEDGER` stops pushd ledger writes.
+- `PUSHER_RECORD_SEAL_WAKE_ENABLED` disables native seal wakes.
+- `RECORD_SEAL_REFUSED_STAMP_ENABLED` disables the seal refusal stamp.
+- `AUDIO_DURABLE_OUTBOX_ENABLED` suppresses the record-close notice in pushd only.
+  Keep the Python durable outbox enabled.
+
 ## Serving and rollback (SCA-8182)
 
 The normal Listen release mounts the optional `prod-omi-pushd-route` ConfigMap as

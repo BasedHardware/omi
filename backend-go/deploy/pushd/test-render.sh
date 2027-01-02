@@ -118,6 +118,18 @@ render "${serve[@]}" --set resources.limits.memory=1Gi --set maxSessions=32 >/de
 serve+=(--set maxSessions=13)
 custody="$(render "${serve[@]}" --set firestoreServiceAccount=reader@example.com)"
 grep -qF '{name: PUSHD_CUSTODY, value: "live"}' <<<"$custody"
+# Each switch must be independently selectable without changing other env entries.
+for name in AUDIO_DURABLE_OUTBOX_ENABLED PIPELINE_LEDGER PUSHER_RECORD_SEAL_WAKE_ENABLED RECORD_SEAL_REFUSED_STAMP_ENABLED; do
+  if grep -qF "name: $name," <<<"$custody"; then
+    echo "$name must be unset by default" >&2
+    exit 1
+  fi
+  off="$(render "${serve[@]}" --set "switchedOff={$name,$name}")"
+  entry="{name: $name, value: \"false\"}"
+  test "$(grep -Fc "$entry" <<<"$off")" = 1
+  test "$(grep -Fv "$entry" <<<"$off")" = "$custody"
+done
+fails "pushd has no kill switch" "${serve[@]}" --set 'switchedOff={PIPELINE_LEGDER}'
 check_pcm_compression_off "$custody"
 grep -Fxq 'kind: PodMonitor' <<<"$custody"
 grep -Fq 'release: prod-omi-kube-prometheus-stack' <<<"$custody"
