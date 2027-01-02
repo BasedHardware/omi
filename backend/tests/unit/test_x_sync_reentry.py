@@ -41,19 +41,20 @@ def connection(monkeypatch, sync_runtime):
     )
     token = AsyncMock(return_value=None)
     fetch, extract = AsyncMock(return_value=[]), Mock(return_value=0)
-    monkeypatch.setattr(x_connector.redis_db, 'r', fakeredis.FakeRedis())
+    fake_redis = fakeredis.FakeRedis()
+    monkeypatch.setattr(x_connector.redis_db, 'r', fake_redis)
     monkeypatch.setattr(x_connector, 'users_db', fake_users)
     monkeypatch.setattr(x_connector, 'x_posts_db', fake_posts)
     monkeypatch.setattr(x_connector, 'get_valid_access_token', token)
     monkeypatch.setattr(x_connector, 'fetch_tweets', fetch)
     monkeypatch.setattr(x_connector, 'fetch_bookmarks', AsyncMock(return_value=[]))
     monkeypatch.setattr(x_connector, '_extract_and_index', extract)
-    return row, writes, token, fetch, extract
+    return row, writes, token, fetch, extract, fake_redis
 
 
 @pytest.mark.parametrize('age', [None, timedelta(minutes=5)])
 async def test_running_sync_is_not_started_again(connection, age):
-    row, writes, _, fetch, extract = connection
+    row, writes, _, fetch, extract, _ = connection
     if age is not None:
         row['sync_started_at'] = datetime.now(timezone.utc) - age
 
@@ -66,7 +67,7 @@ async def test_running_sync_is_not_started_again(connection, age):
 
 
 async def test_abandoned_syncing_flag_does_not_block_forever_even_if_updated_at_refreshed(connection):
-    row, writes, _, _, _ = connection
+    row, writes, _, _, _, _ = connection
     row['sync_started_at'] = datetime.now(timezone.utc) - timedelta(hours=2)
     row['updated_at'] = datetime.now(timezone.utc)  # refreshed by token/disconnect write
 
@@ -80,7 +81,7 @@ async def test_abandoned_syncing_flag_does_not_block_forever_even_if_updated_at_
 
 
 async def test_concurrent_sync_calls_are_serialized_atomically(connection):
-    row, _, token, fetch, extract = connection
+    row, _, token, fetch, extract, _ = connection
     row.clear()
     row.update({'connected': True, 'syncing': False, 'x_user_id': 'x1', 'handle': 'alice'})
     token.return_value = 'tok'
@@ -109,6 +110,21 @@ async def test_concurrent_sync_calls_are_serialized_atomically(connection):
     third_result = await x_connector.sync_x_for_user('uid1')
     assert third_result['success'] is True
     assert fetch.await_count == 2
+
+
+async def test_sync_fails_closed_when_lock_redis_is_unavailable(connection):
+    row, writes, token, fetch, extract, fake_redis = connection
+    row.clear()
+    row.update({'connected': True, 'syncing': False, 'x_user_id': 'x1', 'handle': 'alice'})
+    token.return_value = 'tok'
+    fake_redis.set = Mock(side_effect=RuntimeError('redis down'))
+
+    result = await x_connector.sync_x_for_user('uid1')
+
+    assert result == {'success': False, 'skipped': 'in_progress', 'new_posts': 0, 'memories_created': 0}
+    assert writes == []
+    fetch.assert_not_called()
+    extract.assert_not_called()
 
 
 async def test_scheduled_sweep_counts_a_running_sync_as_skipped(monkeypatch, sync_runtime):

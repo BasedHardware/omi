@@ -467,7 +467,7 @@ def _save_sync_state(uid: str, fields: Dict[str, Any]) -> None:
 
 
 def _acquire_sync_lock(uid: str) -> Optional[str]:
-    """Atomically claim a per-user sync lease in Redis so concurrent triggers cannot overlap."""
+    """Atomically claim a per-user sync lease in Redis; fail closed if unavailable."""
     token = secrets.token_hex(16)
     try:
         acquired = redis_db.r.set(
@@ -483,7 +483,7 @@ def _acquire_sync_lock(uid: str) -> Optional[str]:
             uid,
             type(exc).__name__,
         )
-        return ''
+        return None
 
 
 def _release_sync_lock(uid: str, token: str) -> None:
@@ -509,216 +509,210 @@ async def sync_x_for_user(uid: str, *, background_flex: Optional[PromotionFlexRu
     if lock_token is None:
         return {'success': False, 'skipped': 'in_progress', 'new_posts': 0, 'memories_created': 0}
     try:
-        return await _run_x_sync_for_user(uid, sync_context, background_flex=background_flex)
-    finally:
-        await run_blocking(db_executor, _release_sync_lock, uid, lock_token)
-
-
-async def _run_x_sync_for_user(
-    uid: str,
-    sync_context: IntegrationTelemetryContext,
-    *,
-    background_flex: Optional[PromotionFlexRunRouter] = None,
-) -> Dict:
-    integ = await run_blocking(db_executor, users_db.get_integration, uid, INTEGRATION_KEY) or {}
-    # A process that dies mid-sync leaves the flag set; measure staleness from
-    # sync_started_at (not updated_at, which token/disconnect writes refresh).
-    sync_started_at = integ.get('sync_started_at') or integ.get('updated_at')
-    if integ.get('syncing') and not (
-        sync_started_at and datetime.now(timezone.utc) - sync_started_at > _SYNC_STALE_AFTER
-    ):
-        return {'success': False, 'skipped': 'in_progress', 'new_posts': 0, 'memories_created': 0}
-    # Mark syncing so the desktop can show live progress while this runs in the
-    # background (the OAuth callback kicks this off as a background task).
-    await run_blocking(
-        db_executor,
-        _save_sync_state,
-        uid,
-        {'syncing': True, 'sync_started_at': datetime.now(timezone.utc)},
-    )
-    since_id = await run_blocking(db_executor, x_posts_db.get_newest_tweet_id, uid)
-
-    new_posts: List[Dict] = []
-    source = None
-    token = await get_valid_access_token(uid)
-
-    if token:
-        try:
-            x_user_id = integ.get('x_user_id')
-            handle = integ.get('handle')
-            if not x_user_id:
-                me = await fetch_me(token)
-                x_user_id = str(me.get('id')) if me.get('id') else None
-                handle = me.get('username') or handle
-                if x_user_id:
-                    await run_blocking(
-                        db_executor,
-                        _save_sync_state,
-                        uid,
-                        {'x_user_id': x_user_id, 'handle': handle},
-                    )
-            if x_user_id:
-                tweets = await fetch_tweets(token, x_user_id, since_id)
-                bookmarks = await fetch_bookmarks(token, x_user_id)
-                new_posts = tweets + bookmarks
-                source = 'oauth'
-        except Exception as e:
-            logger.warning(
-                'x_connector: official API sync failed for uid=%s, falling back (error_type=%s)', uid, type(e).__name__
-            )
-            emit_sync_failed(
-                IntegrationTelemetryContext(
-                    integration_name=X,
-                    operation='fetch_oauth_posts',
-                    uid=uid,
-                    sync_source='oauth',
-                ),
-                e,
-            )
-
-    # Fallback: RapidAPI public timeline by handle.
-    if source is None:
-        handle = integ.get('handle')
-        if not handle:
-            await run_blocking(db_executor, _save_sync_state, uid, {'syncing': False})
-            emit_sync_failed(sync_context, 'not_connected')
-            return {'success': False, 'error': 'not_connected', 'new_posts': 0, 'memories_created': 0}
-        if not social.is_rapid_api_configured():
-            # Unset RapidAPI credentials are a permanent condition for this
-            # deployment, not a fetch error: skip the fallback instead of
-            # burning retries per user on a guaranteed failure.
-            await run_blocking(db_executor, _save_sync_state, uid, {'syncing': False})
-            logger.info('x_connector: RapidAPI fallback skipped for uid=%s: credentials are not configured', uid)
-            emit_sync_failed(sync_context, 'rapidapi_not_configured')
-            return {'success': False, 'error': 'rapidapi_not_configured', 'new_posts': 0, 'memories_created': 0}
-        try:
-            timeline = await social.get_twitter_timeline(handle)
-            new_posts = [
-                {
-                    'id': str(t.id),
-                    'text': t.text,
-                    'created_at': t.created_at,
-                    'kind': x_posts_db.KIND_TWEET,
-                }
-                for t in timeline.timeline
-            ]
-            source = 'rapidapi'
-        except Exception as e:
-            logger.error('x_connector: RapidAPI fallback failed for uid=%s (error_type=%s)', uid, type(e).__name__)
-            await run_blocking(db_executor, _save_sync_state, uid, {'syncing': False})
-            emit_sync_failed(
-                IntegrationTelemetryContext(
-                    integration_name=X,
-                    operation='fetch_tweets',
-                    uid=uid,
-                    sync_source='rapidapi',
-                ),
-                e,
-            )
-            emit_sync_failed(sync_context, e)
-            return {'success': False, 'error': 'fetch_failed', 'new_posts': 0, 'memories_created': 0}
-
-    try:
-        written = await run_blocking(db_executor, x_posts_db.save_x_posts, uid, new_posts)
-        # Raw rows own extraction progress. This includes interrupted prior
-        # writes (and legacy rows without a state), so canonical gate failures
-        # replay incrementally rather than becoming invisible after raw dedupe.
-        pending_posts = await run_blocking(
-            db_executor,
-            x_posts_db.get_pending_memory_extraction_posts,
-            uid,
-            MAX_PENDING_MEMORY_EXTRACTION_POSTS,
-        )
-        # Vector-index the raw posts so agents can semantically search the actual
-        # tweets (not just the extracted memories) via the MCP search_x_posts tool.
-        # Chunk to stay within Pinecone's per-upsert vector limit (~100).
-        items_to_index = [
-            {'post_id': p['id'], 'content': p.get('text', ''), 'kind': p.get('kind', 'tweet')} for p in pending_posts
-        ]
-        for i in range(0, len(items_to_index), 100):
-            try:
-                await run_blocking(db_executor, upsert_x_post_vectors_batch, uid, items_to_index[i : i + 100])
-            except Exception as e:
-                logger.warning(
-                    'x_connector: failed to index x_posts chunk[%s:%s] for uid=%s (error_type=%s)',
-                    i,
-                    i + 100,
-                    uid,
-                    type(e).__name__,
-                )
-        extraction_llm = (
-            background_flex.llm_for_uid(
-                uid,
-                standard_feature='memories',
-                flex_feature='x_memory_extraction_flex',
-                workload='x_memory_extraction',
-            )
-            if background_flex is not None
-            else None
-        )
-        if extraction_llm is None:
-            # Flag-off and manual/OAuth callers retain the exact legacy call.
-            memories_created = await run_blocking(db_executor, _extract_and_index, uid, pending_posts)
-        else:
-            memories_created = await run_blocking(
-                db_executor,
-                _extract_and_index,
-                uid,
-                pending_posts,
-                llm=extraction_llm,
-                result_guard=background_flex.assert_result_current if background_flex else None,
-            )
-        post_count = await run_blocking(db_executor, x_posts_db.count_x_posts, uid)
-
+        integ = await run_blocking(db_executor, users_db.get_integration, uid, INTEGRATION_KEY) or {}
+        # A process that dies mid-sync leaves the flag set; measure staleness from
+        # sync_started_at (not updated_at, which token/disconnect writes refresh).
+        sync_started_at = integ.get('sync_started_at') or integ.get('updated_at')
+        if integ.get('syncing') and not (
+            sync_started_at and datetime.now(timezone.utc) - sync_started_at > _SYNC_STALE_AFTER
+        ):
+            return {'success': False, 'skipped': 'in_progress', 'new_posts': 0, 'memories_created': 0}
+        # Mark syncing so the desktop can show live progress while this runs in the
+        # background (the OAuth callback kicks this off as a background task).
         await run_blocking(
             db_executor,
             _save_sync_state,
             uid,
-            {
-                'last_synced_at': datetime.now(timezone.utc).isoformat(),
-                'last_sync_source': source,
-                'post_count': post_count,
-                'memory_count': int(integ.get('memory_count', 0)) + memories_created,
-                'syncing': False,
-            },
+            {'syncing': True, 'sync_started_at': datetime.now(timezone.utc)},
         )
-    except PromotionFlexDeferred:
-        try:
-            await run_blocking(db_executor, _save_sync_state, uid, {'syncing': False})
-        except Exception as cleanup_error:
-            logger.warning(
-                'x_connector: failed to clear syncing after Flex deferral for uid=%s (error_type=%s)',
-                uid,
-                type(cleanup_error).__name__,
-            )
-        logger.info('x_connector: scheduled Flex extraction deferred uid=%s', uid)
-        raise
-    except Exception as e:
-        try:
-            await run_blocking(db_executor, _save_sync_state, uid, {'syncing': False})
-        except Exception as cleanup_error:
-            logger.warning(
-                'x_connector: failed to clear syncing after sync failure for uid=%s (error_type=%s)',
-                uid,
-                type(cleanup_error).__name__,
-            )
-        emit_sync_failed(
-            IntegrationTelemetryContext(integration_name=X, operation='sync_posts', uid=uid, sync_source=source),
-            e,
-        )
-        raise
+        since_id = await run_blocking(db_executor, x_posts_db.get_newest_tweet_id, uid)
 
-    emit_sync_succeeded(
-        IntegrationTelemetryContext(integration_name=X, operation='sync_posts', uid=uid, sync_source=source),
-        item_count=written,
-        memories_created=memories_created,
-    )
-    return {
-        'success': True,
-        'source': source,
-        'new_posts': written,
-        'memories_created': memories_created,
-    }
+        new_posts: List[Dict] = []
+        source = None
+        token = await get_valid_access_token(uid)
+
+        if token:
+            try:
+                x_user_id = integ.get('x_user_id')
+                handle = integ.get('handle')
+                if not x_user_id:
+                    me = await fetch_me(token)
+                    x_user_id = str(me.get('id')) if me.get('id') else None
+                    handle = me.get('username') or handle
+                    if x_user_id:
+                        await run_blocking(
+                            db_executor,
+                            _save_sync_state,
+                            uid,
+                            {'x_user_id': x_user_id, 'handle': handle},
+                        )
+                if x_user_id:
+                    tweets = await fetch_tweets(token, x_user_id, since_id)
+                    bookmarks = await fetch_bookmarks(token, x_user_id)
+                    new_posts = tweets + bookmarks
+                    source = 'oauth'
+            except Exception as e:
+                logger.warning(
+                    'x_connector: official API sync failed for uid=%s, falling back (error_type=%s)',
+                    uid,
+                    type(e).__name__,
+                )
+                emit_sync_failed(
+                    IntegrationTelemetryContext(
+                        integration_name=X,
+                        operation='fetch_oauth_posts',
+                        uid=uid,
+                        sync_source='oauth',
+                    ),
+                    e,
+                )
+
+        # Fallback: RapidAPI public timeline by handle.
+        if source is None:
+            handle = integ.get('handle')
+            if not handle:
+                await run_blocking(db_executor, _save_sync_state, uid, {'syncing': False})
+                emit_sync_failed(sync_context, 'not_connected')
+                return {'success': False, 'error': 'not_connected', 'new_posts': 0, 'memories_created': 0}
+            if not social.is_rapid_api_configured():
+                # Unset RapidAPI credentials are a permanent condition for this
+                # deployment, not a fetch error: skip the fallback instead of
+                # burning retries per user on a guaranteed failure.
+                await run_blocking(db_executor, _save_sync_state, uid, {'syncing': False})
+                logger.info('x_connector: RapidAPI fallback skipped for uid=%s: credentials are not configured', uid)
+                emit_sync_failed(sync_context, 'rapidapi_not_configured')
+                return {'success': False, 'error': 'rapidapi_not_configured', 'new_posts': 0, 'memories_created': 0}
+            try:
+                timeline = await social.get_twitter_timeline(handle)
+                new_posts = [
+                    {
+                        'id': str(t.id),
+                        'text': t.text,
+                        'created_at': t.created_at,
+                        'kind': x_posts_db.KIND_TWEET,
+                    }
+                    for t in timeline.timeline
+                ]
+                source = 'rapidapi'
+            except Exception as e:
+                logger.error('x_connector: RapidAPI fallback failed for uid=%s (error_type=%s)', uid, type(e).__name__)
+                await run_blocking(db_executor, _save_sync_state, uid, {'syncing': False})
+                emit_sync_failed(
+                    IntegrationTelemetryContext(
+                        integration_name=X,
+                        operation='fetch_tweets',
+                        uid=uid,
+                        sync_source='rapidapi',
+                    ),
+                    e,
+                )
+                emit_sync_failed(sync_context, e)
+                return {'success': False, 'error': 'fetch_failed', 'new_posts': 0, 'memories_created': 0}
+
+        try:
+            written = await run_blocking(db_executor, x_posts_db.save_x_posts, uid, new_posts)
+            # Raw rows own extraction progress. This includes interrupted prior
+            # writes (and legacy rows without a state), so canonical gate failures
+            # replay incrementally rather than becoming invisible after raw dedupe.
+            pending_posts = await run_blocking(
+                db_executor,
+                x_posts_db.get_pending_memory_extraction_posts,
+                uid,
+                MAX_PENDING_MEMORY_EXTRACTION_POSTS,
+            )
+            # Vector-index the raw posts so agents can semantically search the actual
+            # tweets (not just the extracted memories) via the MCP search_x_posts tool.
+            # Chunk to stay within Pinecone's per-upsert vector limit (~100).
+            items_to_index = [
+                {'post_id': p['id'], 'content': p.get('text', ''), 'kind': p.get('kind', 'tweet')}
+                for p in pending_posts
+            ]
+            for i in range(0, len(items_to_index), 100):
+                try:
+                    await run_blocking(db_executor, upsert_x_post_vectors_batch, uid, items_to_index[i : i + 100])
+                except Exception as e:
+                    logger.warning(
+                        'x_connector: failed to index x_posts chunk[%s:%s] for uid=%s (error_type=%s)',
+                        i,
+                        i + 100,
+                        uid,
+                        type(e).__name__,
+                    )
+            extraction_llm = (
+                background_flex.llm_for_uid(
+                    uid,
+                    standard_feature='memories',
+                    flex_feature='x_memory_extraction_flex',
+                    workload='x_memory_extraction',
+                )
+                if background_flex is not None
+                else None
+            )
+            if extraction_llm is None:
+                # Flag-off and manual/OAuth callers retain the exact legacy call.
+                memories_created = await run_blocking(db_executor, _extract_and_index, uid, pending_posts)
+            else:
+                memories_created = await run_blocking(
+                    db_executor,
+                    _extract_and_index,
+                    uid,
+                    pending_posts,
+                    llm=extraction_llm,
+                    result_guard=background_flex.assert_result_current if background_flex else None,
+                )
+            post_count = await run_blocking(db_executor, x_posts_db.count_x_posts, uid)
+
+            await run_blocking(
+                db_executor,
+                _save_sync_state,
+                uid,
+                {
+                    'last_synced_at': datetime.now(timezone.utc).isoformat(),
+                    'last_sync_source': source,
+                    'post_count': post_count,
+                    'memory_count': int(integ.get('memory_count', 0)) + memories_created,
+                    'syncing': False,
+                },
+            )
+        except PromotionFlexDeferred:
+            try:
+                await run_blocking(db_executor, _save_sync_state, uid, {'syncing': False})
+            except Exception as cleanup_error:
+                logger.warning(
+                    'x_connector: failed to clear syncing after Flex deferral for uid=%s (error_type=%s)',
+                    uid,
+                    type(cleanup_error).__name__,
+                )
+            logger.info('x_connector: scheduled Flex extraction deferred uid=%s', uid)
+            raise
+        except Exception as e:
+            try:
+                await run_blocking(db_executor, _save_sync_state, uid, {'syncing': False})
+            except Exception as cleanup_error:
+                logger.warning(
+                    'x_connector: failed to clear syncing after sync failure for uid=%s (error_type=%s)',
+                    uid,
+                    type(cleanup_error).__name__,
+                )
+            emit_sync_failed(
+                IntegrationTelemetryContext(integration_name=X, operation='sync_posts', uid=uid, sync_source=source),
+                e,
+            )
+            raise
+
+        emit_sync_succeeded(
+            IntegrationTelemetryContext(integration_name=X, operation='sync_posts', uid=uid, sync_source=source),
+            item_count=written,
+            memories_created=memories_created,
+        )
+        return {
+            'success': True,
+            'source': source,
+            'new_posts': written,
+            'memories_created': memories_created,
+        }
+    finally:
+        await run_blocking(db_executor, _release_sync_lock, uid, lock_token)
 
 
 def connection_status(uid: str) -> Dict:
