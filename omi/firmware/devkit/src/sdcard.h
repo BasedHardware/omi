@@ -22,8 +22,6 @@ int mount_sd_card(void);
  * @return 0 if successful, negative errno code if error
  */
 int create_file(const char *file_path);
-// private
-char *generate_new_audio_header(uint8_t num);
 
 /**
  * @brief Initialize an audio file of number 1
@@ -39,9 +37,10 @@ int initialize_audio_file(uint8_t num);
  *
  *
  *
- * @return number of bytes written
+ * @param accepted Bytes accepted before any error, including a failed close.
+ * @return number of bytes written and closed, or negative errno on failure
  */
-int write_to_file(uint8_t *data, uint32_t length);
+int write_to_file(uint8_t *data, uint32_t length, uint32_t *accepted);
 
 /**
  * @brief Read from the current audio file specified by the read pointer
@@ -97,7 +96,8 @@ int clear_audio_file(uint8_t num);
 int clear_audio_directory();
 
 int save_offset(uint32_t offset);
-int get_offset();
+uint32_t get_offset(void);
+void update_file_size(void);
 
 void sd_on();
 void sd_off();

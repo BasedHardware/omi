@@ -24,7 +24,7 @@ func ledgerPlans() Plans {
 
 func TestEventCarriesThePythonLedgerFields(t *testing.T) {
 	t.Parallel()
-	receipt := Receipt{HasUsage: true, ResponseID: "chatcmpl_fake", ModelVersion: "gpt-synthetic", Usage: Usage{
+	receipt := Receipt{HasUsage: true, Complete: true, ResponseID: "chatcmpl_fake", ModelVersion: "gpt-synthetic", Usage: Usage{
 		PromptTokens: 10, UncachedInputTokens: 10, OutputTokens: 5, TotalTokens: 15, OutputIncludesReasoning: true,
 		CacheStatus: CacheNotReported,
 	}}
@@ -195,14 +195,32 @@ func TestRollup(t *testing.T) {
 
 func TestNewAttemptUsageStatus(t *testing.T) {
 	t.Parallel()
-	if got := NewAttempt(Attempt{Receipt: Receipt{HasUsage: true}}, "").Status; got != UsageConfirmed {
-		t.Fatalf("reported usage is confirmed: %s", got)
+	parsed := func(body string) Value {
+		value, err := ParseJSON([]byte(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
 	}
-	if got := NewAttempt(Attempt{}, "").Status; got != UsageNotReported {
-		t.Fatalf("absent usage is not reported: %s", got)
+	complete := Receipt{HasUsage: true, Complete: true}
+	cases := []struct {
+		name     string
+		receipt  Receipt
+		explicit UsageStatus
+		want     UsageStatus
+	}{
+		{"complete usage is confirmed", complete, "", UsageConfirmed},
+		{"absent usage is not reported", Receipt{}, "", UsageNotReported},
+		{"a failed attempt is indeterminate whatever it reported", complete, UsageIndeterminate, UsageIndeterminate},
+		{"incomplete usage is indeterminate", Receipt{HasUsage: true}, "", UsageIndeterminate},
+		{"an embedding without usage", EmbeddingReceipt(parsed(`{}`)), "", UsageIndeterminate},
+		{"an embedding with usage", EmbeddingReceipt(parsed(`{"usage":{"prompt_tokens":3,"total_tokens":3}}`)), "", UsageConfirmed},
+		{"a chat with partial usage", ChatReceipt(parsed(`{"usage":{"prompt_tokens":3}}`), false), "", UsageIndeterminate},
 	}
-	if got := NewAttempt(Attempt{Receipt: Receipt{HasUsage: true}}, UsageIndeterminate).Status; got != UsageIndeterminate {
-		t.Fatalf("a failed attempt is indeterminate whatever it reported: %s", got)
+	for _, tc := range cases {
+		if got := NewAttempt(Attempt{Receipt: tc.receipt}, tc.explicit).Status; got != tc.want {
+			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
+		}
 	}
 }
 

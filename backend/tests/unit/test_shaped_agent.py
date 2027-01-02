@@ -378,6 +378,7 @@ def test_execute_chat_stream_mount_wiring_and_off_bytes(monkeypatch, mode, opt_i
         monkeypatch.setenv(shaped.FLAG, mode)
     monkeypatch.setattr(agentic, '_get_agentic_qa_prompt', lambda *a, **k: 'Original prompt bytes')
     monkeypatch.setattr(agentic, 'load_app_tools', lambda *a: [])
+    monkeypatch.setattr(agentic, 'load_untrusted_context_block', lambda *a, **k: '')
     monkeypatch.setattr(langsmith_prompts, 'get_prompt_metadata', lambda: ('legacy-prompt', 'abc123', 'langsmith'))
     captured = []
 

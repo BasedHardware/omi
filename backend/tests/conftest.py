@@ -603,7 +603,7 @@ def warm_backend_unit_selector_graph(request):
     """Parse the backend import graph in setup for modules that drive the selector.
 
     The changed-file selector builds a static import graph of ~6,200 modules
-    once per process. Without this, the first test in each selector-driving
+    once per process; ``warm_selector_graph`` shares that parse between them. Without this, the first test in each selector-driving
     file pays that parse in its call phase and trips the per-test CPU guard.
     Other test modules skip it (one read of their own source).
     """
@@ -613,7 +613,8 @@ def warm_backend_unit_selector_graph(request):
     except OSError:
         source = ''
     if 'select_backend_unit_tests' in source or 'backend_import_graph' in source:
-        from scripts.backend_import_graph import cached_import_graph
+        from tests.support.selector_graph_cache import warm_selector_graph
 
-        cached_import_graph(BACKEND_DIR).warm()
+        cache = getattr(request.config, 'cache', None)  # Absent under ``-p no:cacheprovider``.
+        warm_selector_graph(BACKEND_DIR, cache.mkdir('backend-import-graph') if cache is not None else None)
     yield

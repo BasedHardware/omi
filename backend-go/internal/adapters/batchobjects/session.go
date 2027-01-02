@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/api/googleapi"
@@ -78,6 +79,39 @@ func (s SessionObjects) Restage(ctx context.Context, a queue.Admitting, key sess
 	}
 	object, fresh, err := s.stage(ctx, a, key, audio, replace)
 	return s.stagedRef(object), err == nil && !fresh && underHold(object), err
+}
+
+// clockSkew is how far ahead of this process the bucket's clock may be.
+const clockSkew = 5 * time.Minute
+
+// RetryReusable reports whether a retry may keep the staged copy ref names. The
+// bucket deletes a copy by its age, so it must be at most maxAge old or under a hold.
+// A copy whose age cannot be read is not reusable.
+func (s SessionObjects) RetryReusable(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, ref session.ObjectRef, now time.Time, maxAge time.Duration) (bool, error) {
+	loc, err := s.reference(a, key, ref, false)
+	if err != nil {
+		return false, err
+	}
+	if loc.name != s.audioName(a, key) {
+		return false, ErrObjectRef
+	}
+	object, err := s.Objects.Get(loc.bucket, loc.name).Generation(ref.Generation).IfGenerationMatch(ref.Generation).
+		Fields("generation", "timeCreated", "temporaryHold", "eventBasedHold").Context(ctx).Do()
+	if err != nil {
+		return false, ErrStorageCall
+	}
+	if object.Generation != ref.Generation {
+		return false, nil
+	}
+	if underHold(object) {
+		return true, nil
+	}
+	created, err := time.Parse(time.RFC3339Nano, object.TimeCreated)
+	if err != nil {
+		return false, ErrObjectRef
+	}
+	age := now.Sub(created)
+	return age <= maxAge && age >= -clockSkew, nil
 }
 
 func underHold(object *gcs.Object) bool {

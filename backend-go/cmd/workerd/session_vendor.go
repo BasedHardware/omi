@@ -43,6 +43,9 @@ func (s sessionGPU) runVendor(ctx context.Context, route session.Route, vendor s
 			s.logger.Warn("session log pass failed", "operation", "vendor")
 		}
 		if !claimed || replayErr != nil {
+			if !claimed && s.onVendorIdle != nil {
+				s.onVendorIdle()
+			}
 			select {
 			case <-ctx.Done():
 				return

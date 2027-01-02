@@ -1,0 +1,244 @@
+{
+ "salt": "go_record_seal_owner_v1",
+ "settings": [
+  {
+   "env": {},
+   "percent": 0
+  },
+  {
+   "env": {
+    "GO_RECORD_SEAL_OWNER_PERCENT": "100"
+   },
+   "percent": 0
+  },
+  {
+   "env": {
+    "GO_RECORD_SEAL_OWNER_ENABLED": "true"
+   },
+   "percent": 0
+  },
+  {
+   "env": {
+    "GO_RECORD_SEAL_OWNER_ENABLED": "false",
+    "GO_RECORD_SEAL_OWNER_PERCENT": "100"
+   },
+   "percent": 0
+  },
+  {
+   "env": {
+    "GO_RECORD_SEAL_OWNER_ENABLED": "maybe",
+    "GO_RECORD_SEAL_OWNER_PERCENT": "100"
+   },
+   "percent": 0
+  },
+  {
+   "env": {
+    "GO_RECORD_SEAL_OWNER_ENABLED": " ON ",
+    "GO_RECORD_SEAL_OWNER_PERCENT": " 10 "
+   },
+   "percent": 10
+  },
+  {
+   "env": {
+    "GO_RECORD_SEAL_OWNER_ENABLED": "true",
+    "GO_RECORD_SEAL_OWNER_PERCENT": "0"
+   },
+   "percent": 0
+  },
+  {
+   "env": {
+    "GO_RECORD_SEAL_OWNER_ENABLED": "true",
+    "GO_RECORD_SEAL_OWNER_PERCENT": "1"
+   },
+   "percent": 1
+  },
+  {
+   "env": {
+    "GO_RECORD_SEAL_OWNER_ENABLED": "true",
+    "GO_RECORD_SEAL_OWNER_PERCENT": "10"
+   },
+   "percent": 10
+  },
+  {
+   "env": {
+    "GO_RECORD_SEAL_OWNER_ENABLED": "true",
+    "GO_RECORD_SEAL_OWNER_PERCENT": "100"
+   },
+   "percent": 100
+  },
+  {
+   "env": {
+    "GO_RECORD_SEAL_OWNER_ENABLED": "true",
+    "GO_RECORD_SEAL_OWNER_PERCENT": "101"
+   },
+   "percent": 0
+  },
+  {
+   "env": {
+    "GO_RECORD_SEAL_OWNER_ENABLED": "true",
+    "GO_RECORD_SEAL_OWNER_PERCENT": "-1"
+   },
+   "percent": 0
+  },
+  {
+   "env": {
+    "GO_RECORD_SEAL_OWNER_ENABLED": "true",
+    "GO_RECORD_SEAL_OWNER_PERCENT": "+5"
+   },
+   "percent": 0
+  },
+  {
+   "env": {
+    "GO_RECORD_SEAL_OWNER_ENABLED": "true",
+    "GO_RECORD_SEAL_OWNER_PERCENT": "1e1"
+   },
+   "percent": 0
+  },
+  {
+   "env": {
+    "GO_RECORD_SEAL_OWNER_ENABLED": "true",
+    "GO_RECORD_SEAL_OWNER_PERCENT": "10.5"
+   },
+   "percent": 0
+  },
+  {
+   "env": {
+    "GO_RECORD_SEAL_OWNER_ENABLED": "true",
+    "GO_RECORD_SEAL_OWNER_PERCENT": "nan"
+   },
+   "percent": 0
+  },
+  {
+   "env": {
+    "GO_RECORD_SEAL_OWNER_ENABLED": "true",
+    "GO_RECORD_SEAL_OWNER_PERCENT": "0x10"
+   },
+   "percent": 0
+  },
+  {
+   "env": {
+    "GO_RECORD_SEAL_OWNER_ENABLED": "true",
+    "GO_RECORD_SEAL_OWNER_PERCENT": ""
+   },
+   "percent": 0
+  },
+  {
+   "env": {
+    "GO_RECORD_SEAL_OWNER_ENABLED": "true",
+    "GO_RECORD_SEAL_OWNER_PERCENT": "100",
+    "GO_RECORD_SEAL": "false"
+   },
+   "percent": 0
+  },
+  {
+   "env": {
+    "GO_RECORD_SEAL_OWNER_ENABLED": "true",
+    "GO_RECORD_SEAL_OWNER_PERCENT": "100",
+    "GO_RECORDING_SHADOW": "false"
+   },
+   "percent": 0
+  }
+ ],
+ "owners": [
+  {
+   "uid": "synthetic-0",
+   "bucket": 72.19542623497546
+  },
+  {
+   "uid": "synthetic-1",
+   "bucket": 84.42957371007651
+  },
+  {
+   "uid": "synthetic-2",
+   "bucket": 93.89508254826069
+  },
+  {
+   "uid": "synthetic-3",
+   "bucket": 2.0831227768212557
+  },
+  {
+   "uid": "synthetic-4",
+   "bucket": 30.05074809771031
+  },
+  {
+   "uid": "synthetic-5",
+   "bucket": 72.37721551209688
+  },
+  {
+   "uid": "synthetic-6",
+   "bucket": 77.49976078048348
+  },
+  {
+   "uid": "synthetic-7",
+   "bucket": 95.96999012865126
+  },
+  {
+   "uid": "synthetic-8",
+   "bucket": 62.29211464524269
+  },
+  {
+   "uid": "synthetic-9",
+   "bucket": 32.790703512728214
+  },
+  {
+   "uid": "synthetic-10",
+   "bucket": 6.308744708076119
+  },
+  {
+   "uid": "synthetic-11",
+   "bucket": 70.79982359427959
+  },
+  {
+   "uid": "synthetic-12",
+   "bucket": 54.286411544308066
+  },
+  {
+   "uid": "synthetic-13",
+   "bucket": 92.13029406964779
+  },
+  {
+   "uid": "synthetic-14",
+   "bucket": 34.03354634065181
+  },
+  {
+   "uid": "synthetic-15",
+   "bucket": 11.470063729211688
+  },
+  {
+   "uid": "synthetic-16",
+   "bucket": 53.43688675202429
+  },
+  {
+   "uid": "synthetic-17",
+   "bucket": 95.0354412663728
+  },
+  {
+   "uid": "synthetic-18",
+   "bucket": 1.5013623982667923
+  },
+  {
+   "uid": "synthetic-19",
+   "bucket": 86.57196692656726
+  },
+  {
+   "uid": "synthetic-20",
+   "bucket": 89.92930997628719
+  },
+  {
+   "uid": "synthetic-21",
+   "bucket": 74.77416282054037
+  },
+  {
+   "uid": "synthetic-22",
+   "bucket": 14.029114786535501
+  },
+  {
+   "uid": "synthetic-23",
+   "bucket": 16.183608723804355
+  },
+  {
+   "uid": "ünï-☃",
+   "bucket": 4.350668005645275
+  }
+ ]
+}

@@ -24,7 +24,9 @@ def checked(monkeypatch):
 def test_photo(checked, monkeypatch):
     monkeypatch.setattr(frames.conversations_db, 'get_conversation', lambda *args: {'id': 'c'})
     monkeypatch.setattr(
-        frames.conversations_db, 'get_conversation_photos', lambda *args: [{'id': 'p', 'storage_id': 's'}]
+        frames.conversations_db,
+        'get_conversation_photos',
+        lambda *args, include_pixels=True: [{'id': 'p', 'storage_id': 's'}],
     )
     monkeypatch.setattr(frames, 'download_frame_request_pixels', lambda *args: b'photo')
     with pytest.raises(KeyError):

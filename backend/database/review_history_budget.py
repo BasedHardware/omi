@@ -3,8 +3,7 @@
 from datetime import datetime, timedelta, timezone
 from random import sample
 
-from google.cloud import firestore
-
+from database._client import transactional
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database.firestore_transaction_retry import is_transaction_retry_failure, transaction_with_safe_rollback
 
@@ -22,7 +21,7 @@ class ReservationBusy(Exception):
     """Retry on the job's ordinary schedule, without parking it until tomorrow."""
 
 
-@firestore.transactional
+@transactional
 def _reserve(transaction, ref, needed):
     """Prepay blocks up to this shard's share. Never refund an abandoned or ambiguous reservation."""
     snapshot = ref.get(transaction=transaction, retry=FIRESTORE_NO_RETRY)

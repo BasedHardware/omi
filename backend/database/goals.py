@@ -604,14 +604,17 @@ def _append_goal_progress_event(
     first_write_wins: bool = False,
     firestore_client: Any = None,
 ) -> GoalProgressEvent:
-    return FirestoreGoals(uid, firestore_client=firestore_client).append_progress_document(
-        goal_id,
-        event,
-        idempotency_key=idempotency_key,
-        account_generation=account_generation,
-        authority_account_generation=authority_account_generation,
-        authority_source_generation=authority_source_generation,
-        first_write_wins=first_write_wins,
+    return cast(
+        GoalProgressEvent,
+        FirestoreGoals(uid, firestore_client=firestore_client).append_progress_document(
+            goal_id,
+            event,
+            idempotency_key=idempotency_key,
+            account_generation=account_generation,
+            authority_account_generation=authority_account_generation,
+            authority_source_generation=authority_source_generation,
+            first_write_wins=first_write_wins,
+        ),
     )
 
 
@@ -650,6 +653,17 @@ def list_goal_progress_events(
     return parse_snapshots(GoalProgressEvent, query.stream())
 
 
+def _coerce_utc(value: Any) -> Optional[datetime]:
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    if not isinstance(value, datetime):
+        return None
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
 def update_goal_progress(
     uid: str,
     goal_id: str,
@@ -661,6 +675,8 @@ def update_goal_progress(
     authority_source_generation: Optional[int] = None,
     firestore_client: Any = None,
     effect_source: ConversationEffectSource | None = None,
+    allow_decrease: bool = True,
+    source_time: Optional[datetime] = None,
 ) -> Optional[Dict[str, Any]]:
     if effect_source is not None and firestore_client is None:
         firestore_client = _client.get_data_plane_firestore_client()
@@ -672,6 +688,8 @@ def update_goal_progress(
         authority_account_generation=authority_account_generation,
         authority_source_generation=authority_source_generation,
         effect_source=effect_source,
+        allow_decrease=allow_decrease,
+        source_time=source_time,
     )
 
 
@@ -1101,12 +1119,15 @@ class FirestoreGoals:
         first_write_wins: bool = False,
         firestore_client: Any = None,
         effect_source: ConversationEffectSource | None = None,
-    ) -> GoalProgressEvent:
+        allow_decrease: bool = True,
+        source_time: Optional[datetime] = None,
+    ) -> Optional[GoalProgressEvent]:
         uid = self.space_id
         client = self.client
         goal_ref = _goal_ref(uid, goal_id, firestore_client=client)
         transaction = client.transaction()
         now = datetime.now(timezone.utc)
+        source_at = _coerce_utc(source_time)
         history_date = _history_date_str(uid, now, firestore_client=client)
         event_id = (
             f"gpe_{hashlib.sha256(f'{uid}:{account_generation}:{goal_id}:{idempotency_key}'.encode()).hexdigest()[:32]}"
@@ -1144,6 +1165,13 @@ class FirestoreGoals:
                     raise GoalConflictError('progress event idempotency key was reused with different content')
                 return record
             goal = normalize_goal_storage(_goal_dict(goal_snapshot), goal_id=goal_id)
+            raw_goal = _goal_dict(goal_snapshot)
+            if not allow_decrease and event.metric is not None:
+                stored_metric = _metric_from_storage(goal)
+                if stored_metric is not None and event.metric.current < stored_metric.current:
+                    last_source = _coerce_utc(raw_goal.get('progress_source_at') or goal.get('updated_at'))
+                    if source_at is None or last_source is None or source_at <= last_source:
+                        return None
             sequence = int(goal.get('latest_progress_sequence', 0)) + 1
             record = GoalProgressEvent(
                 event_id=event_id,
@@ -1159,6 +1187,11 @@ class FirestoreGoals:
                 write_transaction, 'create', event_ref, record.model_dump(mode='python', exclude_none=True)
             )
             goal_patch: dict[str, Any] = {'latest_progress_sequence': sequence, 'updated_at': now}
+            if source_at is not None:
+                existing_source = _coerce_utc(raw_goal.get('progress_source_at'))
+                goal_patch['progress_source_at'] = (
+                    source_at if existing_source is None or source_at > existing_source else existing_source
+                )
             if event.metric is not None:
                 goal_patch['metric'] = event.metric.model_dump(mode='python')
                 goal_patch.update(_metric_aliases(event.metric))
@@ -1186,6 +1219,8 @@ class FirestoreGoals:
         authority_source_generation: Optional[int] = None,
         firestore_client: Any = None,
         effect_source: ConversationEffectSource | None = None,
+        allow_decrease: bool = True,
+        source_time: Optional[datetime] = None,
     ) -> Optional[Dict[str, Any]]:
         uid = self.space_id
         firestore_client = self.client
@@ -1199,7 +1234,7 @@ class FirestoreGoals:
             return None
         metric = _metric_from_storage(goal) or GoalMetric(type=GoalType.numeric, current=0, target=0)
         metric = metric.model_copy(update={'current': current_value})
-        self.append_progress_document(
+        record = self.append_progress_document(
             goal_id,
             GoalProgressEventCreate(kind=GoalProgressEventKind.metric_update, summary='Metric updated', metric=metric),
             idempotency_key=idempotency_key,
@@ -1209,7 +1244,11 @@ class FirestoreGoals:
             first_write_wins=idempotency_key is not None,
             firestore_client=firestore_client,
             effect_source=effect_source,
+            allow_decrease=allow_decrease,
+            source_time=source_time,
         )
+        if record is None:
+            return None
         return (
             normalize_goal_storage(
                 {**goal, 'metric': metric.model_dump(mode='python'), **_metric_aliases(metric)}, goal_id=goal_id
@@ -1363,13 +1402,18 @@ class FirestoreGoals:
     def append_progress_event(
         self, goal_id: str, event: dict[str, Any], *, idempotency_key: str, account_generation: int
     ) -> GoalProgressEventEntity:
-        result = self.append_progress_document(
-            goal_id,
-            parse_payload_strict(
-                GoalProgressEventCreate, event, document_path=f'users/{self.space_id}/goals/{goal_id}/events/<input>'
+        result = cast(
+            GoalProgressEvent,
+            self.append_progress_document(
+                goal_id,
+                parse_payload_strict(
+                    GoalProgressEventCreate,
+                    event,
+                    document_path=f'users/{self.space_id}/goals/{goal_id}/events/<input>',
+                ),
+                idempotency_key=idempotency_key,
+                account_generation=account_generation,
             ),
-            idempotency_key=idempotency_key,
-            account_generation=account_generation,
         )
         return GoalProgressEventEntity.model_construct(**result.model_dump(mode='python'))
 

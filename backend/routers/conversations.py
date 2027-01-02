@@ -238,6 +238,7 @@ from utils.other.list_budget import (
 from utils.other.raise_site import raise_site_of, serialized_detail_bytes, tag_raise_site
 from utils.conversations.calendar_linking import (
     get_overlapping_calendar_event,
+    remove_conversation_link_from_calendar_event,
     write_conversation_link_to_calendar_event,
 )
 from utils.conversations.calendar_utils import extract_attendees, parse_event_times
@@ -2596,13 +2597,18 @@ def patch_conversation_title(conversation_id: str, title: str, uid: str = Depend
     tags=['conversations'],
     response_model=ConversationStatusResponse,
 )
-def unlink_calendar_event(conversation_id: str, uid: str = Depends(auth.get_current_user_uid)):
+def unlink_calendar_event(
+    conversation_id: str, background_tasks: BackgroundTasks, uid: str = Depends(auth.get_current_user_uid)
+):
     """
     Unlink a calendar event from a conversation.
     This removes the calendar_event field from the conversation.
     """
-    _get_valid_conversation_by_id(uid, conversation_id)
+    conv = _get_valid_conversation_by_id(uid, conversation_id)
+    event_id = (conv.get('calendar_event') or {}).get('event_id')
     conversations_db.update_conversation(uid, conversation_id, {'calendar_event': None})
+    if event_id:
+        background_tasks.add_task(remove_conversation_link_from_calendar_event, uid, event_id, conversation_id)
     return {'status': 'Ok'}
 
 
@@ -2935,10 +2941,15 @@ def delete_conversation(
             asked_again=asked_again,
             condition=condition,
         )
+        # A missing row can be acknowledged for any ID. Only evict an observed owner's share.
+        if observed_row is not None:
+            redis_db.clear_conversation_share_keys(conversation_id, uid=uid)
         if wider:
             wider_delete.accept_sources(uid, conversation_id, everything)
         return response
     except conversation_tombstones.DeleteAlreadyAccepted:
+        if observed_row is not None:
+            redis_db.clear_conversation_share_keys(conversation_id, uid=uid)
         if cascade and observed_row is None:
             wider_delete.finish_history(uid, conversation_id, everything)
         return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})

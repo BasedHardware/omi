@@ -21,6 +21,8 @@ error when the marker cannot be read, and takes no locks. A write inside it fail
 | --- | --- |
 | Reads see documents only while the marker allows; a deleting owner is refused before the callback; a write fails and does not land; an ended guard is refused. | `TestFencedReadSeesDocumentsOnlyWhileTheMarkerAllowsAndNeverWrites` |
 | `TenantReadTx.DeletedConversations` checks up to 5,000 distinct conversations in the caller's snapshot, one read each. An ID that Firestore cannot store is left out. Another owner's marker does not count. A failed read returns no result and `ErrDeletionsUnread`. | `TestDeletedConversations`, `TestDeletedSet` |
+| `TenantReadTx.SourceStates` tells which conversations a derived record may still quote. Each conversation, recording and marker is read at most once per call. A merged conversation has the state of the one that holds its words, at most 16 merges away. A released record outlives a conversation that left no marker. A failed read returns `ErrDeletionsUnread`. | `TestSourceStates`, `TestSourceStatesReadsEachConversationOnce`, `TestSourceStatesReadsAMergeChainOnce`, `TestSourceStatesFailClosed` |
+| `SourceStates` withholds a capture with an untrusted clock from before its device was paired, and a card whose recordings or claimed conversations are deleted, withdrawn or malformed. | `TestSourceStatesWithholdUntrustedCapturesFromBeforePairing`, `TestSourceStatesFollowTheRecordingsBehindACard` |
 | `TenantReadTx.NewestDeletion` returns the owner's marker with the latest `deleted_at` for one read, from the single-field index. A failed read returns `ErrDeletionsUnread`. | `TestNewestDeletion`, `TestDeletedConversations` |
 
 # Size rejections

@@ -34,7 +34,7 @@ STAMP = '2026-12-15T00:00:00.123456789Z'
 
 @pytest.fixture
 def db(monkeypatch):
-    db = StrictFirestore({PARENT: deepcopy(APP)})
+    db = StrictFirestore({PARENT: deepcopy(APP), ('testers', 'tester'): {'apps': ['one']}})
     monkeypatch.setattr(
         StrictFirestoreSnapshot, 'update_time', DatetimeWithNanoseconds.from_rfc3339(STAMP), raising=False
     )
@@ -42,8 +42,6 @@ def db(monkeypatch):
     monkeypatch.setattr(service, 'get_app_by_id_db', lambda key: deepcopy(db.rows.get(('plugins_data', key))))
     monkeypatch.setattr(service, 'account_deletion_blocks_user_work', lambda uid, *, fresh=False: False)
     monkeypatch.setattr(redis_db, 'r', fakeredis.FakeRedis())
-    for module in (service, routes):
-        monkeypatch.setattr(module, 'is_tester', lambda uid: uid == 'tester')
     return db
 
 
@@ -227,7 +225,7 @@ def test_default_and_model_reads_ignore_stale_parent_and_marker(db, monkeypatch)
     assert view('other') is None
     assert service.get_available_app_model_by_id('one', 'other') is None
     assert view('tester')['name'] == 'Live'
-    monkeypatch.setattr(service, 'is_tester', lambda uid: False)
+    del db.rows[('testers', 'tester')]
     assert view('tester') is None
     db.rows[PARENT]['private'] = False
     db.rows[PARENT]['approved'] = False

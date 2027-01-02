@@ -1256,7 +1256,7 @@ class SearchRequest(BaseModel):
     query: str = ''
     page: Optional[int] = 1
     per_page: Optional[int] = 10
-    include_discarded: Optional[bool] = True
+    include_discarded: Optional[bool] = False
     start_date: Optional[str] = None  # ISO format datetime string
     end_date: Optional[str] = None  # ISO format datetime string
     speaker_id: Optional[str] = None

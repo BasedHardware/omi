@@ -6,7 +6,7 @@ from hashlib import sha256
 from typing import Any, Literal
 
 from google.cloud import firestore
-from google.cloud.firestore_v1 import transactional
+from database._client import transactional
 
 from database.account_deletion_marker import (
     account_deletion_document,

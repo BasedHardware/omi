@@ -16,6 +16,13 @@
     },
     {
       "path": "routers/sync.py",
+      "function": "_await_build_holding_lock._release_when_done",
+      "kind": "submit_with_context",
+      "count": 1,
+      "why": "Releases the Redis audio-merge run lock once an in-flight executor build finishes after HTTP request cancellation. Losing it at SIGKILL is safe: the executor thread terminates with the process and the Redis lock expires via its TTL."
+    },
+    {
+      "path": "routers/sync.py",
       "function": "sync_local_files_v2.track_archive_answer",
       "kind": "start_background_task",
       "count": 1,
@@ -34,6 +41,13 @@
       "kind": "submit_with_context",
       "count": 1,
       "why": "SCA-11858. The hourly sweeper prefetches version-pinned, read-only GCS objects. read_reference waits for each result in order and close cancels or drains unused reads. SIGKILL during planning loses only in-memory reads. No seal or cursor advance has occurred, so a later sweep can retry."
+    },
+    {
+      "path": "utils/batch_pipeline/recording_part_shadow.py",
+      "function": "Sample.finish",
+      "kind": "submit_with_context",
+      "count": 1,
+      "why": "SCA-11601 plans a 1% sample of decided 409s for aggregate metrics only: read-only, fail-open, one at a time per process and limited to 20 seconds. SIGKILL loses at most one count per process. Nothing is stored, and the phone keeps its audio."
     },
     {
       "path": "utils/batch_pipeline/refused_speech.py",
@@ -545,6 +559,20 @@
       "kind": "executor.submit",
       "count": 1,
       "why": "Read-only Home disclosure probe prefetch moved from routers/conversations.py::get_conversations. Each future is bounded by wait(..., timeout=...) and cancelled in finally; nothing is written, so losing an in-flight probe at SIGKILL dies harmlessly with the request."
+    },
+    {
+      "path": "utils/messaging/context.py",
+      "function": "ContextPreparation.__init__",
+      "kind": "start_background_task",
+      "count": 1,
+      "why": "Request-owned optional shaped-context prefetch (summary_load and digest) started inside preparation_scope, bounded by PREFETCH_SECONDS, and cancelled/awaited in ContextPreparation.close(). Read-only, so losing it at SIGKILL simply dies harmlessly with the interrupted request."
+    },
+    {
+      "path": "utils/messaging/context.py",
+      "function": "schedule_refresh",
+      "kind": "start_background_task",
+      "count": 1,
+      "why": "Best-effort post-turn rolling summary refresh, deduplicated per session, capped by REFRESH_CONCURRENCY, and bounded by REFRESH_SECONDS. Losing it at SIGKILL preserves the last committed summary, and the next turn retries or carries the dropped span via cover_dropped_span."
     }
   ]
 }

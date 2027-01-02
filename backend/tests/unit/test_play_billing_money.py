@@ -284,7 +284,10 @@ def webhook(monkeypatch):
     monkeypatch.setattr(payment.stripe_checkout, 'finish', lambda uid, token, completed: None)
     monkeypatch.setattr(payment.users_db, 'get_user_profile', lambda uid: {'uid': uid})
     monkeypatch.setattr(payment.users_db, 'get_user_valid_subscription', lambda uid: state.row)
-    monkeypatch.setattr(payment.users_db, 'get_existing_user_subscription', lambda uid: state.row)
+    monkeypatch.setattr(payment, 'stripe_binding_guard_state', lambda uid: 'legacy')
+    monkeypatch.setattr(
+        payment.users_db, 'get_existing_user_subscription_and_fields', lambda uid, fields: (state.row, {})
+    )
     monkeypatch.setattr(
         payment.users_db, 'update_user_subscription', lambda uid, data, **kwargs: state.writes.append(data)
     )

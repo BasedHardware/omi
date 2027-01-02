@@ -85,6 +85,7 @@ async def google_api_request(
     params: Optional[Dict[str, Any]] = None,
     body: Optional[Dict[str, Any]] = None,
     allow_204: bool = False,
+    headers: Optional[Dict[str, str]] = None,
 ) -> Any:
     """
     Make a Google API request with automatic retry for transient failures.
@@ -97,6 +98,7 @@ async def google_api_request(
     logger.info(f"🌐 Google API {method.upper()} {safe_url}")
 
     client = get_auth_client()
+    request_headers = {**(headers or {}), "Authorization": f"Bearer {access_token}"}
     last_error = None
     # An earlier attempt that Google may have carried out although no usable answer came back.
     unanswered: Optional[Exception] = None
@@ -106,7 +108,7 @@ async def google_api_request(
             r = await client.request(
                 method=method,
                 url=url,
-                headers={"Authorization": f"Bearer {access_token}"},
+                headers=request_headers,
                 json=body,
                 params=params,
             )

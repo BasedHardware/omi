@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -39,7 +40,9 @@ class _FakeChannel implements WebSocketChannel {
   Stream get stream => _controller.stream;
 
   @override
-  Future<void> get ready => Future.value();
+  final Future<void> ready;
+
+  _FakeChannel([Future<void>? handshake]) : ready = handshake ?? Future.value();
 
   @override
   int? get closeCode => _closeCode;
@@ -81,11 +84,13 @@ void main() {
   late List<_FakeChannel> channels;
   late PureStreamingSttSocket socket;
   late _Listener listener;
+  Completer<void>? handshake;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
     channels = [];
+    handshake = null;
     socket = PureStreamingSttSocket(
       config: const StreamingSttConfig(
         url: 'wss://stt.test/listen',
@@ -93,7 +98,7 @@ void main() {
         serviceId: _serviceId,
       ),
       channelFactory: (_, __) {
-        final channel = _FakeChannel();
+        final channel = _FakeChannel(handshake?.future);
         channels.add(channel);
         return channel;
       },
@@ -105,11 +110,72 @@ void main() {
   GeminiStreamingSttSocket gemini() => GeminiStreamingSttSocket(
         apiKey: 'test',
         channelFactory: (_, __) {
-          final channel = _FakeChannel();
+          final channel = _FakeChannel(handshake?.future);
           channels.add(channel);
           return channel;
         },
       )..setListener(listener);
+
+  for (final useGemini in [false, true]) {
+    group(useGemini ? 'Gemini handshake' : 'Streaming STT handshake', () {
+      late IPureSocket live;
+
+      setUp(() {
+        handshake = Completer<void>();
+        live = useGemini ? gemini() : socket;
+      });
+
+      for (final error in [
+        TimeoutException('timeout'),
+        const SocketException('offline'),
+        WebSocketChannelException('rejected'),
+        StateError('unexpected'),
+      ]) {
+        test('${error.runtimeType} closes the failed channel without reporting a disconnect', () async {
+          final pending = live.connect();
+          handshake!.completeError(error);
+          expect(await pending, isFalse);
+          expect(channels.single.sink.closes, 1);
+          expect(live.status, PureSocketStatus.notConnected);
+          await live.disconnect();
+          expect(listener.closeCodes, isEmpty);
+          expect(channels.single.sink.closes, 1);
+        });
+      }
+
+      test('ready after disconnect cannot revive the socket', () async {
+        final pending = live.connect();
+        await live.disconnect();
+        handshake!.complete();
+        expect(await pending, isFalse);
+        expect(live.status, PureSocketStatus.disconnected);
+        expect(channels.single.sink.closes, 1);
+        expect(listener.closeCodes, [null]);
+      });
+
+      for (final fails in [false, true]) {
+        test('late ${fails ? 'failure' : 'success'} retires only the superseded channel', () async {
+          final pending = live.connect();
+          final first = handshake!;
+          live.onClosed();
+          handshake = null;
+          expect(await live.connect(), isTrue);
+
+          if (fails) {
+            first.completeError(StateError('late failure'));
+          } else {
+            first.complete();
+          }
+          expect(await pending, isFalse);
+          expect(channels.first.sink.closes, 1);
+          expect(channels.last.sink.closes, 0);
+          expect(live.status, PureSocketStatus.connected);
+          await channels.last.serverClose(1000);
+          expect(listener.closeCodes, [null, 1000]);
+        });
+      }
+    });
+  }
 
   test('Gemini ignores late words, errors and close from retired connections', () async {
     final live = gemini();

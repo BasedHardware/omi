@@ -53,6 +53,7 @@ class _StubFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
 
 
 _finder = _StubFinder()
+_existing_services = set(sys.modules)
 sys.meta_path.insert(0, _finder)
 try:
     from services.users import agent_vm_account_cleanup  # noqa: E402
@@ -73,10 +74,13 @@ finally:
     for _svc_name in (
         'services.users.account_deletion',
         'services.users.agent_vm_account_cleanup',
+        'services.users.account_deletion_recheck',
+        'services.users.go_queue_erase',
         'services.users',
         'services',
     ):
-        sys.modules.pop(_svc_name, None)
+        if _svc_name not in _existing_services:
+            sys.modules.pop(_svc_name, None)
 
 # The reconciler's per-record guard is real logic; the stubbed import above left a MagicMock in its place.
 from database.guarded_scan import GuardedScan as _RealGuardedScan  # noqa: E402
@@ -1301,8 +1305,10 @@ def test_start_account_deletion_uses_opted_in_grace_without_dispatch(monkeypatch
             'wipe_due_at': due,
         },
     )
-    actions = MagicMock()
-    monkeypatch.setattr(account_deletion, '_run_immediate_deletion_steps', actions)
+    monkeypatch.delenv('GO_QUEUE_ERASE_REQUIRED', raising=False)
+    cancel, revoke = MagicMock(), MagicMock()
+    monkeypatch.setattr(account_deletion, '_cancel_subscription_for_account_deletion', cancel)
+    monkeypatch.setattr(account_deletion.firebase_auth, 'revoke_refresh_tokens', revoke)
     monkeypatch.setattr(
         account_deletion.deletion_grace_db, 'mark_user_deletion_grace_actions_complete', MagicMock(return_value=True)
     )
@@ -1321,7 +1327,9 @@ def test_start_account_deletion_uses_opted_in_grace_without_dispatch(monkeypatch
 
     assert result['pending_deletion'] is True
     assert result['wipe_at'] is not None
-    actions.assert_called_once_with('uid1')
+    cancel.assert_called_once_with('uid1')
+    revoke.assert_called_once_with('uid1')
+    account_deletion.delete_account_credentials.assert_not_called()
     enqueue.assert_not_called()
     submit.assert_not_called()
 
@@ -1458,20 +1466,26 @@ def test_reconciler_retries_incomplete_grace_actions_and_waits_for_due_time(monk
 
     result = account_deletion.reconcile_pending_deletion_wipes()
 
-    actions.assert_called_once_with('uid1')
+    actions.assert_called_once_with('uid1', restorable=True)
     mark_complete.assert_called_once_with('uid1', 'grace-job')
     assert result['requeued'] == expected_requeued
     assert claim.call_count == expected_requeued
     assert enqueue.call_count == expected_requeued
 
 
-def test_restore_grace_deletion_keeps_billing_cancelled_and_restores_access(monkeypatch):
+@pytest.mark.parametrize('complete', [True, False])
+def test_restore_grace_deletion_keeps_billing_cancelled_and_restores_access(monkeypatch, complete):
     from datetime import datetime, timedelta, timezone
 
+    monkeypatch.delenv('GO_QUEUE_ERASE_REQUIRED', raising=False)
+    monkeypatch.setattr(account_deletion, '_cancel_subscription_for_account_deletion', MagicMock())
+    monkeypatch.setattr(account_deletion.firebase_auth, 'revoke_refresh_tokens', MagicMock())
+    mark = MagicMock()
+    monkeypatch.setattr(account_deletion.deletion_grace_db, 'mark_user_deletion_grace_actions_complete', mark)
     marker = {
         'wipe_status': 'pending_deletion',
         'wipe_due_at': datetime.now(timezone.utc) + timedelta(days=2),
-        'grace_actions_complete': True,
+        'grace_actions_complete': complete,
     }
     monkeypatch.setattr(account_deletion.deletion_marker_db, 'read_account_deletion_marker', lambda _uid: marker)
     restore = MagicMock(return_value='restored')
@@ -1482,6 +1496,8 @@ def test_restore_grace_deletion_keeps_billing_cancelled_and_restores_access(monk
     result = account_deletion.restore_account_deletion('uid1')
 
     assert result == {'status': 'restored', 'restored': True, 'billing_cancelled': True}
+    account_deletion.delete_account_credentials.assert_not_called()
+    assert mark.call_count == int(not complete)
     restore.assert_called_once_with('uid1')
     enable_auth_user.assert_not_called()
 
@@ -1643,6 +1659,18 @@ def _stub_wipe_steps_after_billing(monkeypatch):
     monkeypatch.setattr(account_deletion.users_db, 'mark_user_deletion_wipe_failed', MagicMock())
     monkeypatch.setattr(account_deletion.users_db, 'mark_user_deletion_billing_failed', MagicMock(return_value=True))
     monkeypatch.setattr(account_deletion.time, 'sleep', lambda *_: None)
+
+
+def test_background_wipe_defers_t0_until_session_cleanup_is_verified(monkeypatch):
+    _stub_wipe_steps_after_billing(monkeypatch)
+    monkeypatch.setattr(account_deletion.users_db, 'get_existing_user_subscription', MagicMock(return_value=None))
+    account_deletion.users_db.mark_user_deletion_wipe_completed.return_value = False
+    t0 = MagicMock()
+    monkeypatch.setattr(account_deletion.account_deletion_recheck, 'run_t0_check', t0)
+
+    assert account_deletion.background_wipe_user_data('uid1') is False
+    account_deletion.users_db.mark_user_deletion_wipe_completed.assert_called_once_with('uid1')
+    t0.assert_not_called()
 
 
 def test_background_wipe_finishes_the_rest_and_reports_chat_files_left_at_the_provider(monkeypatch):
@@ -2059,7 +2087,8 @@ def test_purge_derived_user_data_isolates_backends_and_reloads_conversation_ids(
         'purge_canonical_derived_user_data',
         MagicMock(return_value={'vector_ids': ['canonical-1', 'canonical-2']}),
     )
-    monkeypatch.setattr(account_deletion, 'get_conversation_photos', lambda uid, conversation_id: [])
+    list_photos = MagicMock(return_value=[])
+    monkeypatch.setattr(account_deletion, 'get_conversation_photos', list_photos)
     monkeypatch.setattr(
         account_deletion.frame_requests_db, 'list_all_frame_request_storage_ids', lambda uid: ['request-object']
     )
@@ -2098,6 +2127,7 @@ def test_purge_derived_user_data_isolates_backends_and_reloads_conversation_ids(
         'vectors_deleted': 8,
         'recordings_deleted': 3,
     }
+    list_photos.assert_called_once_with('uid1', 'c3', include_pixels=False)
     delete_frame_pixels.assert_called_once_with('uid1', ['request-object', 'orphan-object', 'deferred-object'])
 
 

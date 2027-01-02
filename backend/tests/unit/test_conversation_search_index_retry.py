@@ -284,28 +284,37 @@ def test_deferred_rows_do_not_hide_a_failing_index(world, monkeypatch):
     assert world.search.calls == ['delete'] * retry.MAX_CONSECUTIVE_FAILURES
 
 
-def test_an_edit_during_the_retry_is_not_left_overwritten(world):
+@pytest.mark.parametrize('edits', [1, 2])
+def test_an_edit_during_the_retry_is_not_left_overwritten(world, edits):
     world.db.put(_path(), _conversation('A'))
     store.enqueue(UID, CID, due_at=START)
     [snapshot] = store.due(START, 1)
     snapshot.reference.update({'attempts': 6}, option=snapshot.update_time)
     upsert = world.search.upsert
+    titles = ['B', 'C'][:edits]
 
     def edited_first(document):
-        # The edit commits and is indexed after the retry read A and before the retry writes A.
+        # The edit commits and is indexed after the retry read and before the retry writes what it read.
         world.search.upsert = upsert
-        world.db.put(_path(), _conversation('B'))
+        world.db.put(_path(), _conversation(titles.pop(0)))
         assert index.sync_conversation_index_after_write(UID, CID) is True
         upsert(document)
+        if titles:
+            world.search.upsert = edited_first
 
     world.search.upsert = edited_first
+    if edits == 1:
+        assert _later(world) == 1
+        assert world.search.entries[CID]['structured']['title'] == 'B'
+        assert _jobs(world) == []
+        return
     assert _later(world) == 0
-    assert world.search.entries[CID]['structured']['title'] == 'A'
+    assert world.search.entries[CID]['structured']['title'] == 'B'
     [job] = _jobs(world)
     assert job['due_at'].timestamp() - world.now[0] == 120  # the first wait, whatever the attempt count
 
     assert _later(world, 120) == 1
-    assert world.search.entries[CID]['structured']['title'] == 'B'
+    assert world.search.entries[CID]['structured']['title'] == 'C'
     assert _jobs(world) == []
 
 
@@ -411,13 +420,13 @@ def test_the_kill_switch_stops_retries_and_keeps_rows(world, monkeypatch, value)
     assert _later(world) == 1
 
 
-def test_a_refused_document_is_dropped_after_one_retry(world):
+def test_a_refused_document_keeps_its_row(world):
     world.db.put(_path(), _conversation())
     world.search.fault = RequestMalformed('bad field')
     assert index.sync_conversation_index_after_write(UID, CID) is False
     assert len(_jobs(world)) == 1
     _later(world)
-    assert _jobs(world) == [] and world.search.calls == ['upsert', 'upsert']
+    assert len(_jobs(world)) == 1 and world.search.calls == ['upsert', 'upsert']
 
 
 def test_a_refused_delete_is_kept(world):

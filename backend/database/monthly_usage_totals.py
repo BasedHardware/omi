@@ -15,7 +15,7 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from config.firestore_read_levers import lever_enabled
 from config.monthly_usage import FIELDS as FIELDS, usage_month_epoch as usage_month_epoch
-from database._client import get_firestore_client
+from database._client import get_firestore_client, transactional
 from database.firestore_read_origin import read_origin
 from database.legal_holds import DestructiveOperationInProgress, external_write_fence
 from database.monthly_usage_observation import observe_monthly_usage
@@ -184,7 +184,7 @@ def _month_rows(user_ref: Any, date: datetime, transaction: Any) -> Any:
     )
 
 
-@firestore.transactional
+@transactional
 @read_origin('job:usage_month_total_rebuild')
 def _rebuild(
     transaction: Any, user_ref: Any, date: datetime, epoch: str, *, firestore_client: Any

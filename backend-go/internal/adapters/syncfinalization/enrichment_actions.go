@@ -13,9 +13,9 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
-// ValidateActions implements the ordinary notes-actions projection. Invalid
-// elements are dropped independently. A reminder needs its own source clock
-// and policy, so it blocks this profile instead of losing the reminder.
+// ValidateActions rejects the whole projection on malformed actions so a
+// partial list cannot replace stored tasks. Reminder policy still filters
+// individual reminders after validation.
 func (n TextNotes) ValidateActions(ctx context.Context, g queue.Guarded, claim finalization.Claim, row finalization.Conversation, raw []json.RawMessage) ([]map[string]any, error) {
 	if err := n.check(ctx, g, claim, row); err != nil {
 		return nil, err
@@ -39,14 +39,14 @@ func (n TextNotes) ValidateActions(ctx context.Context, g queue.Guarded, claim f
 	for _, b := range raw {
 		var fields map[string]any
 		if json.Unmarshal(b, &fields) != nil {
-			continue
+			return nil, finalization.ErrInvalid
 		}
 		if fields["reminder_intent"] != nil && !e.taskCapture {
 			return nil, finalization.ErrInvalid
 		}
 		item := validateAction(fields, ids, zone, now)
 		if item == nil {
-			continue
+			return nil, finalization.ErrInvalid
 		}
 		if fields["reminder_intent"] != nil && (e.reminders == nil || !e.reminders.prepare(item, fields, now)) {
 			continue

@@ -660,12 +660,14 @@ async def get_clickup_lists(space_id: str, uid: str = Depends(auth.get_current_u
     if not data.get('access_token'):
         raise HTTPException(status_code=401, detail="ClickUp not authenticated")
 
-    async def fetch(path, key):
+    async def fetch(path, key, page=None):
         nonlocal data
+
+        suffix = '' if page is None else f'&page={page}'
 
         async def _request(client, token):
             return await client.get(
-                f'https://api.clickup.com/api/v2/{path}?archived=false',
+                f'https://api.clickup.com/api/v2/{path}?archived=false{suffix}',
                 headers={'Authorization': token},
             )
 
@@ -679,8 +681,17 @@ async def get_clickup_lists(space_id: str, uid: str = Depends(auth.get_current_u
             raise HTTPException(status_code=502, detail="Invalid ClickUp response")
         return body[key]
 
+    async def fetch_lists(path):
+        items = []
+        for page in range(20):
+            batch = await fetch(path, 'lists', page)
+            items.extend(batch)
+            if len(batch) < 100:
+                break
+        return items
+
     try:
-        lists = await fetch(f'space/{space_id}/list', 'lists')
+        lists = await fetch_lists(f'space/{space_id}/list')
         folders = await fetch(f'space/{space_id}/folder', 'folders')
         # Empty embedded lists are authoritative. Budget only distinct missing folders.
         missing = {}
@@ -692,7 +703,7 @@ async def get_clickup_lists(space_id: str, uid: str = Depends(auth.get_current_u
         if len(missing) > 10:
             raise HTTPException(status_code=502, detail="Too many ClickUp folders missing lists")
         for folder_id in missing:
-            missing[folder_id] = await fetch(f'folder/{folder_id}/list', 'lists')
+            missing[folder_id] = await fetch_lists(f'folder/{folder_id}/list')
         for folder in folders:
             embedded = folder.get('lists')
             lists.extend(embedded if isinstance(embedded, list) else missing[str(folder['id'])])

@@ -177,7 +177,7 @@ async def applications(redis_db, apps):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url='http://sync') as service, \
                 httpx.AsyncClient() as client:
             with (
-                patch.object(direct, 'get_webhook_client', return_value=client),
+                patch.object(direct, 'get_pinned_delivery_client', return_value=client),
                 patch.object(direct, 'dispatch_notification', capture),
                 patch.object(direct, 'get_llm', return_value=SimpleNamespace(invoke=invoke)),
                 patch('database.auth._firebase_get_user', return_value=None),

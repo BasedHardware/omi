@@ -442,7 +442,7 @@ def test_exact_reference_uses_owner_scoped_hydration_without_semantic_search():
 
     assert resp.status_code == 200
     assert [item['id'] for item in resp.json()['items']] == [conversation_id]
-    get_by_id.assert_called_once_with('test-uid', [conversation_id], include_discarded=True, read_budget=ANY)
+    get_by_id.assert_called_once_with('test-uid', [conversation_id], include_discarded=False, read_budget=ANY)
     mock_search.assert_not_called()
 
 

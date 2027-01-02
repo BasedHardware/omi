@@ -22,6 +22,7 @@ import (
 )
 
 type sessionGPU struct {
+	onVendorIdle func()
 	observeQuiet func(session.Route)
 	observeEmpty func(session.Route, float64, bool)
 

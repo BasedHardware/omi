@@ -4,9 +4,8 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
-from database._client import get_firestore_client
+from database._client import get_firestore_client, transactional
 from google.cloud import firestore
-from google.cloud.firestore_v1 import transactional
 
 from database.account_deletion_analytics import armed_analytics_erase
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status

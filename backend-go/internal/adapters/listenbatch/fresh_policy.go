@@ -20,6 +20,15 @@ type FreshPolicy struct {
 	MobilePercent, BatchPercent float64
 	Holdout                     bool
 	FirstWeek                   time.Duration
+	// SealPercent is the share of owners whose new recordings Go seals.
+	SealPercent float64
+}
+
+// SealSalt is config.record_seal_owner.COHORT_SALT. Renaming it reassigns every owner.
+const SealSalt = "go_record_seal_owner_v1"
+
+func (f *FreshPolicy) goSeals(uid string) bool {
+	return uid != "" && listen.Bucket(uid, SealSalt) < f.SealPercent
 }
 
 type initial struct {

@@ -213,11 +213,11 @@ def deleted_ids(
         # Skip the extra probe, without switching to a slower point-read stream.
         probe = False
         grouped = True
-    # A small marker history can answer the whole recap batch. Bound the probe by
+    # A small marker history can answer the whole batch. Bound the probe by
     # the number of ID queries it would replace and leave room for those queries.
-    recap_window = 0
-    if probe and isinstance(budget, ListReadBudget) and budget.route == 'daily_summaries' and merged is None:
-        recap_window = min(31, (len(keys) + 29) // 30, budget.remaining_documents - len(keys))
+    marker_window = 0
+    if probe and isinstance(budget, ListReadBudget) and budget.route in {'daily_summaries', 'action-item-ids'}:
+        marker_window = min(31, (len(keys) + 29) // 30, budget.remaining_documents - len(keys))
     deleted: set[str] = set()
     start = 0
     while start < len(keys):
@@ -241,14 +241,18 @@ def deleted_ids(
                     )
                     if attempt:
                         marker_retry()
-                    if recap_window > 1 and budget is not None:
-                        budget.charge(recap_window)
+                    if marker_window > 1 and budget is not None:
+                        budget.charge(marker_window)
                         hits = list(
-                            markers.select([]).limit(recap_window).stream(retry=FIRESTORE_NO_RETRY, timeout=timeout)
+                            markers.select(fields)
+                            .limit(marker_window)
+                            .stream(retry=FIRESTORE_NO_RETRY, timeout=timeout)
                         )
                         budget.check()
                         # A full window proves nothing about the remaining markers.
-                        if len(hits) < recap_window:
+                        if len(hits) < marker_window:
+                            if merged is not None:
+                                merged.update(hit.id for hit in hits if hit.id in unique and _kept_by_merge(hit))
                             budget.visibility_pending = False
                             return unique.keys() & {hit.id for hit in hits}
                     elif not has_markers(uid, client=client, budget=budget, timeout_limit=timeout):

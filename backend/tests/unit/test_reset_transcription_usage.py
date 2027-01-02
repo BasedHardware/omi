@@ -12,10 +12,14 @@ from datetime import datetime, timezone
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BACKEND_ROOT))
 
+from database.user_usage import get_monthly_chat_usage  # noqa: E402
 from scripts.admin.reset_transcription_usage import (  # noqa: E402
     AccountView,
     MonthlyUsage,
@@ -407,7 +411,7 @@ def test_reset_introduces_backend_chat_quota_questions_instead_of_wiping_call_co
     after = apply_chat_quota_reset_locally(data, update)
 
     assert after["chat.gpt-4.call_count"] == 4
-    assert after["chat.migrated.call_count"] == 3
+    assert after["chat.migrated.call_count"] == 0
     assert after["backend_chat"]["quota_questions"] == 0
     # Introducing the key disables the legacy chat.*.call_count fallback.
     assert chat_questions_from_doc(data) == 7
@@ -617,3 +621,30 @@ def test_show_printout_marks_exhausted_free_listening(capsys) -> None:
     assert "listening throttled: yes" in out
     assert "chat included exhausted: yes" in out
     assert "listening reset: skip" not in out
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        {"chat.migrated.call_count": 3},
+        {"chat": {"migrated": {"call_count": 3}}},
+        {"chat.migrated.call_count": 3, "chat": {"migrated": {"call_count": 3}}},
+        {"chat.migrated.call_count": 3, "backend_chat": {"quota_questions": 2}},
+    ],
+)
+def test_reset_chat_month_clears_migrated_shortfall(doc: dict) -> None:
+    snapshot = SimpleNamespace(id="2026-07-27", to_dict=lambda: doc)
+    llm_usage = SimpleNamespace(stream=lambda: [snapshot], document=lambda doc_id: doc_id)
+    llm_usage.where = lambda filter: llm_usage
+    client = SimpleNamespace()
+    client.collection = lambda _name: client
+    client.document = lambda _uid: SimpleNamespace(collection=lambda _name: llm_usage)
+    assert get_monthly_chat_usage("u", now=NOW, firestore_client=client)["questions"] > 0
+
+    plan = build_chat_reset_plan([("2026-07-27", doc)])
+    after = apply_chat_quota_reset_locally(doc, dict(plan.updates)["2026-07-27"])
+    snapshot.to_dict = lambda: after
+
+    assert get_monthly_chat_usage("u", now=NOW, firestore_client=client)["questions"] == 0
+    assert chat_questions_from_doc(after) == 0
+    assert build_chat_reset_plan([("2026-07-27", after)]).touches == 0

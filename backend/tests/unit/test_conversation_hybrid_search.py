@@ -182,7 +182,7 @@ class TestSpeakerFilteredConversationSearch:
 
         params = search.call_args.args[0]
         assert params['q'] == '*'
-        assert params['filter_by'] == 'userId:=uid1'
+        assert params['filter_by'] == 'userId:=uid1 && discarded:=false'
 
     def test_empty_query_without_structured_filter_returns_empty_without_wildcard_search(self):
         search, collections = self._search_mock()
@@ -199,7 +199,7 @@ class TestSpeakerFilteredConversationSearch:
 
         params = search.call_args.args[0]
         assert params['q'] == 'planning'
-        assert params['filter_by'] == 'userId:=uid1'
+        assert params['filter_by'] == 'userId:=uid1 && discarded:=false'
 
 
 class TestCallSitesUseHybridSearch:

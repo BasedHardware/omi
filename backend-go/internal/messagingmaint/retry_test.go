@@ -21,7 +21,8 @@ func TestRetrySharesRemovalAndExaminationBudgets(t *testing.T) {
 		removed        int
 	}{
 		{"removals", 2, 10, proof("a", "owner", 3*time.Hour), 2},
-		{"examinations", 2, 2, proof("a", "owner", 3*time.Hour).answering(messagingmaint.KeptOwnerDeleting), 0},
+		// The retry continues after the row it kept, and may examine only one more.
+		{"examinations", 2, 2, proof("a", "owner", 3*time.Hour).answering(messagingmaint.KeptOwnerDeleting), 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -30,7 +31,7 @@ func TestRetrySharesRemovalAndExaminationBudgets(t *testing.T) {
 			job, receipt := open(t, store, tc.limit, tc.examine).run(t)
 			succeeded(t, job)
 			tally := receipt.Passes[messagingmaint.PassProofs]
-			if receipt.Attempts != 2 || tally.Removed != tc.removed || tally.Examined != 2 || len(store.paths()) != 3-tc.removed {
+			if receipt.Attempts != 2 || tally.Removed != tc.removed || tally.Examined != 2 || tally.Exhausted || len(store.paths()) != 3-tc.removed {
 				t.Fatalf("retry: %+v, remaining %v", receipt, store.paths())
 			}
 		})

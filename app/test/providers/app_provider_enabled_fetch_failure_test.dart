@@ -7,6 +7,8 @@ import 'package:omi/backend/schema/app.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/providers/app_provider.dart';
 
+import '../helpers/fake_time.dart';
+
 class _UnreachableApiEnv implements EnvFields {
   @override
   String? get apiBaseUrl => 'http://127.0.0.1:1/';
@@ -58,7 +60,7 @@ void main() {
     expect(provider.apps.singleWhere((app) => app.id == 'app_journal').enabled, isTrue);
   });
 
-  test('a failed catalog fetch keeps the apps already saved', () async {
+  testFakeTime('a failed catalog fetch keeps the apps already saved', () async {
     final provider = AppProvider();
     addTearDown(provider.dispose);
     provider.retrieveAppsGroupedOverride = retrieveAppsGrouped;

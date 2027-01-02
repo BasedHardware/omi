@@ -7,6 +7,8 @@ import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/plaud_connection.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
 
+import '../helpers/fake_time.dart';
+
 /// A transport that, like NativeBleTransport across a link drop, hands out the
 /// same characteristic stream on every call and counts its live listeners. Like
 /// NativeBleTransport it reports the link up when connect() succeeds.
@@ -69,7 +71,7 @@ Future<void> _reconnect(DeviceConnection connection, _ListenerCountingTransport 
 }
 
 void main() {
-  test('Bee reconnect keeps one control and one audio listener', () async {
+  testFakeTime('Bee reconnect keeps one control and one audio listener', () async {
     final transport = _ListenerCountingTransport();
     final connection = BeeDeviceConnection(
       BtDevice(id: 'bee', name: 'Bee', type: DeviceType.bee, rssi: -40),
@@ -82,9 +84,9 @@ void main() {
     expect(transport.liveListeners.values, everyElement(1));
     // This transport never answers, so each connect() waits out the firmware
     // query and every secure-ID ask before it gives up and subscribes to audio.
-  }, timeout: const Timeout(Duration(seconds: 90)));
+  });
 
-  test('Plaud reconnect keeps one notification listener', () async {
+  testFakeTime('Plaud reconnect keeps one notification listener', () async {
     final transport = _ListenerCountingTransport();
     final connection = PlaudDeviceConnection(
       BtDevice(id: 'plaud', name: 'Plaud', type: DeviceType.plaud, rssi: -40),
@@ -94,5 +96,5 @@ void main() {
     await _reconnect(connection, transport);
 
     expect(transport.totalLiveListeners, 1);
-  }, timeout: const Timeout(Duration(seconds: 30)));
+  });
 }

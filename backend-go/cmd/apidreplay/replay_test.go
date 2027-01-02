@@ -11,7 +11,6 @@ import (
 	"io"
 	"log/slog"
 	"maps"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -318,7 +317,10 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	if taskCase(id) {
 		actual, expected = taskVersions(t, actual), taskVersions(t, expected)
 	}
-	diffKeyed(t, "redis key", actual, expected, sameRedisEntry)
+	diffKeyed(t, "redis key", actual, expected, func(t *testing.T, a, b any) bool {
+		t.Helper()
+		return sameRedisEntryAfter(t, a, b, finished.Sub(started))
+	})
 	if t.Failed() {
 		t.Logf("shell log:\n%s", kit.Logs())
 	}
@@ -390,22 +392,6 @@ func asObject(v any) map[string]any {
 		return m
 	}
 	return map[string]any{}
-}
-
-// sameRedisEntry allows the TTL to have run down by a second or two; type and value must match.
-func sameRedisEntry(t *testing.T, a, b any) bool {
-	t.Helper()
-	ga, gok := a.(map[string]any)
-	wa, wok := b.(map[string]any)
-	if !gok || !wok {
-		return same(t, a, b)
-	}
-	gt, gNum := ga["ttl"].(float64)
-	wt, wNum := wa["ttl"].(float64)
-	if !gNum || !wNum || math.Abs(gt-wt) > ttlSlack || (gt < 0) != (wt < 0) {
-		return false
-	}
-	return same(t, ga["type"], wa["type"]) && same(t, ga["value"], wa["value"])
 }
 
 // opaqueFields are fields holding a fresh random token on each runtime, by collection: a case

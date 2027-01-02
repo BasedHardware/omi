@@ -1,15 +1,9 @@
 package com.friend.ios.ble
 
 /**
- * Bounded backoff for links retired after failed GATT service discovery (#19453).
- *
- * A discovery failure retires the radio-connected link and re-enters the ordinary
- * disconnect path, which retries at a fixed 3 s with no attempt limit — a persistent
- * discovery failure (e.g. status 133) then reconnects, fails discovery, and retires
- * forever (PR #23882 review). This policy gives those retirements the iOS
- * saved-reconnect backoff (#23872): ~1 s doubling to a 60 s long tail, reset only by
- * a successful discovery. In-memory by design: process restart begins a fresh ladder,
- * unlike the durable [CccdReconnectPolicy] budget, which discovery failures never spend.
+ * Ordinary drops use the service retry count with a 3 s floor. Discovery retirements
+ * have a separate ladder starting at 1 s, reset only by successful discovery (#19453).
+ * Neither path spends the durable [CccdReconnectPolicy] budget.
  */
 internal class DiscoveryReconnectPolicy(
     private val baseDelayMs: Long = 1_000L,
@@ -17,6 +11,12 @@ internal class DiscoveryReconnectPolicy(
 ) {
     private val consecutiveFailures = mutableMapOf<String, Int>()
     private val pendingRetirement = mutableSetOf<String>()
+
+    /** Keep the first two ordinary retries fast, then back off to the saved-reconnect long tail. */
+    fun ordinaryDelayMs(attempt: Int): Long {
+        val step = minOf(longTailDelayMs, baseDelayMs shl minOf((attempt - 1).coerceAtLeast(0), SHIFT_CAP))
+        return maxOf(3_000L, step)
+    }
 
     /**
      * Counts one latch-confirmed discovery failure and arms the marker consumed while

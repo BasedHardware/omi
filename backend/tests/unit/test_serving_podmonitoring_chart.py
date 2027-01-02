@@ -175,6 +175,8 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
             'omi_conversations_v3_end_request_matches_total',
             'omi_conversations_v3_end_tap_to_request_seconds_bucket',
             'omi_conversations_v3_end_tap_to_request_by_arm_seconds_bucket',
+            'omi_translation_errors_total',
+            'omi_translation_requests_total',
             'omi_conversations_v3_end_tap_to_summary_seconds_bucket',
             'omi_conversations_v3_end_tap_to_summary_by_arm_seconds_bucket',
             'omi_conversations_v3_end_tap_to_title_seconds_bucket',
@@ -212,6 +214,7 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
         # omi_fallback_total has ~69k live series (2026-12-03), so a 15s scrape would cost
         # tens of dollars a day; the GMP shadow matched in-cluster decisions at 120s.
         bulk_resolution_ok = {
+            'omi-live-translation-failure-rate',  # 24h window includes the Listen bulk job.
             'omi-stt-fallback-leg-dead',
             'omi-owner-identified-share-drop',
             'omi-capture-retry-cap-shadow-7d',

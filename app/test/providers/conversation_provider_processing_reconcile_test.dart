@@ -12,6 +12,8 @@ import 'package:omi/services/capture/optimistic_processing.dart';
 import 'package:omi/pages/conversations/conversations_page.dart';
 import 'package:omi/pages/conversations/home_rows.dart';
 
+import '../helpers/fake_time.dart';
+
 void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({'uid': 'fixture-owner'});
@@ -572,7 +574,7 @@ void main() {
     expect(provider.processingConversations.map((c) => c.id), ['c1']);
   });
 
-  test('timed-out tracked page lookup preserves the local processing card', () async {
+  testFakeTime('timed-out tracked page lookup preserves the local processing card', () async {
     final lifecycle = Completer<({ServerConversation? item, bool ok})>();
     final provider = ConversationProvider(
       conversationListFetcher: () async =>
@@ -591,7 +593,7 @@ void main() {
     lifecycle.complete((item: _conversation('c1', status: ConversationStatus.completed), ok: true));
   });
 
-  test('lifecycle probes stop dequeuing after the deadline', () async {
+  testFakeTime('lifecycle probes stop dequeuing after the deadline', () async {
     final pending = <Completer<({ServerConversation? item, bool ok})>>[];
     var calls = 0;
     final provider = ConversationProvider(

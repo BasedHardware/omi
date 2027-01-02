@@ -9,6 +9,7 @@ from typing import Any
 import database.conversations as conversations_db
 import database.redis_db as redis_db
 from database import conversation_tombstones
+from utils.conversations.prompt_budget import bound_llm_text as bound_llm_text, head_tail_sizes
 from utils.speakers.display import DisplayParticipants, display_participants
 
 _TRANSCRIPT_TRUNCATION_MARKER = '[... transcript truncated at segment boundaries ...]'
@@ -192,8 +193,7 @@ def build_bounded_transcript(segments: Sequence[object], *, max_chars: int) -> s
     marker = _TRANSCRIPT_TRUNCATION_MARKER[:max_chars]
     separator_budget = 2 if len(marker) < max_chars else 0
     available = max(0, max_chars - len(marker) - separator_budget)
-    head_budget = int(available * 0.6)
-    tail_budget = available - head_budget
+    head_budget, tail_budget = head_tail_sizes(available)
     display = display_participants(segments)
 
     full_blocks: list[str] = []

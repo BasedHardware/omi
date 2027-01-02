@@ -19,6 +19,7 @@ from typing import Awaitable, Callable, Dict, List, Optional, Set, Tuple
 
 from models.transcript_segment import TranscriptSegment, SENTENCE_ENDERS
 from database.translation_admission import (
+    TranslationReservation,
     release_translation,
     reservation_is_current,
     reserve_translation,
@@ -154,7 +155,7 @@ class TranslationCoordinator:
         self,
         target_language: str,
         translation_service: TranslationService,
-        on_translation_ready: Callable[[str, str, str, str], Awaitable[bool | None]],
+        on_translation_ready: Callable[[str, str, str, str], Awaitable[bool | asyncio.Future[bool] | None]],
         language_state: Optional[ConversationLanguageState] = None,
         source_language: str = "",
         expected_languages: Tuple[str, ...] = (),
@@ -175,7 +176,7 @@ class TranslationCoordinator:
         self.demand = demand
         self._spawn_task = spawn_task
         self._inflight_tasks: set[asyncio.Task[None]] = set()
-        self._result_context: dict[tuple[str, str], tuple[str, str, object | None]] = {}
+        self._result_context: dict[tuple[str, str], tuple[str, str, TranslationReservation | None]] = {}
         self._decision_metrics = get_translation_metrics()
         self._conversation_id: Optional[str] = None
         self._unsupported_target_logged = False
@@ -228,7 +229,9 @@ class TranslationCoordinator:
             return True
         return self.translation_service.primary_provider() != TranslationProvider.nllb
 
-    def result_context(self, segment_id: str, conversation_id: str) -> tuple[str, str, object | None] | None:
+    def result_context(
+        self, segment_id: str, conversation_id: str
+    ) -> tuple[str, str, TranslationReservation | None] | None:
         return self._result_context.get((conversation_id, segment_id))
 
     def demand_changed(self) -> None:
@@ -652,6 +655,7 @@ class TranslationCoordinator:
                 len(outcome.text) for outcome in outcomes if outcome.status == TranslationStatus.translated
             )
 
+            pending = []
             for outcome, (seg_id, original_text, conv_id, version) in zip(outcomes, valid_units):
                 if reservation is not None and not await run_blocking(db_executor, reservation_is_current, reservation):
                     break
@@ -724,12 +728,22 @@ class TranslationCoordinator:
                         outcome.detected_language,
                         conv_id,
                     )
-                    if accepted is not False:
+                    if isinstance(accepted, asyncio.Future):
+                        pending.append((accepted, state, version, original_text, outcome))
+                    elif accepted is not False:
                         state.committed_text = original_text
                         state.assembled_translation = outcome.text
                         state.detected_lang = outcome.detected_language
                 finally:
                     self._result_context.pop((conv_id, seg_id), None)
+
+            # Queue every result before waiting. The transaction still needs the Redis reservation
+            # below, and a newer observation may supersede a queued version before the next tick.
+            for receipt, state, version, original_text, outcome in pending:
+                if await receipt and state.version == version:
+                    state.committed_text = original_text
+                    state.assembled_translation = outcome.text
+                    state.detected_lang = outcome.detected_language
 
         except (RuntimeError, ValueError) as error:
             logger.error('TranslationCoordinator batch error: %s', error)

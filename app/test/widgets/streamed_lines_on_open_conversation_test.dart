@@ -23,14 +23,14 @@ import 'package:omi/providers/integration_provider.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
+import 'package:omi/services/experiments/default_on_flags.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
-import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/widgets/conversation_bottom_bar.dart';
 
-// Reliability experiment instant_live_text, part 3. A phone whose audio goes to the server over the
+// Default-on flag instant_live_text, part 3. A phone whose audio goes to the server over the
 // listening connection (Android, phone microphone, an iPhone without its own recogniser) shows nothing
 // new on the open conversation's page until batch lands. On, that page tells the listening connection
 // its transcript is on screen, so the server streams, and the lines it sends back show under the
@@ -130,7 +130,7 @@ void main() {
   });
 
   tearDown(() {
-    ReliabilityExperiments.overrideForTesting(null);
+    DefaultOnFlags.debugReset();
     LiveConversationEndButton.ownDeviceId = platformDeviceId;
     ListenClientState.instance.resetForTest();
   });
@@ -198,6 +198,7 @@ void main() {
   bool onScreen() => ListenClientState.instance.value.transcriptVisible;
 
   testWidgets('off: the page reports nothing and shows no streamed lines', (tester) async {
+    DefaultOnFlags.overrideForTesting(InstantLiveText.enabledFlag, false);
     await open(tester);
     expect(find.textContaining('Server words', findRichText: true), findsWidgets);
     expect(onScreen(), isFalse);
@@ -205,7 +206,6 @@ void main() {
   });
 
   testWidgets('on: opening the page reports the transcript on screen, and closing it takes that back', (tester) async {
-    ReliabilityExperiments.overrideForTesting({'instant_live_text'});
     await open(tester);
     expect(onScreen(), isTrue);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -214,7 +214,6 @@ void main() {
   });
 
   testWidgets('on: a streamed line shows under the transcript until the conversation holds it', (tester) async {
-    ReliabilityExperiments.overrideForTesting({'instant_live_text'});
     await open(tester);
     expect(streamed, findsOneWidget);
     expect(find.text('the server streamed this just now'), findsOneWidget);
@@ -223,7 +222,6 @@ void main() {
   });
 
   testWidgets('on: a conversation this phone does not feed reports nothing and shows none', (tester) async {
-    ReliabilityExperiments.overrideForTesting({'instant_live_text'});
     await open(tester, sources: const ['another-phones-recording']);
     expect(onScreen(), isFalse);
     expect(streamed, findsNothing);
@@ -231,7 +229,6 @@ void main() {
 
   testWidgets('on: a phone with its own recogniser reports, but shows its own lines, not streamed ones',
       (tester) async {
-    ReliabilityExperiments.overrideForTesting({'instant_live_text'});
     await open(tester, preview: true);
     expect(onScreen(), isTrue);
     expect(streamed, findsNothing);

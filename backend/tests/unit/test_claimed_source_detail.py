@@ -133,6 +133,7 @@ def test_connected_app_keeps_strict_projection(source, monkeypatch):
     monkeypatch.setattr(integration.apps_utils, 'get_available_app_by_id', lambda app_id, uid, *, fresh: app)
     hits = dict(items=[{'id': 'visible'}], current_page=1, total_pages=1, per_page=10)
     monkeypatch.setattr(integration, 'search_conversations', lambda **kwargs: hits)
+    monkeypatch.setattr(integration, 'check_rate_limit_inline', lambda *_args, **_kwargs: None)
     for hidden in (False, True):
         source['recording'] = hidden
         result = integration.search_conversations_via_integration(

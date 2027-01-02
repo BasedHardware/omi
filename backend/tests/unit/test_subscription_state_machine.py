@@ -55,15 +55,26 @@ def test_current_state_cross_product_preservation(status, plan, same_id):
     assert decision.next_state.model_dump_json() == (current if preserved else candidate).model_dump_json()
 
 
-def test_schedule_cancel_is_copy_and_checkout_duplicate_has_no_effects():
+def test_schedule_cancel_trusts_live_renewal_and_checkout_duplicate_has_no_effects():
     candidate = Subscription(plan=PlanType.plus, stripe_subscription_id='sub-one')
     event = ResolvedStripeEvent('subscription_schedule.canceled', 'sub-one', candidate, 100, schedule_status='canceled')
     decision = transition(None, event)
-    assert decision.next_state.cancel_at_period_end is True
+    assert decision.next_state.cancel_at_period_end is False
     assert candidate.cancel_at_period_end is False
     decision = transition(candidate, ResolvedStripeEvent('checkout.session.completed', 'sub-one', None, 100))
     assert decision.outcome == 'duplicate_checkout'
     assert decision.effects == ()
+
+
+def test_schedule_preserves_live_play_but_not_expired_play():
+    candidate = Subscription(plan=PlanType.plus, stripe_subscription_id='sub-one', current_period_end=500)
+    event = ResolvedStripeEvent(
+        'subscription_schedule.completed', 'sub-one', candidate, 200, schedule_status='completed'
+    )
+    live_play = Subscription(plan=PlanType.unlimited, provider='play', current_period_end=300)
+    expired_play = Subscription(plan=PlanType.unlimited, provider='play', current_period_end=100)
+    assert transition(live_play, event).outcome == 'preserved_current'
+    assert transition(expired_play, event).outcome == 'projected'
 
 
 @pytest.mark.parametrize('adopt_same', [False, True])

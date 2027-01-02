@@ -19,7 +19,7 @@ from pydantic import BaseModel
 
 from utils.other.endpoints import get_current_user_uid, with_rate_limit
 from utils.retrieval.agentic import agent_config_context, CORE_TOOLS
-from utils.retrieval.tool_result_boundaries import preserve_chat_memory_tool_result_boundary
+from utils.retrieval.tool_result_boundaries import bound_tool_result, preserve_chat_memory_tool_result_boundary
 from utils.retrieval.tools.app_tools import load_app_tools
 
 from utils.observability.fallback import record_fallback
@@ -165,7 +165,8 @@ async def execute_tool_for_principal(body: ExecuteToolRequest, principal: Princi
             # Pass config as second arg (LangChain RunnableConfig), not as tool input
             result = await run_blocking(db_executor, target.invoke, params, config=config)
         result = preserve_chat_memory_tool_result_boundary(body.tool_name, str(result))
-        return {"result": result}
+        max_chars = None if body.tool_name in {tool.name for tool in CORE_TOOLS} else 8000
+        return {"result": bound_tool_result(body.tool_name, result, max_chars=max_chars)}
     except Exception as error:
         # Exception text can embed caller params (pydantic renders
         # `input_value=...`), so keep it off both the log and response planes.

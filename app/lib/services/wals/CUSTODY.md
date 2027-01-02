@@ -159,8 +159,10 @@ provider's scan: keeping that dependency would strand overflow once Home becomes
    retention successfully. Only the existing retention policy deletes bytes. The existing
    saved-transcript confirmation for a captured Live Custom STT session continues to honor
    the user's upload choice. Unknown/false keeps the existing confirmation behavior.
-   `WAL Custody Audit` records aggregate per-frame audit agreement, disagreement, unknown
-   proof and persisted receipt releases by build.
+   Phones with that flag on count each WAL's audit result (`agree`, `disagree`, `digest_mismatch`,
+   `unknown`) and each persisted receipt release, and send the counts to the fleet beacon
+   (`custody_audit_fleet.dart`, [contract](../../../../backend/telemetry/README.md#wal-custody-audit)).
+   PostHog receives nothing. Counting never delays or changes a release.
 3. **Owner before anything.** A WAL's `ownerUid` is set before it is listed, played, uploaded or
    deleted. Watch copies take the owner from their iPhone receipt.
    Native batch and overflow writers receive a directory with a durable account receipt before

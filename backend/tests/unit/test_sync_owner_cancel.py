@@ -761,7 +761,11 @@ def test_archive_erasure_keeps_originals_linked_to_conversations_and_other_uploa
         def list_blobs(self, *, prefix, versions):
             assert versions is True
             prefixes.append(prefix)
-            return [b for b in blobs[prefix.split('/', 1)[0]] if b.deleted is None and not b.missing]
+            return [
+                b
+                for b in blobs[prefix.split('/', 1)[0]]
+                if b.name.startswith(prefix) and b.deleted is None and not b.missing
+            ]
 
     class Client:
         def bucket(self, name):
@@ -769,8 +773,11 @@ def test_archive_erasure_keeps_originals_linked_to_conversations_and_other_uploa
 
     monkeypatch.setattr(storage, '_get_storage_client', lambda: Client())
     earlier = 'raw-sync/owner-synthetic/a/earlier.bin'
-    assert storage.delete_unlinked_upload_archives(OWNER, 'upload-1', (earlier,)) == 3
-    assert prefixes == [f'raw-sync/{OWNER}/', f'raw-mobile-batch/{OWNER}/'] * 2
+    paths = tuple(b.name for group in blobs.values() for b in group if b.metadata['sync_job_id'] == 'upload-1') + (
+        earlier,
+    )
+    assert storage.delete_unlinked_upload_archives(OWNER, 'upload-1', paths) == 3
+    assert sorted(prefixes) == sorted(paths * 2)
     assert [b.name for group in blobs.values() for b in group if b.deleted is not None] == [
         'raw-sync/owner-synthetic/a/x.bin',
         earlier,
@@ -805,7 +812,7 @@ def test_archive_eraser_verifies_after_first_delete_pass(monkeypatch, second_pas
 
     prefix = f'raw-sync/{OWNER}/'
     first = _Blob(prefix + 'first', {'sync_job_id': 'upload-1'})
-    late = _Blob(prefix + 'late', {'sync_job_id': 'upload-1'})
+    late = _Blob(first.name, {'sync_job_id': 'upload-1'}, generation=8)
     reads = 0
 
     def list_blobs(*, prefix, versions):

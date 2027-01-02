@@ -123,3 +123,110 @@ describe('firebase messaging service worker routing', () => {
     );
   });
 });
+
+/** The worker plus the parts of the 10.7.1 SDK that listen ahead of or behind it. */
+function workerWithSdk() {
+  type Listener = (event: any) => void;
+  const listeners: Array<[string, Listener]> = [];
+  const showNotification = vi.fn();
+  const sdkClick = vi.fn();
+  const openedUrls: string[] = [];
+  const addEventListener = (type: string, handler: Listener) =>
+    listeners.push([type, handler]);
+  let background: Listener = () => {};
+  const firebase = {
+    initializeApp: () => {},
+    messaging: () => {
+      addEventListener('push', (event) => {
+        const payload = event.data.json();
+        if (payload.notification) showNotification('', payload.notification);
+        background(payload);
+      });
+      addEventListener('notificationclick', (event) => {
+        if (!event.notification.data?.FCM_MSG) return;
+        sdkClick();
+        event.stopImmediatePropagation();
+      });
+      return { onBackgroundMessage: (handler: Listener) => (background = handler) };
+    },
+  };
+  new Function(
+    'self',
+    'clients',
+    'firebase',
+    'importScripts',
+    'console',
+    readFileSync(templatePath, 'utf8'),
+  )(
+    {
+      location: { origin: ORIGIN },
+      registration: { showNotification },
+      addEventListener,
+    },
+    {
+      matchAll: async () => [],
+      openWindow: async (url: string) => void openedUrls.push(url),
+    },
+    firebase,
+    () => {},
+    { log: () => {} },
+  );
+
+  const dispatch = (type: string, event: object) => {
+    let stopped = false;
+    const full = { ...event, stopImmediatePropagation: () => (stopped = true) };
+    for (const [name, handler] of listeners) {
+      if (name === type && !stopped) handler(full);
+    }
+  };
+  return {
+    showNotification,
+    sdkClick,
+    openedUrls,
+    push: (payload: object) => dispatch('push', { data: { json: () => payload } }),
+    click: async (data: object) => {
+      const waited: unknown[] = [];
+      dispatch('notificationclick', {
+        notification: { data, close: () => {} },
+        waitUntil: (value: unknown) => waited.push(value),
+      });
+      await Promise.all(waited);
+    },
+  };
+}
+
+describe('firebase messaging service worker with the SDK listening', () => {
+  it('routes a click on a notification the SDK showed', async () => {
+    const worker = workerWithSdk();
+    await worker.click({ FCM_MSG: { data: { navigate_to: '/chat/omi' } } });
+    expect(worker.openedUrls).toEqual([`${ORIGIN}/home?chatApp=omi`]);
+  });
+
+  it('leaves an SDK notification without a path to the SDK', async () => {
+    const worker = workerWithSdk();
+    await worker.click({ FCM_MSG: {} });
+    expect(worker.sdkClick).toHaveBeenCalled();
+    expect(worker.openedUrls).toEqual([]);
+  });
+
+  it.each([
+    { type: 'action_item_delete', action_item_id: 'a' },
+    { type: 'action_item_batch_delete', ids: 'a' },
+    { type: 'action_item_update', action_item_id: 'a', description: 'Buy milk' },
+  ])('shows nothing for a phone-only $type push', (data) => {
+    const worker = workerWithSdk();
+    worker.push({ notification: { icon: '/logo.png' }, data });
+    expect(worker.showNotification).not.toHaveBeenCalled();
+  });
+
+  it('shows a data-only reminder with its description and keeps it up', () => {
+    const worker = workerWithSdk();
+    worker.push({
+      data: { title: 'Task', description: 'Buy milk', type: 'action_item_reminder' },
+    });
+    expect(worker.showNotification).toHaveBeenCalledWith(
+      'Task',
+      expect.objectContaining({ body: 'Buy milk', requireInteraction: true }),
+    );
+  });
+});

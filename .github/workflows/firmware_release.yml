@@ -121,7 +121,7 @@ jobs:
       CI_IMAGE: ghcr.io/zephyrproject-rtos/ci:v0.26.13@sha256:b0ac6334d1926cd0971a0a444f7adc6dd020e88ee3ce865aa070b6475a3ac4eb
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Validate release inputs and prepare build version
         id: meta
@@ -129,10 +129,14 @@ jobs:
 
       - name: Cache nRF Connect SDK workspace (v2.9.0)
         if: ${{ inputs.publish != 'publish' }}
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: omi/firmware/v2.9.0
-          key: ncs-v2.9.0-${{ runner.os }}
+          path: |
+            omi/firmware/v2.9.0/.west
+            omi/firmware/v2.9.0/*
+            !omi/firmware/v2.9.0/build
+            !omi/firmware/v2.9.0/build-*
+          key: ncs-7787b264984022cda64d9629278942053e6462a5-${{ runner.os }}
 
       - name: Build firmware (Docker)
         if: ${{ inputs.publish != 'publish' }}
@@ -146,7 +150,7 @@ jobs:
 
       - name: Upload failed MCUboot build diagnostics
         if: ${{ failure() && inputs.publish != 'publish' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: cv1-bootloader-failure-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -164,7 +168,7 @@ jobs:
 
       - name: Upload custom MCUboot qualification evidence (never release assets)
         if: ${{ inputs.publish != 'publish' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: cv1-bootloader-${{ github.run_id }}-${{ github.run_attempt }}
           path: omi/firmware/v2.9.0/build/cv1-bootloader/*
@@ -194,7 +198,7 @@ jobs:
 
       - name: Upload simulator evidence
         if: ${{ always() && inputs.publish != 'publish' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: cv1-sim-evidence-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -219,7 +223,7 @@ jobs:
 
       - name: Upload bench symbols (never a release asset)
         if: ${{ inputs.publish != 'publish' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: cv1-bench-symbols-v${{ steps.meta.outputs.ver }}
           path: omi/firmware/v2.9.0/build/omi/zephyr/zephyr.elf
@@ -256,7 +260,7 @@ jobs:
 
       - name: Upload build artifacts
         if: ${{ inputs.publish != 'publish' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: cv1-qa-release-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cv1-assets/*
@@ -265,7 +269,7 @@ jobs:
       - name: Generate Omi Bot token
         id: app-token
         if: ${{ github.event.inputs.publish == 'publish' }}
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
         with:
           app-id: ${{ vars.OMI_BOT_APP_ID }}
           private-key: ${{ secrets.OMI_BOT_PRIVATE_KEY }}

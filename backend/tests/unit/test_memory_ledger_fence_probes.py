@@ -142,6 +142,7 @@ def memory_ledger():
     google_cloud_pkg.__path__ = []  # type: ignore[attr-defined]
     firestore_v1_stub = ModuleType("google.cloud.firestore_v1")
     firestore_v1_stub.transactional = lambda func: func
+    client_stub.transactional = firestore_v1_stub.transactional
     firestore_v1_stub.FieldFilter = _StubFieldFilter
 
     fakes = {

@@ -56,7 +56,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart' show ConversationTileState;
 import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
-import 'package:omi/services/experiments/home_sample_conversation_gate.dart';
+import 'package:omi/services/experiments/default_on_flags.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_words_log.dart';
 import 'package:omi/services/live_preview/speech_after_end.dart';
@@ -234,7 +234,7 @@ class _ConversationsPageState extends State<ConversationsPage>
   final Map<String, (String, ServerConversation, DateTime)> _closing = {};
   DateTime? _v3EventRefreshAt;
 
-  // Reliability experiment instant_live_text: while an End hides the live row, the phone's own
+  // Default-on flag instant_live_text: while an End hides the live row, the phone's own
   // recogniser is watched, and the first words spoken after that End bring the row back.
   LivePreviewController? _afterEndPreview;
   ({DateTime since, String? captureId})? _afterEnd;
@@ -449,10 +449,6 @@ class _ConversationsPageState extends State<ConversationsPage>
 
   PendingWorkStore get _pendingWork => widget.pendingWork ?? PendingWorkStore.instance;
 
-  void _onSampleFlag() {
-    if (mounted) setState(() {});
-  }
-
   void _dismissSample(String uid) {
     unawaited(HomeSampleConversation.retire(uid));
     if (mounted) setState(() {});
@@ -478,7 +474,6 @@ class _ConversationsPageState extends State<ConversationsPage>
       setState(() {});
     });
     unawaited(_pendingWork.refresh());
-    HomeSampleConversationGate.listenable.addListener(_onSampleFlag);
     // v3 Home knows its mode from the first frame, so a cache this account wrote holds the skeleton
     // from then on. The other Homes learn theirs from a read, and keep the skeleton.
     final conversations = context.read<ConversationProvider>();
@@ -487,6 +482,9 @@ class _ConversationsPageState extends State<ConversationsPage>
         conversations.hasCachedRowsToShow;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
+      // After a sign-in Home opens with no app resume to ask the store. Launched in the background, resume asks.
+      final lifecycle = WidgetsBinding.instance.lifecycleState;
+      if (lifecycle == null || lifecycle == AppLifecycleState.resumed) DefaultOnFlags.refreshIfDue();
       _v3 = context.read<ConversationsV3Provider?>();
       _syncV3Watch();
       final conversationProvider = context.read<ConversationProvider>();
@@ -628,7 +626,6 @@ class _ConversationsPageState extends State<ConversationsPage>
 
   @override
   void dispose() {
-    HomeSampleConversationGate.listenable.removeListener(_onSampleFlag);
     if (_v3Watching) _v3?.unwatch();
     _v3Watching = false;
     _stopV3Quick();
@@ -856,8 +853,7 @@ class _ConversationsPageState extends State<ConversationsPage>
         !SharedPreferencesUtil().batchModeEnabled;
     // Under vendor_recognizer_on_opened_app the watched lines are the merged ones: the phone's own
     // recogniser's, and the vendor's where it returned nothing.
-    if (ReliabilityExperiments.enabled('instant_live_text') ||
-        ReliabilityExperiments.enabled('vendor_recognizer_on_opened_app')) {
+    if (InstantLiveText.enabled || ReliabilityExperiments.enabled('vendor_recognizer_on_opened_app')) {
       _watchSpeechAfterEnd(livePreview, v3?.listeningSuppressedSince(captureId), captureId);
     }
 
@@ -1063,9 +1059,7 @@ class _ConversationsPageState extends State<ConversationsPage>
       sampleRetired = true;
       unawaited(HomeSampleConversation.retire(sampleUid));
     }
-    // Everything but the flag: only then does Home ask for it (own request, once per 15 minutes).
-    final sampleEligible = HomeSampleConversation.shows(
-      flagOn: true,
+    final showSample = HomeSampleConversation.shows(
       retired: sampleRetired,
       defaultView: defaultView,
       filtered: convoProvider.hasActiveHomeFilter,
@@ -1077,9 +1071,6 @@ class _ConversationsPageState extends State<ConversationsPage>
       conversations: processing.length,
       explainingRecording: convoProvider.homeEmptyExplanation != HomeEmptyExplanation.none,
     );
-    if (sampleEligible) WidgetsBinding.instance.addPostFrameCallback((_) => HomeSampleConversationGate.refreshIfDue());
-    // Until this session's answer says on, Home is today's Home.
-    final showSample = sampleEligible && HomeSampleConversationGate.enabled;
     if (showSample) WidgetsBinding.instance.addPostFrameCallback((_) => HomeSampleConversation.noteShown(sampleUid));
 
     // Clears the floating chat bar, or the taller merge action bar that replaces it in selection mode;
@@ -1131,8 +1122,7 @@ class _ConversationsPageState extends State<ConversationsPage>
     } else if (!hasListRows && loading) {
       body = _buildLoadingShimmer();
     } else if (omiCaptureOnly) {
-      // Only an Omi's Listening row, nothing listed yet: say when the conversation shows up (flag
-      // home-empty-listening-hint; off keeps the row alone).
+      // Only an Omi's Listening row, nothing listed yet: say when the conversation shows up.
       listeningHint = true;
       body = const SliverToBoxAdapter(child: SizedBox.shrink());
     } else if (!hasListRows && !model.isEmpty) {

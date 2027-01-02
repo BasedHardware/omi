@@ -32,7 +32,7 @@ from utils.conversations import merge_conversations_job
 
 from database import conversations as conversations_db
 from database import no_speech_terminal as no_speech_terminal_db
-from database import pipeline_ledger, recording_facts, sync_cap_recovery
+from database import pipeline_ledger, record_seal_account, recording_facts, sync_cap_recovery
 from database._client import get_firestore_client
 from utils.conversations.no_speech_restore import restore_no_speech_capture as restore_no_speech_capture
 from database import oversized_conversation_terminal as oversized_terminal_db
@@ -157,6 +157,7 @@ def _reserve_batch_live_capture(
         and ramp_admission_policy(uid, policy).live_record_enabled
     ):
         conversation_data['record_lane_owner'] = 'batch_live_v1'
+    record_seal_account.choose(uid, conversation_data)
 
 
 def create_in_progress_conversation(

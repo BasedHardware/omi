@@ -7,6 +7,8 @@ import 'package:omi/services/devices/discovery/native_bluetooth_discoverer.dart'
 import 'package:omi/services/devices/models.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 
+import '../helpers/fake_time.dart';
+
 const _prefix = 'dev.flutter.pigeon.omi_pigeon.BleHostApi.';
 
 void main() {
@@ -56,7 +58,7 @@ void main() {
   BlePeripheral peripheral(String name, {List<String> services = const []}) =>
       BlePeripheral(uuid: name, name: name, rssi: -60, serviceUuids: services);
 
-  test('a completed scan counts every named peripheral it heard, supported or not', () async {
+  testFakeTime('a completed scan counts every named peripheral it heard, supported or not', () async {
     advertised = [peripheral('Headphones'), peripheral('Watch'), peripheral('TV')];
     final before = NativeBluetoothDiscoverer.scanSequence;
 
@@ -68,7 +70,7 @@ void main() {
     expect(NativeBluetoothDiscoverer.lastScan.peripheralsSeen, 3);
   });
 
-  test('a reset Bee advertising its service with no name still surfaces for pairing', () async {
+  testFakeTime('a reset Bee advertising its service with no name still surfaces for pairing', () async {
     // A freshly reset Bee advertises its 16-bit service id (d5c4) with no local
     // name. A name-only admission gate dropped it before it could be classified,
     // so it never showed up to pair. It is admitted by service now.
@@ -83,7 +85,7 @@ void main() {
     expect(result.devices.single.type, DeviceType.bee);
   });
 
-  test('pending native acceptance does not count as a started scan', () async {
+  testFakeTime('pending native acceptance does not count as a started scan', () async {
     advertised = [peripheral('Headphones')];
 
     await NativeBluetoothDiscoverer().discover(timeout: 1);
@@ -92,7 +94,7 @@ void main() {
     expect(duringScan?.peripheralsSeen, 0);
   });
 
-  test('a blocked scan replaces an earlier count instead of reporting it again', () async {
+  testFakeTime('a blocked scan replaces an earlier count instead of reporting it again', () async {
     advertised = [peripheral('Headphones'), peripheral('Watch')];
     await NativeBluetoothDiscoverer().discover(timeout: 1);
     expect(NativeBluetoothDiscoverer.lastScan.peripheralsSeen, 2);
@@ -105,7 +107,7 @@ void main() {
     expect(NativeBluetoothDiscoverer.lastScan.peripheralsSeen, 0);
   });
 
-  test('a scan the native side rejects reports failed and clears the earlier count', () async {
+  testFakeTime('a scan the native side rejects reports failed and clears the earlier count', () async {
     advertised = [peripheral('Headphones')];
     await NativeBluetoothDiscoverer().discover(timeout: 1);
     expect(NativeBluetoothDiscoverer.lastScan.peripheralsSeen, 1);
@@ -158,7 +160,7 @@ void main() {
     expect(scan.peripheralsSeen, 2);
   });
 
-  test('a scan that finished before the window opens is not reported for it', () async {
+  testFakeTime('a scan that finished before the window opens is not reported for it', () async {
     advertised = [peripheral('Headphones'), peripheral('Watch')];
     await NativeBluetoothDiscoverer().discover(timeout: 1);
 
@@ -168,7 +170,7 @@ void main() {
     expect(scan.peripheralsSeen, 0);
   });
 
-  test('anonymous advertisements count as heard without becoming devices', () async {
+  testFakeTime('anonymous advertisements count as heard without becoming devices', () async {
     advertised = [
       BlePeripheral(uuid: 'anon-1', name: '', rssi: -70, serviceUuids: []),
       BlePeripheral(uuid: 'anon-2', name: '', rssi: -72, serviceUuids: []),

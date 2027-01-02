@@ -6166,6 +6166,11 @@
             "description": "Event title/summary",
             "title": "Title",
             "type": "string"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
           }
         },
         "required": [
@@ -35146,7 +35151,7 @@
                 "type": "null"
               }
             ],
-            "default": true,
+            "default": false,
             "title": "Include Discarded"
           },
           "page": {
@@ -51966,7 +51971,7 @@
     },
     "/v1/apps/{app_id}/mcp/authorize": {
       "post": {
-        "description": "Issue fresh OAuth authorization for an existing MCP server registration.\n\nAuthorization state is single-use and expires, so retrying a connection needs a new\nstate and PKCE pair for the same registration rather than the original URL. Only the\nstored code verifier changes; an earlier URL then fails its token exchange.",
+        "description": "Retry with fresh single-use state and PKCE for the existing MCP registration.",
         "operationId": "authorize_mcp_server_v1_apps__app_id__mcp_authorize_post",
         "parameters": [
           {

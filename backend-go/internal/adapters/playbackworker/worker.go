@@ -76,7 +76,6 @@ type build struct {
 	plan                                pb.Plan
 	destination                         string
 	fingerprint, artifact, scope, token string
-	strict                              bool
 }
 
 func (b *build) key() string {
@@ -188,7 +187,6 @@ func (b *build) prepare(onDemand bool) error {
 	if len(files) == 0 {
 		return pb.ErrMissing
 	}
-	b.strict = b.Demand || onDemand || slices.ContainsFunc(files, func(f doc) bool { return pb.Text(f["source_fingerprint"]) != "" })
 	if b.owner["recording_pieces"] != nil {
 		err = b.preparePieces()
 	} else {
@@ -237,7 +235,6 @@ func (b *build) prepareFile(files []doc) error {
 		return errStale
 	}
 	b.plan = pb.Plan{Parts: []pb.Part{{File: f, Recording: b.Conversation}}}
-	b.strict = true
 	return nil
 }
 
@@ -268,7 +265,7 @@ func (w *Worker) run(ctx context.Context, c apix.Call, b *build) (int, api.Outco
 	if err != nil || b.destination == "" {
 		return disposition(err)
 	}
-	spans, found, err := w.blobs.cached(ctx, b)
+	spans, found, err := w.reusable(ctx, b)
 	if err != nil {
 		return disposition(err)
 	}
@@ -318,13 +315,10 @@ func (w *Worker) render(ctx context.Context, c apix.Call, b *build) ([]pb.Span, 
 	var timeline pb.Timeline
 	for _, p := range b.plan.Parts {
 		pcm, err := w.sources.PCM(ctx, b.UID, p)
-		if errors.Is(err, pb.ErrMissing) {
-			if b.scope != "" {
-				return nil, pb.ErrPending
-			}
-			if !b.strict {
-				continue
-			}
+		// The fingerprint covers every part. A file built without one would hide
+		// the gap behind a complete identity, so no build may skip a part.
+		if errors.Is(err, pb.ErrMissing) && b.scope != "" {
+			return nil, pb.ErrPending
 		}
 		if err != nil {
 			return nil, err

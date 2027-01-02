@@ -83,6 +83,8 @@
     "protobufjs": ">=7.6.3",
     "@babel/core": ">=7.26.0",
     "js-yaml": ">=4.1.1",
-    "websocket-driver": ">=0.5.8"
+    "websocket-driver": ">=0.5.8",
+    "vite": "^8.3.8",
+    "cross-spawn": "^7.1.2"
   }
 }

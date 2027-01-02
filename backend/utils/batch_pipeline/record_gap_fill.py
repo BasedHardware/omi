@@ -107,7 +107,7 @@ def gap_fill_chunk_path(uid: str, conversation_id: str, timestamp: float, protec
     never targets theirs. The suffix is lossless PCM16 (``.bin``/``.enc``),
     which admission and playback already decode.
     """
-    suffix = 'enc' if protection_level == 'enhanced' else 'bin'
+    suffix = 'enc' if encryption.uses_at_rest_encryption(protection_level) else 'bin'
     return f'chunks/{uid}/{conversation_id}/{timestamp:.6f}.{suffix}'
 
 
@@ -141,7 +141,7 @@ def create_gap_fill_chunk(
     if not pcm or len(pcm) % 2:
         raise ValueError('gap fill needs aligned PCM16')
     path = gap_fill_chunk_path(uid, conversation_id, timestamp, protection_level)
-    payload = encryption.encrypt_audio_chunk(pcm, uid) if protection_level == 'enhanced' else pcm
+    payload = encryption.encrypt_audio_chunk(pcm, uid) if encryption.uses_at_rest_encryption(protection_level) else pcm
     with owner_storage_write_gate(uid, bucket):
         blob = bucket.blob(path)
         blob.metadata = {

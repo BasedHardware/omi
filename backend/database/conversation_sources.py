@@ -332,15 +332,23 @@ def _list_sources(client, references, budget, ids: set[str]):
 
 def _source_batch(client, references, budget, ids, fields):
     for attempt in range(2):
-        timeout = min(BATCH_READ_SECONDS, budget.rpc_timeout())
         if budget.available_scan_rows is not None and budget.available_scan_rows < len(references):
             raise ListReadBudgetExhausted('scan_cap')
         if len(references) > budget.remaining_documents:
             budget.mark_exhausted('documents')
             raise ListReadBudgetExhausted('documents')
-        budget.charge(len(references))
         try:
-            docs = list(client.get_all(references, field_paths=fields, retry=FIRESTORE_NO_RETRY, timeout=timeout))
+            # A larger ID census read may be too heavy for one RPC. Retry
+            # each document only once, in the original 50-source groups.
+            size = 50 if attempt else 100
+            docs = []
+            for start in range(0, len(references), size):
+                batch = references[start : start + size]
+                timeout = min(BATCH_READ_SECONDS, budget.rpc_timeout())
+                budget.charge(len(batch))
+                docs.extend(client.get_all(batch, field_paths=fields, retry=FIRESTORE_NO_RETRY, timeout=timeout))
+                if len(docs) != start + len(batch):
+                    break
         except (DeadlineExceeded, TimeoutError):
             if attempt:
                 diagnostics.note('timeout', next(iter(ids)) if len(ids) == 1 else None)
@@ -413,6 +421,18 @@ def _recap_checks(uid, keys, client, budget):
     return sorted(pending)
 
 
+def _log_id_failure(budget, count, phase, reason):
+    if _owner_list(budget) and budget.route == 'action-item-ids':
+        logger.warning(
+            'action item ID verification failed phase=%s sources=%d documents=%d elapsed=%.2f reason=%s',
+            phase,
+            count,
+            budget.docs_scanned,
+            budget.elapsed_seconds,
+            budget.exhaustion_reason or reason,
+        )
+
+
 def withheld_sources(uid, ids, *, client=None, budget=None, locked=None):
     """Check marker-cleared references before serving an unbounded quote or derivative.
 
@@ -427,6 +447,7 @@ def withheld_sources(uid, ids, *, client=None, budget=None, locked=None):
         # A marker read can spend the last document before we verify the source itself.
         if _owner_list(budget) and budget.route != 'action-items':
             diagnostics.note('budget_exhausted')
+            _log_id_failure(budget, len(ids), 'markers', 'documents')
             raise ConversationMarkersUnavailable('Referenced conversations unavailable')
         budget.mark_partial()
         return set(ids)
@@ -439,6 +460,10 @@ def withheld_sources(uid, ids, *, client=None, budget=None, locked=None):
         with _source_budget(budget):
             if _owner_list(budget) and budget.route == 'daily_summaries' and len(keys) > 30:
                 keys = _recap_checks(uid, keys, client, budget)
+            if _owner_list(budget) and budget.route == 'action-item-ids':
+                # Metadata cannot prove a transcript decodes or its object exists.
+                # Amortize the RPC cost without skipping the full derivative check.
+                batch_size = 100
             for start in range(0, len(keys), batch_size):
                 batch = set(keys[start : start + batch_size])
                 absent = set()
@@ -446,7 +471,17 @@ def withheld_sources(uid, ids, *, client=None, budget=None, locked=None):
                 if _owner_list(budget):
                     budget.check()
                 withheld.update(batch - absent - (views.keys() - reduced))
-    except (GoogleAPICallError, RetryError, TimeoutError, ListReadBudgetExhausted, TranscriptPointerError) as exc:
+    except (
+        ConversationMarkersUnavailable,
+        GoogleAPICallError,
+        RetryError,
+        TimeoutError,
+        ListReadBudgetExhausted,
+        TranscriptPointerError,
+    ) as exc:
+        _log_id_failure(budget, len(ids), 'transcripts', type(exc.__cause__ or exc).__name__)
+        if isinstance(exc, ConversationMarkersUnavailable):
+            raise
         raise ConversationMarkersUnavailable('Referenced conversations unavailable') from exc
     return withheld
 

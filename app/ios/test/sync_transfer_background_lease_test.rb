@@ -19,6 +19,7 @@ class SyncTransferBackgroundLeaseTest < Minitest::Test
           static func main() {
             var starts = 0
             var ends = 0
+            var events: [String] = []
             var notifications: [String] = []
             var expiration: (() -> Void)?
             var admit = true
@@ -28,19 +29,24 @@ class SyncTransferBackgroundLeaseTest < Minitest::Test
                 expiration = callback
                 return admit
               },
-              end: { ends += 1 },
-              notifyExpired: { notifications.append($0) }
+              end: { ends += 1; events.append("end") },
+              seal: { events.append("seal") },
+              notifyExpired: { notifications.append($0); events.append("notify:" + $0) }
             )
 
             lease.start()
             lease.start()
             precondition(starts == 1 && lease.isActive)
             expiration!()
+            expiration!()
+            precondition(events == ["seal", "end", "notify:expired"])
+            events = []
             precondition(ends == 1 && notifications == ["expired"] && !lease.isActive)
 
             lease.start()
             precondition(starts == 2 && lease.isActive, "expiration must permit a fresh native task")
             lease.stop()
+            precondition(events == ["end"])
             precondition(ends == 2 && !lease.isActive)
 
             admit = false
