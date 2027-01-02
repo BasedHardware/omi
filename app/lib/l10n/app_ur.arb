@@ -13045,5 +13045,6 @@
     "pairingBluetoothWaitingTitle": "بلوٹوتھ کا انتظار",
     "pairingBluetoothUnavailableTitle": "بلوٹوتھ دستیاب نہیں",
     "setupGetOmiDevice": "Omi حاصل کریں",
-    "pairingErrorTryAgain": "کنیکٹ نہیں ہو سکا۔ آئیے دوبارہ کوشش کریں۔"
+    "pairingErrorTryAgain": "کنیکٹ نہیں ہو سکا۔ آئیے دوبارہ کوشش کریں۔",
+    "singleTap": "سنگل ٹیپ"
 }

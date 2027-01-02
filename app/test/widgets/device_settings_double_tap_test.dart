@@ -372,4 +372,73 @@ void main() {
     expect(find.text('Ask Omi (single tap off)'), findsWidgets);
     await captureRenderFrame(tester, '001-mobile-ios-double-tap-ask-omi');
   });
+
+  testWidgets('Single Tap Off saves, survives a Double Tap change, and keeps double tap', (tester) async {
+    final provider = _StubDeviceProvider();
+    addTearDown(provider.dispose);
+    await tester.pumpWidget(_app(provider));
+    await tester.pump();
+
+    final row = find.byKey(const Key('single_tap_row'));
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Off'));
+    await tester.pumpAndSettle();
+    expect(
+      SharedPreferencesUtil().pendantButtonMapping,
+      const PendantButtonMapping(singleTap: PendantButtonAction.none, doubleTap: PendantButtonAction.muteUnmute),
+    );
+    expect(find.descendant(of: row, matching: find.text('Off')), findsOneWidget);
+
+    await tester.tap(find.text('Mute / Unmute'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Star Ongoing Conversation'));
+    await tester.pumpAndSettle();
+    expect(
+      SharedPreferencesUtil().pendantButtonMapping,
+      const PendantButtonMapping(singleTap: PendantButtonAction.none, doubleTap: PendantButtonAction.starConversation),
+    );
+  });
+
+  testWidgets('leaving the Ask Omi double tap preset turns single tap back on', (tester) async {
+    await SharedPreferencesUtil().saveDoubleTapAction(3);
+    final provider = _StubDeviceProvider();
+    addTearDown(provider.dispose);
+    await tester.pumpWidget(_app(provider));
+    await tester.pump();
+    expect(find.byKey(const Key('single_tap_row')), findsNothing);
+
+    await tester.tap(find.text('Ask Omi (single tap off)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('End & Process Conversation'));
+    await tester.pumpAndSettle();
+    expect(
+      SharedPreferencesUtil().pendantButtonMapping,
+      PendantButtonMapping.standard(doubleTap: PendantButtonAction.endConversation),
+    );
+    expect(find.byKey(const Key('single_tap_row')), findsOneWidget);
+  });
+
+  for (final sheet in [false, true]) {
+    testWidgets('renders Single Tap ${sheet ? 'sheet' : 'row'}', (tester) async {
+      await SharedPreferencesUtil().savePendantButtonMapping(const PendantButtonMapping(
+        singleTap: PendantButtonAction.none,
+        doubleTap: PendantButtonAction.muteUnmute,
+      ));
+      final provider = _StubDeviceProvider(
+        device: BtDevice(id: 'omi-1', name: 'Omi', type: DeviceType.omi, rssi: -40),
+      );
+      addTearDown(provider.dispose);
+      await pumpSheetOnShell(
+        tester,
+        sheet
+            ? (context) => unawaited(showSingleTapActionSheet(context, current: PendantButtonAction.none))
+            : (context) {},
+        background: const DeviceSettings(),
+        providers: [ChangeNotifierProvider<DeviceProvider>.value(value: provider)],
+      );
+      expect(find.byKey(const Key('single_tap_row')), findsOneWidget);
+      await captureRenderFrame(tester, sheet ? 'single-tap-sheet' : 'single-tap-settings');
+    });
+  }
 }

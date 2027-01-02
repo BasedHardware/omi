@@ -3809,6 +3809,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'signal',
     'signalStrength',
     'singleLanguageModeInfo',
+    'singleTap',
     'siriIndexSetting',
     'siriIndexSettingDescription',
     'skip',
@@ -21253,6 +21254,9 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get singleLanguageModeInfo =>
       RemoteCopy.active?.text('singleLanguageModeInfo', localeName) ?? super.singleLanguageModeInfo;
+
+  @override
+  String get singleTap => RemoteCopy.active?.text('singleTap', localeName) ?? super.singleTap;
 
   @override
   String get siriIndexSetting => RemoteCopy.active?.text('siriIndexSetting', localeName) ?? super.siriIndexSetting;

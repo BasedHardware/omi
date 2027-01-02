@@ -18459,6 +18459,9 @@ class AppLocalizationsPl extends AppLocalizations {
   String get freshTrialReminder => 'Przypomnimy Ci przed końcem okresu próbnego.';
 
   @override
+  String get singleTap => 'Pojedyncze naciśnięcie';
+
+  @override
   String get doubleTapAskOmi => 'Zapytaj Omi (pojedyncze dotknięcie wyłączone)';
 
   @override

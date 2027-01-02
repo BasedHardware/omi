@@ -5571,5 +5571,6 @@
     "pairingBluetoothWaitingTitle": "ब्लूटूथ की प्रतीक्षा में",
     "pairingBluetoothUnavailableTitle": "ब्लूटूथ उपलब्ध नहीं है",
     "setupGetOmiDevice": "Omi प्राप्त करें",
-    "pairingErrorTryAgain": "कनेक्ट नहीं हो सका। आइए फिर से प्रयास करें।"
+    "pairingErrorTryAgain": "कनेक्ट नहीं हो सका। आइए फिर से प्रयास करें।",
+    "singleTap": "सिंगल टैप"
 }

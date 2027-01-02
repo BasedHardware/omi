@@ -5606,5 +5606,6 @@
     "pairingBluetoothWaitingTitle": "Ожидание Bluetooth",
     "pairingBluetoothUnavailableTitle": "Bluetooth недоступен",
     "setupGetOmiDevice": "Купить Omi",
-    "pairingErrorTryAgain": "Не удалось подключиться. Давайте попробуем снова."
+    "pairingErrorTryAgain": "Не удалось подключиться. Давайте попробуем снова.",
+    "singleTap": "Одно нажатие"
 }

@@ -234,7 +234,19 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     final prefs = SharedPreferencesUtil();
     final action = await showDoubleTapActionSheet(context, current: prefs.doubleTapAction);
     if (action == null || !mounted) return;
-    final next = PendantButtonMapping.fromDoubleTapPreset(action);
+    // Read the stored bindings, not the all-off mapping that disabled button actions resolve to.
+    await _saveButtonMapping(prefs.pendantButtonMappingFor(enabled: true).withDoubleTapPreset(action));
+  }
+
+  Future<void> _pickSingleTapAction() async {
+    final current = SharedPreferencesUtil().pendantButtonMappingFor(enabled: true);
+    final action = await showSingleTapActionSheet(context, current: current.singleTap);
+    if (action == null || !mounted) return;
+    await _saveButtonMapping(PendantButtonMapping(singleTap: action, doubleTap: current.doubleTap));
+  }
+
+  Future<void> _saveButtonMapping(PendantButtonMapping next) async {
+    final prefs = SharedPreferencesUtil();
     if (prefs.pendantButtonMapping.askGesture != next.askGesture) {
       _maybeProvider<CaptureProvider>(context, listen: false)?.cancelActiveVoiceSession();
     }
@@ -470,6 +482,20 @@ class _DeviceSettingsState extends State<DeviceSettings> {
       onTap: _pickDoubleTapAction,
       showChevron: true,
     );
+    final mapping = SharedPreferencesUtil().pendantButtonMappingFor(enabled: true);
+    final tapRows = [
+      // "Ask Omi" on double tap already means single tap is off, so there is nothing to choose.
+      if (mapping.doubleTap != PendantButtonAction.askOmi)
+        OmiSettingsRow(
+          key: const Key('single_tap_row'),
+          leading: const FaIcon(FontAwesomeIcons.handPointer),
+          title: l10n.singleTap,
+          value: mapping.singleTap == PendantButtonAction.none ? l10n.off : l10n.askOmi,
+          onTap: _pickSingleTapAction,
+          showChevron: true,
+        ),
+      doubleTapRow,
+    ];
     return OmiSettingsGroup(
       header: l10n.customizationSection,
       children: [
@@ -498,10 +524,10 @@ class _DeviceSettingsState extends State<DeviceSettings> {
               }
             },
           ),
-          // Double tap is only configurable while Omi button actions are enabled.
-          if (_omiButtonActionsEnabled) doubleTapRow,
+          // Taps are only configurable while Omi button actions are enabled.
+          if (_omiButtonActionsEnabled) ...tapRows,
         ] else
-          doubleTapRow,
+          ...tapRows,
         if (_dimRatio != null)
           OmiSettingsRow(
             leading: const FaIcon(FontAwesomeIcons.lightbulb),
