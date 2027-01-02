@@ -8,8 +8,8 @@ admitted. Each name is one rule in the Omi flag store (``kind: posthog`` rows in
 
     python scripts/omi_flags.py --project <project> set fast_end_feedback --active --allow <uid> --reason "..."
 
-No rule, an inactive rule, an unreadable store or no account id all read as off. So does an experiment
-whose registry row has reached ``expires_at``: it stops by itself, whatever its rule still says.
+No rule, an inactive rule, an unreadable store or no account id all read as off; only the ``DEFAULT_ON``
+names read as on with no rule or an unreadable store. Off too is an experiment whose registry row has reached ``expires_at``: it stops by itself, whatever its rule still says.
 
 ``OMI_RELIABILITY_EXPERIMENTS`` is a development override for a local stack, where there is no flag
 store: a comma list of names (or ``all``) that are on for every account. No deployed environment sets
@@ -292,6 +292,11 @@ EXPERIMENTS = {
 }
 
 
+# Released for everyone and on by default in the app too (app/lib/services/experiments/default_on_flags.dart):
+# with no rule, or while the store cannot be read, these are on. A rule at 0 % or an inactive rule turns them off.
+DEFAULT_ON = frozenset({END_OPEN_CONVERSATION_FLAG_KEY, END_BUTTON_BY_DEVICE_FLAG_KEY, INSTANT_LIVE_TEXT_FLAG_KEY})
+
+
 _resolver: Callable[[str, str], bool] | None = None
 _warmer: Callable[[str], Awaitable[Any]] | None = None
 _rule_warmer: Callable[[str, str], Awaitable[Any]] | None = None
@@ -342,7 +347,7 @@ def enabled(name: str, uid: str | None = None) -> bool:
     try:
         return _resolver(name, uid) is True
     except Exception:
-        return False  # A switch never fails the path it guards.
+        return name in DEFAULT_ON  # A switch never fails the path it guards.
 
 
 def enabled_for_everyone(name: str) -> bool:

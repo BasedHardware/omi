@@ -143,6 +143,9 @@ class _SnapshotCache:
             self._snapshot = EMPTY
             self._redis_checked_at = self._store_checked_at = self._refreshed_ok_at = float('-inf')
 
+    def held(self) -> Snapshot:
+        return self._snapshot
+
     def age_seconds(self) -> float:
         return time.monotonic() - self._refreshed_ok_at
 
@@ -214,6 +217,11 @@ _cache = _SnapshotCache()
 
 def snapshot() -> Snapshot:
     return _cache.get()
+
+
+def held_snapshot() -> Snapshot:
+    """The snapshot as last read, never refreshed here, so an event loop may call it."""
+    return _cache.held()
 
 
 def snapshot_age_seconds() -> float:
