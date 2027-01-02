@@ -1,8 +1,9 @@
 """Focus sessions — focus/distraction tracking and statistics."""
 
-from datetime import datetime
+from datetime import datetime, tzinfo
 import logging
 from typing import Any, Dict, List, Mapping, Optional
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -33,6 +34,20 @@ class CreateFocusSessionRequest(BaseModel):
     duration_seconds: int | None = Field(None, ge=0, le=86400)
 
 
+def _user_zone(uid: str) -> tzinfo:
+    """The zone whose calendar day the user's focus sessions are bucketed in.
+
+    Resolved lazily: ``database.notifications`` pulls Firestore symbols at
+    import time. Falls back to UTC when the stored zone is missing or unusable.
+    """
+    from database.notifications import resolve_user_timezone
+
+    try:
+        return ZoneInfo(resolve_user_timezone(uid))
+    except Exception:
+        return ZoneInfo('UTC')
+
+
 # ============================================================================
 # ENDPOINTS
 # ============================================================================
@@ -61,7 +76,10 @@ def get_focus_sessions(
     uid: str = Depends(auth.get_current_user_uid),
 ):
     date = validate_calendar_date(date)
-    raw_sessions = focus_sessions_db.get_focus_sessions(uid, limit=limit, offset=offset, date=date)
+    # Only a dated read needs the zone; an undated list keeps its existing
+    # behavior and skips the user lookup entirely.
+    zone = _user_zone(uid) if date else None
+    raw_sessions = focus_sessions_db.get_focus_sessions(uid, limit=limit, offset=offset, date=date, tz=zone)
 
     def _log_skipped_session(record: Any, exc: Exception) -> None:
         doc_id = 'unknown'
@@ -97,7 +115,7 @@ def get_focus_stats(
     uid: str = Depends(auth.get_current_user_uid),
 ):
     date = validate_calendar_date(date)
-    return focus_sessions_db.get_focus_stats(uid, date=date)
+    return focus_sessions_db.get_focus_stats(uid, date=date, tz=_user_zone(uid))
 
 
 class ScreenActivityRow(BaseModel):
