@@ -771,12 +771,25 @@ async def _call_tool_endpoint(
         return f"Error: Could not connect to {app_tool.name}. The app endpoint may be unreachable."
     except Exception as e:
         cb.record_failure()
+        if isinstance(e, ResponseTooLarge):
+            status = e.status_code
+            if status is not None and status >= 400:
+                code, reason = status, f'HTTP {status}'
+            else:
+                code, reason = 0, type(e).__name__
+            action = await run_blocking(
+                db_executor, record_app_webhook_failure, app_id, code, reason, ENDPOINT_CHAT_TOOL
+            )
+            await run_blocking(db_executor, _handle_app_webhook_disable, app_id, action, reason)
+            if status in (401, 403):
+                return _refused_by_app(app_tool.name, None, connection)
+            if status is not None and 400 <= status < 500:
+                return f"Error calling {app_tool.name}: HTTP {status}"
+            return f"Error: Tool response too large. {UNKNOWN_OUTCOME_NOTE}"
         action = await run_blocking(
             db_executor, record_app_webhook_failure, app_id, 0, type(e).__name__, ENDPOINT_CHAT_TOOL
         )
         await run_blocking(db_executor, _handle_app_webhook_disable, app_id, action, type(e).__name__)
-        if isinstance(e, ResponseTooLarge):
-            return f"Error: Tool response too large. {UNKNOWN_OUTCOME_NOTE}"
         logger.error(f"Error calling {app_tool.name}: {e}", exc_info=True)
         return f"Error calling {app_tool.name}. {UNKNOWN_OUTCOME_NOTE}"
 

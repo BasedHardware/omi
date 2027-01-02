@@ -29,7 +29,7 @@ def delivery(monkeypatch):
     monkeypatch.setattr(app_integrations, 'is_app_webhook_disabled', lambda *_: False)
     monkeypatch.setattr(app_integrations, 'safe_request_target', lambda _: target)
     monkeypatch.setattr(app_integrations, 'get_pinned_delivery_client', lambda: client)
-    monkeypatch.setattr(app_integrations, 'send_bounded', mock_post(client.post))
+    monkeypatch.setattr(app_integrations, 'send_bounded', mock_post)
     monkeypatch.setattr(app_integrations, 'record_app_webhook_success', Mock())
     monkeypatch.setattr(webhooks, 'user_webhook_status_db', lambda *_: True)
     monkeypatch.setattr(webhooks, 'get_user_webhook_db', lambda *_: URL)

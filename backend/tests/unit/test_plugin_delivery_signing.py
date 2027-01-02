@@ -16,6 +16,7 @@ from testing.bounded_http import mock_post, mock_request
 
 import utils.app_integrations as integrations
 import utils.device_tools as device_tools
+import utils.http_client as http_client
 import utils.retrieval.tools.app_tools as app_tools
 from models.app import ChatTool
 from testing.plugin_transport_test_keys import config_for
@@ -60,7 +61,7 @@ async def _call_tool(endpoint: str, app_id: str = APP, method: str = 'POST'):
         patch.object(app_tools, "get_cached_user_geolocation", return_value={"city": "Zürich"}),
         patch.object(app_tools, "get_webhook_circuit_breaker", return_value=_breaker()),
         patch.object(app_tools, "record_app_webhook_success"),
-        patch("utils.http_client.send_bounded", mock_request),
+        patch.object(http_client, "send_bounded", mock_request),
         patch("httpx.AsyncClient", return_value=client),
     ):
         token = app_tools.agent_config_context.set(CONFIG)
@@ -250,7 +251,7 @@ async def _receipt_calls(
         patch.object(app_tools, "get_cached_user_geolocation", return_value=None),
         patch.object(app_tools, "get_webhook_circuit_breaker", return_value=_breaker()),
         patch.object(app_tools, "record_app_webhook_success"),
-        patch("utils.http_client.send_bounded", mock_request),
+        patch.object(http_client, "send_bounded", mock_request),
         patch("httpx.AsyncClient", return_value=client),
     ):
         results = await asyncio.gather(

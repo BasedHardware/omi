@@ -15,6 +15,7 @@ import pytest
 
 from testing.bounded_http import mock_request
 
+import utils.http_client as http_client
 import utils.retrieval.tools.app_tools as app_tools
 from models.app import ChatTool
 
@@ -57,7 +58,7 @@ class TestHttpToolArguments:
             patch.object(self.mod, "get_cached_user_geolocation", return_value=None),
             patch.object(self.mod, "get_webhook_circuit_breaker", return_value=_allowing_breaker()),
             patch.object(self.mod, "record_app_webhook_success"),
-            patch("utils.http_client.send_bounded", mock_request),
+            patch.object(http_client, "send_bounded", mock_request),
             patch("httpx.AsyncClient", return_value=client),
         ):
             token = self.mod.agent_config_context.set(CONFIG)
@@ -98,7 +99,7 @@ class TestHttpToolArguments:
             patch.object(self.mod, "get_webhook_circuit_breaker", return_value=_allowing_breaker()),
             patch.object(self.mod, "record_app_webhook_failure", return_value=0),
             patch.object(self.mod, "_handle_app_webhook_disable"),
-            patch("utils.http_client.send_bounded", mock_request),
+            patch.object(http_client, "send_bounded", mock_request),
             patch("httpx.AsyncClient", return_value=client),
         ):
             token = self.mod.agent_config_context.set(CONFIG)
