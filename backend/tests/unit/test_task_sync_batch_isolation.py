@@ -60,6 +60,7 @@ def cloud_batch(monkeypatch):
     )
     monkeypatch.setattr(task_sync.action_items_db, 'get_action_item', read)
     monkeypatch.setattr(task_sync.action_items_db, 'update_action_item', write)
+    monkeypatch.setattr(task_sync.action_items_db, 'claim_action_item_export', lambda *_: 'claimed')
     return state
 
 
