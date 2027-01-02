@@ -74,7 +74,8 @@ export function GoalDetailSheet({ goal, onClose, onSave }: GoalDetailSheetProps)
     const updates: UpdateGoalParams = {};
     if (title.trim() !== goal.title) updates.title = title.trim();
     if (targetChanged) updates.target_value = targetValue;
-    if (unit.trim() !== (goal.unit ?? '')) updates.unit = unit.trim() || null;
+    // The API ignores a null unit; an empty string is what clears it.
+    if (unit.trim() !== (goal.unit ?? '')) updates.unit = unit.trim();
 
     const success = await onSave(goal.id, updates).catch(() => false);
     if (!isCurrent()) return;

@@ -78,13 +78,13 @@ describe('GoalDetailSheet', () => {
     expect(onSave).toHaveBeenCalledWith('goal-1', { title: 'Read more books' });
   });
 
-  it('sends a cleared unit as null rather than an empty string', async () => {
+  it('sends a cleared unit as an empty string, since the API ignores null', async () => {
     const { onSave, user } = setup();
 
     await user.clear(await screen.findByLabelText('Unit'));
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
 
-    expect(onSave).toHaveBeenCalledWith('goal-1', { unit: null });
+    expect(onSave).toHaveBeenCalledWith('goal-1', { unit: '' });
   });
 
   it('keeps the edited draft open when saving fails', async () => {
