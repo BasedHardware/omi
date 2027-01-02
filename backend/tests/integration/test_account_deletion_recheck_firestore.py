@@ -9,11 +9,16 @@ from google.cloud import firestore
 import pytest
 
 from database import account_deletion_analytics as analytics_db
+from database import account_deletion_grace as grace_db
+from database import account_deletion_ledger as ledger_db
 from database import account_deletion_recheck as recheck_db
 from database import account_deletion_transitions as transitions
 from database import legal_holds
+from database import users as users_db
 from database._client import delete_collection_recursive
 from database.home_feed_writer import suppress_during_account_erasure
+from database.llm_gateway_accounting import user_day_uid_hash
+from database.user_data_deletion import purge_keyed_notes_attempts
 from services.users import account_analytics_erasure as erasure
 from services.users import account_deletion_recheck as recheck
 
@@ -296,3 +301,201 @@ def test_delete_collection_recursive_paginates_phantom_and_existing_docs_in_emul
     assert len(list(goals.list_documents())) == 4
     delete_collection_recursive(goals, client=client, batch_size=2)
     assert list(goals.list_documents()) == []
+
+
+def test_new_wipe_pages_and_t7_rewipe_restart_from_the_head(client, monkeypatch):
+    uid = 'synthetic-ledger'
+    marker = client.document(f'account_deletions/{uid}')
+    users_db._mark_user_deletion_wipe_intent_txn(client.transaction(), marker, 'job')
+    assert marker.get().get('gateway_ledger_wipe_job_id') == 'job'
+    monkeypatch.setattr(ledger_db, '_PAGE_SIZE', 2)
+    monkeypatch.setattr(recheck, 'sign_in_exists', lambda owner: False)
+    monkeypatch.setattr(transitions, 'account_deletion_firestore_client', lambda: client)
+    monkeypatch.setattr(transitions, 'push_owner_privacy', lambda *_: None)
+    monkeypatch.setenv('LLM_GATEWAY_ATTEMPTS_TTL', 'off')
+    attempts = client.collection('llm_gateway_attempts')
+    stamped = {'user_uid': uid, 'ledger_expires_at': datetime.now(timezone.utc) + timedelta(days=30)}
+    attempts.document('notes_v2_claim').set({**stamped, 'keyed_notes_owner': uid})
+    attempts.document('b').set({**stamped, 'idempotency_scope': 'keyed-v1'})
+    for key in ('a', 'e'):
+        attempts.document(key).set(stamped)
+    for key in ('c', 'd', 'f'):
+        attempts.document(key).set({'user_uid': uid})
+    days = client.collection('llm_gateway_user_days')
+    owner = user_day_uid_hash(uid)
+    for day in ('01', '02', '03'):
+        days.document(f'2026-01-{day}_{owner}').set({'uid_hash': owner})
+    peer = user_day_uid_hash('synthetic-peer')
+    other = days.document(f'2026-01-03_{peer}')
+    other.set({'uid_hash': peer, 'attempts': 7})
+
+    def wipe(operation):
+        gate = dict(kind='account_deletion', token=f'account-deletion:{uid}', firestore_client=client)
+        legal_holds.acquire_destructive_operation(uid, **gate)
+        marker.update({'wipe_status': 'running', 'wipe_auth_deleted_at': NOW})
+        purge_keyed_notes_attempts(uid, client)
+        proof = ledger_db.purge_gateway_ledger(
+            uid, before_page=lambda: None, expected_job_id='job', claim=None, firestore_client=client
+        )
+        assert transitions.mark_wipe_completed(client.transaction(), marker, operation_id=operation, ledger_wipe=proof)
+        legal_holds.finish_destructive_operation(uid, outcome='completed', **gate)
+        assert {doc.id for doc in attempts.stream()} == {'a', 'b', 'e'}
+        assert attempts.document('b').get().get('idempotency_scope') == 'keyed-v1'
+        assert {doc.id: doc.to_dict() for doc in days.stream()} == {other.id: {'uid_hash': peer, 'attempts': 7}}
+        return marker.get().get('post_delete_t7_due_at')
+
+    due = wipe('first')
+    attempts.document('0-late').set({'user_uid': uid})
+    assert recheck.run_due_t7_checks(firestore_client=client, now=due)['residual_found'] == 1
+    assert marker.get().get('post_delete_rewiped') is True
+    assert marker.get().get('wipe_status') == 'failed'
+    due = wipe('second')
+    assert recheck.run_due_t7_checks(firestore_client=client, now=due)['retained_ttl_off'] == 1
+    assert marker.get().get('post_delete_t7_check.clean') is False
+
+
+def test_ledger_checkpoint_after_deleted_page_end_and_t7_reopen_are_fenced(client, monkeypatch):
+    uid = 'resume-owner'
+    marker = client.document(f'account_deletions/{uid}')
+    users_db._mark_user_deletion_wipe_intent_txn(client.transaction(), marker, 'job')
+    monkeypatch.setattr(ledger_db, '_PAGE_SIZE', 2)
+    monkeypatch.setattr(ledger_db, '_MAX_PAGES', 1)
+    monkeypatch.setattr(recheck, 'sign_in_exists', lambda owner: False)
+    monkeypatch.setattr(transitions, 'account_deletion_firestore_client', lambda: client)
+    monkeypatch.setattr(transitions, 'push_owner_privacy', lambda *_: None)
+    attempts = client.collection('llm_gateway_attempts')
+    now = datetime.now(timezone.utc)
+    for key in ('a', 'c', 'd'):
+        attempts.document(key).set({'user_uid': uid, 'ledger_expires_at': now + timedelta(days=30)})
+    attempts.document('b').set({'user_uid': uid})
+    gate = dict(kind='account_deletion', token=f'account-deletion:{uid}', firestore_client=client)
+    legal_holds.acquire_destructive_operation(uid, **gate)
+    marker.update({'wipe_status': 'running', 'wipe_auth_deleted_at': now})
+
+    def scan():
+        return ledger_db.purge_gateway_ledger(
+            uid, before_page=lambda: None, expected_job_id='job', claim=None, firestore_client=client
+        )
+
+    with pytest.raises(ledger_db.LedgerBudgetReached):
+        scan()
+    assert not attempts.document('b').get().exists
+    assert marker.get().get('gateway_ledger_wipe_cursor.after') == 'b'
+    assert not transitions.mark_wipe_completed(client.transaction(), marker, operation_id='premature')
+    proof = scan()
+    assert transitions.mark_wipe_completed(client.transaction(), marker, operation_id='finished', ledger_wipe=proof)
+    legal_holds.finish_destructive_operation(uid, outcome='completed', **gate)
+    completed = marker.get().to_dict()
+    assert 'gateway_ledger_wipe_cursor' not in completed
+    attempts.document('z').set({'user_uid': uid})
+    assert recheck.run_due_t7_checks(firestore_client=client, now=completed['post_delete_t7_due_at'])['pending'] == 1
+    pending = marker.get().to_dict()
+    assert pending['post_delete_t7_ledger_cursor']['after'] == 'c'
+    assert pending['post_delete_t7_attempts'] == 0 and 'post_delete_t7_check' not in pending
+    expected = ('job', completed['wipe_completed_at'])
+    for progress in (None, {'after': 'a', 'earliest_expiry': now}):
+        assert (
+            recheck_db.record_t7_recheck(
+                uid, {'clean': True}, firestore_client=client, expected_ledger_wipe=expected, ledger_progress=progress
+            )
+            == 'skipped'
+        )
+    assert not transitions._reopen_wipe_txn(
+        client.transaction(), marker, {'residual': True}, operation_id='stale', expected_ledger_wipe=expected
+    )
+    assert marker.get().to_dict() == pending
+    assert (
+        recheck.run_due_t7_checks(firestore_client=client, now=pending['post_delete_t7_due_at'])['residual_found'] == 1
+    )
+    reopened = marker.get().to_dict()
+    assert reopened['wipe_status'] == 'failed' and reopened['post_delete_rewiped']
+    assert 'gateway_ledger_wipe_cursor' not in reopened and 'post_delete_t7_ledger_cursor' not in reopened
+
+
+@pytest.mark.parametrize('error', ['Stripe timeout', 'resource_missing'])
+def test_billing_retry_keeps_the_same_ledger_wipe_and_t7_check(client, monkeypatch, error):
+    uid = 'billing-retry'
+    marker = client.document(f'account_deletions/{uid}')
+    users_db._mark_user_deletion_wipe_intent_txn(client.transaction(), marker, 'job')
+    cursor = {'job_id': 'job', 'field': 'user_uid', 'after': 'z'}
+    marker.update(
+        {'wipe_status': 'running', 'gateway_ledger_wipe_cursor': cursor, 'post_delete_t7_ledger_cursor': cursor}
+    )
+    day = client.document('llm_gateway_user_days/day')
+    day.set({'uid_hash': user_day_uid_hash(uid)})
+    unstamped = client.document('llm_gateway_attempts/a')
+    unstamped.set({'user_uid': uid})
+    stamped = client.document('llm_gateway_attempts/b')
+    stamped.set({'user_uid': uid, 'ledger_expires_at': datetime.now(timezone.utc) + timedelta(days=30)})
+    monkeypatch.setenv('LLM_GATEWAY_ATTEMPTS_TTL', 'on')
+
+    assert users_db._mark_user_deletion_billing_failed_txn(
+        client.transaction(), marker, uid, None, error, operation_id='billing'
+    )
+    failed = marker.get().to_dict()
+    assert failed['wipe_status'] == 'billing_failed'
+    assert 'gateway_ledger_wipe_cursor' not in failed and 'post_delete_t7_ledger_cursor' not in failed
+    assert day.get().exists and unstamped.get().exists
+
+    # Only an already-gone subscription can be re-enqueued by the reconciler.
+    stale = users_db.DELETION_WIPE_RUNNING_STALE_AFTER
+    if error == 'resource_missing':
+        assert (
+            users_db._claim_deletion_wipe_txn(
+                client.transaction(), marker, timedelta(minutes=10), stale, operation_id='reconcile'
+            )
+            == uid
+        )
+    assert (
+        users_db._claim_deletion_wipe_task_txn(
+            client.transaction(), marker, stale, operation_id='retry', expected_job_id='job'
+        )
+        == 'claimed'
+    )
+    gate = dict(kind='account_deletion', token=f'account-deletion:{uid}', firestore_client=client)
+    legal_holds.acquire_destructive_operation(uid, **gate)
+    users_db.mark_wipe_running(client.transaction(), marker, 'job', 'retry-claim', 'running')
+    marker.update({'wipe_auth_deleted_at': datetime.now(timezone.utc)})
+    proof = ledger_db.purge_gateway_ledger(
+        uid, before_page=lambda: None, expected_job_id='job', claim='retry-claim', firestore_client=client
+    )
+    assert transitions.mark_wipe_completed(client.transaction(), marker, operation_id='complete', ledger_wipe=proof)
+    legal_holds.finish_destructive_operation(uid, outcome='completed', **gate)
+    assert not day.get().exists and not unstamped.get().exists and stamped.get().exists
+    completed = marker.get().to_dict()
+    assert completed['gateway_ledger_wipe_job_id'] == completed['wipe_job_id'] == 'job'
+    result = recheck.run_due_t7_checks(firestore_client=client, now=completed['post_delete_t7_due_at'])
+    assert result['retained_expiring'] == 1 and result['clean'] == 0
+
+
+@pytest.mark.parametrize('operation', ['restore', 'cancel', 'immediate', 'grace'])
+def test_ledger_generation_resets_on_exit_and_new_intent(client, monkeypatch, operation):
+    uid = 'reset-owner'
+    marker = client.document(f'account_deletions/{uid}')
+    due = datetime.now(timezone.utc) + timedelta(days=7)
+    marker.set(
+        {
+            'wipe_status': 'cancelled' if operation in ('immediate', 'grace') else 'pending_deletion',
+            'wipe_job_id': 'old',
+            'gateway_ledger_wipe_job_id': 'old',
+            'gateway_ledger_wipe_cursor': {'job_id': 'old'},
+            'post_delete_t7_ledger_cursor': {'job_id': 'old'},
+            'grace_actions_complete': True,
+            'wipe_due_at': due,
+        }
+    )
+    if operation == 'restore':
+        assert grace_db._restore_user_deletion_txn(client.transaction(), marker, operation_id='restore') == 'restored'
+    elif operation == 'cancel':
+        monkeypatch.setattr(users_db, 'account_deletion_firestore_client', lambda: client)
+        users_db.cancel_user_deletion_wipe(uid)
+    elif operation == 'immediate':
+        users_db._mark_user_deletion_wipe_intent_txn(client.transaction(), marker, 'new')
+    else:
+        grace_db._mark_user_deletion_grace_intent_txn(client.transaction(), marker, 'new', due)
+    stored = marker.get().to_dict()
+    assert 'gateway_ledger_wipe_cursor' not in stored and 'post_delete_t7_ledger_cursor' not in stored
+    if operation in ('immediate', 'grace'):
+        assert stored['gateway_ledger_wipe_job_id'] == stored['wipe_job_id'] == 'new'
+    else:
+        assert 'gateway_ledger_wipe_job_id' not in stored

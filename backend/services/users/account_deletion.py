@@ -34,6 +34,7 @@ from database.mcp_api_key import delete_mcp_key, get_mcp_keys_for_user
 from database.mcp_oauth import delete_user_oauth_credentials
 from database import account_deletion_grace as deletion_grace_db
 from database import account_deletion_marker as deletion_marker_db
+from database import account_deletion_ledger
 from database import account_deletion_policy
 from database.account_deletion_operational_holds import OperationalStorageHoldBlocked
 from database.account_deletion_plugin_holdback import (
@@ -657,11 +658,22 @@ def background_wipe_user_data(
         current_operation = 'lake_key_destroy'
         heartbeat()
         destroy_owner_lake_keys(uid)
+        current_operation = 'gateway_ledger'
+        heartbeat()
+        ledger_wipe = account_deletion_ledger.purge_gateway_ledger(
+            uid,
+            before_page=before_storage_page,
+            expected_job_id=erase_claim[0] if erase_claim else None,
+            claim=go_erase_db.claim_fingerprint(erase_claim[1]) if erase_claim else None,
+        )
         logger.info('delete_account background wipe complete')
     except _ProtectedWipeRequired:
         logger.warning('account deletion deferred because its Go queue erase is armed')
         return False
     except Exception as e:
+        if current_operation == 'gateway_ledger' and type(e) is account_deletion_ledger.LedgerAuthorityChanged:
+            logger.warning('delete_account stale ledger worker relinquished the wipe')
+            return False
         if erase_claim is not None:
             try:
                 if not renew_job_run_lock(deletion_gate_token, erase_claim[1], go_erase_db.ERASE_LEASE_SECONDS):
@@ -684,7 +696,9 @@ def background_wipe_user_data(
                 # An uncertain running gate intentionally remains fail-closed;
                 # never pretend a hold can be placed while deletion outcome is
                 # unknown.
-                logger.error(f'delete_account legal-hold gate finalization failed for {uid}: {sanitize(str(gate_err))}')
+                logger.error(
+                    'delete_account legal-hold gate finalization failed error_type=%s', type(gate_err).__name__
+                )
         legal_hold = type(e) is LegalHoldActive
         if legal_hold or (hold_blocked and gate_finished):
             try:
@@ -692,7 +706,7 @@ def background_wipe_user_data(
                     return False
             except Exception as persist_err:
                 logger.error(
-                    f'delete_account blocked wipe status persist failed for {uid}: {sanitize(str(persist_err))}'
+                    'delete_account blocked wipe status persist failed error_type=%s', type(persist_err).__name__
                 )
                 return False
             policy = account_deletion_policy
@@ -712,7 +726,9 @@ def background_wipe_user_data(
             )
             return policy.LEGAL_HOLD_BLOCKED_OUTCOME if legal_hold else policy.ACCOUNT_DELETION_HOLD_BLOCKED_STATUS
 
-        logger.error(f'delete_account background wipe failed for {uid}: {sanitize(str(e))}')
+        logger.error(
+            'delete_account background wipe failed operation=%s error_type=%s', current_operation, type(e).__name__
+        )
         # Billing can restore access only while Auth is confirmed present.
         # A post-Auth failure retains the existing fenced reconciliation path.
         billing_parked = False
@@ -736,7 +752,7 @@ def background_wipe_user_data(
             try:
                 users_db.mark_user_deletion_wipe_failed(uid)
             except Exception as persist_err:
-                logger.error(f'delete_account wipe status persist failed for {uid}: {sanitize(str(persist_err))}')
+                logger.error('delete_account wipe status persist failed error_type=%s', type(persist_err).__name__)
         required_failures, best_effort_failures = _purge_failures(purge_result)
         failed_operations = [failure['operation'] for failure in required_failures + best_effort_failures]
         # A later step's failure is named even when the derived purge already recorded best-effort failures
@@ -757,7 +773,7 @@ def background_wipe_user_data(
     else:
         try:
             heartbeat()
-            if users_db.mark_user_deletion_wipe_completed(uid) is False:
+            if users_db.mark_user_deletion_wipe_completed(uid, ledger_wipe=ledger_wipe) is False:
                 logger.warning('delete_account completion deferred for outstanding provider cleanup')
                 _emit_deletion_telemetry(
                     uid,
@@ -771,7 +787,7 @@ def background_wipe_user_data(
                 )
                 return False
         except Exception as e:
-            logger.error(f'delete_account wipe status persist failed for {uid}: {sanitize(str(e))}')
+            logger.error('delete_account wipe status persist failed error_type=%s', type(e).__name__)
             return False
         try:
             finish_destructive_operation(
@@ -781,7 +797,7 @@ def background_wipe_user_data(
                 outcome='completed',
             )
         except Exception as e:
-            logger.error(f'delete_account legal-hold gate completion failed for {uid}: {sanitize(str(e))}')
+            logger.error('delete_account legal-hold gate completion failed error_type=%s', type(e).__name__)
             return False
         required_failures, best_effort_failures = _purge_failures(purge_result)
         purge_result_dict = purge_result

@@ -199,6 +199,13 @@ def ceremony(monkeypatch, world):
     def unexpected_go_erase(*args):
         pytest.fail('an unarmed flag-off wipe must not call the Go queue barrier')
 
+    ledger_proof = object()
+
+    def complete(uid, *, ledger_wipe):
+        assert ledger_wipe is ledger_proof
+        return status('completed')(uid)
+
+    monkeypatch.setattr(service.account_deletion_ledger, 'purge_gateway_ledger', step('gateway_ledger', ledger_proof))
     monkeypatch.setattr(service, 'require_committed_erase', unexpected_go_erase)
     monkeypatch.setattr(service.auth, 'delete_account', step('firebase_auth'))
     monkeypatch.setattr(
@@ -209,7 +216,7 @@ def ceremony(monkeypatch, world):
     )
     monkeypatch.setattr(service.users_db, 'delete_user_data', step('firestore', {'status': 'ok'}))
     monkeypatch.setattr(service.users_db, 'mark_user_deletion_wipe_running', status('running'))
-    monkeypatch.setattr(service.users_db, 'mark_user_deletion_wipe_completed', status('completed'))
+    monkeypatch.setattr(service.users_db, 'mark_user_deletion_wipe_completed', complete)
     monkeypatch.setattr(service.users_db, 'mark_user_deletion_wipe_failed', status('failed'))
     for name, real, event in [
         ('purge_owner_lake_content', lake_wipe.purge_owner_lake_content, 'lake_prefix'),
@@ -262,6 +269,7 @@ def test_o1_wipe_coverage_gate_and_crash_retry(world, ceremony):
             'typesense',
             'memory_registry',
             'lake_keys',
+            'gateway_ledger',
             'completed',
         ]
         assert not list(bucket.list_blobs(prefix='v1/spaces/owner/'))
@@ -307,8 +315,10 @@ def test_final_prefix_failure_retains_candidates_and_keys_for_retry(world, cerem
     assert events[-2:] == ['lake_keys', 'failed']
     assert any(path[0] == 'lake_upload_candidates' for path in store.rows)
     assert space_keys.get_space_keys('owner') is not None
+    assert 'gateway_ledger' not in events
     monkeypatch.setattr(lake, 'delete_space_prefix', purge)
     assert service.background_wipe_user_data('owner') is True
+    assert events[-3:] == ['lake_keys', 'gateway_ledger', 'completed']
     assert not any(path[0] == 'lake_upload_candidates' for path in store.rows)
     assert store.rows[('space_keys', 'owner')]['state'] == 'destroyed'
 

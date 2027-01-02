@@ -47,8 +47,16 @@ RECHECK_SKIP_DELAY = timedelta(minutes=15)
 RECHECK_MAX_PROBE_ATTEMPTS = 5
 RECHECK_STATUS_PENDING = 'pending'
 RECHECK_STATUS_CLEAN = 'clean'
+RECHECK_STATUS_EXPIRING = 'retained_expiring'
+RECHECK_STATUS_TTL_OFF = 'retained_ttl_off'
 RECHECK_STATUS_RESIDUAL = 'residual_found'
 RECHECK_STATUS_ERROR = 'probe_error'
+
+LEDGER_CURSOR_RESET = {
+    'gateway_ledger_wipe_cursor': firestore.DELETE_FIELD,
+    'post_delete_t7_ledger_cursor': firestore.DELETE_FIELD,
+}
+LEDGER_OPT_OUT = {'gateway_ledger_wipe_job_id': firestore.DELETE_FIELD, **LEDGER_CURSOR_RESET}
 
 
 def is_aware_datetime(value: Any) -> TypeGuard[datetime]:
@@ -150,6 +158,7 @@ def record_t0_recheck(
                     'post_delete_t7_status': RECHECK_STATUS_PENDING,
                     'post_delete_t7_due_at': due_at,
                     'post_delete_t7_attempts': 0,
+                    'post_delete_t7_ledger_cursor': firestore.DELETE_FIELD,
                     'post_delete_t7_pending_residual_since': firestore.DELETE_FIELD,
                 }
             )
@@ -212,8 +221,37 @@ def list_due_t7_rechecks(
     return [(doc.to_dict() or {}) | {'uid': doc.id} for doc in query.stream()]
 
 
+def is_ledger_wipe_job(data: dict[str, Any]) -> bool:
+    """An older writer may merge a new job over a cancelled job's opt-in."""
+    job_id = data.get('wipe_job_id')
+    return isinstance(job_id, str) and bool(job_id.strip()) and data.get('gateway_ledger_wipe_job_id') == job_id
+
+
+def matches_ledger_wipe(
+    data: dict[str, Any], expected: tuple[str, datetime] | None, expected_cursor: dict[str, Any] | None = None
+) -> bool:
+    """A T+7 probe cannot finish or reopen a different job or a later completion of the same job."""
+    if expected is None:
+        return not is_ledger_wipe_job(data)
+    job_id, completed_at = expected
+    return (
+        is_ledger_wipe_job(data)
+        and data.get('wipe_job_id') == job_id
+        and data.get('post_delete_t7_ledger_cursor') == expected_cursor
+        and data.get('wipe_completed_at') == completed_at
+        and data.get('post_delete_t7_status') == RECHECK_STATUS_PENDING
+    )
+
+
 def record_t7_recheck(
-    uid: str, check_result: dict[str, Any], *, firestore_client: Any = None, now: datetime | None = None
+    uid: str,
+    check_result: dict[str, Any],
+    *,
+    firestore_client: Any = None,
+    now: datetime | None = None,
+    expected_ledger_wipe: tuple[str, datetime] | None = None,
+    expected_ledger_cursor: dict[str, Any] | None = None,
+    ledger_progress: dict[str, Any] | None = None,
 ) -> str:
     """Persist the T+7 result. An unreadable store is retried later; leftovers re-run the wipe (the service)."""
     client = firestore_client if firestore_client is not None else get_data_plane_firestore_client()
@@ -229,20 +267,37 @@ def record_t7_recheck(
             return 'missing'
         data = snap.to_dict() or {}
         if data.get('wipe_status') != 'completed' or data.get('post_delete_t7_status') != RECHECK_STATUS_PENDING:
-            # The deletion was reopened: its next completion arms a fresh recheck.
-            transaction.update(doc_ref, {'post_delete_t7_due_at': firestore.DELETE_FIELD})
+            # A stale ledger worker must not write into the next generation, even to clear its schedule.
+            if expected_ledger_wipe is None:
+                transaction.update(doc_ref, {'post_delete_t7_due_at': firestore.DELETE_FIELD})
             return 'skipped'
+        if not matches_ledger_wipe(data, expected_ledger_wipe, expected_ledger_cursor):
+            return 'skipped'
+        if ledger_progress is not None and not residual and not probe_failed:
+            current_due = data.get('post_delete_t7_due_at')
+            if expected_ledger_wipe is None or (is_aware_datetime(current_due) and current_due > ts):
+                return 'skipped'
+            job_id, completed_at = expected_ledger_wipe
+            transaction.update(
+                doc_ref,
+                {
+                    'post_delete_t7_ledger_cursor': {**ledger_progress, 'job_id': job_id, 'completed_at': completed_at},
+                    'post_delete_t7_due_at': ts + RECHECK_SKIP_DELAY,
+                },
+            )
+            return RECHECK_STATUS_PENDING
         attempts = int(data.get('post_delete_t7_attempts') or 0) + 1
         if residual:
             status = RECHECK_STATUS_RESIDUAL
         elif not probe_failed:
-            status = RECHECK_STATUS_CLEAN
+            status = check_result.get('gateway_ledger_retention', RECHECK_STATUS_CLEAN)
         elif attempts >= RECHECK_MAX_PROBE_ATTEMPTS:
             status = RECHECK_STATUS_ERROR
         else:
             status = RECHECK_STATUS_PENDING
         patch: dict[str, Any] = {
             'post_delete_t7_check': check_result,
+            'post_delete_t7_ledger_cursor': firestore.DELETE_FIELD,
             'post_delete_t7_status': status,
             'post_delete_t7_attempts': attempts,
             'post_delete_t7_due_at': (

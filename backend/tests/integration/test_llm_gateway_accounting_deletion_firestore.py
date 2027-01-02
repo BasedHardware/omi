@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 from dataclasses import replace
+from datetime import datetime, timezone
 from uuid import uuid4
 
 from google.auth.credentials import AnonymousCredentials
@@ -123,7 +124,16 @@ def test_managed_spend_writer_refuses_deleted_account(client, monkeypatch):
 
 
 @pytest.mark.parametrize('status', [None, 'cancelled', 'billing_failed'])
-def test_allowed_unkeyed_encoding_matches_legacy_bytes(client, status):
+def test_allowed_unkeyed_encoding_matches_legacy_bytes(client, status, monkeypatch):
+    frozen = datetime(2026, 11, 26, 12, tzinfo=timezone.utc)
+
+    class Clock:
+        @staticmethod
+        def now(tz):
+            return frozen.astimezone(tz)
+
+    monkeypatch.setattr(ledger, 'datetime', Clock)
+    monkeypatch.delenv(ledger.ATTEMPTS_TTL_ENV, raising=False)
     uid = 'synthetic-owner'
     event = {
         'attempt_id': 'fixture:1',
@@ -149,6 +159,7 @@ def test_allowed_unkeyed_encoding_matches_legacy_bytes(client, status):
         )
 
     assert ledger.record_llm_gateway_attempt(event, firestore_client=client)
+    assert attempt.get().get(ledger.ATTEMPTS_TTL_FIELD) == frozen + ledger.ATTEMPTS_TTL
     expected = encoded_rows()
     attempt.delete()
     rollup.delete()

@@ -420,4 +420,6 @@ def test_main_refuses_expired_stamped_dates_without_querying_firestore(report, m
 
     assert exit_code == 2
     assert not called
-    assert '30-day TTL' in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert '30-day TTL' in error
+    assert 'may be missing for deleted accounts' in error
