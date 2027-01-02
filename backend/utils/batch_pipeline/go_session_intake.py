@@ -1,5 +1,6 @@
 """Submit decoded batches to the Go session log while preserving the Go ownership fence."""
 
+import asyncio
 from contextlib import suppress
 from dataclasses import replace
 from datetime import timezone
@@ -29,6 +30,7 @@ from config.go_routing import Decision
 from config.policy import BatchUnitPolicy, kill_switch
 from config.record_audio import record_identity
 from config.rollout_cohorts import valid_uid
+from database import rpc_deadline
 from database.batch_account_authority_schema import account_recording_policy_denies
 from database.batch_engine_pin import (
     EnginePin,
@@ -57,6 +59,7 @@ from utils.capture.batch_coverage import covered_response
 from utils.rollout.runtime_percent import warm_go_intake
 from utils.executors import db_executor, run_blocking, sync_executor
 from utils.observability import batch_rollout
+from utils.observability.sync_upload import log_ingest_failure
 from utils.sync import designed_refusal
 from utils.sync.admission_responses import privacy_blocked_response, sync_content_in_progress_response
 from utils.sync.legacy_dark import LegacySyncMode
@@ -153,6 +156,7 @@ def owner_pin(uid, store=None):
 
     if store is None:
         store = _default_pin_store()
+    rpc_deadline.bind_firestore_client(store.client)
     snapshot = owner_reference(store, uid).get(timeout=2, retry=None)
     return read_pin(snapshot.to_dict() or {})
 
@@ -200,14 +204,16 @@ async def admission_pin(uid, store=None, *, record_owner=None):
         await warm_go_intake()
     if not step0 and not (production_session_cohort() and valid_uid(uid) and external_intake_open()):
         return PYTHON_PIN
+    started = asyncio.get_running_loop().time()
     try:
         pin = await run_blocking(db_executor, _limited_owner_pin, uid, store)
     except GoAdmissionUnavailable:
         raise
-    except Exception:
+    except Exception as error:
         # Outside the bucket a failed read only loses routing. The Python owner fence still refuses a Go owner.
         if step0 or external_bucket_contains(uid):
-            raise
+            log_ingest_failure(logger, error, started)
+            raise GoAdmissionUnavailable('Go Batch owner pin unreadable') from None
         logger.warning('event=go_pin_read outcome=error served=python_fence')
         return PYTHON_PIN
     if go_decision(uid, pin.engine) is not Decision.FINISH_HANDBACK:

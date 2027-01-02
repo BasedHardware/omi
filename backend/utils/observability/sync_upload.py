@@ -2,12 +2,14 @@
 
 import asyncio
 import traceback
+from itertools import chain
 
 from prometheus_client import Counter, Histogram
 from starlette.datastructures import Headers
 
 from config.request_clock import bounded_hold_state, parse_upload_age_ms, recovered_label
 from utils.observability.fleet import record_upload
+from utils.other.list_budget import ListReadBudgetExhausted
 from utils.sync.capture_end import parse_trace
 
 UPLOAD_PATHS = frozenset({'/v1/sync-local-files', '/v2/sync-local-files'})
@@ -114,17 +116,30 @@ class SyncUploadMetricsMiddleware:
 def log_ingest_failure(logger, error: Exception, intake_started: float) -> None:
     """Identify the deepest backend call site without rendering arguments, source or exception text."""
     operation = 'sync_local_files_v2'
+    rpc = ''
     started = intake_started
-    for frame, line in traceback.walk_tb(error.__traceback__):
+    frames = traceback.walk_tb(error.__traceback__)
+    if isinstance(error, ListReadBudgetExhausted) and error.__cause__ is not None:
+        # The read budget translates DeadlineExceeded. Only its cause retains the GAPIC frame.
+        frames = chain(frames, traceback.walk_tb(error.__cause__.__traceback__))
+    for frame, line in frames:
         module = frame.f_globals.get('__name__', '')
         if module == 'utils.executors' and frame.f_code.co_name == 'run_blocking':
             # Includes executor queue time. Outside an offload, report elapsed intake time.
             started = frame.f_locals.get('blocking_started', started)
+        elif module == 'database.rpc_deadline':
+            # Only the GAPIC wrapper closes over a method from the fixed Firestore method list.
+            if frame.f_code.co_qualname == '_bounded_gapic.<locals>.bounded':
+                rpc = f" rpc={frame.f_locals['name']}"
+        elif module in ('database.firestore_document_probe', 'database.firestore_read_scope'):
+            # SDK read instrumentation wraps DocumentReference.get below the application caller.
+            continue
         elif module.startswith(('database.', 'utils.', 'routers.')):
             operation = f'{module}.{frame.f_code.co_name}:{line}'
     logger.error(
-        'event=sync_ingest outcome=failed exception_type=%s operation=%s elapsed_ms=%d',
+        'event=sync_ingest outcome=failed exception_type=%s operation=%s%s elapsed_ms=%d',
         type(error).__name__,
         operation,
+        rpc,
         int((asyncio.get_running_loop().time() - started) * 1000),
     )
