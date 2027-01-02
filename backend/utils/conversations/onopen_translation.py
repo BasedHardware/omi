@@ -8,6 +8,7 @@ import hmac
 import json
 import os
 import time
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any, Callable
 
@@ -98,6 +99,9 @@ def translate_open_page(
 ) -> tuple[dict[str, Any], str, str | None]:
     """Return the same detail shape, a status, and an optional signed cursor."""
     config = resolve_ondemand_config()
+    # Listen also serves detail reads. Its longer live batch timeout must not
+    # extend the detail scan, reservation or provider timeout.
+    config = replace(config, deadline_seconds=min(config.deadline_seconds, 3.0))
     if not config.onopen_enabled:
         return conversation, 'unavailable', None
     if not _translatable(uid, conversation):
