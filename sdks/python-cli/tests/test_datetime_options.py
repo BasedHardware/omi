@@ -69,10 +69,23 @@ def test_datetime_option_reaches_api(
     assert route.call_count == 1
     request = route.calls.last.request
     actual = request.url.params[field] if method == "GET" else json.loads(request.content)[field]
+    if option == "--end-date" and value == "2026-09-08":
+        expected = "2026-09-08T23:59:59.999999"
     if "from-segments" in args and "+" not in expected and "-" not in expected[10:]:
         # from-segments rejects offset-free timestamps, so naive input is sent as UTC.
         expected += "+00:00"
     assert actual == expected
+
+
+@pytest.mark.parametrize("resource,path", [("conversation", "conversations"), ("action-item", "action-items")])
+def test_one_day_range_covers_that_day(authed_profile, respx_mock, cli_runner, resource, path):
+    route = respx_mock.get(f"/v1/dev/user/{path}").respond(json=[])
+    day = ["--start-date", "2026-09-08", "--end-date", "2026-09-08"]
+    result = cli_runner.invoke(app, ["--json", resource, "list", *day])
+    assert result.exit_code == 0, result.output
+    params = route.calls.last.request.url.params
+    assert params["start_date"] == "2026-09-08T00:00:00"
+    assert params["end_date"] == "2026-09-08T23:59:59.999999"
 
 
 @pytest.mark.parametrize("option,field", [("--started-at", "started_at"), ("--finished-at", "finished_at")])

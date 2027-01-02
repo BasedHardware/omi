@@ -12,7 +12,7 @@ import typer
 from rich.markup import escape
 
 from omi_cli.client import path_segment
-from omi_cli.datetime_options import ISO_DATETIME_FORMATS, as_utc
+from omi_cli.datetime_options import ISO_DATETIME_FORMATS, EndDate, as_utc
 from omi_cli.errors import UsageError
 from omi_cli.json_input import load_json_input
 from omi_cli.models import CONVERSATION_TEXT_MAX_LENGTH, CONVERSATION_TITLE_MAX_LENGTH, ConversationTextSource
@@ -67,7 +67,7 @@ def list_conversations(
         None, "--start-date", formats=ISO_DATETIME_FORMATS, help="ISO datetime lower bound."
     ),
     end_date: Optional[datetime] = typer.Option(
-        None, "--end-date", formats=ISO_DATETIME_FORMATS, help="ISO datetime upper bound."
+        None, "--end-date", click_type=EndDate(), help="ISO datetime upper bound; a date covers the whole day."
     ),
     categories: Optional[str] = typer.Option(None, "--categories", help="Comma-separated category filter."),
     include_transcript: bool = typer.Option(False, "--include-transcript", help="Include transcript_segments."),
