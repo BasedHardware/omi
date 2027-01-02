@@ -311,6 +311,7 @@ class BaseBatchAudioWriter {
     private(set) var currentFrames: Int64 = 0
     private var lastFsyncMs: Int64 = 0
     private var storageFull = false
+    private var lastLoss: String?
     private var recovered = false
     private var closeSyncFailed = false
 
@@ -347,6 +348,26 @@ class BaseBatchAudioWriter {
 
     // MARK: - Primitives (on `queue`)
 
+    // A failure describes the missing interval, never a same-named, recoverable part.
+    // Coalesce a continuous outage instead of writing a marker for every BLE packet.
+    private func recordLoss(_ dir: URL, _ fileName: String, _ nowMs: Int64, diskFull: Bool) {
+        let code = diskFull ? "disk_full" : "writer_open_failed"
+        let owner = UserDefaults.standard.string(forKey: "flutter.uid") ?? ""
+        let key = owner + ":" + code
+        guard lastLoss != key else { return }
+        let marker: [String: Any] = [
+            "schema_version": 1, "state": "lost", "reason": diskFull ? "diskFull" : "fileMissing",
+            "loss_code": code, "owner_uid": owner, "lost_at_ms": nowMs, "file_path": fileName
+        ]
+        do {
+            let target = dir.appendingPathComponent(fileName + ".\(nowMs).lost.json")
+            try SafeJSON.data(withJSONObject: marker).write(to: target, options: .atomic)
+            lastLoss = key
+        } catch {
+            NSLog("[\(tag)] could not persist capture loss: \(code)")
+        }
+    }
+
     /// Open `fileName` (a `.bin.part` name produced by the subclass) inside `dirPath`
     /// for appending. Returns false when storage is low (guard engaged) or the open
     /// fails — the caller drops the frames.
@@ -369,6 +390,7 @@ class BaseBatchAudioWriter {
                 setStorageFullFlag(true)
                 storageFull = true
             }
+            recordLoss(dir, fileName, nowMs, diskFull: true)
             return false
         }
         if storageFull {
@@ -380,9 +402,11 @@ class BaseBatchAudioWriter {
         // Reserve a new cut exclusively. A stale part belongs to recovery.
         let fd = Darwin.open(url.path, O_WRONLY | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR)
         guard fd >= 0 else {
+            recordLoss(dir, fileName, nowMs, diskFull: errno == ENOSPC)
             NSLog("[\(tag)] open failed for \(fileName)")
             return false
         }
+        lastLoss = nil
         fileHandle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         currentURL = url
         currentStartSec = startSec

@@ -13,11 +13,9 @@ import 'package:omi/utils/share_omi_for_mac.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:omi/backend/http/api/announcements.dart';
-import 'package:omi/backend/preferences.dart';
 import 'package:omi/pages/activity/activity_log_page.dart';
 import 'package:omi/pages/announcements/changelog_sheet.dart';
 import 'package:omi/pages/conversations/auto_sync_page.dart';
-import 'package:omi/pages/conversations/sync_page.dart';
 import 'package:omi/pages/goals/goals_page.dart';
 import 'package:omi/pages/memories/page.dart';
 import 'package:omi/pages/payments/payments_page.dart';
@@ -90,8 +88,7 @@ Future<void> openSettingsDestination(BuildContext context, SettingsDestination d
         await routeToPage(context, const UsagePage());
       }
     case SettingsDestination.offlineSync:
-      final page = SharedPreferencesUtil().deviceSupportsMultiFileSync ? const AutoSyncPage() : const SyncPage();
-      await routeToPage(context, page);
+      await routeToPage(context, const AutoSyncPage());
     case SettingsDestination.device:
       await routeToPage(context, const DeviceSettings());
     case SettingsDestination.integrations:

@@ -1,3 +1,4 @@
+import 'package:omi/services/wals/audio_backlog.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_derived_views.dart';
@@ -91,37 +92,16 @@ class SyncPipelineAmounts {
       SyncPipelineAmounts.fromPending(pendingWorkRows(wals, nowSeconds: nowSeconds));
 
   factory SyncPipelineAmounts.fromPending(Iterable<Wal> wals) {
-    var onDeviceSeconds = 0, onDeviceBytes = 0, onPhoneSeconds = 0, processingSeconds = 0, checkingSeconds = 0;
-    var uploadedCount = 0, allowanceHeldCount = 0, allowanceHeldSeconds = 0;
-    for (final w in wals) {
-      final seconds = w.seconds > 0 ? w.seconds : 0;
-      if (w.status == WalStatus.uploaded) {
-        processingSeconds += seconds;
-        uploadedCount++;
-        if (w.allowanceHeldByServer) {
-          allowanceHeldCount++;
-          allowanceHeldSeconds += seconds;
-        }
-      } else if (w.status == WalStatus.miss && walIsSyncable(w)) {
-        if (walIsOnDevice(w)) {
-          onDeviceSeconds += seconds;
-          final remaining = w.storageTotalBytes - w.storageOffset;
-          if (remaining > 0) onDeviceBytes += remaining;
-        } else {
-          onPhoneSeconds += seconds;
-          if (walIsConversationCopy(w)) checkingSeconds += seconds;
-        }
-      }
-    }
+    final backlog = AudioBacklog.fromWals(wals, now: DateTime.now().millisecondsSinceEpoch ~/ 1000, legacy: true);
     return SyncPipelineAmounts(
-      onDeviceSeconds: onDeviceSeconds,
-      onDeviceBytes: onDeviceBytes,
-      onPhoneSeconds: onPhoneSeconds,
-      processingSeconds: processingSeconds,
-      checkingSeconds: checkingSeconds,
-      uploadedCount: uploadedCount,
-      allowanceHeldCount: allowanceHeldCount,
-      allowanceHeldSeconds: allowanceHeldSeconds,
+      onDeviceSeconds: backlog.deviceSeconds,
+      onDeviceBytes: backlog.deviceBytes,
+      onPhoneSeconds: backlog.phoneSeconds + backlog.copySeconds,
+      processingSeconds: backlog.uploadedSeconds,
+      checkingSeconds: backlog.copySeconds,
+      uploadedCount: backlog.uploadedCount,
+      allowanceHeldCount: backlog.allowanceHeldCount,
+      allowanceHeldSeconds: backlog.allowanceHeldSeconds,
     );
   }
 

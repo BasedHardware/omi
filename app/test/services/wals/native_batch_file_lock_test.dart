@@ -4,12 +4,38 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
+import 'package:omi/services/wals/custody_legacy_projection.dart';
+import 'package:omi/services/wals/custody_state_machine.dart';
 import 'package:omi/services/wals/native_batch_file_lock.dart';
 import 'package:omi/services/wals/wal.dart';
 
 import '../../support/android_batch_journal_fixtures.dart';
 
 void main() {
+  for (final match in [true, false]) {
+    test('journal verifies current bytes before folding native job (match=$match)', () async {
+      final fixture = loadAndroidHandoverFixtures()['opus_fs160_persisted_job']!;
+      final directory = await Directory.systemTemp.createTemp('native-journal-fold-');
+      addTearDown(() => directory.delete(recursive: true));
+      final digest = sha256.convert(match ? fixture.expectedCompleteAudioBytes : [42]).toString();
+      await fixture.writeTo(directory, journalOverrides: {
+        'custody': {
+          'schema_version': 1,
+          'state': 'waitingServer',
+          'reason': 'contentInProgress',
+          'job_id': 'native-poll',
+          'next_attempt_at_ms': 2001,
+          'sha256': digest
+        },
+      });
+      final row = (await MobileBatchBuffer.recover(directory, [])).single;
+      expect(row.jobId, match ? 'native-poll' : null);
+      expect(row.status, match ? WalStatus.uploaded : WalStatus.miss);
+      expect(custodyOfWal(row).reason, match ? CustodyReason.contentInProgress : null);
+      expect(row.audioEvidence, isNull);
+    });
+  }
+
   test('native completion survives journal recovery without a new upload', () async {
     final fixture = loadAndroidHandoverFixtures()['opus_fs160_persisted_job']!;
     final directory = await Directory.systemTemp.createTemp('native-batch-completed-');

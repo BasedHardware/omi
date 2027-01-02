@@ -7,6 +7,7 @@
 // decodes as the wrong codec (still HTTP 200), so naming schemes here must
 // stay in sync with backend/utils/sync (CUSTODY.md).
 import 'custody_index.dart';
+import 'custody_state_machine.dart';
 import 'dart:math';
 import 'dart:convert';
 import 'package:omi/services/wals/wal_ring_position.dart';
@@ -313,6 +314,8 @@ class Wal implements CustodyIndexRow {
     if (value != WalStatus.miss) {
       _autoJobRetryAt = 0;
       _recordWaitCopy = false;
+      _recordWaitReason = null;
+      _recordWaitNextAttempt = null;
       _recordWaitLongAnswers = 0;
       _recordWaitUntil = 0;
     }
@@ -519,6 +522,17 @@ class Wal implements CustodyIndexRow {
   set isSyncing(bool value) {
     if (_isSyncing == value) return;
     _isSyncing = value;
+    if (!value) _sending = null;
+    _viewChanged();
+  }
+
+  // A dispatch lease lives only as long as this uploader. On process death
+  // the durable pre-dispatch state resumes, including any prior refusal.
+  CustodyRow? _sending;
+  CustodyRow? get sendingCustody => _sending;
+  void beginSending(CustodyRow row) {
+    if (!isSyncing || row.state != CustodyState.sending) return;
+    _sending = row;
     _viewChanged();
   }
 
@@ -1029,7 +1043,12 @@ class Wal implements CustodyIndexRow {
           _audioEvidence == null && conversationId != null && uploadedAt == 0 && !_speechDetectedNoText);
 
   /// A failed job can leave uploadedAt set before text coverage later stamps syncedAt.
-  bool get needsAudioProofForCleanup => _audioEvidence != WalAudioEvidence.serverAudio || _custodyDigest?.length != 64;
+  bool get needsAudioProofForCleanup =>
+      _status != WalStatus.synced ||
+      _syncedAt <= 0 ||
+      _audioEvidence != WalAudioEvidence.serverAudio ||
+      !isCustodyDigest(_custodyDigest) ||
+      (_fileSha256 != null && _fileSha256 != _custodyDigest);
 
   bool _keptForTranscriptRecovery;
   bool get keptForTranscriptRecovery => _keptForTranscriptRecovery;
@@ -1053,12 +1072,11 @@ class Wal implements CustodyIndexRow {
     _changed();
   }
 
-  /// The server's last answer to this recording's upload was `record_capture_pending`:
-  /// its own record of the conversation holds the audio and it will not take the
-  /// phone copy until it can prove nothing is missing. The recording is then shown
-  /// as a backup copy being checked, never as waiting its turn. Any other answer, an
-  /// acceptance or a status change clears it. Display only: custody, deletion and
-  /// retention never read it.
+  /// Keep the legacy copy bit and deadline for older readers. Neither proves storage.
+  int? _recordWaitNextAttempt;
+  int? get recordWaitNextAttempt => _recordWaitNextAttempt;
+  CustodyReason? _recordWaitReason;
+  CustodyReason? get recordWaitReason => _recordWaitReason;
   bool _recordWaitCopy;
   bool get recordWaitCopy => _recordWaitCopy;
 
@@ -1079,6 +1097,8 @@ class Wal implements CustodyIndexRow {
   void noteRecordWait({
     required int nowSeconds,
     required bool longestServerHint,
+    CustodyReason? reason,
+    int? retryAt,
   }) {
     // The count only has to tell "past the third"; capping it keeps a recording refused for
     // weeks from rewriting its row on every answer.
@@ -1088,8 +1108,17 @@ class Wal implements CustodyIndexRow {
             ? _recordWaitLongAnswers
             : _recordWaitLongAnswers + 1);
     final until = longAnswers > walRecordWaitLongAfterAnswers ? nowSeconds + walRecordWaitLongSeconds : 0;
-    if (_recordWaitCopy && longAnswers == _recordWaitLongAnswers && until == _recordWaitUntil) return;
+    final next = retryAt == null ? null : max(until, retryAt);
+    if (_recordWaitCopy &&
+        _recordWaitNextAttempt == next &&
+        _recordWaitReason == reason &&
+        longAnswers == _recordWaitLongAnswers &&
+        until == _recordWaitUntil) {
+      return;
+    }
     _changing();
+    _recordWaitNextAttempt = next;
+    _recordWaitReason = reason;
     _recordWaitCopy = true;
     _recordWaitLongAnswers = longAnswers;
     _recordWaitUntil = until;
@@ -1100,6 +1129,8 @@ class Wal implements CustodyIndexRow {
     if (!_recordWaitCopy && _recordWaitLongAnswers == 0 && _recordWaitUntil == 0) return;
     _changing();
     _recordWaitCopy = false;
+    _recordWaitReason = null;
+    _recordWaitNextAttempt = null;
     _recordWaitLongAnswers = 0;
     _recordWaitUntil = 0;
     _changed();
@@ -1385,6 +1416,8 @@ class Wal implements CustodyIndexRow {
     bool keptForTranscriptRecovery = false,
     String? clockRun,
     bool recordWaitCopy = false,
+    CustodyReason? recordWaitReason,
+    int? recordWaitNextAttempt,
     int recordWaitLongAnswers = 0,
     int recordWaitUntil = 0,
     String? uploadRejectionReason,
@@ -1455,6 +1488,8 @@ class Wal implements CustodyIndexRow {
         _custodyDigest = custodyDigest,
         _keptForTranscriptRecovery = keptForTranscriptRecovery,
         _clockRun = clockRun,
+        _recordWaitNextAttempt = status == WalStatus.miss && recordWaitCopy ? recordWaitNextAttempt : null,
+        _recordWaitReason = status == WalStatus.miss && recordWaitCopy ? recordWaitReason : null,
         _recordWaitCopy = status == WalStatus.miss && recordWaitCopy,
         _recordWaitLongAnswers =
             status == WalStatus.miss && recordWaitCopy && recordWaitLongAnswers > 0 ? recordWaitLongAnswers : 0,
@@ -1466,6 +1501,13 @@ class Wal implements CustodyIndexRow {
         _clockRecoveryValidBatches = clockRecoveryValidBatches,
         data = data ?? [] {
     frameSize = codec.getFrameSize();
+    // Native 409s can carry a pollable job. Keep its deadline across restart
+    // without making the file eligible for another upload.
+    if (status == WalStatus.uploaded && jobId != null && recordWaitReason == CustodyReason.contentInProgress) {
+      _recordWaitCopy = true;
+      _recordWaitReason = recordWaitReason;
+      _recordWaitNextAttempt = recordWaitNextAttempt;
+    }
   }
 
   factory Wal.fromJson(Map<String, dynamic> json) {
@@ -1557,6 +1599,8 @@ class Wal implements CustodyIndexRow {
       custodyDigest: json['custody_sha256'] is String ? json['custody_sha256'] as String : null,
       keptForTranscriptRecovery: json['kept_for_transcript_recovery'] == true,
       clockRun: json['clock_run'] as String?,
+      recordWaitNextAttempt: json['record_wait_next_attempt'] is int ? json['record_wait_next_attempt'] : null,
+      recordWaitReason: CustodyReason.parse(json['record_wait_reason']),
       recordWaitCopy: json['record_wait_copy'] == true,
       recordWaitLongAnswers: json['record_wait_long_answers'] is int ? json['record_wait_long_answers'] as int : 0,
       recordWaitUntil: json['record_wait_until'] is int ? json['record_wait_until'] as int : 0,
@@ -1655,6 +1699,8 @@ class Wal implements CustodyIndexRow {
       if (keptForTranscriptRecovery) 'kept_for_transcript_recovery': true,
       if (clockRun != null) 'clock_run': clockRun,
       if (recordWaitCopy) 'record_wait_copy': true,
+      if (recordWaitNextAttempt != null) 'record_wait_next_attempt': recordWaitNextAttempt,
+      if (recordWaitReason != null) 'record_wait_reason': recordWaitReason!.name,
       if (recordWaitLongAnswers > 0) 'record_wait_long_answers': recordWaitLongAnswers,
       if (recordWaitUntil > 0) 'record_wait_until': recordWaitUntil,
       if (uploadRejectionReason != null) 'upload_rejection_reason': uploadRejectionReason,
@@ -1749,6 +1795,8 @@ class Wal implements CustodyIndexRow {
     h = _mixFingerprint(h, keptForTranscriptRecovery ? 1 : 0);
     h = _mixFingerprint(h, clockRun?.hashCode ?? 0);
     h = _mixFingerprint(h, recordWaitCopy ? 1 : 0);
+    h = _mixFingerprint(h, recordWaitNextAttempt ?? 0);
+    h = _mixFingerprint(h, recordWaitReason?.hashCode ?? 0);
     h = _mixFingerprint(h, recordWaitLongAnswers);
     h = _mixFingerprint(h, recordWaitUntil);
     h = _mixFingerprint(h, uploadRejectionReason?.hashCode ?? 0);

@@ -15,7 +15,6 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/activity/activity_log_page.dart';
 import 'package:omi/pages/conversations/auto_sync_page.dart';
-import 'package:omi/pages/conversations/sync_page.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/user_provider.dart';
@@ -101,6 +100,8 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   int get readyRingSeconds => 0;
   @override
   bool get isLoadingWals => false;
+  @override
+  ({int seconds, int bytes})? get freshRingBacklog => null;
   @override
   bool get syncCompleted => false;
   @override
@@ -207,14 +208,13 @@ Future<void> _tapRow(WidgetTester tester) async {
 
 final _l = lookupAppLocalizations(const Locale('en'));
 
-void _expectOpened(bool multi) {
-  expect(find.byType(multi ? AutoSyncPage : SyncPage), findsOneWidget);
+void _expectOpened() {
+  expect(find.byType(AutoSyncPage), findsOneWidget);
   expect(find.text(_l.connectDeviceForOfflineSync), findsNothing);
 }
 
 void _expectGated() {
   expect(find.byType(AutoSyncPage), findsNothing);
-  expect(find.byType(SyncPage), findsNothing);
   expect(find.text(_l.connectDeviceForOfflineSync), findsOneWidget);
 }
 
@@ -254,7 +254,7 @@ void main() {
         final pendant = _pendant();
         await _openActivity(tester, _Sync(phoneFirst ? [phone, pendant] : [pendant, phone]), multi: multi);
         await _tapRow(tester);
-        _expectOpened(multi);
+        _expectOpened();
         expect(find.text(_l.tryAgain), findsWidgets);
       });
     }
@@ -262,13 +262,13 @@ void main() {
     testWidgets('$layout: a failed phone file alone opens Sync', (tester) async {
       await _openActivity(tester, _Sync([_phone()]), multi: multi);
       await _tapRow(tester);
-      _expectOpened(multi);
+      _expectOpened();
     });
 
     testWidgets('$layout: a connected pendant opens Sync with mixed work', (tester) async {
       await _openActivity(tester, _Sync([_pendant(), _phone()]), multi: multi, connected: true);
       await _tapRow(tester);
-      _expectOpened(multi);
+      _expectOpened();
     });
   }
 

@@ -20,11 +20,15 @@ import 'package:omi/utils/other/temp.dart';
 /// A recording the owner kept on this phone for their own upload ([HeldOnPhone]) is never
 /// "all synced": it reads as saved on this phone once its file is confirmed, and makes no claim
 /// before that.
-String idleSyncTitle(SyncProvider sync, AppLocalizations l, {HeldOnPhone? held}) {
+/// [synced] is the custody answer: without it the page never claims that everything is synced (SCA-11884).
+String idleSyncTitle(SyncProvider sync, AppLocalizations l, {required bool synced, HeldOnPhone? held}) {
   if (held != null && held.unresolved) return l.syncCardNoNewRecordings;
   final heldSeconds = held?.availableSeconds;
   if (heldSeconds != null) return heldOnPhoneTitle(heldSeconds, l);
-  return sync.hasPhoneOnlyPending || sync.derivedWals.hasPhoneKeptWaiting || sync.uploadedWals.any((w) => w.serverHeld)
+  return !synced ||
+          sync.hasPhoneOnlyPending ||
+          sync.derivedWals.hasPhoneKeptWaiting ||
+          sync.uploadedWals.any((w) => w.serverHeld)
       ? l.syncCardNoNewRecordings
       : l.syncCardAllBackedUp;
 }

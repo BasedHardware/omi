@@ -1,3 +1,4 @@
+import 'package:omi/services/wals/audio_backlog.dart';
 import 'dart:math';
 
 import 'package:omi/backend/schema/conversation.dart';
@@ -20,24 +21,26 @@ typedef DeviceCatchUpLocal = ({
   String targetIds,
 });
 
-DeviceCatchUpLocal deviceCatchUpLocal(List<Wal> wals, {DateTime? now, bool alreadyCollapsed = false}) {
+DeviceCatchUpLocal deviceCatchUpLocal(List<Wal> wals,
+    {DateTime? now, bool alreadyCollapsed = false, AudioBacklog? backlog}) {
   final nowSeconds = (now ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000;
   final minute = nowSeconds ~/ 60;
   // Sync progress notifies with the same list instance (the provider swaps it on
   // status changes), so an identity+length memo keeps a per-chunk tick from
   // rescanning recording history on the UI isolate.
   final memo = _catchUpMemo[wals];
-  if (memo != null && memo.$1 == wals.length && memo.$2 == minute && (memo.$4 == null || nowSeconds < memo.$4!)) {
+  if (memo != null &&
+      identical(memo.$5, backlog) &&
+      memo.$1 == wals.length &&
+      memo.$2 == minute &&
+      (memo.$4 == null || nowSeconds < memo.$4!)) {
     return memo.$3;
   }
   // Exactly the rows On the Way lists, so the card can never open an empty page:
   // terminal recordings belong to the bell, a lagging device twin is hidden, and
   // a drain's copied pieces fold into their source.
   final rows = alreadyCollapsed ? wals : pendingWorkRows(wals, nowSeconds: nowSeconds);
-  var onDeviceSeconds = 0;
-  var onPhoneSeconds = 0;
-  var pendingSeconds = 0;
-  var checkingSeconds = 0;
+  final amounts = backlog ?? AudioBacklog.fromWals(rows, now: nowSeconds, legacy: true);
   // Only the most recent pending day reaches the span: keep the pieces ending on or after the
   // midnight before the latest end, as epoch seconds, instead of dating and sorting all history.
   var spans = <(int, int)>[];
@@ -55,18 +58,7 @@ DeviceCatchUpLocal deviceCatchUpLocal(List<Wal> wals, {DateTime? now, bool alrea
     if (w.seconds <= 0) continue;
     // A copy of a conversation the server already created is being checked, not
     // catching up: it gets its own calm figure and never inflates the tile.
-    if (walIsConversationCopy(w)) {
-      checkingSeconds += w.seconds;
-      continue;
-    }
-    pendingSeconds += w.seconds;
-    if (walIsOnDevice(w)) {
-      onDeviceSeconds += w.seconds;
-    } else if (w.status == WalStatus.miss) {
-      // Recorded on the phone, waiting for its upload: the device card says
-      // where the backlog sits instead of reading 0s while hours are queued.
-      onPhoneSeconds += w.seconds;
-    }
+    if (walIsConversationCopy(w) || (w.storage == WalStorage.sdcard && w.fileNum == -1)) continue;
     if (w.timerStart <= 0) continue;
     // The kill switch restores the legacy total; its date span still excludes
     // historical handles without a recent wait, as it did before the cap.
@@ -98,21 +90,21 @@ DeviceCatchUpLocal deviceCatchUpLocal(List<Wal> wals, {DateTime? now, bool alrea
   final (start, end) = pendingCatchUpSpan([for (final (from, to) in spans) (at(from), at(to))]);
   final targets = ids.toList()..sort();
   final result = (
-    onDeviceSeconds: onDeviceSeconds,
-    onPhoneSeconds: onPhoneSeconds,
-    pendingSeconds: pendingSeconds,
-    checkingSeconds: checkingSeconds,
-    hasPending: hasPending,
+    onDeviceSeconds: amounts.deviceSeconds,
+    onPhoneSeconds: amounts.phoneSeconds,
+    pendingSeconds: amounts.deviceSeconds + amounts.phoneSeconds + (backlog == null ? amounts.uploadedSeconds : 0),
+    checkingSeconds: backlog?.checkingSeconds ?? amounts.copySeconds,
+    hasPending: hasPending || amounts.deviceSeconds > 0,
     hasUploaded: hasUploaded,
     start: start,
     end: end,
     targetIds: targets.join('\n'),
   );
-  _catchUpMemo[wals] = (wals.length, minute, result, expiresAt);
+  _catchUpMemo[wals] = (wals.length, minute, result, expiresAt, backlog);
   return result;
 }
 
-final Expando<(int, int, DeviceCatchUpLocal, int?)> _catchUpMemo = Expando('deviceCatchUpLocal');
+final Expando<(int, int, DeviceCatchUpLocal, int?, AudioBacklog?)> _catchUpMemo = Expando('deviceCatchUpLocal');
 
 /// One contiguous pending run on the most recent pending day. Inventory and
 /// target totals still include historical work; a gap is never called audio.

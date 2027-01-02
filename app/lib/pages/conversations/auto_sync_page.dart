@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
@@ -21,14 +23,18 @@ import 'package:omi/pages/conversations/widgets/device_download_meter.dart';
 import 'package:omi/pages/conversations/widgets/device_storage_card.dart';
 import 'package:omi/pages/conversations/widgets/offline_sync_storage_sheet.dart';
 import 'package:omi/pages/conversations/widgets/storage_clear_flow.dart';
-import 'package:omi/pages/conversations/widgets/sync_details_sheet.dart';
+import 'package:omi/pages/conversations/sync_custody_view_model.dart';
 import 'package:omi/pages/conversations/widgets/sync_step_bar.dart';
 import 'package:omi/pages/on_device/on_device_queue_banner.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/wals.dart';
+import 'package:omi/services/wals/custody_state_machine.dart';
+import 'package:omi/services/wals/audio_backlog.dart';
 import 'package:omi/services/wals/device_capture_clock.dart' show deviceCaptureFutureToleranceSeconds;
+import 'package:omi/services/wals/raw_audio_export.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/audio/wav_bytes.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
@@ -46,6 +52,7 @@ import 'package:omi/pages/conversations/wal_delete_confirmation.dart';
 import 'package:omi/pages/held_audio/held_audio_cards.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
 
+/// Offline Sync, the one page for every device and for phone recordings.
 class AutoSyncPage extends StatefulWidget {
   const AutoSyncPage({super.key});
 
@@ -57,7 +64,7 @@ class AutoSyncPage extends StatefulWidget {
   State<AutoSyncPage> createState() => _AutoSyncPageState();
 }
 
-class _AutoSyncPageState extends State<AutoSyncPage> {
+class _AutoSyncPageState extends State<AutoSyncPage> with WidgetsBindingObserver {
   // Two tabs: what still has to sync (including recordings that need the
   // user), and what already has. Landing on To sync shows the small actionable
   // set; the list below is sliver-lazy, so Synced is safe with thousands.
@@ -68,20 +75,58 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      final syncProvider = context.read<SyncProvider>();
-      final deviceProvider = context.read<DeviceProvider>();
-      // Discover offline recordings straight from the device so they list here
-      // even when auto-sync is off (device discovery otherwise only runs as the
-      // first step of a full sync). Falls back to the cached list on failure.
-      // Run BLE reads sequentially — this and the storage-usage read below both
-      // hit the same device and would otherwise contend on the GATT link.
-      await syncProvider.discoverDeviceWals(firmwareVersion: deviceProvider.currentFirmwareVersion);
-      await deviceProvider.refreshRingStorageStatus();
+      await _readDevice();
       await RecordingTransferCoordinator.instance.wake(WakeTrigger.foregrounded);
     });
     _held.addListener(_heldChanged);
+    _syncFreshness();
   }
+
+  /// The recordings on this phone were read at least once since the page opened.
+  bool _listed = false;
+  bool _reading = false;
+  Timer? _freshness;
+
+  /// Discovers offline recordings straight from the device so they list here even when auto-sync is
+  /// off (discovery otherwise only runs as the first step of a full sync). Falls back to the cached
+  /// list on failure. The BLE reads run one after the other: both use the same device link.
+  Future<void> _readDevice() async {
+    if (_reading || !mounted) return;
+    _reading = true;
+    final sync = context.read<SyncProvider>(), device = context.read<DeviceProvider>();
+    try {
+      await sync.discoverDeviceWals(firmwareVersion: device.currentFirmwareVersion);
+      if (mounted && !_listed) setState(() => _listed = true);
+      await device.refreshRingStorageStatus();
+    } finally {
+      _reading = false;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => _syncFreshness();
+
+  /// A ring reading goes stale without any event, so while the page is in front it is checked every
+  /// 30 s: a stale one stops counting at once and a connected Omi is read again.
+  void _syncFreshness() {
+    _freshness?.cancel();
+    _freshness = null;
+    if ((WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) != AppLifecycleState.resumed) return;
+    _freshness = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (!_ring(context.read<DeviceProvider>().currentFirmwareVersion)) return;
+      if (_pendantUnknown && context.read<DeviceProvider>().isConnected) unawaited(_readDevice());
+      setState(() {});
+    });
+  }
+
+  /// Whether this account's Omi keeps a ring, connected or not.
+  static bool _ring(String firmware) => WalSyncs.isRingBufferFirmware(
+      WalSyncs.resolveDiscoveryFirmware(firmware, SharedPreferencesUtil().accountSavedDevice.firmwareRevision));
+
+  bool _pendantUnknown = false;
+  AudioBacklog? _custodyView;
 
   // Held recordings: confirmed on this phone, read only, before the page says so.
   final _held = HeldOnPhone();
@@ -93,6 +138,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _freshness?.cancel();
     _held.dispose();
     super.dispose();
   }
@@ -103,7 +150,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       builder: (context, syncProvider, _) {
         // Only what this page shows: a battery or connection tick on the device rebuilds nothing.
         final (ringFirmware, ringStatus) = context.select((DeviceProvider d) {
-          final ring = WalSyncs.isRingBufferFirmware(d.currentFirmwareVersion);
+          final ring = _ring(d.currentFirmwareVersion);
           return (ring, ring ? d.ringStatus : null);
         });
         _held.watch(syncProvider.derivedWals);
@@ -111,7 +158,20 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         final history = syncProvider.syncedHistory;
         // An account whose recordings are all older history has no warm row.
         final hasAnyRecording = syncProvider.allWals.isNotEmpty || history?.hasRows == true;
-        _pending.update(syncProvider.derivedWals, () => syncProvider.displaySortedWals, SharedPreferencesUtil().uid);
+        _pending.update(syncProvider.derivedWals, () => syncProvider.displaySortedWals, SharedPreferencesUtil().uid,
+            waitsOnServer: (w) => custodyOf(syncProvider, w).state == CustodyState.waitingServer);
+        final owned = syncProvider.custodyOwnerEnabled;
+        final custody = _custodyView = owned ? syncProvider.audioBacklog : syncProvider.derivedWals.audioBacklog;
+        final lost = owned
+            ? syncProvider.lostRecordings
+            : syncProvider.derivedWals.corrupted.where((w) => w.status == WalStatus.corrupted).toList();
+        // A missing reading, or storage beyond the live tail without a matching range,
+        // cannot support an "all synced" claim even when there are no local rows.
+        _pendantUnknown = ringFirmware &&
+            !syncProvider.isRingDownloading &&
+            (custody.pendantUnknown ||
+                syncProvider.freshRingBacklog == null ||
+                (custody.deviceSeconds == 0 && (ringStatus?.usedBytes ?? 0) > 1 << 20));
         final singleRowRetry = _singleRowRetry(context, syncProvider, ringFirmware: ringFirmware);
         final rowShowsError = syncState.hasError &&
             SyncProvider.isPendingUploadError(syncState.errorMessage) &&
@@ -125,7 +185,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
 
         return Scaffold(
           // One name for the device-storage sync screen everywhere: "Offline Sync", as Settings calls it.
-          // No app bar actions: "How syncing works" lives in Sync details, Manage Storage in the Storage group.
+          // No app bar actions: "How syncing works" is in the status card, Manage Storage in the Storage group.
           appBar: OmiPageBar(
             leading: const OmiBackButton(),
             title: Text(context.l10n.offlineSync),
@@ -137,7 +197,13 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                 sliver: SliverList(
                   delegate: SliverChildListDelegate.fixed([
                     const SizedBox(height: 8),
-                    _buildOverallStatusCard(syncProvider, syncState, ringFirmware: ringFirmware),
+                    if (lost.isNotEmpty) ...[
+                      _LostAudioBanner(count: lost.length, reasons: {
+                        for (final w in lost) custodyOf(syncProvider, w).reason ?? CustodyReason.fileMissing
+                      }),
+                      const SizedBox(height: 12),
+                    ],
+                    _buildOverallStatusCard(syncProvider, syncState, custody, ringFirmware: ringFirmware),
                     AutoUploadOffLine(
                         wals: syncProvider.derivedWals.pendingWork,
                         off: autoUploadOffShown(syncing: syncProvider.syncState.isSyncing)),
@@ -155,7 +221,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                     _buildStorageSettings(syncProvider),
                     if (hasAnyRecording) ...[
                       const SizedBox(height: 32),
-                      _buildFilterChips(syncProvider.derivedWals.pendingNonConversationSeconds),
+                      _buildFilterChips(custody.phoneSeconds),
                       const SizedBox(height: 4),
                     ],
                   ]),
@@ -190,13 +256,12 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       MediaQuery.textScalerOf(context).scale(1) < 1.6 &&
       !SharedPreferencesUtil().useCustomStt;
 
-  /// Every amount on this card is audio length. File, upload-part and server-job
-  /// counts used to leak through ("Processing 0/5914"); they are in Sync details now.
-  Widget _buildOverallStatusCard(SyncProvider p, SyncState s, {required bool ringFirmware}) {
+  /// Every amount on this card is audio length, never files, upload parts or server jobs. The
+  /// headline is only audio still to upload; what the server has or the phone keeps is listed under it.
+  Widget _buildOverallStatusCard(SyncProvider p, SyncState s, AudioBacklog custody, {required bool ringFirmware}) {
     final l = context.l10n;
     String dur(int seconds) => OmiDuration.compact(seconds, l);
     final step = _runTracker.update(s, p.allWals, pendingWork: p.derivedWals.pendingWork);
-    final uploaded = p.derivedWals.pendingWork.where((w) => w.status == WalStatus.uploaded).length;
     final amounts = SyncPipelineAmounts.fromPending(p.derivedWals.pendingWork);
     // Every upload is held for the monthly allowance: it waits, nothing is transcribing.
     final heldOnly = amounts.onlyAllowanceHeldUploads;
@@ -215,11 +280,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     // An edge throttle clears by itself and needs nothing from the user, so it is not shown (David, 11-02).
     final paused = p.isRateLimited && p.rateLimitReason != RateLimitReason.edgeThrottle;
     final ringDownloading = ringFirmware && p.isRingDownloading;
-    final unlistedRingSeconds =
-        !ringFirmware || readyWals.any((wal) => wal.storage == WalStorage.sdcard && wal.fileNum == -1)
-            ? 0
-            : p.readyRingSeconds;
-    final bool showSpinner = ringDownloading || ((isActive || (uploaded > 0 && !heldOnly)) && !paused);
+    final bool showSpinner = ringDownloading || (isActive && !paused);
 
     String title;
     String? subtitle;
@@ -233,9 +294,21 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
 
     SyncStep? barStep;
     double? barFraction;
+    final connected = _pendantUnknown && context.read<DeviceProvider>().isConnected;
+    final pendantStatus = connected ? l.syncCheckingOmi : l.syncPendantUnknown;
 
     Future<void> startSync() async {
-      if (await confirmSyncForCustomStt(context) && context.mounted) p.syncWalsAfterConfirmation();
+      if (!await confirmSyncForCustomStt(context) || !mounted) return;
+      // Older firmware deletes each file from the SD card once it is on the phone.
+      final onCard = SharedPreferencesUtil().deviceSupportsMultiFileSync || ringFirmware
+          ? 0
+          : p.missingWals.where((w) => w.storage == WalStorage.sdcard).length;
+      if (onCard > 0 &&
+          !await showOmiConfirm(context,
+              title: l.sdCardProcessing, message: l.sdCardProcessingMessage(onCard), confirmLabel: l.process)) {
+        return;
+      }
+      p.syncWalsAfterConfirmation();
     }
 
     // Audio held for the monthly allowance is waiting, never counted as transcribing.
@@ -276,26 +349,37 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     } else if (isActive && step == null) {
       title = l.syncCardSyncingTitle;
       action = pill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
-    } else if (isActive || (uploaded > 0 && !heldOnly)) {
+    } else if (isActive) {
       // Uploads finished; the server is turning them into conversations.
-      if (heldOnly) {
-        title = heldTitle;
-        subtitle = l.heldAudioKeptNotice;
+      final job = p.offlineServerProcessingSeconds;
+      title = l.syncCardProcessing;
+      subtitle = l.syncProcessingBackgroundHint;
+      barStep = SyncStep.transcribe;
+      barFraction = job.tracked && job.doneSeconds > 0 ? job.doneSeconds / job.totalSeconds : null;
+      action = pill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
+    } else if (custody.hasQueued) {
+      final failing = readyWals.isNotEmpty && pipeline.state == AudioPipelineState.notUploading;
+      if (failing) {
+        // A server or account error, named as one; Sync stays available for a deliberate retry.
+        title = l.uploadsNotGoingThrough;
+        subtitle = l.uploadsSafeOnPhone(pipeline.phoneRecordings);
       } else {
-        final job = p.offlineServerProcessingSeconds;
-        title = amounts.transcribingSeconds > 0
-            ? '${l.syncSectionUploaded} · ${dur(amounts.transcribingSeconds)}'
-            : l.syncCardProcessing;
-        subtitle = l.syncProcessingBackgroundHint;
-        barStep = SyncStep.transcribe;
-        barFraction = job.tracked && job.doneSeconds > 0 ? job.doneSeconds / job.totalSeconds : null;
+        title = custody.knownSeconds > 0
+            ? l.syncNotUploadedAmount(dur(custody.knownSeconds))
+            : l.syncCardReadyCount(groupRecordingBlocks(readyWals).length);
+        // Recordings kept for the owner are not in the amount; name them once, apart.
+        final heldSeconds = _held.unresolved ? null : _held.availableSeconds;
+        subtitle = _pendantUnknown
+            ? pendantStatus
+            : heldSeconds != null
+                ? heldOnPhoneTitle(heldSeconds, l)
+                : null;
       }
-      if (isActive) action = pill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
-    } else if (_pending.attentionCount > 0) {
-      title = '${l.activityNeedsAttention} · ${l.captureRecordingsCount(_pending.attentionCount)}';
-      // A deliberate retry re-arms spent budgets and retained request refusals.
-      // Missing files and permanent audio/lookback verdicts stay excluded.
-      if (!_singleRowRetry(context, p, ringFirmware: ringFirmware) && p.retryableAttentionWals.isNotEmpty) {
+      // A deliberate retry re-arms spent budgets, then sends everything else. Missing files and
+      // permanent audio or lookback verdicts stay excluded.
+      if (p.retryableAttentionWals.isEmpty) {
+        action = pill(l.sync, OmiColors.accent, startSync);
+      } else if (!_singleRowRetry(context, p, ringFirmware: ringFirmware)) {
         action = KeyedSubtree(
           key: const Key('offline_sync_card_retry_attention'),
           child: pill(l.retry, OmiColors.accent, () async {
@@ -303,32 +387,22 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
           }),
         );
       }
-    } else if (readyWals.isNotEmpty && pipeline.state == AudioPipelineState.notUploading) {
-      // A server or account error, named as one; Sync stays available for a deliberate retry.
-      title = l.uploadsNotGoingThrough;
-      subtitle = l.uploadsSafeOnPhone(pipeline.phoneRecordings);
-      action = pill(l.sync, OmiColors.accent, startSync);
-    } else if (readyWals.isNotEmpty || unlistedRingSeconds > 0) {
-      final seconds = walSeconds(readyWals) + unlistedRingSeconds;
-      title = seconds > 0
-          ? l.syncCardReadyAmount(dur(seconds))
-          : l.syncCardReadyCount(groupRecordingBlocks(readyWals).length);
-      // Recordings kept for the owner are not in the ready amount; name them once, apart.
-      final heldSeconds = _held.unresolved ? null : _held.availableSeconds;
-      if (heldSeconds != null) subtitle = heldOnPhoneTitle(heldSeconds, l);
-      action = pill(l.sync, OmiColors.accent, startSync);
+    } else if (custody.isLoading || (!_listed && p.allWals.isEmpty)) {
+      title = l.syncCheckingRecordings;
+    } else if (_pendantUnknown) {
+      title = pendantStatus;
+      if (!connected) subtitle = l.connectDeviceForOfflineSync;
     } else if (heldOnly) {
       // Only after every action the user can take: held audio needs nothing from them here.
       title = heldTitle;
       subtitle = l.heldAudioKeptNotice;
-    } else if (p.derivedWals.stalledUploadsAt().isNotEmpty) {
-      title = l.deviceUploadsWaitingOnServer;
-      titleColor = OmiColors.isLight ? OmiColors.textPrimary : OmiColors.textSecondary;
-      // The card's permanent Sync details link below opens the same sheet.
     } else {
       // Backup copies of saved conversations alone are internal custody, not user work, so they
       // never hold back the synced claim (ruling David 2026-12-14). They stay on disk and upload.
-      title = idleSyncTitle(p, l, held: _held);
+      // A recording that needs the user never reads as safely kept.
+      title = custody.needsUserCount > 0
+          ? l.syncCardNoNewRecordings
+          : idleSyncTitle(p, l, held: _held, synced: custody.isSynced);
       titleColor = OmiColors.isLight ? OmiColors.textPrimary : OmiColors.textSecondary;
     }
     // Independent of the branch above: a sync that created conversations can
@@ -401,19 +475,76 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
             const SizedBox(height: 14),
             SyncStepBar(step: barStep, fraction: barFraction),
           ],
+          const SizedBox(height: 10),
+          for (final (label, value) in _custodyLines(custody, pendantStatus))
+            if (value != title && '$label · $value' != title) _custodyLine(label, value),
           const SizedBox(height: 6),
           if (created > 0) ...[
             Divider(height: 1, color: OmiColors.border),
             _cardLink(l.nConversationsCreated(created), () => routeToPage(context, const SyncedConversationsPage())),
           ],
           Divider(height: 1, color: OmiColors.border),
-          _cardLink(
-            l.syncDetailsTitle,
-            () => showSyncDetailsSheet(context, pending: _pending, onHowSyncingWorks: () => _showInfoSheet(context)),
-          ),
+          _cardLink(l.howSyncingWorks, () => _showInfoSheet(context)),
         ],
       ),
     );
+  }
+
+  String _supportDetails() {
+    final sync = context.read<SyncProvider>();
+    final amounts = SyncPipelineAmounts.fromPending(sync.derivedWals.pendingWork);
+    final custody = _custodyView;
+    return [
+      if (custody != null) ..._custodyLines(custody, context.l10n.syncPendantUnknown),
+      ..._supportLines(sync, amounts),
+    ].map((e) => '${e.$1}: ${e.$2}').join('\n');
+  }
+
+  /// Where the audio is: first what the headline adds up, then what is outside it.
+  List<(String, String)> _custodyLines(AudioBacklog c, String pendantStatus) {
+    final l = context.l10n;
+    String dur(int seconds) => seconds > 0 ? OmiDuration.compact(seconds, l) : l.unknown;
+    return [
+      if (_pendantUnknown)
+        (l.storageOnYourOmi, c.deviceSeconds > 0 ? dur(c.deviceSeconds) : pendantStatus)
+      else if (c.deviceSeconds > 0)
+        (l.storageOnYourOmi, dur(c.deviceSeconds)),
+      if (c.phoneSeconds > 0) (l.syncOnPhoneNotUploaded, dur(c.phoneSeconds)),
+      if (c.hasChecking) (l.syncOmiIsChecking, dur(c.checkingSeconds)),
+      if (c.allowanceHeldCount > 0) (l.heldAudioWaitingStatus, dur(c.allowanceHeldSeconds)),
+      if (c.needsUserCount > 0) (l.syncNeedsYourAttention, l.captureRecordingsCount(c.needsUserCount)),
+      if (c.phoneOnlySeconds > 0) (l.syncKeptOnPhone, dur(c.phoneOnlySeconds)),
+    ];
+  }
+
+  Widget _custodyLine(String label, String value) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          spacing: 12,
+          children: [
+            Text(label, style: OmiType.footnote.copyWith(color: OmiColors.textTertiary)),
+            Text(value, style: OmiType.footnote.copyWith(color: OmiColors.textPrimary)),
+          ],
+        ),
+      );
+
+  /// What support asks for, added to the copied details only.
+  List<(String, String)> _supportLines(SyncProvider p, SyncPipelineAmounts amounts) {
+    final l = context.l10n;
+    final device = context.read<DeviceProvider>();
+    final backlog = _ring(device.currentFirmwareVersion) ? p.freshRingBacklog : null;
+    final backups = amounts.checkingSeconds + p.derivedWals.phoneBackupSeconds;
+    final awaiting = uploadsAwaitingResults(p.uploadedWals);
+    return [
+      (l.syncDetailsYourOmi, device.isConnected ? l.connected : l.disconnected),
+      if (backlog != null) (l.deviceStorageTitle, WavBytesUtil.formatBytes(backlog.bytes, decimals: 1)),
+      if (backups > 0) (l.syncDetailsBeingChecked, OmiDuration.compact(backups, l)),
+      // Older history lives in wal_index.sqlite (SCA-6336); it still counts.
+      (l.syncDetailsAudioFiles, '${p.allWals.length + (p.syncedHistory?.summary?.rows ?? 0)}'),
+      if (awaiting > 0) (l.syncDetailsUploadedFilesAwaitingResults, '$awaiting'),
+      (l.firmware, device.currentFirmwareVersion),
+    ];
   }
 
   Widget _cardLink(String label, VoidCallback onTap) {
@@ -720,6 +851,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   Widget _blockRow(RecordingBlock block, DateTime? start) {
     final state = block.state;
     final (color, label) = _rowLabel(block.representative, block: block.wals);
+    final problem = _problemOf(block.wals);
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () => _showBlockFiles(block, start),
@@ -738,14 +870,14 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                       style: _rowTitleStyle(synced: state == WalSyncDisplayState.synced),
                     ),
                     const SizedBox(height: 3),
-                    // Wraps in full: at the largest text size two lines cut off "Uploads waiting on the server".
-                    Text(label, style: _rowSubtitleStyle(color)),
+                    ..._rowStatus(problem, color, label),
                   ],
                 ),
               ),
               const SizedBox(width: 10),
-              if (state != WalSyncDisplayState.outsideRecoveryWindow) _blockTrailing(block, state),
+              if (state != WalSyncDisplayState.outsideRecoveryWindow && problem == null) _blockTrailing(block, state),
             ]),
+            if (problem != null && state != WalSyncDisplayState.outsideRecoveryWindow) _problemActions(block.wals),
             if (state == WalSyncDisplayState.outsideRecoveryWindow) ...[
               const SizedBox(height: 8),
               TooOldRecordingHelp(
@@ -783,6 +915,69 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       );
     }
     return FaIcon(FontAwesomeIcons.chevronRight, color: OmiColors.textTertiary, size: 12);
+  }
+
+  /// The first file of a recording that waits on the server, needs the user or is gone, in words.
+  /// A file on its way and a recording kept for its owner keep their ordinary label.
+  ({String status, String detail})? _problemOf(List<Wal> wals) {
+    if (wals.any((w) => w.syncDisplayState == WalSyncDisplayState.syncing)) return null;
+    final sync = context.read<SyncProvider>();
+    final now = clock.now().millisecondsSinceEpoch ~/ 1000;
+    final candidates = wals
+        .where((w) => !w.holdForUser && !w.allowanceHeldByServer && !w.serverHeld && mayHaveProblem(sync, w))
+        .toList();
+    if (candidates.isEmpty) return null;
+    for (final wal in RecordingBlock(candidates).worstFirst) {
+      final problem = custodyProblem(shownCustodyOf(sync, wal), context.l10n, nowSeconds: now);
+      if (problem != null) return problem;
+    }
+    return null;
+  }
+
+  // Wraps in full: at the largest text size two lines cut off "Uploads waiting on the server".
+  List<Widget> _rowStatus(({String status, String detail})? problem, Color color, String label) => problem == null
+      ? [Text(label, style: _rowSubtitleStyle(color))]
+      : [
+          Text(problem.status, style: _rowSubtitleStyle(OmiColors.textPrimary).copyWith(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 2),
+          Text(problem.detail, style: _rowSubtitleStyle(OmiColors.textTertiary)),
+        ];
+
+  /// Retry where it can help, the original audio in every case, and Delete only beside them.
+  Widget _problemActions(List<Wal> wals) {
+    final l = context.l10n;
+    final sync = context.read<SyncProvider>();
+    final retry = wals.where((w) => canRetryRecording(sync, w)).toList();
+    final raw = wals.where(canExportRawAudio).toList();
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Wrap(spacing: 8, runSpacing: 8, children: [
+        if (retry.isNotEmpty)
+          OmiButton.secondary(
+            label: l.retry,
+            size: OmiButtonSize.compact,
+            onPressed: () async {
+              for (final wal in retry) {
+                await retryRecording(sync, wal);
+              }
+            },
+          ),
+        if (raw.isNotEmpty)
+          RawExportAction(
+              files: raw,
+              button: OmiButton.secondary(
+                label: l.exportRawFile,
+                size: OmiButtonSize.compact,
+                onPressed: () => exportRawWithFeedback(context, raw),
+              )),
+        if (wals.every(_isUnsyncableState))
+          OmiButton.tertiary(
+            label: l.delete,
+            size: OmiButtonSize.compact,
+            onPressed: () => _confirmDeleteWals(wals),
+          ),
+      ]),
+    );
   }
 
   // One title, subtitle and divider for file rows and recording rows, so the two never drift.
@@ -891,6 +1086,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   Widget _walRow(Wal wal, DateTime? start, {required bool showDay}) {
     final state = wal.syncDisplayState;
     final (color, label) = _rowLabel(wal);
+    final problem = _problemOf([wal]);
     final isSynced = state == WalSyncDisplayState.synced;
 
     return GestureDetector(
@@ -918,8 +1114,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                       style: _rowTitleStyle(synced: isSynced),
                     ),
                     const SizedBox(height: 3),
-                    // Wraps in full: at the largest text size two lines cut off "Uploads waiting on the server".
-                    Text(label, style: _rowSubtitleStyle(color)),
+                    ..._rowStatus(problem, color, label),
                     if (_rowDownloadFraction(wal) != null) ...[
                       const SizedBox(height: 8),
                       DeviceDownloadMeter(
@@ -932,8 +1127,9 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                 ),
               ),
               const SizedBox(width: 10),
-              if (state != WalSyncDisplayState.outsideRecoveryWindow) _rowTrailing(wal, state),
+              if (state != WalSyncDisplayState.outsideRecoveryWindow && problem == null) _rowTrailing(wal, state),
             ]),
+            if (problem != null && state != WalSyncDisplayState.outsideRecoveryWindow) _problemActions([wal]),
             if (state == WalSyncDisplayState.outsideRecoveryWindow) ...[
               const SizedBox(height: 8),
               TooOldRecordingHelp(
@@ -967,7 +1163,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
           : context.l10n.syncSectionUploaded;
       return (OmiColors.textSecondary, label);
     }
-    if ((block ?? [wal]).every((w) => w.processing.isPhonePending)) {
+    final sync = context.read<SyncProvider>();
+    if ((block ?? [wal]).every((w) => w.processing.isPhonePending || keptByOwner(sync, w))) {
       return (OmiColors.textTertiary, context.l10n.storageOnThisPhone);
     }
     final state = wal.syncDisplayState;
@@ -1130,6 +1327,9 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
               _syncFlowStep(3, l.syncStepBackedUp, l.syncStepBackedUpDesc),
               const SizedBox(height: 22),
               Text(l.syncFailureFootnote, style: TextStyle(color: OmiColors.textTertiary, fontSize: 13, height: 1.45)),
+              const SizedBox(height: 14),
+              Divider(height: 1, color: OmiColors.border),
+              _cardLink(l.syncDetailsCopy, () => OmiClipboard.copy(context, _supportDetails())),
             ],
           ),
         );
@@ -1270,6 +1470,46 @@ class _AutoRemoveRowState extends State<_AutoRemoveRow> {
         setState(() => _value = value);
         widget.onChanged(value);
       },
+    );
+  }
+}
+
+/// Audio that is gone is named as such, above everything else on the page.
+class _LostAudioBanner extends StatelessWidget {
+  const _LostAudioBanner({required this.count, required this.reasons});
+
+  final int count;
+  final Set<CustodyReason> reasons;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    return Semantics(
+      container: true,
+      child: Container(
+        key: const Key('offline_sync_lost_audio'),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: OmiColors.danger.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: OmiColors.danger.withValues(alpha: 0.2)),
+        ),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          FaIcon(FontAwesomeIcons.triangleExclamation, color: OmiColors.danger, size: 16),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('${l.syncLostTitle} · ${l.captureRecordingsCount(count)}',
+                  style: OmiType.subhead.copyWith(color: OmiColors.textPrimary, fontWeight: FontWeight.w600)),
+              for (final reason in reasons) ...[
+                const SizedBox(height: 3),
+                Text(custodyReasonText(reason, l) ?? l.syncLostFileMissing,
+                    style: OmiType.footnote.copyWith(color: OmiColors.textTertiary)),
+              ],
+            ]),
+          ),
+        ]),
+      ),
     );
   }
 }

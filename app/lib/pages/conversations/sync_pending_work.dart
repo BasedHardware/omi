@@ -4,12 +4,10 @@ import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
 
-import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/auto_sync_page.dart';
 import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
-import 'package:omi/pages/conversations/sync_page.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
@@ -21,11 +19,6 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/sync/auto_upload_gate.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
-
-/// Pending audio at or above this reads as "catching up" on Home instead of a
-/// count of conversations: a long backlog is normal after a day off the phone,
-/// and an hour figure on Home reads as a problem.
-const int largeSyncBacklogSeconds = 30 * 60;
 
 /// The short reason a refused recording shows, shared by On the Way rows and
 /// the Offline Sync pages. A server refusal names which refusal it was; a
@@ -90,7 +83,10 @@ abstract final class SyncPendingWork {
 
   static bool hasServerJobs(SyncProvider p) => hasUploadedJobs(p) || p.syncState.isProcessing;
 
-  static bool shouldShow(SyncProvider p) => hasServerJobs(p) || p.derivedWals.pendingWork.isNotEmpty;
+  static bool shouldShow(SyncProvider p) =>
+      hasServerJobs(p) ||
+      p.derivedWals.pendingWork.isNotEmpty ||
+      (p.custodyOwnerEnabled && p.audioBacklog.deviceSeconds > 0);
 
   /// Ids of device recordings whose phone copy already moved on: lagging
   /// bookkeeping, not audio still on the device.
@@ -115,8 +111,6 @@ abstract final class SyncPendingWork {
 
   /// Recordings the server refused or that ran out of retries; the Offline Sync page owns them.
   static List<Wal> attention(SyncProvider p) => p.attentionWals;
-
-  static bool isLargeBacklog(SyncProvider p) => p.derivedWals.pendingSeconds >= largeSyncBacklogSeconds;
 
   /// Where the pending work is right now, in one short line.
   static String stageLabel(SyncProvider p, AppLocalizations l) => stageLabelFor(
@@ -163,9 +157,8 @@ abstract final class SyncPendingWork {
 /// Both device entry points use the current link's storage check.
 Future<void> openDeviceOfflineSync(
   BuildContext context,
-  DeviceProvider device, {
-  bool? multiFileSync,
-}) async {
+  DeviceProvider device,
+) async {
   while (true) {
     if (!context.mounted) return;
     if (!OmiPanes.isVisible(context)) return;
@@ -176,8 +169,7 @@ Future<void> openDeviceOfflineSync(
     final l = context.l10n;
     switch (device.offlineStorageCapability) {
       case OfflineStorageCapability.supported:
-        final multi = multiFileSync ?? device.supportsMultiFileSync;
-        routeToPage(context, multi ? const AutoSyncPage() : const SyncPage());
+        routeToPage(context, const AutoSyncPage());
         return;
       case OfflineStorageCapability.unsupported:
         await showOmiAlert(context, title: l.v2Undetected, message: l.v2UndetectedMessage);
@@ -198,13 +190,12 @@ Future<void> openDeviceOfflineSync(
 /// page even when unrelated device recordings wait on a disconnected wearable.
 /// The page still renders device rows read-only without the wearable, which is
 /// exactly what a phone problem needs.
-void openOfflineSyncDetails(BuildContext context, SyncProvider p, {bool? multiFileSync, bool phoneLocal = false}) {
-  final hidden = SyncPendingWork.hiddenDeviceTwinIds(p.allWals);
-  final hasDeviceWork = p.allWals.any((w) => w.status == WalStatus.miss && walIsOnDevice(w) && !hidden.contains(w.id));
-  final multi = multiFileSync ?? SharedPreferencesUtil().deviceSupportsMultiFileSync;
+void openOfflineSyncDetails(BuildContext context, SyncProvider p, {bool phoneLocal = false}) {
+  final hasDeviceWork =
+      p.custodyOwnerEnabled ? p.audioBacklog.hasDeviceWork : p.derivedWals.pendingMembers.any(walIsOnDevice);
   if (!phoneLocal && hasDeviceWork) {
-    unawaited(openDeviceOfflineSync(context, context.read<DeviceProvider>(), multiFileSync: multi));
+    unawaited(openDeviceOfflineSync(context, context.read<DeviceProvider>()));
     return;
   }
-  routeToPage(context, multi ? const AutoSyncPage() : const SyncPage());
+  routeToPage(context, const AutoSyncPage());
 }

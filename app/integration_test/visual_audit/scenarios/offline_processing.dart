@@ -397,7 +397,7 @@ final offlineProcessingScenarios = <AuditScenario>[
         ],
       );
       await a.pump(
-        OnTheWayPage(syncProvider: sync, multiFileSync: true),
+        OnTheWayPage(syncProvider: sync),
         scaffold: false,
         providers: [ChangeNotifierProvider<SyncProvider>.value(value: sync)],
       );
@@ -418,7 +418,7 @@ final offlineProcessingScenarios = <AuditScenario>[
         wals: [_wal(_at(0, 9, 10), 40, WalStatus.miss), _wal(_at(0, 8, 0), 43, WalStatus.miss)],
       );
       await a.pump(
-        OnTheWayPage(syncProvider: sync, multiFileSync: true),
+        OnTheWayPage(syncProvider: sync),
         scaffold: false,
         providers: [ChangeNotifierProvider<SyncProvider>.value(value: sync)],
       );
@@ -441,7 +441,7 @@ final offlineProcessingScenarios = <AuditScenario>[
         ],
       );
       await a.pump(
-        OnTheWayPage(syncProvider: sync, multiFileSync: true),
+        OnTheWayPage(syncProvider: sync),
         scaffold: false,
         providers: [ChangeNotifierProvider<SyncProvider>.value(value: sync)],
       );
@@ -478,7 +478,7 @@ final offlineProcessingScenarios = <AuditScenario>[
       PendingWorkStore.instance = store;
       try {
         await a.pump(
-          OnTheWayPage(syncProvider: sync, multiFileSync: true),
+          OnTheWayPage(syncProvider: sync),
           scaffold: false,
           providers: [ChangeNotifierProvider<SyncProvider>.value(value: sync)],
         );
@@ -508,7 +508,7 @@ final offlineProcessingScenarios = <AuditScenario>[
       PendingWorkStore.instance = store;
       try {
         await a.pump(
-          OnTheWayPage(syncProvider: sync, multiFileSync: true),
+          OnTheWayPage(syncProvider: sync),
           scaffold: false,
           providers: [ChangeNotifierProvider<SyncProvider>.value(value: sync)],
         );

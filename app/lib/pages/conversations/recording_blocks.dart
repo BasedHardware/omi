@@ -64,6 +64,8 @@ class RecordingBlock {
   Wal get representative => wals.reduce((a, b) => _rankOf(b) > _rankOf(a) ? b : a);
 
   WalSyncDisplayState get state => representative.syncDisplayState;
+
+  List<Wal> get worstFirst => wals.length == 1 ? wals : ([...wals]..sort((a, b) => _rankOf(b) - _rankOf(a)));
 }
 
 class _AudioInterval {
@@ -157,12 +159,14 @@ class RecordingBlocksMemo {
 
 /// The files the multi-file Pending list groups into rows: everything not synced, except a backup
 /// copy of a saved conversation that is only waiting its turn (internal custody, ruling David 2026-12-14).
-List<Wal> offlineSyncListWals(List<Wal> newestFirst) => [
+/// A copy the server answered ([waitsOnServer]) is listed: its row says why it waits and when it is retried.
+List<Wal> offlineSyncListWals(List<Wal> newestFirst, {bool Function(Wal)? waitsOnServer}) => [
       for (final w in newestFirst)
         if (w.syncDisplayState != WalSyncDisplayState.synced &&
             !((w.syncDisplayState == WalSyncDisplayState.waiting ||
                     w.syncDisplayState == WalSyncDisplayState.retrying) &&
-                walIsConversationCopy(w)))
+                walIsConversationCopy(w) &&
+                waitsOnServer?.call(w) != true))
           w
     ];
 
@@ -209,8 +213,8 @@ FailedRecordings failedRecordings(WalDerivedViews views, String? uid) {
 bool ownerHasPhoneRetry(WalDerivedViews views, String? uid) =>
     uid != null && views.retryable.any((w) => !walIsOnDevice(w) && _ownerCanRetry(w, uid));
 
-/// The multi-file list and its details sheet share one set of Pending rows. Even a waiting
-/// file can join two failed pieces, so select the actions only after grouping the whole row.
+/// The Sync page's Pending rows. Even a waiting file can join two failed pieces, so select the
+/// actions only after grouping the whole row.
 class PendingRecordingBlocks {
   final _memo = RecordingBlocksMemo();
   (WalDerivedViews, int, int, String)? _key;
@@ -218,10 +222,11 @@ class PendingRecordingBlocks {
   int attentionCount = 0;
   int retryableCount = 0;
 
-  void update(WalDerivedViews views, List<Wal> Function() newestFirst, String uid) {
+  void update(WalDerivedViews views, List<Wal> Function() newestFirst, String uid,
+      {bool Function(Wal)? waitsOnServer}) {
     final key = (views, views.recordingRevision, views.sortRevision, uid);
     if (_key == key) return;
-    final pending = offlineSyncListWals(newestFirst());
+    final pending = offlineSyncListWals(newestFirst(), waitsOnServer: waitsOnServer);
     rows = _memo.of(pending);
 
     // The card groups only attention files. A waiting file can join them in the list and sheet,

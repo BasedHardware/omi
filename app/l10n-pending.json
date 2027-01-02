@@ -1,0 +1,139 @@
+{
+  "strings": [
+    {
+      "key": "syncNotUploadedAmount",
+      "en": "{amount} not uploaded yet",
+      "description": "Sync page headline: how much audio is still only on the Omi or on this phone. {amount} is a duration like '12m'.",
+      "placeholders": {
+        "amount": {
+          "type": "String"
+        }
+      }
+    },
+    {
+      "key": "syncCheckingRecordings",
+      "en": "Checking recordings…",
+      "description": "Sync page headline while the list of recordings is still loading."
+    },
+    {
+      "key": "syncCheckingOmi",
+      "en": "Checking Omi…",
+      "description": "Sync page headline while the app reads how much audio the connected Omi still holds."
+    },
+    {
+      "key": "syncPendantUnknown",
+      "en": "Pendant status unknown",
+      "description": "Sync page headline when the Omi is not connected, so the app cannot say how much audio it still holds."
+    },
+    {
+      "key": "syncOnPhoneNotUploaded",
+      "en": "On this phone, not uploaded",
+      "description": "Sync page line: audio saved on this phone that still has to be uploaded, followed by a duration."
+    },
+    {
+      "key": "syncOmiIsChecking",
+      "en": "Omi is checking",
+      "description": "Sync page line and recording status: audio Omi's server has or was offered and has not confirmed yet."
+    },
+    {
+      "key": "syncNeedsYourAttention",
+      "en": "Needs your attention",
+      "description": "Sync page line and recording status: recordings only the user can move forward."
+    },
+    {
+      "key": "syncKeptOnPhone",
+      "en": "Kept on this phone",
+      "description": "Sync page line: recordings that stay on this phone and are not being uploaded, followed by a duration."
+    },
+    {
+      "key": "syncNextTryIn",
+      "en": "Next try in {duration}",
+      "description": "Under a recording: when the app uploads it again by itself. {duration} is like '5m'.",
+      "placeholders": {
+        "duration": {
+          "type": "String"
+        }
+      }
+    },
+    {
+      "key": "syncReasonConflict",
+      "en": "Omi already has audio for this time and is comparing the two",
+      "description": "Why a recording's upload waits: the server already holds a recording of the same time."
+    },
+    {
+      "key": "syncReasonPending",
+      "en": "Omi is comparing this with the live recording",
+      "description": "Why a recording's upload waits: the server is checking whether the live recording already covers it."
+    },
+    {
+      "key": "syncReasonOwnKey",
+      "en": "Recorded with your own API key, so Omi can't accept it right now",
+      "description": "Why a recording's upload waits: the conversation uses the user's own transcription key."
+    },
+    {
+      "key": "syncReasonInProgress",
+      "en": "Omi is already processing this audio",
+      "description": "Why a recording's upload waits: the same audio is being processed."
+    },
+    {
+      "key": "syncReasonServerBusy",
+      "en": "Omi's server can't take uploads right now",
+      "description": "Why a recording's upload waits: the server is temporarily unavailable."
+    },
+    {
+      "key": "syncReasonUnknown",
+      "en": "Omi hasn't confirmed this upload",
+      "description": "Why a recording's upload waits: the server's answer was not understood."
+    },
+    {
+      "key": "syncReasonTooLarge",
+      "en": "This recording is too large to upload",
+      "description": "Why a recording needs the user: the file is over the upload limit."
+    },
+    {
+      "key": "syncReasonUndecodable",
+      "en": "Omi couldn't read this audio",
+      "description": "Why a recording needs the user: the server could not decode the audio."
+    },
+    {
+      "key": "syncReasonSignedOut",
+      "en": "Sign in again to upload this recording",
+      "description": "Why a recording needs the user: the session expired."
+    },
+    {
+      "key": "syncReasonPrivacy",
+      "en": "Your privacy settings block this upload",
+      "description": "Why a recording needs the user: cloud sync is turned off for the account."
+    },
+    {
+      "key": "syncLostTitle",
+      "en": "Some audio was lost",
+      "description": "Title of the warning on the Sync page, and the status of a recording whose audio is gone."
+    },
+    {
+      "key": "syncLostOverwritten",
+      "en": "Your Omi's storage filled up and older audio was overwritten.",
+      "description": "Why audio was lost."
+    },
+    {
+      "key": "syncLostPhoneFull",
+      "en": "This phone ran out of storage.",
+      "description": "Why audio was lost."
+    },
+    {
+      "key": "syncLostFileMissing",
+      "en": "The audio file is missing from this phone.",
+      "description": "Why audio was lost."
+    },
+    {
+      "key": "exportRawFile",
+      "en": "Export Raw File",
+      "description": "Button that shares a recording's original file exactly as stored, even if it cannot be played."
+    },
+    {
+      "key": "exportRawFileFailed",
+      "en": "Couldn't export. The file isn't on this phone.",
+      "description": "Error after tapping Export Raw File."
+    }
+  ]
+}

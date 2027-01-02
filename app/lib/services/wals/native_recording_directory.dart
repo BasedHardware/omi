@@ -134,6 +134,15 @@ bool _batch(BatchRecordingInfo info) => const {
       'omibatchoverflow',
     }.contains(info.marker);
 
+/// Writer failures have no sealed file to move into Documents.
+Stream<File> nativeInboxLosses(Directory documents, String uid) async* {
+  final directory = Directory(_inbox(documents, uid));
+  if (!await _ownsInbox(directory, uid)) return;
+  await for (final entry in directory.list(followLinks: false)) {
+    if (entry is File && entry.path.endsWith('.lost.json')) yield entry;
+  }
+}
+
 /// Only the returning owner opens this inbox. Publish a receipt before moving
 /// the sealed file into the flat WAL store. A crash on either side of the rename
 /// leaves the audio in a location that identifies its owner.

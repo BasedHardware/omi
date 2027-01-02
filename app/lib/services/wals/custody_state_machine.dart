@@ -1,5 +1,5 @@
 // The one transition owner for a phone recording's custody (SCA-9544). Pure: no I/O, no clock,
-// no SQLite. Stage 1 runs it in shadow beside the legacy `Wal` fields, which stay authoritative.
+// no SQLite. Dispatch and server waits share these transitions with the typed SQLite projection.
 // Contract: CUSTODY.md, "Custody state machine (shadow)".
 
 enum CustodyState {
@@ -226,7 +226,11 @@ class Sealed extends CustodyEvent {
 }
 
 class UploadStarted extends CustodyEvent {
-  const UploadStarted({required this.leaseOwner, required this.leaseUntil});
+  const UploadStarted({required this.leaseOwner, required this.leaseUntil, this.retryAdmitted = false});
+
+  /// Set only after the upload gate accepted a retry. The durable deadline
+  /// still describes the last refusal until the new attempt gets an answer.
+  final bool retryAdmitted;
   final String leaseOwner;
   final int leaseUntil;
 }
@@ -335,7 +339,10 @@ CustodyTransition transition(CustodyRow row, CustodyEvent event) {
       return state == CustodyState.capturing ? queue() : refuse();
 
     case UploadStarted():
-      if (state != CustodyState.queued) return refuse();
+      final admitted = event.retryAdmitted &&
+          row.jobId == null &&
+          (state == CustodyState.waitingServer || state == CustodyState.needsUser);
+      if (state != CustodyState.queued && !admitted) return refuse();
       return CustodyTransition(
           row._to(CustodyState.sending,
               leaseOwner: event.leaseOwner, leaseUntil: event.leaseUntil, attempts: row.attempts + 1),

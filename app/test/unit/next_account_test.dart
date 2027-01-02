@@ -72,7 +72,6 @@ const _handlesTheHardware = {
   'lib/pages/capture/accessory_connect_panel.dart',
   // Asks only whether the Watch it lets go of is the saved device.
   'lib/pages/capture/apple_watch_connect.dart',
-  'lib/pages/conversations/widgets/sync_details_sheet.dart',
   'lib/pages/home/widgets/battery_info_widget.dart',
   // Shows only while pendantOfflineSince is set, which only the account's own pendant sets.
   'lib/pages/home/widgets/pendant_reconnect_nudge_row.dart',

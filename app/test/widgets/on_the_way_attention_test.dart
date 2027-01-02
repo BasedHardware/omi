@@ -75,7 +75,7 @@ Future<_FakeSync> _pump(WidgetTester tester, List<Wal> wals) async {
           GlobalCupertinoLocalizations.delegate,
         ],
         supportedLocales: AppLocalizations.supportedLocales,
-        home: OnTheWayPage(multiFileSync: true, clock: () => _now),
+        home: OnTheWayPage(clock: () => _now),
       ),
     ),
   );

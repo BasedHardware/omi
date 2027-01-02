@@ -358,7 +358,7 @@ void main() {
           _heldUpload(DateTime.utc(2026, 12, 1, 14, 10), 2 * 3600),
           _heldUpload(DateTime.utc(2026, 11, 28, 9, 30), 65 * 60),
         ]);
-        await _pumpPage(tester, OnTheWayPage(multiFileSync: true, clock: () => _now), dark: dark, providers: [
+        await _pumpPage(tester, OnTheWayPage(clock: () => _now), dark: dark, providers: [
           ChangeNotifierProvider<UsageProvider>.value(value: usage),
           ChangeNotifierProvider<SyncProvider>.value(value: sync),
           ChangeNotifierProvider<ConnectivityProvider>.value(value: _Connectivity()),
@@ -531,7 +531,7 @@ void main() {
       final original = OnDeviceTranscriptionController.instance;
       OnDeviceTranscriptionController.instance = controller;
       addTearDown(() => OnDeviceTranscriptionController.instance = original);
-      await _pumpPage(tester, OnTheWayPage(multiFileSync: true, clock: () => _now), dark: false, providers: [
+      await _pumpPage(tester, OnTheWayPage(clock: () => _now), dark: false, providers: [
         ChangeNotifierProvider<UsageProvider>.value(value: usage),
         ChangeNotifierProvider<SyncProvider>.value(value: _FakeSync(wals)),
         ChangeNotifierProvider<ConnectivityProvider>.value(value: _Connectivity()),

@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-sync-honest-backlog.png",
+      "platform": "mobile-ios",
+      "description": "Offline Sync: 42m not uploaded (27m on the Omi, 15m on the phone), Omi is checking, needs attention and kept audio listed apart; a 409 row and a too-large row with reason, Try Again and Export Raw File. Widget render, synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-sync-stale-pendant.png",
+      "platform": "mobile-ios",
+      "description": "Offline Sync while a connected Omi has no fresh reading and stores 410 MB: Checking Omi, no synced claim. Widget render, synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-recording-export-retry.png",
+      "platform": "mobile-ios",
+      "description": "Recording Details for audio that does not decode: reason, next try, Try Again and Export Raw File. Widget render, synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-sync-lost-audio.png",
+      "platform": "mobile-ios",
+      "description": "Offline Sync with the lost audio banner naming both causes. Widget render, synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-sync-honest-backlog-light.png",
+      "platform": "mobile-ios",
+      "description": "The honest backlog state in light mode. Widget render, synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

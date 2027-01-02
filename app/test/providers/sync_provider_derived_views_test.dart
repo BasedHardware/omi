@@ -67,10 +67,14 @@ void main() {
             throw StateError('no uploads in view test'));
     final p = SyncProvider(walService: _Service(_Syncs(rows)), uploadGate: gate, startBackgroundSync: false);
     addTearDown(p.dispose);
+    expect(p.audioBacklog.isLoading, isTrue);
+    expect(p.audioBacklog.isSynced, isFalse);
     await p.initialized;
+    expect(p.audioBacklog.isLoading, isFalse);
+    expect(p.audioBacklog.totalSeconds, 30);
     final views = p.derivedWals;
     final syncing = p.pendingSyncWals;
-    final daily = p.pendingSecondsByDay;
+    final backlog = p.audioBacklog;
     for (final w in rows) {
       w.reads = 0;
     }
@@ -85,7 +89,7 @@ void main() {
       expect(p.uploadedWals, isEmpty);
       expect(p.refusalSummary.count, 0);
       expect(identical(p.pendingSyncWals, syncing), isTrue);
-      expect(identical(p.pendingSecondsByDay, daily), isTrue);
+      expect(identical(p.audioBacklog, backlog), isTrue);
       expect(identical(p.derivedWals, views), isTrue);
     }
     expect(rows.fold<int>(0, (n, w) => n + w.reads), 0, reason: 'progress/selectors never scan history');
@@ -97,7 +101,7 @@ void main() {
         reason: 'one in-place mutation never revisits the unchanged history');
     expect(p.pendingSyncWals, isEmpty);
     expect(p.uploadedWals, [rows.last]);
-    expect(p.pendingSecondsByDay.values.single, 30);
+    expect(p.audioBacklog.checkingSeconds, 30);
     expect(identical(p.derivedWals, views), isTrue);
   });
 }

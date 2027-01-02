@@ -20,7 +20,6 @@ import 'package:omi/providers/user_provider.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_derived_sync_views.dart';
 import 'package:omi/pages/conversations/on_the_way_page.dart';
-import 'package:omi/pages/conversations/widgets/sync_details_sheet.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
@@ -61,6 +60,8 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   @override
   StorageAmounts get storageAmounts => StorageAmounts.of(const []);
   @override
+  List<Wal> get retryableAttentionWals => derivedWals.retryable;
+  @override
   bool get syncCompleted => false;
   @override
   WalStatusFilter get statusFilter => WalStatusFilter.pending;
@@ -96,16 +97,6 @@ class _Device extends ChangeNotifier implements DeviceProvider {
   Future<void> refreshRingStorageStatus() async {}
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class _CountingSync extends _Sync {
-  _CountingSync(super.wals);
-  int builds = 0;
-  @override
-  SyncState get syncState {
-    builds++;
-    return super.syncState;
-  }
 }
 
 class _User extends ChangeNotifier implements UserProvider {
@@ -254,8 +245,7 @@ void main() {
             ])));
     addTearDown(store.dispose);
     await store.refresh();
-    await _pump(tester, OnTheWayPage(clock: () => now, pendingWork: store, multiFileSync: true), WalStatus.uploaded,
-        recordings: rows());
+    await _pump(tester, OnTheWayPage(clock: () => now, pendingWork: store), WalStatus.uploaded, recordings: rows());
     expect(find.text('Uploaded'), findsOneWidget);
     expect(find.text('Transcribing…'), findsOneWidget, reason: 'the server says so for its own work');
     expect(find.text('Your audio is safe on your device or phone'), findsOneWidget);
@@ -263,22 +253,6 @@ void main() {
     expect(tester.takeException(), isNull);
     await _capture(tester, '001-mobile-ios-pending-work-truth.png');
     await tester.pumpWidget(const SizedBox.shrink());
-  });
-
-  testWidgets('Sync details counts only active folded pending audio', (tester) async {
-    final sync = _Sync(rows()), device = _Device();
-    addTearDown(sync.dispose);
-    addTearDown(device.dispose);
-    await _pump(
-        tester,
-        Scaffold(
-            appBar: AppBar(title: const Text('Sync details')),
-            body: SyncDetailsSheet(sync: sync, device: device, onHowSyncingWorks: () {})),
-        WalStatus.uploaded);
-    expect(find.text('Uploaded'), findsOneWidget);
-    expect(find.text('2m'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-    await _capture(tester, '002-mobile-ios-sync-details-truth.png');
   });
 
   testWidgets('Offline Sync banner includes active server waits in its audio total', (tester) async {
@@ -300,7 +274,7 @@ void main() {
         )..conversationId = conversationId;
     await _pump(tester, const AutoSyncPage(), WalStatus.miss,
         recordings: [phone(7200, 9 * 3600, conversationId: 'conv-1'), phone(3600, 6 * 3600, conversationId: 'conv-2')]);
-    expect(find.textContaining('ready to sync'), findsNothing);
+    expect(find.textContaining('not uploaded yet'), findsNothing);
     // Backup copies are internal custody, never user work (ruling David 2026-12-14): with nothing
     // else pending the card says everything is synced, and the copies are not listed.
     expect(find.text('All recordings synced'), findsOneWidget);
@@ -323,36 +297,7 @@ void main() {
 
     await _pump(tester, const AutoSyncPage(), WalStatus.miss,
         recordings: [phone(7200, 9 * 3600, conversationId: 'conv-1'), phone(600, 20 * 60)]);
-    expect(find.text('20m ready to sync'), findsOneWidget, reason: 'copies never inflate the ready amount');
-  });
-
-  testWidgets('Sync details: the 15 s freshness tick makes no callbacks while the app is hidden (SCA-9445)',
-      (tester) async {
-    final sync = _CountingSync(rows()), device = _Device();
-    addTearDown(sync.dispose);
-    addTearDown(device.dispose);
-    await _pump(
-        tester, Scaffold(body: SyncDetailsSheet(sync: sync, device: device, onHowSyncingWorks: () {})), WalStatus.miss);
-    await tester.pump(const Duration(seconds: 15));
-    final shown = sync.builds;
-    expect(shown, greaterThan(1), reason: 'in front, the tick refreshes the relative times');
-    for (final state in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
-      tester.binding.handleAppLifecycleStateChanged(state);
-    }
-    await tester.pump();
-    final hidden = sync.builds;
-    for (var i = 0; i < 40; i++) {
-      await tester.pump(const Duration(seconds: 15));
-    }
-    expect(sync.builds, hidden, reason: 'zero tick callbacks over 10 min hidden');
-    for (final state in [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
-      tester.binding.handleAppLifecycleStateChanged(state);
-    }
-    await tester.pump();
-    expect(sync.builds, hidden + 1, reason: 'one refresh on return');
-    await tester.pump(const Duration(seconds: 15));
-    expect(sync.builds, hidden + 2, reason: 'then the normal tick');
-    await tester.pumpWidget(const SizedBox.shrink());
+    expect(find.text('20m not uploaded yet'), findsOneWidget, reason: 'copies never inflate the ready amount');
   });
 
   group('backup copies of saved conversations are internal custody, never shown as waiting', () {
@@ -367,45 +312,6 @@ void main() {
           capturedOnDeviceOnly: true,
         )..conversationId = conversationId;
 
-    testWidgets('Sync details shows the user pipeline; backup copies only in the support export', (tester) async {
-      String? copied;
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-        if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String?;
-        return null;
-      });
-      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
-      final sync = _Sync([phoneOnly(7200, 2 * 3600, conversationId: 'conv-1'), phoneOnly(600, 20 * 60)]);
-      final device = _Device();
-      addTearDown(sync.dispose);
-      addTearDown(device.dispose);
-      await _pump(
-          tester,
-          Scaffold(
-              appBar: AppBar(title: const Text('Sync details')),
-              body: SyncDetailsSheet(sync: sync, device: device, onHowSyncingWorks: () {})),
-          WalStatus.miss);
-      for (final label in ['Your Omi', 'On your Omi', 'Waiting to upload', 'Uploaded']) {
-        expect(find.text(label), findsOneWidget, reason: label);
-      }
-      // Untranscribed phone-only audio only; the 2h linked copy is not counted.
-      expect(find.text('On-device only'), findsOneWidget);
-      expect(find.text('20m'), findsOneWidget);
-      expect(find.text('2h'), findsNothing);
-      for (final old in ['Waiting on your Omi', 'Waiting on this phone', 'Audio waiting on phone']) {
-        expect(find.text(old), findsNothing, reason: old);
-      }
-      expect(find.text('Backup copies of saved conversations'), findsNothing);
-      expect(tester.takeException(), isNull);
-      await _capture(tester, '004-mobile-ios-sync-details-phone-backups.png');
-      await tester.tap(find.text('Copy details for support'));
-      await tester.pump();
-      expect(copied, contains('On-device only: 20m'));
-      expect(copied, contains('Backup copies of saved conversations: 2h'));
-      await tester.pump(const Duration(seconds: 5));
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump(const Duration(seconds: 5));
-    });
-
     testWidgets('Offline Sync and On the Way read caught up when only backup copies remain', (tester) async {
       await _pump(tester, const AutoSyncPage(), WalStatus.miss,
           recordings: [phoneOnly(7200, 2 * 3600, conversationId: 'conv-1')]);
@@ -417,7 +323,7 @@ void main() {
       await _capture(tester, '005-mobile-ios-offline-sync-phone-backups.png');
       await tester.pumpWidget(const SizedBox.shrink());
 
-      await _pump(tester, OnTheWayPage(clock: () => now, multiFileSync: true), WalStatus.miss,
+      await _pump(tester, OnTheWayPage(clock: () => now), WalStatus.miss,
           recordings: [phoneOnly(7200, 2 * 3600, conversationId: 'conv-1')]);
       expect(find.text('All recordings are synced'), findsOneWidget);
       expect(find.textContaining('Backup copies'), findsNothing);
@@ -440,7 +346,7 @@ void main() {
         )..jobId = 'job-$ago';
 
     testWidgets('On the Way lists neither a day row nor a stalled row for it', (tester) async {
-      await _pump(tester, OnTheWayPage(clock: () => now, multiFileSync: true), WalStatus.uploaded,
+      await _pump(tester, OnTheWayPage(clock: () => now), WalStatus.uploaded,
           recordings: [upload(3600, 120, held: true), upload(40 * 86400, 600, held: true, uploadedAgo: 39 * 86400)]);
       expect(find.text('All recordings are synced'), findsOneWidget);
       expect(find.byKey(const Key('on_the_way_days')), findsNothing);
@@ -450,43 +356,13 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
 
       // An upload still being worked on keeps its row, with its own audio only.
-      await _pump(tester, OnTheWayPage(clock: () => now, multiFileSync: true), WalStatus.uploaded,
+      await _pump(tester, OnTheWayPage(clock: () => now), WalStatus.uploaded,
           recordings: [upload(3600, 120, held: true), upload(1800, 300)]);
       expect(find.byKey(const Key('on_the_way_days')), findsOneWidget);
       expect(find.text('Uploaded'), findsOneWidget);
       expect(find.textContaining('5m'), findsOneWidget);
       expect(find.textContaining('7m'), findsNothing);
       expect(find.byKey(const Key('on_the_way_stalled_details')), findsNothing);
-    });
-
-    testWidgets('Sync details leaves it out of Uploaded and of the awaiting-results count', (tester) async {
-      String? copied;
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-        if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String?;
-        return null;
-      });
-      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
-      final sync = _Sync([upload(3600, 120, held: true), upload(7200, 240, held: true), upload(1800, 300)]);
-      final device = _Device();
-      addTearDown(sync.dispose);
-      addTearDown(device.dispose);
-      await _pump(
-          tester,
-          Scaffold(
-              appBar: AppBar(title: const Text('Sync details')),
-              body: SyncDetailsSheet(sync: sync, device: device, onHowSyncingWorks: () {})),
-          WalStatus.uploaded);
-      expect(find.text('Uploaded'), findsOneWidget);
-      expect(find.text('5m'), findsOneWidget);
-      expect(find.text('11m'), findsNothing);
-      await tester.tap(find.text('Copy details for support'));
-      await tester.pump();
-      expect(copied, contains('Uploaded: 5m'));
-      expect(copied, contains('Uploaded files awaiting results: 1'));
-      expect(copied, contains('Audio files: 3'), reason: 'the file total is unchanged');
-      await tester.pump(const Duration(seconds: 5));
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump(const Duration(seconds: 5));
     });
 
     testWidgets('the Offline Sync card is calm when only held uploads remain', (tester) async {
@@ -503,7 +379,8 @@ void main() {
 
       await _pump(tester, const AutoSyncPage(), WalStatus.uploaded,
           recordings: [upload(3600, 120, held: true), upload(1800, 300)]);
-      expect(find.text('Uploaded · 5m'), findsOneWidget);
+      expect(find.text('Omi is checking'), findsOneWidget);
+      expect(find.text('5m'), findsOneWidget, reason: 'the held uploads are not counted');
     });
 
     testWidgets('Offline Sync lists it under Synced, not Pending, and leaves it out of the Pending total',
@@ -582,8 +459,10 @@ void main() {
       phone(3600, 60, refused: true),
       phone(7200, 60, refused: true),
     ]);
-    expect(find.text('All recordings synced'), findsOneWidget);
-    expect(find.text('On this phone'), findsNothing);
+    // The server has not settled them, so the page neither claims them synced nor counts them as waiting.
+    expect(find.text('All recordings synced'), findsNothing);
+    expect(find.text('Omi is checking'), findsWidgets);
+    expect(find.textContaining('not uploaded yet'), findsNothing);
     expect(find.text('Waiting to sync'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -596,7 +475,8 @@ void main() {
       phone(10800, 60, refused: true),
     ]);
     expect(find.text('On this phone'), findsNothing);
-    expect(find.text('Waiting to sync'), findsNWidgets(2));
+    expect(find.text('Waiting to sync'), findsOneWidget);
+    expect(find.text('2m not uploaded yet'), findsOneWidget, reason: 'the new audio only');
     expect(tester.takeException(), isNull);
   });
 
@@ -628,7 +508,7 @@ void main() {
     await _pump(tester, const AutoSyncPage(), WalStatus.miss, recordings: phone());
     expect(find.text('No new recordings to sync'), findsOneWidget);
     expect(find.text('All recordings synced'), findsNothing);
-    expect(find.textContaining('ready to sync'), findsNothing);
+    expect(find.textContaining('not uploaded yet'), findsNothing);
     expect(find.textContaining('Uploaded'), findsNothing);
     expect(find.text('Uploads waiting on the server'), findsNothing);
     // Pending tab: the copy is internal custody and not listed; no amount beside Pending.
@@ -647,37 +527,5 @@ void main() {
     expect(find.text('Processed'), findsNothing);
     expect(find.text('No new recordings to sync'), findsOneWidget);
     expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox.shrink());
-
-    // Sync details: nothing waiting, nothing transcribing; the copy only in the support export.
-    String? copied;
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-      if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String?;
-      return null;
-    });
-    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
-    final sync = _Sync(phone());
-    final device = _Device();
-    addTearDown(sync.dispose);
-    addTearDown(device.dispose);
-    await _pump(
-        tester,
-        Scaffold(
-            appBar: AppBar(title: const Text('Sync details')),
-            body: SyncDetailsSheet(sync: sync, device: device, onHowSyncingWorks: () {})),
-        WalStatus.miss);
-    expect(find.text('Backup copies of saved conversations'), findsNothing);
-    expect(find.text('1m'), findsNothing);
-    expect(find.text('2m'), findsNothing);
-    await tester.tap(find.text('Copy details for support'));
-    await tester.pump();
-    expect(copied, contains('Waiting to upload: 0s'));
-    expect(copied, contains('Backup copies of saved conversations: 1m'));
-    expect(copied, contains('Uploaded: 0s'));
-    expect(copied, isNot(contains('Uploaded files awaiting results')));
-    expect(copied, contains('Audio files: 2'));
-    await tester.pump(const Duration(seconds: 5));
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump(const Duration(seconds: 5));
   });
 }

@@ -420,8 +420,7 @@ void main() {
       final original = OnDeviceTranscriptionController.instance;
       OnDeviceTranscriptionController.instance = controller;
       addTearDown(() => OnDeviceTranscriptionController.instance = original);
-      await _pump(tester, OnTheWayPage(multiFileSync: true, clock: () => _now),
-          sync: sync, usage: usage, page: true, height: 1100);
+      await _pump(tester, OnTheWayPage(clock: () => _now), sync: sync, usage: usage, page: true, height: 1100);
       expect(find.text('50m on your phone'), findsOneWidget);
       expect(find.text('3h 5m waiting'), findsOneWidget);
       // The cloud card describes the held uploads; no second row repeats them.
@@ -438,7 +437,7 @@ void main() {
       final sync = _FakeSync([_heldUpload(DateTime(2026, 12, 1, 15, 10), 2 * 3600)]);
       final usage = _usage(_subscription());
       addTearDown(usage.dispose);
-      await _pump(tester, OnTheWayPage(multiFileSync: true, clock: () => _now), sync: sync, usage: usage, page: true);
+      await _pump(tester, OnTheWayPage(clock: () => _now), sync: sync, usage: usage, page: true);
       // The notice title and the day's status both say it is waiting; no date is promised.
       expect(find.text('Waiting to process'), findsNWidgets(2));
       final notice = find.byKey(const Key('on_the_way_allowance_held'));

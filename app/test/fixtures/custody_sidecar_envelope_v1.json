@@ -1,0 +1,387 @@
+{
+  "now_ms": 1800000000000,
+  "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+  "cases": [
+    {
+      "name": "stored",
+      "status": 200,
+      "body": {
+        "audio_disposition": "stored"
+      },
+      "envelope": {
+        "schema_version": 1,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "state": "serverConfirmed",
+        "proof_digest": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+      }
+    },
+    {
+      "name": "polled stored",
+      "status": 200,
+      "body": {
+        "status": "completed",
+        "result": {
+          "audio_disposition": "stored"
+        }
+      },
+      "envelope": {
+        "schema_version": 1,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "state": "serverConfirmed",
+        "proof_digest": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+      }
+    },
+    {
+      "name": "covered",
+      "status": 200,
+      "body": {
+        "audio_disposition": "covered"
+      },
+      "envelope": {
+        "schema_version": 1,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "state": "settledUnproved",
+        "reason": "covered"
+      }
+    },
+    {
+      "name": "silence_proved",
+      "status": 200,
+      "body": {
+        "audio_disposition": "silence_proved"
+      },
+      "envelope": {
+        "schema_version": 1,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "state": "settledUnproved",
+        "reason": "silenceProved"
+      }
+    },
+    {
+      "name": "unproved",
+      "status": 200,
+      "body": {
+        "audio_disposition": "unproved"
+      },
+      "envelope": {
+        "schema_version": 1,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "state": "settledUnproved",
+        "reason": "noDisposition"
+      }
+    },
+    {
+      "name": "null",
+      "status": 200,
+      "body": {
+        "audio_disposition": null
+      },
+      "envelope": {
+        "schema_version": 1,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "state": "settledUnproved",
+        "reason": "noDisposition"
+      }
+    },
+    {
+      "name": "missing disposition",
+      "status": 200,
+      "body": {
+        "status": "completed"
+      },
+      "envelope": {
+        "schema_version": 1,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "state": "settledUnproved",
+        "reason": "noDisposition"
+      }
+    },
+    {
+      "name": "deleted beats stored",
+      "status": 200,
+      "body": {
+        "reason_code": "conversation_deleted",
+        "audio_disposition": "stored"
+      },
+      "envelope": {
+        "schema_version": 1,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "state": "settledUnproved",
+        "reason": "conversationDeleted"
+      }
+    },
+    {
+      "name": "accepted",
+      "status": 202,
+      "body": {
+        "job_id": "bp_1"
+      },
+      "envelope": {
+        "schema_version": 1,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "state": "serverProcessing",
+        "job_id": "bp_1",
+        "syncJobId": "bp_1",
+        "uploadedAt": 1800000000
+      }
+    },
+    {
+      "name": "processing",
+      "status": 200,
+      "body": {
+        "status": "processing",
+        "job_id": "bp_1"
+      },
+      "envelope": {
+        "schema_version": 1,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "state": "serverProcessing",
+        "job_id": "bp_1",
+        "syncJobId": "bp_1",
+        "uploadedAt": 1800000000
+      }
+    },
+    {
+      "name": "keep status",
+      "status": 202,
+      "body": {
+        "status": "kept_on_device",
+        "job_id": "old"
+      },
+      "envelope": {
+        "schema_version": 1,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "state": "phoneOnly",
+        "reason": "keptForAllowance"
+      }
+    },
+    {
+      "name": "keep reason",
+      "status": 200,
+      "body": {
+        "reason_code": "keep_on_device",
+        "job_id": "old",
+        "audio_disposition": "stored"
+      },
+      "envelope": {
+        "schema_version": 1,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "state": "phoneOnly",
+        "reason": "keptForAllowance"
+      }
+    },
+    {
+      "name": "in progress",
+      "status": 409,
+      "body": {
+        "code": "sync_content_in_progress",
+        "job_id": "bp_2",
+        "poll_after_ms": 10000
+      },
+      "envelope": {
+        "schema_version": 1,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "state": "waitingServer",
+        "reason": "contentInProgress",
+        "next_attempt_at_ms": 1800000010000,
+        "job_id": "bp_2"
+      }
+    },
+    {
+      "name": "in progress no job",
+      "status": 409,
+      "body": {
+        "code": "sync_content_in_progress"
+      },
+      "envelope": {
+        "schema_version": 1,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "state": "waitingServer",
+        "reason": "contentInProgress",
+        "next_attempt_at_ms": 1800000030000
+      }
+    },
+    {
+      "name": "conflict",
+      "status": 409,
+      "body": {
+        "code": "record_capture_conflict"
+      },
+      "envelope": {
+        "schema_version": 1,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "state": "waitingServer",
+        "reason": "recordCaptureConflict",
+        "next_attempt_at_ms": 1800086400000
+      }
+    },
+    {
+      "name": "byok",
+      "status": 409,
+      "body": {
+        "code": "record_capture_byok_conflict"
+      },
+      "envelope": {
+        "schema_version": 1,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "state": "waitingServer",
+        "reason": "byokConflict",
+        "next_attempt_at_ms": 1800086400000
+      }
+    },
+    {
+      "name": "unknown conflict",
+      "status": 409,
+      "body": {},
+      "envelope": {
+        "schema_version": 1,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "state": "waitingServer",
+        "reason": "unknownAnswer",
+        "next_attempt_at_ms": 1800086400000
+      }
+    },
+    {
+      "name": "privacy",
+      "status": 409,
+      "body": {
+        "code": "record_capture_privacy_blocked"
+      },
+      "envelope": {
+        "schema_version": 1,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "state": "needsUser",
+        "reason": "privacyBlocked"
+      }
+    },
+    {
+      "name": "nested privacy",
+      "status": 409,
+      "body": {
+        "detail": {
+          "code": "sync_batch_privacy_blocked"
+        }
+      },
+      "envelope": {
+        "schema_version": 1,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "state": "needsUser",
+        "reason": "privacyBlocked"
+      }
+    },
+    {
+      "name": "pending",
+      "status": 503,
+      "body": {
+        "code": "record_capture_pending",
+        "retry_after_seconds": 75
+      },
+      "envelope": {
+        "schema_version": 1,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "state": "waitingServer",
+        "reason": "recordCapturePending",
+        "next_attempt_at_ms": 1800000075000
+      }
+    },
+    {
+      "name": "pending default",
+      "status": 503,
+      "body": {
+        "code": "record_capture_pending"
+      },
+      "envelope": {
+        "schema_version": 1,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "state": "waitingServer",
+        "reason": "recordCapturePending",
+        "next_attempt_at_ms": 1800000030000
+      }
+    },
+    {
+      "name": "outage",
+      "status": 503,
+      "body": {},
+      "envelope": null
+    },
+    {
+      "name": "incomplete job",
+      "status": 202,
+      "body": {},
+      "envelope": null
+    },
+    {
+      "name": "bad job",
+      "status": 202,
+      "body": {
+        "job_id": "bad id"
+      },
+      "envelope": null
+    },
+    {
+      "name": "partial",
+      "status": 200,
+      "body": {
+        "status": "completed",
+        "failed_segments": 1,
+        "audio_disposition": "stored"
+      },
+      "envelope": null
+    },
+    {
+      "name": "held",
+      "status": 200,
+      "body": {
+        "status": "completed",
+        "result": {
+          "held_audio": true,
+          "audio_disposition": "stored"
+        }
+      },
+      "envelope": null
+    },
+    {
+      "name": "conflicting",
+      "status": 200,
+      "body": {
+        "audio_disposition": "stored",
+        "result": {
+          "audio_disposition": "covered"
+        }
+      },
+      "envelope": null
+    },
+    {
+      "name": "unknown",
+      "status": 200,
+      "body": {
+        "audio_disposition": "something_new"
+      },
+      "envelope": null
+    },
+    {
+      "name": "disk_full",
+      "envelope": {
+        "schema_version": 1,
+        "state": "lost",
+        "reason": "diskFull",
+        "loss_code": "disk_full",
+        "file_path": "cut.bin.part",
+        "owner_uid": "owner",
+        "lost_at_ms": 1800000000000
+      }
+    },
+    {
+      "name": "writer_open_failed",
+      "envelope": {
+        "schema_version": 1,
+        "state": "lost",
+        "reason": "fileMissing",
+        "loss_code": "writer_open_failed",
+        "file_path": "cut.bin.part",
+        "owner_uid": "owner",
+        "lost_at_ms": 1800000000000
+      }
+    }
+  ]
+}

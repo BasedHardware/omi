@@ -41,22 +41,24 @@ internal class AndroidBackgroundBatchJournal(
 
         // The same lock fences upload, receipt processing and Dart recovery.
         fun finish(file: File, journal: File, metadata: JSONObject, body: JSONObject): Boolean {
-            val receipt = NativeBatchUploadState.receipt(body, 200)
-            if (receipt == NativeBatchUploadState.StartReceipt.Proven) {
-                if (metadata.optString("upload_sha256") != sha256(file)) {
+            val digest = metadata.optString("upload_sha256")
+            val answer = NativeBatchUploadState.envelope(200, body, digest, System.currentTimeMillis()) ?: return false
+            if (answer.getString("state") == "serverConfirmed") {
+                if (digest != sha256(file)) {
                     // The receipt covers only the bytes sent with the old job.
                     NativeBatchUploadState.markForRetry(metadata)
                     persist(journal, metadata)
                     return false
                 }
+                // Persist proof under the lock before reclaim. A kill here leaves a readable receipt.
+                persist(journal, metadata.put("custody", answer))
                 if (!file.delete()) return false
                 journal.delete()
                 File(file.path + ".lock").delete()
                 return true
             }
-            if (receipt != NativeBatchUploadState.StartReceipt.Completed) return false
-            metadata.remove("job_id")
-            metadata.remove("syncJobId")
+            if (answer.getString("state") != "settledUnproved") return false
+            NativeBatchUploadState.applyAnswer(metadata, answer, System.currentTimeMillis())
             metadata.put("status", "synced").put("synced_at", System.currentTimeMillis() / 1000)
             if (!metadata.has("audio_evidence") && (body.optString("audio_disposition") == "covered" ||
                     body.optJSONObject("result")?.optString("audio_disposition") == "covered")) {

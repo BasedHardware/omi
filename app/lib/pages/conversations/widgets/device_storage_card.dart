@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:omi/providers/sync_provider.dart';
 
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/utils/audio/wav_bytes.dart';
@@ -17,7 +19,10 @@ class DeviceStorageCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
-    final used = status.usedBytes < 0 ? 0 : status.usedBytes;
+    final observed = context
+        .select<SyncProvider?, int?>((s) => s?.custodyOwnerEnabled == true ? s!.audioBacklog.pendantUsedBytes : null);
+    // The live physical status wins. A stale inventory can only fill a missing reading.
+    final used = status.usedBytes < 0 ? observed ?? 0 : status.usedBytes;
     final free = status.freeBytes < 0 ? 0 : status.freeBytes;
     final total = used + free;
     final fraction = total == 0 ? 0.0 : (used / total).clamp(0.0, 1.0);

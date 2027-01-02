@@ -103,7 +103,7 @@ void main() {
       child: MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          home: OnTheWayPage(multiFileSync: true, pendingWork: store, clock: () => now)),
+          home: OnTheWayPage(pendingWork: store, clock: () => now)),
     ));
     expect(find.text('3 recordings'), findsOneWidget);
     expect(find.text('1 recording'), findsNothing);

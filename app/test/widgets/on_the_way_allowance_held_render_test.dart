@@ -118,7 +118,7 @@ void main() {
           theme: buildOmiTheme(brightness: Brightness.dark),
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          home: OnTheWayPage(multiFileSync: true, clock: () => _now),
+          home: OnTheWayPage(clock: () => _now),
         ),
       ),
     ));
@@ -165,7 +165,7 @@ void main() {
         theme: buildOmiTheme(brightness: Brightness.dark),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        home: OnTheWayPage(multiFileSync: true, clock: () => next),
+        home: OnTheWayPage(clock: () => next),
       ),
     ));
     await tester.pump();

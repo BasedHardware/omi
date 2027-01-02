@@ -1,7 +1,29 @@
 // Reads the legacy `Wal` JSON fields as one explicit custody row, and replays a legacy change as
 // state-machine events, so Stage 1 can count where the two disagree (SCA-9544). Pure.
 import 'package:omi/services/wals/custody_state_machine.dart';
-import 'package:omi/services/wals/wal.dart' show WalUploadRejection, isRingMarkerName;
+import 'package:omi/services/wals/wal.dart' show Wal, WalStorage, WalStatus, WalUploadRejection, isRingMarkerName;
+
+/// The in-flight lease is owned by the live uploader and never survives a restart.
+CustodyRow custodyOfWal(Wal wal) {
+  final sending = wal.sendingCustody;
+  if (sending != null) return sending;
+  // Most pending rows are ordinary queued files. Do not serialize their entire
+  // payload (including timestamps and location) on every visible progress tick.
+  if (wal.status == WalStatus.miss &&
+      wal.storage == WalStorage.disk &&
+      !wal.isRingMarker &&
+      !wal.playbackCopy &&
+      !wal.audioReclaimed &&
+      wal.onDeviceConversation == null &&
+      wal.onDeviceUploadFailure == null &&
+      !wal.holdForUser &&
+      !wal.onDeviceOnly &&
+      !wal.recordWaitCopy &&
+      wal.audioEvidence == null) {
+    return CustodyRow(CustodyState.queued, attempts: wal.retryCount);
+  }
+  return custodyFromLegacy(wal.toJson());
+}
 
 /// The custody a stored legacy row stands for. Ambiguity never becomes proof: a `synced` row is
 /// [CustodyState.serverConfirmed] only with the evidence and digest existing cleanup also demands.
@@ -51,6 +73,9 @@ CustodyRow custodyFromLegacy(Map<String, dynamic> row) {
                   ? CustodyReason.covered
                   : CustodyReason.legacySynced);
     case 'uploaded':
+      if (job != null && row['record_wait_reason'] == CustodyReason.contentInProgress.name) {
+        return at(CustodyState.waitingServer, CustodyReason.contentInProgress, seconds('record_wait_next_attempt'));
+      }
       if (row['server_held'] == true) return at(CustodyState.waitingServer, CustodyReason.serverHeld);
       if (row['allowance_held'] == true || seconds('allowance_held_until') > 0) {
         final until = seconds('allowance_held_until');
@@ -80,8 +105,11 @@ CustodyRow custodyFromLegacy(Map<String, dynamic> row) {
             row['kept_for_allowance'] == true ? CustodyReason.keptForAllowance : CustodyReason.onDeviceTranscription);
       }
       if (row['record_wait_copy'] == true) {
-        final until = seconds('record_wait_until');
-        return at(CustodyState.waitingServer, CustodyReason.recordCapturePending, until > 0 ? until : null);
+        final retry = seconds('record_wait_next_attempt');
+        final until = retry > 0 ? retry : seconds('record_wait_until');
+        final reason = CustodyReason.parse(row['record_wait_reason']) ?? CustodyReason.recordCapturePending;
+        if (reason == CustodyReason.privacyBlocked) return at(CustodyState.needsUser, reason);
+        return at(CustodyState.waitingServer, reason, until > 0 ? until : null);
       }
       return at(CustodyState.queued);
     default: // inProgress, or a status this build does not know: never claim it is safe to act on
@@ -91,6 +119,10 @@ CustodyRow custodyFromLegacy(Map<String, dynamic> row) {
 
 const _verdicts = {
   CustodyReason.recordCapturePending: ServerVerdict.recordCapturePending,
+  CustodyReason.recordCaptureConflict: ServerVerdict.recordCaptureConflict,
+  CustodyReason.byokConflict: ServerVerdict.byokConflict,
+  CustodyReason.contentInProgress: ServerVerdict.contentInProgress,
+  CustodyReason.privacyBlocked: ServerVerdict.privacyBlocked,
   CustodyReason.allowanceHeld: ServerVerdict.allowanceHeld,
   CustodyReason.serverHeld: ServerVerdict.serverHeld,
   CustodyReason.serverRefused: ServerVerdict.refused,

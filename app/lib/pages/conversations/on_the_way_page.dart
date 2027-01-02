@@ -32,13 +32,10 @@ import 'package:omi/utils/sync/offline_sync_amounts.dart';
 /// tile. A line on how it gets there, then one row per local day with that day's totals and a
 /// quiet status. Unconfirmed uploads have a separate details action.
 class OnTheWayPage extends StatefulWidget {
-  const OnTheWayPage({super.key, this.syncProvider, this.multiFileSync, this.clock, this.pendingWork});
+  const OnTheWayPage({super.key, this.syncProvider, this.clock, this.pendingWork});
 
   /// Injectable for tests and the visual audit; defaults to the app provider.
   final SyncProvider? syncProvider;
-
-  /// Injectable Sync Details routing for tests and the visual audit.
-  final bool? multiFileSync;
 
   /// Injectable "now" for tests and the visual audit: which day is Today.
   final DateTime Function()? clock;
@@ -163,7 +160,7 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
                   OmiSettingsRow(
                     key: const Key('on_the_way_user_action'),
                     title: l.syncCardNeedsAttention(refusals.count),
-                    onTap: () => openOfflineSyncDetails(context, p, multiFileSync: widget.multiFileSync),
+                    onTap: () => openOfflineSyncDetails(context, p),
                   ),
                 ]),
                 const SizedBox(height: OmiSpacing.lg),
@@ -175,7 +172,7 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
                     key: const Key('on_the_way_not_uploading'),
                     title: l.uploadsNotGoingThrough,
                     subtitle: l.uploadsSafeOnPhone(pipeline.phoneRecordings),
-                    onTap: () => openOfflineSyncDetails(context, p, multiFileSync: widget.multiFileSync),
+                    onTap: () => openOfflineSyncDetails(context, p),
                   ),
                 ]),
                 const SizedBox(height: OmiSpacing.lg),
@@ -224,7 +221,7 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
                       key: const Key('on_the_way_stalled_details'),
                       title: l.deviceUploadsWaitingOnServer,
                       subtitle: l.deviceUploadsWaitingOnServerSubtitle,
-                      onTap: () => openOfflineSyncDetails(context, p, multiFileSync: widget.multiFileSync),
+                      onTap: () => openOfflineSyncDetails(context, p),
                     ),
                   ],
                 ),

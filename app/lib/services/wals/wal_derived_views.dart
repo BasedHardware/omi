@@ -6,6 +6,9 @@ import 'package:flutter/foundation.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart' show walIsConversationCopy, walSeconds;
 
 import 'wal.dart';
+import 'audio_backlog.dart';
+import 'custody_state_machine.dart';
+import 'package:omi/utils/features/custody_stage2.dart';
 
 bool _onDevice(Wal w) => w.storage == WalStorage.sdcard || w.storage == WalStorage.flashPage;
 bool _moving(Wal w) => w.movingToCloud;
@@ -56,18 +59,18 @@ List<Wal> _pendingWorkRows(Iterable<Wal> rows, bool Function(String) hidden, int
     rows.where((w) => !w.serverHeld && w.countsAsPendingWork(nowSeconds: nowSeconds)).toList(), hidden);
 
 List<Wal> _visibleSyncRows(List<Wal> pending, bool Function(String) hidden) {
-  // Phone-only backlogs (the common case) have no device row to hide or fold into.
+  // Ring snapshots are transport handles, never recording identities.
+  // A time window cannot prove two files contain the same audio.
   if (!pending.any(_onDevice)) return pending;
-  final visible = pending.where((w) => !(_onDevice(w) && hidden(w.id))).toList();
-  final sources = visible.where(_onDevice).toList();
-  return visible.where((w) {
-    if (_onDevice(w) || w.originalStorage == null || w.originalStorage == WalStorage.disk) return true;
-    return !sources.any((src) =>
-        src.device == w.device &&
-        w.timerStart >= src.timerStart &&
-        w.timerStart <= src.timerStart + max(0, src.seconds));
-  }).toList(growable: false);
+  final visible = pending.where((w) => !_onDevice(w) || w.fileNum == -1 || !hidden(w.id)).toList();
+  // Only legacy SD/flash files have real start times. Their downloaded
+  // pieces stay under the physical file until the device advances.
+  final sources = visible.where((w) => _onDevice(w) && w.fileNum != -1).toList();
+  if (sources.isEmpty) return visible;
+  return visible.where((w) => !sources.any((src) => isLegacyDownloadPiece(src, w))).toList(growable: false);
 }
+
+typedef BacklogInputs = ({bool loading, String? device, RingObservation? ring, int? usedBytes});
 
 /// The facts that must agree to present files as one recording. Use the
 /// same value for cache invalidation and grouping, including delete semantics.
@@ -94,7 +97,7 @@ Object walRecordingKey(Wal w) => (
 /// changes install a new inventory revision. Lists materialize lazily and are
 /// shared by all selectors; pending selection visits only forward-moving work.
 class WalDerivedViews {
-  WalDerivedViews(Iterable<Wal> wals, {this.onPendingWorkExpired, DateTime Function()? clock})
+  WalDerivedViews(Iterable<Wal> wals, {this.onPendingWorkExpired, this.backlogInputs, DateTime Function()? clock})
       : _clock = clock ?? DateTime.now {
     // A marker shares the device row's id. It must neither hide that row nor appear as a recording.
     var order = 0;
@@ -244,6 +247,16 @@ class WalDerivedViews {
   int sortRevision = 0;
   // SyncRunTracker also reads completed rows, even when pending membership is unchanged.
   int recordingRevision = 0;
+
+  // Loss markers have no uploadable bytes and never enter the WAL index.
+  Map<String, ({Wal wal, CustodyRow row})> _nativeLosses = const {};
+  Map<String, ({Wal wal, CustodyRow row})> get nativeLosses => _nativeLosses;
+  set nativeLosses(Map<String, ({Wal wal, CustodyRow row})> value) {
+    if (identical(_nativeLosses, value)) return;
+    _nativeLosses = value;
+    recordingRevision++;
+  }
+
   int missingRevision = 0;
 
   /// Shared by Settings and the Pending chip. Plain phone backlogs use the
@@ -413,6 +426,7 @@ class WalDerivedViews {
   }
 
   void dispose() {
+    _ringExpiry?.cancel();
     _pendingWorkTimer?.cancel();
     for (final w in _entries.keys) {
       w.removeViewChangeListener(_changed);
@@ -473,6 +487,7 @@ class WalDerivedViews {
     // (bytes, speed, ETA) changes neither membership nor recording boundaries.
     final changed = old == null ||
         old.recording != next.recording ||
+        old.backlogKey != next.backlogKey ||
         old.seconds != next.seconds ||
         // A held upload reads Waiting to process, not Transcribing, on the cards and headings.
         old.allowanceHeld != next.allowanceHeld ||
@@ -518,7 +533,6 @@ class WalDerivedViews {
     _stalledUploads = null;
     _pendingWorkTimer?.cancel();
     _pendingWorkTimer = null;
-    _pendingSecondsByDay = null;
   }
 
   int _byOrder(Wal a, Wal b) => _order[a]!.compareTo(_order[b]!);
@@ -596,7 +610,6 @@ class WalDerivedViews {
           _pendingMembers = null;
           _pendingWork = null;
           _stalledUploads = null;
-          _pendingSecondsByDay = null;
           onPendingWorkExpired!();
         });
       }
@@ -614,38 +627,39 @@ class WalDerivedViews {
         _hidden.containsKey));
   }
 
-  Map<DateTime, int>? _pendingSecondsByDay;
-  int? _pendingSecondsComputedAt;
-  int? _pendingSecondsDeadline;
-  Map<DateTime, int> get pendingSecondsByDay => pendingSecondsByDayAt();
-  Map<DateTime, int> pendingSecondsByDayAt({int? nowSeconds}) {
-    final now = nowSeconds ?? _clock().millisecondsSinceEpoch ~/ 1000;
-    if (_pendingSecondsByDay == null ||
-        (_pendingSecondsDeadline != null && now >= _pendingSecondsDeadline!) ||
-        (_pendingSecondsComputedAt != null && now < _pendingSecondsComputedAt!)) {
-      _pendingSecondsComputedAt = now;
-      _pendingSecondsByDay = _dayTotals(now);
-    }
-    return _pendingSecondsByDay!;
-  }
+  final BacklogInputs Function()? backlogInputs;
+  Object? _backlogKey;
+  AudioBacklog? _backlog;
+  Timer? _ringExpiry;
 
-  Map<DateTime, int> _dayTotals(int nowSeconds) {
-    final totals = <DateTime, int>{};
-    _pendingSecondsDeadline = null;
-    for (final w in _pendingMembersAt(nowSeconds)) {
-      if (!w.countsAsPendingWork(nowSeconds: nowSeconds)) continue;
-      final expires = w.pendingWorkExpiresAt;
-      if (expires != null) {
-        _pendingSecondsDeadline = _pendingSecondsDeadline == null ? expires : min(_pendingSecondsDeadline!, expires);
-      }
-      final date = DateTime.fromMillisecondsSinceEpoch(w.timerStart * 1000);
-      final day = DateTime(date.year, date.month, date.day);
-      totals[day] = (totals[day] ?? 0) + max(0, w.seconds);
+  AudioBacklog get audioBacklog {
+    final inputs = backlogInputs?.call();
+    final now = _clock().millisecondsSinceEpoch ~/ 1000;
+    final observed = inputs?.ring?.observedAt;
+    final fresh = observed != null && now >= observed && now - observed < AudioBacklog.ringFreshSeconds;
+    final enabled = CustodyStage2.enabled;
+    final key = (recordingRevision, inputs, fresh, enabled, enabled ? null : pendingMembers);
+    if (key == _backlogKey) return _backlog!;
+    _ringExpiry?.cancel();
+    if (fresh && onPendingWorkExpired != null) {
+      _ringExpiry = Timer(Duration(seconds: observed + AudioBacklog.ringFreshSeconds - now), onPendingWorkExpired!);
     }
-    return Map.unmodifiable(totals);
+    final value = AudioBacklog.fromWals(
+      enabled
+          ? [...missingMembers, ..._buckets[3].members, ..._buckets[2].members, ..._buckets[8].members]
+          : pendingMembers,
+      now: now,
+      isLoading: inputs?.loading ?? false,
+      ringDevice: enabled ? inputs?.device : null,
+      observation: enabled ? inputs?.ring : null,
+      pendantUsedBytes: enabled ? inputs?.usedBytes : null,
+      hasSettledTwin: _hidden.containsKey,
+      legacy: !enabled,
+      nativeLossCount: enabled ? nativeLosses.length : 0,
+    );
+    _backlogKey = key;
+    return _backlog = value;
   }
-
-  int get pendingSeconds => pendingSecondsByDay.values.fold(0, (a, b) => a + b);
 
   WalRefusalSummary? _refusalSummary;
   int? _refusalDeadline;
@@ -690,6 +704,21 @@ class _ViewEntry {
         start = w.timerStart,
         seconds = w.seconds,
         recording = walRecordingKey(w),
+        backlogKey = w.status == WalStatus.synced
+            ? null
+            : (
+                w.recordWaitReason,
+                w.recordWaitNextAttempt,
+                w.jobId,
+                w.sendingCustody,
+                w.fileNum,
+                w.downloadRingId,
+                w.downloadSeqStart,
+                w.downloadSeqEnd,
+                w.filePath,
+                w.onDeviceConversation != null,
+                w.keptForTranscriptRecovery
+              ),
         expires = w.pendingWorkExpiresAt,
         allowanceHeld = w.allowanceHeldByServer,
         hiddenId = !_onDevice(w) && (w.status == WalStatus.uploaded || w.status == WalStatus.synced) ? w.id : null,
@@ -725,6 +754,7 @@ class _ViewEntry {
   final int start;
   final int seconds;
   final Object recording;
+  final Object? backlogKey;
   final int? expires;
   final bool allowanceHeld;
   final String? hiddenId;

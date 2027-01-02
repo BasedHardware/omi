@@ -214,7 +214,7 @@ class OmiBatchAudioWriter(
                 else owner.put("postHandoff", true)
                 val meta = File(config.dir, name.removeSuffix(PART_SUFFIX) + ".park.json")
                 meta.parentFile?.mkdirs()
-                meta.outputStream().use { it.write(owner.toString().toByteArray()); it.fd.sync() }
+                AndroidBackgroundBatchJournal.persist(meta, owner)
             }
             if (!openLocked(config.dir, name, startSec, now)) return false
             if (park != null) timer.postDelayed(gapCheck, GAP_MS)

@@ -5,6 +5,7 @@ import com.friend.ios.ble.OmiBleManager
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
+import org.json.JSONObject
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.file.Files
@@ -65,6 +66,7 @@ abstract class BaseBatchAudioWriter internal constructor(
 
     private var lastFsyncMs: Long = 0
     private var storageFull = false
+    private var lastLoss: String? = null
     private var recovered = false
     private var closeSyncFailed = false
     private var contentsTrusted = true
@@ -75,6 +77,21 @@ abstract class BaseBatchAudioWriter internal constructor(
     /** Finalize + fsync the current file (e.g. on disconnect or service destroy). */
     fun stop(reason: String) {
         synchronized(lock) { closeCurrentLocked(reason) }
+    }
+
+    // One marker per continuous outage. It represents dropped frames, not the recoverable part.
+    private fun recordLoss(dir: File, fileName: String, nowMs: Long, diskFull: Boolean) {
+        val code = if (diskFull) "disk_full" else "writer_open_failed"
+        runCatching {
+            val owner = stringPref("uid")
+            val key = "$owner:$code"
+            if (key == lastLoss) return
+            val marker = JSONObject().put("schema_version", 1).put("state", "lost")
+                .put("reason", if (diskFull) "diskFull" else "fileMissing")
+                .put("loss_code", code).put("owner_uid", owner).put("lost_at_ms", nowMs).put("file_path", fileName)
+            AndroidBackgroundBatchJournal.persist(File(dir, "$fileName.$nowMs.lost.json"), marker)
+            lastLoss = key
+        }.onFailure { log(Log.ERROR, "could not persist capture loss: $code") }
     }
 
     // ── File lifecycle (caller holds [lock]) ──
@@ -90,6 +107,7 @@ abstract class BaseBatchAudioWriter internal constructor(
         val dir = File(dirPath)
         if (!dir.exists() && !dir.mkdirs()) {
             log(Log.ERROR, "cannot create batch dir $dirPath")
+            recordLoss(dir, fileName, nowMs, diskFull = false)
             return false
         }
         // Recover from a previous process that died mid-write: any leftover .bin.part
@@ -104,6 +122,7 @@ abstract class BaseBatchAudioWriter internal constructor(
                 setStorageFullFlag(true)
                 storageFull = true
             }
+            recordLoss(dir, fileName, nowMs, diskFull = true)
             return false
         }
         if (storageFull) {
@@ -132,9 +151,11 @@ abstract class BaseBatchAudioWriter internal constructor(
             lastFsyncMs = nowMs
             runCatching { onOpenedLocked(file) }
                 .onFailure { error -> log(Log.WARN, "metadata hook failed: ${error.javaClass.simpleName}") }
+            lastLoss = null
             log(Log.INFO, "opened batch file $fileName")
             true
         } catch (e: Exception) {
+            recordLoss(dir, fileName, nowMs, diskFull = dir.usableSpace < MIN_FREE_BYTES)
             log(Log.ERROR, "open failed for $fileName: ${e.message}")
             raf = null
             currentFile = null
