@@ -2353,8 +2353,8 @@ def persist_processing_result_with_lifecycle(
         evidence_refresh = write_data.pop('_notes_evidence_reprocess', False)
         # Capture-group membership has one writer (database.capture_groups).
         write_data.pop(CAPTURE_GROUP_FIELD, None)
-        # A result is a pre-pass snapshot; the v3 writers own these fields (stale pending stranded rows at writing).
-        for field in ('tile_state', 'v3_process_pending', 'summary_covers_through'):
+        # A result is a pre-pass snapshot; v3 writers, and creation for the seal engine, own these fields.
+        for field in ('tile_state', 'v3_process_pending', 'summary_covers_through', 'record_seal_engine'):
             write_data.pop(field, None)
         existing_snapshot = conversation_ref.get(transaction=transaction)
         source_revision = pipeline_ledger.source_revision(existing_snapshot)

@@ -41,7 +41,7 @@ def sealable(row: Mapping) -> bool:
         and row.get('status') == 'in_progress'
         and row.get('private_cloud_sync_enabled') is True
         and row.get('data_protection_level') in {None, 'standard', 'enhanced'}
-        and row.get(RETAINED_AT) is None
+        and RETAINED_AT not in row
         and not any(
             row.get(key)
             for key in (

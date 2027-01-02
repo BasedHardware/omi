@@ -125,6 +125,7 @@ def test_enhanced_protection_is_sealable_by_go(settings, create, monkeypatch):
         {'status': 'processing'},
         {'data_protection_level': 'private'},
         {'retained_without_transcription_at': 1},
+        {'retained_without_transcription_at': None},  # Every seal path fences on presence.
         *(
             {key: True}
             for key in (
@@ -168,6 +169,21 @@ def test_a_later_write_never_changes_the_sealer(monkeypatch, stored):
         'user-1', {'id': 'record', 'transcript_segments': [], 'data_protection_level': 'standard', owner.FIELD: 'go'}
     )
     assert owner.FIELD not in _existing_write(ref)
+
+
+@pytest.mark.parametrize('masked', ['true', 'false'])
+@pytest.mark.parametrize('stale', [None, 'python', 'go'])
+@pytest.mark.parametrize('stored', [None, 'go'])
+def test_a_processing_result_never_changes_the_sealer(monkeypatch, stored, stale, masked):
+    monkeypatch.setenv('BPP_FENCE_PRECONDITION_EXEMPT', masked)
+    row = {'id': 'record', 'data_protection_level': 'standard', **({owner.FIELD: stored} if stored else {})}
+    ref = _ConversationRef(_Snapshot(row))
+    monkeypatch.setattr(conversations_db, 'db', _Firestore(ref))
+    monkeypatch.setattr(conversations_db.firestore, 'transactional', lambda function: function)
+    payload = {'id': 'record', 'status': 'completed', 'data_protection_level': 'standard', owner.FIELD: stale}
+    assert conversations_db.persist_processing_result_with_lifecycle('user-1', payload)
+    # Both write modes leave an absent field as stored.
+    assert {**row, **_existing_write(ref)}.get(owner.FIELD) == stored
 
 
 PROFILE, BUILDER = ('users', 'owner'), ('users', 'owner', 'conversation_v3_leases', 'builder')
