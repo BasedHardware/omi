@@ -13,7 +13,7 @@ def test_invalid_action_rejects_list_and_logs_only_count(schema, caplog):
         {'description': 'Private invalid task', 'capture_confidence': 1.1, 'owner_name': 'Private owner'},
     ]
     with pytest.raises(ValidationError, match='notes_action_items_rejected dropped=1'):
-        schema.model_validate({'action_items': items})
+        schema.model_validate({'title': 'Planning session', 'action_items': items})
     assert caplog.messages == ['notes_action_items_rejected dropped=1']
 
 
