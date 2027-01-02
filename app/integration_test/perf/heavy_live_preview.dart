@@ -229,6 +229,8 @@ class HeavyConnectedDevice extends ChangeNotifier implements DeviceProvider {
   @override
   bool get batteryReadingStuck => false;
   @override
+  bool get awaitingFirstBatteryReading => false;
+  @override
   int get settingsBatteryLevel => batteryLevel;
   @override
   OfflineStorageCapability get offlineStorageCapability => OfflineStorageCapability.unsupported;
@@ -238,6 +240,8 @@ class HeavyConnectedDevice extends ChangeNotifier implements DeviceProvider {
   bool get havingNewFirmware => false;
   @override
   String get latestStableFirmwareVersion => '';
+  @override
+  bool get offersStableFirmwareRollback => false;
   @override
   Map<String, dynamic> get latestOmiGlassFirmwareDetails => const {};
   @override

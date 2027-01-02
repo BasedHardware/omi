@@ -102,7 +102,9 @@ class LabClock:
         self._anchor = 0.0
         self._mono_anchor = 0.0
         self._origin: float | None = None
-        self._mono_origin = _REAL_MONOTONIC()
+        # Keep whole-second simulated deadlines exact. Fractional host uptime
+        # can round (origin + elapsed) + lease above origin + (elapsed + lease).
+        self._mono_origin = _REAL_MONOTONIC() if tick else int(_REAL_MONOTONIC())
         self._mono_last = 0.0
         self.set(start or _REAL_DATETIME.now(_dt.timezone.utc))
 

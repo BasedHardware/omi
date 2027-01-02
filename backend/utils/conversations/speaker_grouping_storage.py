@@ -278,14 +278,24 @@ class MultipartSegments(list):
         self.part_ends = tuple(ends)
 
 
-def reveal_segments(segments: list[Any], uid: str, *, report_rejection: bool = True) -> bool:
-    """Reveal accepted sidecars and report whether every stored sidecar passed validation."""
+def reveal_segments(
+    segments: list[Any], uid: str, *, report_rejection: bool = True, strict_decryption: bool = False
+) -> bool:
+    """Reveal accepted sidecars and report whether every stored sidecar passed validation.
+
+    Strict decryption keeps owner identifiers out of decryption error logs.
+    """
     if isinstance(segments, MultipartSegments):
         accepted = True
         start = 0
         for end in segments.part_ends:
             # A slice preserves segment objects while applying per-part evidence limits.
-            accepted = reveal_segments(segments[start:end], uid, report_rejection=report_rejection) and accepted
+            accepted = (
+                reveal_segments(
+                    segments[start:end], uid, report_rejection=report_rejection, strict_decryption=strict_decryption
+                )
+                and accepted
+            )
             start = end
         return accepted
     accepted = True
@@ -306,7 +316,7 @@ def reveal_segments(segments: list[Any], uid: str, *, report_rejection: bool = T
         try:
             if not isinstance(encrypted, str) or len(encrypted) > MAX_ENCODED_BYTES:
                 raise ValueError('capacity')
-            plaintext = encryption.decrypt(encrypted, uid)
+            plaintext = encryption.decrypt(encrypted, uid, strict=strict_decryption)
             if plaintext == encrypted:
                 raise ValueError('authentication')
             record = json.loads(plaintext)

@@ -47,6 +47,25 @@ void main() {
   });
   tearDown(() => preview.dispose());
 
+  test('only the initial ready can enable fallback and the next capture starts fresh', () {
+    void open(bool offer) {
+      admission.socketPublished(declared: true, send: send);
+      admission.verdict(granted: true, socketDeclared: true, ready: true, liveWordsFallback: offer, send: send);
+    }
+
+    open(false);
+    admission.verdict(granted: true, socketDeclared: true, liveWordsFallback: true, send: send);
+    expect(admission.liveWordsFallbackAllowed, false);
+    admission.revoke();
+    open(true);
+    expect(admission.liveWordsFallbackAllowed, false);
+    admission.end();
+    open(true);
+    expect(admission.liveWordsFallbackAllowed, true);
+    admission.revoke();
+    expect(admission.liveWordsFallbackAllowed, false);
+  });
+
   test('engine refusal sends control once before held frames and resets only at capture end', () {
     final order = <Object>[];
     void flush(HeldPendantFrame frame) => order.add(frame.payload.single);
@@ -325,31 +344,6 @@ void main() {
       expect(reports, isEmpty);
     });
 
-    test('a socket held only for its mode reports nothing and leaves no counts to the next socket', () {
-      // Reliability experiment one_capture_transport: a socket that did not ask is held until its first answer.
-      admission.socketPublished(declared: false, awaitMode: true, send: send);
-      route(1);
-      route(2);
-      clock = clock.add(const Duration(seconds: 3));
-      admission.verdict(granted: false, socketDeclared: false, send: send);
-      expect(sent, [1, 2]);
-      expect(reports, isEmpty);
-      admission.socketPublished(declared: true, send: send);
-      clock = clock.add(const Duration(milliseconds: 400));
-      admission.verdict(granted: false, socketDeclared: true, send: send);
-      expect(reports.map(row), [
-        [LocalPreviewVerdictOutcome.refused, 400, 0, 0, false]
-      ]);
-      // The same when the hold of such a socket timed out or it closed first.
-      admission.socketPublished(declared: false, awaitMode: true, send: send);
-      route(3);
-      admission.revoke();
-      admission.socketPublished(declared: true, send: send);
-      admission.verdict(granted: false, socketDeclared: true, send: send);
-      expect(reports.last.heldFrames, 0);
-      expect(reports.last.holdDurationMs, 0);
-    });
-
     test('verdict outcomes match the registered telemetry enum', () {
       expect(LocalPreviewVerdictOutcome.values.map((v) => v.wireName),
           LivePreviewVerdictVerdict.values.map((v) => v.wireName));
@@ -420,7 +414,6 @@ void main() {
     });
 
     test('account change with no socket preserves the copies and any held frames for the old owner', () {
-      final preserved = <List<int>>[];
       admission.socketPublished(declared: true, send: send);
       route(1);
       admission.verdict(granted: true, socketDeclared: true, send: send);
@@ -428,10 +421,7 @@ void main() {
       admission.socketPublished(declared: true, send: send);
       route(2); // held on the replacement socket, which then closes
       admission.revoke();
-      admission.end(preserveForAccountChange: (frames) {
-        preserved.addAll(frames.map((frame) => frame.payload));
-        return true;
-      });
+      final preserved = admission.end().map((frame) => frame.payload);
       expect(preserved, [
         [1],
         [2]
@@ -526,11 +516,7 @@ void main() {
       admission.verdict(granted: true, socketDeclared: true, send: send);
       admission.revoke();
       clock = clock.add(const Duration(seconds: 6));
-      final preserved = <List<int>>[];
-      admission.end(preserveForAccountChange: (frames) {
-        preserved.addAll(frames.map((f) => f.payload));
-        return true;
-      });
+      final preserved = admission.end().map((frame) => frame.payload);
       expect(preserved, [
         [1]
       ]);
@@ -545,11 +531,7 @@ void main() {
       route(2);
       admission.verdict(granted: true, socketDeclared: true, send: send);
       admission.revoke();
-      final preserved = <List<int>>[];
-      admission.end(preserveForAccountChange: (frames) {
-        preserved.addAll(frames.map((f) => f.payload));
-        return true;
-      });
+      final preserved = admission.end().map((frame) => frame.payload);
       expect(preserved, [
         [2]
       ]);

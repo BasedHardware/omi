@@ -272,10 +272,24 @@ def test_released_offset_can_reach_historical_row_after_5000(monkeypatch):
 def test_clear_reconciles_every_historical_row_after_5000(monkeypatch):
     _stub_candidates(monkeypatch, [])
     rows = [{'id': f'old-{index:05d}', 'description': f'Task {index}'} for index in range(5001)]
+    checkpoint = {}
+
+    def page(uid, collection, after, limit):
+        if collection == 'candidates':
+            return []
+        start = int(after.split('-')[1]) + 1 if after else 0
+        return [SimpleNamespace(id=row['id'], to_dict=lambda row=row: row) for row in rows[start : start + limit]]
+
+    monkeypatch.setattr(staged_router.staged_tasks_db, 'clear_page', page)
     monkeypatch.setattr(
         staged_router.staged_tasks_db,
-        'get_active_staged_tasks_for_compatibility',
-        lambda uid: rows,
+        'load_clear_cursor',
+        lambda *args: checkpoint.get('cursor', ('candidates', '', '')),
+    )
+    monkeypatch.setattr(
+        staged_router.staged_tasks_db,
+        'save_clear_cursor',
+        lambda uid, generation, cursor: checkpoint.update(cursor=cursor),
     )
     rejected = []
     retired = []
@@ -298,9 +312,16 @@ def test_clear_reconciles_every_historical_row_after_5000(monkeypatch):
         lambda uid, row_id: retired.append(row_id),
     )
 
-    response = staged_router.clear_staged_tasks(uid='user-1')
+    total = 0
+    for _ in range(201):
+        response = staged_router.clear_staged_tasks(uid='user-1')
+        assert response['deleted_count'] <= staged_router._CLEAR_PAGE_SIZE
+        total += response['deleted_count']
+        if not response['has_more']:
+            break
 
-    assert response == {'status': 'ok', 'deleted_count': 5001}
+    assert response == {'status': 'ok', 'deleted_count': 1, 'has_more': False}
+    assert total == 5001
     assert len(rejected) == len(retired) == 5001
     assert rejected[-1] == 'candidate-old-05000'
     assert retired[-1] == 'old-05000'
@@ -438,7 +459,7 @@ def test_historical_promotion_accepts_candidate_before_retiring_row(monkeypatch)
     assert events == ['accept', 'retire']
 
 
-def test_retired_migrate_and_restore_routes_are_inert(monkeypatch):
+def test_retired_conversation_migration_is_inert(monkeypatch):
     monkeypatch.setattr(
         staged_router.staged_tasks_db,
         'restore_legacy_conversation_items',
@@ -446,10 +467,3 @@ def test_retired_migrate_and_restore_routes_are_inert(monkeypatch):
     )
 
     assert staged_router.migrate_conversation_items(uid='user-1', limit=50, cursor=None)['restored'] == 0
-    assert staged_router.restore_legacy_conversation_items(uid='user-1', limit=50, cursor=None) == {
-        'status': 'ok',
-        'restored': 0,
-        'skipped_existing': 0,
-        'has_more': False,
-        'next_cursor': None,
-    }

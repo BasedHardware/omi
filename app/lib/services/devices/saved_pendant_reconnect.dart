@@ -66,7 +66,6 @@ class SavedPendantReconnect {
   final Future<bool> Function() _refreshKilled;
   final void Function(String, int, String, int) _record;
   Timer? _timer;
-  Timer? _flagTimer;
   AppLifecycleListener? _lifecycle;
   VoidCallback? _removeAdapter;
   VoidCallback? _removeTarget;
@@ -76,6 +75,8 @@ class SavedPendantReconnect {
   String? _ownedTarget;
   int? _runningGeneration;
   bool get _running => _runningGeneration == _generation;
+  // Completes when the running attempt ends, so a second request waits for its outcome.
+  Future<void>? _runningAttempt;
   bool _active = false;
   bool _killActive = false;
   bool get killed => _active ? _killActive : _cachedKilled();
@@ -107,9 +108,9 @@ class SavedPendantReconnect {
       if (state == 'on') unawaited(ensure('adapter_on'));
     });
     _removeTarget = observeTarget(() => unawaited(ensure('launch')));
-    // Launch uses cached policy immediately; this request cannot delay connect.
+    // Launch uses cached policy immediately; this request cannot delay connect. Later refreshes happen
+    // on resume only: a poll would wake the radio of a locked phone.
     unawaited(refreshPolicy());
-    _flagTimer = Timer.periodic(const Duration(minutes: 5), (_) => unawaited(refreshPolicy()));
   }
 
   void stop() {
@@ -121,7 +122,6 @@ class SavedPendantReconnect {
     _ownedTarget = null;
     _resetEpisode();
     _timer?.cancel();
-    _flagTimer?.cancel();
     _lifecycle?.dispose();
     _lifecycle = null;
     _removeAdapter?.call();
@@ -157,7 +157,7 @@ class SavedPendantReconnect {
       _generation++; // Fence pending config/connect continuations.
       _runningGeneration = null;
       final id = _ownedTarget;
-      if (id != null) await configure(id, !value);
+      if (id != null && (value || !blocked(id))) await configure(id, !value);
       if (value) {
         _emit(_trigger, _attempt, 'skipped:kill_switch', _elapsed);
       } else {
@@ -219,7 +219,7 @@ class SavedPendantReconnect {
     _delaySeconds = (_delaySeconds * 2).clamp(5, 300);
   }
 
-  Future<void> ensure(String trigger) async {
+  Future<void> ensure(String trigger, {bool userInitiated = false}) async {
     if (!_active) return;
     try {
       final handoff = _syncTarget();
@@ -230,7 +230,13 @@ class SavedPendantReconnect {
       return;
     }
     final id = _ownedTarget;
-    if (!_active || id == null || id != target() || _running) return;
+    if (!_active || id == null || id != target()) return;
+    // A request while an attempt runs (the reader's Connect during a launch or resume reconnect)
+    // joins that attempt instead of returning as if it had ended.
+    if (_running) {
+      await _runningAttempt;
+      return;
+    }
     // Kill mode ignores the new persisted user block, but preserves main's stale-bond guard.
     if (blocked(id)) {
       _emit(trigger, _attempt, 'skipped:user_or_pairing_block', _elapsed);
@@ -238,6 +244,8 @@ class SavedPendantReconnect {
     }
     final generation = _generation;
     _runningGeneration = generation;
+    final attempt = Completer<void>();
+    _runningAttempt = attempt.future;
     _timer?.cancel();
     bool current() => _active && generation == _generation && target() == id && !blocked(id);
     try {
@@ -245,7 +253,7 @@ class SavedPendantReconnect {
         await configure(id, false);
         if (!current()) return;
         _emit(trigger, _attempt, 'skipped:kill_switch', _elapsed);
-        if (trigger == 'launch' && !connected(id)) await connect(id, true);
+        if ((trigger == 'launch' || userInitiated) && !connected(id)) await connect(id, true);
         return;
       }
       await configure(id, true);
@@ -269,6 +277,8 @@ class SavedPendantReconnect {
       if (current()) _emit(_trigger, _attempt, 'failed:$reason', _elapsed);
     } finally {
       if (_runningGeneration == generation) _runningGeneration = null;
+      if (identical(_runningAttempt, attempt.future)) _runningAttempt = null;
+      attempt.complete();
       if (current()) _schedule();
     }
   }

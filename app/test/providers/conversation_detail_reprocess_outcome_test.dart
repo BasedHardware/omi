@@ -104,6 +104,15 @@ void main() {
       expect((result as ReprocessRateLimited).retryAfter, const Duration(minutes: 2));
     });
 
+    test('429 with an unrecognized code preserves a nonblank gateway message', () {
+      const message = 'Provider account requires attention';
+      final result = reprocessResultFromResponse(_json(429, {
+        'detail': {'code': 'new_provider_error', 'message': message},
+      }));
+      expect(
+          result, isA<ReprocessProviderAccountFailure>().having((result) => result.gatewayMessage, 'message', message));
+    });
+
     for (final (wireCode, code) in [
       ('byok_quota', ReprocessProviderAccountCode.quota),
       ('byok_rate_limit', ReprocessProviderAccountCode.rateLimit),

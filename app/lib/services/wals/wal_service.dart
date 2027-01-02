@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/telemetry/sync_backlog_fleet.dart';
+import 'package:omi/services/telemetry/chunk_diagnostics.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 
 import 'package:omi/services/wals/local_wal_sync.dart';
@@ -24,6 +25,7 @@ class WalService implements IWalService, IWalSyncListener {
     SyncUploadGate? phoneUploadGate,
     DateTime Function()? phoneNow,
     Timer Function(Duration, void Function(Timer))? phonePeriodic,
+    Timer Function(Duration, void Function())? phoneOnce,
     Future<SyncJobFetch> Function(String jobId)? phoneJobStatusFetcher,
     WalCoverageTelemetryEmitter? phoneCoverageTelemetry,
     Future<int?> Function()? phoneFreeDiskBytes,
@@ -34,6 +36,7 @@ class WalService implements IWalService, IWalSyncListener {
       phoneUploadGate: phoneUploadGate,
       phoneNow: phoneNow,
       phonePeriodic: phonePeriodic,
+      phoneOnce: phoneOnce,
       phoneJobStatusFetcher: phoneJobStatusFetcher,
       phoneCoverageTelemetry: phoneCoverageTelemetry,
       phoneFreeDiskBytes: phoneFreeDiskBytes,
@@ -59,11 +62,13 @@ class WalService implements IWalService, IWalSyncListener {
   void start() {
     _syncs.start();
     _fleet?.start();
+    if (_fleet != null) ChunkDiagnostics.instance.start(_syncs.phone);
     _status = WalServiceStatus.ready;
   }
 
   @override
   Future stop() async {
+    if (_fleet != null) ChunkDiagnostics.instance.stop();
     _fleet?.stop();
     await _syncs.stop();
 

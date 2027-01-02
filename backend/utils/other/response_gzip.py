@@ -18,6 +18,10 @@ path before the request reaches the compressor:
   with ``stream: true``, the desktop gemini proxy, the chunked
   ``/v1/users/export`` document) are exempted here and listed manually.
 
+Mobile typed chat (``/v2/messages``) returns ``ClosingStreamingResponse``
+without declaring ``response_class``, so the route scan cannot see it and it
+must stay listed here.
+
 New streaming routes must be added to the exemption set in the same change.
 
 Starlette's compressor matches a bare substring ``"gzip" in accept-encoding``
@@ -31,6 +35,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 _EXEMPT_PATHS = frozenset(
     {
+        '/v2/messages',
         '/v2/voice-messages',
         '/v1/tts/synthesize',
         '/v2/tts/synthesize',
@@ -44,8 +49,9 @@ _EXEMPT_PREFIXES = (
 )
 
 
-# Per-conversation streams: /v1/conversations/{id}/summary/stream (v3 on-open summary, chat SSE).
-_EXEMPT_CONVERSATION_SUFFIXES = ('/summary/stream', '/summary/live-catchup/stream')
+# Per-conversation streams: /v1/conversations/{id}/summary/stream (v3 on-open summary, chat SSE)
+# and /v1/conversations/{id}/reprocess/stream (manual Generate SSE).
+_EXEMPT_CONVERSATION_SUFFIXES = ('/summary/stream', '/summary/live-catchup/stream', '/reprocess/stream')
 
 
 def _is_exempt(path: str) -> bool:
@@ -101,7 +107,9 @@ class GatedGZipMiddleware:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope['type'] == 'http':
-            if _is_exempt(scope.get('path', '')):
+            path = scope.get('path', '')
+            # Only the POST /v2/messages reply streams; history reads and deletes are buffered.
+            if _is_exempt(path) and (path != '/v2/messages' or scope.get('method') == 'POST'):
                 await self.app(scope, receive, send)
                 return
             accept_encoding = _header(scope, 'accept-encoding')

@@ -20,16 +20,13 @@ data class CaptureAdmissionPolicy(
     companion object {
         private const val VERSION = 1L
 
+        private data class PersistedKey(val contains: Boolean, val raw: String, val legacyMuted: Boolean?)
+
+        private val persistedCache = SingleSlotCache<PersistedKey, CaptureAdmissionPolicy>()
+
         /** Read the canonical policy, falling back only when it is absent. */
         fun load(prefs: NativeBlePreferences): CaptureAdmissionPolicy {
-            val raw = prefs.string("capturePolicy")
-            // A present-but-empty value is canonical input too. Malformed
-            // canonical input must not reopen capture through legacy booleans.
-            val persisted = if (!prefs.contains("capturePolicy") && raw.isEmpty()) {
-                fromLegacy(prefs.boolean("deviceMuted") || prefs.boolean("batchMuted"))
-            } else {
-                parse(raw) ?: denied()
-            }
+            val persisted = persistedPolicy(prefs)
             val latched = CaptureAdmissionLatch.snapshot()
             // The process latch is a deny-only fast path. An unmuted latch never
             // authorizes bytes beyond durable preferences. A deny stays active until
@@ -38,6 +35,21 @@ data class CaptureAdmissionPolicy(
                 CaptureAdmissionPolicy(muted = true, revision = maxOf(latched.revision, persisted.revision))
             } else {
                 persisted
+            }
+        }
+
+        private fun persistedPolicy(prefs: NativeBlePreferences): CaptureAdmissionPolicy {
+            val contains = prefs.contains("capturePolicy")
+            val raw = prefs.string("capturePolicy")
+            // A present-but-empty value is canonical input too. Malformed
+            // canonical input must not reopen capture through legacy booleans.
+            val legacyMuted = if (!contains && raw.isEmpty()) {
+                prefs.boolean("deviceMuted") || prefs.boolean("batchMuted")
+            } else {
+                null
+            }
+            return persistedCache.get(PersistedKey(contains, raw, legacyMuted)) {
+                if (legacyMuted != null) fromLegacy(legacyMuted) else parse(raw) ?: denied()
             }
         }
 

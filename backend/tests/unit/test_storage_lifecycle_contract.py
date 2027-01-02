@@ -11,8 +11,8 @@ from scripts.validate_storage_lifecycle import (
 )
 
 DEPLOY_DIR = Path(__file__).resolve().parents[2] / "deploy" / "storage-lifecycle"
-APPLY_FILES = ("prod.json", "development.json")
-ROLLBACK_FILES = ("prod.rollback.json", "development.rollback.json")
+APPLY_FILES = ("prod.json", "development.json", "prod-regional.json")
+ROLLBACK_FILES = ("prod.rollback.json", "development.rollback.json", "prod-regional.rollback.json")
 RETIRED_CHUNKS_DELETE = {
     "action": {"type": "Delete"},
     "condition": {
@@ -82,7 +82,7 @@ def test_prod_has_no_archive_rule():
     )
 
 
-@pytest.mark.parametrize("name", APPLY_FILES + ROLLBACK_FILES)
+@pytest.mark.parametrize("name", tuple(name for name in APPLY_FILES + ROLLBACK_FILES if "regional" not in name))
 def test_archive_rule_is_rejected_in_every_private_cloud_variant(name):
     document = _load(name)
     document["lifecycle"]["rule"].append(
@@ -116,6 +116,10 @@ def test_prod_rollback_only_removes_the_size_floor():
     assert RETIRED_CHUNKS_DELETE not in desired_rules
     assert RETIRED_CHUNKS_DELETE not in before_rules
     assert desired_rules[1]["condition"].pop("sizeAboveBytes") == 131072
+    assert desired_rules.pop() == {
+        "action": {"type": "Delete"},
+        "condition": {"daysSinceCustomTime": 0, "matchesPrefix": ["diagnostics/"]},
+    }
     assert desired_rules == before_rules
 
 
@@ -171,7 +175,7 @@ def test_prod_live_check_rejects_retention_drift_and_accepts_only_size_floor():
     )
     unexpected = {**expected_after, "lifecycle": {"rule": _rules(expected_after) + [RETIRED_CHUNKS_DELETE]}}
     assert validate_against_live(unexpected, live)
-    live["lifecycle"]["rule"].pop()
+    live["lifecycle"]["rule"].pop(0)
     assert validate_against_live(before, live, allow_rule_removal=True)
 
 
@@ -181,7 +185,17 @@ def test_dev_rollback_only_drops_coldline():
     assert all(rule["action"]["type"] == "Delete" for rule in rollback_rules)
     assert all(rule in apply_rules for rule in rollback_rules)
     dropped = [rule for rule in apply_rules if rule not in rollback_rules]
-    assert [rule["action"]["type"] for rule in dropped] == ["SetStorageClass"]
+    assert dropped == [
+        {"action": {"type": "Delete"}, "condition": {"daysSinceCustomTime": 0, "matchesPrefix": ["diagnostics/"]}},
+        {
+            "action": {"type": "SetStorageClass", "storageClass": "COLDLINE"},
+            "condition": {
+                "age": 30,
+                "matchesPrefix": ["chunks/"],
+                "matchesStorageClass": ["STANDARD", "MULTI_REGIONAL"],
+            },
+        },
+    ]
 
 
 def test_bucket_wide_set_storage_class_rule_is_rejected():
@@ -238,7 +252,7 @@ def test_noncurrent_version_rule_is_rejected():
     assert any("noncurrent" in error for error in errors)
 
 
-@pytest.mark.parametrize("name", APPLY_FILES + ROLLBACK_FILES)
+@pytest.mark.parametrize("name", tuple(name for name in APPLY_FILES + ROLLBACK_FILES if "regional" not in name))
 def test_retired_scoped_noncurrent_chunk_delete_is_rejected(name):
     desired = _load(name)
     _rules(desired).append(RETIRED_CHUNKS_DELETE)
@@ -323,3 +337,50 @@ def test_scoped_rule_removal_blocks_rules_the_apply_never_declared():
     assert any("drops a rule that is live" in error for error in errors)
     # And the blanket override still exists for operators.
     assert validate_against_live(desired, live, allow_rule_removal=True) == []
+
+
+def test_regional_apply_and_rollback_are_scoped_to_the_derived_bucket():
+    desired = _load("prod-regional.json")
+    rollback = _load("prod-regional.rollback.json")
+    live = {
+        "name": desired["bucket"],
+        "location": "US-CENTRAL1",
+        "softDeletePolicy": {"retentionDurationSeconds": "604800"},
+    }
+    assert validate_desired_document(desired) == []
+    assert validate_against_live(desired, live) == []
+    assert validate_against_live(desired, {**live, "location": "US"}) == [
+        "regional preflight requires the us-central1 derived bucket"
+    ]
+    # David 2026-12-03 kept the live 7-day soft delete on the derived bucket; it is a ceiling,
+    # so a stricter explicit policy (0) still passes and a longer or missing one fails.
+    assert validate_against_live(desired, {**live, "softDeletePolicy": {"retentionDurationSeconds": "0"}}) == []
+    for policy in ({"retentionDurationSeconds": "2592000"}, {}):
+        assert validate_against_live(desired, {**live, "softDeletePolicy": policy}) == [
+            "regional preflight requires an explicit soft-delete duration of at most 604800 seconds"
+        ]
+    unsafe = _load("prod-regional.json")
+    unsafe["lifecycle"]["rule"].append(
+        {"action": {"type": "Delete"}, "condition": {"age": 1, "matchesPrefix": ["syncing/"]}}
+    )
+    assert validate_desired_document(unsafe)
+    assert "regional lifecycle conflicts with the accepted staging retention floor" in validate_against_live(
+        unsafe, live
+    )
+    applied_rules = _rules(desired)
+    applied_rules[-1]["condition"]["sizeAboveBytes"] = "131072"
+    applied = {**live, "lifecycle": {"rule": applied_rules}}
+    desired = _load("prod-regional.json")
+    assert validate_against_live(desired, applied, expect_applied=True) == []
+    assert validate_against_live(rollback, applied, allow_rule_removal_of=_rules(desired)) == []
+    applied_rules.append({"action": {"type": "Delete"}, "condition": {"age": 1, "matchesPrefix": ["audio/"]}})
+    assert validate_against_live(rollback, applied, allow_rule_removal_of=_rules(desired))
+
+
+def test_regional_contract_rejects_extra_delete_or_transition():
+    desired = _load("prod-regional.json")
+    _rules(desired).append(RETIRED_CHUNKS_DELETE)
+    assert validate_desired_document(desired)
+    desired = _load("prod-regional.json")
+    _rules(desired)[-1]["condition"].pop("sizeAboveBytes")
+    assert validate_desired_document(desired)

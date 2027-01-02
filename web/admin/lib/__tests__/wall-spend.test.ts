@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   isCalendarDate,
-  PARITY_ALL_IN_USD,
-  PARITY_DAY,
   parityDelta,
   listenUsdPerAudioHour,
   SONIOX_LINE,
@@ -90,7 +88,7 @@ describe("spendDays", () => {
         day: "2026-11-04",
         variable_usd: null,
         listen_usd: "2",
-        all_in_usd: "3549.21",
+        all_in_usd: "1000.00",
         soniox_usd: "1.25",
         rows: 6,
       },
@@ -130,9 +128,11 @@ describe("sonioxSpendByDay", () => {
 });
 
 describe("parityDelta", () => {
+  const anchorDay = "2026-11-04";
+  const expectedAllIn = 1000.0;
   const day = (allInUsd: number | null) => [
     {
-      day: PARITY_DAY,
+      day: anchorDay,
       variableUsd: null,
       listenUsd: null,
       allInUsd,
@@ -142,16 +142,16 @@ describe("parityDelta", () => {
   ];
 
   it("passes at the contract value to the cent", () => {
-    expect(parityDelta(day(PARITY_ALL_IN_USD))).toBe(0);
+    expect(parityDelta(day(expectedAllIn), anchorDay, expectedAllIn)).toBe(0);
   });
 
   it("reports the difference when the total drifts", () => {
-    expect(parityDelta(day(3549.5))).toBe(0.29);
+    expect(parityDelta(day(1000.29), anchorDay, expectedAllIn)).toBe(0.29);
   });
 
   it("is a gap, not a pass, when the anchor day is absent", () => {
-    expect(parityDelta([])).toBeNull();
-    expect(parityDelta(day(null))).toBeNull();
+    expect(parityDelta([], anchorDay, expectedAllIn)).toBeNull();
+    expect(parityDelta(day(null), anchorDay, expectedAllIn)).toBeNull();
   });
 });
 

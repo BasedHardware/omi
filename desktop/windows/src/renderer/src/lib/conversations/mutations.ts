@@ -29,9 +29,12 @@ export async function setConversationTitle(id: string, title: string): Promise<v
   await omiApi.patch(`/v1/conversations/${id}/title`, null, { params: { title } })
 }
 
-/** Delete a cloud conversation and the memories taken from it. */
+/** Delete a cloud conversation and the memories taken from it. Only for a delete the
+ *  person asked for: the header tells the server so. Automatic cleanup must not use it. */
 export async function deleteCloudConversation(id: string): Promise<void> {
-  await omiApi.delete(cloudConversationDeletePath(id))
+  await omiApi.delete(cloudConversationDeletePath(id), {
+    headers: { 'X-Delete-Intent': 'person' }
+  })
 }
 
 /** Mac's "Copy link" (APIClient.getConversationShareLink): flip the conversation
@@ -65,9 +68,7 @@ export async function reprocessConversation(id: string, appId?: string): Promise
   })
 }
 
-/** Merge ≥2 conversations into one. FIRE-AND-FORGET: the backend returns
- *  {status:'merging', conversation_ids} and does NOT return the new conversation's
- *  id — the caller must refetch the list to see the result. */
+/** Admission returns the durable job id. */
 export async function mergeConversations(ids: string[]): Promise<MergeConversationsResponse> {
   const r = await omiApi.post<MergeConversationsResponse>('/v1/conversations/merge', {
     conversation_ids: ids,

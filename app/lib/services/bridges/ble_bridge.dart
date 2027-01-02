@@ -14,6 +14,9 @@ import 'package:omi/services/devices/models.dart';
 /// Callback signature for characteristic value updates.
 typedef CharacteristicValueCallback = void Function(String serviceUuid, String characteristicUuid, Uint8List value);
 
+/// Resolves a normalized characteristic route once for one native batch.
+typedef CharacteristicBatchRouter = ValueChanged<Uint8List> Function(String serviceUuid, String characteristicUuid);
+
 /// Callback signature for connection state changes
 typedef ConnectionStateCallback = void Function(bool connected, String? error);
 
@@ -36,6 +39,7 @@ class BleBridge implements BleFlutterApi {
   }
 
   final Map<String, CharacteristicValueCallback> _characteristicCallbacks = {};
+  final Map<String, CharacteristicBatchRouter> _characteristicBatchRouters = {};
   final Map<String, ConnectionStateCallback> _disconnectCallbacks = {};
   final Map<String, DeviceReadyCallback> _deviceReadyCallbacks = {};
   final Map<String, Object> _peripheralOwners = {};
@@ -122,6 +126,7 @@ class BleBridge implements BleFlutterApi {
   final Set<void Function(String state)> _bluetoothStateListeners = {};
   final Set<void Function(String reason)> _scanBlockedListeners = {};
   void Function(BlePeripheral peripheral)? peripheralDiscoveredCallback;
+  void Function(int errorCode)? scanFailedCallback;
   void Function(List<String> peripheralUuids)? stateRestoredCallback;
   VoidCallback? pairingLostCallback;
 
@@ -154,6 +159,7 @@ class BleBridge implements BleFlutterApi {
   VoidCallback registerPeripheral({
     required String peripheralUuid,
     CharacteristicValueCallback? onCharacteristicValue,
+    CharacteristicBatchRouter? prepareCharacteristicBatch,
     ConnectionStateCallback? onConnectionState,
     DeviceReadyCallback? onDeviceReady,
   }) {
@@ -161,9 +167,11 @@ class BleBridge implements BleFlutterApi {
     final owner = Object();
     _peripheralOwners[key] = owner;
     _characteristicCallbacks.remove(key);
+    _characteristicBatchRouters.remove(key);
     _disconnectCallbacks.remove(key);
     _deviceReadyCallbacks.remove(key);
     if (onCharacteristicValue != null) _characteristicCallbacks[key] = onCharacteristicValue;
+    if (prepareCharacteristicBatch != null) _characteristicBatchRouters[key] = prepareCharacteristicBatch;
     if (onConnectionState != null) _disconnectCallbacks[key] = onConnectionState;
     if (onDeviceReady != null) _deviceReadyCallbacks[key] = onDeviceReady;
     return () {
@@ -186,6 +194,7 @@ class BleBridge implements BleFlutterApi {
     _peripheralOwners.remove(key);
     _connectionRevisions[key] = (_connectionRevisions[key] ?? 0) + 1;
     _characteristicCallbacks.remove(key);
+    _characteristicBatchRouters.remove(key);
     _disconnectCallbacks.remove(key);
     _deviceReadyCallbacks.remove(key);
     _nativeIngressOwners.remove(key);
@@ -209,6 +218,9 @@ class BleBridge implements BleFlutterApi {
   }
 
   @override
+  void onScanFailed(int errorCode) => scanFailedCallback?.call(errorCode);
+
+  @override
   void onPeripheralDiscovered(BlePeripheral peripheral) {
     peripheralDiscoveredCallback?.call(peripheral);
   }
@@ -220,12 +232,14 @@ class BleBridge implements BleFlutterApi {
     _recoveryDisconnects.remove(key);
     _unexpectedDisconnects.remove(key);
     if (_ingressHealth[key]?.reason != CaptureIngressHealth.cccdRecoveryReason) _invalidateIngress(key);
+    DeviceHealthTelemetry.observeServices(key, services);
     _deviceReadyCallbacks[key]?.call(services);
   }
 
   @override
   Future<void> onPeripheralDisconnected(String peripheralUuid, String? error) async {
     final key = peripheralUuid.toUpperCase();
+    DeviceHealthTelemetry.observeDisconnect(key);
     final cccdRecovery = error == 'cccd_timeout' || error == 'cccd_timeout_exhausted';
     // Native supplies stable iOS reasons; Android carries the HCI status.
     // Unknown, manual, adapter-off and pairing failures never retain identity.
@@ -285,6 +299,34 @@ class BleBridge implements BleFlutterApi {
   @override
   void onRssiUpdate(String peripheralUuid, int rssi) {
     _rssiCallbacks[peripheralUuid.toUpperCase()]?.call(rssi);
+  }
+
+  @override
+  void onCharacteristicValuesBatched(
+    String peripheralUuid,
+    String serviceUuid,
+    String characteristicUuid,
+    List<Uint8List> values,
+  ) {
+    if (values.isEmpty) return;
+    final key = peripheralUuid.toUpperCase();
+    final owner = _peripheralOwners[key];
+    final characteristicKey = characteristicUuid.toLowerCase();
+    final receiveBatchValue = _characteristicBatchRouters[key]?.call(serviceUuid.toLowerCase(), characteristicKey);
+    final receiveValue = _characteristicCallbacks[key];
+    var shouldRecordRecovery = characteristicKey == audioDataStreamCharacteristicUuid;
+    for (final value in values) {
+      if (!identical(_peripheralOwners[key], owner)) return;
+      if (shouldRecordRecovery && value.length >= 3) {
+        shouldRecordRecovery = false;
+        unawaited(DeviceHealthTelemetry.recordRecovery(peripheralUuid));
+      }
+      if (receiveBatchValue != null) {
+        receiveBatchValue(value);
+      } else {
+        receiveValue?.call(serviceUuid, characteristicUuid, value);
+      }
+    }
   }
 
   @override

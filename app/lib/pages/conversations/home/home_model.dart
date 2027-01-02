@@ -17,19 +17,9 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/models/local_recording.dart';
 import 'package:omi/models/subscription.dart';
-import 'package:omi/pages/conversations/home_rows.dart' show HomeStep, homeStepOf, isFailedConversation;
-
-/// How long an in-progress state may run before its row says it is taking longer than usual.
-/// Server work has no client timeout; the row only stops claiming that all is well.
-class HomeDeadlines {
-  const HomeDeadlines._();
-
-  /// A conversation transcribing or writing its summary.
-  static const conversationStep = Duration(minutes: 15);
-
-  /// A recording saved on this phone that the server accepted and is still processing.
-  static const savedProcessing = Duration(minutes: 30);
-}
+import 'package:omi/utils/conversations/conversation_title.dart' show transcriptFallbackTitle;
+import 'package:omi/pages/conversations/home_rows.dart'
+    show HomeStep, homeStepOf, isFailedConversation, isHomeNoise, serverTranscribingTitle;
 
 /// The capture the live row stands for.
 enum HomeLiveKind {
@@ -115,6 +105,17 @@ final class HomeLockedRow extends HomeRow {
   String get key => 'locked_${day.toIso8601String()}';
 }
 
+/// The notes of one day that are older than the free plan shows. Nothing waits: they are hidden, not queued.
+final class HomeOlderNotesRow extends HomeRow {
+  const HomeOlderNotesRow({required this.day, required this.count});
+
+  final DateTime day;
+  final int count;
+
+  @override
+  String get key => 'older_${day.toIso8601String()}';
+}
+
 @immutable
 class HomeDay {
   const HomeDay(this.date, this.rows);
@@ -142,8 +143,10 @@ class HomeInputs {
     required this.now,
     required this.listed,
     this.defaultView = true,
+    this.showFiltered = false,
     this.live,
     this.streaming = false,
+    this.preferLocalCapture = false,
     this.callActive = false,
     this.listeningSuppressed = false,
     this.finishing,
@@ -160,10 +163,12 @@ class HomeInputs {
 
   /// No search, folder, starred, date filter or selection: Home's own view.
   final bool defaultView;
+  final bool showFiltered;
 
   /// The server's conversation in progress (already excluding one the reader removed).
   final ServerConversation? live;
   final bool streaming;
+  final bool preferLocalCapture;
   final bool callActive;
 
   /// Right after End, until speech or a new conversation brings the live row back.
@@ -186,8 +191,12 @@ DateTime homeDay(DateTime t) {
 DateTime _startOf(ServerConversation c) => c.startedAt ?? c.createdAt;
 
 /// Whether the server lists [c] on Home. A failed one is in Activity, with its Try Again.
-bool listedOnHome(ServerConversation c) =>
-    c.v3?.homeHidden != true && c.v3?.recording != true && !isFailedConversation(c);
+bool listedOnHome(ServerConversation c, {bool showFiltered = false}) =>
+    !c.deleted &&
+    !c.isMergedDonor &&
+    c.v3?.recording != true &&
+    !isFailedConversation(c) &&
+    (showFiltered || (c.v3?.homeHidden != true && !isHomeNoise(c)));
 
 /// Whether a recording on this phone is on Home: only while it is being sent or processed. One
 /// waiting to be sent, or one that could not be, is in Activity.
@@ -226,19 +235,14 @@ ConversationTileState? homeTileState(ServerConversation c) {
   };
 }
 
-/// Whether a conversation step has run past [HomeDeadlines.conversationStep].
-bool conversationStepOverdue(ServerConversation c, DateTime now) {
-  final state = homeTileState(c);
-  if (state != ConversationTileState.transcribing && state != ConversationTileState.writing) return false;
-  final since = c.finishedAt ?? c.createdAt;
-  return now.difference(since) > HomeDeadlines.conversationStep;
+/// A recording still transcribing or being written up, with no name yet: its row and its page are
+/// titled `unfinishedRecordingTitle`. The server's "Transcribing…" stand-in is no name.
+bool isUnnamedUnfinishedRecording(ServerConversation c, {String? title}) {
+  final step = homeTileState(c);
+  if (step != ConversationTileState.transcribing && step != ConversationTileState.writing) return false;
+  final stored = (title ?? c.structured.title).trim();
+  return stored == serverTranscribingTitle || (stored.isEmpty && transcriptFallbackTitle(c) == null);
 }
-
-/// Whether a saved recording the server accepted has been processing past its deadline.
-bool savedProcessingOverdue(LocalRecording r, DateTime now) =>
-    r.state == LocalRecordingState.processing &&
-    r.uploadedAt != null &&
-    now.difference(r.uploadedAt!) > HomeDeadlines.savedProcessing;
 
 HomeModel buildHome(HomeInputs i) {
   final today = homeDay(i.now);
@@ -246,19 +250,36 @@ HomeModel buildHome(HomeInputs i) {
   final byDay = <DateTime, List<(DateTime, HomeRow)>>{};
   void add(DateTime day, DateTime at, HomeRow row) => (byDay[day] ??= []).add((at, row));
 
-  final liveId = i.defaultView && usableLiveConversation(i.live) ? i.live!.id : null;
+  // A list update can beat the next live poll, including when that poll fails offline.
+  // A closed window cannot reopen under the same id.
+  var liveId = i.defaultView && usableLiveConversation(i.live) ? i.live!.id : null;
   final lockedByDay = <DateTime, List<ServerConversation>>{};
+  final olderByDay = <DateTime, List<DateTime>>{};
   var index = 0;
   final seen = <String>{};
   for (final c in i.listed) {
     final at = index++;
-    if (!seen.add(c.id) || c.id == liveId || i.hiddenIds.contains(c.id) || !listedOnHome(c)) continue;
+    if (c.id == liveId) {
+      if (c.v3?.tileState == null || c.v3?.tileState == ConversationTileState.live) continue;
+      liveId = null;
+    }
+    if (!seen.add(c.id) || i.hiddenIds.contains(c.id) || !listedOnHome(c, showFiltered: i.showFiltered)) {
+      continue;
+    }
     final day = homeDay(_startOf(c));
+    if (i.defaultView && c.isOlderThanPlan) {
+      (olderByDay[day] ??= []).add(_startOf(c));
+      continue;
+    }
     if (i.defaultView && c.isLocked) {
       (lockedByDay[day] ??= []).add(c);
       continue;
     }
     add(day, _startOf(c), HomeConversationRow(c, index: at));
+  }
+
+  for (final MapEntry(key: day, value: starts) in olderByDay.entries) {
+    add(day, starts.reduce((a, b) => a.isAfter(b) ? a : b), HomeOlderNotesRow(day: day, count: starts.length));
   }
 
   if (i.defaultView) {
@@ -304,7 +325,7 @@ HomeModel buildHome(HomeInputs i) {
 
   if (i.defaultView) {
     final kind = homeLiveKind(
-      live: i.live,
+      live: liveId == null || (i.preferLocalCapture && i.streaming) ? null : i.live,
       streaming: i.streaming,
       callActive: i.callActive,
       listeningSuppressed: i.listeningSuppressed,

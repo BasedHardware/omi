@@ -27,17 +27,17 @@ from pathlib import Path
 from typing import Any, cast
 
 import firebase_admin
-from firebase_admin import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 # Keep the documented direct-script invocation usable from any working directory.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from database.action_item_fence import fenced_action_item_commit
+from database.batch_privacy_write_fence import install_write_fence
+from database.operator_firestore import migration_firestore_client
 
 # firebase_admin ships partial/py.typed stubs that surface as partially-unknown
 # member types; the SDK boundary is treated as Any (mirrors database/_client.py).
 fa: Any = cast(Any, firebase_admin)
-fs: Any = cast(Any, firestore)
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
 logger = logging.getLogger(__name__)
@@ -76,6 +76,9 @@ def count_locked(db: Any, uid: str, collection_name: str) -> int:
 
 def unlock_collection(db: Any, uid: str, collection_name: str) -> int:
     """Unlock all documents with is_locked=True. Returns count unlocked."""
+    if collection_name == 'conversations':
+        # This standalone migration constructs its client outside database._client.
+        install_write_fence()
     ref = db.collection('users').document(uid).collection(collection_name)
     query = ref.where(filter=FieldFilter('is_locked', '==', True))
 
@@ -112,9 +115,8 @@ def main() -> None:
     logger.info('Loaded %d UIDs from %s', len(uids), args.uids_file)
     logger.info('Mode: %s', 'EXECUTE' if args.execute else 'DRY-RUN')
 
-    if not fa._apps:
-        fa.initialize_app()
-    db: Any = fs.client()
+    app = fa.get_app() if fa._apps else fa.initialize_app()
+    db: Any = migration_firestore_client(app)
 
     collections = ['conversations', 'memories', 'action_items']
     total_unlocked = 0

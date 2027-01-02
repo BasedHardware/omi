@@ -3,9 +3,9 @@
 
 The plugin reads preferences and builds its configurable notification before
 its first startForeground(). On a background cold start, that path can consume
-the Android deadline or reject the location type. Promote with a static
+the Android deadline or reject the microphone type. Promote with a static
 shortService notification in onCreate, before either preferences or Flutter
-work; then let the normal path change to location if it is permitted.
+work. Only an explicit microphone request can take over on Android 11+.
 
 The patch also keeps the earlier stop-path guards and uses the last delivered
 start ID when stopping, so a newer pending start does not lose its service
@@ -105,14 +105,14 @@ UPDATE_OLD = """                ForegroundServiceAction.API_UPDATE -> {
 
 UPDATE_NEW = """                ForegroundServiceAction.API_UPDATE -> {
                     // onStartCommand first used shortService even for updates.
-                    // Restore the long-running location type before continuing.
+                    // Restore the long-running microphone type before continuing.
                     startForegroundService()
                     updateNotification()
 """
 
 EARLY_HELPER = """    // The fallback channel and icon are native constants. On Android 14+ the
-    // shortService type has no while-in-use location prerequisite. The normal
-    // promotion below replaces it with location when that type is allowed;
+    // shortService type has no while-in-use microphone prerequisite. The normal
+    // promotion below replaces it with microphone when that type is allowed;
     // otherwise the service stops before the shortService timeout.
     private fun promoteColdStart() {
         try {
@@ -189,7 +189,7 @@ START_NEW = """        val serviceId = notificationOptions.serviceId
         }
 """
 
-HELPERS = """
+PROMOTION = """
     // OMI_FGS_START_CONTRACT
     @SuppressLint("WrongConstant", "InlinedApi")
     private fun promoteForeground(
@@ -199,14 +199,10 @@ HELPERS = """
     ): Boolean {
         if (allowRequestedType) {
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    var type = foregroundServiceTypes.value
-                    // MANIFEST (-1) would also adopt shortService from the
-                    // manifest and put the 3-minute shortService limit on the
-                    // long-running location task. This service is location.
-                    if (type <= 0) {
-                        type = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-                    }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    // Never resume an obsolete or missing request as a microphone recording.
+                    val type = foregroundServiceTypes.value
+                    check(type == android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
                     startForeground(serviceId, notification, type)
                 } else {
                     startForeground(serviceId, notification)
@@ -230,7 +226,9 @@ HELPERS = """
         return false
     }
 
-    private fun fallbackContractNotification(): Notification {
+"""
+
+HELPERS = PROMOTION + """    private fun fallbackContractNotification(): Notification {
         val channelId = "foreground_service"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(NotificationManager::class.java)
@@ -253,6 +251,14 @@ HELPERS = """
 
 
 def apply_patch(source: str) -> str:
+    # Existing pub caches keep their patched Kotlin across app upgrades.
+    if "FOREGROUND_SERVICE_TYPE_LOCATION" in source and MARKER in source:
+        start = source.index("\n    // OMI_FGS_START_CONTRACT\n")
+        end = source.index("    private fun fallbackContractNotification()", start)
+        source = source[:start] + PROMOTION + source[end:]
+        source = source.replace("long-running location type", "long-running microphone type")
+        source = source.replace("while-in-use location prerequisite", "while-in-use microphone prerequisite")
+        source = source.replace("replaces it with location", "replaces it with microphone")
     if STOP_ID_MARKER in source:
         if (source.count("private var lastDeliveredStartId: Int = 0") != 1
                 or source.count("stopSelf(lastDeliveredStartId)") != 1

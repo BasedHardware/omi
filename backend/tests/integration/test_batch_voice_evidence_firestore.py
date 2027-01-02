@@ -20,6 +20,15 @@ from utils.batch_pipeline.contracts import WorkItem, Priority
 pytestmark = pytest.mark.integration
 
 
+@pytest.fixture(autouse=True)
+def fresh_cleanup_scan():
+    """Each test's cleanup starts from the head: these tests set their own clocks (SCA-8001 moving bound)."""
+    retention.CLEANUP.reset()
+    retention.CLEANUP.loaded = True
+    yield
+    retention.CLEANUP.reset()
+
+
 def prepare(state, monkeypatch):
     store, uid, user, _, _ = state
     item = WorkItem(
@@ -102,9 +111,9 @@ def test_completion_shortens_ttl_without_extending_capture_and_schedule_deletes_
         generation = int(uri.split('#')[1])
         objects.blob(name, generation=generation).delete(if_generation_match=generation)
 
-    assert retention.cleanup_completed_artifacts(store, due, delete_uri=erase) == 1
+    assert retention.cleanup_completed_artifacts(store, due, delete_uri=erase, read_legal_holds=lambda _limit: []) == 1
     assert not objects.objects
-    assert 'uri' not in rows[0].reference.get().to_dict()
+    assert not rows[0].reference.get().exists  # SCA-8001: the receipt goes with its object.
     assert not user.collection('conversations').document('source').get().to_dict().get('audio_files')
 
 
@@ -113,7 +122,12 @@ def test_hard_expiry_cleans_pending_evidence_then_late_completion_succeeds(state
     item, reference, _, objects = prepare(state, monkeypatch)
     due = datetime.fromtimestamp(item.capture_at + 86400, timezone.utc)
     erased = []
-    assert retention.cleanup_completed_artifacts(store, due, delete_uri=lambda owner, uri: erased.append(uri)) == 1
+    assert (
+        retention.cleanup_completed_artifacts(
+            store, due, delete_uri=lambda owner, uri: erased.append(uri), read_legal_holds=lambda _limit: []
+        )
+        == 1
+    )
     assert erased == [reference[1]]
     assert retention.expire_completed_segment(store, uid, item.segment_id, due.timestamp() + 100)
 
@@ -161,7 +175,10 @@ def test_unknown_voice_upload_outcome_remains_scheduled_until_physical_erasure(s
 
     assert (
         retention.cleanup_completed_artifacts(
-            store, datetime.fromtimestamp(item.capture_at + 86400, timezone.utc), delete_uri=erase
+            store,
+            datetime.fromtimestamp(item.capture_at + 86400, timezone.utc),
+            delete_uri=erase,
+            read_legal_holds=lambda _limit: [],
         )
         == 2
     )

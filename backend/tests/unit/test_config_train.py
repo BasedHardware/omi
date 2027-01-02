@@ -37,6 +37,9 @@ INTENTIONAL_STAGING_QUEUE_CAPACITY_DIVERGENCES = {
     },
     # 2026-11-30: production worker refusals outran 16 recovery slots; staging has no such volume.
     'batch-quarantine-recovery': {'max_concurrent_dispatches': (64, 16)},
+    # Production capacity for full stage-queue enrollment; staging retains its smaller workload limits.
+    'conversations-v3-summary': {'max_concurrent_dispatches': (96, 64)},
+    'conversations-v3-memory': {'max_concurrent_dispatches': (64, 24)},
     # SCA-6050 (David GO 2026-12-01): production builder backlog drain; staging has no such volume.
     'conversations-v3': {
         'max_concurrent_dispatches': (256, 64),
@@ -479,7 +482,9 @@ def test_queue_values_compare_after_normalization():
 @pytest.mark.parametrize('environment,suffix', [('prod', ''), ('staging', '-staging')])
 def test_memory_train_dry_run_and_rollback(environment, suffix, tmp_path):
     # Use the full ops file, with all queues and non-memory settings already reconciled.
-    baseline = {f'backend{suffix}': '4Gi', f'backend-sync{suffix}': '6Gi'}
+    baseline = {f'backend{suffix}': '4Gi', f'backend-integration{suffix}': '4Gi', f'backend-sync{suffix}': '6Gi'}
+    # safe_dump sorts service keys. Integration sorts before backend-staging only in staging.
+    baseline = dict(sorted(baseline.items()))
     original = (ops_train.OPS_DIR / f'{environment}.yaml').read_text()
     rollback = yaml.safe_load(original)
     assert {name for name, cfg in rollback['cloud_run'].items() if 'memory' in cfg} == baseline.keys()
@@ -682,6 +687,41 @@ def test_cli_exit_codes(tmp_path, capsys):
     assert ops_train.main(['apply', '--env', 'prod', '--revision-suffix', 'cfg-2'], gcloud=fake, ops_dir=tmp_path) == 3
 
 
+def test_scoped_queue_apply_skips_other_drift_and_verifies_only_the_selected_queue(tmp_path):
+    path = tmp_path / 'prod.yaml'
+    path.write_text(PROD_HEADER + QUEUE_SPEC + '  other: {max_concurrent_dispatches: 2}\n')
+    fake = FakeGcloud()
+    _live_matching(fake)
+    fake.services.clear()
+    fake.queues['sync-backfill-fresh']['rateLimits']['maxConcurrentDispatches'] = 60
+    report = tmp_path / 'scope.json'
+    options = ['--env', 'prod', '--queue', 'sync-backfill-fresh', '--report', str(report)]
+    assert ops_train.main(['plan', *options], gcloud=fake, ops_dir=tmp_path) == ops_train.EXIT_CHANGES
+    assert fake.mutations() == []
+    assert ops_train.main(['apply', *options, '--revision-suffix', 'cfg-test'], gcloud=fake, ops_dir=tmp_path) == 0
+    assert [(call[2], call[3]) for call in fake.mutations()] == [('update', 'sync-backfill-fresh')]
+    evidence = yaml.safe_load(report.read_text())
+    assert evidence['queue'] == 'sync-backfill-fresh'
+    assert evidence['verify']['changes'] == []
+    assert evidence['verify']['blockers'] == []
+
+
+@pytest.mark.parametrize('name', ['typo', 'disabled', ''])
+def test_scoped_queue_rejects_invalid_selection_before_live_access(tmp_path, name, capsys):
+    (tmp_path / 'prod.yaml').write_text(
+        PROD_HEADER + QUEUE_SPEC + '  disabled: {enabled: false, max_concurrent_dispatches: 1}\n'
+    )
+    fake = FakeGcloud()
+    assert (
+        ops_train.main(
+            ['apply', '--env', 'prod', '--queue', name, '--revision-suffix', 'cfg-test'], gcloud=fake, ops_dir=tmp_path
+        )
+        == ops_train.EXIT_ERROR
+    )
+    assert 'no enabled queue declaration' in capsys.readouterr().err
+    assert fake.calls == []
+
+
 # ----------------------------------------------------------------------------- workflow contract
 
 
@@ -696,7 +736,7 @@ def test_workflow_keeps_the_prod_approval_gate_and_the_train_lock():
     inputs = on['workflow_dispatch']['inputs']
     assert inputs['environment']['options'] == ['staging', 'prod']
     assert inputs['mode']['default'] == 'plan'
-    assert "'prod-train'" in workflow['concurrency']['group']
+    assert "'deploy-backend-cloud-run-prod'" in workflow['concurrency']['group']
     assert workflow['concurrency']['cancel-in-progress'] is False
     (job,) = workflow['jobs'].values()
     assert job['environment'] == "${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}"
@@ -704,6 +744,92 @@ def test_workflow_keeps_the_prod_approval_gate_and_the_train_lock():
     assert 'backend/scripts/ops_train.py plan' in runs
     assert 'backend/scripts/ops_train.py apply' in runs
     assert 'merge-base --is-ancestor' in runs
+    for step in job['steps']:
+        script = step.get('run', '')
+        if 'backend/scripts/ops_train.py plan ' in script or 'backend/scripts/ops_train.py apply ' in script:
+            assert '${OPS_QUEUE:+"--queue=$OPS_QUEUE"}' in script
+
+
+@pytest.fixture(scope='module')
+def ops_repository(tmp_path_factory):
+    """A clone of a repository whose `feat/ops` branch changes both the ops data and ops_train.py."""
+
+    import subprocess
+
+    def git(cwd, *args):
+        identity = ('-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false')
+        subprocess.run(['git', *identity, *args], cwd=cwd, check=True, capture_output=True)
+
+    root = tmp_path_factory.mktemp('ops')
+    origin = root / 'origin'
+    (origin / 'backend/scripts').mkdir(parents=True)
+    (origin / 'backend/deploy/ops').mkdir(parents=True)
+    git(origin, 'init', '-q', '-b', 'main')
+    for branch in ('main', 'feat/ops'):
+        if branch != 'main':
+            git(origin, 'switch', '-q', '-c', branch)
+        for path in ('backend/scripts/ops_train.py', 'backend/deploy/ops/staging.yaml', 'backend/deploy/ops/prod.yaml'):
+            (origin / path).write_text(f'{branch}\n')
+        git(origin, 'add', '.')
+        git(origin, 'commit', '-q', '-m', branch)
+    git(origin, 'switch', '-q', 'main')
+    git(root, 'clone', '-q', str(origin), 'clone')
+    return root / 'clone'
+
+
+@pytest.mark.parametrize(
+    'environment, ref, data',
+    [
+        ('staging', 'main', 'main'),
+        ('staging', 'feat/ops', 'feat/ops'),
+        ('staging', '--upload-pack=touch pwned', None),
+        ('staging', 'main:refs/heads/x', None),
+        ('staging', 'missing', None),
+        ('prod', 'main', 'main'),
+        ('prod', 'feat/ops', None),
+    ],
+)
+def test_requested_ref_supplies_ops_data_but_never_code(ops_repository, tmp_path, environment, ref, data):
+    """W8D: the job can mint the deployer identity, so a staging branch's ops_train.py must never be checked out.
+
+    Only the target environment's ops file is copied and validated, so a branch's other file cannot block a run.
+    """
+
+    import os
+    import shutil
+    import subprocess
+
+    (job,) = _workflow()['jobs'].values()
+    checkout = job['steps'][0]
+    assert checkout['with']['ref'] == '${{ github.workflow_sha }}' and checkout['with']['persist-credentials'] is False
+    script = next(step for step in job['steps'] if step.get('id') == 'source')['run']
+    (validate,) = [step['run'] for step in job['steps'] if 'ops_train.py validate' in step.get('run', '')]
+    assert 'ops_train.py validate --env "$OPS_ENV"' in validate
+    clone = tmp_path / 'clone'
+    shutil.copytree(ops_repository, clone)
+    outputs = {name: str(tmp_path / name) for name in ('GITHUB_OUTPUT', 'GITHUB_STEP_SUMMARY')}
+    result = subprocess.run(
+        ['bash', '-c', script],
+        cwd=clone,
+        env={
+            **os.environ,
+            **outputs,
+            'OPS_ENV': environment,
+            'OPS_MODE': 'plan',
+            'OPS_REF': ref,
+            'BREAK_GLASS': 'false',
+            'GITHUB_RUN_ID': '1',
+            'GITHUB_RUN_ATTEMPT': '1',
+            'GITHUB_ACTOR': 't',
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert (result.returncode == 0) is (data is not None), result.stderr
+    # The clone starts on main, so any tracked change outside the one ops file is code from the requested ref.
+    diff = ['git', 'diff', '--quiet', 'origin/main', '--', '.', f':!backend/deploy/ops/{environment}.yaml']
+    assert subprocess.run(diff, cwd=clone).returncode == 0
+    assert (clone / f'backend/deploy/ops/{environment}.yaml').read_text() == f'{data or "main"}\n'
 
 
 def _ops_queue_step() -> str:

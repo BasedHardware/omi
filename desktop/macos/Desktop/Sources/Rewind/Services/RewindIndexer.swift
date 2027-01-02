@@ -34,6 +34,8 @@ actor RewindIndexer {
   /// OCR frequency: only run OCR every Nth frame to reduce CPU
   private var framesSinceLastOCR = 0
   private let ocrEveryNthFrame = 3
+  /// The last kept frame, while its text has not been read.
+  private var unreadScreenshot: Screenshot?
 
   /// OCR stats for periodic logging
   private var statsTotalFrames = 0
@@ -105,6 +107,7 @@ actor RewindIndexer {
   func suspendForOwnerTransition() {
     RewindCaptureOwnerGeneration.beginTransition()
     ownerTransitionSuspended = true
+    unreadScreenshot = nil
     resetInitializationState()
     log("RewindIndexer: Suspended for effective-owner transition")
   }
@@ -156,6 +159,10 @@ actor RewindIndexer {
 
     // Set up power monitor to backfill OCR when AC reconnects
     setupPowerMonitorCallback()
+
+    Task(priority: .utility) {
+      await RewindDatabase.shared.buildFrameIndexesIfNeeded()
+    }
 
     // Kick off OCR embedding backfill in background
     Task(priority: .background) {
@@ -268,6 +275,32 @@ actor RewindIndexer {
     lastEncodedFrameTimestamp = timestamp
   }
 
+  /// The frame just captured matches the last one kept, whose text the every-third-frame
+  /// rule passed over. Later copies of a still page are dropped before that rule counts
+  /// them, so read it now: at most one extra read per page, and none while the screen changes.
+  private func readTextOfStillFrame(_ cgImage: CGImage, snapshot: RewindCaptureExclusionSnapshot) async {
+    guard let screenshot = unreadScreenshot, let id = screenshot.id else { return }
+    unreadScreenshot = nil
+    if await RewindOCRService.shared.shouldSkipOCR(for: cgImage) { return }
+    framesSinceLastOCR = 0
+    recordOCROutcome(.ran)
+    do {
+      let result = try await Task(priority: .utility) {
+        try await RewindOCRService.shared.extractTextWithBounds(from: cgImage)
+      }.value
+      guard !ownerTransitionSuspended, RewindCaptureExclusionGeneration.isCurrent(snapshot) else { return }
+      try await RewindDatabase.shared.updateOCRResult(id: id, ocrResult: result)
+      guard !result.fullText.isEmpty else { return }
+      Task(priority: .utility) {
+        await Self.indexScreenshotEmbeddings(
+          id: id, timestamp: screenshot.timestamp, ocrText: result.fullText, appName: screenshot.appName,
+          windowTitle: screenshot.windowTitle, ownerSnapshot: snapshot.ownerSnapshot)
+      }
+    } catch {
+      logError("RewindIndexer: OCR failed for a still frame", error: error)
+    }
+  }
+
   // MARK: - Frame Processing
 
   /// Process a captured frame from ProactiveAssistantsPlugin
@@ -300,6 +333,7 @@ actor RewindIndexer {
       let dedupeSignature = makeFrameDedupeSignature(
         cgImage: cgImage, appName: frame.appName, windowTitle: frame.windowTitle)
       if await shouldSkipFrameForDedupe(dedupeSignature, timestamp: frame.captureTime) {
+        await readTextOfStillFrame(cgImage, snapshot: snapshot)
         return
       }
 
@@ -316,11 +350,13 @@ actor RewindIndexer {
       var ocrText: String?
       var ocrDataJson: String?
       var isIndexed = false
+      var textUnread = false
 
       framesSinceLastOCR += 1
       if framesSinceLastOCR < ocrEveryNthFrame {
         recordOCROutcome(.skippedFrequency)
         isIndexed = true
+        textUnread = true
       } else if await RewindOCRService.shared.shouldSkipOCR(for: cgImage) {
         recordOCROutcome(.skippedDedup)
         isIndexed = true
@@ -367,6 +403,7 @@ actor RewindIndexer {
       await RewindDatabase.shared.reportQuerySuccess()
       guard RewindCaptureExclusionGeneration.isCurrent(snapshot) else { return }
       markFrameEncodedForDedupe(dedupeSignature, timestamp: frame.captureTime)
+      unreadScreenshot = textUnread ? inserted : nil
 
       // Embed OCR text for semantic search (non-blocking)
       if let ocrText = ocrText, !ocrText.isEmpty, let id = inserted.id {
@@ -426,6 +463,7 @@ actor RewindIndexer {
     do {
       let dedupeSignature = makeFrameDedupeSignature(cgImage: cgImage, appName: appName, windowTitle: windowTitle)
       if await shouldSkipFrameForDedupe(dedupeSignature, timestamp: captureTime) {
+        await readTextOfStillFrame(cgImage, snapshot: snapshot)
         return
       }
 
@@ -441,11 +479,13 @@ actor RewindIndexer {
       var ocrText: String?
       var ocrDataJson: String?
       var isIndexed = false
+      var textUnread = false
 
       framesSinceLastOCR += 1
       if framesSinceLastOCR < ocrEveryNthFrame {
         recordOCROutcome(.skippedFrequency)
         isIndexed = true
+        textUnread = true
       } else if await RewindOCRService.shared.shouldSkipOCR(for: cgImage) {
         recordOCROutcome(.skippedDedup)
         isIndexed = true
@@ -489,6 +529,7 @@ actor RewindIndexer {
       await RewindDatabase.shared.reportQuerySuccess()
       guard RewindCaptureExclusionGeneration.isCurrent(snapshot) else { return }
       markFrameEncodedForDedupe(dedupeSignature, timestamp: captureTime)
+      unreadScreenshot = textUnread ? inserted : nil
 
       // Embed OCR text for semantic search (non-blocking)
       if let ocrText = ocrText, !ocrText.isEmpty, let id = inserted.id {
@@ -560,12 +601,12 @@ actor RewindIndexer {
 
       // Delete legacy JPEG files
       if !deleteResult.imagePaths.isEmpty {
-        try await RewindStorage.shared.deleteScreenshots(relativePaths: deleteResult.imagePaths)
+        await RewindStorage.shared.deleteScreenshots(relativePaths: deleteResult.imagePaths)
       }
 
       // Delete orphaned video chunks (all frames deleted)
       if !deleteResult.orphanedVideoChunks.isEmpty {
-        try await RewindStorage.shared.deleteVideoChunks(relativePaths: deleteResult.orphanedVideoChunks)
+        await RewindStorage.shared.deleteVideoChunks(relativePaths: deleteResult.orphanedVideoChunks)
       }
 
       // Clean up empty directories
@@ -636,28 +677,21 @@ actor RewindIndexer {
 
           guard let id = screenshot.id else { continue }
 
-          do {
-            let imageData = try await RewindStorage.shared.loadScreenshotData(for: screenshot)
-            guard let cgImage = NSImage(data: imageData)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-              continue
-            }
-
-            let ocrResult = try await Task(priority: .utility) {
-              try await RewindOCRService.shared.extractTextWithBounds(from: cgImage)
-            }.value
-
-            try await RewindDatabase.shared.updateOCRResult(id: id, ocrResult: ocrResult)
+          let outcome = await Self.backfillBatterySkippedRow(
+            id: id,
+            loadImageData: { try await RewindStorage.shared.loadScreenshotData(for: screenshot) },
+            recognize: { cgImage in
+              try await Task(priority: .utility) {
+                try await RewindOCRService.shared.extractTextWithBounds(from: cgImage)
+              }.value
+            },
+            save: { ocrResult in
+              try await RewindDatabase.shared.updateOCRResult(id: id, ocrResult: ocrResult)
+            },
+            clearSkipped: { try? await RewindDatabase.shared.clearSkippedForBattery(id: id) }
+          )
+          if outcome == .indexed {
             totalProcessed += 1
-          } catch RewindError.screenshotNotFound {
-            // Screenshot/video file is permanently missing — clear skippedForBattery so we don't retry forever
-            try? await RewindDatabase.shared.clearSkippedForBattery(id: id)
-          } catch let RewindError.corruptedVideoChunk(path) {
-            log("RewindIndexer: Skipping corrupted chunk \(path) for screenshot \(id)")
-            try? await RewindDatabase.shared.clearSkippedForBattery(id: id)
-          } catch {
-            logError("RewindIndexer: Backfill OCR failed for screenshot \(id): \(error)")
-            // Clear flag to prevent infinite retry loop for permanently broken screenshots
-            try? await RewindDatabase.shared.clearSkippedForBattery(id: id)
           }
 
           // Small delay to avoid hogging CPU
@@ -669,6 +703,50 @@ actor RewindIndexer {
     } catch {
       logError("RewindIndexer: OCR backfill failed: \(error)")
     }
+  }
+
+  enum BatteryBackfillOutcome: Equatable {
+    case indexed
+    case cleared
+  }
+
+  /// OCRs one battery-skipped screenshot. Every outcome other than `.indexed`
+  /// clears `skippedForBattery`, so a permanently broken row (missing file,
+  /// corrupted chunk, undecodable image) cannot be re-queried forever.
+  static func backfillBatterySkippedRow(
+    id: Int64,
+    loadImageData: @Sendable () async throws -> Data,
+    recognize: @Sendable (CGImage) async throws -> OCRResult,
+    save: @Sendable (OCRResult) async throws -> Void,
+    clearSkipped: @Sendable () async -> Void
+  ) async -> BatteryBackfillOutcome {
+    do {
+      let imageData = try await loadImageData()
+      // Release the decoded bitmap per row instead of accumulating it across the loop.
+      let cgImage = autoreleasepool {
+        NSImage(data: imageData)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+      }
+      guard let cgImage else {
+        logError("RewindIndexer: Backfill skipping undecodable screenshot \(id) (\(imageData.count) bytes)")
+        await clearSkipped()
+        return .cleared
+      }
+
+      let ocrResult = try await recognize(cgImage)
+      try await save(ocrResult)
+      return .indexed
+    } catch RewindError.screenshotNotFound {
+      // Screenshot/video file is permanently missing — clear skippedForBattery so we don't retry forever
+      await clearSkipped()
+    } catch let RewindError.corruptedVideoChunk(path) {
+      log("RewindIndexer: Skipping corrupted chunk \(path) for screenshot \(id)")
+      await clearSkipped()
+    } catch {
+      logError("RewindIndexer: Backfill OCR failed for screenshot \(id): \(error)")
+      // Clear flag to prevent infinite retry loop for permanently broken screenshots
+      await clearSkipped()
+    }
+    return .cleared
   }
 
   /// Set up PowerMonitor callback for OCR backfill on AC reconnect
@@ -732,6 +810,11 @@ actor RewindIndexer {
         progressCallback(Double(processedChunks) / Double(totalChunks))
       }
 
+      // Recorded since the reset: its rows hold the app name and text a rebuild cannot restore.
+      if (try? await RewindDatabase.shared.hasDescribedScreenshots(videoChunkPath: chunkInfo.relativePath)) == true {
+        continue
+      }
+
       let screenshots: [Screenshot]
       do {
         screenshots = try await Self.reconstructedScreenshots(from: chunkInfo)
@@ -767,6 +850,10 @@ actor RewindIndexer {
       }
     }
 
+    if totalFrames > 0 {
+      Task(priority: .utility) { await self.backfillUnindexedScreenshots() }
+    }
+
     if failureSummary.hasFailures {
       let message = failureSummary.message
       logError("RewindIndexer: \(message)")
@@ -798,6 +885,8 @@ actor RewindIndexer {
         ocrText: nil,
         ocrDataJson: nil,
         isIndexed: false,
+        // The queue of frames whose text is still to be read.
+        skippedForBattery: true,
         // Historical video chunks do not carry authoritative device provenance.
         deviceName: nil,
         clientDeviceId: nil

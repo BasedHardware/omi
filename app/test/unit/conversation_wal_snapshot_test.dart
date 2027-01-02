@@ -29,6 +29,7 @@ void main() {
   late Directory tempDir;
   late ManualScheduler scheduler;
   late LocalWalSyncImpl sync;
+  var failuresRemaining = 0;
   Completer<void>? persistBarrier;
   Completer<void>? persistStarted;
 
@@ -42,6 +43,7 @@ void main() {
     );
     await WalFileManager.init();
     scheduler = ManualScheduler(clock: VirtualClock(DateTime.utc(2026, 11, 22)));
+    failuresRemaining = 0;
     persistBarrier = null;
     persistStarted = null;
     sync = LocalWalSyncImpl(
@@ -50,6 +52,10 @@ void main() {
       periodic: scheduler.periodic,
       freeDiskBytes: () async => 1 << 40,
       persistWals: (wals) async {
+        if (failuresRemaining > 0) {
+          failuresRemaining--;
+          throw const FileSystemException('injected full disk');
+        }
         final barrier = persistBarrier;
         if (barrier != null) {
           if (!persistStarted!.isCompleted) persistStarted!.complete();
@@ -87,6 +93,59 @@ void main() {
 
   Future<ConversationWalSnapshot> cut({String? recording = 'recording-1'}) async =>
       (await sync.finalizeAndSnapshotSession(sessionStartSeconds: getStart(), recordingSessionId: recording))!;
+
+  test('park boundaries split ingress without reassigning the live tail or dropping frames', () async {
+    capture(0, 3);
+    sync.changeParkRecordingSession(null);
+    capture(3, 2);
+    sync.changeParkRecordingSession('recording-2');
+    capture(5, 4);
+    await sync.finalizeCurrentSession();
+    final disk = await WalFileManager.loadIndexedWals();
+    expect(disk.map((wal) => (wal.totalFrames, wal.recordingSessionId)),
+        [(3, 'recording-1'), (2, null), (4, 'recording-2')]);
+  });
+
+  test('a later conversation close cannot claim detached Dart safety WALs after four hours in park', () async {
+    final start = getStart();
+    capture(0, 3);
+    sync.changeParkRecordingSession(null);
+    scheduler.clock.advanceTo(scheduler.clock.now().add(const Duration(hours: 4)));
+    capture(3, 2);
+    sync.changeParkRecordingSession('recording-2');
+    capture(5, 4);
+
+    final snapshot =
+        await sync.finalizeAndSnapshotSession(sessionStartSeconds: start, recordingSessionId: 'recording-2');
+    await sync.stampConversationSnapshot(snapshot!, 'next');
+    await sync.stampConversationId(start, 'legacy');
+    final disk = await WalFileManager.loadIndexedWals();
+    expect(disk.map((wal) => (wal.totalFrames, wal.conversationId)), [(3, null), (2, null), (4, 'next')]);
+    expect(disk.map((wal) => wal.parkedWithoutSession), [false, true, false]);
+  });
+
+  test('retrying a failed close keeps its exact audio, including after a second failure', () async {
+    capture(0, 3);
+    failuresRemaining = 2;
+    await expectLater(cut(), throwsA(isA<FileSystemException>()));
+    capture(3, 2);
+    await expectLater(cut(), throwsA(isA<FileSystemException>()));
+    await sync.stampConversationSnapshot(await cut(), 'first');
+    expect(sync.testFrames, hasLength(2));
+    await sync.stampConversationSnapshot(await cut(), 'next');
+    final disk = await WalFileManager.loadIndexedWals();
+    expect(disk.map((wal) => (wal.totalFrames, wal.conversationId)), [(3, 'first'), (2, 'next')]);
+  });
+
+  test('a failed link write is retried with the same snapshot and conversation', () async {
+    capture(0, 3);
+    final snapshot = await cut();
+    failuresRemaining = 1;
+    await expectLater(sync.stampConversationSnapshot(snapshot, 'linked'), throwsA(isA<FileSystemException>()));
+    expect((await WalFileManager.loadIndexedWals()).single.conversationId, isNull);
+    await sync.stampConversationSnapshot(snapshot, 'linked');
+    expect((await WalFileManager.loadIndexedWals()).single.conversationId, 'linked');
+  });
 
   test('queued close seals at admission and excludes frames received behind its barrier', () async {
     final barrier = Completer<void>();

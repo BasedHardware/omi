@@ -69,6 +69,7 @@ synthetic uid `local-dev-user`.
 | `ideal/` | Ideal days: `packet.py` (numbered lines), `schema.py` (validator), `score.py` (structure scoring), `runs.py` (score table and per-card diff across runs, no text), drafting passes. |
 | `speakers/` | Speaker identity: `peer.py` (loopback stand-in for the hosted diarizer, speaker cassettes), `scenario.py` (speakers in scenarios: peer, gallery, staged units, scorecard), `score.py` (scorecards on truth), `corpus.py` + `fixtures/` (committed public corpus, cassettes), `bench.py`, `silver.py`, `owner_export.py`, `compare_metrics.py` (metric `speakers`). |
 | `sample.py` | Minimal synthetic run, used only when the inspector plugin is absent. |
+| `quality_eval.py` | Golden quality evals in one entrypoint, numbers-only receipts: `ci` ($0, seconds: public-libri speaker floors, `evals/memory_accuracy` gold self-check, `evals/stt_wer` scorer self-check) and `ab --suite memory\|wer` (budgeted Luna vs Vertex PT memory A/B; Soniox vs Parakeet WER on public audio). |
 
 ## Store
 
@@ -162,6 +163,100 @@ lane adds survives another lane's round trip. Item `key`s come from
 casefold, collapsed whitespace, edge punctuation trimmed), so a verdict on a task
 or memory still matches after a re-run that produces the same text.
 
+### Quality and sequence comparisons
+
+```bash
+python -m testing.pipeline_lab run --day "$DAY" --ref "$REF" --run-id trial-1 --llm-mode replay --no-cache
+python -m testing.pipeline_lab quality-report "$OMI_PIPELINE_LAB_ROOT"/runs/{baseline,trial-1}
+python -m testing.pipeline_lab quality-report RUN_ARM_0 RUN_ARM_1 --ground-truth PRIVATE_LEDGER.jsonl --json
+python -m testing.pipeline_lab day-sequence DAY1 DAY2 --ref ARM_SHA --overlay PRIVATE_OVERLAY.json \
+    --llm-mode replay --out PRIVATE_OUTPUT_DIR/sequence.json
+```
+
+`quality-report` prints only fixed metric keys, run ordinals, and numbers. Scenario arms can
+also use `scenario compare --metric quality`. Scenario metric keys use each scenario's ordinal in
+the verdict. Scenarios use the fake gateway's token estimates and, when configured, the queue
+model's per-call latency. Day replays use upstream timing recorded in each LLM cassette. Old
+cassettes remain readable and contribute to call counts, but may have no timing samples.
+Use `run --no-cache` with a warm LLM cassette for live execution without new upstream calls.
+
+### Hill-climb experiments
+
+```bash
+python -m testing.pipeline_lab experiment run --plan PRIVATE_PLAN.json --days D1,D2 --name exp1 \
+    --budget-usd 0.30 --llm-upstream URL --token-file PRIVATE_TOKEN
+python -m testing.pipeline_lab experiment compare --name exp1 --arms S1,S2,bc --baseline S1 --noise-arm S2 \
+    --days D1,D2 [--root-for S2=OTHER_ROOT] [--ground-truth PRIVATE_INTERVALS.jsonl] [--json]
+```
+
+`PRIVATE_PLAN.json` maps each arm to `{"worktree", "env", "v3", "overlay"}`. `run` replays every (arm, day)
+one at a time in the standard replay mode as `<day>-<arm>` (labels lowercased, `_` to `-`, one emulator project
+per run). A run with any non-200 LLM call is rerun once on the same proxy cache (`-r1`); if it still fails, the
+experiment stops. `compare` refuses runs with non-200 calls and prints day totals per arm, deltas against the
+baseline, and `**` where a delta exceeds the `|noise arm − baseline|` floor. Besides the core keys it scores
+`dup_adjacent_title`, `title_lang_mismatch`, `title_lag`, `recording_topic_burial`, per-lane
+`all_lane_cost_*` (uniform rates, cache hits priced), `non_200_calls`, and with `--ground-truth` (`{"start",
+"end"}` rows; labels are never read) `hidden_real_min`. Output is numbers, arm labels and days only.
+The fragmentation rate divides all non-discarded cards by the union of their speech intervals in hours,
+summed across days before division. A recording counts as buried at most once. It needs ten minutes
+inside a locked non-passive card, less than half the card's span, and at least 50 in-card words with no
+topic overlap with the title. The scorecard also shows task, duplicate, loop and junk counts. Daily recall
+reports distinct linked episodes per day and separately counts duration bullets in the overview when
+highlight slots fill. These are coverage proxies. They do not judge the quality of the generated text.
+
+Simulated v3 day runs generate repeatable action-item document IDs per day and creation order.
+Explicit IDs stay intact. This keeps a newly created task from changing later notes cache keys.
+Replay mode records zero incremental upstream spend, while recorded latencies and token counts
+remain available.
+
+Both classic and v3 day runs write numeric metrics to `quality.json`. Give each replay an unused
+`--run-id` to name its directory. The inspector day page shows the counts under **Replay quality**.
+Zero-owner and second-person counts cover shown cards. The second-person rate uses shown zero-owner
+cards as its denominator. Echoes count adjacent turns from different speakers starting within two
+seconds of each other with at least three tokens each and 75% token overlap against the shorter set.
+Task and memory duplicates count unordered pairs across all exported day cards, including hidden cards,
+at 75% token Jaccard similarity (minimum two tokens per task or three per memory). Non-Latin task
+counts use the day or user language (`en` or unset). Third-party memory counts require an explicit
+attribution on the stored item. Older exports may lack that field. Title counts include generic and
+fragment placeholders. All are heuristics for comparing arms on the same input day.
+
+Card duration thresholds include hidden cards. Pairwise overlap covers shown cards, counting
+each overlapping pair. Leakage counts hidden cards with each kind of derived effect, hidden
+cards referenced by the recap, and shown cards whose effective kind or Home hidden reason is media or
+background. `uncertain_background_promoted_shown` counts shown cards whose passive outline the
+planner promoted to a non-passive kind. Legacy recaps without
+references use observed generator inputs. A card can trigger
+more than one leakage check. The recap coverage counter distinguishes a generation call from a
+declined recap or an existing summary. Notes latency sums each shown card's timed outline,
+title and notes calls through the notes stage. It excludes queue waits, STT and unrelated work.
+Title TTFT comes from the first explicit title call or the outline when it supplies the title.
+Percentiles use nearest rank. Sample counts distinguish missing timings from measured zero.
+Firestore counts cover the driver and recap phases.
+
+The optional private ledger uses the corpus local date and timezone. Windows accept start/end
+pairs, `{"start": ..., "end": ...}`, or local time ranges such as `09:15–09:30`. Device filters
+support Omi, desktop and phone aliases. Attribution windows count cards carrying owner words.
+Timestamp windows flag missing or reversed bounds and bounds outside the local day. Unrecognized
+kinds and device labels count as unscored. Only window counts, flag counts and pass rates are
+emitted. Keep the ledger and run files under the private lab root.
+
+Set `model_config.v3.stt_cassette: true` to use the current run's cassette projections from
+`ingest/`. An existing `model_config.stt` selection also enables those projections. An absolute path
+names a private run-shaped bundle containing `ingest/<recording-id>.json` transcript
+projections, for snapshots where the classic ingest lane lacks the v3 recording's audio.
+Unmatched recordings keep their stored transcript, and an explicit override matching no
+recording fails. Omit both settings for stored-only v3 replays.
+
+`day-sequence` takes consecutive dates in one timezone, runs one pinned ref and overlay, and
+leases one local emulator project and Redis database for the sequence. The first corpus start
+state seeds the account. Later days use the preceding day's Firestore state, rebuild the local
+vector index from it, and seed that day's captured legacy desktop rows. Desktop rows preserve
+their existing effects and Home visibility. Each day retains the normal v3 replay horizon and
+runs its recap once. The summary counts newly added memories that repeat content added on an
+earlier replay day, and cards that hold a current-day recording but extend outside the day's
+bounds. Record mode uses one spend cap across the sequence. Live or private-data comparisons
+should keep the individual run artifacts private.
+
 ## Scenarios
 
 A scenario reproduces one capture -> Finish -> Home incident from a small JSON file, through the real v3
@@ -230,7 +325,12 @@ site. The lab's own reads (snapshots, flags, the driver's pending check) are sho
 never budgeted; Home route calls count under `home`. Reads through a real-time TTL cache (`dream_control`, a ten-second `time.monotonic` cache) depend on
 host speed, so they are kept apart in `wall_clock_reads`: shown, never totalled, budgeted or compared. So are the account-document reads and writes of the detached AI
 profile refresh (`utils/ai_profile_refresh.py`, `racy_ops`): its write is fenced against concurrent effects on
-its source conversation, and whether it lands depends on thread timing inside one event. To find where a count comes from, run with `OMI_PIPELINE_LAB_WRITE_SITES=1`: `ops.write_sites` then names the
+its source conversation, and whether it lands depends on thread timing inside one event. A scenario run does not leave that refresh detached: it runs where
+the product schedules it, on the calling thread (`scenario/run.py` `run_profile_refresh_at_trigger`), because the
+race also moved counted results: the conversation and tombstone reads of the refresh and, through the profile text
+in the outline context, the number of outline calls. Those are what the fixed order makes repeatable. The refresh's
+account-document reads and writes stay in `racy_ops` all the same: still shown, still left out of totals, budgets
+and the comparison between repeats. To find where a count comes from, run with `OMI_PIPELINE_LAB_WRITE_SITES=1`: `ops.write_sites` then names the
 call site of every write (it walks the stack on each commit, so it is off by default). The counts are in `result.json` and the verdict row
 (`ops`), a column of `scenario summary`, a line of the text report and a table under the verdict in the web
 view, and they are compared between `--repeat` runs like every other result field. A scenario's `budget`
@@ -287,9 +387,19 @@ hash is not a committed public corpus file). To commit one, record it with `--st
 | Record admission, fast finish | `batch_pipeline.live._manual_finish_admitted` -> `promote_manual_end` -> `fast_finish.run` | `admit_recording` does not run; one unit over the whole recording (one retained reference, read as silence), a privacy check that allows, funding open. STT returns the recording's lines: scripted, or the cassette words of an audio recording; per chunk (`_transcribe_words`, the lines inside the chunk's window, no language probe) on the chunked path that ships, per unit (`_transcribe`) on the kill-switch path. |
 | Batch transcript landing | `update_conversation_segments`, `triggers.committed_sync_assignment` | The landing stamps `record_projection_revision` and the sibling completion's seal proof (`record_units_landed_seal_at`). The projection transaction (`replace_record`, its manual-end promotion, receipts) does not run, nor does the native completion that writes the sync-content ledger and consumes a recording-scoped Finish intent. So a Finish after a batch transcript landed is answered `requested` in the lab (`_native_projection_state` reads no ledger: `pending`) where production cuts, and a recording-scoped intent (#26288 fallback) is never consumed: scenarios do not judge `manual_end` in those two shapes. |
 | Account settings | `users.set_user_private_cloud_sync_enabled` (start, `sync_off_at`) | The fast-finish privacy check reads that setting through `users.get_user_private_cloud_sync_enabled` instead of the batch privacy fence's generation read; the in-transaction fence of the write is the product's. |
-| Device-sync fragment | `mark_new`, `upsert_conversation_with_lifecycle`, `committed_sync_assignment` | `/v2/sync-local-files` intake and its job do not run, so a fragment is always its own recording (production can also append it to the live recording it overlaps; that shape is covered by `tests/unit/test_sync_live_repeat_lines.py`). Its lines carry the `sync:` speaker scope the sync pipeline stamps. |
+| Device-sync fragment | `mark_new`, `upsert_conversation_with_lifecycle`, `committed_sync_assignment` | `/v2/sync-local-files` intake and its job do not run, so a fragment is its own recording unless it gives `appends_to` (a scripted fragment of the same origin that arrives strictly earlier and appends to nothing itself): then its lines land on that fragment's recording after every file appended before it, as sync appends the next file of a talk, the recording's end never moves back, and checks name the fragment that made the recording (production can also append it to the live recording it overlaps; that shape is covered by `tests/unit/test_sync_live_repeat_lines.py`). Its lines carry the `sync:` speaker scope the sync pipeline stamps. |
 | Reconcile, planner, notes, Home | `service.reconcile`, `service.sweep`, loopback named Cloud Tasks, the Home routes | Every LLM answer is the lab's fake gateway: one conversation per stretch, a new one at a line containing `switching topics`. |
 | Split builder stages | the task routes themselves (`routers/conversations_v3_tasks.py` `reconcile` with `stage` / `lane`, `extract_memory`), so `service.run_summary_task`, the user-lane pass and `memory.extract` run as the queue would call them | Cloud Tasks is the loopback queue; with a `queues` block its slots, backoff and missing queues are the scenario's numbers, not production's, and filler tasks stand in for other owners' work. The OIDC check of the routes does not run. |
+| Batch per-unit language (`lanes/custody.py`) | `batch_language.resolve_language(input, unit_wav, surface='batch')`, intake's `_frozen_language_proof`, `audio.with_context` | The vendor LID answer comes from `LidCache` (per probe WAV sha, committed synthetic answers in `scenario/fixtures/lid/`); the self gate is pinned off (shadow only in production). A unit intake's guarded-unit route sends to the provider stage runs the real `ProviderSttStage.run` (Velma cassette keyed apart from recovery's; funding allows). `--language-source record` freezes the native record proof instead (`record_language.classify_wav`: every 30 s window through vendor LID and the self gate, any refusal freezes `und`; a window under 1 s of strict-VAD speech is skipped); the self gate is `SelfLidCache` (Whisper-base top-1 on this Mac, `p_supported` 1 for a Parakeet language, else 0), which passes more windows than a gate with a probability floor or an unavailable gate. |
+| Batch custody: worker, quarantine, recovery (`lanes/custody.py`) | `batch_pipeline_intake.admit` into `SimStore` (real privacy fence), `Scheduler` + `Pump.run_once`, `PipelineWorker` with `StagedAudio`, `QuarantineRecovery.recover` (guard rules, strict VAD, `recovery_recognizers.transcribe`, second provider, silence closure), `pre_recorded.modulate_batch_words`, `projection_segments` | Worker VAD is local Silero (production: GPU pyannote); worker words and the padded retry are the unit's cassette words (production: Parakeet); diarization is the cassette's speaker labels; artifacts are in memory; Velma and Soniox answers are `VendorCassette` rows keyed by the sha256 of the exact request bytes (`scenario/fixtures/stt_vendor/`, else `$ROOT/stt_vendor/`; a miss names `--stt record-vendor --stt-budget-usd`; Soniox is replay only, and a miss stops that conversation). Each stage runs under its production service env (`backend-sync`, gke `parakeet`, `backend-integration`) plus `LAB_PINS`. Scenario JSON cannot express this path yet: it runs as `tests/unit/test_pipeline_lab_custody.py` and `python -m testing.pipeline_lab.lanes.custody --units DIR`. |
+
+**Invented text.** `scenario/invented_text.py` (`classify`, `invented_report`) labels transcript text no one spoke:
+subtitle credits ("Thank you for watching.", "Norsk teksting av ..."), scripts nobody in the recording speaks (kana on
+an English day; pass `spoken_scripts=('cjk',)` for an English plus Chinese speaker) and function words of a language
+nobody spoke. It counts invented segments and words and invented-only conversations by `words_provider` and stage,
+numbers only. `test_pipeline_lab_custody.py` pins that a near-silent unit refused by the worker (an
+`unsupported_language` refusal, a native-record proof refusal or an `empty_asr` failure) closes below the speech floor
+with no vendor call and no invented text.
 
 ### Speakers in scenarios
 
@@ -427,15 +537,14 @@ base/head for a compare. "On Home" means the server's Home routes returned the c
 own client-side filtering is not modelled.
 
 **CI.** The advisory job "Pipeline Lab Scenarios" (`.github/workflows/backend-hermetic-e2e.yml`) runs every
-committed scenario with `--jobs 4 --repeat 2 --stt replay` on every backend pull request and merge-queue run,
-writes the summary to the job page and uploads the run directory (artifact `pipeline-lab-scenarios`):
+committed scenario with `--jobs 4 --repeat 2 --stt replay` on nightly reusable, scheduled and
+manual runs. It skips pull requests, main pushes and the merge queue. The job writes the summary to the job page and
+uploads the run directory (artifact `pipeline-lab-scenarios`):
 download it and run `view` on it. It fails closed: it skips the scenarios only when the hermetic scope job
 succeeded and answered exactly "no backend change" (the job then says "not run", with a notice); a failed or
 unknown scope runs the full suite with a warning; and a run passes only when `scenario summary DIR
 --require-committed --repeat 2` finds every `scenario/scenarios/*.json` in the verdict, run twice, with its
-checks evaluated (exit 1 otherwise), so a run that executed nothing cannot be green. Measured 2026-11-26 on the lab host with the job's arguments: the 15 committed scenarios ran in 83 s,
-the two speaker scenarios 7 to 9 s each, replay only, no torch (an earlier measurement of the 13 before them:
-about 130 s, on a busier host; the five before those: 35 s); `.github/ci-budget.yaml` budgets the job at a 5-minute p50.
+checks evaluated (exit 1 otherwise), so a run that executed nothing cannot be green. `.github/ci-budget.yaml` budgets an 18-minute median for the job.
 
 **Committed scenarios** (`scenario/scenarios/`), each with a budget from its measured counts:
 
@@ -457,7 +566,7 @@ about 130 s, on a busier host; the five before those: 35 s); `.github/ci-budget.
 | `speaker_owner_and_person_finish` | real voices (public LibriSpeech): the owner and an enrolled person, Finish while capturing; owner and person named, attribution high (`receipts: processed`) | speaker scenarios |
 | `speaker_owner_absent` | an enrolled person and a stranger, the owner silent: no word labelled as the owner, the person named, the stranger unnamed (`receipts: processed`) | speaker scenarios |
 | `speaker_partial_final_pass_keeps_voices` | three voices with short turns; the final pass ends partial (diarizer-gap words) and the conversation stays `resolved` on the resolver's voice ids | `BATCH_FINAL_PASS_KEEP_RESOLVED_ON_PARTIAL_ENABLED` |
-| `stt_route_declared_unsupported_language_vendor`, `stt_route_declared_unsupported_language_gpu_refused` | STT routing for an owner without legacy sync: a multilingual-profile user who declares Japanese. Rule on: the vendor has the upload from admission, no probe. Rule off: one probe, refused on the GPU (the lab pins the route, not the recovery wait). Synthetic audio, inputs and language answer | `declared_unsupported_language_route` |
+| `stt_route_declared_unsupported_language_vendor` | STT routing for an owner without legacy sync: a multilingual-profile user who declares Japanese. The vendor has the upload from admission, no probe. Synthetic audio, inputs and language answer | none |
 
 Turning a production incident into a scenario: [scenario/IMPORTER.md](scenario/IMPORTER.md).
 
@@ -481,11 +590,10 @@ table).
   else goes to the GPU; a `multi` upload there is probed once and, when the frozen verdict is not Parakeet's,
   the worker refuses it and a vendor transcribes it only after recovery (`gpu_refused:unsupported_language`).
   The refusal and the recovery are a label on the route: the lab does not model how long they take, so the
-  words still land at the scripted `transcript_at`. The experiment `declared_unsupported_language_route` is
-  read from the arm's `OMI_RELIABILITY_EXPERIMENTS`.
+  words still land at the scripted `transcript_at`.
 - A `recording` expectation can pin what routing decided: `route`, `route_reason`, `lid_probes`,
-  `gpu_refused` (see `scenario/spec.py`). Scenarios `stt_route_declared_unsupported_language_vendor` and
-  `stt_route_declared_unsupported_language_gpu_refused` are the experiment on and off for one upload.
+  `gpu_refused` (see `scenario/spec.py`). Scenario `stt_route_declared_unsupported_language_vendor`
+  pins them for one upload.
 - A committed synthetic LID answer for committed synthetic audio lives under `scenario/fixtures/lid/`
   (`<sha256 of the probe WAV>.json`); it is read when the lab root has no recorded answer for that probe.
 - `OMI_PIPELINE_LAB_STT_ROUTE_CASSETTES`: JSON mapping a route (`parakeet`, `multilingual`) to the cassette pin

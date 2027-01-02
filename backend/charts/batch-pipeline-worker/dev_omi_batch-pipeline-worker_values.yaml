@@ -7,7 +7,12 @@ image:
 serviceAccountName: batch-pipeline-worker
 gcpServiceAccount: batch-pipeline-worker@based-hardware-dev.iam.gserviceaccount.com
 bucket: based-hardware-dev-batch-pipeline-staging
+# Same archive the dev Cloud Run backend writes.
+privateCloudSyncBucket: omi-private-cloud-sync
 dataPlaneProject: based-hardware
+# Dev's data plane is prod: SCA-6184 cutover to omi-uc1. Rollback: "" ((default) nam5).
+# firestoreDatabaseId stays empty in dev (the chart refuses it).
+firestoreDataPlaneDatabaseId: "omi-uc1"
 stage: dev
 namespace: batch_pipeline_dev
 secretName: dev-omi-backend-secrets

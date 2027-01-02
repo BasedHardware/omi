@@ -17,7 +17,7 @@ product's own decisions, under the arm's env, and its words come from the casset
 | Engine for a legacy upload | per file (``resolve_file``): guard off -> ``multi``; on -> vendor LID, then ``get_prerecorded_service`` | yes; files simulated as fixed pieces with each file's selected language; the self gate's confident skip is not modelled (vendor answer used) |
 | Capacity fallback (GPU ring saturated) | not run: the batch lane is assumed unsaturated | simulated |
 | Legacy mode | the inputs' ``legacy_sync``: ``on`` (the default) or ``draining`` / ``dark`` | simulated |
-| Without legacy: the declaration | ``pin_untrusted``, ``declared_unsupported_language``, ``declared_language``, ``profile_inherited_language`` and the experiment ``declared_unsupported_language_route`` | yes; intake's few lines that join them are copied here |
+| Without legacy: the declaration | ``pin_untrusted``, ``declared_unsupported_language``, ``declared_language``, ``profile_inherited_language`` | yes; intake's few lines that join them are copied here |
 | Without legacy: the route | ``provider_stt_admission.resolve_route`` for that language: the vendor at admission, or the GPU | yes; the vendor-routing table and its cohort are not modelled (today's builtin routing) |
 | Without legacy: a ``multi`` upload on the GPU | one vendor LID probe for the recording, frozen like intake's ``_frozen_language_proof``; a frozen language that is not Parakeet's is refused by the worker and transcribed by a vendor after recovery | probe and freezing yes; the refusal and the recovery are a label on the route (``gpu_refused``), their wait is not modelled, and intake's one probe per unit is one per recording here |
 | Admission exclusion off | the pinned language to Parakeet; production's resolve_route sends an unsupported pin to the provider instead, and the worker's per-window refusal is not modelled | simulated |
@@ -25,7 +25,7 @@ product's own decisions, under the arm's env, and its words come from the casset
 Inputs are private: ``$OMI_PIPELINE_LAB_STT_ROUTING_INPUTS`` names a JSON file outside Git,
 ``{"user": {...}, "conversations": {"<label>": {...}}, "default_conversation": {...}, "legacy_sync": "on"}``:
 the owner's user document fields routing reads (``language``, ``transcription_preferences``,
-``live_stt_language_sessions``), each recording's conversation fields (``language``) and the owner's legacy
+``live_stt_language_sessions_v2``), each recording's conversation fields (``language``) and the owner's legacy
 sync mode. A committed scenario names a synthetic inputs file under ``scenario/fixtures/stt_routing/`` (path
 relative to ``backend/``). Enable with ``OMI_PIPELINE_LAB_STT_ROUTING=product``
 in the scenario or arm env. ``$OMI_PIPELINE_LAB_STT_ROUTE_CASSETTES`` (JSON) maps each route to the cassette
@@ -61,7 +61,6 @@ ROUTING_SWITCHES = (
     'STT_GPU_FLEET_OFF',  # get_prerecorded_service -> provider_is_enabled reads it at call time
     'STT_PRERECORDED_SHORT_LID_GUARD_ENABLED',  # LanguageDecision.parakeet_safe's confidence floor
     'BATCH_PIPELINE_LANGUAGE_INHERITANCE_ENABLED',  # without legacy: the declaration is inherited or not
-    'OMI_RELIABILITY_EXPERIMENTS',  # without legacy: declared_unsupported_language_route, on in an arm's env
 )
 LAB_ENV_KEYS = (
     ROUTING_ENV,
@@ -76,7 +75,6 @@ PARAKEET = 'parakeet'
 MULTILINGUAL = 'multilingual'
 MIXED = 'mixed'  # a legacy upload whose files went to different engines
 LEGACY_SYNC_MODES = ('on', 'draining', 'dark')
-LAB_UID = 'local-dev-user'  # the synthetic account every lab run uses; an arm's env admits it to an experiment
 # Committed synthetic LID answers for committed synthetic audio (a real answer is private: the lab root's).
 FIXTURE_LID = Path(__file__).resolve().parents[1] / 'scenario' / 'fixtures' / 'lid'
 
@@ -213,10 +211,10 @@ def _probe(pcm16: bytes) -> tuple[bytes, float]:
 
 
 def lid_probe_usd(seconds: float) -> float:
-    """List price of one vendor LID probe, from the repo's finops card (``modulate_prices.json``)."""
-    from testing.pipeline_lab.cassette.adapters import _PRICES
+    """List price of one vendor LID probe."""
+    from testing.pipeline_lab.cassette.adapters import _load_modulate_prices
 
-    micro = json.loads(Path(_PRICES).read_text(encoding='utf-8'))['lid']['micro_usd_per_hour']
+    micro = _load_modulate_prices()['lid']['micro_usd_per_hour']
     return micro / 1_000_000 * float(seconds) / 3600
 
 
@@ -240,9 +238,12 @@ class LidCache:
         self.calls = 0
 
     def decision(self, pcm16: bytes):
+        return self.decision_for_probe(*_probe(pcm16))
+
+    def decision_for_probe(self, body: bytes, seconds: float):
+        """The answer for one probe WAV exactly as ``batch_language.probe_wav`` cut it (the vendor's request body)."""
         from utils.stt.batch_language import LanguageDecision
 
-        body, seconds = _probe(pcm16)
         digest = hashlib.sha256(body).hexdigest()
         path = self.directory / f'{digest}.json'
         committed = self.fixtures / f'{digest}.json' if self.fixtures is not None else None
@@ -579,17 +580,14 @@ def _without_legacy(
     ``multi`` upload on the GPU is probed and its verdict frozen with it; a frozen language that is not
     Parakeet's is refused by the worker and reaches a vendor only through the recovery sweep.
 
-    The product decides each step (the declaration helpers, the experiment, ``resolve_route``, the language
+    The product decides each step (the declaration helpers, ``resolve_route``, the language
     classes); the lines of ``accept_upload`` that join them are copied, for a new conversation owner."""
-    from config import reliability_experiments
     from config.batch_pipeline import language_inheritance_enabled
     from config.batch_pipeline_language import (
         MULTILINGUAL_PROFILE,
         admission_language_exclusion_enabled,
         batch_admission_language,
         declared_language,
-        declared_unsupported_language,
-        pin_untrusted,
         profile_inherited_language,
     )
     from config.prerecorded_language import language_class
@@ -597,24 +595,16 @@ def _without_legacy(
     from utils.batch_pipeline.provider_stt_admission import resolve_route
 
     user, conversation = dict(user), dict(conversation)
-    # config.batch_pipeline_language.unsupported_declaration_kept, without its event-loop warm-up.
-    keep = (
-        pin_untrusted(user)
-        and declared_unsupported_language(conversation, user) is not None
-        and reliability_experiments.enabled(
-            reliability_experiments.DECLARED_UNSUPPORTED_LANGUAGE_ROUTE_FLAG_KEY, LAB_UID
-        )
-    )
     admission = None
     if admission_language_exclusion_enabled():
         admission, reason = batch_admission_language(user, conversation)
         if reason == MULTILINGUAL_PROFILE:
             admission = 'multi'  # intake._batch_admission: classified on audio, never the supported pin
-    language = declared_language(conversation, user, keep)
+    language = declared_language(conversation, user)
     prefs = user.get('transcription_preferences') or {}
     input_language = normalized_stt_language(user.get('language')) if prefs.get('single_language_mode') else 'multi'
     inherit = language_inheritance_enabled()
-    inherited = profile_inherited_language(conversation, user, inherit, keep)
+    inherited = profile_inherited_language(conversation, user, inherit)
     if inherited:
         language = inherited
         if language_class(inherited) == 'supported':

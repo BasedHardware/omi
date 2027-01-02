@@ -1,0 +1,19 @@
+{
+  "cases": [
+    {
+      "id": "wave11h-stats-messages",
+      "sha256": "0f20e86518bb7839c639a5823be9d89286e4589fb7fb4a583d993b5f0d33fbd6"
+    }
+  ],
+  "python": {
+    "commit": "663593503e16bc6ce058880ad2d832d4d5236f8f",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/chat.py": "3d5b9f2b28704b50b19553b8980e27d0292c5bb3d4f6acecc1e1cbc8afc764cf",
+    "backend/models/chat_session.py": "10f914090634621b3d945019b12ea48746e08748d5db46ece6132ad600e8b84a",
+    "backend/routers/chat_sessions.py": "b2194cd54de2c97c990fb1df9afdef067e715a3c8610fb4914b83109f5f0b0f1"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave11h-stats"
+}

@@ -5,6 +5,7 @@ import 'dart:async';
 
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 
 import 'package:omi/backend/http/api/conversations.dart' show ConversationByIdResult, waitForConversationSummary;
 import 'package:omi/backend/http/api/conversations_v3.dart' as api;
@@ -34,16 +35,22 @@ typedef SummaryWaitRequest = Future<({ConversationByIdResult result, bool settle
 /// conversations with the live one on top, and makes no episode or Home-feed calls. The server's
 /// per-account answer no longer selects a Home; a failed or missing live read only leaves the live
 /// row empty.
-class ConversationsV3Provider extends ChangeNotifier {
+class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver {
   /// [cached] is accepted for source compatibility and ignored: there is no answer to remember.
+  ///
+  /// [foreground] overrides the app lifecycle for tests. Production treats only `resumed` as
+  /// visible; `inactive` is already the locked-screen path on iOS, and a null lifecycle (no
+  /// binding yet, or a unit test) stays foreground so startup still reads once.
   ConversationsV3Provider(
       {ConversationsLiveFetcher? fetchLive,
       String Function()? uid,
       String? cached,
       SummaryWaitRequest? summaryWait,
-      bool Function()? summaryWaitEnabled})
+      bool Function()? summaryWaitEnabled,
+      bool Function()? foreground})
       : _fetchLive = fetchLive ?? api.getConversationsLive,
-        _uid = uid ?? (() => SharedPreferencesUtil().uid) {
+        _uid = uid ?? (() => SharedPreferencesUtil().uid),
+        _foregroundProbe = foreground {
     _summaryWait = SummaryWaitAfterEnd(
       wait: summaryWait ?? waitForConversationSummary,
       enabled: summaryWaitEnabled,
@@ -65,7 +72,7 @@ class ConversationsV3Provider extends ChangeNotifier {
   ServerConversation? _finishRow;
   String? _finishRecordingId;
   String? _finishLiveId;
-  // Reliability experiment end_open_conversation: the End time of a finish the server stored before its
+  // Default-on flag end_open_conversation: the End time of a finish the server stored before its
   // conversation existed. No id names that conversation; it will carry this instant.
   DateTime? _finishCutAt;
   // An accepted finish that reached its deadline: Home reads the list once.
@@ -94,13 +101,20 @@ class ConversationsV3Provider extends ChangeNotifier {
   /// The conversation the finish row stands for, once the End named one; Home opens it from that row.
   String? get finishConversationId => finishRow == null ? null : (_finishLiveId ?? _finishRecordingId);
 
+  /// Whether the finish row already stands for [row], which left the live slot at [at].
+  bool finishStandsFor(ServerConversation row, DateTime at) =>
+      finishRow != null &&
+      (row.id == _finishLiveId ||
+          row.v3?.recordingIds.contains(_finishRecordingId) == true ||
+          _finishStartedAt?.isAfter(at) != true);
+
   bool suppressListeningAfterFinish(String? captureId) =>
       finishFeedbackEnabled &&
       _suppressListening &&
       _finishCaptureId == captureId &&
       !ReliabilityExperiments.enabled('live_words_cascade');
 
-  // --- Reliability experiment instant_live_text: the Listening row returns on speech after the End ---
+  // --- Default-on flag instant_live_text: the Listening row returns on speech after the End ---
 
   DateTime? _finishStartedAt;
   bool _listeningResumed = false;
@@ -341,11 +355,15 @@ class ConversationsV3Provider extends ChangeNotifier {
   Stream<SummaryWaitAnswer> get summaryAnswers => _summaryAnswers.stream;
 
   /// The account's open conversation as of the last live read, whatever the finish bookkeeping shows.
-  String? get openConversationId => _live?.id;
+  String? get openConversationId => liveOrEnding?.id;
+
+  /// When the last answered live read was sent. A failed read keeps the older conversation and this time.
+  DateTime? get liveReadAt => _liveReadAt;
+  DateTime? _liveReadAt;
 
   /// The open conversation made from [recordingId], when the last live read knows it.
   String? liveWindowIdFor(String recordingId) {
-    final live = _live;
+    final live = liveOrEnding;
     if (live == null) return null;
     return live.id == recordingId || live.v3?.recordingIds.contains(recordingId) == true ? live.id : null;
   }
@@ -356,7 +374,7 @@ class ConversationsV3Provider extends ChangeNotifier {
   /// a run started: false when the experiment is off, this account is not on v3, the id is unknown,
   /// or a run for this conversation is already open.
   ///
-  /// Reliability experiment early_title_icon: an answer that carries the conversation with its title
+  /// Default-on flag early_title_icon: an answer that carries the conversation with its title
   /// and emoji fixed, summary still to come ([titledBeforeSummary]), is also handed to [showRow], so
   /// Home lists it at once in place of its Processing row, whatever a bounded row re-read covers.
   bool awaitSummaryAfterEnd(String? conversationId,
@@ -378,12 +396,93 @@ class ConversationsV3Provider extends ChangeNotifier {
     if (rows != null) unawaited(rows().catchError((Object _) {}));
   }
 
+  // --- The first recording, ended before Home could see it ---
+
+  /// Reads Home may spend on finding it: ten minutes of its 15 s tick, on screen.
+  static const firstRecordingReads = 40;
+
+  DateTime? _endedAt;
+  int _firstRecordingReadsLeft = 0;
+
+  /// When this phone last ended a recording that Home, with no row of its own yet, still looks for.
+  DateTime? get firstRecordingEndedAt => _owner == _uid() ? _endedAt : null;
+
+  /// This phone sent an End, on any screen.
+  void noteEnd() {
+    _ensureOwner();
+    _endedAt = clock.now();
+    _firstRecordingReadsLeft = firstRecordingReads;
+  }
+
+  /// Home has a row: there is nothing to look for.
+  void firstRecordingFound() => _endedAt = null;
+
+  /// Takes one of the reads left for the first recording; false when there is none to look for.
+  bool takeFirstRecordingRead() {
+    if (firstRecordingEndedAt == null) return false;
+    if (_firstRecordingReadsLeft-- > 0) return true;
+    _endedAt = null;
+    return false;
+  }
+
   Timer? _poll;
   bool Function()? _pollWhen;
   bool Function()? _rowsPending;
   Future<void> Function()? _refreshRows;
   int _watchers = 0;
   bool _disposed = false;
+  final bool Function()? _foregroundProbe;
+  bool _observingLifecycle = false;
+  bool _refreshOnResume = false;
+
+  /// User-visible. `inactive` (the iOS lock transition) is not: the list is covered and a 15s
+  /// live GET would hold the radio tail while the screen is off.
+  bool get _inForeground {
+    final probe = _foregroundProbe;
+    if (probe != null) return probe();
+    final state = WidgetsBinding.instance.lifecycleState;
+    return state == null || state == AppLifecycleState.resumed;
+  }
+
+  void _ensureLifecycle() {
+    if (_foregroundProbe != null || _observingLifecycle || _disposed) return;
+    _observingLifecycle = true;
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _onForeground(state == AppLifecycleState.resumed);
+  }
+
+  @visibleForTesting
+  void debugApplyPollForeground() => _onForeground(_inForeground);
+
+  void _onForeground(bool foreground) {
+    if (_disposed) return;
+    if (!foreground) {
+      final wasPolling = _poll != null;
+      _poll?.cancel();
+      _poll = null;
+      if (wasPolling || _watchers > 0) _refreshOnResume = true;
+      return;
+    }
+    if (_watchers > 0) {
+      _refreshOnResume = false;
+      _startPoll();
+      return;
+    }
+    if (_refreshOnResume) {
+      _refreshOnResume = false;
+      unawaited(refresh());
+    }
+  }
+
+  void _startPoll() {
+    if (_poll != null || _watchers == 0 || !_inForeground) return;
+    unawaited(refresh());
+    _poll = Timer.periodic(pollInterval, (_) => tick());
+  }
 
   /// Every signed-in account is on v3.
   bool get v3 => _owner.isNotEmpty && _owner == _uid();
@@ -410,16 +509,31 @@ class ConversationsV3Provider extends ChangeNotifier {
     _clearManualFinish();
     _owner = uid;
     _endTitles.clear();
+    _endedAt = null;
+    final hadLive = _live != null;
     _live = null;
+    _liveReadAt = null;
     _reading = null;
+    if (hadLive) notifyListeners();
   }
 
   /// One read of the switch and the live conversation; concurrent callers share it.
+  ///
+  /// A background caller does not start a GET. The live transcript is a foreground UI read;
+  /// the in-flight one may finish, and the next visible frame refreshes once.
   Future<void> refresh() {
     _ensureOwner();
+    if (!v3) return Future.value();
+    if (!_inForeground) {
+      _ensureLifecycle();
+      _refreshOnResume = true;
+      _poll?.cancel();
+      _poll = null;
+      return _reading ?? Future.value();
+    }
     final pending = _reading;
     if (pending != null) return pending;
-    final read = _read();
+    final read = _read(_owner);
     _reading = read;
     // Only this read clears its slot: an account switch may already have started the next one.
     return read.whenComplete(() {
@@ -427,14 +541,23 @@ class ConversationsV3Provider extends ChangeNotifier {
     });
   }
 
-  Future<void> _read() async {
-    final owner = _owner;
+  Future<void> _read(String owner) async {
+    final sentAt = clock.now();
     final result = await _fetchLive();
-    if (_disposed || owner != _uid()) return;
+    if (_disposed || owner != _owner || owner != _uid()) return;
     final wasLive = _live;
     switch (result) {
       case ApiSuccess(:final data):
-        _live = data.conversation;
+        final row = data.conversation;
+        _liveReadAt = sentAt;
+        _live = row != null &&
+                !row.isMergedDonor &&
+                !row.deleted &&
+                !row.discarded &&
+                (row.v3?.tileState == ConversationTileState.live ||
+                    (row.v3?.tileState == null && row.status == ConversationStatus.in_progress))
+            ? row
+            : null;
         if (_finishRow != null) _bindFinishToLive();
         if (_live != null &&
             _live!.id != _finishLiveId &&
@@ -456,6 +579,8 @@ class ConversationsV3Provider extends ChangeNotifier {
     if (a == null || b == null) return a == b;
     return a.id == b.id &&
         a.structured.title == b.structured.title &&
+        a.structured.overview == b.structured.overview &&
+        a.isLocked == b.isLocked &&
         a.v3?.tileState == b.v3?.tileState &&
         a.v3?.homeHidden == b.v3?.homeHidden &&
         listEquals(a.v3?.recordingIds, b.v3?.recordingIds) &&
@@ -473,6 +598,13 @@ class ConversationsV3Provider extends ChangeNotifier {
     if (when != null) _pollWhen = when;
     if (rowsPending != null) _rowsPending = rowsPending;
     if (refreshRows != null) _refreshRows = refreshRows;
+    _ensureLifecycle();
+    if (!_inForeground) {
+      _refreshOnResume = true;
+      _poll?.cancel();
+      _poll = null;
+      return;
+    }
     if (_poll != null) return;
     unawaited(refresh());
     _poll = Timer.periodic(pollInterval, (_) => tick());
@@ -481,6 +613,10 @@ class ConversationsV3Provider extends ChangeNotifier {
   /// One poll: the live conversation, and the list while a row is mid-pipeline.
   @visibleForTesting
   void tick() {
+    if (!_inForeground) {
+      _onForeground(false);
+      return;
+    }
     if (_pollWhen?.call() == false) return;
     unawaited(refresh());
     final refreshRows = _refreshRows;
@@ -526,11 +662,16 @@ class ConversationsV3Provider extends ChangeNotifier {
     _pollWhen = null;
     _rowsPending = null;
     _refreshRows = null;
+    _refreshOnResume = false;
   }
 
   @override
   void dispose() {
     _disposed = true;
+    if (_observingLifecycle) {
+      WidgetsBinding.instance.removeObserver(this);
+      _observingLifecycle = false;
+    }
     _endTitles.clear();
     _clearManualFinish();
     _poll?.cancel();

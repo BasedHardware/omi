@@ -205,7 +205,7 @@ def test_reject_route_records_and_retires_markers_through_the_shared_helpers(cli
     not_a_person records through ``record_exclusion_markers`` (fail-open with
     shared fallback telemetry) and not_me retires a superseded exclusion
     marker through ``retire_exclusion_markers`` — the same contract the live
-    sheet and card answers follow (docs/listen_pusher_pipeline.mdx).
+    sheet and card answers follow (docs/listen_pusher_pipeline/speakers.md).
     """
     store = conversations_db.get_firestore_client()
     _seed_conversation(store)
@@ -501,7 +501,7 @@ def test_successful_rejection_preserves_opaque_ids_with_safe_telemetry_and_marke
     records = [record for record in caplog.records if record.name == speaker_review.logger.name]
     assert len(records) == 1
     message = records[0].getMessage()
-    assert re.search(r'conversation_hash=[0-9a-f]{12} segment_hash=[0-9a-f]{12}', message)
+    assert message == 'speaker_id_review surface=sync outcome=corrected'
     assert document_id not in message and segment_id not in message
     assert 'private@local' not in message
     for record in caplog.records:

@@ -1,11 +1,16 @@
 """Unified Review orchestration; source lifecycles retain their existing owners."""
 
-from utils.conversations.layer import read_product as read_product_conversation
+from database import conversation_markers, conversation_sources
+from utils.action_item_visibility import primary_source, task_sources, task_visible
+from utils.conversations import generation_disclosure, media_disclosure
+from utils.conversations.layer import read_live_product
+from models.agent_refs import base_ref
 from datetime import datetime, timedelta, timezone
 from typing import Sequence
 
 from database import candidates, conversations, review_changes, review_store as store
 from database.legal_holds import DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable
+from database.transcript_part_retirement import TranscriptRetirementQueueFull
 from models.action_item import TaskCreatePayload
 from models.review_context import enrich_spelling
 from models.candidate import CandidateAction, CandidateStatus, CandidateSubjectKind
@@ -61,9 +66,33 @@ def rank_review_items(items: Sequence[ReviewItem | ReviewItemV2], remaining: int
     return sorted(items, key=lambda item: (-value(item), item.created_at, item.item_id))[: min(3, max(0, remaining))]
 
 
-def _speaker_item(uid: str, prompt: SpeakerTagPrompt) -> ReviewItem | None:
-    conversation = read_product_conversation(conversations.get_conversation, uid, prompt.conversation_id)
-    if not conversation or not conversations.is_visible_conversation(conversation):
+def _review_conversation(uid, cid, status=None):
+    try:
+        return _current_conversation(uid, cid)
+    except (
+        conversation_markers.ConversationMarkersUnavailable,
+        media_disclosure.CardUnreadable,
+        *media_disclosure.READ_ERRORS,
+    ):
+        if status is None:
+            raise
+        status['incomplete'] = True
+        return None
+
+
+def _current_conversation(uid, cid):
+    if not conversation_markers.valid_marker_id(cid):
+        return None
+    row = read_live_product(conversations.get_conversation, uid, cid, include_transcript_decode_status=True)
+    if not row or not conversations.is_visible_conversation(row):
+        return None
+    row.setdefault('id', cid)
+    return row if generation_disclosure.whole(uid, row, raise_on_unavailable=True) else None
+
+
+def _speaker_item(uid: str, prompt: SpeakerTagPrompt, status=None) -> ReviewItem | None:
+    conversation = _review_conversation(uid, prompt.conversation_id, status)
+    if not conversation:
         return None
     segments = conversation.get('transcript_segments') or []
     target = set(prompt.segment_ids)
@@ -101,7 +130,7 @@ def _speaker_item(uid: str, prompt: SpeakerTagPrompt) -> ReviewItem | None:
     )
 
 
-def _task_item(uid: str, candidate) -> ReviewItem:
+def _task_item(uid: str, candidate, status=None) -> ReviewItem:
     payload = candidate.task_change
     workstream = (
         store.user(uid).collection('workstreams').document(candidate.workstream_id).get().to_dict()
@@ -112,8 +141,8 @@ def _task_item(uid: str, candidate) -> ReviewItem:
     for ref in candidate.evidence_refs:
         if ref.kind.value != 'conversation':
             continue
-        conversation = read_product_conversation(conversations.get_conversation, uid, ref.id)
-        if not conversation or not conversations.is_visible_conversation(conversation):
+        conversation = _review_conversation(uid, ref.id, status)
+        if not conversation:
             continue
         segments = conversation.get('transcript_segments') or []
         segment = next((s for s in segments if s.get('id') in (ref.transcript_segment_ids or [])), None)
@@ -144,13 +173,13 @@ def _task_item(uid: str, candidate) -> ReviewItem:
     )
 
 
-def _sources(uid: str) -> list[tuple[ReviewItem | ReviewItemV2, dict, str]]:
+def _sources(uid: str, *, status=None) -> list[tuple[ReviewItem | ReviewItemV2, dict, str]]:
     from database.task_intelligence_control import get_task_workflow_control
     from utils.task_intelligence.chat_first_eligibility import resolve_task_intelligence_for_user
 
     result = []
     for prompt in speakers.get_prompts(uid).prompts:
-        item = _speaker_item(uid, prompt)
+        item = _speaker_item(uid, prompt, status)
         if item:
             source = prompt.model_dump(mode='python')
             result.append((item, source, store.fingerprint(source)))
@@ -162,6 +191,7 @@ def _sources(uid: str) -> list[tuple[ReviewItem | ReviewItemV2, dict, str]]:
         records = candidates.list_candidates(
             uid, status=CandidateStatus.pending, account_generation=control.account_generation, limit=100, offset=0
         )
+        eligible = []
         for candidate in records:
             if (
                 candidate.subject_kind != CandidateSubjectKind.task
@@ -171,7 +201,31 @@ def _sources(uid: str) -> list[tuple[ReviewItem | ReviewItemV2, dict, str]]:
             ):
                 continue
             source = candidate.model_dump(mode='python')
-            result.append((_task_item(uid, candidate), source, store.fingerprint(source)))
+            eligible.append((candidate, source, task_sources(source)))
+        merged = set()
+        removed, unchecked = conversation_markers.list_visibility(
+            uid, (key for _, _, group in eligible for key in group), merged=merged
+        )
+        remaining = {key for _, _, group in eligible for key in group} - removed - unchecked
+        try:
+            withheld = conversation_sources.withheld_sources(uid, remaining)
+        except conversation_markers.ConversationMarkersUnavailable:
+            unchecked.update(remaining)
+            withheld = set()
+        if unchecked and status is not None:
+            status['incomplete'] = True
+        for candidate, source, group in eligible:
+            primary = primary_source(source, group)
+            if unchecked.isdisjoint(group) and primary not in withheld and task_visible(source, removed, merged):
+                hidden = removed | withheld
+                if not hidden.isdisjoint(group):
+                    refs = [
+                        ref
+                        for ref in candidate.evidence_refs
+                        if ref.kind.value != 'conversation' or ref.id not in hidden
+                    ]
+                    candidate = candidate.model_copy(update={'evidence_refs': refs})
+                result.append((_task_item(uid, candidate, status), source, store.fingerprint(source)))
     show_dream = dream_visible(uid)
     for proposal in store.list_proposals(uid):
         item = ReviewItemV2.model_validate(proposal['item'])
@@ -188,25 +242,33 @@ def _sources(uid: str) -> list[tuple[ReviewItem | ReviewItemV2, dict, str]]:
 def get_items(uid: str, *, include_agent_proposals: bool = False):
     remaining = store.remaining_today(uid)
     eligible = []
+    status = {}
     if remaining:
-        for item, source, version in _sources(uid):
+        for item, source, version in _sources(uid, status=status):
             if item.kind == 'agent_proposal' and not include_agent_proposals:
                 continue
-            item = enrich_spelling(
-                item,
-                source,
-                load_conversation=lambda key: read_product_conversation(conversations.get_conversation, uid, key),
-            )
+            ref = base_ref(item.source_ref or '')
+            if item.spelling and ref.startswith('conversations/'):
+                current = _review_conversation(uid, ref.partition('/')[2], status)
+                if not current:
+                    continue
+                # A queued context can contain lines withdrawn since it was offered.
+                item = enrich_spelling(item, {**source, 'records': {ref: current}}, overwrite=True)
+                if not item.spelling or not item.spelling.context:
+                    continue
             if store.offer_item(uid, item, source, version):
                 eligible.append(item)
     ranked = rank_review_items(eligible, remaining)
     if include_agent_proposals:
         return ReviewItemsResponseV2(
-            items=[ReviewItemV2.model_validate(item.model_dump()) for item in ranked], remaining_today=remaining
+            items=[ReviewItemV2.model_validate(item.model_dump()) for item in ranked],
+            remaining_today=remaining,
+            **status,
         )
     return ReviewItemsResponse(
         items=[ReviewItem.model_validate(item.model_dump(exclude={'agent_proposal'})) for item in ranked],
         remaining_today=remaining,
+        **status,
     )
 
 
@@ -330,9 +392,14 @@ def answer_item(uid: str, item_id: str, answer: ReviewAnswer | ReviewAnswerV2, *
     ):
         store.release_failed_answer(uid, item_id)
         raise
-    except (DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable):
-        # The assignment transaction fences before committing speaker/person changes;
-        # release the offered answer so the client's retry can apply it after the gate clears.
+    except (
+        DestructiveGateTakeover,
+        DestructiveOperationInProgress,
+        LegalHoldAuthorityUnavailable,
+        TranscriptRetirementQueueFull,
+    ):
+        # The assignment transaction is refused before committing speaker/person changes;
+        # release the offered answer so a later retry can apply it.
         store.release_failed_answer(uid, item_id)
         raise
     except LookupError as exc:

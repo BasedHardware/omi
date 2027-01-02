@@ -4,18 +4,63 @@ from collections.abc import Mapping
 import math
 from datetime import datetime, timedelta, timezone
 
+from config import historical_tier
 from config.recorded_time_tolerances import CONTINUE_GAP_SECONDS
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.fragment_visibility import BATCH_RECORD_OWNERS
+from utils.conversations.v3 import OWNER_DELETED
 from utils.conversations.v3.finish_stamp import FINISH_STAMP_FIELD
+from utils.conversations.v3.word_floor import BELOW_MINIMUM_REASONS, MIN_TASK_WORDS, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
+from utils.summary_quality import content_units
 
 # Listen seals a live v3 recording at a pause this long (config/conversations_v3.py rotation_seconds).
 ROTATION_PAUSE_SECONDS = 1.5
 LIVE_SUMMARY_FIELD = 'v3_live_summary'
 LIVE_TITLE_STATE = 'v3_live_title_state'
+EARLY_NAME = 'v3_early_name'
+QUIET_SECONDS = 60
+NAME_EXCLUSIONS = (
+    'deleted',
+    'is_deleted',
+    OWNER_DELETED,
+    'discarded',
+    'is_locked',
+    'backfilled',
+    'imported',
+    'sync_merged_into',
+    'home_hidden',
+    'hidden',
+    'home_content_invalidated',
+    'v3_audio_erased',
+    'v3_recording_text_erased',
+    'v3_text_erased',
+    'v3_audio_purge_pending',
+    'deleted_spans',
+    'send_blocked_spans',
+    'v3_silent_recovery',
+)
+NAME_SOURCE_FIELDS = [
+    *NAME_EXCLUSIONS,
+    'recording',
+    'processing_tier',
+    'pre_pairing_quarantined',
+    'home_hidden_reason',
+    'data_protection_level',
+    'v3_manual_end',
+    'v3_manual_end_requested',
+    'v3_pending',
+    'sync_content_revision',
+    'v3_speech_landed_at',
+]
 # Reliability experiment end_open_conversation: True on a user-ended conversation the builder wrote from
 # its End's live words alone (utils/conversations/v3/end_record.py), until its first stored speech lands.
 END_RECORD = 'v3_end_record'
+# With it: the instant of that End's last live word, kept until stored speech has reached it. The landing
+# that reaches it owes the row one summary pass on the whole stored transcript (end_record.caught_up).
+END_WORDS_UNTIL = 'v3_end_words_until'
+# Only capture times from the bounded live tail. Remove them when every expected speech interval lands.
+END_WORD_TIMES = 'v3_end_word_times'
 # Stamped on a recording that rotation sealed: the listen hard cap in force, in seconds.
 ROTATION_CAP_FIELD = 'v3_rotation_cap_seconds'
 SETTLE_UNTIL_FIELD = 'v3_settle_until'
@@ -48,6 +93,17 @@ NATIVE_MANUAL_SOURCE_FIELDS = (
 )
 # How long a sealed recording's pending transcript keeps the previous stretch open.
 TRANSCRIPT_WAIT = timedelta(minutes=15)
+# How long an older device-sync stretch held while its speech settles (``outline._settle_older``, allowlisted owners)
+# waits after the latest landing of its own sources: the next file of the talk can wait minutes for batch transcription
+# (production 2026-12-01: 5 min 4 s). Only when the hold starts or ends moves; never its boundaries.
+SETTLE_OLDER_SYNC_WINDOW = timedelta(minutes=10)
+
+
+def settle_older_wait(lock_delay):
+    """The wait after a held older sync stretch's latest landing: the sync window, never shorter than ``lock_delay``."""
+    return max(lock_delay, SETTLE_OLDER_SYNC_WINDOW)
+
+
 # Listen seals a recording for quiet no sooner than CONTINUE_GAP_SECONDS (the shortest conversation timeout)
 # after its last speech. A seal sooner after the last line cut live speech, such as a socket reconnect, and the
 # next capture from the same device opening that soon may carry the rest. 30 s of margin for the clocks.
@@ -59,27 +115,111 @@ CAPTURE_SKEW = timedelta(seconds=10)
 FINISH_WAIT = timedelta(minutes=5)
 
 
+def outline_recovery_target(row):
+    return (
+        row.get('v3_derived')
+        and row.get('status') == 'completed'
+        and row.get('v3_process_failure_reason') == 'outline'
+        and not is_pre_pairing_quarantined(row)
+        and not any(row.get(key) for key in ('discarded', 'deleted', 'is_locked'))
+    )
+
+
+def needs_open_reconcile(row, *, promote_llm=False):
+    return (
+        row.get('v3_derived')
+        and not is_pre_pairing_quarantined(row)
+        and (
+            row.get('status') == 'in_progress'
+            or row.get('v3_unlocked')
+            or (row.get('v3_process_failure_reason') == 'outline' and promote_llm)
+        )
+    )
+
+
+def name_allowed(row):
+    return (
+        not historical_tier.is_historical(row)
+        and not is_pre_pairing_quarantined(row)
+        and row.get('data_protection_level') not in {'private', 'e2ee'}
+        and not any(row.get(field) for field in NAME_EXCLUSIONS)
+    )
+
+
 def live_title_candidate(row):
     return (
         row.get('v3_derived') is True
+        and name_allowed(row)
         and row.get('status') == 'in_progress'
         and row.get('tile_state') == 'live'
-        and row.get('data_protection_level') not in {'private', 'e2ee'}
-        and not any(
-            row.get(field)
-            for field in (
-                'deleted',
-                'discarded',
-                'is_locked',
-                'backfilled',
-                'title_locked',
-                'home_content_invalidated',
-                'home_hidden',
-            )
-        )
+        and not row.get('recording')
+        and not row.get('manual_end')
+        and not row.get('title_locked')
         and not str(row.get('user_title') or '').strip()
-        and not str((row.get('structured') or {}).get('title') or '').strip()
+        and (
+            row.get(LIVE_TITLE_STATE) == 'published'
+            or not str((row.get('structured') or {}).get('title') or '').strip()
+        )
     )
+
+
+def name_input(segments):
+    """Count the projected words once per timed line, including unspaced scripts."""
+    lines = {}
+    for segment in segments:
+        text = (segment.get('text') or '').strip()
+        if text:
+            key = (segment.get('start') or 0, segment.get('end') or 0, text)
+            lines[key] = text
+    transcript = '\n'.join(lines[k] for k in sorted(lines))
+    return transcript, text_word_count(transcript)
+
+
+def name_due(words, named, rewrites=True):
+    """Name again once speech doubled since the last saved name, and grew by the word minimum.
+
+    Every name reads the whole conversation, so naming on each small addition pays for it many times over.
+    """
+    return words - named >= max(MIN_TASK_WORDS, named) and (rewrites or not named)
+
+
+def quiet_deadline(row):
+    return math.ceil(row['finished_at'].timestamp()) + QUIET_SECONDS
+
+
+def plan_name(row, recordings=None):
+    """Keep the first wake across appends. Only its handler can move it later."""
+    state = row.get(EARLY_NAME) or {}
+    revision = row.get('sync_content_revision')
+    if not live_title_candidate(row) or not revision or not isinstance(row.get('finished_at'), datetime):
+        return
+    covered = state.get('covered') == revision
+    if not covered and (state.get('attempt') or [None])[0] == revision:
+        return
+    if not state.get('words') and name_input(row.get('transcript_segments') or [])[1] < MIN_TASK_WORDS:
+        return
+    state = state.copy()
+    if not covered:
+        state.setdefault('wake', [revision, max(quiet_deadline(row), state.get('after', 0) + 1)])
+    if recordings is not None:
+        # A pending source can be waiting for its close deadline. Compare the actual speech instead.
+        state['sources'] = [
+            (
+                {k: recordings[rid].get(k) for k in ('sync_content_revision', 'v3_speech_landed_at')}
+                if rid in recordings
+                else None
+            )
+            for rid in row['v3_recording_ids']
+        ]
+    row[EARLY_NAME] = state
+
+
+def closed_name(state):
+    """A finished card keeps when its name was due and when it came. A wake that came due unanswered counts too."""
+    kept = {k: v for k, v in state.items() if k in ('first_due', 'first_at')}
+    if state.get('wake') and state['wake'][1] <= datetime.now(timezone.utc).timestamp():
+        kept.setdefault('first_due', state['wake'][1])
+    return kept
 
 
 def live_summary_target(row):
@@ -236,7 +376,8 @@ def created_eligible(row):
     """A visible, completed, notes-bearing derived row owes one conversation-created delivery.
 
     Mirrors the legacy suppressions: discarded, locked, recordings, free-tier terminal minimums
-    (terminal_no_derived_effects) and silent backfill never fan out; hidden rows wait for visibility.
+    (terminal_no_derived_effects), historical-tier rows and silent backfill never fan out; hidden rows wait for
+    visibility.
     """
     return bool(
         row
@@ -249,13 +390,31 @@ def created_eligible(row):
         and not row.get('discarded')
         and not row.get('is_locked')
         and not row.get('home_hidden')
+        # A conversation under the Home word minimum never fanned out; listed on Home
+        # (CONVERSATIONS_V3_HOME_LIST_SHORT) it still does not.
+        and row.get('home_hidden_reason') not in BELOW_MINIMUM_REASONS
         and not row.get('backfilled')
         and not row.get('terminal_no_derived_effects')
+        and not is_pre_pairing_quarantined(row)
+        and not historical_tier.is_historical(row)
         and row.get('data_protection_level') != 'private'
         and not row.get('v3_process_failed')
         and row.get('status') == 'completed'
+        and not row.get('v3_quiet_repair')
         and not row.get('v3_created_delivered_at')
+        and not row.get('v3_created_withheld')
     )
+
+
+def confirmed_target_deleted(row, marker):
+    """Both snapshots belong to this owner. Merge redirects can carry deletion flags too."""
+    mark = marker.to_dict() or {}
+    if any(
+        doc.get('sync_merged_into') or doc.get('kept_by_merge') or doc.get('v3_claims_transferred_to')
+        for doc in (row, mark)
+    ):
+        return False
+    return row.get('deleted') is True or marker.exists
 
 
 def builder_eligible(row):
@@ -264,11 +423,15 @@ def builder_eligible(row):
         row
         and row.get('recording')
         and not row.get('deleted')
+        and not row.get(OWNER_DELETED)
         and not row.get('discarded')
         and not row.get('sync_merged_into')
         and row.get('data_protection_level') != 'private'
         and row.get('started_at')
         and not row.get('_v3_unreadable')
+        # A size-held recording none of whose lines a claim owns (conversations_v3.freeze_size_held) has nothing
+        # to plan; left in, its emptied transcript would read as one that has not landed yet.
+        and not (row.get('_v3_size_held') and not row.get('transcript_segments'))
     )
 
 
@@ -389,6 +552,28 @@ def memory_eligible(row):
     )
 
 
+def awaiting_end_transcript(row):
+    """Check an End record whose transcript has already been decoded."""
+    return bool(row.get(END_RECORD) and not content_units(row.get('transcript_segments')))
+
+
 def processing_due(row, now):
     retry_at = row.get('v3_process_retry_after')
     return not isinstance(retry_at, datetime) or retry_at <= now
+
+
+def outline_withheld(row):
+    return is_pre_pairing_quarantined(row) or any(
+        row.get(k)
+        for k in (
+            'deleted',
+            'is_locked',
+            'v3_audio_erased',
+            'v3_audio_purge_pending',
+            'v3_recording_text_erased',
+            'v3_text_erased',
+            'is_deleted',
+            OWNER_DELETED,
+            '_v3_unreadable',
+        )
+    )

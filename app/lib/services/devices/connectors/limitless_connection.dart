@@ -5,6 +5,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/limitless_clock_drift.dart';
+import 'package:omi/services/devices/connectors/limitless_fragment_assembler.dart';
 import 'package:omi/services/devices/connectors/limitless_realtime_health.dart';
 import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
@@ -41,7 +42,7 @@ class LimitlessDeviceConnection extends DeviceConnection {
   Completer<void>? _clockDriftCompleter;
 
   // Fragment reassembly: index -> {seq -> payload}
-  final Map<int, Map<int, List<int>>> _fragmentBuffer = {};
+  final LimitlessFragmentAssembler _fragmentBuffer = LimitlessFragmentAssembler();
 
   // Completed flash pages
   final List<Map<String, dynamic>> _completedFlashPages = [];
@@ -462,20 +463,8 @@ class LimitlessDeviceConnection extends DeviceConnection {
     }
 
     // Both batch and real-time mode need fragment reassembly
-    _fragmentBuffer.putIfAbsent(index, () => {});
-    _fragmentBuffer[index]![seq] = payload;
-
-    if (_fragmentBuffer[index]!.length == numFrags) {
-      final completePayload = <int>[];
-      for (int i = 0; i < numFrags; i++) {
-        final fragment = _fragmentBuffer[index]![i];
-        if (fragment != null) {
-          completePayload.addAll(fragment);
-        }
-      }
-
-      _fragmentBuffer.remove(index);
-
+    final completePayload = _fragmentBuffer.add(index: index, seq: seq, numFrags: numFrags, payload: payload);
+    if (completePayload != null) {
       // Reassembled payload: Type-8 clock lives inside wrapper field 4.
       _tryCaptureClockDrift(completePayload);
 
@@ -1300,7 +1289,7 @@ class LimitlessDeviceConnection extends DeviceConnection {
   }
 
   Future<void> acknowledgeProcessedData(int upToIndex) async {
-    if (!_isInitialized) return;
+    if (!_isInitialized) throw StateError('Limitless connection is not ready');
 
     try {
       final ackCmd = _encodeAcknowledgeProcessedData(upToIndex);
@@ -1314,6 +1303,7 @@ class LimitlessDeviceConnection extends DeviceConnection {
     } catch (e) {
       Logger.debug('Limitless: Error sending acknowledgment: $e');
       DebugLogManager.logError(e, null, 'Limitless ACK failed', {'upToIndex': upToIndex});
+      rethrow;
     }
   }
 
@@ -1531,9 +1521,21 @@ class LimitlessDeviceConnection extends DeviceConnection {
       bool didStopSession = false;
       bool didStartRecording = false;
       bool didStopRecording = false;
+      int? firstIndex;
       int? maxIndex;
+      bool pageGap = false;
 
+      // Preserve a contiguous range before flattening pages into one frame list.
+      // A later download starts again at the first outstanding page.
       for (final page in _completedFlashPages) {
+        final index = page['index'] as int?;
+        if (index == null || (maxIndex != null && index > maxIndex + 1)) {
+          pageGap = true;
+          break;
+        }
+        if (maxIndex != null && index <= maxIndex) continue;
+        firstIndex ??= index;
+        maxIndex = index;
         final frames = page['opus_frames'] as List<List<int>>?;
         if (frames != null) {
           allFrames.addAll(frames);
@@ -1547,12 +1549,6 @@ class LimitlessDeviceConnection extends DeviceConnection {
           }
         }
 
-        // Track the highest index for ACK
-        final pageIndex = page['index'] as int?;
-        if (pageIndex != null && (maxIndex == null || pageIndex > maxIndex)) {
-          maxIndex = pageIndex;
-        }
-
         // Aggregate session markers
         if (page['did_start_session'] == true) didStartSession = true;
         if (page['did_stop_session'] == true) didStopSession = true;
@@ -1560,35 +1556,36 @@ class LimitlessDeviceConnection extends DeviceConnection {
         if (page['did_stop_recording'] == true) didStopRecording = true;
       }
 
-      final pageCount = _completedFlashPages.length;
-      // Clear processed flash pages
+      final pageCount = firstIndex == null || maxIndex == null ? 0 : maxIndex - firstIndex + 1;
       _completedFlashPages.clear();
 
+      final result = <String, dynamic>{
+        'opus_frames': allFrames,
+        // Raw pendant RTC (or null). WAL sync applies clockDriftOffsetMs.
+        'timestamp_ms': timestampMs ?? _firstFlashPageTimestampMs,
+        'did_start_session': didStartSession,
+        'did_stop_session': didStopSession,
+        'did_start_recording': didStartRecording,
+        'did_stop_recording': didStopRecording,
+        'first_index': firstIndex,
+        'page_gap': pageGap,
+        'max_index': maxIndex,
+      };
       if (allFrames.isEmpty) {
         // All pages were diagnostic — still return maxIndex so ACK can advance
         DebugLogManager.logEvent('limitless_batch_diagnostic_only', {'pageCount': pageCount, 'maxIndex': maxIndex});
         if (maxIndex == null) {
           DebugLogManager.logWarning('limitless_batch_diagnostic_no_index', {'pageCount': pageCount});
         }
-        return {
-          'opus_frames': <List<int>>[],
-          // Leave phone-now out so WAL sync can skip drift on a missing page RTC.
-          'timestamp_ms': timestampMs ?? _firstFlashPageTimestampMs,
-          'max_index': maxIndex,
-          'did_start_session': didStartSession,
-          'did_stop_session': didStopSession,
-          'did_start_recording': didStartRecording,
-          'did_stop_recording': didStopRecording,
-        };
+        return result;
       }
 
-      final avgFrameSize = allFrames.fold<int>(0, (sum, f) => sum + f.length) ~/ allFrames.length;
       final totalBytes = allFrames.fold<int>(0, (sum, f) => sum + f.length);
       DebugLogManager.logEvent('limitless_batch_extraction', {
         'pagesProcessed': pageCount,
         'totalFrames': allFrames.length,
         'totalBytes': totalBytes,
-        'avgFrameSize': avgFrameSize,
+        'avgFrameSize': totalBytes ~/ allFrames.length,
         'timestampMs': timestampMs ?? _firstFlashPageTimestampMs,
         'maxIndex': maxIndex,
         'didStartSession': didStartSession,
@@ -1597,16 +1594,7 @@ class LimitlessDeviceConnection extends DeviceConnection {
         'didStopRecording': didStopRecording,
       });
 
-      return {
-        'opus_frames': allFrames,
-        // Raw pendant RTC (or null). WAL sync applies clockDriftOffsetMs.
-        'timestamp_ms': timestampMs ?? _firstFlashPageTimestampMs,
-        'did_start_session': didStartSession,
-        'did_stop_session': didStopSession,
-        'did_start_recording': didStartRecording,
-        'did_stop_recording': didStopRecording,
-        'max_index': maxIndex,
-      };
+      return result;
     }
 
     if (_rawDataBuffer.isEmpty) return null;

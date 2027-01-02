@@ -9,6 +9,13 @@ class AppLocalizationsTr extends AppLocalizations {
   AppLocalizationsTr([String locale = 'tr']) : super(locale);
 
   @override
+  String get chunkTimelineSharing => 'Kayıt güvenilirliği raporlarını paylaşın';
+
+  @override
+  String get chunkTimelineSharingDescription =>
+      'Eksik kayıtları araştırmak için kayıt zamanlarını, yükleme durumunu ve cihaz durumunu Omi desteğine gönderin. Raporlar ses veya konuşma dökümü içermez.';
+
+  @override
   String get sessionExpiredSignInAgain => 'Oturumun süresi doldu — tekrar giriş yapın.';
 
   @override
@@ -27,7 +34,12 @@ class AppLocalizationsTr extends AppLocalizations {
   String get deleteConversationTitle => 'Konuşma Silinsin mi?';
 
   @override
-  String get deleteConversationMessage => 'Bu işlem ilişkili anıları, görevleri ve ses dosyalarını da silecektir.';
+  String get conversationDeleteCloudWarning =>
+      'Bulut kopyaları hesabınızdan ve senkronize edilen tüm cihazlardan silinir. Geri alma süresi dolduğunda silme işlemi kalıcı olur.';
+
+  @override
+  String get deleteConversationMessage =>
+      'İlgili görevler, ses kayıtları ve anılar da silinir. Yazdığınız veya düzenlediğiniz anılar korunur.';
 
   @override
   String get confirm => 'Onayla';
@@ -218,6 +230,36 @@ class AppLocalizationsTr extends AppLocalizations {
   String get tapSyncToStart => 'Başlatmak için Senkronize Et\'e dokunun';
 
   @override
+  String get pendantStopQuestionTitle => 'Kolyeyi takmayı neden bıraktınız?';
+
+  @override
+  String get pendantStopReasonUncomfortable => 'Takması rahatsız edici';
+
+  @override
+  String get pendantStopReasonHabit => 'Unuttum ya da hiç alışkanlık edinemedim';
+
+  @override
+  String get pendantStopReasonCharging => 'Şarj etmek zahmetli';
+
+  @override
+  String get pendantStopReasonValue => 'Yeterince faydalı değil';
+
+  @override
+  String get pendantStopReasonDevice => 'Cihazla ilgili bir sorun';
+
+  @override
+  String get pendantStopReasonOther => 'Diğer';
+
+  @override
+  String get pendantStopOptionalNote => 'Not ekle (isteğe bağlı)';
+
+  @override
+  String get pendantStopSendNote => 'Notu gönder';
+
+  @override
+  String get pendantStopQuestionThanks => 'Geri bildiriminizi paylaştığınız için teşekkürler';
+
+  @override
   String get pendantNotConnected => 'Kolye bağlı değil. Senkronize etmek için bağlayın.';
 
   @override
@@ -255,7 +297,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Bu işlem $count konuşmayı birleştirecek. Tüm içerik birleştirilecek ve yeniden oluşturulacak.';
+    return 'Bu işlem $count konuşmayı birleştirecek. Orijinal konuşmalar silinecek ve geri yüklenemeyecek.';
   }
 
   @override
@@ -441,7 +483,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get integrations => 'Entegrasyonlar';
 
   @override
-  String get feedbackBug => 'Geri Bildirim / Hata';
+  String get suggestFeature => 'Özellik öner';
 
   @override
   String get helpCenter => 'Yardım Merkezi';
@@ -544,6 +586,35 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String get unpairDialogMessage =>
       'Bu, cihazın eşleştirilmesini kaldıracak ve başka bir telefona bağlanabilecek. İşlemi tamamlamak için Ayarlar > Bluetooth\'a gidip cihazı unutmanız gerekecek.';
+
+  @override
+  String get deviceLastKnownLocation => 'Bilinen son konum';
+
+  @override
+  String get deviceApproximateLocation => 'Yaklaşık son konum';
+
+  @override
+  String deviceLastSeenWhen(String when) {
+    return 'Son görülme $when';
+  }
+
+  @override
+  String get deviceLastSeenJustNow => 'Son görülme az önce';
+
+  @override
+  String deviceLocationSavedWhen(String when) {
+    return 'Konum $when kaydedildi, bağlantı kesilmeden önce';
+  }
+
+  @override
+  String get openInMaps => 'Haritalar\'da aç';
+
+  @override
+  String get deviceSaveLastLocation => 'Son Konumu Kaydet';
+
+  @override
+  String get deviceSaveLastLocationDesc =>
+      'Cihazınızın bir dahaki sefer nerede bağlantısının kesileceğini görmek için konum erişimine izin verin.';
 
   @override
   String get deviceNotConnected => 'Cihaz Bağlı Değil';
@@ -923,16 +994,6 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return 'Bu ay $limit kelimeden $used kullanıldı';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return 'Bu ay $limit içgörüden $used elde edildi';
-  }
-
-  @override
   String get visibility => 'Görünürlük';
 
   @override
@@ -945,10 +1006,11 @@ class AppLocalizationsTr extends AppLocalizations {
   String get showShortConversationsDesc => 'Eşik değerinden kısa konuşmaları göster';
 
   @override
-  String get showDiscardedConversations => 'Atılan Konuşmaları Göster';
+  String get showDiscardedConversations => 'Filtrelenen Konuşmaları Göster';
 
   @override
-  String get showDiscardedConversationsDesc => 'Atılanmış olarak işaretlenmiş konuşmaları dahil et';
+  String get showDiscardedConversationsDesc =>
+      'Filtrelenen ve arka plan gürültüsü içeren konuşmaları Ana Ekran\'a dahil et';
 
   @override
   String get shortConversationThreshold => 'Kısa Konuşma Eşiği';
@@ -1430,9 +1492,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get payYourSttProvider => 'Omi\'de ücretsiz. Transkripsiyon sağlayıcınıza doğrudan siz ödersiniz.';
 
   @override
-  String get freeMinutesMonth => 'Ayda 300 ücretsiz dakika dahildir. ';
-
-  @override
   String get omiUnlimited => 'Omi Sınırsız';
 
   @override
@@ -1514,7 +1573,8 @@ class AppLocalizationsTr extends AppLocalizations {
   String get enterApiKey => 'API anahtarınızı girin';
 
   @override
-  String get storedLocallyNeverShared => 'Bu telefonda kaydedilir. Yalnızca transkripsiyon sağlayıcınıza gönderilir.';
+  String get storedLocallyNeverShared =>
+      'API anahtarı bu telefonda saklanır ve deşifre hizmeti sağlayıcınıza gönderilir.';
 
   @override
   String get host => 'Sunucu';
@@ -1671,14 +1731,14 @@ class AppLocalizationsTr extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'CİHAZ',
-      one: 'CİHAZ',
+      other: 'cihaz',
+      one: 'cihaz',
     );
-    return '$count $_temp0 YAKINLARDA BULUNDU';
+    return '$count $_temp0 yakında bulundu';
   }
 
   @override
-  String get pairingSuccessful => 'EŞLEŞTIRME BAŞARILI';
+  String get pairingSuccessful => 'Bağlantı kuruldu!';
 
   @override
   String errorConnectingAppleWatch(String error) {
@@ -1712,7 +1772,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get backgroundActivityDesc =>
-      'Ekran kapalıyken veya uygulama değiştirdiğinizde Omi\'nin kayda devam etmesi için.';
+      'Ekranınız kapalıyken veya başka bir uygulama kullanırken Omi kayda devam edebilir.';
 
   @override
   String get locationAccess => 'Konum erişimi';
@@ -1820,7 +1880,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get whatsYourName => 'Adın ne?';
 
   @override
-  String get speakTranscribeSummarize => 'Konuş. Transkripsiyonu Oluştur. Özetle.';
+  String get speakTranscribeSummarize => 'Siz konuşun. Omi not alsın.';
 
   @override
   String get signInWithApple => 'Apple ile Giriş Yap';
@@ -1844,51 +1904,46 @@ class AppLocalizationsTr extends AppLocalizations {
   String get appleWatchSetup => 'Apple Watch Kurulumu';
 
   @override
-  String get permissionRequestedExclaim => 'İzin İstendi!';
+  String get permissionRequestedExclaim => 'Apple Watch\'unuza geri dönün';
 
   @override
-  String get microphonePermission => 'Mikrofon İzni';
+  String get microphonePermission => 'Omi sizi duysun';
 
   @override
-  String get permissionGrantedNow =>
-      'İzin verildi! Şimdi:\n\nSaatinizdeki Omi uygulamasını açın ve aşağıda \"Devam Et\"e dokunun';
+  String get permissionGrantedNow => 'Apple Watch\'unuzda Omi\'yi açın, ardından burada Devam Et\'e dokunun.';
 
   @override
   String get needMicrophonePermission =>
-      'Mikrofon iznine ihtiyacımız var.\n\n1. \"İzin Ver\"e dokunun\n2. iPhone\'unuzda izin verin\n3. Saat uygulaması kapanacak\n4. Yeniden açın ve \"Devam Et\"e dokunun';
+      'Omi, konuşmaları kaydetmek için mikrofon erişimine ihtiyaç duyuyor. Devam Et\'e dokunun, ardından iPhone\'unuzda erişime izin verip vermeyeceğinizi seçin. Omi saatinizde kapanırsa, tekrar açın.';
 
   @override
-  String get grantPermissionButton => 'İzin Ver';
+  String get grantPermissionButton => 'Devam Et';
 
   @override
   String get needHelp => 'Yardıma mı İhtiyacınız Var?';
 
   @override
   String get troubleshootingSteps =>
-      'Sorun giderme:\n\n1. Omi\'nin saatinizde yüklü olduğundan emin olun\n2. Saatinizdeki Omi uygulamasını açın\n3. İzin açılır penceresini arayın\n4. İstendiğinde \"İzin Ver\"e dokunun\n5. Saatinizdeki uygulama kapanacak - yeniden açın\n6. Geri gelin ve iPhone\'unuzda \"Devam Et\"e dokunun';
+      'Saatinizde Omi\'yi yükleyip açın. Kayıt yapmak istiyorsanız mikrofon erişimine izin verin. Uygulama kapanırsa tekrar açın. Ardından iPhone\'unuzda Devam Et\'e dokunun.';
 
   @override
   String get recordingStartedSuccessfully => 'Kayıt başarıyla başladı!';
 
   @override
   String get permissionNotGrantedYet =>
-      'Henüz izin verilmedi. Lütfen mikrofon erişimine izin verdiğinizden ve saatinizdeki uygulamayı yeniden açtığınızdan emin olun.';
+      'Omi\'nin hâlâ mikrofon erişimine ihtiyacı var. Ayarlarınızı kontrol edip saatinizde Omi\'yi yeniden açın.';
 
   @override
-  String errorRequestingPermission(String error) {
-    return 'İzin isteği hatası: $error';
-  }
+  String get errorRequestingPermission => 'Mikrofon erişimi isteyemedik. Tekrar deneyin.';
 
   @override
-  String errorStartingRecording(String error) {
-    return 'Kayıt başlatma hatası: $error';
-  }
+  String get errorStartingRecording => 'Apple Watch bağlantınızı kontrol edemedik. Tekrar deneyin.';
 
   @override
   String get selectPrimaryLanguage => 'Ana dilinizi seçin';
 
   @override
-  String get languageBenefits => 'Omi bu dili transkripsiyon, özetler ve anılar için kullanır.';
+  String get languageBenefits => 'Omi söylediklerinizi yazacak ve özet ile anıları bu dilde oluşturacak.';
 
   @override
   String get whatsYourPrimaryLanguage => 'Ana diliniz nedir?';
@@ -3208,6 +3263,9 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get public => 'Herkese açık';
+
+  @override
+  String get transcriptEditLimitReached => 'Bu transkript düzenleme sınırına ulaştı. Değişikliğiniz kaydedilmedi.';
 
   @override
   String get failedToSaveCheckConnection => 'Kaydetme başarısız. Lütfen bağlantınızı kontrol edin.';
@@ -4560,9 +4618,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Belirli veri erişimi yapılandırılmamış.';
 
   @override
-  String get basicPlanDescription => '300 premium dakika + cihazda sınırsız';
-
-  @override
   String get minutes => 'dakika';
 
   @override
@@ -4975,14 +5030,13 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get unableToOpenWatchApp =>
-      'Apple Watch uygulaması açılamadı. Lütfen Apple Watch\'unuzda Watch uygulamasını manuel olarak açın ve \"Mevcut Uygulamalar\" bölümünden Omi\'yi yükleyin.';
+      'iPhone\'unuzda Watch uygulamasını açın. Kullanılabilir Uygulamalar altında Omi\'yi bulun ve Yükle\'ye dokunun.';
 
   @override
   String get appleWatchConnectedSuccessfully => 'Apple Watch başarıyla bağlandı!';
 
   @override
-  String get appleWatchNotReachable =>
-      'Apple Watch hala erişilebilir değil. Lütfen Omi uygulamasının saatinizde açık olduğundan emin olun.';
+  String get appleWatchNotReachable => 'Apple Watch\'unuza bağlanamadık. Saatinizde Omi\'yi açıp tekrar deneyin.';
 
   @override
   String errorCheckingConnection(String error) {
@@ -5832,9 +5886,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get cloudProvider => 'Bulut Sağlayıcı';
 
   @override
-  String get premiumMinutesInfo => 'Ayda 300 premium dakika. Sınırsız ücretsiz transkripsiyon için Cihazda\'yı seçin.';
-
-  @override
   String get viewUsage => 'Kullanımı görüntüle';
 
   @override
@@ -5910,10 +5961,6 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Pil tüketimi önemli ölçüde artacaktır.';
-
-  @override
-  String get premiumMinutesMonth =>
-      'Ayda 300 premium dakika. Sınırsız ücretsiz transkripsiyon için Cihazda\'yı seçin. ';
 
   @override
   String get audioProcessedLocally =>
@@ -7635,6 +7682,9 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Bu bağlantı için yeniden giriş yapmak gerekiyor.';
+
+  @override
   String get mcpConnectionFailed => 'MCP sunucusuna bağlanılamadı';
 
   @override
@@ -8378,6 +8428,14 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String cancelTrialNotice(String date) {
+    return 'Ücretsiz deneme süren $date tarihine kadar sürüyor. O tarihe kadar hiçbir şey ödemezsin.';
+  }
+
+  @override
+  String get keepMyTrial => 'Denememi koru';
+
+  @override
   String get ifYouCancel => 'İptal ederseniz:';
 
   @override
@@ -9037,10 +9095,21 @@ class AppLocalizationsTr extends AppLocalizations {
   String get syncStatusWaiting => 'Eşitleme bekleniyor';
 
   @override
+  String get syncStatusAutoUploadOff => 'Otomatik yükleme kapalı';
+
+  @override
+  String get autoUploadOffCustomStt =>
+      'Kendi transkripsiyon sağlayıcınızı kullandığınız için otomatik yükleme kapalı. “Senkronize Et” bu kayıtları Omi\'ye gönderir.';
+
+  @override
+  String get autoUploadOffAutoSync =>
+      '“Otomatik eşitleme” kapalı olduğu için otomatik yükleme kapalı. “Senkronize Et” bu kayıtları Omi\'ye gönderir.';
+
+  @override
   String get syncStatusRetrying => 'İşlenemedi — yeniden deneniyor';
 
   @override
-  String get syncStatusFailed => 'Başarısız — Yeniden Dene\'ye dokunun';
+  String get syncStatusFailed => 'Yükleme başarısız';
 
   @override
   String get syncStatusFileUnavailable => 'Dosya kullanılamıyor';
@@ -9159,13 +9228,19 @@ class AppLocalizationsTr extends AppLocalizations {
   String get syncCardThrottlePaused => 'Senkronizasyon kısa süreliğine duraklatıldı — otomatik olarak devam edecek';
 
   @override
-  String get syncCardBackendBusy => 'Omi sunucuları yoğun — kapasite boşaldığında kayıtlarınız eşitlenecek';
+  String get syncCardBackendBusy => 'Yüklemeler şimdilik duraklatıldı';
+
+  @override
+  String get syncCardPausedOnPhone => 'Sesiniz bu telefonda kayıtlı.';
 
   @override
   String get unableToDetermineFirmwareVersion => 'Mevcut donanım yazılımı sürümü belirlenemiyor';
 
   @override
   String get applyCodeToCurrentPlan => 'Mevcut Plana Uygula';
+
+  @override
+  String get monthlyProCodeOnly => 'Bu kod aylık Omi Pro planı içindir.';
 
   @override
   String subscriptionCodeResult(String result) {
@@ -9287,7 +9362,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get deviceOnboardingAskQuestionSubtitle => 'Düğmeye bir kez basın, sorunuzu söyleyin, bitince tekrar basın';
 
   @override
-  String get deviceOnboardingProcessingQuestion => 'Sorunuz işleniyor…';
+  String get deviceOnboardingProcessingQuestion => 'Düşünüyor…';
 
   @override
   String get deviceOnboardingListening => 'Dinliyor…';
@@ -9318,6 +9393,29 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get deviceOnboardingStatusTurningOff => 'Kapatılıyor…';
+
+  @override
+  String get deviceRecordingAfterSetup => 'Kurulumdan sonra kaydı başlatmak için Omi düğmesine iki kez basın.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Her zaman açık';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi otomatik olarak kayıt yapar.';
+
+  @override
+  String get deviceRecordingChoiceFailed =>
+      'Omi\'nin kayıt yapıp yapmadığını doğrulayamadık. Bağlantınızı kontrol edip tekrar deneyin.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Omi ne zaman kayıt yapsın?';
+
+  @override
+  String get deviceRecordingOnDemand => 'İstediğinde';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Telefon bağlıyken kaydı başlatmak veya duraklatmak için Omi düğmesine iki kez bas.';
 
   @override
   String get deviceOnboardingDoubleTapTitle => 'Çift Dokunmayı Özelleştir';
@@ -9743,7 +9841,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Ham sesin Omi\'ye gönderilmesini önlemek için kapatın. Transkriptler ve bulut özelliklerinin gerektirdiği veriler yine de Omi\'ye gönderilebilir.';
+      'Bunu kapattığınızda sağlayıcınızın dökümüyle birlikte canlı sesin bir kopyası artık gönderilmez. Sesli sorular ve diğer özellikler Omi\'ye hâlâ ses gönderebilir.';
 
   @override
   String get findDevice => 'Bul';
@@ -9972,7 +10070,8 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Bu işlem onların anılarını, görevlerini ve ses dosyalarını da siler.';
+  String get deleteConversationsMessage =>
+      'İlgili görevler, ses kayıtları ve anılar da silinir. Yazdığınız veya düzenlediğiniz anılar korunur.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -10137,6 +10236,17 @@ class AppLocalizationsTr extends AppLocalizations {
       locale: localeName,
       other: '$count görev',
       one: '1 görev',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Tamamlanmamış $count görevin var',
+      one: 'Tamamlanmamış 1 görevin var',
     );
     return '$_temp0';
   }
@@ -11733,12 +11843,6 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String get selectPeople => 'Kişileri seç';
-
-  @override
-  String get cleanUpEllipsis => 'Temizle…';
-
-  @override
   String cleanUpUnsureCount(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -11935,6 +12039,19 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String get updateOmi => 'Omi\'yi Güncelle';
+
+  @override
+  String updateVersionReady(String version) {
+    return '$version sürümü hazır';
+  }
+
+  @override
+  String updateReadyToast(String version) {
+    return 'Omi $version hazır';
+  }
+
+  @override
   String get updateAvailableTitle => 'Güncelleme mevcut';
 
   @override
@@ -12048,7 +12165,7 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String get findDeviceNoneTitle => 'Omi Bulunamadı';
+  String get findDeviceNoneTitle => 'Omi\'nizi bulamadık';
 
   @override
   String get findDeviceNoneMessage => 'Açın ve telefonunuzun yakınında tutun.';
@@ -12528,7 +12645,8 @@ class AppLocalizationsTr extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Henüz tur yok';
 
   @override
-  String get dreamReportEmptyBody => 'Dream, hesabında nelerin değiştiğine yaklaşık saatte bir bakar.';
+  String get dreamReportEmptyBody =>
+      'Yeni etkinlik biriktiğinde ya da Şimdi Çalıştır\'a her dokunduğunuzda Dream arka planda bir tur gerçekleştirir.';
 
   @override
   String get dreamReportScheduled => 'Zamanlanmış';
@@ -13045,7 +13163,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Bir Omi\'m var';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13124,7 +13242,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get pairingNotFoundOrDropped =>
-      'Couldn\'t reach your Omi. Make sure it\'s charged, close to your phone, and its light is blinking, then try again.';
+      'Omi\'nizin şarjlı olduğunu ve ışığının kırmızı olduğunu kontrol edin. Telefonunuza yakın tutup tekrar deneyin.';
 
   @override
   String get pairingBondRecovery => 'Forget Omi in your phone’s Bluetooth settings, then try pairing again.';
@@ -13202,10 +13320,13 @@ class AppLocalizationsTr extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Telefon görüşmelerinizi Omi ile kaydedin';
+
+  @override
   String get paywallTrialHeadline => 'Ücretsiz deneme sürümünüz böyle çalışır.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Sınırsız özetler, sonsuza dek saklanır';
+  String get paywallTrialSlideSummariesTitle => 'Sınırsız özetler, Pro\'da her zaman açık';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -13233,7 +13354,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Konuşmacı adları, otomatik olarak algılanır';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Her konuşmada sınırsız soru';
+  String get paywallTrialSlideAskTitle => 'Tüm konuşmalarda ayda 1.000 soru';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Bu toplantıdan bir takip e-postası taslağı oluştur.';
@@ -13275,7 +13396,10 @@ class AppLocalizationsTr extends AppLocalizations {
   String get paywallTrialFeatureModels => 'En yeni yapay zeka modelleri';
 
   @override
-  String get paywallTrialFeatureAsk => 'Sınırsız Ask Omi';
+  String get paywallTrialProofLabel => 'İnsanlar ne diyor';
+
+  @override
+  String get paywallTrialFeatureAsk => 'Omi\'ye ayda 1.000 soru';
 
   @override
   String get paywallTrialBilledMonthly => 'Aylık faturalandırılır';
@@ -13315,9 +13439,6 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get connectAnAgent => 'Bir Ajan Bağla';
-
-  @override
-  String get connectAnAgentSubtitle => 'Claude, ChatGPT, Codex veya herhangi bir ajan için kurulum istemi alın';
 
   @override
   String syncCardSyncingAmount(String amount) {
@@ -13367,7 +13488,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get syncDetailsAudioFiles => 'Ses dosyaları';
 
   @override
-  String get syncDetailsServerJobs => 'Sunucu işleri (biten / toplam)';
+  String get syncDetailsUploadedFilesAwaitingResults => 'Yüklenmiş ve sonuç bekleyen dosyalar';
 
   @override
   String get syncDetailsCopy => 'Destek için ayrıntıları kopyala';
@@ -13478,6 +13599,31 @@ class AppLocalizationsTr extends AppLocalizations {
   String get onboardingConnectTapToConnect => 'Bağlamak için Omi\'ne dokun.';
 
   @override
+  String get waitingRoomTitle => 'Başlamak için bir Omi gerekiyor';
+
+  @override
+  String get waitingRoomBody =>
+      'Üzerinizde taşıdığınız küçük bir kolye. Konuşmalarınızı özetlere ve görevlere dönüştürür.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Omi\'niz yolda';
+
+  @override
+  String get waitingRoomOrderedBody => 'Geldiğinde buraya dönüp bağlayın. Yaklaşık bir dakika sürer.';
+
+  @override
+  String get waitingRoomArrived => 'Omi\'m geldi';
+
+  @override
+  String get waitingRoomStepOrdered => 'Sipariş verildi';
+
+  @override
+  String get waitingRoomTrackOrder => 'Siparişi takip et';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Sipariş verirken kullandığınız e-postayla giriş yapın';
+
+  @override
   String get onboardingNoOmiYet => 'Omi\'n henüz yok mu?';
 
   @override
@@ -13554,28 +13700,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get activityAttentionSemantics => 'Etkinlik, ilgilenilmesi gerekiyor';
 
   @override
-  String get connectAgentHeadline => 'Omi hafızanı ChatGPT\'de ve yapay zeka ajanlarında kullan';
-
-  @override
-  String get connectAgentIntro => 'Bir kez bağlan. Ardından onlara konuşmalarını, anılarını ve görevlerini sor.';
-
-  @override
-  String get connectAgentOneTap => 'Tek Dokunuşla';
-
-  @override
-  String get connectAgentComputerAgents => 'Kendi Bilgisayarı Olan Ajanlar';
-
-  @override
-  String get connectAgentComputerAgentsSubtitle =>
-      'Tek bir istem kopyala. Omi yalnızca o ajan için bir anahtar oluşturur ve güvenle gönderir.';
-
-  @override
-  String get connectAgentOtherAgent => 'Diğer Ajan';
-
-  @override
-  String get connectAgentKeyActive => 'Anahtar etkin';
-
-  @override
   String connectAgentLastUsed(String time) {
     return 'Son kullanım: $time';
   }
@@ -13593,26 +13717,10 @@ class AppLocalizationsTr extends AppLocalizations {
   String get connectChatGptTitle => 'ChatGPT\'yi Bağla';
 
   @override
-  String get connectChatGptSubtitle =>
-      'Yaklaşık 30 saniye sürer. ChatGPT içinde onaylarsın; telefonunda ve bilgisayarında çalışır.';
-
-  @override
-  String get connectChatGptStepOpen => 'Omi\'yi ChatGPT\'de açıyoruz';
-
-  @override
-  String get connectChatGptStepOpenBody => 'ChatGPT doğrudan Omi uygulama sayfasında açılır.';
-
-  @override
   String get connectChatGptStepApprove => '\"Bağlan\" düğmesine dokun, ardından Omi\'de oturum aç';
 
   @override
-  String get connectChatGptStepApproveBody => 'Burada kullandığın hesabın aynısını kullan.';
-
-  @override
-  String get connectChatGptStepReturn => 'Omi\'ye geri dön';
-
-  @override
-  String get connectChatGptStepReturnBody => 'Bağlantıyı otomatik olarak kontrol ederiz.';
+  String get connectChatGptStepSend => 'Sizin için yazdığımız mesajı gönderin';
 
   @override
   String get openChatGpt => 'ChatGPT\'yi Aç';
@@ -13650,43 +13758,15 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String connectAgentPromptSubtitle(String name) {
-    return 'Tek bir istem yapıştır. $name, Omi\'yi kendi bilgisayarında kurar.';
-  }
-
-  @override
-  String get connectAgentGenericPromptSubtitle => 'Tek bir istem yapıştır. Ajanın, Omi\'yi kendi bilgisayarında kurar.';
-
-  @override
   String connectAgentKeyCreated(String name) {
     return '“$name” anahtarı oluşturuldu';
   }
-
-  @override
-  String get connectAgentKeyCreatedBody =>
-      'İstemde anahtarın kendisi değil, tek kullanımlık bir bağlantı var. Yalnızca bir kez açılır ve 1 saat içinde sona erer. Anahtarı istediğin zaman buradan iptal edebilirsin.';
-
-  @override
-  String get connectAgentPreparing => 'Anahtar ve güvenli bağlantı oluşturuluyor…';
 
   @override
   String get connectAgentPrepareFailed => 'Anahtar oluşturulamadı. Bağlantını kontrol et ve tekrar dene.';
 
   @override
   String get copyPrompt => 'İstemi Kopyala';
-
-  @override
-  String get connectAgentNewLink => 'Bağlantının Süresi mi Doldu? Yenisini Oluştur';
-
-  @override
-  String connectAgentActiveTitle(String name) {
-    return '$name Bağlı';
-  }
-
-  @override
-  String connectAgentActiveBody(String name) {
-    return '$name bir Omi anahtarına sahip. Erişimi kesmek için anahtarı iptal et. İstediğin zaman yeniden bağlanabilirsin.';
-  }
 
   @override
   String revokeAgentKeyQuestion(String name) {
@@ -13699,46 +13779,10 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String get askAboutConversation => 'Bu Konuşma Hakkında Sor';
-
-  @override
-  String get askAboutConversationSubtitle =>
-      'ChatGPT\'yi sorun hazır halde açar. Konuşmayı Omi üzerinden bulur, böylece dökümü yapıştırman gerekmez.';
-
-  @override
-  String get askYourQuestion => 'Sorun';
-
-  @override
-  String get askSuggestFollowUp => 'Bu konuşmadan bir takip e-postası taslağı hazırla.';
-
-  @override
-  String get askSuggestCommitments => 'Bu konuşmada neye söz verdim?';
-
-  @override
-  String get askSuggestDoc => 'Bu konuşmayı kısa bir belgeye dönüştür.';
-
-  @override
-  String get askInChatGpt => 'ChatGPT\'ye Sor';
-
-  @override
-  String get copyForAnyApp => 'Herhangi Bir Uygulama İçin Kopyala';
-
-  @override
-  String get askConnectChatGptFirst => 'Konuşmaların hakkında sormak için ChatGPT\'yi bir kez bağla.';
-
-  @override
   String get reconnect => 'Yeniden bağlan';
 
   @override
   String get chatGptNeedsReconnect => 'Daha fazla erişim gerekiyor. Düzeltmek için yeniden bağlan.';
-
-  @override
-  String get connectAgentWaiting => 'Ajanın anahtarını kullanması bekleniyor';
-
-  @override
-  String connectAgentWaitingTitle(String name) {
-    return '$name Henüz Bağlanmadı';
-  }
 
   @override
   String get summaryNotSummarizedYet => 'Henüz özetlenmedi';
@@ -14038,7 +14082,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get onDeviceWhySummaryOnPhone => 'Özet de bu iPhone\'da yazıldı.';
 
   @override
-  String get onDeviceWhyNoSummary => 'Her şeyi bu telefonda tutuyorsunuz, bu yüzden özet yok.';
+  String get onDeviceWhyNoSummary => 'Cihazda oluşturulan dökümler için özetler kapalı olduğundan özet yok.';
 
   @override
   String get onDeviceWhyCloudTitle => 'Bu özeti neden Omi Cloud yazdı';
@@ -14058,10 +14102,11 @@ class AppLocalizationsTr extends AppLocalizations {
   String get onDeviceRedoHint => 'Konuşmacı ayrımı ve daha yüksek doğruluk için Omi Pro\'ya yükseltin';
 
   @override
-  String get onDeviceKeepEverything => 'Her şeyi bu telefonda tut';
+  String get onDeviceKeepEverything => 'Cihazda oluşturulan dökümler için özetleri atla';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Yalnızca transkriptler, özet yok';
+  String get onDeviceKeepEverythingSubtitle =>
+      'Cihazda oluşturulan dökümler otomatik olarak özetlenmez. Omi canlı deşifre ve bulut eşitlemesinden ses, sohbet ettiğinizde, düzenleme yaptığınızda veya bu ayarı kapattıktan sonra da metin alabilir.';
 
   @override
   String get onDeviceAfterLiveHours => 'Sınırınıza ulaştığınızda';
@@ -14141,16 +14186,6 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String heldAudioSavedBody(String date) {
-    return 'Bu ayın sınırına ulaştınız. Kayıtlarınız saklandı ve limitiniz $date tarihinde sıfırlandıktan sonra yazıya dökülecek.';
-  }
-
-  @override
-  String heldAudioPhoneChosenBody(String date) {
-    return 'Yeni kayıtlar bu telefonda yazıya dökülecek. Bekleyen kayıtlar, limitiniz $date tarihinde sıfırlandıktan sonra yazıya dökülecek.';
-  }
-
-  @override
   String heldAudioRecordingTitle(String time) {
     return 'Kayıt, $time';
   }
@@ -14172,18 +14207,8 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String heldAudioTranscribesOn(String date) {
-    return 'Limit $date tarihinde sıfırlandıktan sonra yazıya dökülür';
-  }
-
-  @override
   String heldAudioWaiting(String duration) {
     return '$duration bekliyor';
-  }
-
-  @override
-  String heldAudioWaitingOn(String date) {
-    return 'Limit $date tarihinde sıfırlandıktan sonra yazıya dökülür';
   }
 
   @override
@@ -14209,25 +14234,16 @@ class AppLocalizationsTr extends AppLocalizations {
   String get processingPaused => 'İşleme duraklatıldı. Bu ayın sınırına ulaştınız.';
 
   @override
-  String get processingStored =>
-      'Kayıtlarınız ve dökümleriniz kaydedildi. Bekleyen kayıtlar, işlemeyi seçene kadar beklemeye devam eder.';
+  String get processingStored => 'Kayıtlarınız daha sonrası için saklandı.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration bekliyor · Şimdi işleme bu ayın yaklaşık %$percent kadarını kullanır';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'Yaklaşık $hours saatlik işleme · Bu ayın kotasının %$percent kadarı.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, bu ayın süresinin %$percent kadarı.';
   }
 
   @override
   String get processingNewestFirst =>
       'Önce en yeni kayıtları kullanılabilir kotaya sığdığı kadar işleriz. Kalanlar beklemeye devam eder.';
-
-  @override
-  String get processingAction => 'Bekleyen kayıtları işle';
 
   @override
   String get processingProgress => 'Bekleyen kayıtlarınız işleniyor…';
@@ -14413,7 +14429,7 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String get pairingPowerOnTitle => 'Omi\'ni aç';
+  String get pairingPowerOnTitle => 'Omi\'nizi açın';
 
   @override
   String get pairingPowerOnSubtitle => 'Düğmeye bir kez bas ve telefonunun yanında tut.';
@@ -14473,7 +14489,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get syncRejectionTooLarge => 'Çok büyük';
 
   @override
-  String get syncCardUploadsPaused => 'Yüklemeler kısa süreliğine duraklatıldı — otomatik olarak devam edecek';
+  String get syncCardUploadsPaused => 'Yüklemeler kısa süreliğine duraklatıldı. Otomatik olarak devam edecek.';
 
   @override
   String episodeContinues(Object title) {
@@ -14660,6 +14676,16 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Yıllık: ilk yıl aylık $monthly';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Yıllık faturalanır: ilk yıl $price, sonra yılda $yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Aynı plan, yılda bir kez ödenir';
 
   @override
@@ -14671,10 +14697,23 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'İlk yıl';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return 'aylık $monthly, yıllık $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Bugün ödenecek';
 
   @override
   String get yearlySwitchRenews => 'Yenilenme';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date, $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Bu ayın kalan kısmı için kredi içerir.';
@@ -15254,6 +15293,27 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return '$yearly tutarındaki yıllık ödemeniz gerçekleşmedi. $date tarihinde veya sonrasında sizi aylık $monthly karşılığında aylık plana geçireceğiz. Yıllık planda kalmak için kartınızı güncelleyin veya $settings bölümünden iptal edin.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Artık aylık plandasınız';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date tarihinde $price tahsil edildi ve plan her ay yenilenir. $settings bölümünden iptal edin. İade için $email adresine yazın.';
+  }
+
+  @override
+  String get trialChargeDeclinedMessage => 'Omi planınız başlamadı. Açmak için kartınızı güncelleyin.';
+
+  @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return '$plan planınızı korumak için kartınızı güncelleyin';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '$plan planınızı geri almak için kartınızı güncelleyin';
   }
@@ -15319,12 +15379,28 @@ class AppLocalizationsTr extends AppLocalizations {
       'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Bu ayın $minutes dakikasını kullandınız';
+  String freeMinutesUsedTitle(int used, int limit) {
+    final intl.NumberFormat usedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String usedString = usedNumberFormat.format(used);
+    final intl.NumberFormat limitNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String limitString = limitNumberFormat.format(limit);
+
+    String _temp0 = intl.Intl.pluralLogic(
+      limit,
+      locale: localeName,
+      other: '$limitString ücretsiz dakika',
+      one: '$limitString ücretsiz dakika',
+    );
+    return '$usedString/$_temp0 kullanıldı';
   }
 
   @override
-  String get freeCapBody => 'Omi kayda devam ediyor. Transkripsiyona nasıl devam edileceğini seçin.';
+  String freeMinutesResets(String date) {
+    return '$date tarihinde yenilenir';
+  }
+
+  @override
+  String get freeCapBody => 'Bulutta ücretsiz deşifre işleminiz duraklatıldı.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15337,6 +15413,12 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Bekleyen kayıtlarınızı yazıya döker';
+
+  @override
+  String get planChoiceRowTitle => 'Transkripsiyona nasıl devam edileceğini seçin';
+
+  @override
+  String get planChoiceRowSubtitle => 'Omi Pro veya bu telefonda';
 
   @override
   String get freeCapPhoneSubtitle => 'Ücretsiz. Geri dönene kadar açık kalır.';
@@ -15415,6 +15497,9 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get deviceUploadsWaitingOnServer => 'Sunucuda bekleyen yüklemeler';
+
+  @override
+  String get syncSectionUploaded => 'Yüklendi';
 
   @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Sesiniz cihazınızda veya telefonunuzda güvende';
@@ -15593,6 +15678,20 @@ class AppLocalizationsTr extends AppLocalizations {
   String get playPurchasePending => 'Ödemeniz beklemede. Google Play onayladığında Omi Pro başlar.';
 
   @override
+  String get playRestoreOtherSignIn =>
+      'Omi Pro başka bir hesapta. Satın aldığınız hesapla oturum açın veya destek ekibiyle iletişime geçin.';
+
+  @override
+  String get playRestoreUnavailable =>
+      'Satın alma işleminizi doğrulayamadık. Tekrar deneyin veya destek ekibiyle iletişime geçin.';
+
+  @override
+  String get playRestoreSwitch => 'Hesap değiştir';
+
+  @override
+  String get playRestoreSupport => 'Destekle İletişime Geç';
+
+  @override
   String get playPurchaseOtherAccount => 'Bu Google Play satın alımı başka bir Omi hesabına ait.';
 
   @override
@@ -15610,6 +15709,12 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get shopOrderPlacedCheckEmail => 'Sipariş verildi. Onay için e-postanızı kontrol edin.';
+
+  @override
+  String get prepaidCodeOnlyEntry => 'Ön ödemeli kod kullan';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Burada yalnızca tamamı önceden ödenmiş kodlar kullanılabilir.';
 
   @override
   String get prepaidCodeEntry => 'Kodunuz var mı?';
@@ -15666,20 +15771,25 @@ class AppLocalizationsTr extends AppLocalizations {
       'Bazı kayıtlar hâlâ cihazınızda. Telefonunuza senkronize edilmelerini bekleyin, ardından güncellemeyi başlatın.';
 
   @override
+  String get deleteFromServerTitle => 'Her yerden silinsin mi?';
+
+  @override
+  String get deleteFromServerMessage =>
+      'Bu kayıt yüklendi ancak henüz metne dönüştürülmedi. Silmek, Omi sunucularındaki kopyayı da kalıcı olarak siler; böylece asla metne dönüştürülmez. Bu işlem geri alınamaz.';
+
+  @override
+  String get deletedRecordingAlreadyTranscribed => 'Zaten metne dönüştürüldü. Kaldırmak için konuşmasını silin.';
+
+  @override
+  String get deletedRecordingWillBeProcessed =>
+      'Bu kayıt işlenmeye devam edecek. Konuşma göründüğünde onu silebilirsin.';
+
+  @override
+  String get deleteRecordingKeepsConversation =>
+      'Buradan silmek telefondaki kopyayı kaldırır. Metne dönüştürülmüş kayıtların konuşmaları kalır.';
+
+  @override
   String get batteryRestartToRefresh => 'Yenilemek için Omi\'yi yeniden başlatın';
-
-  @override
-  String onTheWayAllowanceHeldTitle(String date) {
-    return 'Dakikalarınız yenilendiğinde $date tarihinde işlenecek';
-  }
-
-  @override
-  String get onTheWayAllowanceHeldUpgrade => 'Ya da plan yükseltmesiyle bunları hemen işleme alın';
-
-  @override
-  String onTheWayDayProcessesOn(String date) {
-    return '$date tarihinde işlenecek';
-  }
 
   @override
   String get transcriptHoldLineHint => 'Kimin konuştuğunu adlandırmak için bir satıra basılı tutun.';
@@ -15706,17 +15816,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get storageNotUploadedTitle => 'Henüz yüklenmedi';
 
   @override
-  String get storageOnThisPhone => 'Bu telefonda';
-
-  @override
-  String get storageOnYourOmi => 'Omi\'nizde';
-
-  @override
-  String storageOnPhoneAndOmi(String phone, String device) {
-    return 'Bu telefonda $phone · Omi\'nizde $device';
-  }
-
-  @override
   String get storageNotUploadedWarning => 'Silerseniz bu ses kalıcı olarak kaybolur.';
 
   @override
@@ -15730,11 +15829,6 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String get storageFreeUpMessage =>
       'Transkripti çıkarılmış sesin bu telefondaki kopyasını kaldırır. Konuşmalarınız kalır.';
-
-  @override
-  String storageDeletePendingTitle(String duration) {
-    return '$duration ses kaydı silinsin mi?';
-  }
 
   @override
   String get storageDeletePendingMessage => 'Bu ses yüklenmediği için kurtarılamaz. Silinirken eşitleme duraklatılır.';
@@ -15821,7 +15915,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi, daha sonra konuma göre bulabilmeniz için her konuşmanın nerede gerçekleştiğini kaydeder. Bunu istediğiniz zaman Ayarlar\'dan değiştirebilirsiniz.';
+      'Omi, konuşmaların nerede gerçekleştiğini not almak ve AI ile web aramasını kullanarak sohbette yerel yanıtlar (hava durumu ve yakın yerler gibi) sunmak için konumunuzu kullanır. Bunu istediğiniz zaman Ayarlar\'dan değiştirebilirsiniz.';
 
   @override
   String get permissionPrimingLocationCta => 'Konuma izin ver';
@@ -15848,7 +15942,25 @@ class AppLocalizationsTr extends AppLocalizations {
   String get pairingConnected => 'Bağlandı';
 
   @override
-  String get pairingPickerClosed => 'Eşleştirme penceresi kapatıldı.';
+  String get pairingEmptyWake => 'Işık yok mu? Omi\'nin düğmesine bir kez basın. Hâlâ kapalı mı? Şarj edin.';
+
+  @override
+  String get pairingEmptyBlue => 'Mavi ışık mı? Omi\'yi diğer telefonunuzdan ayırın.';
+
+  @override
+  String get pairingEmptyRed => 'Sabit veya yanıp sönen kırmızı ışık mı? Omi\'yi iPhone\'unuza yakın tutun.';
+
+  @override
+  String get pairingClosedCheckLight => 'Işık yok mu? Açmak için düğmeye bir kez basın.';
+
+  @override
+  String get pairingClosedCheckCharge => 'Hâlâ ışık yok mu? Birkaç dakika şarj edin.';
+
+  @override
+  String get pairingClosedCheckNear => 'Cihazınızı telefonunuzun yanında tutup tekrar deneyin.';
+
+  @override
+  String get pairingPickerClosed => 'Cihaz seçilmedi.';
 
   @override
   String get pairingReadyTitle => 'Omi\'niz hazır';
@@ -15898,7 +16010,7 @@ class AppLocalizationsTr extends AppLocalizations {
       'Bağlanılamadı. Işığının kırmızı olduğunu ve telefonunuzun yanında bulunduğunu kontrol edin ya da farklı bir cihaz seçin.';
 
   @override
-  String get pairingPickerUnavailable => 'Eşleştirme penceresi açılamadı. Birazdan tekrar deneyin.';
+  String get pairingPickerUnavailable => 'Bağlanmayı başlatamadık. Birazdan tekrar deneyin.';
 
   @override
   String get pairingSetupFailed => 'Kurulum tamamlanmadı. Cihazınızı telefonunuza yakın tutup tekrar deneyin.';
@@ -15911,7 +16023,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi şu anda bir konuşma kaydediyor. Önce kaydı bitirin, ardından Omi\'ye sesinizi öğretmek için geri dönün.';
+      'Omi şu anda bir konuşma kaydediyor. Ana Sayfa\'nın en üstünde konuşmayı açın ve “Konuşmayı Sonlandır” düğmesine dokunun, ardından Omi\'ye sesinizi öğretmek için geri dönün.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16029,7 +16141,40 @@ class AppLocalizationsTr extends AppLocalizations {
   String get homeLockedSubtitle => 'Güvenle saklandı · okumak için kilidini açın';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Kotanız yenilenene kadar güvenle saklandı';
+  String get homeLockedSubtitleNoPlans => 'Güvende · işleme duraklatıldı';
+
+  @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count eski not',
+      one: '1 eski not',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => '30 günden eski · silinmedi';
+
+  @override
+  String get olderNotesTitle => '30 günden eski';
+
+  @override
+  String get olderNotesPlan => 'Ücretsiz plan son 30 günün notlarını gösterir. Pro eskileri yeniden gösterir.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Eski notlar için Pro gerekecek';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return '$date tarihinden itibaren ücretsiz plan son $days günün notlarını gösterir. Eski notlar gizlenir, silinmez. Pro hepsini yeniden gösterir. Her şeyi istediğin zaman Ayarlar\'da, $page bölümünden dışa aktarabilirsin.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Hiçbir şey silinmedi. Her şeyi Ayarlar\'da, $page bölümünden dışa aktarabilirsin.';
+  }
 
   @override
   String get homeTakingLonger => 'Normalden daha uzun sürüyor';
@@ -16039,6 +16184,19 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get activityOnThisPhone => 'Bu telefonda';
+
+  @override
+  String activityUnlinkedRecordings(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Bu telefondaki $count kaydın hangi hesapla yapıldığını belirleyemedik. Kayıtlar bu telefonda kalır.',
+      many: 'Bu telefondaki $count kaydın hangi hesapla yapıldığını belirleyemedik. Kayıtlar bu telefonda kalır.',
+      few: 'Bu telefondaki $count kaydın hangi hesapla yapıldığını belirleyemedik. Kayıtlar bu telefonda kalır.',
+      one: 'Bu telefondaki $count kaydın hangi hesapla yapıldığını belirleyemedik. Kayıt bu telefonda kalır.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String activityOnThisPhoneSummary(int count) {
@@ -16108,7 +16266,7 @@ class AppLocalizationsTr extends AppLocalizations {
       'Bağlanıyor… Işığının kırmızı olduğunu ve telefonunuzun hemen yanında bulunduğunu kontrol edin.';
 
   @override
-  String get pairingSwitchingDevice => 'Bu cihaz durduruluyor…';
+  String get pairingSwitchingDevice => 'Bu bağlantı sonlandırılıyor…';
 
   @override
   String get pairingHelpTitle => 'Eşleştirme yardımı';
@@ -16153,34 +16311,40 @@ class AppLocalizationsTr extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Başka bir cihaz mı kullanıyorsunuz? Desteklenen tüm cihazları görün';
 
   @override
-  String get connectAgentChatApps => 'Sohbet uygulamaları';
-
-  @override
   String get connectClaudeTitle => 'Claude\'u bağla';
-
-  @override
-  String get connectClaudeSubtitle =>
-      'Yaklaşık bir dakika sürer. Omi\'yi Claude\'a bir kez eklersiniz; telefonunuzda ve bilgisayarınızda çalışır.';
 
   @override
   String get connectClaudeStepCopy => 'Omi sunucu bağlantısını kopyalıyoruz';
 
   @override
-  String get connectClaudeStepCopyBody => 'Claude açıldığında bağlantı panonuzda olur.';
-
-  @override
   String get connectClaudeStepAdd => 'Bağlantıyı özel bir bağlayıcıya yapıştırın';
-
-  @override
-  String get connectClaudeStepAddBody =>
-      'Claude\'da “Add custom connector” formu açılır. Adını Omi koyup bağlantıyı yapıştırın.';
 
   @override
   String get connectClaudeStepApprove => 'Add\'e, ardından Connect\'e dokunun ve Omi\'de oturum açın';
 
   @override
-  String get connectClaudeStepApproveBody =>
-      'Burada kullandığınız hesabın aynısını kullanıp geri dönün. Bağlantıyı otomatik olarak kontrol ederiz.';
+  String get connectClaudeStepRoutine => 'Adını Omi koyun ve kopyaladığımızı yapıştırın';
+
+  @override
+  String get connectClaudeStepApi => 'API\'ye, ardından Create\'e dokunun';
+
+  @override
+  String get connectClaudeStepToken => 'Token\'ı kopyalayın, geri dönün ve yapıştırın';
+
+  @override
+  String get connectClaudePasteEmpty => 'Yapıştırılacak bir şey yok. Önce Claude\'da kopyalayın.';
+
+  @override
+  String get connectClaudeTokenMissing => 'Bu token değil. Claude\'da kopyalayıp buraya yapıştırın.';
+
+  @override
+  String get connectClaudeRejected => 'Claude bu token\'ı kabul etmedi. Claude\'da yeni bir tane oluşturup yapıştırın.';
+
+  @override
+  String get connectClaudeStepLink => 'Done\'a dokunun, API bağlantısını kopyalayın, geri dönün ve yapıştırın';
+
+  @override
+  String get connectClaudeLinkMissing => 'Bu API bağlantısı değil. Claude\'da kopyalayıp buraya yapıştırın.';
 
   @override
   String get connectClaudeOpen => 'Bağlantıyı Kopyala ve Claude\'u Aç';
@@ -16195,33 +16359,9 @@ class AppLocalizationsTr extends AppLocalizations {
   String get disconnectClaudeMessage => 'Claude artık Omi anılarınızı, konuşmalarınızı veya görevlerinizi okuyamaz.';
 
   @override
-  String get connectAiPromptTitle => 'Omi\'yi zaten kullandığınız yapay zekaya ekleyin';
-
-  @override
-  String get connectAiPromptSubtitle =>
-      'Bir kez bağlayın, ardından konuşmalarınız, anılarınız ve görevleriniz hakkında soru sorun.';
-
-  @override
-  String get connectAiPromptChatGptDetail => 'Tek dokunuş';
-
-  @override
-  String get connectAiPromptClaudeDetail => 'Yaklaşık bir dakika';
-
-  @override
-  String get connectAiPromptNoAiTools => 'Yapay Zeka Araçları Kullanmıyorum';
-
-  @override
   String connectClaudeClientIdHint(String clientId) {
     return 'Claude bir OAuth Client ID isterse $clientId değerini girin ve İstemci Gizli Anahtarı alanını boş bırakın.';
   }
-
-  @override
-  String connectAiPromptSettingsHint(String destination) {
-    return 'İstediğiniz zaman Ayarlar › $destination bölümünden bağlanabilirsiniz.';
-  }
-
-  @override
-  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor ve daha fazlası';
 
   @override
   String get connectAiPromptGearHint =>
@@ -16244,4 +16384,2347 @@ class AppLocalizationsTr extends AppLocalizations {
   String paywallTrialFirstChargeOn(String date) {
     return 'Bugün başlarsan ilk ödeme $date civarı';
   }
+
+  @override
+  String get storageDeleteFromPhone => 'Bu telefondan sil';
+
+  @override
+  String get storageDeleteFromOmi => 'Omi\'nizden sil';
+
+  @override
+  String storageDeletePhoneTitle(String duration) {
+    return 'Bu telefondan $duration silinsin mi?';
+  }
+
+  @override
+  String storageDeleteOmiTitle(String duration) {
+    return 'Omi\'nizden $duration silinsin mi?';
+  }
+
+  @override
+  String get pairingYourDevices => 'Cihazlarınız';
+
+  @override
+  String get pairingYourDevicesHint => 'Bağlamak istediğiniz cihaza dokunun.';
+
+  @override
+  String get pairingDeviceNearby => 'Yakında';
+
+  @override
+  String get pairingDeviceNotNearby => 'Yakında değil';
+
+  @override
+  String get pairingDeviceChecking => 'Kontrol ediliyor…';
+
+  @override
+  String get pairingDeviceCurrent => 'Mevcut cihaz';
+
+  @override
+  String get pairingDeviceCouldNotConnect => 'Bağlanamadı';
+
+  @override
+  String get pairingDeviceOptions => 'Cihaz seçenekleri';
+
+  @override
+  String get pairingRemoveDevice => 'Omi\'den Kaldır';
+
+  @override
+  String get pairingRemoveDeviceFailed =>
+      'Bu cihaz kaldırılamadı. Tekrar deneyin veya Ayarlar > Omi > Aksesuarlar bölümünden kaldırın.';
+
+  @override
+  String get pairingPairNewDevice => 'Yeni Cihaz Eşleştir';
+
+  @override
+  String get pairingNewDeviceHint =>
+      'Daha önce bağlandı mı? Yukarıdan seçin. Yeni bir cihaz için onu açın ve telefonunuza yakın tutun.';
+
+  @override
+  String get voiceSetupTitle => 'Omi’ye sesleri tanımayı öğretin';
+
+  @override
+  String voiceSetupProgress(int done, int total) {
+    return '$done/$total tamamlandı';
+  }
+
+  @override
+  String get voiceSetupReadyTitle => 'Ses tanıma açık';
+
+  @override
+  String voiceSetupReadyCount(int count, int total) {
+    return 'Omi\'nin tanıdığı sesler: $count/$total';
+  }
+
+  @override
+  String get voiceSetupOwnVoice => 'Sesiniz';
+
+  @override
+  String get voiceSetupOwnVoiceDone => 'Omi sesinizi tanıyor';
+
+  @override
+  String get voiceSetupOwnVoiceTodo => 'Böylece Omi sizi başka biriyle karıştırmaz';
+
+  @override
+  String get voiceSetupCloudAudio => 'Bulut sesi';
+
+  @override
+  String get voiceSetupCloudAudioDone => 'Omi’nin öğrenebilmesi için kayıtlar kaydedilir';
+
+  @override
+  String get voiceSetupCloudAudioTodo => 'Omi her sesi kaydedilmiş kayıtlardan öğrenir';
+
+  @override
+  String get voiceSetupRemember => 'Adını söylediğiniz sesleri hatırla';
+
+  @override
+  String get voiceSetupRememberDone => 'Omi, adını söylediğiniz her kişinin kısa bir ses örneğini saklar';
+
+  @override
+  String get voiceSetupRememberTodo => 'Birinin adını söylediğinizde Omi kısa bir ses örneğini saklar';
+
+  @override
+  String get voiceSetupTurnOn => 'Aç';
+
+  @override
+  String get voiceSetupTeach => 'Omi’ye Öğret';
+
+  @override
+  String voiceBlockerRememberDetail(String name) {
+    return 'Omi’nin $name kişisini bir dahaki sefere tanıması için bunu açın.';
+  }
+
+  @override
+  String get voiceBlockerCloudTitle => 'Bulut sesi kapalı';
+
+  @override
+  String voiceBlockerCloudDetail(String name) {
+    return 'Omi sesleri kaydedilmiş kayıtlardan öğrenir. $name kişisini tanıması için bulut sesini açın.';
+  }
+
+  @override
+  String get voiceNotSaved => 'Ses kaydedilmedi';
+
+  @override
+  String get personVoiceSection => 'Ses';
+
+  @override
+  String personVoiceRecognized(String name) {
+    return 'Omi, $name kişinin sesini tanıyor';
+  }
+
+  @override
+  String personVoiceLearning(String name) {
+    return 'Omi, $name kişinin sesini öğreniyor…';
+  }
+
+  @override
+  String get personVoiceNoSample => 'Henüz ses örneği yok';
+
+  @override
+  String personVoiceNoSampleDetail(String name) {
+    return 'Omi’nin kısa bir ses örneği saklaması için $name kişisini bir konuşmada etiketleyin.';
+  }
+
+  @override
+  String personVoiceNeedsSeconds(int seconds, String name) {
+    return 'Yaklaşık $seconds s daha $name\'in net konuşması yeterli.';
+  }
+
+  @override
+  String confidenceNextVoiceSetup(String name) {
+    return 'Omi’nin $name kişisinin ses örneğine de ihtiyacı var. Önce Kişiler’de ses kurulumunu tamamlayın.';
+  }
+
+  @override
+  String confidenceNextVoiceLabel(String name) {
+    return 'Omi’nin $name kişisinin ses örneğine de ihtiyacı var. Bir konuşmada onu etiketleyin.';
+  }
+
+  @override
+  String peopleDeletePartial(int deleted, int total) {
+    return 'Herkes silinemedi: $deleted/$total kişi silindi. Kalanlar için tekrar deneyin.';
+  }
+
+  @override
+  String get voiceProfileEndToTeach =>
+      'Omi şu anda bir konuşmayı kaydediyor. Konuşmayı bitirin; Omi her zamanki gibi kaydedecek, ardından sesinizi dinleyecek.';
+
+  @override
+  String get voiceProfileEndAndTeach => 'Konuşmayı Bitir ve Öğret';
+
+  @override
+  String get voiceProfileOmiPaused => 'Omi cihazınız duraklatıldı. Omi\'ye sesinizi öğretmek için kaydı sürdürün.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Kayıt sürdürülemedi. Tekrar deneyin.';
+
+  @override
+  String get voiceProfileCouldNotEnd => 'Konuşma bitirilemedi. Tekrar deneyin.';
+
+  @override
+  String get voiceSetupReadyEmpty => 'Bir konuşmada birinin adını söyleyin, Omi sesini öğrenir';
+
+  @override
+  String get storageOnThisPhone => 'Bu telefonda';
+
+  @override
+  String get storageOnYourOmi => 'Omi\'nizde';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Bu telefonda $phone · Omi\'nizde $device';
+  }
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return '$duration ses kaydı silinsin mi?';
+  }
+
+  @override
+  String phoneKeptAudioTitle(String duration) {
+    return '$duration telefonunuzda';
+  }
+
+  @override
+  String get phoneKeptAudioSubtitle =>
+      'Omi bunu telefonunuzda tuttu. Telefonunuz şarj olurken bunu ücretsiz olarak transkripte dönüştürür.';
+
+  @override
+  String get phoneKeptAudioTranscribing => 'Bu telefonda yazıya dökülüyor…';
+
+  @override
+  String get phoneKeptAudioSettingUp => 'Telefonda yazıya dökme hazırlanıyor';
+
+  @override
+  String get phoneKeptAudioWaitingForWifi => 'Telefonda yazıya dökme özelliğini ayarlamak için Wi-Fi\'ye bağlanın';
+
+  @override
+  String get phoneKeptAudioUnsupported =>
+      'Bu telefon cihaz üzerinde transkript oluşturamıyor. Bulut transkripsiyonu için Omi Pro\'ya yükseltin.';
+
+  @override
+  String get processOnPhoneNow => 'Bu Telefonda Transkript Oluştur';
+
+  @override
+  String get useThisMonthsMinutes => 'Bu Ayın Dakikalarını Kullan';
+
+  @override
+  String get phoneKeptUploadStarted => 'Bu ayın dakikaları kullanılarak yükleniyor';
+
+  @override
+  String cloudHeldAudioTitle(String duration) {
+    return '$duration bekliyor';
+  }
+
+  @override
+  String get heldAudioWaitingTitle => 'İşlenmeyi bekliyor';
+
+  @override
+  String get heldAudioWaitingStatus => 'İşlenmeyi bekliyor';
+
+  @override
+  String get heldAudioKeptNotice => 'Telefonunuza kaydedildi. Sunucularımız bunu 60 gün saklar.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Şimdi işlemek için yükseltin';
+
+  @override
+  String get cloudHeldAudioBody => 'Şimdi İşle, bu ayın dakikalarını kullanır; önce en yeniler işlenir.';
+
+  @override
+  String get cloudHeldAudioProcessing => 'İşleniyor';
+
+  @override
+  String heldProcessStarted(String duration) {
+    return '$duration işleniyor';
+  }
+
+  @override
+  String heldProcessPartial(String processed, String left) {
+    return '$processed işleniyor. $left, bu ayın dakikalarına sığmadı.';
+  }
+
+  @override
+  String get heldProcessNoMinutes => 'Bu ay için dakika kalmadı';
+
+  @override
+  String get heldProcessNothingWaiting => 'İşlenecek bekleyen kayıt yok';
+
+  @override
+  String get onDeviceChargingOnly => 'Yalnızca şarj olurken indir';
+
+  @override
+  String get onDeviceModelChoice => 'Model';
+
+  @override
+  String get onDeviceModelChoiceBody => 'Her model farklı dilleri destekler. Yalnızca kullandığınız model indirilir.';
+
+  @override
+  String get onDeviceModelAuto => 'Otomatik';
+
+  @override
+  String onDeviceModelAutoValue(String model) {
+    return 'Otomatik ($model)';
+  }
+
+  @override
+  String onDeviceModelAutoBody(String model) {
+    return 'Transkripsiyon dilinize uygun modeli seçer. Siz $model kullanıyorsunuz.';
+  }
+
+  @override
+  String get onDeviceModelParakeetBody =>
+      'İngilizce, İspanyolca, Fransızca, Almanca, İtalyanca, Portekizce, Lehçe, Felemenkçe, Rusça ve Ukraynaca dahil 25 Avrupa dili.';
+
+  @override
+  String get onDeviceModelSenseVoiceBody => 'Çince, Kantonca, Japonca, Korece ve İngilizce.';
+
+  @override
+  String get onDeviceModelWhisperSmallBody =>
+      'Neredeyse 100 dil. Diğer modeller dilinizi desteklemiyorsa bunu kullanın.';
+
+  @override
+  String get onDeviceModelWhisperBaseBody =>
+      'Neredeyse 100 dil. Daha küçük ve hızlıdır, ancak doğruluğu daha düşüktür.';
+
+  @override
+  String get onDeviceModelLowMemory =>
+      'Bu telefonda 6 GB\'tan az bellek var, bu nedenle büyük modeller yerine Whisper base kullanılıyor.';
+
+  @override
+  String get onDeviceModelSwitchTitle => 'Konuşma modeli değiştirilsin mi?';
+
+  @override
+  String onDeviceModelSwitchMessage(String model, String size) {
+    return 'Mevcut model bu telefondan silinecek ve $model ($size) indirilecek.';
+  }
+
+  @override
+  String get onDeviceModelSwitch => 'Değiştir';
+
+  @override
+  String get firmwareBatteryNeedsCharger =>
+      'Güncellemek için Omi\'yi şarj cihazına takın. Pil göstergesi güncel olmayabilir.';
+
+  @override
+  String get pairingDeviceStillConnecting => 'Hâlâ bağlanıyor · telefonunuzun yanına koyun';
+
+  @override
+  String get pairingDeviceTapToRetry => 'Tekrar denemek için dokunun';
+
+  @override
+  String get pairingStopConnecting => 'Bağlanmayı durdurun';
+
+  @override
+  String pairingNotNearbyCount(int count) {
+    return 'Yakında değil ($count)';
+  }
+
+  @override
+  String get recapRecordedTitle => 'Kaydedildi';
+
+  @override
+  String get recapRecordedExplainer => 'Bu özetin görüşmelerinde kaydedilen konuşma.';
+
+  @override
+  String get recapScreenTimeTitle => 'Ekran süresi';
+
+  @override
+  String get recapScreenTimeExplainer => 'Mac için Omi\'den. 5 dakikadan uzun molalar sayılmaz.';
+
+  @override
+  String get recapNoMemories => 'Bu özette yeni anı yok.';
+
+  @override
+  String get recapNoTasks => 'Bu özette yeni görev yok.';
+
+  @override
+  String get newOwnerOfferTitle => 'Gitmeden önce';
+
+  @override
+  String get newOwnerOfferSubtitle => 'Omi Pro\'nun ilk yılını yeni sahiplere özel, tek seferlik fiyatla al.';
+
+  @override
+  String get newOwnerOfferPeriod => 'ilk yıl için';
+
+  @override
+  String newOwnerOfferThen(String regular) {
+    return 'Sonrasında $regular/yıl. İstediğin zaman iptal et.';
+  }
+
+  @override
+  String newOwnerOfferEnds(String date) {
+    return 'Teklif $date tarihinde bitiyor';
+  }
+
+  @override
+  String get newOwnerOfferCta => 'Teklifi al';
+
+  @override
+  String newOwnerOfferFinePrint(String price, String regular) {
+    return 'Bugün $price tahsil edilir. Ayarlar > Plan ve Kullanım bölümünden iptal etmezsen $regular/yıl fiyatla yenilenir.';
+  }
+
+  @override
+  String newOwnerOfferRowMinutesMeta(String price, String date) {
+    return 'Pro\'nun ilk yılı $price, $date tarihine kadar';
+  }
+
+  @override
+  String get newOwnerOfferLastDayTitle => 'Yeni sahip fiyatının son günü';
+
+  @override
+  String newOwnerOfferLastDayMeta(String price, String date) {
+    return 'Pro\'nun ilk yılı için $price fiyatı $date tarihinde bitiyor';
+  }
+
+  @override
+  String get connectAgentAdd => 'Ajan Ekle';
+
+  @override
+  String get connectAgentAddTitle => 'Ajan Ekle';
+
+  @override
+  String get connectAgentAddHint => 'Claude Code, Codex, asistanım…';
+
+  @override
+  String get connectAgentAddNameEmpty => 'Ajana bir ad girin.';
+
+  @override
+  String connectAgentAddNameTooLong(int max) {
+    return '$max karakter veya daha az kullanın.';
+  }
+
+  @override
+  String get connectAgentAddNameReserved => '“(Omi app)” içermeyen bir ad kullanın.';
+
+  @override
+  String connectAgentAddNameTaken(String name) {
+    return '$name adında bir ajan zaten bağladınız. Bunun yerine listeden açın.';
+  }
+
+  @override
+  String get connectAgentKeyCopiedNote =>
+      'Anahtar kopyalandı. Yalnızca ajanınızın gizli kasasına yapıştırın, ardından panonuzu temizleyin.';
+
+  @override
+  String get connectAgentCopyKeyQuestion => 'Anahtarın kendisi mi kopyalansın?';
+
+  @override
+  String connectAgentCopyKeyMessage(String name) {
+    return 'Bu anahtara sahip olan herkes, siz onu iptal edene kadar Omi anılarını ve konuşmalarınızı okuyabilir. Yalnızca $name adlı ajanın gizli kasasına yapıştırın, asla bir sohbete yapıştırmayın.';
+  }
+
+  @override
+  String get connectAgentCopyKey => 'Anahtarı kopyala';
+
+  @override
+  String get connectAgentKeyWhat => 'Anahtar';
+
+  @override
+  String disconnectAgentQuestion(String name) {
+    return '$name bağlantısı kesilsin mi?';
+  }
+
+  @override
+  String get connectMuseStepPrompt => 'İstemi Muse\'a yapıştırın';
+
+  @override
+  String get connectMuseStepClientId => 'Omi\'nin istemci kimliğini girin';
+
+  @override
+  String get connectMuseStepApprove => 'Bağlantıyı açın ve Omi\'ye giriş yapın';
+
+  @override
+  String get connectMuseCopyClientId => 'İstemci kimliğini kopyala';
+
+  @override
+  String get connectMuseClientIdWhat => 'İstemci kimliği';
+
+  @override
+  String get homeAgentCardTitle => 'Zaten kullandığınız yapay zeka araçlarını Omi\'ye bağlayın';
+
+  @override
+  String get onboardingAiToolsTitle => 'Hangi yapay zekayı kullanıyorsunuz?';
+
+  @override
+  String get onboardingAiToolsOther => 'Diğer';
+
+  @override
+  String get moreAgents => 'Diğer Ajanlar';
+
+  @override
+  String get moreApps => 'Diğer Uygulamalar';
+
+  @override
+  String get connectAgentAgents => 'Ajanlar';
+
+  @override
+  String get connectAgentWaitingToConnect => 'Bağlanmayı bekliyor';
+
+  @override
+  String get connectAgentLinkOnce => 'Bağlantı yalnızca bir kez çalışır ve 1 saat sonra sona erer.';
+
+  @override
+  String get connectAgentNewLinkShort => 'Yeni Bağlantı';
+
+  @override
+  String get onboardingAiToolsNone => 'Yapay zeka araçları kullanmıyorum';
+
+  @override
+  String get onboardingAiToolsPick => 'Omi\'ye bağlamak için birini seçin.';
+
+  @override
+  String get deviceLinkNotConnected => 'Bağlı değil';
+
+  @override
+  String deviceLinkNotConnectedSince(String time) {
+    return '$time itibarıyla bağlı değil';
+  }
+
+  @override
+  String deviceLinkNotNearby(String device) {
+    return '$device yakında değil';
+  }
+
+  @override
+  String get deviceLinkNotNearbyHint => 'Yakınına getirin veya şarjlı olduğunu kontrol edin';
+
+  @override
+  String get yourDaysTitle => 'Günleriniz';
+
+  @override
+  String get yourDaysPreviousWeek => 'Önceki hafta';
+
+  @override
+  String get yourDaysNextWeek => 'Sonraki hafta';
+
+  @override
+  String get yourDaysPreviousMonth => 'Önceki ay';
+
+  @override
+  String get yourDaysNextMonth => 'Sonraki ay';
+
+  @override
+  String get yourDaysLoadFailed => 'Günleriniz yüklenemedi';
+
+  @override
+  String get yourDaysCountsPartial => 'Bu sayılarda bazı konuşmalar eksik olabilir';
+
+  @override
+  String get yourDaysAskAboutWeek => 'Bu Hafta Hakkında Sor';
+
+  @override
+  String get yourDaysTodaySoFar => 'Bugün şu ana kadar';
+
+  @override
+  String yourDaysRecapTonight(String time) {
+    return 'özet bu akşam saat $time';
+  }
+
+  @override
+  String get yourDaysNoRecapYet => 'Henüz özet yok';
+
+  @override
+  String get yourDaysWriteRecap => 'Özet Yaz';
+
+  @override
+  String get yourDaysWriting => 'Yazılıyor…';
+
+  @override
+  String get yourDaysNothingRecorded => 'Hiçbir şey kaydedilmedi';
+
+  @override
+  String get yourDaysLight => 'Az';
+
+  @override
+  String get yourDaysBusy => 'Yoğun';
+
+  @override
+  String yourDaysDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count gün',
+      one: '1 gün',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get yourDaysSummarize => 'Bu Günleri Özetle';
+
+  @override
+  String get yourDaysAsk => 'Bunlar Hakkında Sor';
+
+  @override
+  String get yourDaysSeeConversations => 'Konuşmaları Gör';
+
+  @override
+  String yourDaysSummarizePrompt(String range) {
+    return 'Günlerimi özetle ($range): ne oldu, neye karar verdim ve ne hâlâ açık.';
+  }
+
+  @override
+  String get activityLogTitle => 'Etkinlik günlüğü';
+
+  @override
+  String get activityLogChangesTitle => 'Omi\'nin yaptığı değişiklikler';
+
+  @override
+  String get activityLogHistoryTitle => 'İşleme geçmişi';
+
+  @override
+  String get activityLogHistoryEmpty => 'Gösterilecek bir şey yok';
+
+  @override
+  String get activityLogAllChanges => 'Tüm değişiklikler';
+
+  @override
+  String activityLogTidiedPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count kişiyi düzenledi',
+      one: '1 kişiyi düzenledi',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedMemories(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count anıyı güncelledi',
+      one: '1 anıyı güncelledi',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count görevi güncelledi',
+      one: '1 görevi güncelledi',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogFixedTerms(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count yazımı düzeltti',
+      one: '1 yazımı düzeltti',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogChangedConversations(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count konuşmayı güncelledi',
+      one: '1 konuşmayı güncelledi',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String activityLogMadeChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count değişiklik yaptı',
+      one: '1 değişiklik yaptı',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageRecordingAt(String time) {
+    return 'Kayıt · $time';
+  }
+
+  @override
+  String dayPageDreamPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream $count kişiyi düzenledi',
+      one: 'Dream 1 kişiyi düzenledi',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String dayPageDreamChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Dream $count değişiklik yaptı',
+      one: 'Dream 1 değişiklik yaptı',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlyCardTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Yalnızca bu telefonda $count kayıt',
+      one: 'Yalnızca bu telefonda 1 kayıt',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySendBefore(String date) {
+    return '$date tarihinden önce gönder';
+  }
+
+  @override
+  String get phoneOnlyTapToTryAgain => 'Tekrar denemek için dokunun';
+
+  @override
+  String get phoneOnlyRecordingPaused => 'Kayıt duraklatıldı';
+
+  @override
+  String get phoneOnlySheetTitle => 'Yalnızca bu telefonda';
+
+  @override
+  String get phoneOnlySheetBody => 'Omi, 60 güne kadar eski sesleri yazıya dökebilir.';
+
+  @override
+  String phoneOnlyDaysLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count gün kaldı',
+      one: '1 gün kaldı',
+      zero: 'Son gün',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyTranscribeAll => 'Tümünü Yazıya Dök';
+
+  @override
+  String get phoneOnlyTranscribeBoth => 'İkisini de Yazıya Dök';
+
+  @override
+  String get phoneOnlyRemindLater => '3 Gün Sonra Hatırlat';
+
+  @override
+  String get phoneOnlySaveAudio => 'Sesi kaydet';
+
+  @override
+  String get phoneOnlySaveAll => 'Tümünü Kaydet';
+
+  @override
+  String get phoneOnlySaveFailed => 'Ses kaydedilemedi.';
+
+  @override
+  String get phoneOnlyTooOld => 'Transkripsiyon için çok eski';
+
+  @override
+  String get yourDaysAskWeekDraft => 'Bu haftayı özetle';
+
+  @override
+  String get yourDaysAskDaysDraft => 'Bu günleri özetle';
+
+  @override
+  String activityLogMoreChanges(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '+$count daha',
+      one: '+1 daha',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get connectAgentIntroTitle => 'Omi’yi yapay zekâ ajanlarına bağla';
+
+  @override
+  String get onboardingAiToolsMemoryTitle => 'Yapay zekânıza hafıza kazandırın';
+
+  @override
+  String get onboardingAgentExample1 => 'Priya, Halvorsen faturasını perşembeye istiyor. Taslağı hazırlayayım mı?';
+
+  @override
+  String get onboardingAgentExample2 => 'Marcus fiyat görüşmesini salı 10’da istiyor. Davet göndereyim mi?';
+
+  @override
+  String get onboardingAgentExample3 => 'Dana’ya göre yenileme, ilk kurulumdaki düzeltmeye bağlı. Yanıt yazayım mı?';
+
+  @override
+  String get onboardingAgentExample4 => 'Lena, ekip buluşması Asheville’e alındı dedi. Otele yeniden yer ayırtayım mı?';
+
+  @override
+  String get onboardingAgentExample5 => 'Joon’a Acme görüşmesinden önce güvenlik anketi lazım. Başlayayım mı?';
+
+  @override
+  String get onboardingAgentExample6 =>
+      'Ines, yönetim gelir değil müşteri kaybı verisi istiyor dedi. Raporu yenileyeyim mi?';
+
+  @override
+  String get onboardingAgentExample7 =>
+      'Tom, bire bir görüşmenizi çarşambaya aldı. Önce yol haritası taslağını istiyor.';
+
+  @override
+  String get onboardingAgentExample8 => 'Kenji, ayın 14’üne dek 5 mülakat adayı istiyor. Listeyi daraltayım mı?';
+
+  @override
+  String get onboardingAgentExample9 => 'Ben’e görüşme sonrası pilot fiyatını yazacaktınız. Taslak hazırlayayım mı?';
+
+  @override
+  String get onboardingAgentExample10 => 'Rosa’nın ekibine pazartesi incelemesinden önce yazılı geçiş planı lazım.';
+
+  @override
+  String get onboardingAgentExample11 => 'Mia’nın doğum günü cumartesi. Mavi bir ceketten bahsetti. Bulayım mı?';
+
+  @override
+  String get onboardingAgentExample12 => 'Büyükanneniz haziranda 90 oluyor. O hafta aramanızı hatırlatayım mı?';
+
+  @override
+  String get onboardingAgentExample13 => 'Jonah doğum günü için kırmızı robot seti istiyor. Bir tane bulayım mı?';
+
+  @override
+  String get onboardingAgentExample14 => 'Keiko’nun resitali perşembe 18.00’de. O saatteki aramanızı kaydırayım mı?';
+
+  @override
+  String get onboardingAgentExample15 => 'Ravi’nin kız kardeşi cuma geliyor. Dört kişilik yemek önerisi ister misiniz?';
+
+  @override
+  String get onboardingAgentExample16 => 'Yıl dönümünüz ayın 14’ünde. Maren’in pikap istediğini söylemiştiniz.';
+
+  @override
+  String get onboardingAgentExample17 => 'Hana ekşi maya tarifinizi istedi. Göndereyim mi?';
+
+  @override
+  String get onboardingAgentExample18 => 'Anneniz nisanda 60 oluyor. Kyoto gezisini planlamaya başlayayım mı?';
+
+  @override
+  String get onboardingAgentExample19 => 'Noor’a bayram fotoğraflarını gönderecektiniz. Şimdi paylaşayım mı?';
+
+  @override
+  String get onboardingAgentExample20 => 'Dev cuma 9.40’ta iniyor. Onu alacağınızı söylediniz. Takvime ekleyeyim mi?';
+
+  @override
+  String get onboardingAgentExample21 => 'Tesisatçı salı 8–12 arası gelecek. O sabahı takvimde ayırayım mı?';
+
+  @override
+  String get onboardingAgentExample22 => 'Tamirciye göre frenler 640 dolar ve marta dek yapılmalı. Hatırlatayım mı?';
+
+  @override
+  String get onboardingAgentExample23 => 'Okafor Hanım gezi formu pazartesiye yetişmeli dedi. Hatırlatayım mı?';
+
+  @override
+  String get onboardingAgentExample24 =>
+      'Ev sahibi kirayı 1 Şubat’ta 1.850 dolara çıkarıyor. Bildirim tarihine bakayım mı?';
+
+  @override
+  String get onboardingAgentExample25 =>
+      'Yumurta ve yulaf sütü kalmadığını söylediniz. İkisini de listeye ekleyeyim mi?';
+
+  @override
+  String get onboardingAgentExample26 => 'Görevli pasaportunuzun mayısta dolacağını söyledi. Yenilemeye başlayayım mı?';
+
+  @override
+  String get onboardingAgentExample27 => 'Piyano artık perşembeleri 16.15’te. Maya’yı alma saatini güncelleyeyim mi?';
+
+  @override
+  String get onboardingAgentExample28 => 'Veteriner, Biscuit’in aşısı 3 Mart’ta dedi. Randevu alayım mı?';
+
+  @override
+  String get onboardingAgentExample29 => 'Ruhsat ofisi cumaları 16.00’da kapanıyor. Perşembe gitseniz olur mu?';
+
+  @override
+  String get onboardingAgentExample30 => 'Muhasebeciniz fişleri 31 Ocak’a kadar istiyor. Klasör açayım mı?';
+
+  @override
+  String get onboardingAgentExample31 => 'Portekizce öğrenmek istediğinizi söylediniz. Günde 10 dakika ayırayım mı?';
+
+  @override
+  String get onboardingAgentExample32 => '5. Cadde’deki ramenciye şehrin en iyisi dediniz. Mekânı kaydettim.';
+
+  @override
+  String get onboardingAgentExample33 => 'Bu hafta maratonu üç kez andınız. Antrenman planı hazırlayayım mı?';
+
+  @override
+  String get onboardingAgentExample34 => 'Üç kişi aynı Kyoto kitabını önerdi. Okuma listenize ekledim.';
+
+  @override
+  String get onboardingAgentExample35 => 'Babanızı geri arayacaktınız. Pazar günü 20 dakika ayırayım mı?';
+
+  @override
+  String get onboardingAgentExample36 => 'Eve yürürken aklınıza gelen fikri kaydettim: lobiye küçük bir kitaplık.';
+
+  @override
+  String get onboardingAgentExample37 => 'Perşembe Maya’ya işi sormak istiyorsunuz. Hazırlık notları çıkarayım mı?';
+
+  @override
+  String get onboardingAgentExample38 => 'Ders özeti hazır: üç ana fikir ve sorduğunuz soru. Göndereyim mi?';
+
+  @override
+  String get onboardingAgentExample39 => 'Yemekte Lizbon 2018 değil, 2019’daydı dediniz. Kontrol edeyim mi?';
+
+  @override
+  String get onboardingAgentExample40 => 'Yürüyüşte Jen’e tarifi göndereceğinizi söylediniz. Şimdi göndereyim mi?';
+
+  @override
+  String get onboardingAgentExample41 => 'Kızınız Ay’ı üç kez sordu. Onun anlayacağı bir yanıt hazırlayayım mı?';
+
+  @override
+  String get onboardingAgentExample42 => 'Müteahhide “minibüslü adam” dediniz. Numarasını ister misiniz?';
+
+  @override
+  String get onboardingAgentExample43 => 'Koridorda “Perşembe bütçeye tekrar bakalım” dediniz. Takvime ekleyeyim mi?';
+
+  @override
+  String get onboardingAgentExample44 => 'Cumartesi 5 km koşacaktınız. Plan geçerli mi? 6.30’da hatırlatayım mı?';
+
+  @override
+  String get onboardingAgentExample45 =>
+      'Ana’ya Berlin gezisinin iptalini söylediniz. Otel rezervasyonunu iptal edeyim mi?';
+
+  @override
+  String get onboardingAgentExample46 =>
+      'Tay restoranı 22.00’de kapanıyor demiştiniz. Saat 21.40. Önceden arayayım mı?';
+
+  @override
+  String get onboardingAgentExample47 => 'Fesleğenin solduğunu söylediniz. Sulamayı hatırlatayım mı?';
+
+  @override
+  String get homeListeningHintMessage => 'Her zamanki gibi konuşun. Bitirdikten birkaç dakika sonra bir özet görünür.';
+
+  @override
+  String get homeSampleConversationTitle => 'Omi ile ilk gününüz';
+
+  @override
+  String get homeSampleConversationLabel => 'Örnek';
+
+  @override
+  String get homeSampleConversationSummary =>
+      'Diş kliniği perşembe günkü diş temizliğinizi ertelemek zorunda. Cuma saat 10\'u önerdiler ve çarşambaya kadar geri ararsanız saati tutacaklar.';
+
+  @override
+  String get homeSampleConversationTask => 'Cuma saat 10\'u onaylamak için çarşambaya kadar diş kliniğini arayın';
+
+  @override
+  String get homeSampleConversationLine1 =>
+      'Merhaba, diş kliniğinden arıyoruz. Perşembe günkü diş temizliğinizi ertelememiz gerekiyor.';
+
+  @override
+  String get homeSampleConversationLine2 => 'Cuma olabilir. Bakıp sizi geri ararım.';
+
+  @override
+  String get homeSampleConversationLine3 => 'Tabii. Cuma saat 10 boş. Çarşambaya kadar ararsanız sizin için tutarız.';
+
+  @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Hazırlanıyor: $doneString/$totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'Kaydedilen: $savedString/$totalString dosya. Okunamayan: $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Yeterli boş alan yok. Bu sesi kaydetmek için yaklaşık $gigabytesString GB boş alan gerekiyor.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count kayıt hesabınızla eşleştirilemiyor',
+      one: '1 kayıt hesabınızla eşleştirilemiyor',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Bu telefonda kullanılan başka bir hesaba ait olabilirler.',
+      one: 'Bu telefonda kullanılan başka bir hesaba ait olabilir.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyDownloadAll => 'Tümünü indir';
+
+  @override
+  String get captureCheckSttKey => 'API anahtarını kontrol edin';
+
+  @override
+  String get captureSttAudioRefused => 'Sesin bir kısmı metne dökülmedi';
+
+  @override
+  String get capturePhoneWarm => 'Telefon ısındı, duraklatılıyor';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return '$days gün daha ücretsiz kullan. Deneme süren artık $date tarihine kadar sürüyor.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return '$days gün daha ücretsiz al';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Tamam. Ücretsiz deneme süren artık $date tarihine kadar sürüyor.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return 'İlk yılın için $price/ay';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return 'Sonraki yılın için $price/ay';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Yılda bir kez faturalandırılır: $amount ($date tarihinde), ardından yılda $renewal. Bugün hiçbir ücret alınmaz.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Planın yıllığa geçiyor. Yılda bir kez faturalandırılır: $amount ($date tarihinde), ardından yılda $renewal. Bugün hiçbir ücret alınmaz.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return '$price/ay ile kal';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Tamam. $amount tutarı $date tarihinde tahsil edilecek.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount ($date tarihinde tahsil edilir)';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Bu, bir yıl boyunca $price/ay demek, ardından yılda $renewal. Bugün hiçbir ücret alınmaz.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Planın yıllığa geçiyor. Bu, bir yıl boyunca $price/ay demek, ardından yılda $renewal. Bugün hiçbir ücret alınmaz.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Planımı koru';
+
+  @override
+  String get cancelTrialTitle30 => '30 gün ücretsiz';
+
+  @override
+  String get cancelTrialTitle45 => '15 gün daha ücretsiz';
+
+  @override
+  String get cancelTrialSub30 => 'Bir hafta çabuk geçer. Tüm ay bizden.';
+
+  @override
+  String get cancelTrialSub45 => 'Henüz emin değil misiniz? Acele etmeyin, bizden.';
+
+  @override
+  String get cancelTrialBadge => 'Tek seferlik teklif';
+
+  @override
+  String get cancelTrialWas7 => '7 gün';
+
+  @override
+  String get cancelTrialWas30 => '30 gün';
+
+  @override
+  String get cancelTrialFree30 => '30 gün\nücretsiz';
+
+  @override
+  String get cancelTrialFree45 => '45 gün\nücretsiz';
+
+  @override
+  String get cancelTrialUnit => 'Omi Pro';
+
+  @override
+  String get cancelTrialToday => 'Bugün \$0';
+
+  @override
+  String get cancelTrialTodayBody => 'Pro\'daki her şey açık kalır.';
+
+  @override
+  String get cancelTrialReminder => 'Sürpriz yok';
+
+  @override
+  String get cancelTrialReminderBody => 'Bitmeden 3 gün önce hatırlatacağız.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return '$date tarihine kadar ücretsiz, sonra yılda $price. Öncesinde istediğiniz zaman iptal edin.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return '$date tarihine kadar ücretsiz, sonra ayda $price. Öncesinde istediğiniz zaman iptal edin.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => '30 Ücretsiz Günü Al';
+
+  @override
+  String get cancelTrialAccept45 => '15 Ücretsiz Gün Daha Al';
+
+  @override
+  String cancelPaidTitleMonth(String price) {
+    return 'Gelecek ay yalnızca $price';
+  }
+
+  @override
+  String get cancelPaidTitleYear => 'Gelecek yılın yarısı bizden';
+
+  @override
+  String get cancelPaidSubtitle => 'Omi Pro ile devam edin ve tüm avantajlarınızı koruyun.';
+
+  @override
+  String cancelPaidAcceptMonth(String price) {
+    return '$price karşılığında bir ay al';
+  }
+
+  @override
+  String get cancelPaidAcceptYear => '6 ay ücretsiz kullan';
+
+  @override
+  String get cancelPaidFreeYear => '6 ay\nücretsiz';
+
+  @override
+  String get cancelPaidUnitYear => 'bir sonraki abonelik yılınızda';
+
+  @override
+  String get cancelPaidUnitMonth => 'bir aylık Omi Pro için';
+
+  @override
+  String cancelPaidTodayYear(String date) {
+    return 'Aboneliğiniz $date tarihine kadar ödendi.';
+  }
+
+  @override
+  String cancelPaidTodayMonth(String price, String date) {
+    return '$price tutarındaki indirimli ayınız $date tarihinde başlıyor.';
+  }
+
+  @override
+  String get cancelPaidFact => 'Tüm özellikler açık kalır';
+
+  @override
+  String get cancelPaidFactBody => 'Omi Pro’nun tüm özelliklerini kullanmaya devam edin.';
+
+  @override
+  String cancelPaidTermsMonth(String price, String date, String renewal, String renewalDate) {
+    return '$price tutarı $date tarihinde alınır. Ardından aylık $renewal ücret $renewalDate tarihinden itibaren geçerlidir. İstediğiniz zaman iptal edin.';
+  }
+
+  @override
+  String cancelPaidTermsYear(String price, String date, String renewal, String renewalDate) {
+    return 'Yıllık $price tutarı $date tarihinde alınır. Ardından yıllık $renewal ücret $renewalDate tarihinden itibaren geçerlidir. İstediğiniz zaman iptal edin.';
+  }
+
+  @override
+  String get deviceCalendarTitle => 'Cihaz Takvimi';
+
+  @override
+  String get deviceCalendarConnectBody => 'Toplantı notları ve sohbet için bu cihazdaki takvimleri senkronize edin.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Takvim erişimi kapalı. Ayarlar\'dan açın.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Bu cihazda takvim yok.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Bu cihazda';
+
+  @override
+  String get deviceCalendarSynced => 'Takvim senkronize edildi';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Ücretsiz deneme yok';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, bugün tahsil edilir';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Pro ile elde ettikleriniz.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Sesiniz bu telefona kaydedildi. Omi bunu otomatik olarak yüklemeyi denemeye devam edecek.';
+
+  @override
+  String get syncBackupChecking => 'Omi, sunucunun canlı kaydedilen tüm sesleri alıp almadığını kontrol ediyor.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Bu işlem, bu kayıttaki $count ses dosyasının tamamını silecektir.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return 'Bu telefonda transkripsiyonu onaylanmamış $duration';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Kayıtları incele';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Bu telefondaki $duration kayıt transkripsiyon için Omi\'ye gönderilsin mi? Bu işlem bulut dakikası kullanacaktır.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Buluta gönder';
+
+  @override
+  String get syncKeepOnPhone => 'Telefonda tut';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Bu kayıtlar şu anda bulut transkripsiyonu için kullanılamıyor. Lütfen daha sonra tekrar deneyin.';
+
+  @override
+  String get checkingRecording => 'Kayıt kontrol ediliyor…';
+
+  @override
+  String get noFailedRecordings => 'Başarısız kayıt yok';
+
+  @override
+  String get reprocessShort => 'Yeniden İşle';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count kaynak',
+      one: '1 kaynak',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projeler';
+
+  @override
+  String get taskProjectUnknown => 'Proje kullanılamıyor';
+
+  @override
+  String get taskProjectNew => 'Yeni Proje';
+
+  @override
+  String get taskProjectRename => 'Projeyi Yeniden Adlandır';
+
+  @override
+  String get taskProjectArchive => 'Projeyi Arşivle';
+
+  @override
+  String get taskProjectRestore => 'Projeyi Geri Yükle';
+
+  @override
+  String get taskProjectAnchor => 'Bu projeyi başlatmak için atanmamış bir görev seçin.';
+
+  @override
+  String get taskProjectName => 'Proje adı';
+
+  @override
+  String get taskProjectMove => 'Projeye Taşı';
+
+  @override
+  String get taskProjectError => 'Proje güncellenemedi. Tekrar deneyin.';
+
+  @override
+  String get taskProjectLoadError => 'Projeler yüklenemedi.';
+
+  @override
+  String get taskProjectPartial =>
+      'Bazı görevler taşınamadı. Proje ve görevlerin aynı hedefi paylaştığını kontrol edin.';
+
+  @override
+  String get taskProjectArchived => 'Arşivlendi';
+
+  @override
+  String get taskProjectMismatch => 'Aynı hedefe sahip açık bir proje seçin.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return '$name projesine eklendi';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Yeni proje oluşturulamadı. Bu görevin zaten bir projesi olabilir.';
+
+  @override
+  String get projectCreateAction => 'Proje Oluştur';
+
+  @override
+  String get projectFirstTask => 'İlk görev';
+
+  @override
+  String get projectChooseTask => 'Mevcut bir görev seç';
+
+  @override
+  String get projectNoProjects => 'Henüz proje yok';
+
+  @override
+  String get projectEmptyHint => 'İlgili görevleri bir projede gruplayarak bir arada tutun.';
+
+  @override
+  String get projectAlreadyExists => 'Bu ada sahip bir proje zaten var.';
+
+  @override
+  String get projectArchivedHint => 'Görev eklemeden önce bu projeyi geri yükleyin.';
+
+  @override
+  String get projectSavedTaskRetry => 'Görev kaydedildi. Projeyi oluşturmayı tamamlamak için tekrar deneyin.';
+
+  @override
+  String get projectUseTask => 'Bu görevi kullan';
+
+  @override
+  String get projectChooseTitle => 'Görev Seçin';
+
+  @override
+  String get projectCreatedFeedback => 'Proje oluşturuldu';
+
+  @override
+  String get taskProjectPickerTitle => 'Proje';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Yükleme bekleniyor';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Yalnızca cihazda';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream hesabınızı arka planda düzenler. Konuşmalarınızdaki yazım hatalarını ve yanlış duyulan isimleri düzeltir, kopyaları birleştirir ve konuştuğunuz konuları anılara ve önerilen görevlere dönüştürür.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Her çalıştırma bir turdur: bir öncekinden bu yana hesabınızda değişenler üzerinde tek bir kontrol. Dream\'in yaptığı herhangi bir değişikliği Son Değişiklikler\'den geri alabilirsiniz.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Görevleriniz Google Tasks hesabınıza senkronize edilir. Google Tasks son teslim tarihini tutar ancak saati tutmaz; bu nedenle Omi\'nin kendi hatırlatıcıları belirlediğiniz saatte sizi uyarmaya devam eder.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Cihazdaki kayıtlar';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Bulutta yazıya dökülecek kayıtları seçin. Onaylayana kadar hiçbir şey gönderilmez.';
+
+  @override
+  String get phoneRecordingsSearch => 'Güne veya saate göre ara';
+
+  @override
+  String get phoneRecordingFromOmi => 'Omi\'den';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count kayıt seçildi',
+      one: '1 kayıt seçildi',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Buluta $duration gönder';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count kayıt buluta gönderilsin mi?',
+      one: '1 kayıt buluta gönderilsin mi?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Kaydedilen konuşma yedekleri';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Konuşmalarınız zaten kaydedilmiş durumda. Bu telefon kopyalarını silmek alan açar, ancak cihazdaki transkripsiyonun kaçırdığı kısa bölümler geri alınamaz.';
+
+  @override
+  String get storageDeleteBackups => 'Bu telefondaki yedekleri sil';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return '$duration konuşma yedeği silinsin mi?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Kaydedilen konuşmalarınız güvende kalır. Cihazdaki transkripsiyonun kaçırdığı kısa bölümler bundan sonra bu kopyalardan geri alınamaz. Silme işlemi sırasında senkronizasyon duraklatılır.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Ayrıca kaydedilmiş konuşma yedeklerinin $duration kadarını da siler. Cihazdaki transkripsiyonun kaçırdığı kısa bölümler bundan sonra geri alınamaz.';
+  }
+
+  @override
+  String get diagnosticsHistoryUnavailable => 'Bağlantı geçmişi kullanılamıyor';
+
+  @override
+  String get beeAudioKeyTitle => 'Bee ses anahtarı';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Bee 0.6.1 ve sonraki ürün yazılımları sesi şifreler. Omi, sesi bu telefonda bilekliğinizin anahtarıyla çözer. Zaten anahtarı olan bir bileklik yenisini kabul etmez, bu yüzden Omi bilekliğin hâlihazırda kullandığı anahtara ihtiyaç duyar. Anahtarı Bee girişinizle alın veya elinizdeyse yapıştırın. Anahtarın yalnızca bir kez alınması gerekir, sonra yeniden kullanılır.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Bu bileklik için kayıtlı anahtar yok';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Kayıtlı: tam Bee anahtar belirteci';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Kayıtlı: 16 baytlık ses anahtarı';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Son bağlantı: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Anahtarı Bee girişinizle alın';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi, Bee uygulamasının yaptığı isteklerin aynısını yapar. Oturum belirtecinizi (bir Bee uygulaması isteğindeki x-bee-token başlığı) ve kurtarma parolanızı ya da aynı istekteki x-bee-proof ve x-bee-secret değerlerini yapıştırın. Bunlar yalnızca Bee sunucularına gider ve kaydedilmez. Yalnızca alınan anahtar, bu telefonun güvenli depolama alanında saklanır.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Omi\'nin cihaz kimliğini okuyabilmesi için önce bilekliği bağlayın.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Oturum belirteci (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Kurtarma parolası';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Veya kurtarma parolası yerine:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Kanıt (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Gizli anahtar (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Anahtarı al';
+
+  @override
+  String get beeAudioKeyFetching => 'Alınıyor...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Elinizdeki bir anahtarı yapıştırın';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      '16 baytlık ses anahtarını veya 108 baytlık tam Bee anahtar belirtecini hex ya da base64 olarak yapıştırın. Tam bir anahtar yükleme çerçevesi de olur, baştaki 18 C0 otomatik olarak kaldırılır.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Anahtar veya anahtar belirteci';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'hex veya base64 biçiminde 16 baytlık bir anahtar ya da 108 baytlık bir Bee anahtar belirteci bekleniyor.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Bu anahtar belirteci başka bir bileklik için verilmiş.';
+
+  @override
+  String get beeAudioKeySave => 'Anahtarı kaydet';
+
+  @override
+  String get beeAudioKeyReplace => 'Anahtarı değiştir';
+
+  @override
+  String get beeAudioKeyCopy => 'Anahtarı kopyala';
+
+  @override
+  String get beeAudioKeyRemove => 'Anahtarı kaldır';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Bee ses anahtarı kaldırılsın mı?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Anahtarı yeniden ekleyene kadar Omi bu bileklikten gelen sesi çözemez. Bileklikteki anahtar değişmez. Anahtarı saklamak istiyorsanız önce kopyalayın.';
+
+  @override
+  String get beeAudioKeySaved => 'Anahtar kaydedildi. Kullanmak için bilekliğin bağlantısını kesip yeniden bağlayın.';
+
+  @override
+  String get beeAudioKeyCopied => 'Anahtar kopyalandı. Gizli bir yerde saklayın.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Anahtar kaydedilemedi.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Anahtar alınamadı. Tekrar deneyin.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee oturum belirtecini kabul etmedi. Yeni bir tane kopyalayıp tekrar deneyin.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee bu hesap için bir kurtarma anahtarı döndürmedi.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'Kurtarma parolası eşleşmedi. Sözcükleri kontrol edip tekrar deneyin.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee kanıtı ve gizli anahtarı kabul etmedi.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Bee yanıtında bu bileklik için anahtar belirteci yoktu.';
+
+  @override
+  String get beeFetchNetwork => 'Bee sunucularına ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.';
+
+  @override
+  String get beeFetchServerError => 'Bee sunucusu bir hata döndürdü. Daha sonra tekrar deneyin.';
+
+  @override
+  String get beeEncryptionReady => 'Şifreli ses çalışıyor.';
+
+  @override
+  String get beeEncryptionAwaitingAudio => 'Anahtar ayarlandı. Doğrulamak için bilezikten ses bekleniyor.';
+
+  @override
+  String get beeEncryptionOpus => 'Bileklik Opus ses gönderiyor, Omi bunu Bee için henüz çözemiyor.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Bileklik güvenli kimlik isteğine yanıt vermedi.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'Bilekliğin zaten bir anahtarı var. Anahtarı burada alın veya yapıştırın, ardından yeniden bağlanın.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Bilekliğin henüz anahtarı yok ve 108 baytlık tam Bee anahtar belirtecine ihtiyacı var. Bee girişinizle alın.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Bileklik anahtar yüklemesine yanıt vermedi.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Bileklik anahtar belirtecini reddetti.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Bileklik oturum nonce değeri göndermedi.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Ses geliyor ancak çözülemiyor. Kayıtlı anahtar büyük olasılıkla bu bilekliğe ait değil.';
+
+  @override
+  String get beeEncryptionSetupFailed => 'Şifreli ses kurulumu başarısız oldu. Tekrar denemek için yeniden bağlanın.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return '$name cihazınız sesi şifreleyen v$version ürün yazılımını çalıştırıyor.\n\nOmi, bilekliğin ses anahtarına sahip olduğunda sesi çözebilir: Cihaz Ayarları bölümünü açın, Bee ses anahtarı seçeneğine dokunun, anahtarı Bee girişinizle alın veya elinizdeki anahtarı yapıştırın, ardından yeniden bağlanın.\n\nBir anahtar eklenene kadar bu ürün yazılımıyla ses kaydı çalışmaz.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Anahtar kopyalansın mı?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Bu anahtara sahip olan herkes bilekliğinizin sesini çözebilir ve diğer uygulamalar panoyu okuyabilir. Anahtarı hemen gizli bir yere yapıştırın. Omi panoyu 1 dakika sonra temizler.';
+
+  @override
+  String get restoreNoPlanHint =>
+      'Aktif plan bulunamadı. Satın alımınız Pro içeriyor mu? Bağlantı veya kod için sipariş e-postanızı kontrol edin.';
+
+  @override
+  String get restoreEnterCode => 'Kod girin';
+
+  @override
+  String get shopifyClaimUsed => 'Bu teklif zaten kullanıldı.';
+
+  @override
+  String get shopifyClaimHasPlan => 'Zaten aktif bir planınız var.';
+
+  @override
+  String get shopifyClaimRevoked => 'Bu teklif artık mevcut değil.';
+
+  @override
+  String get shopifyClaimInvalid => 'Bu bağlantı geçersiz. Orijinal bağlantı için sipariş e-postanızı kontrol edin.';
+
+  @override
+  String get shopifyClaimFailed => 'Omi Pro etkinleştirilemedi. Lütfen tekrar deneyin.';
+
+  @override
+  String shopifyClaimSuccess(String date) {
+    return 'Omi Pro $date tarihine kadar aktif.';
+  }
+
+  @override
+  String get playRestoreOtherSignInTitle => 'Omi Pro’nuzu bulduk';
+
+  @override
+  String get playRestoreUnavailableTitle => 'Geri yükleme tamamlanmadı';
+
+  @override
+  String get summaryReadingTranscript => 'Transkript okunuyor…';
+
+  @override
+  String get summaryGeneratingTitle => 'Başlık oluşturuluyor…';
+
+  @override
+  String get summarySafeToLeave => 'Arka planda çalışıyor · güvenle ayrılabilirsiniz';
+
+  @override
+  String get summaryStageTranscriptReady => 'Transkript hazır';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Başlık & yapılacaklar';
+
+  @override
+  String get freePlanPhoneOnlyDesc =>
+      'Ücretsiz planınız transkripti telefonunuzda oluşturur. Bulutta oluşturmak için yükseltin.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Her dokunuşta, bu ayın dakikalarını kullanarak bir kayıt özet olmadan bir transkripte dönüştürülür.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'Bu ses kaydedilmiş konuşmalara ait olduğu için telefonunuz bunu transkripte dönüştüremiyor. Bulut transkripsiyonu için Omi Pro\'ya yükseltin.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'Telefonunuz şarj olurken $freeAmount bölümünü ücretsiz olarak transkripte dönüştürür. Diğer $linkedAmount bölümü kaydedilmiş konuşmalara aittir ve Omi Pro gerektirir.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'Bu Telefonda Devam Et';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'Bulut transkripsiyonu $date tarihinde sona eriyor';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'Bulut transkripsiyonu $date tarihine kadar';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'Omi Pro ile anlık bulut transkriptlerini kullanmaya devam edin. Aksi takdirde Omi, sınırsız ve ücretsiz cihaz üzerinde transkripsiyona geçer—telefonunuz şarj olurken gece boyunca otomatik olarak veya dilediğiniz an talep üzerine (pili kullanır).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'Bu telefon cihaz üzerinde transkript oluşturamıyor. $date sonrasında da transkript oluşturmaya devam etmek için Omi Pro\'ya yükseltin.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'Bu telefon neden transkript oluşturamıyor';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'Çökmeleri önlemek için çevrimdışı transkripsiyon Android 17\'de geçici olarak duraklatıldı. Kayıtlarınız telefonunuzda güvenle duruyor—veya anlık bulut transkripsiyonu için Omi Pro\'ya yükseltin.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'Cihaz üzerinde transkripsiyon, desteklenen 64 bitlik bir telefon işlemcisi gerektirir. Kayıtlarınız telefonunuzda güvenle duruyor—veya anlık bulut transkripsiyonu için Omi Pro\'ya yükseltin.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'Cihaz üzerinde transkripsiyon bu telefon veya dil için henüz kullanılamıyor. Kayıtlarınız telefonunuzda güvenle duruyor—veya anlık bulut transkripsiyonu için Omi Pro\'ya yükseltin.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'Telefonunuz bunu neden transkripte dönüştüremiyor';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'Bu ses, bulutta zaten kaydedilmiş konuşmalara ait ek konuşmadır. Telefonunuzda transkripte dönüştürmek yinelenen konuşmalar oluşturur. Kaydedilmiş konuşmalarınızla otomatik olarak birleştirmek için Omi Pro\'ya yükseltin.';
+
+  @override
+  String get phoneHelpHowTitle => 'Telefonda transkripsiyon nasıl çalışır';
+
+  @override
+  String get phoneHelpChargingTitle => 'Şarj olurken gece boyunca ücretsiz';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'Omi, takılıyken tutulan kayıtları otomatik olarak transkripte dönüştürür (konuşma modelini indirmek için bir kez Wi-Fi gerekir).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'Talep üzerine, dilediğiniz an';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'Hemen işlemek için $button düğmesine dokunun (pili kullanır).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'Omi Pro ile anlık';
+
+  @override
+  String get phoneHelpProBody =>
+      'Şarj aletini beklemeden gerçek zamanlı bulut transkriptleri ve konuşmacı etiketleri için yükseltin.';
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name henüz ses kurulumu yapmadı. Bu istemi kopyalayıp $name adlı ajana yapıştırın; böylece kolye düğmenizi yanıtlayabilir.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Ses kurulum istemini kopyala';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Şuna gönderildi: $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Şuna gönderildi: $name · Teslim edildi';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Şuna gönderildi: $name · Kuyrukta';
+  }
+
+  @override
+  String get personaSourcesTitle => 'Personanız özel verileri kullansın mı?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Personanız herkese açık yapılsın mı?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '“$name” herkese açık. Onunla sohbet eden kişiler, kullandığı her şeyden öğrenebilir.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Şu anda buna özel anılarınız ve son konuşmalarınız da dahil olabilir.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return '“$name” herkese açık olduğunda, onunla sohbet eden kişiler kullandığı her şeyden öğrenebilir. Bunun ne olacağını seçin.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Yalnızca Herkese Açık Verileri Kullan';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Yalnızca herkese açık olarak ayarlanmış anılar ve bağlantılı X gönderileriniz. Omi, personanızı ve açıklamasını buna göre yeniden yazar.';
+
+  @override
+  String get personaSourcesAllow => 'Özel Verilere İzin Ver';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Ayrıca özel anılarınız ve son konuşmalarınız. Başkaları bunların içinde ne olduğunu öğrenebilir.';
+
+  @override
+  String get personaSourcesLater =>
+      'Siz seçene kadar hiçbir şey değişmez. Bunu Ayarlar\'da, Veri ve Gizlilik bölümünden yanıtlayabilir veya değiştirebilirsiniz.';
+
+  @override
+  String get personaSourcesChangeLater =>
+      'Bunu daha sonra Ayarlar\'da, Veri ve Gizlilik bölümünden değiştirebilirsiniz.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Kaydedildi. Omi Personanızı yeniden yazıyor.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Kaydedildi. Personanız özel verileri kullanabilir.';
+
+  @override
+  String get personaSourcesSetting => 'Herkese Açık Persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'İnsanlar Personanızdan ne öğrenebilir';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Yalnızca herkese açık anıları ve X gönderilerini kullanır';
+
+  @override
+  String get personaSourcesStateAllowed => 'Özel anıları ve konuşmaları kullanabilir';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Henüz seçilmedi. Son konuşmaları kullanabilir';
+
+  @override
+  String get freshNoOmiGetOne => 'Omi\'niz yok mu? Edinin';
+
+  @override
+  String get freshKickerPrivacy => 'Gizlilik';
+
+  @override
+  String get freshDataEncrypted => 'Şifreli';
+
+  @override
+  String get freshDataEncryptedDetail => 'Aktarım sırasında ve depolamada';
+
+  @override
+  String get freshDataOpenSource => 'Açık kaynak';
+
+  @override
+  String get freshDataOpenSourceDetail => 'Ne yaptığını herkes inceleyebilir';
+
+  @override
+  String get freshDataDelete => 'İstediğiniz zaman silin';
+
+  @override
+  String get freshDataDeleteDetail => 'Tek bir konuşmayı veya tüm verilerinizi';
+
+  @override
+  String get freshKickerImportant => 'Önemli';
+
+  @override
+  String get freshPermissionsTitle => 'Bildirimleri ve konumu açın';
+
+  @override
+  String get freshPermissionsNoteIphone => 'iPhone\'unuz her biri için izin isteyecek.';
+
+  @override
+  String get freshPermissionsNotePhone => 'Telefonunuz her biri için izin isteyecek.';
+
+  @override
+  String get freshSampleNotification => 'Sam ile sohbet: 3 takip görevi';
+
+  @override
+  String get freshSamplePlace => 'Sam ile kahve';
+
+  @override
+  String get freshSamplePlaceDetail => 'Şehir merkezi · 10:30';
+
+  @override
+  String get freshNotificationsOffTitle => 'Bildirimler kapalı';
+
+  @override
+  String get freshNotificationsOffBody => 'Özetler veya görevler hazır olduğunda uyarı almazsınız.';
+
+  @override
+  String get freshLocationOffTitle => 'Konum kapalı';
+
+  @override
+  String get freshLocationOffBody => 'Konuşmalarınızın nerede geçtiği görünmez.';
+
+  @override
+  String get freshTurnOnInSettings => 'Ayarlar\'dan aç';
+
+  @override
+  String get freshContinueWithout => 'Yine de Devam Et';
+
+  @override
+  String get freshMoreLanguages => 'Diğer diller';
+
+  @override
+  String get freshRedLightReady => 'Kırmızı ışık, bağlanmaya hazır olduğunu gösterir.';
+
+  @override
+  String get freshKickerTour => 'Tur';
+
+  @override
+  String get freshTourBody => 'Kısa, uygulamalı bir tur. Yaklaşık 2 dakika.';
+
+  @override
+  String get freshKickerAsk => 'Sorun';
+
+  @override
+  String get freshAskTitle => 'Omi sorularınızı yanıtlayabilir';
+
+  @override
+  String get freshOneShortPress => 'Bir kısa basış';
+
+  @override
+  String get freshAskOutLoud => 'İstediğinizi sesli olarak sorun';
+
+  @override
+  String get freshPressAgain => 'Bitirince düğmeye tekrar basın';
+
+  @override
+  String get freshVoiceOffDetail => 'Yanıtlar ekranda kalır';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'Özel, yalnızca siz duyarsınız';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'Kulaklık yokken telefon hoparlörü';
+
+  @override
+  String get freshKickerPower => 'Açma ve kapatma';
+
+  @override
+  String get freshTurnOffTitle => 'Omi\'nizi kapatın';
+
+  @override
+  String get freshTurnOffDetail => 'Işık söner ve Omi kapanır';
+
+  @override
+  String get freshTurnOnTitle => 'Omi\'nizi yeniden açın';
+
+  @override
+  String get freshTurnOnPress => 'Düğmeye bir kez basın';
+
+  @override
+  String get freshTurnOnDetail => 'Omi titrer ve yeniden kayda başlar';
+
+  @override
+  String get freshLightBlue => 'Mavi';
+
+  @override
+  String get freshLightRed => 'Kırmızı';
+
+  @override
+  String get freshLightNone => 'Işık yok';
+
+  @override
+  String get freshLightReady => 'Bağlanmaya hazır';
+
+  @override
+  String get freshDoubleTapTitle => 'Çift dokunmanın ne yapacağını seçin';
+
+  @override
+  String get freshMuteDetail => 'Gizlilik istediğinizde kaydı duraklatın';
+
+  @override
+  String get freshEndDetail => 'Kaydedip yenisini başlatın';
+
+  @override
+  String get freshStarDetail => 'Önemli olarak işaretleyin';
+
+  @override
+  String get freshAskSummary => 'Basın, konuşun, tekrar basın';
+
+  @override
+  String get freshVoiceAnswers => 'Sesli yanıtlar';
+
+  @override
+  String get freshHoldButton => 'Düğmeyi basılı tutun';
+
+  @override
+  String get freshReplay => 'Bu turu istediğiniz zaman Ayarlar\'dan tekrar izleyin.';
+
+  @override
+  String get freshKickerFirstRecording => 'İlk kayıt';
+
+  @override
+  String get freshWorkTitle => 'Ne iş yapıyorsunuz?';
+
+  @override
+  String get freshWorkFounder => 'Kurucu';
+
+  @override
+  String get freshWorkManager => 'Yönetici';
+
+  @override
+  String get freshWorkEngineer => 'Mühendis';
+
+  @override
+  String get freshWhyTitle => 'Neden Omi?';
+
+  @override
+  String get freshChooseAny => 'Birden fazla seçebilirsiniz';
+
+  @override
+  String get freshWhyMeetings => 'Toplantılar';
+
+  @override
+  String get freshWhyStudying => 'Ders çalışma';
+
+  @override
+  String get freshKickerOneQuestion => 'Bir soru';
+
+  @override
+  String get freshKickerAiTools => 'Yapay zeka araçları';
+
+  @override
+  String get freshAiToolsTitle => 'Yapay zekanız da duysun';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return '$app uygulamasını bağla';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'Neredeyse bitti';
+
+  @override
+  String get freshUseOnMac => 'Omi\'yi Mac\'inizde kullanın';
+
+  @override
+  String get freshWhileYouWait => 'Beklerken';
+
+  @override
+  String get freshTrialReminder => 'Deneme süren bitmeden sana hatırlatacağız.';
+
+  @override
+  String get doubleTapAskOmi => 'Omi\'ye sor (tek dokunuş kapalı)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Özet değişti, bu yüzden düzenlemeniz kaydedilmedi. Metninizi görmek için özete iki kez dokunun.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Seçiminiz kaydedildi, ancak $appName henüz görevlerinizi almıyor.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName güncellemenin bittiğini onaylamadı. Biraz bekleyin, ardından sürümünü kontrol etmek için tekrar deneyin.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi hâlâ duraklatılmış';
+
+  @override
+  String get phoneCallNumberInvalid => 'Bu telefon numarası doğru görünmüyor. Kontrol edin veya ülke kodunu ekleyin.';
+
+  @override
+  String get planChangedNowMessage => 'Yeni planınız artık etkin.';
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      'Ücretsiz denemeniz devam ediyor. Yeni planınız denemeniz bittiğinde başlayacak.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Değişiklik zamanlandı! Yıllık planınız faturalama döneminizin sonuna kadar devam eder, sonra otomatik olarak aylığa geçer.';
+
+  @override
+  String get transcriptLineChanged => 'Bu satır düzenleme sırasında değişti. Düzeltmek için yeniden açın.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Uygulamanız hazır, ancak simgesi oluşturulamadı. İsteminizi yeniden göndererek yalnızca simgeyi tekrar oluşturmayı deneyin.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Yazıya dökülemedi';
+
+  @override
+  String get tasksLoadFailed => 'Görevleriniz yüklenemedi.';
+
+  @override
+  String get couldNotLoadTask => 'Bu görev yüklenemedi';
+
+  @override
+  String get homeLockedProcess => 'İşlemek için dokunun';
+
+  @override
+  String get processingLimitReached => 'Aylık sınıra ulaşıldı';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count kaydı işlensin mi?',
+      one: '$count kaydı işlensin mi?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Yaklaşık $count dakika',
+      one: 'Yaklaşık $count dakika',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Yaklaşık $hours saat',
+      one: 'Yaklaşık $hours saat',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'Ses bekleniyor';
+
+  @override
+  String get agentHandoffNotDelivered => 'Teslim edilmedi';
+
+  @override
+  String get agentHandoffUnconfirmedTitle => 'Doğrulanmadı';
+
+  @override
+  String agentHandoffUnconfirmed(String name) {
+    return '$name bunu zaten almış olabilir. Yeniden istemeden önce $name uygulamasına bakın.';
+  }
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name sınırına ulaştı';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name bağlı değil';
+  }
+
+  @override
+  String get agentHandoffDeclined => 'Gönderilmedi. Omi bunu kendisi yapamaz.';
+
+  @override
+  String get agentHandoffEarlierMessages => 'Son sohbet mesajları da birlikte gönderilir.';
+
+  @override
+  String get agentHandoffIncluded => 'Daha sonraki bir isteğe dahil edildi.';
+
+  @override
+  String get agentHandoffAsksOnce => 'Bir dahaki sefere Omi doğrudan gönderir, gerekirse son mesajlarla birlikte.';
+
+  @override
+  String agentHandoffTakesButton(String name) {
+    return '$name, Omi yerine kolye düğmenizi de yanıtlar. Bunu Entegrasyonlar bölümünden değiştirebilirsiniz.';
+  }
+
+  @override
+  String get pendantButtonTitle => 'Kolye Düğmesi';
+
+  @override
+  String get pendantButtonOmiDetail => 'Kolye düğmenizi yanıtlar';
+
+  @override
+  String pendantButtonPressOnce(String name) {
+    return '$name ile konuşmak için bir kez basın';
+  }
+
+  @override
+  String get pendantButtonNeedsSetup => 'Ses kurulumu gerekiyor';
+
+  @override
+  String get pendantButtonSendTest => 'Test Gönder';
+
+  @override
+  String get pendantButtonTestDelivered => 'İletildi';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return '$latencyMs ms içinde iletildi';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Ses gelen kutusu henüz ayarlanmadı';
+
+  @override
+  String get pendantButtonTestNotListening => 'Ajan şu anda dinlemiyor';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Uyandırma hizmeti kullanılamıyor — tekrar deneyin';
+
+  @override
+  String get pendantButtonTestTimeout => 'Webhook beklenirken zaman aşımı oluştu';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL\'si reddedildi';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook $code döndürdü';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Çok fazla test yapıldı. Bir dakika bekleyip tekrar deneyin.';
+
+  @override
+  String get pendantButtonTestFailed => 'Test gönderilemedi. Tekrar deneyin.';
+
+  @override
+  String get updatePaymentMethod => 'Ödeme yöntemini güncelle';
+
+  @override
+  String storageDeleteAllUnconfirmedNote(String duration) {
+    return 'Onaylanmış yedeği olmayan ses kaydı ($duration) kalıcı olarak kaybolabilir.';
+  }
+
+  @override
+  String get exportIncomplete => 'Omi, verilerinizin tamamını dahil edemedi. Hiçbir dosya paylaşılmadı.';
+
+  @override
+  String get exportSaveFailed =>
+      'Dışa aktarılan dosya bu cihaza kaydedilemedi. Kullanılabilir depolama alanını kontrol edin ve tekrar deneyin.';
+
+  @override
+  String get syncInvalidFile =>
+      'Omi bu biçimdeki bir dosyayı yükleyemedi. Yardım için destek ekibiyle iletişime geçin.';
+
+  @override
+  String get transcriptReadUnavailable => 'Bu transkripti şu anda yükleyemiyoruz.';
+
+  @override
+  String get connectDotStepPaste => 'Kopyalanan mesajı Dot\'unuza yapıştırın';
+
+  @override
+  String get connectDotSetUp => 'Dot\'ta Kurulum Yap';
+
+  @override
+  String homeOfflineUpdated(String time) {
+    return 'Çevrimdışı · $time güncellendi';
+  }
+
+  @override
+  String homeCouldNotRefreshUpdated(String time) {
+    return 'Yenilenemedi · $time güncellendi';
+  }
+
+  @override
+  String homeLastUpdated(String time) {
+    return 'Son güncelleme $time';
+  }
+
+  @override
+  String get batteryAfterFirstCharge => 'İlk şarjdan sonra pil gösterilir (~20–30 dk)';
+
+  @override
+  String get batteryChargingFirstReading => 'Pil şarj oluyor · okuma ~20–30 dk içinde';
+
+  @override
+  String get batteryFirstChargeSheetTitle => 'Pil okuması';
+
+  @override
+  String get batteryFirstChargeSheetBody =>
+      'Omi\'nizin pil yüzdesi ilk şarjından sonra güvenilir hale gelir. O zamana kadar, hatalı bir sayı görmemeniz için onu gizliyoruz.';
+
+  @override
+  String get batteryFirstChargeReliableLabel => 'Güvenilir okuma';
+
+  @override
+  String get batteryFirstChargeReliableValue => 'Şarjda yaklaşık 20–30 dakika';
+
+  @override
+  String get batteryFirstChargeFullLabel => 'Tam şarj';
+
+  @override
+  String get batteryFirstChargeFullValue => 'Yaklaşık 45–60 dakika';
+
+  @override
+  String get batteryFirstChargeUnplugTip =>
+      'Şarj sırasında, Omi\'yi kısa bir süre şarj cihazından çıkarana kadar okuma gizli kalabilir.';
+
+  @override
+  String get useLocationInChat => 'Sohbette konumu kullan';
+
+  @override
+  String get useLocationInChatDesc =>
+      'Hava durumu ve yakın yerler gibi yerel yanıtlar için konumunuzu Omi sohbeti ve web aramasıyla paylaşın.';
+
+  @override
+  String get pairingTurnBluetoothOn => 'Bluetooth\'u Aç';
+
+  @override
+  String get pairingAndroidBluetoothOff => 'Bluetooth kapalı. Omi\'nizi bulmak için açın.';
+
+  @override
+  String get pairingBluetoothWaiting => 'Bluetooth hazır olduğu anda Omi aramaya başlayacak.';
+
+  @override
+  String get pairingBluetoothUnavailable => 'Telefonunuzun Bluetooth ayarlarını kontrol edin ve tekrar deneyin.';
+
+  @override
+  String get pairingNearbyDevices => 'Yakındaki Cihazlara İzin Ver';
+
+  @override
+  String get pairingNearbyReason => 'Omi, giyilebilir cihazınızı bulmak ve ona bağlanmak için bu izne ihtiyaç duyar.';
+
+  @override
+  String get pairingLocationReason => 'Bu Android sürümü, Omi\'nizi bulmak için Konum erişimine ihtiyaç duyar.';
+
+  @override
+  String get pairingNearbySettings => 'Ayarlar\'da İzinler\'e dokunun ve Omi için Yakındaki Cihazlara izin verin.';
+
+  @override
+  String get pairingLocationSettings =>
+      'Ayarlar\'da İzinler\'e dokunun ve Omi için uygulamayı kullanırken Konum\'a izin verin.';
+
+  @override
+  String get pairingBluetoothOffTitle => 'Bluetooth\'u Aç';
+
+  @override
+  String get pairingBluetoothWaitingTitle => 'Bluetooth bekleniyor';
+
+  @override
+  String get pairingBluetoothUnavailableTitle => 'Bluetooth kullanılamıyor';
+
+  @override
+  String get setupGetOmiDevice => 'Bir Omi Satın Alın';
+
+  @override
+  String get pairingErrorTryAgain => 'Bağlanamadık. Tekrar deneyelim.';
 }

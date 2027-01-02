@@ -13,6 +13,7 @@ from config.policy import BatchUnitPolicy
 from database import batch_pipeline_store as bps
 from tests.unit.test_batch_language_eligibility import admitted, upload
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
+from utils.batch_pipeline import intake_support
 from utils.batch_pipeline import gpu_overflow, intake
 from utils.batch_pipeline import route_selection as rs
 from utils.batch_pipeline import vendor_route_contracts as c
@@ -163,6 +164,7 @@ def test_cohort_is_rechecked_at_the_current_percent(monkeypatch):
         (' FRESH, Deep ', {Priority.FRESH, Priority.DEEP}),
         ('fresh,recent,', {Priority.FRESH}),
         ('recent,unknown', {Priority.FRESH}),
+        ('recent,backlog', {Priority.FRESH}),
     ],
 )
 def test_predecessor_priority_parser(monkeypatch, raw, expected):
@@ -199,7 +201,7 @@ def test_sync_predecessor_route_matrix(
         return saturated
 
     monkeypatch.setattr(gpu_overflow, 'saturated', backlog)
-    route, provider, deferred = intake._select_intake_route(
+    route, provider, deferred = intake_support.select_intake_route(
         SUPPORTED,
         uid=UID,
         byok=False,
@@ -223,10 +225,9 @@ def test_sync_predecessor_route_matrix(
         (SyncLane.FRESH, 0, Priority.FRESH, True, True, True, False),
         (SyncLane.FRESH, 0, Priority.FRESH, True, False, False, False),
         (SyncLane.FRESH, 0, Priority.FRESH, False, True, False, True),
-        pytest.param(SyncLane.FRESH, 3600, Priority.RECENT, True, True, True, False, id='saturated-recent-fresh'),
-        pytest.param(
-            SyncLane.BACKFILL, 86400, Priority.RECENT, True, True, False, True, id='saturated-recent-backfill'
-        ),
+        pytest.param(SyncLane.FRESH, 750, Priority.RECENT, True, True, True, False, id='saturated-recent-fresh'),
+        pytest.param(SyncLane.BACKFILL, 750, Priority.RECENT, True, True, False, True, id='saturated-recent-backfill'),
+        pytest.param(SyncLane.BACKFILL, 86400, Priority.DEEP, True, True, False, False, id='idle-only-backfill'),
     ],
 )
 async def test_sync_predecessor_enqueue_boundary(
@@ -236,6 +237,10 @@ async def test_sync_predecessor_enqueue_boundary(
     monkeypatch.setenv('BATCH_VENDOR_OVERFLOW_PRIORITIES', 'fresh,recent')
     monkeypatch.setenv('BATCH_VENDOR_OVERFLOW_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED', 'true')
+    # upload() decodes one second starting at t=100.
+    monkeypatch.setattr(
+        intake, 'time', SimpleNamespace(time=lambda: 101 + recording_age_seconds, monotonic=intake.time.monotonic)
+    )
     sampled_priorities = []
 
     def backlog(_store, sampled_priority):
@@ -335,7 +340,7 @@ def _overflow(readings, clock):
     """GpuOverflow whose sample returns the next (age, waiting) reading synchronously; age None: empty."""
     samples = []
 
-    def sample(now):
+    def sample(now, cap):
         samples.append(now)
         reading = readings.pop(0)
         if isinstance(reading, Exception):
@@ -363,6 +368,29 @@ def test_hysteresis_enters_at_enter_and_leaves_below_exit():
     overflow, _ = _overflow([(age, BUSY) for age in ages], clock)
     assert _answers(overflow, clock, 6) == [False, True, True, True, False, False]
     assert m.GPU_OVERFLOW_ACTIVE.labels(priority='fresh')._value.get() == 0
+
+
+@pytest.mark.parametrize(
+    'enter,answers',
+    [
+        # Backlog age at each 30 s sample: 500, 700, 1200, 500, 350, 299.
+        (None, [False, False, True, False, False, False]),  # default 1200: on at 1200, off below 600
+        ('600', [False, True, True, True, True, False]),  # served 600: on at 600, off below 300
+    ],
+    ids=['default-1200', 'served-600'],
+)
+def test_the_served_ten_minutes_also_moves_the_saturation_sampler(monkeypatch, enter, answers):
+    """The sampler behind the backend-sync FRESH-lane upload gate and the legacy capacity fallback
+    reads the same setting: at 600 a class reads saturated from a 10-minute backlog (20 before) and
+    stays so until the backlog is under 5 minutes (10 before). The 300-unit gate is unchanged."""
+    if enter is not None:
+        monkeypatch.setenv('BATCH_VENDOR_OVERFLOW_ENTER_SECONDS', enter)
+    clock = Clock()
+    ages = [500.0, 700.0, 1200.0, 500.0, 350.0, 299.0]
+    overflow, _ = _overflow([(age, BUSY) for age in ages], clock)
+    assert _answers(overflow, clock, 6) == answers
+    quiet, _ = _overflow([(5000.0, 299)], Clock())  # fewer than 300 waiting: never saturated
+    assert quiet.saturated() is False
 
 
 def test_stuck_heads_are_not_a_backlog():
@@ -405,13 +433,13 @@ def test_an_unschedulable_read_answers_not_saturated():
     def refuse(fn):
         raise RuntimeError('executor shut down')
 
-    overflow = GpuOverflow(lambda now: (0.0, BUSY), submit=refuse)
+    overflow = GpuOverflow(lambda now, cap: (0.0, BUSY), submit=refuse)
     assert overflow.saturated() is False
 
 
 def test_cold_process_answers_not_saturated_until_the_read_lands():
     pending = []
-    overflow = GpuOverflow(lambda now: (now - 5000.0, BUSY), submit=pending.append)
+    overflow = GpuOverflow(lambda now, cap: (now - 5000.0, BUSY), submit=pending.append)
     assert overflow.saturated() is False
     assert overflow.saturated() is False and len(pending) == 1  # one read in flight, not two
     pending.pop()()
@@ -426,7 +454,7 @@ def test_store_binding_reads_the_fresh_priority_once_per_process(monkeypatch):
             asked.append(('oldest', priority))
             return now - 5000.0
 
-        def ready_for_capacity(self, priority, now):
+        def ready_for_capacity(self, priority, now, cap=None):
             asked.append(('count', priority))
             return BUSY
 
@@ -457,7 +485,7 @@ def test_priority_samplers_have_independent_refresh_hysteresis_and_failures(monk
                 raise reading
             return now - reading[0]
 
-        def ready_for_capacity(self, priority, now):
+        def ready_for_capacity(self, priority, now, cap=None):
             reads.append(('count', priority, now))
             return readings[priority][1]
 
@@ -498,12 +526,16 @@ def test_priority_samplers_have_independent_refresh_hysteresis_and_failures(monk
 
 
 @pytest.mark.parametrize('priority', [-1, 3, 'unknown', None])
-def test_invalid_priority_never_samples_or_creates_metrics(monkeypatch, priority):
+def test_unsupported_overflow_priority_never_samples_or_creates_metrics(monkeypatch, priority):
     monkeypatch.setattr(gpu_overflow, '_submit', lambda fn: pytest.fail('invalid priority sampled'))
-    assert gpu_overflow.saturated(SimpleNamespace(), priority) is False
+    store = SimpleNamespace(oldest_admissible_ready=int, ready_for_capacity=int)
+    assert gpu_overflow.saturated(store, priority) is False
     assert gpu_overflow._overflows == {}
     before = set(m.GPU_OVERFLOW_ACTIVE._metrics)
     m.gpu_overflow(True, 1500.0, priority)
+    diverted = set(m.OVERFLOW_DIVERTED._metrics)
+    m.overflow_diverted('modulate', priority)
+    assert set(m.OVERFLOW_DIVERTED._metrics) == diverted
     assert set(m.GPU_OVERFLOW_ACTIVE._metrics) == before
     assert before <= {('fresh',), ('recent',), ('deep',)}
 
@@ -608,9 +640,11 @@ async def test_intake_never_starts_a_capable_unit_on_a_vendor_for_capacity(monke
     monkeypatch.setattr(intake, 'priority_for', lambda lane, age: priority)
     monkeypatch.setattr(intake.gpu_overflow, 'saturated', lambda *args: pytest.fail('backlog read at admission'))
     decisions, stamps = [], []
-    select, stamp = intake.select_route, intake.route_overflow_language
-    monkeypatch.setattr(intake, 'select_route', lambda *a, **k: decisions.append(select(*a, **k)) or decisions[-1])
-    monkeypatch.setattr(intake, 'route_overflow_language', lambda *a: stamps.append(stamp(*a)) or stamps[-1])
+    select, stamp = intake_support.select_route, intake_support.route_overflow_language
+    monkeypatch.setattr(
+        intake_support, 'select_route', lambda *a, **k: decisions.append(select(*a, **k)) or decisions[-1]
+    )
+    monkeypatch.setattr(intake_support, 'route_overflow_language', lambda *a: stamps.append(stamp(*a)) or stamps[-1])
     response, staged, _ = await upload(
         monkeypatch, user_language='en', single=True, mode='draining', batch_percent=100.0
     )
@@ -623,7 +657,7 @@ async def test_intake_never_starts_a_capable_unit_on_a_vendor_for_capacity(monke
 async def test_intake_never_stamps_while_legacy_is_on(monkeypatch):
     _cohort(monkeypatch)
     monkeypatch.setattr(intake.gpu_overflow, 'saturated', lambda store: False)
-    monkeypatch.setattr(intake, 'route_overflow_language', lambda *a: pytest.fail('stamped with legacy on'))
+    monkeypatch.setattr(intake_support, 'route_overflow_language', lambda *a: pytest.fail('stamped with legacy on'))
     response, staged, _ = await upload(monkeypatch, user_language='en', single=True, mode='on')
     assert admitted(response, staged)
 

@@ -1,14 +1,14 @@
 """Follow-up desync: per-process discovery offset, bounded backoff, kill switch, slots."""
 
 import asyncio
+import hashlib
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from config import reliability_experiments
 from config.batch_pipeline import projection_followup_backoff_seconds, projection_followup_slots
-from database.batch_pipeline_store import PROJECTION_FINISH_STATES, projection_page
+from database.batch_pipeline_store import FirestoreStore, PROJECTION_FINISH_STATES, projection_page
 from utils.batch_pipeline import projection_followup
 from utils.batch_pipeline.projection_followup import BACKOFF_BASE_SECONDS, MAX_FOLLOWUPS, ProjectionFollowups
 
@@ -513,14 +513,13 @@ def test_discovery_interval_knob_parsing(monkeypatch, raw, expected):
     assert projection_followup_discovery_interval_seconds() == expected
 
 
-def pace_300(monkeypatch, how):
-    """A follow-up read paced at 300 s: by the team's setting, or by rule batch_scan_pace (every account)."""
+def paced(monkeypatch, how):
+    """The seconds of a paced follow-up read: 300 by the setting, or the permanent pace without it."""
     if how == 'setting':
         monkeypatch.setenv(INTERVAL_KNOB, '300')
-    else:
-        monkeypatch.delenv(INTERVAL_KNOB, raising=False)
-        key = reliability_experiments.BATCH_SCAN_PACE_FLAG_KEY
-        monkeypatch.setattr(reliability_experiments, '_everyone', lambda name: name == key)
+        return 300.0
+    monkeypatch.delenv(INTERVAL_KNOB, raising=False)
+    return 900.0
 
 
 def _paced_runner(monkeypatch, clock_box):
@@ -572,38 +571,24 @@ def _owed_runner(monkeypatch, clock_box, discovered=()):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('how', ['setting', 'rule'])
-async def test_the_read_is_paced_at_300_s_by_the_setting_or_by_the_rule(monkeypatch, how):
-    pace_300(monkeypatch, how)
+@pytest.mark.parametrize('how', ['setting', 'default'])
+async def test_the_read_is_paced_by_the_setting_or_by_default(monkeypatch, how):
+    interval = paced(monkeypatch, how)
     clock_box = [1000.0]
     followups, reads = _paced_runner(monkeypatch, clock_box)
     await followups.schedule()
-    clock_box[0] = 1299.0
+    clock_box[0] = 1000.0 + interval - 1
     await followups.schedule()
     assert reads == [1000.0]
-    clock_box[0] = 1300.0
+    clock_box[0] = 1000.0 + interval
     await followups.schedule()
-    assert reads == [1000.0, 1300.0]
+    assert reads == [1000.0, 1000.0 + interval]
 
 
 @pytest.mark.asyncio
-async def test_the_per_account_rule_does_not_pace_the_read(monkeypatch):
-    monkeypatch.delenv(INTERVAL_KNOB, raising=False)
-    key = reliability_experiments.COMMIT_WAKE_FLAG_KEY
-    monkeypatch.setattr(reliability_experiments, '_everyone', lambda name: name == key)
-    monkeypatch.setattr(reliability_experiments, '_resolver', lambda name, uid: True)
-    clock_box = [1000.0]
-    followups, reads = _paced_runner(monkeypatch, clock_box)
-    await followups.schedule()
-    clock_box[0] = 1001.0
-    await followups.schedule()
-    assert reads == [1000.0, 1001.0]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('how', ['setting', 'rule'])
+@pytest.mark.parametrize('how', ['setting', 'default'])
 async def test_a_paced_pass_launches_owed_rows_without_a_discovery_read(monkeypatch, how):
-    pace_300(monkeypatch, how)
+    paced(monkeypatch, how)
     clock_box = [1000.0]
     followups, reads, started, release = _owed_runner(monkeypatch, clock_box)
     await followups.schedule()
@@ -631,9 +616,9 @@ async def test_without_pacing_owed_rows_still_join_behind_the_discovered_page(mo
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('how', ['setting', 'rule'])
+@pytest.mark.parametrize('how', ['setting', 'default'])
 async def test_queued_owed_rows_do_not_postpone_a_due_discovery_read(monkeypatch, how):
-    pace_300(monkeypatch, how)
+    interval = paced(monkeypatch, how)
     monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_SLOTS', '1')
     clock_box = [1000.0]
     followups, reads, started, release = _owed_runner(monkeypatch, clock_box)
@@ -645,9 +630,9 @@ async def test_queued_owed_rows_do_not_postpone_a_due_discovery_read(monkeypatch
     clock_box[0] = 1200.0
     await followups.schedule()
     assert reads == [1000.0]  # not due yet, queue untouched
-    clock_box[0] = 1300.0
+    clock_box[0] = 1000.0 + interval
     await followups.schedule()
-    assert reads == [1000.0, 1300.0]  # due: the read runs although owed rows are still queued
+    assert reads == [1000.0, 1000.0 + interval]  # due: the read runs although owed rows are still queued
     assert list(followups.pending) == ['owed-b', 'owed-c']
     release.set()
     for _ in range(4):
@@ -799,3 +784,71 @@ async def test_duplicate_queue_entry_keeps_the_first_wake_until_attempt_entry(mo
     # 'busy' started at once (0 s); 'dup' has one sample, from its first wake through the shared-slot wait.
     assert observed == [0.0, 9.0]
     assert followups.wake_marks == {}
+
+
+class KeyedQuery(ResultQuery):
+    """Also serves the key-ordered random-row read, and refuses it when ``broken``."""
+
+    broken = False
+
+    def where(self, field, op, values):
+        self.by_key = None
+        return super().where(field, op, values)
+
+    def start_at(self, cursor):
+        if set(cursor) != {'__name__'}:
+            return super().start_at(cursor)
+        self.by_key = cursor['__name__']
+        return self
+
+    def stream(self):
+        if self.by_key is None:
+            return super().stream()
+        if self.broken:
+            raise RuntimeError('index')
+        keys = sorted(
+            key for key, row in self.rows.items() if row['projection_state'] in self.states and key >= self.by_key
+        )
+        return [SimpleNamespace(id=key, to_dict=lambda key=key: dict(self.rows[key])) for key in keys[: self.size]]
+
+
+def firestore_runner(rows, monkeypatch, *, now):
+    followups, _ = runner(rows, monkeypatch, fraction=0.5, now=now)
+    query = KeyedQuery(rows)
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    followups.discovery.store = FirestoreStore('batch_pipeline_dev', firestore_client=query)
+    return followups, query
+
+
+def test_short_lived_processes_reach_a_burst_day_as_often_as_a_quiet_one(monkeypatch):
+    """Prod 2026-12-22: 256k open rows from one day, ~10k from the others, ~320 rows read per process life.
+    Rows of the burst day got a twentieth of the attempts, so finished uploads there never closed."""
+    day, rows, bursts = 86400.0, {}, set()
+    for d in range(20):
+        for i in range(2000 if d == 10 else 80):
+            key = hashlib.sha256(f'{d}-{i}'.encode()).hexdigest()
+            rows[key] = {'projection_state': 'persisted', 'committed_at': (d + i / 2000) * day}
+            if d == 10:
+                bursts.add(key)
+    keys = iter(hashlib.sha256(f'process-{n}'.encode()).hexdigest() for n in range(1000))
+    monkeypatch.setattr('database.batch_pipeline_projection_followup_clock.secrets.token_hex', lambda _: next(keys))
+    seen = []
+    for _ in range(200):
+        followups, _ = firestore_runner(rows, monkeypatch, now=20 * day)
+        seen.extend(followups.discovered())  # One page, then the process is replaced.
+    burst = sum(key in bursts for key in seen) / len(bursts)
+    quiet = sum(key not in bursts for key in seen) / (len(rows) - len(bursts))
+    assert burst > quiet / 2, (burst, quiet)
+    assert len(bursts & set(seen)) > 0.9 * len(bursts)
+
+
+def test_no_row_past_the_random_key_keeps_the_time_offset(monkeypatch):
+    followups, _ = firestore_runner(backlog(250), monkeypatch, now=1250.0)
+    monkeypatch.setattr('database.batch_pipeline_projection_followup_clock.secrets.token_hex', lambda _: 'z' * 64)
+    assert followups.discovered()[0] == 'r125'
+
+
+def test_failed_random_row_read_starts_at_the_head(monkeypatch):
+    followups, query = firestore_runner(backlog(10), monkeypatch, now=1010.0)
+    query.broken = True
+    assert followups.discovered()[0] == 'r000'

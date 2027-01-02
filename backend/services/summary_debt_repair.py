@@ -13,6 +13,9 @@ import logging
 from collections import Counter
 from typing import Any, Callable, cast
 
+from utils.observability import batch_rollout
+from utils.observability.queue_flow import record_queue_rows
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 from google.api_core.exceptions import FailedPrecondition
 from config.summary_guarantee import (
@@ -47,7 +50,7 @@ def redrive(client: Any, uid: str, conversation_id: str, *, now: float) -> bool:
     blocked_receipt: Row | None = None
 
     def mutate(document_id: str, operation: Callable[[Row | None], tuple[Row, tuple[Row, bool]]]) -> tuple[Row, bool]:
-        @firestore.transactional
+        @track_queue_transaction(firestore.transactional)
         def commit(transaction: Any) -> tuple[Row, bool]:
             nonlocal admitted, blocked_receipt
             admitted = False
@@ -83,12 +86,16 @@ def redrive(client: Any, uid: str, conversation_id: str, *, now: float) -> bool:
                 return {}, True
             if old and (old.get('lease_until', 0) > now or old.get('summary_seen')):
                 return {}, True
+            batch_source = None
             if old and old.get('summary_blocked_reason') == 'empty_output_exhausted':
                 # The conversation's transactional revision writer reopened its
                 # debt. Its current eligibility is authoritative; reopen the
                 # matching dormant outbox in this same admission transaction.
+                batch_source = batch_rollout.summary_source(old)
                 old = {**old, 'summary_blocked_reason': None, 'summary_empty_failures': 0}
             new, _ = operation(old)
+            if batch_source is not None:
+                new['batch_rollout_engine'], new['batch_rollout_accepted_at'] = batch_source
             # With the age gate off, legacy due-only debt may lack pending
             # metadata. Its existing due time conservatively bounds the wake.
             if max_age_seconds():
@@ -105,12 +112,19 @@ def redrive(client: Any, uid: str, conversation_id: str, *, now: float) -> bool:
             new['summary_repair'] = True
             new['summary_expected_revision'] = row.get('sync_content_revision')
             if expired(new, row.get('created_at'), now=now):
+                if not old or reprocess.flow_state(old) == 'receipt':
+                    stage_queue_rows(transaction, 'enrichment_outbox', 'in')
+                if not old or reprocess.flow_state(old) != 'held':
+                    stage_queue_rows(transaction, 'enrichment_outbox', 'parked')
                 transaction.set(outbox, park_row(new, now=now))
                 return {}, True
             # A repair wake must not invalidate an earlier delivery still
             # waiting for capacity. Leases and the conversation owner fence
             # duplicates; later revisions rotate the token as before.
             new.update(wake_generation=new.get('wake_generation', 0) + 1, task_due_at=now)
+            event = reprocess.flow_event(reprocess.flow_state(old), new)
+            if event is not None:
+                stage_queue_rows(transaction, 'enrichment_outbox', event)
             transaction.set(outbox, new)
             admitted = True
             return {**new, '_wake': True}, False
@@ -256,6 +270,8 @@ def tick(*, now: float | None = None, client: Any = None) -> dict[str, int]:
                 owner_attempts[parts[1]] = owner_attempts.get(parts[1], 0) + 1
                 try:
                     admitted = int(redrive(client, parts[1], parts[3], now=current))
+                    if not admitted:
+                        record_queue_rows('summary_debt', 'noop')
                     observed[DiscoveryOutcome.ADMITTED if admitted else DiscoveryOutcome.NOT_ADMITTED] += 1
                     counts['admitted'] += admitted
                     if phase == 'near_expiry':

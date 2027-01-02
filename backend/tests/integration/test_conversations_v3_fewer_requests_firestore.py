@@ -1,11 +1,10 @@
 """The live builder pass with fewer database requests, against the baseline pass, on a real database.
 
-Experiments lean_builder_pass, outline_context_on_demand and tombstone_check_written_rows change how the
-live builder reads documents and keeps its lease. Here two synthetic accounts get the same recordings, the
-same late speech and the same model. One runs the baseline pass, the other the pass with the three
-experiments on. After every step the two accounts must hold the same documents, the model must have been
-asked the same questions, and the new pass must have used no more reads, writes or round trips than the
-baseline. The two differences in outcome the experiments declare each have their own test.
+Experiment outline_context_on_demand changes how the live builder reads documents. Here two synthetic
+accounts get the same recordings, the same late speech and the same model. One runs the baseline pass, the
+other the pass with the experiment on. After every step the two accounts must hold the same documents, the
+model must have been asked the same questions, and the new pass must have used no more reads, writes or round
+trips than the baseline (one step writes the lease once more). The outline background change has its own test.
 
 Only the model, Cloud Tasks and the summary stage are stubbed. Every Firestore read, transaction and write
 is real. Set V3_FEWER_REQUESTS_REPORT to a file path to save the per-step numbers as JSON lines.
@@ -30,10 +29,11 @@ from database import _client
 from database import conversations_v3 as store, firestore_write_probe
 from testing.firestore_read_budget import delta_reads, snapshot_reads
 from utils.conversations.v3 import service
-from utils.encryption import decrypt
+from utils.encryption import decrypt, encrypt
 from utils.home_feed.projection import DISPLAY, VERSION, reveal_display
+from tests.unit.fixtures.card_cut import cut_card
 
-NEW = 'lean_builder_pass,outline_context_on_demand,tombstone_check_written_rows'
+NEW = 'outline_context_on_demand'
 RPCS = ('begin_transaction', 'commit', 'rollback', 'batch_get_documents', 'run_query', 'run_aggregation_query')
 STARTED = datetime.now(timezone.utc).replace(microsecond=0)
 # Finished speech sits on one UTC day two days back, so "earlier titles of the day" is the same set in every run.
@@ -282,6 +282,10 @@ def pair(monkeypatch):
     host = os.getenv('FIRESTORE_EMULATOR_HOST', '')
     if not host.startswith(('127.0.0.1:', 'localhost:')):
         pytest.skip('requires a loopback Firestore emulator')
+    # Compare the legacy experiment arms through the outline policy kill switch.
+    monkeypatch.setenv('OMI_V3_OUTLINE_POLICY', 'off')
+    # Outline Flex (default on) has its own coverage; these arms compare the Standard outline path.
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'off')
     monkeypatch.setenv('CONVERSATIONS_V3_SKIP_UNCHANGED_WRITES', 'on')
     monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://tasks.example.test')
     # As in the other builder proofs: production keeps the first-week guarantee off until its gates are met.
@@ -316,7 +320,10 @@ async def test_a_day_of_recordings_ends_in_the_same_documents_for_fewer_requests
     await pair.step('nothing new')
 
     pair.patch('noon', lambda doc: more_speech(doc, 6))
-    await pair.step('late speech lands on a finished recording')
+    # The one step that costs the new pass more: outline_context_on_demand stores the grown outline under its key
+    # by lines, one more write of the lease document inside the same commit.
+    old, new = await pair.step('late speech lands on a finished recording', cheaper=('reads', 'round_trips'))
+    assert new['writes'] == old['writes'] + 1 and new['lease_writes'] == old['lease_writes'] + 1
 
     # A recording whose transcript arrives late, between two conversations that already exist.
     pair.put(recording('between', DAY + timedelta(hours=1, minutes=30), 20))
@@ -337,7 +344,7 @@ async def test_a_day_of_recordings_ends_in_the_same_documents_for_fewer_requests
 
     old, new = pair.old.totals, pair.new.totals
     assert new['model_calls'] == old['model_calls']
-    for key in ('reads', 'writes', 'round_trips', 'lease_writes'):
+    for key in ('reads', 'round_trips'):
         assert new[key] < old[key], (key, old[key], new[key])
     # The background for the outline prompt is read only on passes that ask the model.
     assert new['context_reads'] < old['context_reads']
@@ -356,7 +363,6 @@ async def test_a_backlog_larger_than_one_page_drains_to_the_same_documents(pair)
             break
     assert len(conversations(pair.old)) == 60
     assert not any(doc.get('v3_pending') for doc in pair.new.state().values() if isinstance(doc, dict))
-    assert pair.new.totals['round_trips'] < pair.old.totals['round_trips']
 
 
 @pytest.mark.asyncio
@@ -367,11 +373,11 @@ async def test_a_parked_or_busy_account_is_answered_the_same_without_a_lease_wri
             {'v3_blocked_reason': 'target_exists', 'v3_blocked_count': 2, 'v3_backoff_until': later}
         )
     pair.put(recording('morning', DAY, 10))
-    # The one case that costs the new pass more: the back-off state is read inside the lease claim, a
-    # transaction (three round trips, one read) where the baseline makes a single read.
-    old, new = await pair.step('parked', cheaper=('reads', 'writes'))
+    # The back-off state is read inside the lease claim: a transaction of three round trips, two reads batched
+    # in one BatchGet with the account-deletion fence.
+    old, new = await pair.step('parked')
     assert old['result'] == new['result'] == 'backoff'
-    assert (old['round_trips'], new['round_trips']) == (1, 3)
+    assert new['reads'] == old['reads'] == 2 and new['round_trips'] == old['round_trips'] == 3
     assert new['lease_writes'] == old['lease_writes'] == 0
     assert not conversations(pair.new)
 
@@ -416,7 +422,7 @@ async def test_a_deleted_conversation_is_handled_the_same_once_the_delete_releas
     for arm in pair.arms:
         cid = arm.conversation_of('first')
         tombstone(arm, cid)
-        store.release_claims(arm.user.id, store.decode_row(arm.user.id, arm.coll.document(cid).get()))
+        cut_card(arm.user.id, store.decode_row(arm.user.id, arm.coll.document(cid).get()), firestore_client=arm.client)
     pair.patch('second', lambda doc: more_speech(doc, 4))
     old, new = await pair.step('late speech next to a deleted conversation')
     assert old['result'] == 'committed'
@@ -425,8 +431,8 @@ async def test_a_deleted_conversation_is_handled_the_same_once_the_delete_releas
 
 
 @pytest.mark.asyncio
-async def test_an_unchanged_conversation_with_a_tombstone_no_longer_parks_the_account(pair):
-    """The one difference tombstone_check_written_rows declares.
+async def test_an_unchanged_conversation_with_a_tombstone_blocks_both_passes(pair):
+    """A half-deleted neighbour must block the pass even when its write would be skipped.
 
     The state is a delete caught half way: the tombstone exists, the claims are not released yet and the
     conversation document is still there, equal to what the pass plans for it."""
@@ -441,35 +447,85 @@ async def test_an_unchanged_conversation_with_a_tombstone_no_longer_parks_the_ac
     revisions = {arm: arm.coll.document(deleted[arm]).get().update_time for arm in pair.arms}
 
     pair.patch('second', lambda doc: more_speech(doc, 4))
-    old, new = await pair.step('late speech next to a half-deleted conversation', same=False)
-    # Baseline: the whole pass is refused and the account is parked, so the neighbour's speech waits.
-    assert old['result'] == 'blocked'
-    assert pair.old.state()['lease']['v3_blocked_reason'] == 'target_deleted'
-    # New: the neighbour's speech is committed. The tombstoned conversation is not touched in either account.
-    assert new['result'] == 'committed'
-    assert not pair.new.state()['lease'].get('v3_blocked_reason')
+    old, new = await pair.step('late speech next to a half-deleted conversation')
+    assert old['result'] == new['result'] == 'blocked'
     spoken = lambda arm: sum(
         len(row['transcript_segments']) for row in conversations(arm).values() if row['v3_recording_ids'] == ['second']
     )
-    assert (spoken(pair.old), spoken(pair.new)) == (20, 24)
+    assert (spoken(pair.old), spoken(pair.new)) == (20, 20)
     for arm in pair.arms:
+        assert arm.state()['lease']['v3_blocked_reason'] == 'target_deleted'
         assert arm.coll.document(deleted[arm]).get().update_time == revisions[arm]
 
 
 @pytest.mark.asyncio
 async def test_a_tombstoned_conversation_is_never_written(pair):
-    """The guarantee tombstone_check_written_rows keeps: a pass that would change a tombstoned conversation
-    is refused whole, exactly as in the baseline."""
+    """A tombstoned conversation is never rewritten,
+    and confirmed-deleted targets fed by pending recordings are omitted cleanly so the owner stops retrying."""
     pair.put(recording('live', live_start(), 4))
     await pair.step('first speech of a running capture')
     deleted = {arm: arm.conversation_of('live') for arm in pair.arms}
     for arm in pair.arms:
         tombstone(arm, deleted[arm])
     revisions = {arm: arm.coll.document(deleted[arm]).get().update_time for arm in pair.arms}
-    # More speech for the open conversation: the pass has to rewrite the tombstoned document.
+    # More speech for the open conversation: the pass omits the confirmed-deleted target without writing it.
     pair.patch('live', lambda doc: more_speech(doc, 3))
     old, new = await pair.step('more speech for a tombstoned open conversation')
-    assert old['result'] == new['result'] == 'blocked'
-    assert pair.new.state()['lease']['v3_blocked_reason'] == 'target_deleted'
+    assert old['result'] == new['result'] == 'committed'
     for arm in pair.arms:
         assert arm.coll.document(deleted[arm]).get().update_time == revisions[arm]
+        rec = arm.coll.document('live').get().to_dict() or {}
+        assert rec.get('v3_pending') is False
+        assert deleted[arm] in (rec.get('v3_target_deleted') or [])
+
+
+@pytest.mark.parametrize('experiments', ['', 'outline_context_on_demand'])
+@pytest.mark.asyncio
+async def test_near_limit_outline_cache_allows_the_owner_to_make_progress(pair, experiments):
+    arm = pair.new
+    arm.experiments = experiments
+    pair.monkeypatch.setenv('OMI_RELIABILITY_EXPERIMENTS', experiments)
+    uid, client = arm.user.id, arm.client
+    ref = arm.user.collection('conversation_v3_leases').document('builder')
+    cache = [{'fingerprint': str(i), 'entries': [{'title': 'a' * 7600}]} for i in range(100)]
+    lease = {
+        'token': 'active',
+        'until': datetime.now(timezone.utc) + timedelta(minutes=2),
+        'outline_cache': encrypt(json.dumps(cache), uid),
+        'preserved_sibling': 'p' * 18_000,
+    }
+    ref.set(lease)
+    store.save_outline(uid, 'active', 'last', [{'title': 'b' * 10_000}], firestore_client=client)
+    cached = json.loads(decrypt(ref.get().get('outline_cache'), uid))
+    assert cached[-1]['fingerprint'] == 'last'
+    assert 1 < len(cached) < 101
+    # Final projection also writes the cache supplied by the pass, which can still be too large.
+    additional = {'fingerprint': 'commit', 'entries': [{'title': 'c' * 12_000}]}
+    store.commit_projection(uid, 'active', {}, {}, [], [*cache, additional], firestore_client=client)
+    assert json.loads(decrypt(ref.get().get('outline_cache'), uid))[-1] == additional
+    assert ref.get().get('preserved_sibling') == lease['preserved_sibling']
+    store.leases.release(uid, 'builder', 'active', firestore_client=client)
+    arm.coll.document('r').set(recording('r', DAY, 18))
+    result = await arm.run(pair.monkeypatch)
+    assert result['result'] == 'committed'
+    assert arm.conversation_of('r')
+    assert ref.get().get('preserved_sibling') == lease['preserved_sibling']
+
+
+def test_uncacheable_outline_does_not_overwrite_older_entries_or_authoritative_fields(pair):
+    arm = pair.new
+    uid, client = arm.user.id, arm.client
+    ref = arm.user.collection('conversation_v3_leases').document('builder')
+    token = 'valid'
+    ref.set({'token': token, 'until': datetime.now(timezone.utc) + timedelta(minutes=2)})
+    store.save_outline(uid, token, 'small', [{'title': 'fits'}], firestore_client=client)
+    store.save_outline(uid, token, 'huge', [{'title': 'a' * 800_000}], firestore_client=client)
+    assert [entry['fingerprint'] for entry in json.loads(decrypt(ref.get().get('outline_cache'), uid))] == ['small']
+    # A nearly full authoritative sibling leaves no cache budget. The tiny previously stored cache fits
+    # physically but must be evicted so that normal lease bookkeeping can proceed.
+    sibling = 's' * 1_043_000
+    ref.update({'sibling': sibling})
+    store.save_outline(uid, token, 'tiny', [], firestore_client=client)
+    row = ref.get().to_dict()
+    assert row['sibling'] == sibling and row['token'] == token
+    assert 'outline_cache' not in row

@@ -52,7 +52,10 @@ void main() {
       final size = await request.fold<int>(0, (total, bytes) => total + bytes.length);
       final r = request.response;
       r.headers.contentType = ContentType.json;
-      if (request.uri.path.endsWith('/sync-capture-manifest')) {
+      if (request.headers.value('X-Omi-Wal-Receipt') == 'lookup') {
+        calls.add('receipt');
+        r.statusCode = 204; // Older server does not recognize receipt recovery.
+      } else if (request.uri.path.endsWith('/sync-capture-manifest')) {
         calls.add('manifest');
         if (invite && request.headers.value('X-Omi-Wal-Retry') == handle) {
           r.headers.set('X-Omi-Wal-Retry', 'check');
@@ -76,7 +79,7 @@ void main() {
           r.headers.set('X-Omi-Wal-Retry', handle);
         }
         r.write(switch (uploadStatus) {
-          200 => '{"new_memories":[],"updated_memories":[]}',
+          200 => '{"audio_disposition":"covered","new_memories":[],"updated_memories":[]}',
           202 => '{"job_id":"queued-job","status":"queued","total_files":1,"total_segments":1,"poll_after_ms":20000}',
           _ => pending,
         });

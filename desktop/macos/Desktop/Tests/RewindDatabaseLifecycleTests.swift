@@ -106,6 +106,23 @@ final class RewindDatabaseLifecycleTests: XCTestCase {
     XCTAssertTrue(FileManager.default.fileExists(atPath: legacyDatabase.path))
   }
 
+  func testLegacyMigrationReadsOnlyThePreAccountRootAndOnlyForASignedInAccount() throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("rewind-legacy-source-\(UUID().uuidString)", isDirectory: true)
+    let unowned = root.appendingPathComponent("users/anonymous", isDirectory: true)
+    try FileManager.default.createDirectory(at: unowned, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try Data("db".utf8).write(to: unowned.appendingPathComponent("omi.db"))
+
+    XCTAssertNil(
+      RewindDatabase.legacyMigrationSource(omiDir: root, targetUserId: "signed-in"),
+      "data with no known owner stays where it is")
+
+    try Data("db".utf8).write(to: root.appendingPathComponent("omi.db"))
+    XCTAssertEqual(RewindDatabase.legacyMigrationSource(omiDir: root, targetUserId: "signed-in"), root)
+    XCTAssertNil(RewindDatabase.legacyMigrationSource(omiDir: root, targetUserId: "anonymous"))
+  }
+
   func testCloseClearsRunningFlag() async throws {
     let testUserId = "rewind-db-lifecycle-\(UUID().uuidString)"
     let applicationSupportDirectory = try XCTUnwrap(

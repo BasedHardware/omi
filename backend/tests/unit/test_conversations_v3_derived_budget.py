@@ -11,7 +11,7 @@ from database.firestore_transaction_retry import FirestoreContentionExhausted
 from utils.conversations.v3 import Conflict, UnlockedPage, planner, service, triggers
 from tests.unit.test_conversations_v3_claim_growth import T0, UID, path, strict  # noqa: F401
 from tests.unit.test_conversations_v3_lock_timing import _locked_pair
-from tests.unit.test_conversations_v3_review import AT, MemoryQuery, builder, source  # noqa: F401
+from tests.unit.test_conversations_v3_review import AT, MemoryQuery, builder, free_claim, source  # noqa: F401
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 
 C = '/users/u/conversations/'
@@ -290,7 +290,9 @@ async def test_large_pending_backlog_commits_oldest_complete_slice(strict, monke
     monkeypatch.setattr(store, 'DERIVED_LIMIT', 12)
 
     async def run_fixture(_, fn, *args, **kwargs):
-        if fn in (store.mark_bounded_attempt, store.clear_terminal_pending):
+        if fn is store.clear_terminal_pending:
+            return None, None
+        if fn is store.mark_bounded_attempt:
             return None  # the lease marker is covered by test_early_attempt_is_spent_under_the_lease_before_work
         return fn(*args, firestore_client=client, **kwargs)
 
@@ -299,7 +301,7 @@ async def test_large_pending_backlog_commits_oldest_complete_slice(strict, monke
         with pytest.raises(Conflict, match='v3_derived_budget'):
             store.load('u', firestore_client=client)
     with caplog.at_level('INFO'):
-        recordings, existing, _, limit = await service._load_live_batch('u', 'token', 'v3_derived_budget')
+        recordings, existing, _, limit = await service._load_live_batch('u', 'token', 'v3_derived_budget', lease_row={})
     assert list(recordings) == [f'r{i}' for i in range(8)]
     assert set(existing) == {f'd{i}' for i in range(8)}
     assert 'event=v3_bounded_pending pending_limit=8' in caplog.messages
@@ -409,7 +411,7 @@ async def test_terminal_marker_clears_before_unlocked_index_overflow(strict, mon
 
     monkeypatch.setattr(service, 'run_blocking', run_fixture)
     with pytest.raises(Conflict, match='v3_derived_budget'):
-        await service._load_live_batch(UID, token, None)
+        await service._load_live_batch(UID, token, None, lease_row=before)
     assert strict.rows[path('r')] == {**raw, 'v3_pending': False, 'v3_pending_since': None}
     assert held.get().to_dict() == before
 
@@ -418,18 +420,18 @@ async def test_terminal_marker_clears_before_unlocked_index_overflow(strict, mon
 def test_terminal_cleanup_checks_transactional_deletion_marker(strict, monkeypatch, wipe_status):
     raw = source('r', discarded=True, v3_pending_since=AT)
     strict.rows[path('r')] = raw.copy()
-    strict.rows[(ACCOUNT_DELETION_COLLECTION, UID)] = {'wipe_status': wipe_status}
     token = leases.acquire(UID, 'builder', firestore_client=strict)
+    strict.rows[(ACCOUNT_DELETION_COLLECTION, UID)] = {'wipe_status': wipe_status}
     query = store._oldest_pending
     coll = f'/users/{UID}/conversations'
     monkeypatch.setattr(store, '_oldest_pending', lambda _, limit: query(MemoryQuery({coll + '/r': raw}, coll), limit))
 
     if wipe_status == 'pending':
         with pytest.raises(Conflict, match='account_deletion'):
-            store.clear_terminal_pending(UID, token, firestore_client=strict)
+            store.clear_terminal_pending(UID, token, lease_row={}, firestore_client=strict)
         assert strict.rows[path('r')] == raw
     else:
-        store.clear_terminal_pending(UID, token, firestore_client=strict)
+        store.clear_terminal_pending(UID, token, lease_row={}, firestore_client=strict)
         assert strict.rows[path('r')] == {**raw, 'v3_pending': False, 'v3_pending_since': None}
 
 
@@ -448,9 +450,9 @@ def test_terminal_cleanup_rechecks_the_recording_and_lease(strict, monkeypatch, 
     monkeypatch.setattr(store, '_oldest_pending', lambda _, limit: query(MemoryQuery({coll + '/r': raw}, coll), limit))
     if moved == 'lease':
         with pytest.raises(Conflict, match='lease_lost'):
-            store.clear_terminal_pending(UID, 'stale-token', firestore_client=strict)
+            store.clear_terminal_pending(UID, 'stale-token', lease_row={}, firestore_client=strict)
     else:
-        store.clear_terminal_pending(UID, token, firestore_client=strict)
+        store.clear_terminal_pending(UID, token, lease_row={}, firestore_client=strict)
     assert strict.rows[path('r')] == current
 
 
@@ -505,7 +507,7 @@ async def test_bounded_loader_only_shrinks_budget_failures(monkeypatch, parked, 
             marked.append(args)
             return
         if fn is store.clear_terminal_pending:
-            return remembered
+            return remembered, None
         attempted.append(kwargs.get('pending_limit', 32))
         if error and len(attempted) == 1:
             raise Conflict(error)
@@ -514,9 +516,9 @@ async def test_bounded_loader_only_shrinks_budget_failures(monkeypatch, parked, 
     monkeypatch.setattr(service, 'run_blocking', run_fixture)
     if error == 'account_deletion':
         with pytest.raises(Conflict, match=error):
-            await service._load_live_batch('u', 'token', parked)
+            await service._load_live_batch('u', 'token', parked, lease_row={})
     else:
-        assert await service._load_live_batch('u', 'token', parked) == ({}, {}, [], sizes[-1])
+        assert await service._load_live_batch('u', 'token', parked, lease_row={}) == ({}, {}, [], sizes[-1])
     assert attempted == sizes
     assert renewals == [('u', 'builder', 'token')] * (len(sizes) - 1)
     assert marked == ([('u', 'token')] if parked else [])
@@ -691,7 +693,9 @@ async def test_seed_lanes_that_overflow_together_each_advance_on_successive_pass
     monkeypatch.setattr(store, 'DERIVED_LIMIT', 2)  # Each lane's closure fits alone; together they overflow.
 
     async def run_fixture(_, fn, *args, **kwargs):
-        if fn in (store.mark_bounded_attempt, store.clear_terminal_pending, leases.renew):
+        if fn is store.clear_terminal_pending:
+            return None, None
+        if fn in (store.mark_bounded_attempt, leases.renew):
             return None
         return fn(*args, firestore_client=client, **kwargs)
 
@@ -703,7 +707,9 @@ async def test_seed_lanes_that_overflow_together_each_advance_on_successive_pass
             service, 'datetime', type('Clock', (datetime,), {'now': staticmethod(lambda tz=None: clock)})
         )
         page = store.UnlockedPage()
-        recordings, existing, _, limit = await service._load_live_batch('u', 'token', None, page)
+        recordings, existing, _, limit = await service._load_live_batch(
+            'u', 'token', None, page, lease_row=rows.get('/users/u/conversation_v3_leases/builder', {})
+        )
         loaded.append((set(recordings), set(existing), page.remaining, limit))
     assert loaded[0] == ({'rp'}, {'p1', 'p2'}, {'u'}, 1)  # The unvisited window stays owed to a later pass.
     assert loaded[1] == ({'ru'}, {'u'}, frozenset(), None)  # An unlocked-only pass leaves the remembered page alone.
@@ -729,7 +735,9 @@ async def test_an_empty_seed_lane_does_not_clear_the_other_lanes_overflow(monkey
     monkeypatch.setattr(store, 'DERIVED_LIMIT', 2)
 
     async def run_fixture(_, fn, *args, **kwargs):
-        if fn in (store.mark_bounded_attempt, store.clear_terminal_pending, leases.renew):
+        if fn is store.clear_terminal_pending:
+            return None, None
+        if fn in (store.mark_bounded_attempt, leases.renew):
             return None
         return fn(*args, firestore_client=client, **kwargs)
 
@@ -737,15 +745,20 @@ async def test_an_empty_seed_lane_does_not_clear_the_other_lanes_overflow(monkey
     monkeypatch.setattr(service, 'run_blocking', run_fixture)
     monkeypatch.setattr(service, 'datetime', type('Clock', (datetime,), {'now': staticmethod(lambda tz=None: clock)}))
     with pytest.raises(Conflict, match='v3_derived_budget'):  # Parks instead of an empty successful pass.
-        await service._load_live_batch('u', 'token', None, store.UnlockedPage())
+        await service._load_live_batch(
+            'u', 'token', None, store.UnlockedPage(), lease_row=rows.get('/users/u/conversation_v3_leases/builder', {})
+        )
 
 
 @pytest.mark.asyncio
-async def test_unvisited_unlocked_wake_is_independent_of_pending_seeds(monkeypatch):
+@pytest.mark.parametrize('coalesce, name', [('off', {'wake_key': 'pass-token'}), ('on', {'continuation': 'unvisited'})])
+async def test_unvisited_unlocked_wake_is_independent_of_pending_seeds(monkeypatch, coalesce, name):
     calls = []
+    # SCA-6050 Phase 1 (C3): CONVERSATIONS_V3_WAKE_COALESCE=on names it by owner and minute, unset/off by token.
+    monkeypatch.setenv('CONVERSATIONS_V3_WAKE_COALESCE', coalesce)
 
-    async def run_fixture(_, fn, uid, *, at, wake_key):
-        assert fn is service.enqueue and wake_key == 'pass-token'
+    async def run_fixture(_, fn, uid, *, source, at, **named):
+        assert fn is service.enqueue and named == name and source == 'self_unvisited'
         calls.append((uid, at))
 
     monkeypatch.setattr(service, 'run_blocking', run_fixture)
@@ -757,8 +770,10 @@ async def test_unvisited_unlocked_wake_is_independent_of_pending_seeds(monkeypat
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('coalesce', ['off', 'on'])
 @pytest.mark.parametrize('outlasts_wake', [False, True])
-async def test_reconcile_wakes_unvisited_unlocked_windows_once_per_pass(builder, monkeypatch, outlasts_wake):
+async def test_reconcile_wakes_unvisited_unlocked_windows_once_per_pass(builder, monkeypatch, outlasts_wake, coalesce):
+    monkeypatch.setenv('CONVERSATIONS_V3_WAKE_COALESCE', coalesce)
     _window, existing, recordings = _locked_pair(datetime.now(timezone.utc) - timedelta(hours=2))
     monkeypatch.setenv('CONVERSATIONS_V3_LOCK_SECONDS', '3600')
     recordings['r'].update(recording=True, status='completed', v3_pending=True)
@@ -786,7 +801,7 @@ async def test_reconcile_wakes_unvisited_unlocked_windows_once_per_pass(builder,
     monkeypatch.setattr(triggers, 'enqueue_named_task', lambda queue, url, task_id, *a, **kw: names.append(task_id))
 
     def wake(uid, **kw):
-        if kw.get('wake_key'):
+        if kw.get('wake_key') or kw.get('continuation') == 'unvisited':
             wakes.append(kw['at'])
             triggers.enqueue(uid, **kw)
 
@@ -820,7 +835,9 @@ async def test_parked_paged_pass_wakes_its_unvisited_windows_after_the_backoff(b
     monkeypatch.setattr(store, 'record_blocked', lambda *a, **kw: parked.append(a))
     monkeypatch.setattr(store, 'backoff_state', lambda *a: (until if parked else None, None))
     monkeypatch.setattr(service, '_drain_blocked', AsyncMock())
-    monkeypatch.setattr(service, 'enqueue', lambda uid, **kw: kw.get('wake_key') and wakes.append(kw['at']))
+    monkeypatch.setattr(
+        service, 'enqueue', lambda uid, **kw: (kw.get('wake_key') or kw.get('continuation')) and wakes.append(kw['at'])
+    )
     assert await service.reconcile('synthetic') == 'blocked'
     # The pre-commit continuation lands inside the backoff; a second wake follows its end.
     assert len(wakes) == 2 and wakes[0] < until < wakes[1] <= until + timedelta(seconds=5)
@@ -831,9 +848,13 @@ def test_unlocked_continuation_is_not_swallowed_by_an_earlier_same_minute_wake(m
     monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://test.invalid')
     monkeypatch.setattr(triggers, 'enqueue_named_task', lambda queue, url, task_id, *a, **kw: names.append(task_id))
     minute = AT + timedelta(minutes=1)
-    triggers.enqueue('u', at=minute)  # An earlier wake: it can run busy under this pass's lease and be consumed.
-    triggers.enqueue('u', at=minute + timedelta(seconds=20), wake_key='pass-token')
-    triggers.enqueue('u', at=minute + timedelta(seconds=40), wake_key='pass-token')  # Same pass stays idempotent.
+    triggers.enqueue(
+        'u', source='self_tail', at=minute
+    )  # An earlier wake: it can run busy under this pass's lease and be consumed.
+    triggers.enqueue('u', source='self_unvisited', at=minute + timedelta(seconds=20), wake_key='pass-token')
+    triggers.enqueue(
+        'u', source='self_unvisited', at=minute + timedelta(seconds=40), wake_key='pass-token'
+    )  # Same pass stays idempotent.
     assert names[0] != names[1] == names[2]
 
 
@@ -1195,18 +1216,20 @@ async def test_a_parked_owner_with_a_fragmented_recording_loads_within_the_allow
     client, attempted = MemoryQuery(fragmented(30)), []
 
     async def run_fixture(_, fn, *args, **kwargs):
-        if fn in (leases.renew, store.mark_bounded_attempt, store.clear_terminal_pending):
+        if fn is store.clear_terminal_pending:
+            return None, None
+        if fn in (leases.renew, store.mark_bounded_attempt):
             return None
         attempted.append(kwargs.get('pending_limit', 32))
         return fn(*args, **kwargs, firestore_client=client)
 
     monkeypatch.setattr(service, 'run_blocking', run_fixture)
     if allowed:
-        recordings, existing, _, size = await service._load_live_batch('u', 'token', 'v3_derived_budget')
+        recordings, existing, _, size = await service._load_live_batch('u', 'token', 'v3_derived_budget', lease_row={})
         assert set(recordings) == {'r'} and len(existing) == 30 and size == 8
     else:
         with pytest.raises(Conflict, match='v3_derived_budget'):
-            await service._load_live_batch('u', 'token', 'v3_derived_budget')
+            await service._load_live_batch('u', 'token', 'v3_derived_budget', lease_row={})
     assert attempted == sizes
 
 
@@ -1520,7 +1543,7 @@ def batch_cap_pass(builder, monkeypatch, *, fits_at, parked=None, pending=32, un
 
     monkeypatch.setattr(store, 'load', load)
     monkeypatch.setattr(service, '_commit', commit)
-    monkeypatch.setattr(store, 'backoff_state', lambda *a: (None, parked))
+    monkeypatch.setattr(leases, 'acquire_observed', free_claim({'v3_blocked_reason': parked}))
     monkeypatch.setattr(store, 'mark_bounded_attempt', lambda *a, **kw: None)
     monkeypatch.setattr(store, 'record_blocked', lambda uid, token, reason, **kw: parks.append(reason))
     monkeypatch.setattr(service, '_drain_blocked', AsyncMock())
@@ -1638,7 +1661,7 @@ async def test_a_cap_retry_runs_after_the_early_attempt_restores_the_parks_backo
     # F1: a legacy park still in its backoff gets one early attempt; mark_bounded_attempt spends it, which makes the
     # real backoff_state answer the future backoff again. The smaller-seed retry must still run its load.
     loads, commits, parks = batch_cap_pass(builder, monkeypatch, fits_at=1)
-    monkeypatch.setattr(store, 'backoff_state', REAL_BACKOFF_STATE)
+    monkeypatch.setattr(leases, 'acquire_observed', free_claim(lambda: lease_doc(strict)))
     monkeypatch.setattr(store, 'mark_bounded_attempt', REAL_MARK_BOUNDED_ATTEMPT)
     parked_builder_lease(
         strict,
@@ -1656,7 +1679,7 @@ async def test_a_cap_retry_runs_after_the_early_attempt_restores_the_parks_backo
 @pytest.mark.asyncio
 async def test_an_ordinary_pass_in_backoff_still_waits(builder, strict, monkeypatch):
     loads, _, _ = batch_cap_pass(builder, monkeypatch, fits_at=1)
-    monkeypatch.setattr(store, 'backoff_state', REAL_BACKOFF_STATE)
+    monkeypatch.setattr(leases, 'acquire_observed', free_claim(lambda: lease_doc(strict)))
     parked_builder_lease(
         strict,
         v3_blocked_reason='v3_derived_budget',
@@ -1913,3 +1936,46 @@ def test_an_on_open_allowance_load_at_the_source_limit_reads_each_seed_once(monk
     recordings, existing, _ = store.load('u', conversation_id='open', firestore_client=MemoryQuery(on_open(3)))
     assert sorted(recordings) == ['r0', 'r1', 'r2'] and 'open' in existing
     assert gets == ['r0', 'r1', 'r2']  # the repeated id is read once, and no seed past the bound
+
+
+@pytest.mark.parametrize('batched', [False, True])
+def test_reconcile_reuses_full_lookahead_snapshot_as_linked_source(monkeypatch, batched):
+    from types import SimpleNamespace
+
+    from database.firestore_read_origin import bind_read_scope, reset_read_scope
+
+    rows = neighbours()
+    rows[C + 'q'].update(v3_pending=True, v3_pending_since=AT)
+    rows[C + 'dp']['v3_recording_ids'].append('q')
+    # The terminal scan read both rows, but a bounded load seeds only p.
+    client = MemoryQuery(rows)
+    scanned = store.PendingPage([client.copy(path=C + rid).get() for rid in ('p', 'q')], complete=True)
+
+    def load():
+        return store.load('u', pending_limit=1, pending_page=scanned, batch_gets=batched, firestore_client=client)
+
+    point_reads = []
+    original_get = MemoryQuery.get
+
+    def count(self, **options):
+        if self.path == C + 'q':
+            point_reads.append(self.path)
+        snapshot = original_get(self, **options)
+        # BatchGet correlates unordered results by DocumentReference.id.
+        snapshot.reference.id = snapshot.id
+        return snapshot
+
+    monkeypatch.setattr(MemoryQuery, 'get', count)
+    scope = bind_read_scope({'type': 'http', 'route': SimpleNamespace(path='/v1/conversations-v3/reconcile')})
+    try:
+        monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"conversation_reconcile_snapshot_reuse":0}')
+        before = load()
+        legacy_reads = len(point_reads)
+        point_reads.clear()
+        monkeypatch.delenv('FIRESTORE_READ_LEVERS', raising=False)
+        after = load()
+        assert after == before
+        assert 'q' in after[0]
+        assert len(point_reads) == legacy_reads - 1
+    finally:
+        reset_read_scope(scope)

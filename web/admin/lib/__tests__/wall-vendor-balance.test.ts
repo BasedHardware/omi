@@ -1,12 +1,11 @@
-import { BigQueryDate } from "@google-cloud/bigquery";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
-  query: vi.fn(),
+  createJob: vi.fn(),
 }));
 
 vi.mock("@/lib/services/gcp-billing", () => ({
-  getGcpBillingClient: () => ({ query: state.query }),
+  getGcpBillingClient: () => ({ createJob: state.createJob }),
 }));
 
 import {
@@ -17,6 +16,8 @@ import {
   VENDOR_BALANCE_DARK_REASON,
 } from "../wall-finops";
 import { bigQueryFailure } from "../wall-source-error";
+import vendorBalanceQuery from "../vendor-balance-query.json";
+import { vendorBalanceRequest } from "../vendor-balance-request.cjs";
 
 const TABLES = [
   "omi_finops.vendor_balance_snapshot",
@@ -84,48 +85,108 @@ describe("vendor balance dark state: classifier", () => {
 
 describe("fetchVendorBalanceHistory", () => {
   beforeEach(() => {
-    state.query.mockReset();
+    state.createJob.mockReset();
   });
 
   it("uses a 20 MiB cap for the default 62-day query with a 30-second timeout", async () => {
-    state.query.mockResolvedValue([[]]);
+    state.createJob.mockResolvedValue([{ getQueryResults: async () => [[]] }]);
 
     await fetchVendorBalanceHistory("2026-11-08");
 
-    expect(state.query).toHaveBeenCalledExactlyOnceWith({
-      query: FINOPS_VENDOR_BALANCE_QUERY,
-      params: { today: new BigQueryDate("2026-11-08"), days: 62 },
-      maximumBytesBilled: "20971520",
-      jobTimeoutMs: 30_000,
+    expect(state.createJob).toHaveBeenCalledExactlyOnceWith({
+      location: "US",
+      configuration: {
+        dryRun: false,
+        jobTimeoutMs: "30000",
+        query: {
+          query: FINOPS_VENDOR_BALANCE_QUERY,
+          useLegacySql: false,
+          useQueryCache: true,
+          maximumBytesBilled: "20971520",
+          parameterMode: "NAMED",
+          queryParameters: [
+            {
+              name: "today",
+              parameterType: { type: "DATE" },
+              parameterValue: { value: "2026-11-08" },
+            },
+            {
+              name: "days",
+              parameterType: { type: "INT64" },
+              parameterValue: { value: "62" },
+            },
+          ],
+        },
+      },
+    });
+  });
+
+  it("renders the serving request for qualification with only the cache disabled", async () => {
+    state.createJob.mockResolvedValue([{ getQueryResults: async () => [[]] }]);
+    const today = "2026-11-08";
+    await fetchVendorBalanceHistory(today);
+    const [serving] = state.createJob.mock.calls[0];
+    const probe = vendorBalanceRequest(vendorBalanceQuery, today, {
+      uncached: true,
+    });
+    expect(serving).toEqual({
+      location: probe.location,
+      configuration: {
+        ...probe.configuration,
+        query: { ...probe.configuration.query, useQueryCache: true },
+      },
     });
   });
 
   it("resolves dark when the vendor-balance table does not exist yet", async () => {
-    state.query.mockRejectedValue({
+    state.createJob.mockRejectedValue({
       code: 404,
       message:
         "Not found: Table based-hardware:omi_finops.vendor_balance_snapshot was not found",
     });
-    await expect(fetchVendorBalanceHistory("2026-11-08")).resolves.toEqual(
-      darkVendorBalance()
-    );
+    await expect(fetchVendorBalanceHistory("2026-11-08")).resolves.toEqual({
+      ...darkVendorBalance(),
+      dark: "Soniox vendorBalance missing_table (maximumBytesBilled=20971520)",
+    });
   });
 
   it("rejects on a grant denial, so the leg stays an error", async () => {
-    state.query.mockRejectedValue({
+    state.createJob.mockRejectedValue({
       code: 403,
       message:
         "Access Denied: Table based-hardware:omi_finops.vendor_balance_spend_daily: User does not have permission",
     });
     await expect(fetchVendorBalanceHistory("2026-11-08")).rejects.toThrow(
-      /missing dataViewer grant/
+      "Soniox vendorBalance access_denied (maximumBytesBilled=20971520)"
     );
   });
 
+  it("rejects a billed-byte cap error once, without forwarding job details", async () => {
+    const getQueryResults = vi.fn().mockRejectedValue({
+      code: 400,
+      errors: [
+        {
+          reason: "invalidQuery",
+          message:
+            "Query exceeded limit for bytes billed: 10485760. 20971520 or higher required. private detail",
+        },
+      ],
+    });
+    state.createJob.mockResolvedValue([{ getQueryResults }]);
+    await expect(fetchVendorBalanceHistory("2026-11-08")).rejects.toMatchObject(
+      {
+        message:
+          "Soniox vendorBalance billed_bytes_cap (maximumBytesBilled=20971520)",
+      }
+    );
+    expect(state.createJob).toHaveBeenCalledTimes(1);
+    expect(getQueryResults).toHaveBeenCalledTimes(1);
+  });
+
   it("rejects on an unrelated failure, so the leg stays an error", async () => {
-    state.query.mockRejectedValue({ code: 500, message: "Job timed out" });
+    state.createJob.mockRejectedValue({ code: 500, message: "Job timed out" });
     await expect(fetchVendorBalanceHistory("2026-11-08")).rejects.toThrow(
-      /balance line dark/
+      "Soniox vendorBalance query_failed (maximumBytesBilled=20971520)"
     );
   });
 });

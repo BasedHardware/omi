@@ -42,6 +42,7 @@ MODULE_DISTRIBUTIONS: dict[str, str | None] = {
     "google": None,
     "google.cloud": None,
     "google.cloud.exceptions": "google-cloud-core",
+    "google.cloud.firestore_admin_v1": "google-cloud-firestore",
     "google.oauth2": "google-auth",
     "google.protobuf": "protobuf",
     "google.rpc": "googleapis-common-protos",

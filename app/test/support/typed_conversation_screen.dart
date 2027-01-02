@@ -11,6 +11,7 @@ import 'package:omi/pages/conversations/conversations_page.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/episode_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
+import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/folder_provider.dart';
 import 'package:omi/providers/home_provider.dart';
@@ -23,6 +24,7 @@ import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
 import 'package:omi/services/wals/wal.dart' show Wal;
 import 'package:omi/services/capture/capture_external_actions.dart';
+import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -110,6 +112,7 @@ Future<Widget> buildTypedConversationScreen(
   SyncProvider? sync,
   CaptureProvider? captureProvider,
   EpisodeProvider? episodes,
+  ConversationsV3Provider? conversationsV3,
   LocalRecordingsProvider? recordingsProvider,
   ThemeData? theme,
   bool initializePreferences = true,
@@ -132,6 +135,7 @@ Future<Widget> buildTypedConversationScreen(
   );
   final capture = captureProvider ??
       CaptureProvider(
+        authBoundary: CaptureAuthBoundary(isSignedIn: () => false, refreshIdToken: () async => null),
         externalActions: const NoopCaptureExternalActions(),
         inProgressConversationLoader: () async {},
         localSegmentStore: LocalSegmentStore.disabled(),
@@ -151,6 +155,7 @@ Future<Widget> buildTypedConversationScreen(
         ChangeNotifierProvider<DeviceProvider>.value(value: device),
         ChangeNotifierProvider<PhoneCallProvider>.value(value: phone),
         ChangeNotifierProvider<CaptureProvider>.value(value: capture),
+        if (conversationsV3 != null) ChangeNotifierProvider<ConversationsV3Provider>.value(value: conversationsV3),
         if (episodes != null) ChangeNotifierProvider<EpisodeProvider>.value(value: episodes),
         ChangeNotifierProvider<SpeakerTagPromptsProvider>.value(value: speakerTagPrompts),
         ChangeNotifierProvider<SyncProvider>.value(value: sync ?? _InertSyncProvider()),

@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "SCA-9455 updates only the locked-minute battery test fixture and its assertions for local preview admission. App behavior is unchanged."
+}

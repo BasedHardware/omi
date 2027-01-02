@@ -2,7 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:omi/utils/reliability_experiments.dart';
+import 'package:omi/services/experiments/default_on_flags.dart';
+import 'package:omi/utils/logger.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -56,6 +57,26 @@ void main() {
   });
 
   group('processInProgressConversationOutcome', () {
+    test('conversation contents reach the caller without entering diagnostics', () async {
+      const privateText = 'A private conversation with Alex Example';
+      final recording = ServerConversation(
+        id: 'example-recording',
+        createdAt: DateTime.utc(2026, 11, 24),
+        structured: Structured(privateText, ''),
+        status: ConversationStatus.in_progress,
+      );
+      final talker = Logger.instance.talker;
+      talker.cleanHistory();
+      addTearDown(talker.cleanHistory);
+      final outcome = await processInProgressConversationOutcome(
+        sendRequest: (_) async => http.Response(jsonEncode({'conversation': recording.toJson(), 'messages': []}), 200),
+      );
+      expect(outcome.response?.conversation?.structured.title, privateText);
+      final logs = talker.history.map((entry) => entry.message).join('\n');
+      expect(logs, isNot(contains(privateText)));
+      expect(logs, contains('createConversationServer: 200'));
+    });
+
     test('sends the known live window ID and preserves a benign 404 answer', () async {
       final outcome = await processInProgressConversationOutcome(
         liveConversationId: 'live-1',
@@ -83,15 +104,15 @@ void main() {
             200,
             headers: {'content-type': 'application/json', if (accepted != null) endAcceptedHeader: accepted},
           );
-      addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+      addTearDown(DefaultOnFlags.debugReset);
 
-      // Off (the baseline): the header is not read; the recording still in progress is the answer.
-      ReliabilityExperiments.overrideForTesting(const {});
+      // Off: the header is not read; the recording still in progress is the answer.
+      DefaultOnFlags.overrideForTesting(EndOpenConversation.enabledFlag, false);
       var outcome = await processInProgressConversationOutcome(sendRequest: (_) async => answer('pending'));
       expect(outcome.absence, isNull);
       expect(outcome.response?.conversation?.status, ConversationStatus.in_progress);
 
-      ReliabilityExperiments.overrideForTesting({'end_open_conversation'});
+      DefaultOnFlags.overrideForTesting(EndOpenConversation.enabledFlag, null);
       outcome = await processInProgressConversationOutcome(sendRequest: (_) async => answer('pending'));
       expect(outcome.absence, ProcessAbsence.notFound);
       expect(outcome.response, isNull);

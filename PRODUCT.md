@@ -23,13 +23,13 @@ landing PRs that change product behavior. Engineering standards live in
 5. **Taste floor.** Stay on-brand. Prefer deleting dual paths over
    feature-flagging them forever.
 
-## Proposed universal memory lifecycle
+## Universal memory lifecycle
 
 The enforceable design note is
 [`INV-MEM-4`](product/invariants/memory-promotion-authority.md), together
 with the universal-authority rule in
 [`INV-MEM-5`](product/invariants/universal-memory-task-authority.md). Both
-remain `proposed` for the required seven-day unchanged period.
+are `locked`.
 
 All new memory intake starts as broad Short-term capture. Maintenance gives
 each pending item exactly one consolidation route: promote, archive, review, or
@@ -59,8 +59,10 @@ ledger lives in
 There is one voice-teaching experience (David, 2026-11-28): free talk. First
 run's "Tell Omi about your week" step, Home's "Teach Omi your voice" card and
 Settings > Voice Profile all show the same screen. The reader talks about
-anything while the live transcript comes in, through their Omi when one is
-connected, else the phone microphone. Continue turns the talk into a real
+anything while the live transcript comes in, through their Omi (the phone
+microphone no longer records, SCA-4440). First run shows the step only when an
+Omi is connected as it would open, so it never asks to pair a second time; Home
+and Settings ask to connect one first. Continue turns the talk into a real
 conversation on Home and uploads it as the voice sample; Skip is always there.
 Personal-life content is never an enrollment requirement. A successful upload,
 not Continue, is the enrollment outcome.

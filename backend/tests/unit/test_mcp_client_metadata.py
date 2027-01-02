@@ -341,21 +341,31 @@ def test_dns_failure_returns_unknown_client(monkeypatch):
     assert cimd.get_url_client(CLIENT_ID) is None
 
 
-def test_dns_past_deadline_returns_unknown_client(monkeypatch):
+@pytest.fixture
+def short_deadline(monkeypatch):
+    """Shrink the shared fetch deadline for peers that spend all of it in real time."""
+    monkeypatch.setattr(cimd, "CIMD_FETCH_TIMEOUT_SECONDS", 0.75)
+
+
+def test_dns_past_deadline_returns_unknown_client(monkeypatch, short_deadline):
     """A resolver that never answers is abandoned at the shared deadline —
     the DNS pool thread may keep running, the caller does not wait on it."""
     dial = _Dial(_json_response(_metadata_body()))
     monkeypatch.setattr(cimd, "_dial_tls", dial)
+    release = threading.Event()
 
     def slow_dns(hostname, port, *args, **kwargs):
-        time.sleep(10)
+        release.wait(10)
         return [(2, 1, 6, "", ("93.184.216.34", 443))]
 
     monkeypatch.setattr(cimd.socket, "getaddrinfo", slow_dns)
-    start = time.monotonic()
-    assert cimd.get_url_client(CLIENT_ID) is None
-    assert time.monotonic() - start < cimd.CIMD_FETCH_TIMEOUT_SECONDS + 1.5
-    assert dial.calls == []
+    try:
+        start = time.monotonic()
+        assert cimd.get_url_client(CLIENT_ID) is None
+        assert time.monotonic() - start < cimd.CIMD_FETCH_TIMEOUT_SECONDS + 1.5
+        assert dial.calls == []
+    finally:
+        release.set()  # Otherwise interpreter exit joins the pool thread for the rest of the 10s.
 
 
 def test_fetch_pins_validated_ip_and_preserves_hostname(monkeypatch):
@@ -395,7 +405,7 @@ def test_falls_through_to_next_validated_address(monkeypatch):
     assert [call[0] for call in dial.calls] == ["8.8.8.8", "93.184.216.34"]
 
 
-def test_address_iteration_stops_at_the_shared_deadline(monkeypatch):
+def test_address_iteration_stops_at_the_shared_deadline(monkeypatch, short_deadline):
     """Each attempt gets only the remaining budget — once it is spent, later
     validated addresses are never dialed."""
     monkeypatch.setattr(
@@ -473,7 +483,7 @@ def test_fetch_reads_iteratively_under_the_deadline(monkeypatch):
     assert all(0 < t <= cimd.CIMD_FETCH_TIMEOUT_SECONDS for t in sock.timeouts)
 
 
-def test_slow_drip_socket_cannot_hold_worker_past_deadline(monkeypatch):
+def test_slow_drip_socket_cannot_hold_worker_past_deadline(monkeypatch, short_deadline):
     """REAL loopback socket through the explicit test-only hooks: a peer
     dripping one byte at a time is cut at the shared 3s deadline. Production
     callers never pass ``_resolver``/``_dial``, so loopback stays rejected
@@ -481,6 +491,8 @@ def test_slow_drip_socket_cannot_hold_worker_past_deadline(monkeypatch):
     # The autouse default-deny fixture replaced create_connection globally —
     # restore the real one for this explicit test-only socket.
     monkeypatch.setattr(pysocket, "create_connection", _REAL_CREATE_CONNECTION)
+    # create_connection resolves even a literal IP; the default-deny stub would refuse the dial.
+    monkeypatch.setattr(pysocket, "getaddrinfo", _REAL_GETADDRINFO)
     listener = pysocket.socket(pysocket.AF_INET, pysocket.SOCK_STREAM)
     listener.setsockopt(pysocket.SOL_SOCKET, pysocket.SO_REUSEADDR, 1)
     listener.bind(("127.0.0.1", 0))
@@ -523,13 +535,15 @@ def test_slow_drip_socket_cannot_hold_worker_past_deadline(monkeypatch):
     assert elapsed < cimd.CIMD_FETCH_TIMEOUT_SECONDS + 1.5
 
 
-def test_stalled_tls_handshake_cannot_hold_worker_past_deadline(monkeypatch):
+def test_stalled_tls_handshake_cannot_hold_worker_past_deadline(monkeypatch, short_deadline):
     """REAL TLS handshake through the test-only hooks: a peer that accepts
     TCP but never answers the ClientHello is cut at the shared 3s deadline —
     ``_dial_tls`` re-anchors the socket timeout to the remaining budget right
     before ``wrap_socket``. The real verifying TLS context runs; only
     ``create_connection`` is redirected to the local listener, and only
     inside the ``_dial`` hook."""
+    # create_connection resolves even a literal IP; the default-deny stub would refuse the dial.
+    monkeypatch.setattr(pysocket, "getaddrinfo", _REAL_GETADDRINFO)
     listener = pysocket.socket(pysocket.AF_INET, pysocket.SOCK_STREAM)
     listener.setsockopt(pysocket.SOL_SOCKET, pysocket.SO_REUSEADDR, 1)
     listener.bind(("127.0.0.1", 0))
@@ -692,6 +706,28 @@ def test_document_allows_native_loopback_redirects(loopback_uri, monkeypatch):
 )
 def test_document_rejects_secrets_and_non_pkce_methods(document_extra, monkeypatch):
     _install_network(monkeypatch, response=_json_response(_metadata_body(**document_extra)))
+    assert cimd.get_url_client(CLIENT_ID) is None
+
+
+def test_document_preferring_jwt_but_supporting_none_is_a_public_client(monkeypatch):
+    """ChatGPT's connector document prefers private_key_jwt and also lists
+    "none"; it then authenticates with "none", so it is a public PKCE client."""
+    body = _metadata_body(
+        token_endpoint_auth_method="private_key_jwt",
+        token_endpoint_auth_methods_supported=["none", "private_key_jwt"],
+    )
+    _install_network(monkeypatch, response=_json_response(body))
+    client = cimd.get_url_client(CLIENT_ID)
+    assert client is not None
+    assert client["token_endpoint_auth_method"] == "none"
+
+
+def test_document_with_only_confidential_methods_is_still_rejected(monkeypatch):
+    body = _metadata_body(
+        token_endpoint_auth_method="private_key_jwt",
+        token_endpoint_auth_methods_supported=["private_key_jwt"],
+    )
+    _install_network(monkeypatch, response=_json_response(body))
     assert cimd.get_url_client(CLIENT_ID) is None
 
 
@@ -1523,3 +1559,37 @@ def test_authorization_server_metadata_advertises_iss_parameter():
     from utils.mcp_server.metadata import authorization_server_document
 
     assert authorization_server_document()["authorization_response_iss_parameter_supported"] is True
+
+
+def test_cimd_loopback_redirect_accepts_any_port(monkeypatch):
+    """Claude Code and Codex register a port-less loopback callback and then
+    listen on a random port (RFC 8252 section 7.3)."""
+    _install_network(monkeypatch, response=_json_response(_metadata_body(redirect_uris=["http://localhost/callback"])))
+    from routers import mcp_sse as module
+
+    monkeypatch.setattr(module._oauth, "check_rate_limit_inline", lambda key, policy: None)
+    app = FastAPI()
+    app.include_router(module.router)
+    client = TestClient(app)
+    ok = client.get("/authorize", params=_authorize_params(redirect_uri="http://localhost:56911/callback"))
+    assert ok.status_code == 200
+    wrong_path = client.get(
+        "/authorize", params=_authorize_params(redirect_uri="http://localhost:56911/elsewhere"), follow_redirects=False
+    )
+    assert wrong_path.status_code == 400
+
+
+def test_unknown_client_gets_readable_page_in_a_browser(mcp_client, monkeypatch):
+    """Browsers see how to fix the connector; API callers keep the JSON error."""
+    client, module = mcp_client
+    monkeypatch.setattr(module.mcp_oauth_db, "get_client", lambda cid: None)
+    params = _authorize_params(client_id="omi")
+    page = client.get("/authorize", params=params, headers={"Accept": "text/html,application/xhtml+xml"})
+    assert page.status_code == 400
+    assert page.headers["content-type"].startswith("text/html")
+    assert "doesn&#39;t recognize" in page.text or "doesn't recognize" in page.text
+    assert "omi-claude-prod" in page.text and "meta-muse" in page.text
+    assert "opaque-state" not in page.text
+    api = client.get("/authorize", params=params, headers={"Accept": "application/json"})
+    assert api.status_code == 400
+    assert api.json() == {"error": "invalid_request", "error_description": "Invalid authorization request"}

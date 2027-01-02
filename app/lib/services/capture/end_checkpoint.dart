@@ -136,12 +136,29 @@ abstract final class EndCheckpointUploads {
     return true;
   }
 
+  static bool get hasTaggedFiles => _endIdByFile.isNotEmpty;
+
+  /// The End an upload of [path] closes, if it was sealed for one.
+  static String? endIdForPath(String? path) {
+    if (path == null || path.isEmpty || _endIdByFile.isEmpty) return null;
+    final exact = _endIdByFile[path];
+    if (exact != null) return exact;
+    for (final entry in _endIdByFile.entries) {
+      final key = entry.key;
+      final offset = path.length - key.length;
+      if (offset > 0 && path.codeUnitAt(offset - 1) == 0x2F && path.startsWith(key, offset)) {
+        return entry.value;
+      }
+    }
+    return null;
+  }
+
   /// The End an upload of [paths] closes, if one of them was sealed for it.
   static String? endIdFor(Iterable<String> paths) {
+    if (_endIdByFile.isEmpty) return null;
     for (final path in paths) {
-      for (final entry in _endIdByFile.entries) {
-        if (path == entry.key || path.endsWith('/${entry.key}')) return entry.value;
-      }
+      final found = endIdForPath(path);
+      if (found != null) return found;
     }
     return null;
   }

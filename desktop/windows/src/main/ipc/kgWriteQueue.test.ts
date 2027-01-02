@@ -71,7 +71,7 @@ function makeGraph(label: string, nodeCount = 1): LocalKnowledgeGraph {
     nodeType: 'project' as const,
     summary: '',
     source: 'files' as const,
-    createdAt: Date.now() + i,
+    createdAt: 1_700_000_000_000 + i,
   }))
   return { nodes, edges: [] }
 }
@@ -303,6 +303,39 @@ describe('KgWriteQueue', () => {
     // null and no new flush is triggered.
     worker.emitDone()
     expect(queue.snapshot).toBeNull()
+  })
+
+  it('runCleared() forgets the snapshot, waits for the worker and refuses new writes', async () => {
+    const saved = queue.enqueue(makeGraph('saved'))
+    worker.emitDone()
+    await saved
+    const inFlight = queue.enqueue(makeGraph('in flight'))
+    const rejected = expect(inFlight).rejects.toThrow('terminated')
+
+    let stopWorker!: (code: number) => void
+    worker.terminate = () => new Promise((r) => (stopWorker = r))
+    let clearedFirst = false
+    const first = queue.runCleared(async () => {
+      clearedFirst = true
+      await expect(queue.enqueue(makeGraph('late'))).rejects.toThrow('cleared')
+    })
+    let clearedSecond = false
+    const second = queue.runCleared(async () => void (clearedSecond = true))
+    await rejected
+    await expect(queue.enqueue(makeGraph('late'))).rejects.toThrow('cleared')
+    expect(queue.snapshot).toBeNull()
+    expect([clearedFirst, clearedSecond]).toEqual([false, false])
+
+    stopWorker(1)
+    await Promise.all([first, second])
+    expect([clearedFirst, clearedSecond]).toEqual([true, true])
+    worker.emitDone()
+    expect(queue.snapshot).toBeNull()
+
+    const next = queue.enqueue(makeGraph('next'))
+    worker.emitDone()
+    await next
+    expect(queue.snapshot?.nodes).toEqual(makeGraph('next').nodes)
   })
 
   // -------------------------------------------------------------------------

@@ -35,6 +35,29 @@ def test_login_prompt_interruption_exits_cleanly(config_path, monkeypatch, capsy
     assert "unexpected error" not in stderr
 
 
+def test_interactive_login_prompts_keep_json_stdout_clean(config_path, cli_runner, respx_mock) -> None:
+    """`omi --json auth login` at a terminal still prompts, but JSON mode writes
+    nothing but JSON to stdout: the picker and key prompts belong on stderr."""
+    from tests.conftest import FAKE_API_BASE
+
+    class TerminalInput(io.BytesIO):
+        def isatty(self):
+            return True
+
+    new_key = "omi_dev_" + "n" * 32
+    respx_mock.get("/v1/dev/key").respond(json={"scopes": ["memories:read"]})
+    result = cli_runner.invoke(
+        app,
+        ["--json", "--api-base", FAKE_API_BASE, "auth", "login"],
+        input=TerminalInput(f"2\n{new_key}\n".encode()),
+    )
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["auth_method"] == "api_key"
+    assert "Choose 1 or 2" in result.stderr
+    assert "Paste your Omi developer API key" in result.stderr
+
+
 def test_version_flag(cli_runner) -> None:
     result = cli_runner.invoke(app, ["--version"])
     assert result.exit_code == 0

@@ -14,6 +14,9 @@ RELEASE_NAME="${RELEASE_NAME:-}"
 DRY_RUN="${DRY_RUN:-false}"
 SKIP_BACKEND_SECRETS="${SKIP_BACKEND_SECRETS:-false}"
 LLM_GATEWAY_GSA="${LLM_GATEWAY_GSA:-}"
+# Tree the helper scripts run from: this script's own tree unless the caller names one. Never default to
+# the working directory, which may be an unreviewed checkout. Charts and values do come from there.
+DEPLOY_CONTROL_ROOT="${DEPLOY_CONTROL_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 
 if [[ -z "$ENVIRONMENT" ]]; then
   echo "ERROR: ENVIRONMENT or ENV is required" >&2
@@ -52,14 +55,16 @@ if [[ ! -f "$VALUES_FILE" ]]; then
   exit 2
 fi
 
-python backend/scripts/validate-llm-gateway-env.py \
+python "$DEPLOY_CONTROL_ROOT/backend/scripts/validate-llm-gateway-env.py" \
   "backend/charts/backend-listen/${ENVIRONMENT}_omi_backend_listen_values.yaml" \
   "$VALUES_FILE"
 
+CHART_SOURCE_COMMIT="$(git -C "$CHART_DIR" rev-parse --verify HEAD)"
 HELM_ARGS=(
   "$RELEASE_NAME"
   "$CHART_DIR"
   -f "$VALUES_FILE"
+  --set-string "chartSourceCommit=$CHART_SOURCE_COMMIT"
   --set-string "image.tag=${IMAGE_TAG}"
   --set-string "serviceAccount.annotations.iam\\.gke\\.io/gcp-service-account=${LLM_GATEWAY_GSA}"
 )
@@ -139,7 +144,8 @@ if [[ "$SKIP_BACKEND_SECRETS" != "true" ]]; then
     GCP_PROJECT_ID="${GCP_PROJECT_ID:-}" \
     GKE_CLUSTER="${GKE_CLUSTER:-}" \
     REGION="${REGION:-}" \
-    backend/scripts/deploy-backend-secrets.sh
+    DEPLOY_CONTROL_ROOT="$DEPLOY_CONTROL_ROOT" \
+    "$DEPLOY_CONTROL_ROOT/backend/scripts/deploy-backend-secrets.sh"
   if [[ "$DRY_RUN" != "true" ]]; then
     sleep 10
   fi

@@ -61,6 +61,8 @@ def result(failed):
 def test_terminal_compaction_keeps_real_poll_response(redis, monkeypatch, fenced, failed, status):
     job, key = seed(redis)
     final_result = result(failed)
+    if not failed:
+        final_result['speech_detected_no_text'] = True
     original_result = copy.deepcopy(final_result)
     _, _, _, updates = sync_jobs._sync_job_finalization_updates(final_result, completed_at=123.0)
     # Baseline is the original terminal document passed through the real route,
@@ -85,6 +87,7 @@ def test_terminal_compaction_keeps_real_poll_response(redis, monkeypatch, fenced
     assert before.status_code == after.status_code == 200
     assert before.json() == after.json()
     assert after.json()['status'] == status
+    assert after.json()['result'].get('speech_detected_no_text') is (None if failed else True)
     assert final_result == original_result
     assert 'partial_result' not in finalized
     assert 'last_error' not in finalized

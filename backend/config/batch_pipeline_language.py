@@ -2,7 +2,6 @@
 
 import os
 
-from config import reliability_experiments
 from config.batch_language_recovery import inherited_language
 from config.prerecorded_language import language_class
 from config.refactor_switches import default_on
@@ -34,6 +33,11 @@ def admission_language_sample_enabled() -> bool:
     )
 
 
+def guarded_unit_provider_enabled() -> bool:
+    """Route sync units the worker would language-block through provider STT."""
+    return os.getenv('BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED', 'false').strip().lower() == 'true'
+
+
 def multilingual_profile_routing_enabled() -> bool:
     """Ship-on kill switch; false trusts a supported conversation pin for every multi-language user again."""
     return default_on(
@@ -58,7 +62,7 @@ PROFILE_MIN_UNSUPPORTED_SEGMENTS = 10
 PROFILE_MIN_UNSUPPORTED_SHARE = 0.2
 # Sessions out of the rolling projection (database/live_language_profile.py keeps the last 20).
 PROFILE_MIN_SESSIONS = 2
-PROFILE_FIELD = 'live_stt_language_sessions'
+PROFILE_FIELD = 'live_stt_language_sessions_v2'
 # The admission reason for this rule: intake samples it like unknown_multilingual_conversation, and the record
 # lane gives it to legacy multilingual STT like any exclusion. Distinct so logs and readbacks can attribute it.
 MULTILINGUAL_PROFILE = 'multilingual_profile'
@@ -125,41 +129,39 @@ def declared_unsupported_language(target: dict, user: dict) -> str | None:
     return code if code and code not in _parakeet_batch_languages() else None
 
 
-async def unsupported_declaration_kept(target: dict, user: dict, uid: str | None) -> bool:
-    """Experiment declared_unsupported_language_route, decided once per upload for serving and shadow intake.
+def declared_language(target: dict, user: dict) -> str:
+    """The conversation-or-user declaration, normalized.
 
-    True only for a multilingual-profile user (``pin_untrusted``) whose declaration is a known language Parakeet
-    cannot serve, on an admitted account. The rule that distrusts a pin exists because a supported pin is usually
-    the app language; a declared Japanese is not a claim that Parakeet can transcribe the audio, so dropping it
-    only sends the upload to the GPU to be refused there. The experiment is read for these uploads alone, from
-    the process's rule snapshot (no customer-database read); every other upload never reaches the read."""
-    if not pin_untrusted(user) or declared_unsupported_language(target, user) is None:
-        return False
-    await reliability_experiments.warm(uid)
-    return reliability_experiments.enabled(reliability_experiments.DECLARED_UNSUPPORTED_LANGUAGE_ROUTE_FLAG_KEY, uid)
-
-
-def declared_language(target: dict, user: dict, keep_unsupported: bool = False) -> str:
-    """The conversation-or-user declaration; 'multi' for a multilingual-profile user, whose pin is not evidence.
-
-    ``keep_unsupported`` (``unsupported_declaration_kept``) restores the declaration for such a user: the one
-    that helper decided on (``declared_unsupported_language``), so a conversation language that declares nothing
-    ('multi', 'auto', an unknown code) cannot hide the user's, also with language inheritance switched off."""
+    A multilingual-profile user's pin (``pin_untrusted``) is not evidence and reads as 'multi', unless the
+    declaration is a known language Parakeet cannot serve (``declared_unsupported_language``). A supported pin is
+    usually the app language; a declared Japanese is not a claim that Parakeet can transcribe the audio, so
+    dropping it would only send the upload to the GPU to be refused there. A conversation language that declares
+    nothing ('multi', 'auto', an unknown code) does not hide the user's, also with inheritance switched off."""
     if pin_untrusted(user):
-        kept = declared_unsupported_language(target, user) if keep_unsupported else None
-        return kept or 'multi'
+        return declared_unsupported_language(target, user) or 'multi'
     return normalized_stt_language(target.get('language') or user.get('language'))
 
 
-def profile_inherited_language(target: dict, user: dict, inherit: bool, keep_unsupported: bool = False) -> str | None:
-    """``inherited_language`` when inheritance is on, except a multilingual-profile user's pin is never inherited.
+def go_session_language(target: dict, user: dict) -> str:
+    """The language an upload carries into Go Batch, whose GPU worker runs no language check of its own.
 
-    Serving intake and shadow intake both use this, so the two stages stay in step. It covers every legacy mode
-    and an existing ``batch_sync_v1`` owner, which skips admission: such units are classified per unit as
-    ``multi``. ``keep_unsupported`` (``unsupported_declaration_kept``) inherits the declaration again, which is
-    then by definition a known language Parakeet cannot serve."""
-    if not inherit or (pin_untrusted(user) and not keep_unsupported):
+    Go trusts this value: a language Parakeet supports is transcribed on the GPU as declared, and 'multi' is
+    refused by the worker and handed to a vendor. So a supported pin of a multilingual-profile user becomes
+    'multi'. Every other declaration passes through unchanged, including one Parakeet cannot serve, which
+    already starts on a vendor. Pure: reads only the two documents the caller already loaded."""
+    language = target.get('language') or user.get('language') or 'multi'
+    return 'multi' if language_class(language) == 'supported' and pin_untrusted(user) else language
+
+
+def profile_inherited_language(target: dict, user: dict, inherit: bool) -> str | None:
+    """``inherited_language`` when inheritance is on, except a multilingual-profile user's supported pin.
+
+    It covers every legacy mode and an existing ``batch_sync_v1`` owner, which skips admission: units under such
+    a pin are classified per unit as ``multi``. A declared language Parakeet cannot serve is inherited."""
+    if not inherit:
         return None
+    if pin_untrusted(user):
+        return declared_unsupported_language(target, user)
     return inherited_language(target.get('language'), user.get('language'))
 
 

@@ -1,4 +1,4 @@
-// The Home model (SCA-5226): every row kind, the order, the live row's place, and the deadlines.
+// The Home model (SCA-5226): every row kind, the order, and the live row's place.
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -9,6 +9,7 @@ import 'package:omi/models/local_recording.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/conversations/home/home_model.dart';
 import 'package:omi/pages/conversations/home/home_prompt_slot.dart';
+import 'package:omi/services/retention_tuning.dart';
 
 final now = DateTime(2026, 11, 27, 14, 0);
 final today = DateTime(2026, 11, 27);
@@ -17,6 +18,7 @@ final yesterday = DateTime(2026, 11, 26);
 ServerConversation convo(String id, DateTime at,
         {ConversationTileState? tile,
         bool locked = false,
+        String? lockReason,
         bool homeHidden = false,
         bool recording = false,
         String? homeStep,
@@ -28,6 +30,7 @@ ServerConversation convo(String id, DateTime at,
       finishedAt: at.add(const Duration(minutes: 5)),
       structured: Structured('Title $id', '', emoji: '☕'),
       isLocked: locked,
+      lockReason: lockReason,
       status: status,
       homeStep: homeStep,
       v3: tile == null && !homeHidden && !recording
@@ -102,6 +105,18 @@ void main() {
     expect(keys(model), ['live']);
   });
 
+  test('show filtered restores hidden rows while keeping failed and recording rows out', () {
+    final listed = [
+      convo('failed', today, tile: ConversationTileState.failed),
+      convo('hidden', today, homeHidden: true),
+      convo('recording', today, recording: true),
+      convo('done', today),
+    ];
+    expect(keys(buildHome(HomeInputs(now: now, listed: listed))), ['done']);
+    expect(
+        keys(buildHome(HomeInputs(now: now, listed: listed, showFiltered: true))), unorderedEquals(['done', 'hidden']));
+  });
+
   test('failed conversations are in Activity, not Home; neither are hidden or recording documents', () {
     final model = buildHome(HomeInputs(now: now, listed: [
       convo('failed', today, tile: ConversationTileState.failed),
@@ -147,6 +162,26 @@ void main() {
     expect(keys(model), ['locked_${today.toIso8601String()}', 'a']);
     final locked = model.rows.first as HomeLockedRow;
     expect(locked.count, 5);
+  });
+
+  test('notes hidden for their age are a row of their own, never part of what is waiting', () {
+    final model = buildHome(HomeInputs(
+      now: now,
+      listed: [
+        convo('l', yesterday.add(const Duration(hours: 8)), locked: true),
+        convo('o1', yesterday.add(const Duration(hours: 9)), locked: true, lockReason: 'history'),
+        convo('o2', yesterday.add(const Duration(hours: 7)), locked: true, lockReason: 'history'),
+      ],
+    ));
+    expect(keys(model), ['older_${yesterday.toIso8601String()}', 'locked_${yesterday.toIso8601String()}']);
+    expect((model.rows.first as HomeOlderNotesRow).count, 2);
+    expect((model.rows.last as HomeLockedRow).count, 1);
+    final alone = buildHome(HomeInputs(
+      now: now,
+      listed: [convo('o', yesterday, locked: true, lockReason: 'history')],
+      heldMore: 2,
+    ));
+    expect(alone.days.first.date, today, reason: 'unlisted held recordings do not join a day of older notes');
   });
 
   test('held recordings the server counted but did not list still get a locked row', () {
@@ -198,42 +233,93 @@ void main() {
     expect(model.days.single.date, today);
   });
 
-  group('deadlines', () {
-    test('a conversation step is overdue only past the deadline, measured from when it finished', () {
-      final finished = now.subtract(HomeDeadlines.conversationStep);
-      final writing = convo('w', finished.subtract(const Duration(minutes: 5)), tile: ConversationTileState.writing);
-      expect(conversationStepOverdue(writing, now), isFalse);
-      expect(conversationStepOverdue(writing, now.add(const Duration(seconds: 1))), isTrue);
-      final done = convo('d', finished.subtract(const Duration(hours: 5)), tile: ConversationTileState.done);
-      expect(conversationStepOverdue(done, now), isFalse);
-    });
-
-    test('a legacy-shaped row falls back to its Home step', () {
-      final row = convo('t', now.subtract(const Duration(hours: 1)),
-          homeStep: 'transcribing', status: ConversationStatus.processing);
-      expect(homeTileState(row), ConversationTileState.transcribing);
-      expect(conversationStepOverdue(row, now), isTrue);
-    });
-
-    test('a saved recording is overdue only while processing past its deadline', () {
-      final uploaded = now.subtract(HomeDeadlines.savedProcessing + const Duration(minutes: 1));
-      expect(
-          savedProcessingOverdue(saved('p', today, state: LocalRecordingState.processing, uploadedAt: uploaded), now),
-          isTrue);
-      expect(savedProcessingOverdue(saved('p', today, state: LocalRecordingState.processing, uploadedAt: now), now),
-          isFalse);
-      expect(savedProcessingOverdue(saved('q', today, uploadedAt: uploaded), now), isFalse);
-    });
+  test('a legacy-shaped row falls back to its Home step', () {
+    final row = convo('t', now.subtract(const Duration(hours: 1)),
+        homeStep: 'transcribing', status: ConversationStatus.processing);
+    expect(homeTileState(row), ConversationTileState.transcribing);
   });
 
-  test('one prompt at most: payment, then connect a device, then firmware, then voice profile, then Review', () {
-    HomePrompt? prompt({bool p = false, bool d = false, bool f = false, bool v = false, bool r = false}) =>
-        homePrompt(paymentIssue: p, deviceMissing: d, firmwareUpdate: f, voiceProfileMissing: v, reviewWaiting: r);
-    expect(prompt(p: true, d: true, f: true, v: true, r: true), HomePrompt.payment);
-    expect(prompt(d: true, f: true, v: true, r: true), HomePrompt.connectDevice);
-    expect(prompt(f: true, v: true, r: true), HomePrompt.firmware);
-    expect(prompt(v: true, r: true), HomePrompt.voiceProfile);
+  test('one prompt at most: payment, then voice profile, then free minutes, then Review', () {
+    HomePrompt? prompt({bool p = false, bool v = false, bool m = false, bool r = false}) =>
+        homePrompt(paymentIssue: p, voiceProfileMissing: v, freeMinutesWarning: m, reviewWaiting: r);
+    expect(prompt(p: true, v: true, m: true, r: true), HomePrompt.payment);
+    expect(prompt(v: true, m: true, r: true), HomePrompt.voiceProfile);
+    expect(prompt(m: true, r: true), HomePrompt.freeMinutes);
     expect(prompt(r: true), HomePrompt.review);
     expect(prompt(), isNull);
+  });
+
+  test('a tuning order moves the listed prompts first and never drops or outranks a fixed one', () {
+    HomePrompt? prompt(List<String> order, {bool p = false, bool v = true, bool g = true, bool r = true}) => homePrompt(
+        paymentIssue: p,
+        voiceProfileMissing: v,
+        deviceGuideDue: g,
+        freeMinutesWarning: true,
+        newOwnerReminder: true,
+        lockedToday: true,
+        reviewWaiting: r,
+        order: order);
+    expect(prompt(const []), HomePrompt.voiceProfile);
+    expect(prompt(const ['review']), HomePrompt.review);
+    expect(prompt(const ['review', 'device_guide'], r: false), HomePrompt.deviceGuide);
+    // A listed prompt with nothing to say gives way to the shipped order of the rest.
+    expect(prompt(const ['review'], r: false), HomePrompt.voiceProfile);
+    expect(prompt(const ['review'], r: false, v: false, g: false), HomePrompt.newOwnerOffer);
+    // Money and audio at risk stay first whatever the list says, and an unknown id is no prompt.
+    expect(prompt(const ['review'], p: true), HomePrompt.payment);
+    expect(prompt(const ['payment', 'nonsense'], r: false), HomePrompt.voiceProfile);
+    expect(
+        homePrompt(
+            paymentIssue: false,
+            monthlyMove: true,
+            phoneOnlyAlert: true,
+            planChoice: true,
+            voiceProfileMissing: false,
+            reviewWaiting: true,
+            order: const ['review']),
+        HomePrompt.monthlyMove);
+    // The reorderable ids are exactly the tunable list, in shipped order.
+    expect(homePromptIds.keys.toList(), RetentionList.homePromptOrder.allowed);
+  });
+
+  test('the confirmation of an automatic move to monthly waits for a declined charge and outranks the rest', () {
+    HomePrompt? prompt({bool p = false, bool v = false}) => homePrompt(
+        paymentIssue: p,
+        monthlyMove: true,
+        phoneOnlyAlert: true,
+        voiceProfileMissing: v,
+        freeMinutesWarning: true,
+        reviewWaiting: true);
+    expect(prompt(p: true), HomePrompt.payment);
+    expect(prompt(v: true), HomePrompt.monthlyMove);
+    expect(prompt(), HomePrompt.monthlyMove);
+  });
+
+  test('the end of the cloud week waits for money and audio at risk, and outranks the plan choice', () {
+    HomePrompt? prompt({bool p = false, bool a = false}) => homePrompt(
+        paymentIssue: p,
+        phoneOnlyAlert: a,
+        cloudWindowEnding: true,
+        planChoice: true,
+        voiceProfileMissing: true,
+        reviewWaiting: true);
+    expect(prompt(p: true), HomePrompt.payment);
+    expect(prompt(a: true), HomePrompt.phoneOnly);
+    expect(prompt(), HomePrompt.cloudWindowEnding);
+  });
+
+  test('a locked row in Today outranks Review and the empty-slot rows, not money or setup prompts', () {
+    HomePrompt? prompt({bool p = false, bool m = false, bool o = false, bool r = false}) => homePrompt(
+        paymentIssue: p,
+        voiceProfileMissing: false,
+        freeMinutesWarning: m,
+        newOwnerReminder: o,
+        lockedToday: true,
+        reviewWaiting: r);
+    expect(prompt(), HomePrompt.lockedRow);
+    expect(prompt(r: true), HomePrompt.lockedRow);
+    expect(prompt(m: true, r: true), HomePrompt.freeMinutes);
+    expect(prompt(o: true), HomePrompt.newOwnerOffer);
+    expect(prompt(p: true), HomePrompt.payment);
   });
 }

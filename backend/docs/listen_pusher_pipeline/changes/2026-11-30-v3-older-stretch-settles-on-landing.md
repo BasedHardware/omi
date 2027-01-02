@@ -1,5 +1,11 @@
 # 2026-11-30: an older stretch of late-landing speech settles on landing too
 
+> **Superseded in part (2026-12-01, #26998).** The 32-document and 10-second ceiling below still holds for main's
+> sibling lookups and for every owner off the settle-older allowlist. For an allowlisted owner the widened lookup of the
+> ten-minute window has a scope of its own (16 documents and 3 seconds a pass), so a pass reads at most 32 documents
+> through an ordinary load ladder, at most 48 on a commit-time batch-cap re-entry, and spends at most 13 seconds on
+> lookups. See `2026-12-01-v3-older-sync-window-ten-minutes.md` and the pipeline contract.
+
 ## What changed
 
 Everything below runs only for owners `config.conversations_v3.settle_older_enabled` admits: on
@@ -65,7 +71,7 @@ and a pass's lookups share 10 s (`SIBLING_SECONDS`), far inside the 240 s builde
 main's plan. `has_pending` answers owed work as soon as it reads it, so a later failure of the same read cannot lose
 it, and its narrowing read has a 3 s timeout. `omi_conversations_v3_settle_older_total` counts passes that
 hold an older stretch, and `backend-sync`'s managed Prometheus keeps it. Contract:
-[Recording-derived conversations v3](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3).
+[Recording-derived conversations v3](../conversations-v3.md#recording-derived-conversations-v3).
 
 ## Why
 

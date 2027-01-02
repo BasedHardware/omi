@@ -7,6 +7,7 @@ import json
 import logging
 from typing import Any, Dict, List, Optional
 
+import fakeredis
 import pytest
 
 import database.redis_db as redis_db
@@ -37,6 +38,17 @@ def fake_redis(monkeypatch: pytest.MonkeyPatch) -> _FakeRedis:
     client = _FakeRedis()
     monkeypatch.setattr(redis_db, "r", client)
     return client
+
+
+def test_a_wait_is_ended_only_by_whoever_set_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    cache = fakeredis.FakeRedis()
+    monkeypatch.setattr(redis_db, 'request_deadline_redis_client', lambda: cache)
+    mine, next_one = {'at': 'then', 'attempt': 'a'}, {'at': 'now', 'attempt': 'b'}
+    redis_db.set_generic_cache('wait', next_one, ttl=30)  # Mine had run out by then.
+    redis_db.release_generic_cache('wait', mine)
+    assert redis_db.get_generic_cache('wait') == next_one
+    redis_db.release_generic_cache('wait', next_one)
+    assert redis_db.get_generic_cache('wait') is None
 
 
 def test_usage_count_json_round_trip(fake_redis: _FakeRedis) -> None:

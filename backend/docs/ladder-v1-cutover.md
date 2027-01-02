@@ -316,5 +316,5 @@ admission snapshots, not distributed spend reservations; already dispatched work
 Cloud-screen-vector eligibility is now an independent versioned catalog
 capability, shipped on with a header-conjoined proxy refusal kill switch. At-cap
 client summaries follow the funded deferral/backlog policy rather than the retired
-basic-plan terminal policy. See [the lifecycle contract](listen_pusher_pipeline.mdx#default-on-free-tier-capability-fold-2026-10-18-ruling).
+basic-plan terminal policy. See [the lifecycle contract](listen_pusher_pipeline/entitlement-and-caps.md#default-on-free-tier-capability-fold-2026-10-18-ruling).
 These two default-on controls do not enable the budget/storefront switches above.

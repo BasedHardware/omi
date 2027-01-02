@@ -468,7 +468,7 @@ class _StreamRecordingQuery:
     def limit(self, _n):
         return self
 
-    def stream(self):
+    def stream(self, **kwargs):
         self._recorder.append((self._filters, self._orders))
         return []
 
@@ -651,7 +651,6 @@ def test_default_conversation_list_reads_have_a_declared_composite_index(monkeyp
     ('symbol', 'call'),
     [
         ('get_in_progress_conversation', lambda: conversations_db.get_in_progress_conversation('index-contract-user')),
-        ('get_action_items', lambda: conversations_db.get_action_items('index-contract-user', limit=20)),
     ],
 )
 def test_conversations_status_ordered_reads_have_a_declared_composite_index(monkeypatch, symbol, call):

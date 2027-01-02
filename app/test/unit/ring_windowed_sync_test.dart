@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -62,12 +64,18 @@ class _FakeLocalSync implements LocalWalSync {
 
 const _framesPerRecord = 100;
 
-List<int> _record(int seq, {int? timestamp}) {
+List<int> _record(int seq, {int? timestamp, bool celt = false}) {
   final audio = <int>[];
-  for (var i = 0; i < _framesPerRecord; i++) {
-    audio
-      ..add(1)
-      ..add(seq & 0xFF);
+  if (celt) {
+    for (var i = 0; i < 7; i++) {
+      audio.addAll([60, 0xb8, ...List.filled(59, seq & 0xff)]);
+    }
+  } else {
+    for (var i = 0; i < _framesPerRecord; i++) {
+      audio
+        ..add(1)
+        ..add(seq & 0xFF);
+    }
   }
   audio.addAll(List<int>.filled(440 - audio.length, 0));
   final ts = ByteData(4)..setUint32(0, timestamp ?? 1700000000 + seq, Endian.big);
@@ -107,7 +115,7 @@ class _RingModel implements DeviceConnection {
   int readSeq;
   int writeSeq;
   final int caps;
-  final int ringId = 42;
+  int ringId = 42;
   int epoch = 7;
 
   final reads = <(int, int?)>[];
@@ -138,7 +146,9 @@ class _RingModel implements DeviceConnection {
       BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -40, firmwareRevision: '3.0.25');
 
   @override
-  Future<BleAudioCodec> getAudioCodec() async => BleAudioCodec.opus;
+  Future<BleAudioCodec> getAudioCodec() async => codec;
+
+  BleAudioCodec codec = BleAudioCodec.opus;
 
   RingInfo get info => RingInfo(
         readSeq: readSeq,
@@ -183,7 +193,8 @@ class _RingModel implements DeviceConnection {
           return;
         }
         delivered.add(startSeq + i);
-        _onBytes?.call(_record(startSeq + i, timestamp: timestampFor?.call(startSeq + i)));
+        _onBytes?.call(
+            _record(startSeq + i, timestamp: timestampFor?.call(startSeq + i), celt: codec == BleAudioCodec.opusFS320));
         if (i % 50 == 49) await Future<void>.delayed(Duration.zero);
       }
       _onBytes?.call(_done(startSeq + count));
@@ -287,7 +298,7 @@ void main() {
 
   Wal ringWal(_RingModel ring) => Wal(
         timerStart: 1000,
-        codec: BleAudioCodec.opus,
+        codec: ring.codec,
         seconds: 60,
         totalFrames: (ring.writeSeq - ring.readSeq) * _framesPerRecord,
         status: WalStatus.miss,
@@ -312,6 +323,161 @@ void main() {
   }
 
   int framesStored(_FakeLocalSync local) => local.added.fold(0, (sum, w) => sum + w.totalFrames);
+
+  /// Records [from, to) hold live packets [firstPacket, firstPacket + to - from), one per record.
+  Future<PendantRingCustody> liveRun(_RingModel ring, int from, int to, {bool durable = false}) async {
+    final custody = newCustody(trustAll: true);
+    await custody.beginConnection('pendant-1', ring.epoch, ring.info, effectiveCaps: 0x0F);
+    custody.setLivePersistEnabled('pendant-1', ring.epoch, true);
+    for (var i = 0; i < to - from; i++) {
+      custody.observeLiveFrame('pendant-1', ring.epoch, i, 0);
+    }
+    for (final seq in [from, to]) {
+      custody.observeLiveMark(
+          'pendant-1', ring.epoch, LiveMarkNotification(ringId: 42, ringSeq: seq, liveIndex: seq - from));
+    }
+    if (durable) {
+      await custody.recordDurableLiveFrames('pendant-1', ring.epoch, 0, to - from,
+          const CustodyWalRef(fileName: 'live.bin', bytes: 1, frames: 1, liveRingId: 42));
+    }
+    return custody;
+  }
+
+  test('a broken live counter before READ does not shrink every healthy window', () async {
+    final ring = _RingModel(readSeq: 100, writeSeq: 460);
+    final custody = newCustody();
+    await custody.beginConnection('pendant-1', ring.epoch, ring.info, effectiveCaps: 0x0F);
+    custody.setLivePersistEnabled('pendant-1', ring.epoch, true);
+    custody.observeLiveFrame('pendant-1', ring.epoch, 0, 1);
+    expect(custody.liveGaps('pendant-1', ring.epoch), 1);
+    ring.beforeRead = () {
+      expect(custody.observeLiveFrame('pendant-1', ring.epoch, 1, 0), isNull);
+    };
+    final sync = syncFor(ring, _FakeLocalSync(), ringWal(ring), custody: custody);
+    await sync.syncAll();
+    expect(custody.liveGaps('pendant-1', ring.epoch), 1);
+    expect(ring.reads, [(100, 120), (220, 120), (340, 120)]);
+  });
+
+  test('status discovery reuses observed packing only for the current ring', () async {
+    final ring = _RingModel(readSeq: 100, writeSeq: 110)..codec = BleAudioCodec.opusFS320;
+    final sync = syncFor(ring, _FakeLocalSync(), ringWal(ring));
+    await sync.syncAll();
+    expect(ring.readSeq, 110);
+    ring.writeSeq = 181;
+    await sync.refreshWalsFromDevice();
+    expect(await sync.getMissingWals(), isEmpty);
+    ring.writeSeq++;
+    await sync.refreshWalsFromDevice();
+    expect((await sync.getMissingWals()).single.totalFrames, 504);
+    ring.ringId++;
+    await sync.refreshWalsFromDevice();
+    expect(await sync.getMissingWals(), isEmpty);
+  });
+
+  test('observed CELT records move the 10 second discovery boundary from 250 to 72 records', () async {
+    final ring = _RingModel(readSeq: 100, writeSeq: 110)..codec = BleAudioCodec.opusFS320;
+    final sync = syncFor(ring, _FakeLocalSync(), ringWal(ring))..independentDiscovery = true;
+    await sync.syncAll();
+    expect(ring.readSeq, 110);
+    ring.writeSeq = 181;
+    await sync.refreshWalsFromDevice();
+    expect(sync.freshBacklog, (seconds: 9, bytes: 71 * 444));
+    expect(await sync.getMissingWals(), isEmpty);
+    ring.writeSeq++;
+    await sync.refreshWalsFromDevice();
+    expect(sync.freshBacklog, (seconds: 10, bytes: 72 * 444));
+    expect((await sync.getMissingWals()).single.totalFrames, 504);
+  });
+
+  test('discovery reads even a tiny stretch that holds back the live proof', () async {
+    // Two records, far below the 10 s floor, before the first live mark: skipping them left the pendant's
+    // read pointer behind the live run for the whole connection, and native park refused every time.
+    final ring = _RingModel(readSeq: 8, writeSeq: 14);
+    final custody = await liveRun(ring, 10, 14, durable: true);
+    final local = _FakeLocalSync();
+    final sync = syncFor(ring, local, ringWal(ring), custody: custody)
+      ..testWals = []
+      ..independentDiscovery = true;
+    await sync.refreshWalsFromDevice();
+    expect(await sync.getMissingWals(), hasLength(1));
+    expect(sync.freshBacklog?.bytes, 2 * 444);
+    await sync.syncAll();
+    expect(ring.reads, [(8, 2)]);
+    expect(ring.readSeq, 14);
+    expect(custody.canHandLiveToNativePark('pendant-1'), isTrue);
+  });
+
+  test('a tiny unread stretch that blocks nothing is still skipped', () async {
+    final ring = _RingModel(readSeq: 8, writeSeq: 10);
+    final custody = newCustody(trustAll: true);
+    await custody.beginConnection('pendant-1', ring.epoch, ring.info, effectiveCaps: 0x0F);
+    final sync = syncFor(ring, _FakeLocalSync(), ringWal(ring), custody: custody)
+      ..testWals = []
+      ..independentDiscovery = true;
+    await sync.refreshWalsFromDevice();
+    expect(await sync.getMissingWals(), isEmpty);
+  });
+
+  test('a read of the hole before proven audio stops where the proof begins', () async {
+    final ring = _RingModel(readSeq: 0, writeSeq: 70);
+    final custody = await liveRun(ring, 5, 65, durable: true);
+    final local = _FakeLocalSync();
+    // The write head is past the last mark, so the live run alone does not bound the read.
+    final sync = syncFor(ring, local, ringWal(ring), custody: custody);
+    await sync.syncAll();
+    expect(ring.reads, [(0, 5), (65, 5)]);
+    expect(ring.readSeq, 70);
+  });
+
+  test('nothing reads the ring while the native park writes the live audio', () async {
+    final ring = _RingModel(readSeq: 0, writeSeq: 500);
+    final custody = await liveRun(ring, 490, 500);
+    final sync = syncFor(ring, _FakeLocalSync(), ringWal(ring), custody: custody)..independentDiscovery = true;
+    custody.beginNativeLive('pendant-1');
+    expect(sync.liveTailOnly, isTrue, reason: 'no probe is armed for marks that arrive meanwhile');
+    expect(await sync.hasFilesToSync(), isFalse);
+    await sync.refreshWalsFromDevice();
+    expect(await sync.syncAll(), isNull);
+    expect(ring.infoRequests, 0);
+    expect(ring.reads, isEmpty);
+    custody.endNativeLive();
+    await sync.syncAll();
+    expect(ring.reads, isNotEmpty);
+  });
+
+  test('battery-RC4 covered ring waits for a persistent gap', () async {
+    final ring = _RingModel(readSeq: 10, writeSeq: 10);
+    final custody = newCustody();
+    await custody.beginConnection('pendant-1', ring.epoch, ring.info, effectiveCaps: 0x0F);
+    custody.setLivePersistEnabled('pendant-1', ring.epoch, true);
+    custody.observeLiveMark('pendant-1', ring.epoch, const LiveMarkNotification(ringId: 42, ringSeq: 10, liveIndex: 0));
+    await custody.flush();
+    final listener = _Listener();
+    final storage = RingStorageSyncImpl(listener)
+      ..testConnection = ring
+      ..testLiveMarkSettle = Duration.zero
+      ..testCustody = custody;
+    final foreground = ValueNotifier(false);
+    final syncs = WalSyncs(listener, ringSync: storage);
+    fakeAsync((time) {
+      syncs.configureRingDrain(() => true, foregroundState: foreground);
+      syncs.setDevice(ring.device);
+      time.elapse(const Duration(minutes: 2));
+      expect(ring.infoRequests, 1);
+      ring.writeSeq++;
+      custody.noteInfo('pendant-1', ring.epoch, ring.info);
+      for (var i = 0; i < 8; i++) {
+        unawaited(syncs.wakeRingDrain(fromBle: true));
+      }
+      time.elapse(const Duration(seconds: 14));
+      expect(ring.infoRequests, 1);
+      time.elapse(const Duration(seconds: 1));
+      expect(ring.infoRequests, 2);
+      syncs.disableRingDrain();
+      foreground.dispose();
+    });
+  });
 
   test('ring reclaims during real 503 backoff and continues after upload pass timeout', () async {
     SharedPreferences.setMockInitialValues({'uid': 'ring-test-owner'});
@@ -512,7 +678,7 @@ void main() {
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(SyncTransferKeepAlive.channel, (call) async {
       nativeCalls.add(call.method);
-      return null;
+      return call.method == 'start' ? true : null;
     });
     addTearDown(() => messenger.setMockMethodCallHandler(SyncTransferKeepAlive.channel, null));
     final keepAlive = SyncTransferKeepAlive(isAndroid: () => true);

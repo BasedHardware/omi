@@ -14,8 +14,9 @@ def field(priority: int, name: str) -> str:
 
 def read_control(tx: Transaction, key: str) -> dict:
     control = tx.get('control', key)
-    control.setdefault('rings', {str(int(p)): [] for p in Priority})
+    rings = control.setdefault('rings', {})
     for priority in Priority:
+        rings.setdefault(str(int(priority)), [])
         for name, value in (
             ('active', False),
             ('service', 0.0),

@@ -9,8 +9,8 @@ geolocation presence only.
 
 The module under test pulls heavy backend deps at import time, so we stub the
 leaf modules it imports (keeping the parent packages on their real paths so the
-module itself still resolves from disk) and force the LLM to return non-JSON so
-the function returns via _basic_daily_summary, which carries `locations`.
+module itself still resolves from disk) and use a minimal valid reply to
+exercise location extraction.
 
 utils.llm.external_integrations binds its heavy dependencies at import time
 (``from utils.llm.clients import get_llm, parser``, ``import database.users as
@@ -81,6 +81,7 @@ def ext():
         "models": _real_pkg("models", "models"),
         "database": _real_pkg("database", "database"),
         "database.action_items": _leaf("database.action_items"),
+        "database.auth": _leaf("database.auth"),
         "database.screen_activity": _leaf("database.screen_activity"),
         "database.daily_summaries": _leaf("database.daily_summaries"),
         "database.goals": _leaf("database.goals"),
@@ -100,6 +101,8 @@ def ext():
         "utils.llms.memory": _leaf("utils.llms.memory"),
         "utils.log_sanitizer": _leaf("utils.log_sanitizer"),
         "utils.observability.fallback": _leaf("utils.observability.fallback", record_fallback=MagicMock()),
+        "utils.other": _real_pkg("utils.other", "utils", "other"),
+        "utils.other.recap_window": _leaf("utils.other.recap_window", tasks_as_shown=lambda _uid, tasks: tasks),
         "langchain_core": AutoMockModule("langchain_core"),
         "langchain_core.prompts": _leaf("langchain_core.prompts", ChatPromptTemplate=MagicMock()),
     }
@@ -153,9 +156,8 @@ def _configure(ext):
     ext.record_fallback.reset_mock()
     ext.get_google_maps_location = MagicMock(return_value=None)
     ext.conversations_to_string = MagicMock(return_value="history")
-    # Non-JSON LLM output -> JSONDecodeError -> _basic_daily_summary(..., locations)
     mock_llm = MagicMock()
-    mock_llm.invoke.return_value.content = "not json at all"
+    mock_llm.invoke.return_value.content = '{"headline":"Test Day","overview":"Summary.","day_emoji":"📅"}'
     ext.get_llm = MagicMock(return_value=mock_llm)
 
 
@@ -190,6 +192,14 @@ def test_conversation_without_geolocation_is_excluded(ext):
     assert result["stats"]["action_items_created"] == 0
     assert result["stats"]["watching_minutes"] == 0
     assert result["stats"]["proactive_moments"] == 0
+
+
+def test_the_tasks_of_a_recap_ask_the_rule_of_its_conversations(ext, monkeypatch):
+    _configure(ext)
+    ext.action_items_db.get_action_items.return_value = [{"id": "kept"}, {"id": "left out"}]
+    monkeypatch.setattr(ext.recap_window, "tasks_as_shown", lambda uid, tasks: [t for t in tasks if t["id"] == "kept"])
+    convos = [_Convo("c", None, started_at=datetime(2026, 6, 29, tzinfo=timezone.utc))]
+    assert ext.generate_comprehensive_daily_summary("uid", convos, "2026-06-29")["stats"]["action_items_created"] == 1
 
 
 def test_daily_summary_populates_new_stats_and_prompt_context(ext):
@@ -229,6 +239,7 @@ def test_daily_summary_populates_new_stats_and_prompt_context(ext):
         "watching_minutes_basis": "screen_observation_interval_union",
         "watching_coverage": "synced_observations_only; capture_completeness_unknown",
         "reported_device_watching_minutes": 6,
+        "watching_by_hour": [],
     }
     prompt = ext.get_llm.return_value.invoke.call_args.args[0]
     assert "Daily stats: 4 memories created, 2 action items created, 0 minutes watched, 7 proactive moments." in prompt

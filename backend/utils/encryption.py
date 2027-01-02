@@ -1,7 +1,9 @@
 import base64
 import os
+import re
 import struct
 import threading
+from typing import Any
 
 from cachetools import TTLCache
 from cryptography.hazmat.primitives import hashes
@@ -48,6 +50,27 @@ def clear_derived_key_cache() -> None:
         _DERIVED_KEY_CACHE.clear()
 
 
+def uses_at_rest_encryption(level: Any) -> bool:
+    """Whether rows and objects stored at this protection level are encrypted.
+
+    For cipher sites only. Server-processing gates that exclude 'e2ee' must not use it.
+    """
+    return level in ('enhanced', 'e2ee')
+
+
+def decrypt_legacy_plaintext(value: str, uid: str) -> str:
+    """Read a text field of an 'e2ee' row, which is plaintext if written before 'e2ee' was encrypted at rest.
+
+    Valid base64 can look like an envelope, so only a successful authenticated decrypt replaces the value.
+    """
+    if not is_envelope(value):
+        return value
+    try:
+        return decrypt(value, uid, strict=True)
+    except Exception:
+        return value
+
+
 def encrypt(data: str, uid: str) -> str:
     """
     Encrypts a string using a user-specific key.
@@ -70,7 +93,7 @@ def encrypt(data: str, uid: str) -> str:
     return base64.b64encode(encrypted_payload).decode('utf-8')
 
 
-def decrypt(encrypted_data: str, uid: str) -> str:
+def decrypt(encrypted_data: str, uid: str, *, strict: bool = False) -> str:
     """
     Decrypts a base64 encoded string using a user-specific key.
     """
@@ -91,11 +114,19 @@ def decrypt(encrypted_data: str, uid: str) -> str:
 
         return decrypted_bytes.decode('utf-8')
     except Exception as e:
+        if strict:
+            # Callers measuring aggregates must handle failures without logging the owner.
+            raise
         # If decryption fails (e.g., wrong key, corrupted data), return the original encrypted data
         # to avoid data loss and to make debugging easier. In a production system, you might want
         # to log this error.
         logger.error(f"Decryption failed for user {uid}: {e}")
         return encrypted_data
+
+
+def is_envelope(text: str) -> bool:
+    """Whether ``text`` looks like what ``encrypt`` returns, whole or cut short: base64 of 28 bytes or more."""
+    return re.fullmatch(r'[A-Za-z0-9+/=]{40,}', text) is not None
 
 
 def encrypt_audio_chunk(data: bytes, uid: str) -> bytes:

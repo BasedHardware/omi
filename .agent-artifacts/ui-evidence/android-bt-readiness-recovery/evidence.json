@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-android-bluetooth-recovery.png",
+      "platform": "mobile-android",
+      "description": "Turn Bluetooth On after a decline",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-android-bluetooth-nearby.png",
+      "platform": "mobile-android",
+      "description": "Nearby Devices on Android 12 and newer",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-android-bluetooth-location.png",
+      "platform": "mobile-android",
+      "description": "Location on Android 11 and older",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-android-bluetooth-nearby-settings.png",
+      "platform": "mobile-android",
+      "description": "Nearby Devices blocked in Settings",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-android-bluetooth-location-settings.png",
+      "platform": "mobile-android",
+      "description": "Location blocked in Settings",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-android-bluetooth-waiting.png",
+      "platform": "mobile-android",
+      "description": "Bluetooth changing state",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-android-bluetooth-unavailable.png",
+      "platform": "mobile-android",
+      "description": "Bluetooth unavailable",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

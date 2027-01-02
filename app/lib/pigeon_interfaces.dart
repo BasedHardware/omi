@@ -270,6 +270,13 @@ abstract class BleFlutterApi {
     Uint8List value,
   );
 
+  void onCharacteristicValuesBatched(
+    String peripheralUuid,
+    String serviceUuid,
+    String characteristicUuid,
+    List<Uint8List> values,
+  );
+
   void onRssiUpdate(String peripheralUuid, int rssi);
 
   void onStateRestored(List<String> peripheralUuids);
@@ -284,6 +291,9 @@ abstract class BleFlutterApi {
   /// Android `startScan` returned before discovery started.
   /// `reason` is `no_adapter`, `bluetooth_off`, `nearby_devices_denied`, or `scanner_unavailable`.
   void onScanBlocked(String reason);
+
+  /// Android rejected an active BluetoothLeScanner registration.
+  void onScanFailed(int errorCode);
 }
 
 // =============================================================================

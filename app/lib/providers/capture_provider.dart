@@ -1,7 +1,10 @@
 import 'dart:async';
 
+import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/services/capture/capture_controller.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
+import 'package:omi/utils/enums.dart';
 import 'package:omi/utils/logger.dart';
 
 class CaptureProvider extends CaptureController {
@@ -9,13 +12,17 @@ class CaptureProvider extends CaptureController {
     super.externalActions,
     super.conversationLocationCapture,
     super.inProgressConversationLoader,
+    super.nativeTranscriptDrain,
     super.audioCodecLoader,
     super.recordingTelemetry,
+    super.microphoneInput,
+    super.requestMicrophone,
     super.speakerHaptic,
     super.walService,
     super.connectivity,
     super.authBoundary,
     super.now,
+    super.bootClock,
     super.scheduling,
     super.preferences,
     super.bleListeners,
@@ -36,6 +43,7 @@ class CaptureProvider extends CaptureController {
     super.calendarGapMonitor,
     super.mobileStandardBatch,
     super.excludeSpeaker,
+    super.excludeLine,
     LocalSegmentStore? localSegmentStore,
   }) : localSegmentStore = localSegmentStore ?? LocalSegmentStore.disabled() {
     addListener(_persistLiveSegments);
@@ -44,9 +52,7 @@ class CaptureProvider extends CaptureController {
 
   final LocalSegmentStore localSegmentStore;
 
-  /// Whether a write is queued but not yet started, and for which owner generation.
-  bool _liveSegmentWriteQueued = false;
-  (int, String)? _queuedLiveSegmentWriteToken;
+  _PendingSegments? _queuedSegments;
   _LiveSegmentsKey? _lastSeenSegmentsKey;
   Future<void> _liveSegmentWrite = Future<void>.value();
 
@@ -78,19 +84,21 @@ class CaptureProvider extends CaptureController {
     _lastSeenSegmentsKey = key;
     final owner = sessionOwner;
     final token = owner?.token;
-    final tokenKey = token == null ? null : (token.generation, token.identity);
-    // Coalesce: a write already queued for this owner generation takes the
-    // latest transcript when it runs, so a burst of segment events costs one
-    // snapshot per completed write instead of one O(transcript) copy each.
-    if (_liveSegmentWriteQueued && _queuedLiveSegmentWriteToken == tokenKey) return;
-    _liveSegmentWriteQueued = true;
-    _queuedLiveSegmentWriteToken = tokenKey;
+    final snapshotId = sessionId;
+    final ownerKey = (token?.generation, token?.identity);
+    // Coalesce waiting updates for the same window without walking the
+    // transcript on every notify; only the write itself snapshots the list.
+    final queued = _queuedSegments;
+    if (queued != null && queued.sessionId == snapshotId && queued.owner == ownerKey) {
+      queued.source = segments;
+      return;
+    }
+    final pending = _PendingSegments(snapshotId, ownerKey, segments);
+    _queuedSegments = pending;
     _liveSegmentWrite = _liveSegmentWrite.then((_) async {
-      if (_queuedLiveSegmentWriteToken == tokenKey) _liveSegmentWriteQueued = false;
+      if (identical(_queuedSegments, pending)) _queuedSegments = null;
       if (owner != null && token != null && !owner.isCurrent(token)) return;
-      final currentSession = activeCaptureSessionId ?? activeRecordingId;
-      if (currentSession == null) return;
-      await localSegmentStore.replaceSession(currentSession, List.of(segments));
+      await localSegmentStore.replaceSession(snapshotId, List<TranscriptSegment>.of(pending.source));
     }).catchError((Object e) {
       // Let the next notify retry.
       _lastSeenSegmentsKey = null;
@@ -98,6 +106,34 @@ class CaptureProvider extends CaptureController {
     });
     unawaited(_liveSegmentWrite);
   }
+}
+
+extension CaptureOwnership on CaptureController {
+  /// Listen can rotate its server recording before the client capture changes.
+  bool capturesLiveWindow(ServerConversation conversation) {
+    if (liveCaptureSource == null) return false;
+    final recording = verifiedLiveServerRecordingId ?? activeRecordingId;
+    return recording != null &&
+        !hasClosedServerRecording(recording) &&
+        conversation.v3?.recordingIds.contains(recording) == true;
+  }
+
+  /// Whether a device's stream has the capture. A start during a phone recording or a call ends without: the
+  /// device waits until that is over.
+  bool get isStreamingDevice {
+    final source = liveCaptureSource;
+    return source != null &&
+        source != ConversationSource.phone.name &&
+        (recordingState == RecordingState.deviceRecord || recordingState == RecordingState.pause);
+  }
+}
+
+class _PendingSegments {
+  _PendingSegments(this.sessionId, this.owner, this.source);
+
+  final String sessionId;
+  final (int?, String?) owner;
+  List<TranscriptSegment> source;
 }
 
 class _LiveSegmentsKey {

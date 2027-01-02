@@ -11,19 +11,233 @@ at application shutdown via ``close_all_clients()``.
 """
 
 import asyncio
+import codecs
+import contextlib
 import ipaddress
 import logging
 import socket
+import threading
 import time
+import zlib
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Any
 from urllib.parse import urlparse
 
 import httpx
 
-from config.backend_sync_workers import worker_budget
-
 logger = logging.getLogger(__name__)
+
+
+WEBHOOK_BODY_CAP = 64 * 1024
+TOOL_BODY_CAP = 512 * 1024
+
+
+class ResponseTooLarge(Exception):
+    """The decoded response exceeded the caller's byte budget."""
+
+    def __init__(self, status_code: int | None = None):
+        self.status_code = status_code
+        super().__init__('Response body exceeded size limit')
+
+
+def _bounded_headers(headers: dict[str, Any] | None) -> dict[str, Any]:
+    merged = dict(headers or {})
+    if not any(str(k).lower() == 'accept-encoding' for k in merged):
+        merged['Accept-Encoding'] = 'gzip, deflate'
+    return merged
+
+
+def _response_encoding(response: httpx.Response) -> str:
+    raw = response.headers.get('content-encoding') or ''
+    codings = [part.strip().lower() for part in raw.split(',') if part.strip()]
+    codings = [coding for coding in codings if coding != 'identity']
+    if not codings:
+        return ''
+    if len(codings) == 1 and codings[0] in ('gzip', 'x-gzip', 'deflate'):
+        return codings[0]
+    raise httpx.DecodingError(f'Unsupported Content-Encoding: {raw!r}')
+
+
+def _exceeds_declared_length(response: httpx.Response, limit: int, encoding: str) -> bool:
+    req = getattr(response, '_request', None)
+    if req is not None and req.method.upper() == 'HEAD':
+        return False
+    if encoding:
+        return False
+    raw_length = response.headers.get('content-length')
+    if not raw_length:
+        return False
+    try:
+        return int(raw_length) > limit
+    except ValueError:
+        return False
+
+
+class _BoundedBodyDecoder:
+    """Decode wire chunks up to `limit` bytes without expanding compression bombs."""
+
+    def __init__(self, encoding: str, limit: int, status_code: int | None = None):
+        self._limit = limit
+        self._status_code = status_code
+        self._body = bytearray()
+        self._mode = encoding
+        self._decompressor: Any = None
+        if encoding in ('gzip', 'x-gzip'):
+            self._decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        elif encoding == 'deflate':
+            self._decompressor = zlib.decompressobj(zlib.MAX_WBITS)
+
+    def feed(self, raw_chunk: bytes) -> None:
+        if not raw_chunk:
+            return
+        remaining = self._limit - len(self._body)
+        if self._decompressor is None:
+            if len(raw_chunk) > remaining:
+                raise ResponseTooLarge(self._status_code)
+            self._body.extend(raw_chunk)
+            return
+        try:
+            decoded = self._decompressor.decompress(raw_chunk, remaining + 1)
+        except zlib.error as exc:
+            if self._mode == 'deflate' and not self._body:
+                self._decompressor = zlib.decompressobj(-zlib.MAX_WBITS)
+                try:
+                    decoded = self._decompressor.decompress(raw_chunk, remaining + 1)
+                except zlib.error as retry_exc:
+                    raise httpx.DecodingError(str(retry_exc)) from retry_exc
+            else:
+                raise httpx.DecodingError(str(exc)) from exc
+        if len(decoded) > remaining or self._decompressor.unconsumed_tail:
+            raise ResponseTooLarge(self._status_code)
+        self._body.extend(decoded)
+
+    def finish(self) -> bytes:
+        if self._decompressor is not None and self._decompressor.unconsumed_tail:
+            raise ResponseTooLarge(self._status_code)
+        return bytes(self._body)
+
+
+async def read_bounded(response: httpx.Response, limit: int) -> bytes:
+    if getattr(response, 'is_stream_consumed', False):
+        content = response.content
+        if len(content) > limit:
+            raise ResponseTooLarge(response.status_code)
+        return content
+    try:
+        encoding = _response_encoding(response)
+    except httpx.DecodingError:
+        await response.aclose()
+        raise
+    if _exceeds_declared_length(response, limit, encoding):
+        await response.aclose()
+        raise ResponseTooLarge(response.status_code)
+    decoder = _BoundedBodyDecoder(encoding, limit, response.status_code)
+    try:
+        async for raw_chunk in response.aiter_raw():
+            decoder.feed(raw_chunk)
+        return decoder.finish()
+    except (ResponseTooLarge, httpx.DecodingError):
+        await response.aclose()
+        raise
+
+
+def read_bounded_sync(response: httpx.Response, limit: int) -> bytes:
+    if getattr(response, 'is_stream_consumed', False):
+        content = response.content
+        if len(content) > limit:
+            raise ResponseTooLarge(response.status_code)
+        return content
+    try:
+        encoding = _response_encoding(response)
+    except httpx.DecodingError:
+        response.close()
+        raise
+    if _exceeds_declared_length(response, limit, encoding):
+        response.close()
+        raise ResponseTooLarge(response.status_code)
+    decoder = _BoundedBodyDecoder(encoding, limit, response.status_code)
+    try:
+        for raw_chunk in response.iter_raw():
+            decoder.feed(raw_chunk)
+        return decoder.finish()
+    except (ResponseTooLarge, httpx.DecodingError):
+        response.close()
+        raise
+
+
+async def iter_decoded_text(response: httpx.Response, chunk_limit: int = 16 * 1024) -> AsyncIterator[str]:
+    """Yield UTF-8 text chunks while bounding compressed stream expansion per step."""
+    utf8 = codecs.getincrementaldecoder('utf-8')(errors='replace')
+    if getattr(response, 'is_stream_consumed', False):
+        text = utf8.decode(response.content, final=True)
+        if text:
+            yield text
+        return
+    try:
+        encoding = _response_encoding(response)
+    except httpx.DecodingError:
+        await response.aclose()
+        raise
+    decompressor: Any = None
+    if encoding in ('gzip', 'x-gzip'):
+        decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    elif encoding == 'deflate':
+        decompressor = zlib.decompressobj(zlib.MAX_WBITS)
+    saw_bytes = False
+    async for raw_chunk in response.aiter_raw():
+        if not raw_chunk:
+            continue
+        if decompressor is None:
+            for start in range(0, len(raw_chunk), chunk_limit):
+                yield utf8.decode(raw_chunk[start : start + chunk_limit])
+            continue
+        pending = raw_chunk
+        while pending:
+            try:
+                decoded = decompressor.decompress(pending, chunk_limit)
+            except zlib.error as exc:
+                if encoding == 'deflate' and not saw_bytes:
+                    decompressor = zlib.decompressobj(-zlib.MAX_WBITS)
+                    try:
+                        decoded = decompressor.decompress(pending, chunk_limit)
+                    except zlib.error as retry_exc:
+                        await response.aclose()
+                        raise httpx.DecodingError(str(retry_exc)) from retry_exc
+                else:
+                    await response.aclose()
+                    raise httpx.DecodingError(str(exc)) from exc
+            saw_bytes = True
+            if decoded:
+                yield utf8.decode(decoded)
+            pending = decompressor.unconsumed_tail
+    final = utf8.decode(b'', final=True)
+    if final:
+        yield final
+
+
+def materialized_response(response: httpx.Response, body: bytes) -> httpx.Response:
+    # read_bounded already decoded content encodings. Restore the wire headers only
+    # after construction so HTTPX doesn't decompress the body a second time.
+    result = httpx.Response(
+        response.status_code, content=body, request=response.request, extensions=response.extensions
+    )
+    result.headers = response.headers
+    return result
+
+
+async def send_bounded(
+    client: httpx.AsyncClient, method: str, url: str, *, max_bytes: int, **kwargs: Any
+) -> httpx.Response:
+    headers = _bounded_headers(kwargs.pop('headers', None))
+    async with client.stream(method, url, headers=headers, **kwargs) as response:
+        return materialized_response(response, await read_bounded(response, max_bytes))
+
+
+def send_bounded_sync(client: httpx.Client, method: str, url: str, *, max_bytes: int, **kwargs: Any) -> httpx.Response:
+    headers = _bounded_headers(kwargs.pop('headers', None))
+    with client.stream(method, url, headers=headers, **kwargs) as response:
+        return materialized_response(response, read_bounded_sync(response, max_bytes))
 
 
 class UnsafeWebhookURLError(Exception):
@@ -177,7 +391,15 @@ async def safe_request_targets_async(url: str) -> list[tuple[str, dict]]:
 
 
 async def pinned_request(
-    client: httpx.AsyncClient, method: str, url: str, *, headers: dict | None = None, **kwargs
+    client: httpx.AsyncClient,
+    method: str,
+    url: str,
+    *,
+    headers: dict | None = None,
+    max_bytes: int | None = None,
+    headers_for_attempt: Callable[[], dict] | None = None,
+    before_attempt: Callable[[Exception | None], Awaitable[None]] | None = None,
+    **kwargs: Any,
 ) -> httpx.Response:
     """Request a developer-controlled URL (MCP server, chat tool, OAuth endpoint).
 
@@ -188,17 +410,57 @@ async def pinned_request(
     """
     last_error: Exception | None = None
     for pinned_url, pin in await safe_request_targets_async(url):
+        if before_attempt is not None:
+            await before_attempt(last_error)
         try:
-            return await client.request(
-                method,
-                pinned_url,
-                headers={**(headers or {}), **pin['headers']},
+            options: dict[str, Any] = dict(
+                headers={**(headers or {}), **(headers_for_attempt() if headers_for_attempt else {}), **pin['headers']},
                 extensions=pin['extensions'],
                 follow_redirects=False,
                 **kwargs,
             )
+            if max_bytes is not None:
+                return await send_bounded(client, method, pinned_url, max_bytes=max_bytes, **options)
+            return await client.request(method, pinned_url, **options)
         except PINNED_FALLBACK_ERRORS as e:
             last_error = e
+    assert last_error is not None  # safe_request_targets never returns an empty list
+    raise last_error
+
+
+@contextlib.asynccontextmanager
+async def pinned_stream(
+    client: httpx.AsyncClient,
+    url: str,
+    headers: dict[str, str],
+    targets: list[tuple[str, dict]] | None = None,
+    *,
+    before_attempt: Callable[[Exception | None], Awaitable[None]] | None = None,
+):
+    """Open a GET stream to a user-supplied URL through the public-address guard,
+    trying each checked address in order (see `pinned_request`). `targets` are the
+    checked addresses when the caller looked them up itself."""
+    last_error: Exception | None = None
+    for pinned_url, pin in targets or await safe_request_targets_async(url):
+        if before_attempt is not None:
+            await before_attempt(last_error)
+        cm = client.stream(
+            'GET',
+            pinned_url,
+            headers={**_bounded_headers(headers), **pin['headers']},
+            extensions=pin['extensions'],
+            follow_redirects=False,
+        )
+        try:
+            stream = await cm.__aenter__()
+        except PINNED_FALLBACK_ERRORS as e:
+            last_error = e
+            continue
+        try:
+            yield stream
+        finally:
+            await cm.__aexit__(None, None, None)
+        return
     assert last_error is not None  # safe_request_targets never returns an empty list
     raise last_error
 
@@ -251,13 +513,22 @@ class WebhookCircuitBreaker:
     loops, so both they and the semaphores are keyed by loop ID.
     """
 
-    __slots__ = ('_failures', '_last_failure_time', '_last_access_time', '_state', '_half_open_in_flight', '_url')
+    __slots__ = (
+        '_failures',
+        '_last_failure_time',
+        '_last_access_time',
+        '_last_probe_time',
+        '_state',
+        '_half_open_in_flight',
+        '_url',
+    )
 
     def __init__(self, url: str):
         self._url = url
         self._failures = 0
         self._last_failure_time = 0.0
         self._last_access_time = time.monotonic()
+        self._last_probe_time = 0.0
         self._state = 'closed'
         self._half_open_in_flight = 0
 
@@ -279,11 +550,20 @@ class WebhookCircuitBreaker:
         if s == 'closed':
             return True
         if s == 'half_open':
+            now = time.monotonic()
+            if now - self._last_probe_time >= _CIRCUIT_BREAKER_RECOVERY_TIMEOUT:
+                self._half_open_in_flight = 0  # a probe that never reported back must not block the target for good
             if self._half_open_in_flight < _CIRCUIT_BREAKER_HALF_OPEN_MAX:
                 self._half_open_in_flight += 1
+                self._last_probe_time = now
                 return True
             return False
         return False  # open
+
+    def release_unused_probe(self) -> None:
+        """A local policy check canceled delivery before the endpoint was contacted."""
+        if self._state == 'half_open' and self._half_open_in_flight:
+            self._half_open_in_flight -= 1
 
     def record_success(self):
         self._failures = 0
@@ -398,7 +678,6 @@ def _get_semaphore(name: str, limit: int) -> asyncio.Semaphore:
     Entries from short-lived asyncio.run() loops are pruned when the cache
     grows beyond _SEMAPHORE_CACHE_MAX to prevent unbounded growth.
     """
-    limit = worker_budget(limit)
     try:
         loop = asyncio.get_running_loop()
         key = (id(loop), name)
@@ -535,8 +814,8 @@ def _get_client(name: str, factory: Callable[[], httpx.AsyncClient]) -> httpx.As
 
 def _connection_limits(*, max_connections: int, max_keepalive_connections: int) -> httpx.Limits:
     return httpx.Limits(
-        max_connections=worker_budget(max_connections),
-        max_keepalive_connections=worker_budget(max_keepalive_connections),
+        max_connections=max_connections,
+        max_keepalive_connections=max_keepalive_connections,
     )
 
 
@@ -576,6 +855,19 @@ def get_pinned_delivery_client() -> httpx.AsyncClient:
     )
 
 
+def get_page_reader_client() -> httpx.AsyncClient:
+    """Return the client for pages a person asks the chat to read, always through
+    `pinned_stream`. No keep-alive, for the reason in `get_pinned_delivery_client`."""
+    return _get_client(
+        'page_reader',
+        lambda: httpx.AsyncClient(
+            timeout=httpx.Timeout(15.0, connect=5.0),
+            limits=_connection_limits(max_connections=16, max_keepalive_connections=0),
+            trust_env=False,
+        ),
+    )
+
+
 def get_maps_client() -> httpx.AsyncClient:
     """Return a shared async HTTP client for Google Maps geocoding."""
     return _get_client(
@@ -610,14 +902,33 @@ def get_auth_client() -> httpx.AsyncClient:
 
 
 def get_stt_client() -> httpx.AsyncClient:
-    """Return a shared async HTTP client for STT/ML services (long timeout)."""
+    """Return a shared async HTTP client for STT/ML services."""
     return _get_client(
         'stt',
         lambda: httpx.AsyncClient(
-            timeout=httpx.Timeout(300.0, connect=5.0),
+            timeout=httpx.Timeout(connect=5.0, read=60.0, write=30.0, pool=5.0),
             limits=_connection_limits(max_connections=8, max_keepalive_connections=4),
         ),
     )
+
+
+_sync_clients_lock = threading.Lock()
+_stt_sync_client: httpx.Client | None = None
+
+
+def get_stt_sync_client() -> httpx.Client:
+    """Return a process-wide pooled sync HTTP client for blocking STT/embedding helpers."""
+    global _stt_sync_client
+    client = _stt_sync_client
+    if client is not None and not client.is_closed:
+        return client
+    with _sync_clients_lock:
+        if _stt_sync_client is None or _stt_sync_client.is_closed:
+            _stt_sync_client = httpx.Client(
+                timeout=httpx.Timeout(connect=5.0, read=60.0, write=30.0, pool=5.0),
+                limits=_connection_limits(max_connections=4, max_keepalive_connections=4),
+            )
+        return _stt_sync_client
 
 
 def get_batch_vendor_client() -> httpx.AsyncClient:
@@ -678,10 +989,10 @@ def get_tts_client() -> httpx.AsyncClient:
 
 
 def get_web_fetch_client() -> httpx.AsyncClient:
-    """Return a shared async HTTP client for user-initiated URL fetches.
+    """Return a shared async HTTP client for fixed external sites (GitHub releases).
 
-    Isolated from the webhook pool so slow/stalled external pages don't
-    compete with partner webhook delivery slots.
+    Isolated from the webhook pool so slow external replies don't compete with
+    partner webhook delivery slots. A user-supplied URL goes through `pinned_stream`.
     """
     return _get_client(
         'web_fetch',
@@ -754,6 +1065,15 @@ async def close_all_clients():
             logger.warning(f"Error closing HTTP client: {e}")
     _clients.clear()
     _loopless_clients.clear()
+    global _stt_sync_client
+    with _sync_clients_lock:
+        sync_client = _stt_sync_client
+        _stt_sync_client = None
+    if sync_client is not None:
+        try:
+            sync_client.close()
+        except Exception as e:
+            logger.warning(f"Error closing sync STT HTTP client: {e}")
     # Reset stateful registries
     _semaphores.clear()
     _webhook_circuit_breakers.clear()

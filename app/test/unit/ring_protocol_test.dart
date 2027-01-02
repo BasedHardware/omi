@@ -15,6 +15,14 @@ void main() {
       '3.0.20': DeviceStorageProtocol.ringBuffer,
       '3.1.0': DeviceStorageProtocol.ringBuffer,
       '4.0.0': DeviceStorageProtocol.ringBuffer,
+      '3.0.26+pr27714': DeviceStorageProtocol.ringBuffer,
+      '3.0.20-name.22': DeviceStorageProtocol.ringBuffer,
+      '3.0.26-rc.1+sha.5': DeviceStorageProtocol.ringBuffer,
+      '3.0.19+tap7': DeviceStorageProtocol.multiFile,
+      '3.0.16-rc1': DeviceStorageProtocol.legacySdcard,
+      '3.0.26+': null,
+      '3.0.26 pr27714': null,
+      '3.0.26.1': null,
       null: null,
       'Unknown': null,
       '': null,
@@ -192,6 +200,17 @@ void main() {
       // Custody firmware: 0x80000000 | 1234 s since boot while the RTC is unset.
       final record = [0x80, 0x00, 0x04, 0xD2, ...List.filled(440, 0)];
       expect(RingProtocol.readRecordTimestamp(record), 0);
+      expect(RingProtocol.hasUptimeFlag(record), isTrue);
+    });
+  });
+
+  group('RingProtocol.hasUptimeFlag', () {
+    test('distinguishes 0x80000000 uptime flag from legacy 0 and valid epoch UTC', () {
+      expect(RingProtocol.hasUptimeFlag([0x80, 0x00, 0x00, 0x00]), isTrue);
+      expect(RingProtocol.hasUptimeFlag([0x80, 0x00, 0x04, 0xD2]), isTrue);
+      expect(RingProtocol.hasUptimeFlag([0x00, 0x00, 0x00, 0x00]), isFalse);
+      expect(RingProtocol.hasUptimeFlag([0x68, 0x24, 0xB5, 0xC0]), isFalse);
+      expect(RingProtocol.hasUptimeFlag([0x80, 0x00, 0x00]), isFalse);
     });
   });
 

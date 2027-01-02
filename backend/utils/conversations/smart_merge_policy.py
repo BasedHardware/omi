@@ -47,6 +47,7 @@ from config.conversation_smart_merge import (
     STRETCH_LINK_SECONDS,
     smart_merge_flatten_enabled,
 )
+from database.go_conversation_purge import merged_cloud_sync
 from utils.conversations.smart_merge_state import Fragment
 from utils.conversations.wake_word import find_wake_word_matches
 from utils.sync.clock_run import SYNC_CLOCK_RUN_FIELD
@@ -494,7 +495,12 @@ def _check_pair_wallclock(
 
 def _stronger_protection(*levels: Optional[str]) -> str:
     # Missing means the default, which is enhanced (database/helpers.py).
-    return 'enhanced' if any((level or 'enhanced') == 'enhanced' for level in levels) else 'standard'
+    # Preserve 'e2ee' above 'enhanced' above 'standard' so smart merge can never
+    # downgrade an e2ee conversation to plaintext 'standard' or weaken its exclusion.
+    resolved = [level or 'enhanced' for level in levels]
+    if 'e2ee' in resolved:
+        return 'e2ee'
+    return 'enhanced' if 'enhanced' in resolved else 'standard'
 
 
 def rebase_donor_segments(
@@ -576,9 +582,7 @@ def absorb_payloads(
         'transcript_segments': rebase_donor_segments(survivor, survivor_segments, donor, donor_segments),
         'finished_at': max(survivor['finished_at'], donor['finished_at']),
         'has_content': True,
-        'private_cloud_sync_enabled': bool(
-            survivor.get('private_cloud_sync_enabled') or donor.get('private_cloud_sync_enabled')
-        ),
+        'private_cloud_sync_enabled': merged_cloud_sync([survivor, donor]),
         'data_protection_level': _stronger_protection(
             survivor.get('data_protection_level'), donor.get('data_protection_level')
         ),

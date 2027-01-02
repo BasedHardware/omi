@@ -115,6 +115,10 @@ def test_rejects_when_getaddrinfo_returns_no_addresses(monkeypatch):
         ('224.0.0.1', 'multicast'),
         ('240.0.0.1', 'reserved'),
         ('0.0.0.0', 'unspecified'),
+        ('::1', 'IPv6 loopback'),
+        ('fe80::1', 'IPv6 link-local'),
+        ('fc00::1', 'IPv6 unique local'),
+        ('::', 'IPv6 unspecified'),
     ],
 )
 def test_rejects_non_public_addresses(monkeypatch, unsafe_ip, label):

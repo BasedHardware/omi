@@ -90,12 +90,15 @@ class Instance:
     def metrics(self) -> dict:
         return get_json(self.port, '/harness/metrics')
 
-    def fault(self, name: str, on: bool) -> None:
+    def fault(self, name: str, on: bool, content: str = 'on') -> None:
         path = Path(self.faults[name])
         if on:
-            path.write_text('on')
+            path.write_text(content)
         else:
             path.unlink(missing_ok=True)
+
+    def attempts(self) -> dict:
+        return get_json(self.port, '/harness/attempts')
 
     def signal(self, number: int) -> None:
         os.kill(self.pid, number)
@@ -125,9 +128,12 @@ class World:
     dir: Path = field(default_factory=Path)
     instances: list[Instance] = field(default_factory=list)
     workers: list[Worker] = field(default_factory=list)
-    # Rule batch_scan_pace: on for every account or off, and the pace an instance of this world uses.
+    # Whether this world's scans are paced, and at what interval (None: the product's own).
     pace: bool = False
     pace_seconds: float | None = None
+    # Rule batch_followup_recent_read: on for every account or off.
+    recent: bool = False
+    transaction_lock: str | None = None
 
     @property
     def spec(self) -> dict:
@@ -138,29 +144,43 @@ class World:
             'rules': list(self.rules),
             'pace': self.pace,
             'pace_seconds': self.pace_seconds,
+            'recent': self.recent,
             'settings': self.settings,
+            'transaction_lock': self.transaction_lock,
         }
 
     def start_instance(self, *, faults: dict | None = None, port: int | None = None) -> Instance:
         index = len(self.instances)
         name = f'instance-{index}'
         files = {
-            key: str(self.dir / f'{name}.fault-{key}') for key in ('newest_fail', 'stall_followups', 'pause_passes')
+            key: str(self.dir / f'{name}.fault-{key}')
+            for key in ('newest_fail', 'stall_followups', 'pause_passes', 'fail_first_close', 'stall_in_claim')
         }
         config = {
             'world': self.spec,
             'name': name,
-            'port': port or free_port(),
+            'port': port or 0,
             'tick': self.tick,
+            'pass_clock': str(self.dir / 'pass-clock.json') if (faults or {}).get('pass_clock') else None,
             'out': str(self.dir / f'{name}.json'),
-            'faults': {**files, **{key: value for key, value in (faults or {}).items() if key == 'wake_settle'}},
+            'faults': {
+                **files,
+                **{
+                    key: value
+                    for key, value in (faults or {}).items()
+                    if key
+                    in ('wake_settle', 'backoff_base', 'discover_first_close', 'lease_ttl', 'time_scale', 'claim_lease')
+                },
+            },
         }
+        if config['pass_clock'] and not Path(config['pass_clock']).exists():
+            Path(config['pass_clock']).write_text('{"seconds": 0}')
         for key in files:
             if (faults or {}).get(key):
                 Path(files[key]).write_text('on')
         log = self.dir / f'{name}.log'
-        pid = self.stack.fork_instance(config, log)
-        made = Instance(name, config['port'], pid, Path(config['out']), log, files, config)
+        pid, bound_port = self.stack.fork_instance(config, log)
+        made = Instance(name, bound_port, pid, Path(config['out']), log, files, config)
         self.instances.append(made)
         return made
 
@@ -237,6 +257,13 @@ class World:
 
         wait_for(ready, seconds, f'{self.name}/{worker.name} to seed and start its pump')
 
+    def route_wakes(self, mode: str = 'random', ports: list[int] | None = None) -> None:
+        """From now on the worker sends its commit wakes this way (``worker.wake_sender``), until told otherwise."""
+        target = self.dir / 'go.wake'
+        scratch = self.dir / 'go.wake.tmp'
+        scratch.write_text(json.dumps({'mode': mode, 'ports': ports}))
+        scratch.replace(target)
+
     def go(self, gate: str = '') -> float:
         """Start the worker's admission plan (or its ``gate`` part). Returns the wall time it counts from, about."""
         (self.dir / ('go' + (f'.{gate}' if gate else ''))).write_text(str(time.time()))
@@ -277,6 +304,7 @@ class Stack:
         self.dead_port = 0
         self.run = uuid4().hex[:8]
         self.worlds: list[World] = []
+        self._dead: socket.socket | None = None
         self._redis: subprocess.Popen | None = None
         self._zygote: subprocess.Popen | None = None
         self._plain: dict[int, subprocess.Popen] = {}
@@ -316,7 +344,12 @@ class Stack:
             raise RuntimeError('redis-server is required (the owner claim and usage counters run Lua)')
         try:
             self.root.mkdir(parents=True, exist_ok=True)
-            self.redis_port, self.dead_port = free_port(), free_port()
+            self.redis_port = free_port()
+            # Bound for the whole run and never listening: connections are refused, and no instance that
+            # binds port 0 can be given this port and receive the wakes meant to fail.
+            self._dead = socket.socket()
+            self._dead.bind(('127.0.0.1', 0))
+            self.dead_port = self._dead.getsockname()[1]
             self._redis = subprocess.Popen(
                 [
                     binary,
@@ -357,27 +390,32 @@ class Stack:
             raise
         return self
 
-    def fork_instance(self, config: dict, log: Path) -> int:
+    def fork_instance(self, config: dict, log: Path) -> tuple[int, int]:
         if self._zygote is None:
             path = Path(str(log) + '.config.json')
             path.write_text(json.dumps(config))
-            process = subprocess.Popen(
-                [sys.executable, '-m', 'testing.batch_push_chain.instance', str(path)],
-                cwd=BACKEND,
-                env=self.environment(INSTANCE_SERVICE),
-                stdout=open(log, 'ab'),
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
+            with socket.socket() as listener, log.open('ab') as output:
+                listener.bind(('127.0.0.1', config['port']))
+                port = listener.getsockname()[1]
+                process = subprocess.Popen(
+                    [sys.executable, '-m', 'testing.batch_push_chain.instance', str(path), str(listener.fileno())],
+                    cwd=BACKEND,
+                    env=self.environment(INSTANCE_SERVICE),
+                    stdout=output,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                    pass_fds=(listener.fileno(),),
+                )
             self._plain[process.pid] = process
-            return process.pid
+            return process.pid, port
         with self._lock:
             self._zygote.stdin.write(json.dumps({'config': config, 'log': str(log)}) + '\n')
             self._zygote.stdin.flush()
             answer = self._zygote.stdout.readline()
         if not answer:
             raise RuntimeError(f'zygote stopped; log: {self.root / "zygote.log"}')
-        return int(json.loads(answer)['pid'])
+        child = json.loads(answer)
+        return child['pid'], child['port']
 
     def world(
         self,
@@ -386,17 +424,23 @@ class Stack:
         rules=(),
         pace: bool = False,
         pace_seconds: float | None = None,
+        recent: bool = False,
         settings: dict | None = None,
         tick: float | None = None,
     ) -> World:
-        made = World(self, name, tuple(rules), dict(settings or {}), tick, pace=pace, pace_seconds=pace_seconds)
+        made = World(
+            self, name, tuple(rules), dict(settings or {}), tick, pace=pace, pace_seconds=pace_seconds, recent=recent
+        )
         made.project = f'demo-push-{name}-{self.run}'
         made.dir = self.root / name
         made.dir.mkdir(parents=True, exist_ok=True)
         for left in made.dir.iterdir():
-            # A reused ``PUSH_CHAIN_DIR``: no readiness, state, gate or fault file of an earlier run.
+            # A reused ``PUSH_CHAIN_DIR``: no readiness, state, gate or fault file of an earlier run,
+            # and no once-per-upload fault markers.
             if left.is_file():
                 left.unlink()
+            elif left.is_dir() and left.name.endswith('.d'):
+                shutil.rmtree(left, ignore_errors=True)
         with self._lock:
             made.redis_db = len(self.worlds) + 1
             self.worlds.append(made)
@@ -419,3 +463,5 @@ class Stack:
                 self._redis.wait(10)
             except subprocess.TimeoutExpired:
                 self._redis.kill()
+        if self._dead is not None:
+            self._dead.close()

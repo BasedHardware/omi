@@ -33,7 +33,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'uid': 'fixture-owner'});
     await SharedPreferencesUtil.init();
     offUiIsolateFallbacks = 0;
   });

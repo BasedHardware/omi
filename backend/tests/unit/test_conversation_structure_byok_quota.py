@@ -72,13 +72,16 @@ from fastapi import HTTPException  # noqa: E402
 import anthropic  # noqa: E402
 import openai  # noqa: E402
 
+from tests.unit.fixtures.gemini_errors import gemini_permission_denied  # noqa: E402
 from utils.byok import set_byok_uid, set_validated_byok_keys  # noqa: E402
 from utils.llm.gateway_error_contract import (  # noqa: E402
     BYOK_INVALID_KEY_ERROR_DETAIL,
     BYOK_QUOTA_ERROR_DETAIL,
     BYOK_RATE_LIMIT_ERROR_DETAIL,
+    BYOK_ROUTE_UNAVAILABLE_ERROR_DETAIL,
     GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL,
     byok_failure_class_of,
+    classify_byok_provider_failure,
     conversation_processing_http_exception,
     is_byok_account_state_http_exception,
     is_byok_quota_error,
@@ -147,6 +150,10 @@ def _openai_error(body: dict, status_code: int) -> openai.APIStatusError:
 def _openrouter_error(body: dict, status_code: int = 402) -> openai.APIStatusError:
     request = httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
     response = httpx.Response(status_code, request=request, headers={"x-openrouter-request-id": "req_unit"}, json=body)
+    if status_code == 403:
+        return openai.PermissionDeniedError(f"Error code: 403 - {body}", response=response, body=body)
+    if status_code == 404:
+        return openai.NotFoundError(f"Error code: 404 - {body}", response=response, body=body)
     return openai.APIStatusError(f"Error code: {status_code} - {body}", response=response, body=body)
 
 
@@ -306,6 +313,16 @@ def test_direct_gemini_prepayment_depleted_maps_to_typed_429(byok_gemini_key):
     assert "prepayment" not in str(mapped.detail["message"])
 
 
+def test_gemini_free_tier_unavailable_is_invalid_key(byok_gemini_key):
+    error = gemini_permission_denied()
+    assert classify_byok_provider_failure(error) == ('byok_invalid_key', 'gemini')
+    assert classify_byok_provider_failure(gemini_permission_denied('Project access denied')) is None
+
+    mapped = conversation_processing_http_exception(error)
+    assert mapped.status_code == 429
+    assert mapped.detail == BYOK_INVALID_KEY_ERROR_DETAIL
+
+
 def test_openrouter_rate_limit_metadata_maps_to_typed_429(byok_openrouter_key):
     error = _openrouter_error(
         {"error": {"message": "Rate limit exceeded", "code": 429, "metadata": {"limit_source": "requester_rates"}}},
@@ -355,8 +372,8 @@ def test_server_paid_provider_failures_stay_loud_500(caplog):
     credit_error = _anthropic_error(_ANTHROPIC_CREDIT_BODY)
     openrouter_error = _openrouter_error(_OPENROUTER_CREDIT_BODY)
 
-    for error in (credit_error, openrouter_error):
-        assert not is_byok_quota_error(error)
+    for error in (credit_error, openrouter_error, gemini_permission_denied()):
+        assert classify_byok_provider_failure(error) is None
         mapped = conversation_processing_http_exception(error)
         assert mapped.status_code == 500
         assert mapped.detail == GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL
@@ -385,6 +402,69 @@ def test_other_402_responses_keep_the_generic_500(byok_openrouter_key):
     assert (
         conversation_processing_http_exception(gemini_unrelated).detail == GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL
     )
+
+
+@pytest.mark.parametrize(
+    'provider_detail',
+    [
+        *[
+            {'metadata': {'ineligibility_reasons': [{'reason': reason, 'endpoint_count': 1}]}}
+            for reason in ('zdr-violation-by-account', 'model-ignored-by-guardrail', 'endpoint-policy-excluded')
+        ],
+        {'message': 'Model blocked by guardrail: model-ignored-by-guardrail'},
+        {
+            'message': 'No endpoints found that can be served by your own provider keys. '
+            'This workspace is restricted to BYOK capacity.'
+        },
+    ],
+)
+def test_openrouter_route_unavailable_is_typed_account_state(byok_openrouter_key, provider_detail, caplog, monkeypatch):
+    from utils.llm import byok_errors
+
+    monkeypatch.setenv('OMI_BYOK_ROUTE_TYPED_ERRORS', '1')
+    error = _openrouter_error({'error': provider_detail}, status_code=404)
+    assert byok_errors.classify_byok_llm_error(error) == 'route_unavailable'
+    byok_errors.handle_llm_error(error, 'openrouter', feature='conv_structure')
+    mapped = conversation_processing_http_exception(error)
+
+    assert mapped.status_code == 429
+    assert mapped.detail == BYOK_ROUTE_UNAVAILABLE_ERROR_DETAIL
+    assert is_byok_account_state_http_exception(mapped)
+    assert byok_failure_class_of(mapped) == 'byok_route_unavailable'
+    assert [(record.levelno, record.exc_info) for record in caplog.records] == [(logging.WARNING, None)] * 2
+    assert 'failure_class=byok_route_unavailable provider=openrouter route=conversation_processing' in caplog.text
+    assert 'uid=' not in caplog.text
+
+
+def test_route_unavailable_requires_a_validated_openrouter_key():
+    error = _openrouter_error(
+        {'error': {'message': 'Model blocked by guardrail: model-ignored-by-guardrail'}}, status_code=404
+    )
+    assert conversation_processing_http_exception(error).status_code == 500
+
+
+def test_unrelated_404s_keep_the_generic_500(byok_openrouter_key):
+    missing_model = _openrouter_error({'error': {'message': 'Model not found'}}, status_code=404)
+    other_provider = _gemini_error(
+        {'error': {'message': 'Model blocked by guardrail: model-ignored-by-guardrail'}}, status_code=404
+    )
+    for error in (missing_model, other_provider):
+        assert conversation_processing_http_exception(error).status_code == 500
+
+
+def test_route_unavailable_switch_restores_existing_classification(byok_openrouter_key, monkeypatch):
+    monkeypatch.setenv('OMI_BYOK_ROUTE_TYPED_ERRORS', '0')
+    error = _openrouter_error(
+        {'error': {'message': 'Model blocked by guardrail: model-ignored-by-guardrail'}}, status_code=404
+    )
+    mapped = conversation_processing_http_exception(error)
+    assert mapped.status_code == 429
+    assert mapped.detail == BYOK_INVALID_KEY_ERROR_DETAIL
+    route_detail = {'metadata': {'ineligibility_reasons': [{'reason': 'endpoint-policy-excluded'}]}}
+    new_only = conversation_processing_http_exception(_openrouter_error({'error': route_detail}, status_code=404))
+    assert new_only.status_code == 500
+    assert new_only.detail == GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL
+    assert conversation_processing_http_exception(_openrouter_error(_OPENROUTER_CREDIT_BODY)).status_code == 429
 
 
 def test_other_provider_bad_requests_keep_the_generic_500(byok_anthropic_key):
@@ -539,3 +619,223 @@ def test_other_failures_are_not_byok_account_state_responses():
     assert not is_byok_account_state_http_exception(HTTPException(status_code=429, detail="Too Many Requests"))
     assert not is_byok_account_state_http_exception(HTTPException(status_code=429, detail={"code": "other"}))
     assert not is_byok_account_state_http_exception(HTTPException(status_code=402, detail=BYOK_QUOTA_ERROR_DETAIL))
+
+
+_OPENROUTER_BYOK_WORKSPACE_404_BODY = {
+    "error": {
+        "message": "No endpoints found that can be served by your own provider keys. "
+        "This workspace is restricted to BYOK capacity. "
+        "Add provider keys at https://openrouter.ai/workspaces/default/byok",
+        "code": 404,
+        "metadata": {
+            "routing_funnel": [
+                {"step": "Initial Endpoints", "endpoint_count": 2},
+                {"step": "Filter by Regional Surcharge", "endpoint_count": 1},
+            ],
+            "failed_routing_step": "Add BYOK Endpoints",
+        },
+    }
+}
+
+_OPENROUTER_GUARDRAIL_404_BODY = {
+    "error": {
+        "message": "0 endpoints out of 1 requested are available matching your guardrail restrictions and data policy. "
+        "We removed them for the following reasons (an endpoint may have matched multiple reasons):\n"
+        "Model blocked by guardrail: 1 endpoint excluded; configurable at https://openrouter.ai/workspaces/default/guardrails",
+        "code": 404,
+        "metadata": {
+            "input_endpoint_count": 1,
+            "ineligibility_reasons": [
+                {
+                    "reason": "model-ignored-by-guardrail",
+                    "endpoint_count": 1,
+                    "configure_url": "https://openrouter.ai/workspaces/default/guardrails",
+                }
+            ],
+            "failed_routing_step": "Filter by Guardrails",
+        },
+    }
+}
+
+_OPENROUTER_ZDR_404_BODY = {
+    "error": {
+        "message": "0 endpoints out of 1 requested are available matching your guardrail restrictions and data policy. "
+        "We removed them for the following reasons (an endpoint may have matched multiple reasons):\n"
+        "ZDR violation (account settings): 1 endpoint excluded; configurable at https://openrouter.ai/settings/privacy",
+        "code": 404,
+        "metadata": {
+            "input_endpoint_count": 1,
+            "ineligibility_reasons": [
+                {
+                    "reason": "zdr-violation-by-account",
+                    "endpoint_count": 1,
+                    "configure_url": "https://openrouter.ai/settings/privacy",
+                }
+            ],
+            "failed_routing_step": "Filter by Guardrails",
+        },
+    }
+}
+
+_OPENROUTER_DATA_POLICY_404_BODY = {
+    "error": {
+        "message": "No endpoints found matching your data policy (Free model publication).",
+        "code": 404,
+    }
+}
+
+_OPENROUTER_KEY_LIMIT_403_BODY = {
+    "error": {
+        "message": "Key limit exceeded (total limit). Manage it using https://openrouter.ai/workspaces/default/keys/abc "
+        "$0.00 of $0.00 used; does not reset. Limit: Per-API key limit.",
+        "code": 403,
+        "metadata": {
+            "limit_source": "openrouter_key_limit",
+            "scope": "key_limit",
+            "limit_usd": 0,
+            "spend_usd": 0,
+        },
+    }
+}
+
+_OPENROUTER_IN_FLIGHT_BUDGET_402_BODY = {
+    "error": {
+        "message": "This request would exceed your available credits given your current in-flight requests. "
+        "Retry after in-flight requests settle, or add credits.",
+        "code": 402,
+        "metadata": {
+            "reason": "in_flight_budget_exhausted",
+            "limit_source": "openrouter_in_flight_budget",
+        },
+    }
+}
+
+
+@pytest.mark.parametrize(
+    "body, expected_detail",
+    [
+        (_OPENROUTER_BYOK_WORKSPACE_404_BODY, BYOK_ROUTE_UNAVAILABLE_ERROR_DETAIL),
+        (_OPENROUTER_GUARDRAIL_404_BODY, BYOK_ROUTE_UNAVAILABLE_ERROR_DETAIL),
+        (_OPENROUTER_ZDR_404_BODY, BYOK_ROUTE_UNAVAILABLE_ERROR_DETAIL),
+        (_OPENROUTER_DATA_POLICY_404_BODY, BYOK_INVALID_KEY_ERROR_DETAIL),
+    ],
+    ids=["byok_workspace_only", "guardrail_blocked", "zdr_account_settings", "data_policy"],
+)
+def test_openrouter_account_restriction_404_maps_to_typed_429(
+    byok_openrouter_key, caplog, body, expected_detail, monkeypatch
+):
+    monkeypatch.setenv('OMI_BYOK_ROUTE_TYPED_ERRORS', '1')
+    caplog.set_level(logging.WARNING, logger="utils.llm.gateway_error_contract")
+    error = _openrouter_error(body, status_code=404)
+
+    assert classify_byok_provider_failure(error) == (expected_detail["code"], "openrouter")
+    mapped = conversation_processing_http_exception(error)
+
+    assert mapped.status_code == 429
+    assert mapped.detail == expected_detail
+    assert "openrouter.ai" not in str(mapped.detail["message"])
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING and "byok=true" in r.getMessage()]
+    assert len(warnings) == 1
+    assert f'failure_class={expected_detail["code"]}' in warnings[0].getMessage()
+    assert "provider=openrouter" in warnings[0].getMessage()
+    assert warnings[0].exc_info is None
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+def test_openrouter_key_limit_403_and_in_flight_budget_402_map_to_typed_429(byok_openrouter_key, caplog):
+    caplog.set_level(logging.WARNING, logger="utils.llm.gateway_error_contract")
+
+    key_limit = _openrouter_error(_OPENROUTER_KEY_LIMIT_403_BODY, status_code=403)
+    assert classify_byok_provider_failure(key_limit) == ("byok_quota", "openrouter")
+    mapped_limit = conversation_processing_http_exception(key_limit)
+    assert mapped_limit.status_code == 429
+    assert mapped_limit.detail == BYOK_QUOTA_ERROR_DETAIL
+
+    in_flight = _openrouter_error(_OPENROUTER_IN_FLIGHT_BUDGET_402_BODY, status_code=402)
+    assert classify_byok_provider_failure(in_flight) == ("byok_rate_limit", "openrouter")
+    mapped_inflight = conversation_processing_http_exception(in_flight)
+    assert mapped_inflight.status_code == 429
+    assert mapped_inflight.detail == BYOK_RATE_LIMIT_ERROR_DETAIL
+
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING and "byok=true" in r.getMessage()]
+    assert len(warnings) == 2
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+def test_openrouter_account_restrictions_stay_loud_500_on_server_paid_key(caplog):
+    caplog.set_level(logging.WARNING, logger="utils.llm.gateway_error_contract")
+    for status_code, body in (
+        (404, _OPENROUTER_BYOK_WORKSPACE_404_BODY),
+        (404, _OPENROUTER_GUARDRAIL_404_BODY),
+        (404, _OPENROUTER_ZDR_404_BODY),
+        (404, _OPENROUTER_DATA_POLICY_404_BODY),
+        (403, _OPENROUTER_KEY_LIMIT_403_BODY),
+        (402, _OPENROUTER_IN_FLIGHT_BUDGET_402_BODY),
+    ):
+        error = _openrouter_error(body, status_code=status_code)
+        assert classify_byok_provider_failure(error) is None
+        mapped = conversation_processing_http_exception(error)
+        assert mapped.status_code == 500
+        assert mapped.detail == GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL
+
+    assert len([r for r in caplog.records if r.levelno >= logging.ERROR]) == 6
+    assert not [r for r in caplog.records if r.levelno == logging.WARNING and "byok=true" in r.getMessage()]
+
+
+def test_openrouter_metadata_only_classifies_without_message_markers(byok_openrouter_key, monkeypatch):
+    monkeypatch.setenv('OMI_BYOK_ROUTE_TYPED_ERRORS', '1')
+    step_only = _openrouter_error(
+        {
+            "error": {
+                "message": "Request rejected",
+                "code": 404,
+                "metadata": {"failed_routing_step": "Add BYOK Endpoints"},
+            }
+        },
+        status_code=404,
+    )
+    reason_only = _openrouter_error(
+        {
+            "error": {
+                "message": "Request rejected",
+                "code": 404,
+                "metadata": {"ineligibility_reasons": [{"reason": "zdr-violation-by-account", "endpoint_count": 1}]},
+            }
+        },
+        status_code=404,
+    )
+    key_limit_only = _openrouter_error(
+        {"error": {"message": "Request rejected", "code": 403, "metadata": {"limit_source": "openrouter_key_limit"}}},
+        status_code=403,
+    )
+    assert classify_byok_provider_failure(step_only) == ("byok_invalid_key", "openrouter")
+    assert classify_byok_provider_failure(reason_only) == ("byok_route_unavailable", "openrouter")
+    assert classify_byok_provider_failure(key_limit_only) == ("byok_quota", "openrouter")
+
+
+def test_dual_openrouter_and_gemini_byok_keys_do_not_shadow_gemini_402():
+    set_validated_byok_keys({"openrouter": "sk-or-byok-unit", "gemini": "AIza-byok-unit"}, "uid_dual_byok")
+    try:
+        gemini_err = _gemini_error(_GEMINI_PREPAYMENT_DEPLETED_BODY)
+        assert classify_byok_provider_failure(gemini_err) == ("byok_quota", "gemini")
+        unrelated_402 = _openrouter_error({"error": {"message": "Payment required", "code": 402}}, status_code=402)
+        assert classify_byok_provider_failure(unrelated_402) is None
+    finally:
+        set_validated_byok_keys({}, "uid_dual_byok")
+        set_byok_uid(None)
+
+
+def test_unrelated_openrouter_404_and_403_stay_loud_500(byok_openrouter_key):
+    unknown_model = _openrouter_error(
+        {"error": {"message": "No endpoints found for nonexistent/model-typo.", "code": 404}},
+        status_code=404,
+    )
+    generic_forbidden = _openrouter_error(
+        {"error": {"message": "Forbidden endpoint.", "code": 403}},
+        status_code=403,
+    )
+    for error in (unknown_model, generic_forbidden):
+        assert classify_byok_provider_failure(error) is None
+        mapped = conversation_processing_http_exception(error)
+        assert mapped.status_code == 500
+        assert mapped.detail == GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL

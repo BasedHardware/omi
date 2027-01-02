@@ -1,6 +1,7 @@
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/person.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/ui/format/omi_duration.dart';
 import 'package:omi/ui/format/speaker_names.dart';
 import 'package:omi/backend/schema/gen/conversation_wire.g.dart' as wire;
 
@@ -41,8 +42,25 @@ class TranscriptSegment {
       ? other.recordingVoice == null && speakerId == other.speakerId
       : recordingVoice == other.recordingVoice;
 
+  String? get _nameLabel => isUser ? 'user' : (personId?.isEmpty ?? true ? null : personId);
+
+  /// Whether a whole-voice save from [tapped] naming [newPersonId] relabels this line, as the server
+  /// decides with `tapped_line`: the tapped line, unnamed lines, and lines with its label or the new one.
+  bool wholeVoiceRelabels(TranscriptSegment tapped, String newPersonId) =>
+      id == tapped.id ||
+      _nameLabel == null ||
+      _nameLabel == tapped._nameLabel ||
+      _nameLabel == (newPersonId.isEmpty ? null : newPersonId);
+
+  /// Speech the batch diarizer could not place with any voice. The server gives every such stretch a
+  /// label of its own, so the label says nothing about who spoke: it is never a speaker to count.
+  bool get isUnplacedSpeech => speaker?.startsWith('BATCH_UNASSIGNED_') ?? false;
+
   /// How this label was made: `manual`, `auto`, `carried`, or null for an unnamed speaker.
   String? speakerLabelSource;
+
+  /// Somebody put this name here, or said it is them.
+  bool get hasManualName => speakerLabelSource == 'manual' && (isUser || (personId?.isNotEmpty ?? false));
 
   TranscriptSegment({
     required this.id,
@@ -70,8 +88,8 @@ class TranscriptSegment {
   }
 
   String getTimestampString() {
-    var start = Duration(seconds: this.start.toInt());
-    var end = Duration(seconds: this.end.toInt());
+    final start = Duration(seconds: OmiDuration.offsetSeconds(this.start).floor());
+    final end = Duration(seconds: OmiDuration.offsetSeconds(this.end).floor());
     return '${start.inHours.toString().padLeft(2, '0')}:${(start.inMinutes % 60).toString().padLeft(2, '0')}:${(start.inSeconds % 60).toString().padLeft(2, '0')} - ${end.inHours.toString().padLeft(2, '0')}:${(end.inMinutes % 60).toString().padLeft(2, '0')}:${(end.inSeconds % 60).toString().padLeft(2, '0')}';
   }
 
@@ -254,7 +272,6 @@ class TranscriptSegment {
   /// the display does not. Assigning a person keeps everyone's number; tagging a speaker as the
   /// owner removes them from the count.
   static int getDisplaySpeakerId(int speakerId, List<TranscriptSegment> segments) {
-    final ordinals = SpeakerNames.denseOrdinals(segments);
-    return ordinals[speakerId] ?? ordinals.length + 1;
+    return SpeakerNames.displayOrdinal(speakerId, segments);
   }
 }

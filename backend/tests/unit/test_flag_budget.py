@@ -1,4 +1,4 @@
-"""Flag budget: the transcription pipeline's env surface may not grow unowned (ADR 0006).
+"""Flag budget: the transcription pipeline's env surface may not grow unowned (ADR 0009, which supersedes 0006).
 
 The pipeline-architecture review (2026-10-25, section 07) found 308 pipeline env
 names and 52 default-off gates, accumulated without owners or expiry. This test
@@ -12,7 +12,13 @@ Each allowlist entry is one of:
 - ``{"replaces": "OLD_NAME"}``: takes the slot of a name removed from the
   surface in the same change (the budget holds);
 - ``{"owner": ..., "review_by": "YYYY-MM-DD"}``: an explicit exception above the
-  budget. It fails once ``review_by`` has passed: renew it or delete the flag.
+  budget, due for review on that date: renew it with a reason or delete the flag.
+
+The manifest check ``check_flag_budget_deadlines.py`` applies UTC expiry only to
+new or edited rows. The structural inventory stays clock-free so unrelated changes
+remain green. The daily Feature Flag Deadlines workflow
+(``scripts/check_feature_flag_registry.py``) puts lapsed and soon-due rows on the
+deadline tracking issue for their owners.
 
 A name that leaves the surface moves to the append-only ``retired`` ledger (including ``retired_history``) as
 ``{"on": "YYYY-MM-DD", "replaced_by": "NEW" | null}``. A replacement is valid
@@ -49,6 +55,9 @@ BUDGET_PATH = BACKEND_DIR / 'config' / 'flag_budget.json'
 FEATURE_FLAGS_PATH = BACKEND_DIR.parent / 'config' / 'feature-flags.yaml'
 SEED_BUDGET = 165  # 2026-10-25 seed; lower it when the surface shrinks, never raise it.
 HELPER_KILL_SWITCHES = {
+    'SYNC_LEGACY_CONFLICT_WAIT_ENABLED',
+    'CLOUD_ADMISSION_GATE_ENABLED',
+    'GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED',
     'BATCH_RESULT_PROTOCOL_GUARD_ENABLED',
     'MCP_CONVERSATION_FETCH_DEFAULT_MAX_SEGMENTS',
     'BATCH_ORIGINAL_IDENTITY_EVIDENCE_ENABLED',
@@ -60,6 +69,7 @@ HELPER_KILL_SWITCHES = {
     'PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED',
     'PUSHER_RECORD_SEAL_WAKE_ENABLED',
     'RECORD_FRESH_MERGE_ENABLED',
+    'RECORD_INTAKE_EXTENDED_FRESH_ENABLED',
     'RECORD_NOTES_EAGER_ENABLED',
     'RECORD_FOLLOWUP_WAKE_ENABLED',
     'RECORD_SEAL_WAKE_PRESERVED_ENABLED',
@@ -74,6 +84,9 @@ HELPER_KILL_SWITCHES = {
     'PROJECTION_PRIVACY_REFUSAL_RESUME',
     'BATCH_PIPELINE_PROJECTION_STRIPING_ENABLED',
     'BATCH_PIPELINE_RETAINED_DIGEST_HOLD_ENABLED',
+    'BATCH_PIPELINE_RETAINED_OPUS_DIGEST_TOLERANCE_ENABLED',
+    'BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED',
+    'BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED',
     'CONVERSATION_OCCASION_RELEVANCE_ENABLED',
     'LATE_AUDIO_SYNC_INTAKE_ENABLED',
     'CONVERSATION_MERGE_BEFORE_PROCESSING',
@@ -131,7 +144,8 @@ def unlisted(read: dict[str, list[str]], names: dict[str, dict]) -> list[str]:
     ]
 
 
-def problems(read: dict[str, list[str]], data: dict, today: datetime.date) -> list[str]:
+def problems(read: dict[str, list[str]], data: dict, today: datetime.date | None = None) -> list[str]:
+    """Budget violations. A passed ``review_by`` is one only when ``today`` is given (see the module docstring)."""
     names: dict[str, dict] = data['names']
     retired: dict[str, dict] = data.get('retired', {})
     out = unlisted(read, names)
@@ -168,7 +182,7 @@ def problems(read: dict[str, list[str]], data: dict, today: datetime.date) -> li
                 review_by = None
             if not owner or review_by is None:
                 out.append(f'{name} is above the budget and needs an "owner" and a "review_by" date')
-            elif review_by < today:
+            elif today is not None and review_by < today:
                 out.append(f'{name} passed review_by {review_by} ({owner}): renew it with a reason or delete the flag')
     budget = data['budget']
     if budget > SEED_BUDGET:
@@ -186,20 +200,17 @@ def _load() -> dict:
     return data
 
 
-def _today() -> datetime.date:
-    return datetime.datetime.now(datetime.timezone.utc).date()
-
-
 @pytest.mark.parametrize('pattern', SCOPE)
 def test_scoped_env_reads_are_in_the_budget(pattern):
     found = unlisted(scan(patterns=(pattern,)), _load()['names'])
-    assert not found, 'Flag budget (backend/docs/adr/0006-pipeline-flag-budget.md):\n' + '\n'.join(found)
+    assert not found, 'Flag budget (backend/docs/adr/0009-flag-budget-review-dates-reported.md):\n' + '\n'.join(found)
 
 
 def test_pipeline_env_surface_holds_its_budget():
-    # Runs after the per-pattern tests, so scan() reuses their cached parses.
-    found = problems(scan(), _load(), _today())
-    assert not found, 'Flag budget (backend/docs/adr/0006-pipeline-flag-budget.md):\n' + '\n'.join(found)
+    # Runs after the per-pattern tests, so scan() reuses their cached parses. No clock: a ``review_by`` that
+    # lapsed overnight is reported by the daily deadline workflow, not by every branch's unit suite.
+    found = problems(scan(), _load())
+    assert not found, 'Flag budget (backend/docs/adr/0009-flag-budget-review-dates-reported.md):\n' + '\n'.join(found)
 
 
 def test_budget_file_declares_scope_and_retired_ledger():
@@ -220,18 +231,24 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
         'PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED',
         'CONVERSATION_TERMINAL_FAMILY_MODE',
         'BATCH_ALLOWANCE_INTAKE_PARK_ENABLED',
+        'BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED',
+        'BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED',
+        'BATCH_IDLE_BACKLOG_OPEN_EXEMPT',
+        'BATCH_IDLE_BACKLOG_LLM_MODE',
         'BATCH_HELD_DEAD_LETTER_ENABLED',
         'BATCH_PARKED_JOB_SWEEPER_ENABLED',
+        'BATCH_SCAN_PARKING',
         'SERVER_BATCH_UNSUPPORTED_LANGUAGES',
         rollout_name,
         'BATCH_PIPELINE_SERVING_PROJECTION_SWEEP',
-        'BATCH_PIPELINE_PROJECTION_PUMP_ENABLED',
         'BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_ENABLED',
+        'BATCH_PIPELINE_PROJECTION_GONE_TARGET_HEAD_ENABLED',
         'BATCH_PIPELINE_PROJECTION_HOLD_LOG_ENABLED',
         'BATCH_TIMELINESS_ALL_TIME_COUNTS_ENABLED',
         'BATCH_PIPELINE_PROJECTION_RESTORABLE_CAP_EXPIRY_ENABLED',
         'BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED',
         'BATCH_PIPELINE_MERGE_TX_FRESH_GATE_ENABLED',
+        'BATCH_PIPELINE_MERGE_QUEUED_GPU_FRESH_BYPASS_ENABLED',
         'BATCH_PIPELINE_MERGE_STALE_HEAD_PROMOTE_ENABLED',
         'BATCH_PIPELINE_MERGE_AGED_GPU_RELEASE_ENABLED',
         'BATCH_PIPELINE_READY_DISCOVERY_CURSOR_ENABLED',
@@ -256,14 +273,6 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
     for name in helper_names:
         assert isinstance(flags[name]['owner'], str) and flags[name]['owner'].strip()
         assert flags[name]['owner'].strip().casefold() != 'dazheng'
-    pump_name = 'BATCH_PIPELINE_PROJECTION_PUMP_ENABLED'
-    assert names[pump_name]['owner'] == 'omi-pipeline / lead2'
-    assert names[pump_name]['review_by'] == '2026-12-05'
-    assert flags[pump_name]['kind'] == 'env'
-    assert flags[pump_name]['lifecycle'] == 'config_switch'
-    assert flags[pump_name]['decision'] == 'keep'
-    assert 'review_by' not in flags[pump_name]
-    assert flags[pump_name]['fail'] == 'closed'
     sweep_name = 'BATCH_PIPELINE_SERVING_PROJECTION_SWEEP'
     assert names[sweep_name]['owner'] == 'omi-pipeline / lead2'
     assert names[sweep_name]['review_by'] == '2026-12-05'
@@ -335,6 +344,24 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
         elif name == 'BATCH_PIPELINE_RETAINED_DIGEST_HOLD_ENABLED':
             assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
             assert entry['review_by'] == '2026-12-19'
+        elif name == 'CLOUD_ADMISSION_GATE_ENABLED':
+            assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
+            assert entry['review_by'] == '2026-12-26'
+        elif name == 'GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED':
+            assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
+            assert entry['review_by'] == '2026-12-24'
+        elif name == 'BATCH_PIPELINE_RETAINED_OPUS_DIGEST_TOLERANCE_ENABLED':
+            assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
+            assert entry['review_by'] == '2026-12-28'
+        elif name == 'SYNC_LEGACY_CONFLICT_WAIT_ENABLED':
+            assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
+            assert entry['review_by'] == '2027-03-28'
+        elif name == 'BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED':
+            assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
+            assert entry['review_by'] == '2027-01-15'
+        elif name == 'BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED':
+            assert entry['owner'] == flag['owner'] == 'Goal: Churn'
+            assert entry['review_by'] == '2027-01-15'
         elif name in {
             'SUMMARY_PROJECTION_DEBT_ENABLED',
             'HOME_EMPTY_OUTPUT_NOISE',
@@ -351,6 +378,9 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
         elif name == 'MCP_CONVERSATION_FETCH_DEFAULT_MAX_SEGMENTS':
             assert entry['owner'] == flag['owner'] == 'quality-lead / q12-mcp-paging'
             assert entry['review_by'] == '2026-12-15'
+        elif name == 'RECORD_INTAKE_EXTENDED_FRESH_ENABLED':
+            assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
+            assert entry['review_by'] == '2026-12-09'
         elif name.startswith('RECORD_'):
             assert entry['owner'] == 'q12-post-seal'
             assert entry['review_by'] == '2026-12-14'
@@ -378,6 +408,11 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
             assert flag['lifecycle'] == 'config_switch'
             assert flag['fail'] == 'open'
             assert '500' in flag['summary'] and '120' in flag['summary']
+        elif name in {'CLOUD_ADMISSION_GATE_ENABLED', 'GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED'}:
+            assert flag['lifecycle'] == 'config_switch'
+            assert flag['ramp']['done_by'] == entry['review_by']
+            assert flag['fail'] == 'closed'
+            assert flag['summary'].startswith('Default off')
         elif name.startswith('PUSHER_RECORD_CLOSE_NOTIFY_ENABLED'):
             default = (
                 'Default 100'
@@ -455,6 +490,33 @@ def test_exception_needs_owner_and_unexpired_review_by():
     assert problems(read, _data(B={'review_by': '2026-12-01'}), TODAY)
     expired = problems(read, _data(B={'owner': 'sync lane', 'review_by': '2026-10-24'}), TODAY)
     assert expired and 'passed review_by' in expired[0]
+
+
+def test_a_lapsed_review_by_does_not_fail_the_suite_without_a_date():
+    # The committed-file test passes no date: a row that lapsed overnight must not turn every branch red.
+    read = {'A': ['x.py'], 'B': ['y.py']}
+    data = _data(A=SEEDED, B={'owner': 'sync lane', 'review_by': '2000-01-01'})
+    assert problems(read, data) == []
+    # Owner and a real date are still required without a clock.
+    assert problems(read, _data(A=SEEDED, B={'owner': 'sync lane', 'review_by': 'soon'}))
+    assert problems(read, _data(A=SEEDED, B={'review_by': '2000-01-01'}))
+
+
+def test_deadlines_apply_only_to_changed_exceptions(monkeypatch):
+    monkeypatch.syspath_prepend(str(BACKEND_DIR.parent / '.github/scripts'))
+    from check_flag_budget_deadlines import violations
+
+    old = {'owner': 'sync', 'review_by': '2000-01-01'}
+    before = {'untouched': old, 'edited': old, 'removed': old}
+    after = {
+        'untouched': dict(old),
+        'edited': {**old, 'owner': 'batch'},
+        'added': old,
+        'due': {**old, 'review_by': TODAY.isoformat()},
+    }
+    errors = list(violations(before, after, TODAY))
+    assert len(errors) == 2
+    assert 'edited' in errors[0] and 'added' in errors[1]
 
 
 def test_replacement_must_name_a_removed_name():

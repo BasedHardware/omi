@@ -67,8 +67,12 @@ def test_isolated_summary_embedding_uses_seeded_space_and_honors_deadline(lab_ve
         vector_db.embed_query_once('synthetic', deadline_monotonic=0)
 
 
-def test_conversation_summary_vector_round_trip(lab_vectors):
+def test_conversation_summary_vector_round_trip(lab_vectors, monkeypatch):
     vector_db, index, embedder = lab_vectors
+    monkeypatch.setattr(
+        'database.conversations.get_conversations_by_id_without_photos',
+        lambda uid, ids, **kwargs: [{'id': cid} for cid in ids],
+    )
     vector = embedder.embed(['compost bin repair'])[0]
     assert vector_db.upsert_vector2(UID, 'c1', vector, {'created_at': 1_700_000_000}) is True
     record = index.fetch(ids=[f'{UID}-c1'], namespace='ns1')['vectors'][f'{UID}-c1']

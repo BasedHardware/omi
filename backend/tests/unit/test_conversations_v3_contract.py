@@ -1,5 +1,6 @@
 """Synthetic v3 switch, read boundaries, capture and released-wire contracts."""
 
+import json
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
@@ -8,9 +9,12 @@ from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
+from starlette.routing import Match
+from utils.encryption import encrypt
 
 from config import conversations_v3 as switch
 from config import rollout_cohorts as policy
+from database import conversation_tombstones
 from database import conversations as db
 from routers import conversations as routes, episodes
 from utils.conversations.v3 import service, audio, triggers
@@ -36,9 +40,9 @@ def test_manual_end_wake_survives_a_completed_live_task_in_same_minute(monkeypat
             return fixed
 
     monkeypatch.setattr(triggers, 'datetime', Clock)
-    triggers.changed('owner', 'recording')  # Live task runs and Cloud Tasks retains its name.
-    triggers.changed('owner', 'recording', manual_end=True)
-    triggers.changed('owner', 'recording', manual_end=True)  # Delivery retry stays idempotent.
+    triggers.changed('owner', 'recording', source='speech_write')  # Live task runs and Cloud Tasks retains its name.
+    triggers.changed('owner', 'recording', source='manual_end', manual_end=True)
+    triggers.changed('owner', 'recording', source='manual_end', manual_end=True)  # Delivery retry stays idempotent.
     assert len(tasks) == 2
     assert calls[0] != calls[1] == calls[2]
     assert all(kw['schedule_at'] == int(fixed.timestamp()) for _, kw in tasks.values())
@@ -71,12 +75,20 @@ def test_native_ready_name_survives_live_tombstone_and_retains_same_revision(mon
     monkeypatch.setenv('SYNC_TASKS_LOCATION', 'synthetic')
     monkeypatch.setenv('SYNC_TASKS_INVOKER_SA', 'synthetic@example.invalid')
     start = datetime(2026, 11, 16, 12, 0, tzinfo=timezone.utc)
-    triggers.enqueue('owner', at=start)
-    triggers.enqueue('owner', at=start, native_manual_ready=('recording', 7))
-    triggers.enqueue('owner', at=start + timedelta(minutes=1), native_manual_ready=('recording', 7))
-    triggers.enqueue('owner', at=start, native_manual_ready=('recording', 8))
-    triggers.enqueue('owner', at=start, native_manual_ready=('recording', 7), native_rearm=True)
-    triggers.enqueue('owner', at=start + timedelta(minutes=1), native_manual_ready=('recording', 7), native_rearm=True)
+    triggers.enqueue('owner', source='self_tail', at=start)
+    triggers.enqueue('owner', source='native_ready', at=start, native_manual_ready=('recording', 7))
+    triggers.enqueue(
+        'owner', source='native_ready', at=start + timedelta(minutes=1), native_manual_ready=('recording', 7)
+    )
+    triggers.enqueue('owner', source='native_ready', at=start, native_manual_ready=('recording', 8))
+    triggers.enqueue('owner', source='native_ready', at=start, native_manual_ready=('recording', 7), native_rearm=True)
+    triggers.enqueue(
+        'owner',
+        source='native_ready',
+        at=start + timedelta(minutes=1),
+        native_manual_ready=('recording', 7),
+        native_rearm=True,
+    )
     assert len(fake.tasks) == 4
     assert sum('-native-rearm-' in name for name in fake.tasks) == 1
     ready = [task for task in fake.tasks.values() if b'native_manual_ready' in task.http_request.body]
@@ -102,9 +114,10 @@ async def test_busy_priority_wake_leaves_cloud_task_retryable(monkeypatch, trigg
     request = conversations_v3_tasks.ReconcileRequest(uid='owner')
     assert await conversations_v3_tasks.reconcile(request, http_request) == {'outcome': 'busy'}
     request = conversations_v3_tasks.ReconcileRequest(uid='owner', trigger=trigger)
-    with pytest.raises(HTTPException) as error:
-        await conversations_v3_tasks.reconcile(request, http_request)
-    assert error.value.status_code == 503
+    # Contract (d): both a native-ready and a settlement wake answer a busy owner with 409 locked.
+    retry = await conversations_v3_tasks.reconcile(request, http_request)
+    assert retry.status_code == 409
+    assert json.loads(retry.body) == {'status': 'retry', 'reason': 'locked'}
     assert await conversations_v3_tasks.reconcile(request, http_request) == {'outcome': 'committed'}
     assert lanes == [True, background, background]
 
@@ -120,8 +133,8 @@ def test_settlement_deadline_and_arrival_wakes_do_not_share_same_minute_name(mon
     monkeypatch.setattr(triggers, 'enqueue_named_task', enqueue)
     start = datetime(2026, 11, 16, 12, 0, tzinfo=timezone.utc)
     for seconds in (15.1, 15.1, 29):
-        triggers.enqueue('owner', at=start + timedelta(seconds=seconds), settlement=True)
-    triggers.enqueue('owner', at=start + timedelta(seconds=10))
+        triggers.enqueue('owner', source='self_settle', at=start + timedelta(seconds=seconds), settlement=True)
+    triggers.enqueue('owner', source='self_tail', at=start + timedelta(seconds=10))
 
     epoch = int(start.timestamp())
     assert list(tasks.values()) == [
@@ -136,13 +149,14 @@ def test_no_settlement_wake_is_dispatched_for_an_owner_off_the_allowlist(monkeyp
     monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://test.invalid')
     monkeypatch.setattr(triggers, 'enqueue_named_task', lambda *args, **kwargs: sent.append(args) or True)
     at = datetime(2026, 11, 16, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_DEFAULT', 'off')  # the allowlist is under test
     for owners, landing in (('', 'on'), ('*', 'off')):
         monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', owners)
         monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', landing)
-        triggers.enqueue('owner', at=at, settlement=True)
+        triggers.enqueue('owner', source='self_settle', at=at, settlement=True)
     assert sent == []
     monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', 'on')
-    triggers.enqueue('owner', at=at, settlement=True)  # listed, landing on: dispatched
+    triggers.enqueue('owner', source='self_settle', at=at, settlement=True)  # listed, landing on: dispatched
     assert [args[3] for args in sent] == [{'uid': 'owner', 'trigger': 'settlement_deadline'}]
 
 
@@ -180,6 +194,7 @@ def test_the_task_route_answers_every_payload_as_main_while_the_owner_is_off_the
         return {'outcome': 'committed'}
 
     monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', '')
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_DEFAULT', 'off')
     reconcile = AsyncMock(return_value='committed')
     monkeypatch.setattr(service, 'reconcile', reconcile)
     head = FastAPI()
@@ -204,7 +219,7 @@ def test_scheduled_wake_rounds_up_and_coalesces_in_delivery_minute(monkeypatch):
     monkeypatch.setattr(triggers, 'enqueue_named_task', enqueue)
     start = datetime(2026, 11, 16, 12, 0, tzinfo=timezone.utc)
     for seconds in (5, 5.5, 60, 59.5):
-        triggers.enqueue('owner', at=start + timedelta(seconds=seconds))
+        triggers.enqueue('owner', source='self_tail', at=start + timedelta(seconds=seconds))
 
     epoch = int(start.timestamp())
     assert [when - epoch for _, when in attempts] == [5, 6, 60, 60]
@@ -680,6 +695,7 @@ def test_visibility_predicate_requires_recording_opt_in(include):
 @pytest.mark.parametrize('allow', [False, True])
 def test_by_id_recording_opt_in(monkeypatch, allow):
     monkeypatch.setattr(db, 'get_conversation', lambda *a, **kw: {'id': 'r', 'recording': True})
+    monkeypatch.setattr(routes, 'deleted_ids', lambda uid, ids: set())
     monkeypatch.setattr(routes, '_heal_locked_conversations_if_eligible', lambda *a: None)
     if allow:
         assert routes._get_valid_conversation_by_id('synthetic', 'r', allow_recording=True)['id'] == 'r'
@@ -733,8 +749,8 @@ def test_kill_switch_does_not_suppress_existing_recordings(monkeypatch):
     monkeypatch.setenv('CONVERSATIONS_V3', 'off')
     called = []
     monkeypatch.setattr(service.store, 'mark_pending', lambda *a, **kw: True)
-    monkeypatch.setattr(triggers, 'enqueue', lambda uid: called.append(uid))
-    service.changed('synthetic', 'already-marked')
+    monkeypatch.setattr(triggers, 'enqueue', lambda uid, **_: called.append(uid))
+    service.changed('synthetic', 'already-marked', source='speech_write')
     assert called == ['synthetic']
 
 
@@ -749,6 +765,8 @@ def test_released_episode_and_home_kind_fallback(monkeypatch):
 
 
 def test_audio_alias_is_owner_checked(monkeypatch):
+    monkeypatch.setattr(conversation_tombstones, "is_deleted", lambda uid, cid: False)
+
     calls = []
 
     def load(uid, cid):
@@ -786,6 +804,7 @@ def test_index_planted_recording_is_rejected_on_hydration(monkeypatch):
         }
     )
     monkeypatch.setattr(db, 'db', client)
+    monkeypatch.setattr(db.conversation_markers, 'deleted_ids', lambda uid, ids, **kwargs: set())
     assert [r['id'] for r in db._get_conversations_by_id('synthetic', ['r', 'short'])] == ['short']
     assert len(db._get_conversations_by_id('synthetic', ['r', 'short'], include_recordings=True)) == 2
 
@@ -903,6 +922,9 @@ def _serve_windows(monkeypatch, rows, calls=None):
         served = rows() if callable(rows) else rows
         return served, len(served)
 
+    # Live reads mark the caller in process-wide caches shared with other cohorts.
+    monkeypatch.setattr(routes.beta_client_marker, 'note_client_seen', lambda uid: None)
+    monkeypatch.setattr(routes.v3_client_capability, 'note_capable', lambda uid: None)
     monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: True)
     monkeypatch.setattr(routes.conversations_v3_live, 'recent_windows', recent)
 
@@ -994,10 +1016,10 @@ def _live_row(id, *, v3=True, minutes_ago=1, tile_state='live', **extra):
         # A legacy in-progress row (not v3-derived) is never the live tile, however new.
         ([_live_row('legacy', v3=False)], None),
         ([_live_row('legacy', v3=False), _live_row('window')], 'window'),
-        # A v3 window whose last speech is past the idle bound is stale, not live.
-        ([_live_row('stale', minutes_ago=121)], None),
+        # Build both idle-boundary rows at lookup. Collection can precede this test by over a minute.
+        (lambda: [_live_row('stale', minutes_ago=121)], None),
         ([_live_row('writing', tile_state='writing')], None),
-        ([_live_row('window', minutes_ago=119)], 'window'),
+        (lambda: [_live_row('window', minutes_ago=119)], 'window'),
         # Hidden, deleted, discarded or finished windows are never the live tile.
         ([_live_row('hidden', home_hidden=True)], None),
         ([_live_row('deleted', deleted=True)], None),
@@ -1141,6 +1163,7 @@ def test_merge_rejects_recording_before_admission(monkeypatch):
     from models.conversation import MergeConversationsRequest
 
     monkeypatch.setattr(db, 'get_conversation', lambda *a, **kw: {'id': 'r', 'recording': True})
+    monkeypatch.setattr(routes, 'deleted_ids', lambda uid, ids: set())
     monkeypatch.setattr(routes, '_heal_locked_conversations_if_eligible', lambda *a: None)
     with pytest.raises(HTTPException) as error:
         routes.merge_conversations(MergeConversationsRequest(conversation_ids=['r', 'c']), BackgroundTasks(), 'u')
@@ -1149,6 +1172,7 @@ def test_merge_rejects_recording_before_admission(monkeypatch):
 
 def test_reprocess_rejects_recording_before_processing(monkeypatch):
     monkeypatch.setattr(db, 'get_conversation', lambda *a, **kw: {'id': 'r', 'recording': True})
+    monkeypatch.setattr(routes, 'deleted_ids', lambda uid, ids: set())
     monkeypatch.setattr(routes, '_heal_locked_conversations_if_eligible', lambda *a: None)
     with pytest.raises(HTTPException) as error:
         routes.reprocess_conversation('r', uid='u')
@@ -1299,6 +1323,7 @@ def test_new_collection_reader_is_detected(tmp_path):
             {
                 'backend/routers/unclassified.py:collection': {
                     'policy': 'conversations',
+                    'disclosure': 'shared_read_rule',
                     'reason': 'Synthetic product boundary',
                 }
             },
@@ -1314,7 +1339,36 @@ def test_alias_and_document_path_readers_are_detected(tmp_path):
     path.write_text(
         "from database.conversations import get_conversation as read_one\ndef read(db, uid, cid):\n    read_one(uid, cid)\n    return db.document(f'users/{uid}/conversations/{cid}').get()\n"
     )
-    assert {operation for _, operation, _ in load_reader_guard().references(tmp_path)} == {'read_one', 'document_path'}
+    assert {operation for _, operation, _ in load_reader_guard().references(tmp_path)} == {
+        'get_conversation',
+        'document_path',
+    }
+
+
+@pytest.mark.parametrize('operation', ['get_conversation', 'get_conversations', 'search_conversations'])
+def test_exact_disclosure_contract(tmp_path, operation):
+    guard = load_reader_guard()
+    path = tmp_path / 'backend/jobs/reader.py'
+    path.parent.mkdir(parents=True)
+    path.write_text(f'from database.conversations import {operation} as load\nrun_blocking(pool, load, uid)\n')
+    key = f'backend/jobs/reader.py:{operation}'
+    valid = dict(policy='conversations', disclosure='shared_read_rule', reason='Checked at rendering.')
+    assert guard.check({}, root=tmp_path) == 1
+    for field in valid:
+        assert guard.check({key: {k: v for k, v in valid.items() if k != field}}, root=tmp_path) == 1
+        assert guard.check({key: {**valid, field: '  '}}, root=tmp_path) == 1
+    assert guard.check({key: valid}, root=tmp_path) == 0
+    path.unlink()
+    assert guard.check({key: valid}, root=tmp_path) == 1
+
+
+@pytest.mark.parametrize('operation', ['collection', 'collection_group', 'document'])
+def test_firestore_reader_paths_are_classified(tmp_path, operation):
+    path = tmp_path / 'backend/routers/reader.py'
+    path.parent.mkdir(parents=True)
+    value = 'users/owner/conversations/note' if operation == 'document' else 'conversations'
+    path.write_text(f"path = {value!r}\ndb.{operation}(path)\n")
+    assert load_reader_guard().check({}, root=tmp_path) == 1
 
 
 def test_attribute_collection_constant_is_detected(tmp_path):
@@ -1348,6 +1402,112 @@ def test_late_audio_on_a_settled_recording_rearms_the_builder(monkeypatch, befor
     monkeypatch.setattr(db, 'guard_match_score_size', lambda *a: None)
     monkeypatch.setattr(db, 'invalidate_people_stats_cache', lambda *a: None)
     calls = []
-    monkeypatch.setattr(v3_triggers, 'changed', lambda uid, cid: calls.append((uid, cid)))
+    monkeypatch.setattr(v3_triggers, 'changed', lambda uid, cid, **_: calls.append((uid, cid)))
     assert db.update_conversation('u', 'r', update) is True
     assert calls == ([('u', 'r')] if rearmed else [])
+
+
+def test_preview_is_a_live_read_without_admission(monkeypatch):
+    url = '/v1/conversations/live/preview'
+    route = next(
+        r for r in routes.router.routes if r.matches({'type': 'http', 'path': url, 'method': 'GET'})[0] == Match.FULL
+    )
+    assert route.endpoint is routes.get_live_preview
+    monkeypatch.setattr(routes.v3_client_capability, 'note_capable', lambda *_: pytest.fail('capability'))
+    monkeypatch.setattr(routes.beta_client_marker, 'note_client_seen', lambda *_: pytest.fail('beta'))
+    monkeypatch.setattr(routes.early_name_budget, 'allow_poll', lambda: True)
+    monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: False)
+    assert route.endpoint('u') == {'v3': False, 'conversation': None}
+    monkeypatch.setattr(routes.early_name_budget, 'allow_poll', lambda: False)
+    monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: pytest.fail('read past the limit'))
+    assert route.endpoint('u') == {'v3': False, 'conversation': None}
+
+
+@pytest.mark.parametrize('preview', [True, False])
+def test_live_overview_is_only_the_encrypted_gist_for_current_words(monkeypatch, preview):
+    from models.conversation import ConversationsLiveResponse
+
+    at = datetime.now(timezone.utc)
+    row = {
+        'id': 'open',
+        'created_at': at,
+        'started_at': at,
+        'finished_at': at,
+        'status': 'in_progress',
+        'tile_state': 'live',
+        'structured': {'title': 'Launch', 'overview': 'Not the gist'},
+        'v3_derived': True,
+        'v3_recording_ids': ['source'],
+        'sync_content_revision': 1,
+        'v3_live_title_state': 'published',
+        'v3_early_name': {
+            'covered': 1,
+            'ciphertext': encrypt('Due Friday.', 'u'),
+            'sources': [{'sync_content_revision': 1}],
+        },
+    }
+    from unittest.mock import Mock
+
+    source = {'sync_content_revision': 1}
+    client = Mock()
+    client.get_all.return_value = [Mock(id='source', to_dict=lambda: source)]
+    monkeypatch.setattr(routes.conversations_v3_live, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(routes.early_name_budget, 'allow_poll', lambda: True)
+    _serve_live(monkeypatch, {'row': row})
+    monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: True)
+
+    def read():
+        output = routes.get_live_preview('u') if preview else routes.get_live_conversation('u', 'store')
+        return ConversationsLiveResponse(**output).model_dump(exclude_unset=True)['conversation']
+
+    wire = read()
+    assert wire['structured'] == {'title': 'Launch', 'overview': 'Due Friday.'}
+    assert wire['finished_at'] == at and wire['v3_recording_ids'] == ['source']
+    assert 'v3_early_name' not in wire
+    source['sync_content_revision'] = 2
+    assert read()['structured'] == {'title': 'Launch'}
+    source['sync_content_revision'] = 1
+    row['sync_content_revision'] = 2
+    assert read()['structured'] == {'title': 'Launch'}
+
+
+@pytest.mark.parametrize(
+    'source,operation',
+    [
+        ("getattr(store, 'get_conversation')(uid, key)", 'get_conversation'),
+        ("getattr(db, 'collection')('conversations')", 'collection'),
+        ("db.document('users/{}/conversations/{}'.format(uid, key))", 'document_path'),
+        ("db.document('/'.join(['users', uid, 'conversations', key]))", 'document_path'),
+        ("from names import ROOT as path\ndb.collection(path)", 'collection'),
+        ("import names as aliases\ndb.collection_group(aliases.ROOT)", 'collection_group'),
+        ("coll = db.collection\ncoll('conversations')", 'collection'),
+        ("ref.collection('photos').stream()", 'photos'),
+        ("from database.conversation_sources import _chat_views as views\nviews(uid, ids)", '_chat_views'),
+    ],
+)
+def test_indirect_reader_inventory(tmp_path, source, operation):
+    guard = load_reader_guard()
+    root = tmp_path / 'backend'
+    root.mkdir()
+    (root / 'names.py').write_text("ROOT = 'conversations'")
+    (root / 'consumer.py').write_text(source)
+    assert [op for _, op, _ in guard.references(tmp_path)] == [operation]
+    assert guard.check({}, root=tmp_path) == 1
+
+
+def test_reader_guard_parses_each_file_once(tmp_path, monkeypatch):
+    guard = load_reader_guard()
+    backend = tmp_path / 'backend'
+    backend.mkdir()
+    (backend / 'source.py').write_text("NAME = 'conversations'\n")
+    (backend / 'reader.py').write_text('from source import NAME\nrows = db.collection(NAME)\n')
+    parsed = []
+    parse = guard.ast.parse
+
+    def counted(source, *args, **kwargs):
+        parsed.append(source)
+        return parse(source, *args, **kwargs)
+
+    monkeypatch.setattr(guard.ast, 'parse', counted)
+    assert list(guard.references(tmp_path)) == [('backend/reader.py', 'collection', 2)]
+    assert len(parsed) == len(set(parsed)) == 2

@@ -4,7 +4,7 @@ from enum import Enum
 import re
 from typing import Any, Optional, Sequence, TypeGuard
 
-MCP_API_KEY_AUTH_CONTEXT_VERSION = 3
+MCP_API_KEY_AUTH_CONTEXT_VERSION = 4
 DEV_API_KEY_AUTH_CONTEXT_VERSION = 1
 
 _EPOCH_UTC = datetime(1970, 1, 1, tzinfo=timezone.utc)
@@ -75,7 +75,7 @@ class ApiKeyCacheReadResult:
     data: Optional[dict[str, Any]] = None
 
 
-def _coerce_utc_datetime(value: object) -> Optional[datetime]:
+def coerce_utc_datetime(value: object) -> Optional[datetime]:
     try:
         parsed: Optional[datetime]
         if isinstance(value, datetime):
@@ -93,6 +93,9 @@ def _coerce_utc_datetime(value: object) -> Optional[datetime]:
         return parsed.astimezone(timezone.utc)
     except (OverflowError, ValueError):
         return None
+
+
+_coerce_utc_datetime = coerce_utc_datetime
 
 
 def contains_raw_api_key(value: object) -> bool:

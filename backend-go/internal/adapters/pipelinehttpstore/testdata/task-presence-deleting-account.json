@@ -1,0 +1,50 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "task-presence",
+  "id": "task-presence-deleting-account",
+  "rules": [
+    "task-presence.deletion"
+  ],
+  "python": {
+    "recorder": "none: derived from backend/routers/conversation_tasks.py and backend/database/conversation_task_links.py"
+  },
+  "given": {
+    "clock": "2026-12-15T00:00:00Z",
+    "firestore": {
+      "users/uid-test-1/conversations/c-linked": {
+        "fields": {
+          "status": {
+            "stringValue": "completed"
+          }
+        }
+      },
+      "users/uid-test-1/action_items/a-linked": {
+        "fields": {
+          "conversation_id": {
+            "stringValue": "c-linked"
+          }
+        }
+      }
+    },
+    "redis": {},
+    "deletion_marker": {
+      "wipe_status": "pending_deletion"
+    }
+  },
+  "when": {
+    "method": "POST",
+    "path": "/v1/conversations/task-presence",
+    "query": [],
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "json": {
+      "conversation_ids": [
+        "c-linked"
+      ]
+    }
+  }
+}

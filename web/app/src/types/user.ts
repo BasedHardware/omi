@@ -131,6 +131,26 @@ export function planGrantsPaidCapability(plan: PlanIdentity): boolean {
   return plan.kind === 'known' && PAID_CATALOG_PLAN_IDS.has(plan.id);
 }
 
+/**
+ * True when this entitlement is backed by a recurring Stripe subscription (`sub_...`).
+ * Granted plans (missing id or one-time `pi_...` org grants) and Google Play plans
+ * have no recurring Stripe subscription to modify, manage in portal, or cancel.
+ */
+export function hasRecurringStripeSubscription(
+  subscription:
+    | Pick<UserSubscription, 'stripe_subscription_id' | 'provider'>
+    | null
+    | undefined,
+): boolean {
+  const id = subscription?.stripe_subscription_id;
+  return (
+    subscription?.provider !== 'play' &&
+    typeof id === 'string' &&
+    id.length > 0 &&
+    !id.startsWith('pi_')
+  );
+}
+
 export function planDisplayName(plan: PlanIdentity): string {
   if (plan.kind === 'unknown') return 'Plan unavailable';
 

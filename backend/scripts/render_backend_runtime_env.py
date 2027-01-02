@@ -24,6 +24,9 @@ DEFAULT_MANIFEST = ROOT / 'backend/deploy/runtime_env.yaml'
 ConfigDict = dict[str, Any]
 _DEPLOY_CLOUD_RUN_ENV_SEPARATORS = frozenset({',', '\n', '\r', '\u2028', '\u2029'})
 DESKTOP_CONVERSATIONS_V3_ENV_NAMES = ('CONVERSATIONS_V3', 'CONVERSATIONS_V3_STAGE', 'CONVERSATIONS_V3_FIRST_APP_BUILD')
+# desktop-backend's Firestore database (SCA-6184). Its deploy workflows pass these through from the
+# manifest like every other runtime, so the cutover is one manifest edit; absent means (default).
+DESKTOP_FIRESTORE_DATABASE_ENV_NAMES = ('FIRESTORE_DATABASE_ID', 'OMI_FIRESTORE_DATA_PLANE_DATABASE_ID')
 
 # Env names that once carried an exportable service-account key (or the path to one). A service
 # pinned to an attached runtime identity drops them in the same deploy: its runtime SA deliberately
@@ -85,6 +88,24 @@ RETIRED_ENV_NAMES = (
 )
 # Only the API service talks to the pusher; every other service drops its URL.
 PUSHER_CLIENT_SERVICES = frozenset({'backend'})
+# The literal --remove-env-vars list .github/workflows/gcp_notifications_job.yml already carries.
+NOTIFICATIONS_JOB_RETIRED_ENV_NAMES = (
+    'MEMORY_MODE',
+    'MEMORY_ENABLED_USERS',
+    'MEMORY_V3_GET_ENABLED',
+    'MEMORY_CANONICAL_MAINTENANCE_ENABLED',
+    'MEMORY_CANONICAL_CONSOLIDATION_ENABLED',
+    'MEMORY_CANONICAL_PROMOTION_CRON_ENABLED',
+    'MEMORY_CANONICAL_PROMOTION_CRON_INTERVAL_HOURS',
+    'MEMORY_CANONICAL_PROMOTION_FAST_TRACK_ENABLED',
+    'MEMORY_TYPESENSE_COLLECTION',
+    'TYPESENSE_HOST',
+    'TYPESENSE_HOST_PORT',
+    'TYPESENSE_API_KEY',
+    'HOSTED_PUSHER_API_URL',
+    'DAILY_SUMMARY_SELECTION_MODE',
+    'GOOGLE_APPLICATION_CREDENTIALS',
+)
 FIRESTORE_READ_RUNTIME_ENV_NAMES = (
     'FIRESTORE_READ_LEVERS',
     'FSR_QUEUE_AGE_PUBLISHER',
@@ -113,6 +134,15 @@ def _remove_env_extra(service: str, service_config: ConfigDict) -> str:
     """Manifest forbidden keys the action's literal list lacks, each with a leading comma."""
     listed = _action_removed_env_names(service)
     return ''.join(f',{name}' for name in sorted(set(service_config.get('forbidden_env', [])) - listed))
+
+
+def _job_remove_env_extra(job: str, job_config: ConfigDict) -> str:
+    """Manifest forbidden keys the job workflow's literal list lacks, each with a leading comma."""
+    listed: set[str] = set()
+    if job == 'notifications-job':
+        listed.update(NOTIFICATIONS_JOB_RETIRED_ENV_NAMES)
+        listed.update((_as_config_dict(job_config.get('secrets')) or {}).keys())
+    return ''.join(f',{name}' for name in sorted(set(job_config.get('forbidden_env', [])) - listed))
 
 
 def _job_removed_env_names(job_config: ConfigDict) -> set[str]:
@@ -313,6 +343,14 @@ def main() -> int:
                     if name in desktop_env
                 ),
             )
+            _emit_output(
+                'firestore_database_env_vars',
+                '\n'.join(
+                    f'{name}={_escape_deploy_cloud_run_env_value(desktop_env[name])}'
+                    for name in DESKTOP_FIRESTORE_DATABASE_ENV_NAMES
+                    if name in desktop_env
+                ),
+            )
             return 0
 
     if not args.job:
@@ -383,6 +421,7 @@ def main() -> int:
                 (f'{output_prefix}_env_vars', job_env_vars),
                 (f'{output_prefix}_secrets', _render_secrets(job_config.get('secrets', {}))),
                 (f'{output_prefix}_secret_names', _render_secret_names(job_config.get('secrets', {}))),
+                (f'{output_prefix}_remove_env_extra', _job_remove_env_extra(job, job_config)),
             )
         )
     if args.state_output:

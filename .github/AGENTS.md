@@ -12,15 +12,15 @@ These rules apply to GitHub Actions workflows and custom actions under `.github/
   `.github/scripts/check-deployment-concurrency.py`; use
   `cancel-in-progress: false` so a newer run cannot interrupt a remote mutation
   or a staged validation/traffic promotion.
-- `deploy-backend-stack-<environment>` intentionally covers the four backend
-  Cloud Run services, traffic repair, backend-listen, LLM gateway, and
-  backend-secrets. Those paths share mutable releases, while unrelated services
-  retain their own groups and may deploy in parallel.
+- Production backend Cloud Run deployments, traffic repair and config trains share
+  `deploy-backend-cloud-run-prod`. GKE releases touching shared backend secrets use
+  `deploy-gke-backend-prod`. Keep target-specific groups for independent releases
+  and `deploy-backend-stack-<environment>` for the shared nonproduction stack.
 - GitHub concurrency is serialization, not a FIFO queue: only one pending run is
   retained and ordering is not guaranteed. Deploy workflows must not assume
   that every intermediate commit will run.
 - Use immutable image tags for deploys. Build and push the short SHA tag, then deploy that exact tag.
-- Development desktop-backend acceptance signs Firebase probe tokens via IAM `signJwt` on `vars.FIREBASE_PROBE_SIGNER_SERVICE_ACCOUNT` (a `@based-hardware` SA matching `FIREBASE_AUTH_PROJECT_ID`); the deploy identity needs `roles/iam.serviceAccountTokenCreator` on it. Never stage service-account key files in runners or deploy them as runtime configuration.
+- Development release probes sign in as the fixed synthetic `omi-release-probe` user via `--probe-password-secret FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS` in dev Secret Manager (no prod `signJwt` grant, no service-account keys in runners).
 - Do not deploy Cloud Run services from an untagged image path; use `image:...:${SHORT_SHA}` so revisions show the source commit.
 - Do not let Helm chart-only deploys reset GKE workloads to `latest`. Preserve the currently deployed immutable tag or require an explicit tag input.
 - Every GKE Deployment deploy must wait for rollout completion with `kubectl rollout status ... --timeout=...` and fail on timeout.

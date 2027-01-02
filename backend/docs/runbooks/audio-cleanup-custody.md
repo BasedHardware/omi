@@ -231,6 +231,15 @@ purges, including owner-scoped all-version GCS erasure, do not call the routine
 hold or the legacy success verifier. Privacy erasure remains immediate and
 retryable, even for incident artifacts or unknown capture timestamps.
 
+**Disclosed exception: the regional derived bucket.** David decided on 2026-12-03 (SCA-6215) to keep the
+7-day soft delete on `BUCKET_AUDIO_DERIVED` (`omi-audio-derived-uc1`), not 0. Erasure still removes every
+live and noncurrent object there immediately, and nothing serves or reads the removed copies. For up
+to 7 days, though, each one remains recoverable by a bucket administrator as a soft-deleted object, and
+then expires. Erasure of that bucket therefore completes physically within 7 days, not at deletion
+time. A deletion verification must report derived-bucket soft-deleted copies as "pending soft-delete
+expiry" with their deletion times, never as complete physical erasure. Voice evidence is staged in the
+batch staging bucket, not here. The canonical buckets keep the immediate-erasure rule above.
+
 The rollout lead owns merge and deployment after T3b. First deploy the backend
 image to every API role serving conversation/account privacy erasure, including
 backend, so owner-index artifact purges are reachable before cleanup can park

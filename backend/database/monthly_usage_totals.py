@@ -15,13 +15,16 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from config.firestore_read_levers import lever_enabled
 from config.monthly_usage import FIELDS as FIELDS, usage_month_epoch as usage_month_epoch
-from database._client import get_firestore_client
+from database._client import get_firestore_client, transactional
 from database.firestore_read_origin import read_origin
 from database.legal_holds import DestructiveOperationInProgress, external_write_fence
 from database.monthly_usage_observation import observe_monthly_usage
 from utils.observability.fallback import record_fallback
 
 SCHEMA_VERSION = 1
+# Go session seconds already counted in the totals: written with them, read by the edge so Go's own
+# spend is not taken off twice. Absent means none.
+GO_PUBLISHED_FIELD = 'go_published_seconds'
 
 
 class UsagePublicationRootMissing(DestructiveOperationInProgress):
@@ -58,6 +61,24 @@ def commit_fenced(user_ref: Any, write: Callable[[Any], None], *, firestore_clie
 
 def month_ref(user_ref: Any, date: datetime) -> Any:
     return user_ref.collection('monthly_usage_totals').document(f'{date.year}-{date.month:02d}')
+
+
+def _published(data: dict) -> int:
+    value = data.get(GO_PUBLISHED_FIELD, 0)
+    return int(value) if type(value) in (int, float) and math.isfinite(value) and value > 0 else 0
+
+
+def with_go_published(stats: dict, uid: str, date: datetime, *, firestore_client: Any) -> dict:
+    """Hourly rows hold Go's published seconds but not their count: read it from the month's total.
+
+    ``None`` when it cannot be read, so the caller never takes a missing answer for zero.
+    """
+    try:
+        snapshot = month_ref(firestore_client.collection('users').document(uid), date).get()
+        published = _published(snapshot.to_dict() or {})
+    except Exception:
+        return {**stats, GO_PUBLISHED_FIELD: None}
+    return {**stats, GO_PUBLISHED_FIELD: published} if published else stats
 
 
 def queue_increment(writer: Any, user_ref: Any, date: datetime, update_doc: dict) -> None:
@@ -163,7 +184,7 @@ def _month_rows(user_ref: Any, date: datetime, transaction: Any) -> Any:
     )
 
 
-@firestore.transactional
+@transactional
 @read_origin('job:usage_month_total_rebuild')
 def _rebuild(
     transaction: Any, user_ref: Any, date: datetime, epoch: str, *, firestore_client: Any
@@ -211,6 +232,9 @@ def _rebuild(
             'days': days,
             'rebuilt_at': datetime.now(timezone.utc),
         }
+        if published := _published(current):
+            # Not derivable from the hourly rows, and Go's reservations outlive a rebuild or a reset.
+            data[GO_PUBLISHED_FIELD] = published
         # Replace: a reset may have invalidated stale daily fields, and concurrent
         # increments must conflict/retry rather than merge into an old baseline.
         transaction.set(ref, data)
@@ -266,7 +290,8 @@ def read_monthly_totals(
                             for key in FIELDS:
                                 stats[key] += values.get(key, 0)
             _observe_total(uid, date, start_date, stats, firestore_client, read_time, epoch, shadow_metadata)
-            return stats
+            published = _published(data)
+            return {**stats, GO_PUBLISHED_FIELD: published} if published else stats
     except Exception:
         # Do not retain a stale total on transaction/read failure.
         pass

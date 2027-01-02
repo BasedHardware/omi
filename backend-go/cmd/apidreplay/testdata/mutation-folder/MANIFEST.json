@@ -1,0 +1,39 @@
+{
+  "cases": [
+    {
+      "id": "mutation-folder-bulk",
+      "sha256": "482392a302b23c0cb377b2b9038d47b60a5a1a414ef3c62d0342559f487b5d55"
+    },
+    {
+      "id": "mutation-folder-create",
+      "sha256": "460a7033acc3c562645a2ae7aab53be5c322c62465afe9684b2b400420b7f2e5"
+    },
+    {
+      "id": "mutation-folder-delete",
+      "sha256": "6387c5f536f92074f45514d67ba6db0a59e7a4bd195a29ceab0179a5bc32d6df"
+    },
+    {
+      "id": "mutation-folder-rename",
+      "sha256": "7a964f8b0649da015f87c989041b559f1fc1bdc4995f995a4d4d34de1b9df429"
+    },
+    {
+      "id": "mutation-folder-reorder",
+      "sha256": "d0ee96c625b912afdf2bd1002a91cdb0afabc37219cad41aced7385da83588d7"
+    }
+  ],
+  "python": {
+    "commit": "ce5f3bfe752a4f759097e5406479be06a47ec184",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/conversations.py": "b1bedcfc9f79b0565e4ad251c3dfa54d398e46e67507f75240b89b4baefe286b",
+    "backend/database/folders.py": "188c82fa76bb5a1b0dfe88a17be7c73b47e2a9f5b6c75712cbe9dbe76612b89d",
+    "backend/models/conversation.py": "5b6fd8ac26f4e6094a9865121adacf65ef2ad39788fff952333e0526adfd5c96",
+    "backend/models/folder.py": "672808081d7d412078d3556294e0c0aa318de277416682ff177afe9b521ad4ee",
+    "backend/models/pre_pairing_quarantine.py": "9dbfbeb2bfd144761a0e014e23633b21a706344e8c1cf42ed8a7475e14b1ecc5",
+    "backend/routers/folders.py": "74774c37b39623af7ce31a214cacee9c50133a4c0fe6c8d475493d68e2f63053",
+    "backend/utils/conversations/transcribing_hold.py": "b66b7ab5b80fe546ad4953a223bda3b4356c43f5b862c05e68b688627b83ea1f"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "mutation-folder"
+}

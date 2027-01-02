@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Adds the reader for experiment arms the server assigns. No build shows such an experiment yet, so the app sends no new request and no screen changes."
+}

@@ -13,7 +13,8 @@ from google.cloud import firestore
 from google.cloud.firestore_v1.transaction import Transaction
 import pytest
 
-from database import conversations
+from database import batch_privacy_write_fence, conversations
+from database.batch_pipeline_privacy import privacy_owner_key
 from database import conversations_v3 as store, conversations_v3_leases as leases, firestore_write_probe
 from database.home_feed_writer import CONTROL
 from utils import cloud_tasks
@@ -130,10 +131,19 @@ async def test_noop_pass_bills_three_lease_writes_and_no_home_dirty_merges(owner
     assert metrics.RECONCILE_BILLED_WRITES.labels('builder')._sum.get() - before == 3
 
 
+def _mark_home_prepared(user, card_id):
+    row = user.collection('conversations').document(card_id).get().to_dict() or {}
+    version = row.get('home_source_version')
+    assert version
+    user.collection('conversations').document(card_id).update({'home_prepared_source_version': version})
+    user.collection('episode_links').document(card_id).set({'home_dirty': False}, merge=True)
+
+
 def test_one_changed_field_writes_and_invalidates_home(owner, confirmed_paths):
     _, user = owner
     rows = projection_rows(2)
     projection_pass(owner, rows, [])
+    _mark_home_prepared(user, 'card-0')
     control = user.collection('episode_links').document(CONTROL)
     control.set({'ready': True}, merge=True)
     generation = control.get().to_dict()['generation']
@@ -155,6 +165,15 @@ def test_flag_off_restores_projection_and_pending_writes(owner, confirmed_paths,
     rows = projection_rows(2)
     projection_pass(owner, rows, [])
     monkeypatch.setenv('CONVERSATIONS_V3_SKIP_UNCHANGED_WRITES', 'off')
+    confirmed_paths.clear()
+    projection_pass(owner, rows, [])
+    assert 'conversations/card-0' in confirmed_paths
+    assert 'conversations/card-1' in confirmed_paths
+    assert 'episode_links/card-0' not in confirmed_paths
+    assert 'episode_links/card-1' not in confirmed_paths
+    assert user.collection('episode_links').document('card-0').get().to_dict()['home_dirty'] is True
+    assert user.collection('episode_links').document('card-1').get().to_dict()['home_dirty'] is True
+    monkeypatch.setenv('HOME_RECEIPT_KNOWN_DIRTY_SKIP', 'false')
     confirmed_paths.clear()
     projection_pass(owner, rows, [])
     assert 'conversations/card-0' in confirmed_paths
@@ -247,8 +266,8 @@ def test_already_pending_wake_racing_active_minute_keeps_durable_work(owner, con
 
     original_enqueue = triggers.enqueue
 
-    def enqueue(uid, *, manual_end_id=None):
-        return original_enqueue(uid, at=now, manual_end_id=manual_end_id)
+    def enqueue(uid, *, manual_end_id=None, source):
+        return original_enqueue(uid, at=now, manual_end_id=manual_end_id, source=source)
 
     with (
         patch.object(store, 'get_firestore_client', return_value=client),
@@ -257,14 +276,14 @@ def test_already_pending_wake_racing_active_minute_keeps_durable_work(owner, con
         patch.object(cloud_tasks, '_invoker_sa', return_value='test@example.test'),
         patch.object(api, 'create_task', side_effect=create_task),
     ):
-        triggers.enqueue(user.id)
+        triggers.enqueue(user.id, source='speech_write')
         loaded = store.recording_input(user.id, source.get())
         token = leases.acquire(user.id, 'builder', firestore_client=client)
         try:
             source.update({'transcript_segments': [{'id': 'new', 'start': 0, 'end': 1, 'text': 'new speech'}]})
             before = source.get()
             confirmed_paths.clear()
-            triggers.changed(user.id, source.id)
+            triggers.changed(user.id, source.id, source='speech_write')
             assert names[0] == names[1]
             assert confirmed_paths == []
             assert source.get().update_time == before.update_time
@@ -274,10 +293,12 @@ def test_already_pending_wake_racing_active_minute_keeps_durable_work(owner, con
             assert source.get().to_dict()['v3_pending'] is True
 
             confirmed_paths.clear()
-            triggers.changed(user.id, source.id, manual_end=True)
+            triggers.changed(user.id, source.id, source='manual_end', manual_end=True)
             assert 'conversations/live' in confirmed_paths
             assert source.get().to_dict()['v3_manual_end'] is True
-            assert names[2].startswith(names[0] + '-end-')
+            assert names[2].startswith(
+                names[0].replace('/queues/conversations-v3/', '/queues/conversations-v3-user/', 1) + '-end-'
+            )
         finally:
             leases.release(user.id, 'builder', token, firestore_client=client)
 
@@ -367,8 +388,9 @@ async def test_reconcile_histogram_counts_one_recursive_chain_and_excludes_notes
     ):
         assert await service.reconcile(user.id) == 'committed'
 
-    assert confirmed_paths == (['conversation_v3_leases/builder'] * 3 + ['test_followup/notes']) * 2
-    observe.assert_called_once_with(6)
+    # Each pass writes the lease to claim and to release it; a pass this short does not renew it.
+    assert confirmed_paths == (['conversation_v3_leases/builder'] * 2 + ['test_followup/notes']) * 2
+    observe.assert_called_once_with(4)
 
 
 @pytest.mark.parametrize('legacy_plaintext', [False, True], ids=['oversized', 'legacy-plaintext'])
@@ -383,6 +405,7 @@ def test_reconcile_rewrites_display_that_cannot_be_elided(owner, confirmed_paths
     stored = plaintext if legacy_plaintext else encrypt(' ' * 7000 + plaintext, user.id)
     assert reveal_display(user.id, stored) == (display if legacy_plaintext else None)
     card.update({DISPLAY: stored})
+    _mark_home_prepared(user, 'card-0')
     control = user.collection('episode_links').document(CONTROL)
     control.set({'ready': True}, merge=True)
     generation = control.get().to_dict()['generation']
@@ -439,7 +462,8 @@ def test_noop_stages_no_conversation_writes_and_reads_the_same_documents(owner, 
         monkeypatch.setenv('CONVERSATIONS_V3_SKIP_UNCHANGED_WRITES', 'off')
         projection_pass(owner, rows, [])
         assert staged.count(path) == 1
-        assert len(enabled_reads) == len(reads) == 8
+        # Includes the transactional account_deletions/{uid} fence read batched in leases.acquire.
+        assert len(enabled_reads) == len(reads) == 9
         assert enabled_reads == reads
 
 
@@ -532,3 +556,21 @@ def test_projection_writes_when_comparison_raises(owner, confirmed_paths, compar
 
     assert confirmed_paths.count(path) == (4 if comparison == 'same_outline_cache' else 1)
     assert metrics.EQUALITY_UNAVAILABLE._value.get() > baseline
+
+
+@pytest.mark.parametrize('skip', ['on', 'off'])
+def test_projecting_pending_source_preserves_privacy_token(owner, monkeypatch, skip):
+    client, user = owner
+    monkeypatch.setenv('CONVERSATIONS_V3_SKIP_UNCHANGED_WRITES', skip)
+    source = user.collection('conversations').document('recording')
+    source.set(
+        {'id': source.id, 'recording': True, 'status': 'completed', 'v3_pending': True, 'v3_audio_purge_pending': False}
+    )
+    token = client.collection('batch_pipeline_privacy').document(privacy_owner_key(user.id))
+    before = token.get()
+    assert before.get('memo_token')
+    with patch.object(batch_privacy_write_fence, 'invalidate_tokenless') as invalidate:
+        projection_pass(owner, [], [], (source.id,))
+        assert source.get().get('v3_pending') is False
+        assert token.get().update_time == before.update_time
+        invalidate.assert_not_called()

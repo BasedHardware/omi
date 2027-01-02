@@ -25,6 +25,7 @@ from routers import pusher
 from utils.pusher_protocol import BUFFERED_AUDIO_MAX_BYTES, ByteBudget
 from tests.unit.test_audio_durable_outbox import Socket, _audio_frames, inline_session, remote
 from utils.other.audio_outbox import read_pcm
+from utils.other.audio_outbox_metrics import UNRECEIPTED_SESSIONS
 from utils.pusher_storage_budget import MIN_STORAGE_PCM_BUDGET_MB, StoragePcmBudget, storage_pcm_budget_bytes
 
 MIB = 1024 * 1024
@@ -49,6 +50,57 @@ def configure(monkeypatch, limit):
     budget = StoragePcmBudget(limit)
     monkeypatch.setattr(pusher, 'storage_pcm_budget', budget)
     return budget
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('limit', [0, LIMIT], ids=['unlimited', 'admitted'])
+async def test_gate_backoff_pauses_only_this_receiver_and_keeps_one_reservation(inline_session, monkeypatch, limit):
+    budget = configure(monkeypatch, limit)
+    monkeypatch.delenv('PUSHER_PCM_GATE_RETRY_ENABLED', raising=False)
+    monkeypatch.setattr(pusher, 'PRIVATE_CLOUD_CHUNK_DURATION', 0)
+    pcm = b'\x01\x00' * 160
+    sock = Socket(_audio_frames('conversation', [pcm, pcm]))
+    commit = pusher.commit_pcm_window
+    attempts = []
+    snapshots = []
+
+    def refuse_once(*args, **kwargs):
+        attempts.append(args[6])
+        if len(attempts) == 1:
+            raise pusher.DestructiveOperationInProgress('external data write blocked by destructive operation')
+        return commit(*args, **kwargs)
+
+    async def observe_wait(delay):
+        await asyncio.sleep(0)
+        snapshots.append((delay, len(sock.frames), len(sock.sent), budget.used))
+        if limit:
+            # Another live writer cannot spend the retained bytes. Tail space stays available.
+            assert not budget.admit(budget.live_limit)
+            assert budget.admit(limit - budget.live_limit, tail=True)
+            budget.settle(limit - budget.live_limit)
+
+    monkeypatch.setattr(pusher, 'commit_pcm_window', refuse_once)
+    monkeypatch.setattr(pusher, '_pcm_gate_sleep', observe_wait)
+    await pusher._websocket_util_trigger(sock, 'owner', 16000, audio_custody=1)
+    assert snapshots == [(0.5, 1, 0, len(pcm) if limit else 0)]
+    assert len(attempts) == 3 and attempts[0] == attempts[1] != attempts[2]
+    assert len(sock.sent) == 2
+    assert budget.used == 0
+
+
+@pytest.mark.asyncio
+async def test_disabled_pcm_gate_retry_fails_on_first_refusal(inline_session, monkeypatch, caplog):
+    budget = configure(monkeypatch, LIMIT)
+    monkeypatch.setenv('PUSHER_PCM_GATE_RETRY_ENABLED', 'off')
+    error = pusher.DestructiveOperationInProgress('external data write blocked by destructive operation')
+    commit = MagicMock(side_effect=error)
+    monkeypatch.setattr(pusher, 'commit_pcm_window', commit)
+    sock = Socket(_audio_frames('conversation', [b'\x01\x00' * 160]))
+    await pusher._websocket_util_trigger(sock, 'owner', 16000, audio_custody=1)
+    assert commit.call_count == 1
+    assert not sock.sent and sock.close_code == 1011
+    assert budget.used == 0
+    assert 'refusals=1 outcome=unresolved' in caplog.text
 
 
 class BufferedSocket:
@@ -731,7 +783,14 @@ async def test_enabled_legacy_window_checkpoint_count_is_bounded(inline_session,
 
 
 @pytest.mark.asyncio
-async def test_retained_deleted_owner_is_not_retried_into_new_conversation(inline_session, monkeypatch):
+@pytest.mark.parametrize('fail_next', [False, True])
+async def test_retained_deleted_owner_is_not_retried_into_new_conversation(inline_session, monkeypatch, fail_next):
+    def total():
+        return sum(s.value for s in UNRECEIPTED_SESSIONS.collect()[0].samples if s.name.endswith('_total'))
+
+    before = total()
+    errors = UNRECEIPTED_SESSIONS.labels('write_error', 'unknown')
+    previous = errors._value.get()
     client, path, _, _ = inline_session
     configure(monkeypatch, LIMIT)
     monkeypatch.setattr(pusher, 'PRIVATE_CLOUD_CHUNK_DURATION', 0)
@@ -743,11 +802,19 @@ async def test_retained_deleted_owner_is_not_retried_into_new_conversation(inlin
 
     def delete_on_projection(self, cid, *args, **kwargs):
         if cid == 'conversation':
-            return False  # Production's gone-owner result populates the socket set.
+            client.rows[path]['deleted'] = True
         return project(self, cid, *args, **kwargs)
+
+    monkeypatch.setattr(
+        pusher.conversations_db,
+        'get_conversation_raw_snapshot',
+        lambda uid, cid, **kw: client.rows.get(('users', uid, 'conversations', cid)),
+    )
 
     async def refuse_second(**kwargs):
         calls.append(kwargs['conversation_id'])
+        if fail_next and kwargs['conversation_id'] == 'next':
+            raise OSError('storage unavailable after first receipt')
         if len(calls) >= 2 and kwargs['conversation_id'] == 'conversation':
             refused.set()
             return None
@@ -771,7 +838,9 @@ async def test_retained_deleted_owner_is_not_retried_into_new_conversation(inlin
     monkeypatch.setattr(pusher, 'run_blocking', run)
     monkeypatch.setattr(pusher.PusherAudioProjection, 'refresh', delete_on_projection)
     monkeypatch.setattr(pusher, '_commit_durable_audio_window', refuse_second)
-    frames = _audio_frames('conversation', [b'\x01\x00', b'\x02\x00'])
+    # The second window is retained when the owner disappears. The third is
+    # still in the active buffer when it reaches the same discard policy.
+    frames = _audio_frames('conversation', [b'\x01\x00', b'\x02\x00', b'\x04\x00'])
     frames += _audio_frames('next', [b'\x03\x00'])
     sock = Socket(frames)
     receive = sock.receive_bytes
@@ -788,7 +857,9 @@ async def test_retained_deleted_owner_is_not_retried_into_new_conversation(inlin
     monkeypatch.setattr(sock, 'receive_bytes', sequenced)
     await asyncio.wait_for(pusher._websocket_util_trigger(sock, 'owner', 16000, audio_custody=1), 5)
     assert calls[:2] == ['conversation', 'conversation'] and calls[-1] == 'next'
-    assert sock.close_code == 1000
+    assert sock.close_code == (1011 if fail_next else 1000)
+    assert total() == before + int(fail_next)
+    assert errors._value.get() == previous + int(fail_next)
 
 
 @pytest.mark.asyncio

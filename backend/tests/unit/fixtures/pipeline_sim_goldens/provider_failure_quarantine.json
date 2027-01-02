@@ -8,6 +8,7 @@
    "duration_seconds": 117.77,
    "final_job": {
     "attempt": 5,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -120,6 +121,7 @@
    "duration_seconds": 217.61,
    "final_job": {
     "attempt": 5,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -232,6 +234,7 @@
    "duration_seconds": 329.81,
    "final_job": {
     "attempt": 5,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -344,6 +347,7 @@
    "duration_seconds": 559.77,
    "final_job": {
     "attempt": 5,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -456,6 +460,7 @@
    "duration_seconds": 552.98,
    "final_job": {
     "attempt": 5,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -568,6 +573,7 @@
    "duration_seconds": 447.66,
    "final_job": {
     "attempt": 5,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"
@@ -680,6 +686,7 @@
    "duration_seconds": 525.29,
    "final_job": {
     "attempt": 5,
+    "capture_clock_reset": false,
     "client_status": "completed",
     "compute_decision": {
      "outcome": "unattempted"

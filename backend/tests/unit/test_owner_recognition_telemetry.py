@@ -523,6 +523,14 @@ def test_owner_identified_share_alert_is_in_both_exports():
     assert rule['noDataState'] == 'OK'
     assert rule['for'] == '2h'
     assert len(rule['uid']) <= 40
+    # GMP, approved by David on 2026-12-03 despite the 5 % per-point value gate: fire/no-fire matched
+    # at 289/289 shadow points with wide margins (omi-workspace data/run-2026-12-03-core-features-dashboard/alert-shadow/).
+    queries = [node for node in rule['data'] if node['model'].get('expr')]
+    assert [node['refId'] for node in queries] == ['A', 'B', 'C']
+    for node in queries:
+        assert node['datasourceUid'] == 'gmp-cloud-run'
+        assert node['model']['datasource'] == {'type': 'prometheus', 'uid': 'gmp-cloud-run'}
+        assert 'job=~"prod-omi-pusher-bulk|omi-cloud-run-application-metrics"' in node['model']['expr']
     expressions = ' '.join(node['model'].get('expr', '') for node in rule['data'])
     assert 'omi_owner_recognition_conversations_total' in expressions
     assert 'surface=~"live|sync"' in expressions
@@ -577,7 +585,7 @@ def _sync_incoming(key: str, timestamp: int, segment: dict) -> dict:
 def _wire_sync_store(monkeypatch, store):
     from database import conversations as conversations_db
     from utils.conversations import lifecycle
-    from utils.sync import pipeline
+    from utils.sync import legacy_segment_core as pipeline
 
     assign = conversations_db.assign_sync_conversation
     monkeypatch.setattr(conversations_db, '_sync_conversation_search_index', lambda *args, **kwargs: None)
@@ -597,6 +605,10 @@ def _wire_sync_store(monkeypatch, store):
         return pipeline.conversations_db.prepare_conversation_for_read(deepcopy(plain), uid)
 
     monkeypatch.setattr(pipeline.conversations_db, 'get_conversation', _get)
+    monkeypatch.setattr(pipeline.conversations_db, 'get_conversation_raw_snapshot', _get)
+    from utils.conversations import recording_intervals
+
+    monkeypatch.setattr(recording_intervals, 'evidence', lambda *a, **kw: {})
     monkeypatch.setattr(pipeline.lifecycle_service, 'rule_discard_outcome', lambda *args, **kwargs: 'discarded')
     return lifecycle, pipeline
 
@@ -750,6 +762,7 @@ def _stub_desktop_terminal(monkeypatch):
 
 def _stub_completed_reprocess(monkeypatch):
     """Skip the model and derived writes so a USER_REPROCESS can finish."""
+    monkeypatch.setattr(process_conversation_mod.conversations_db, 'get_conversation_raw_snapshot', lambda *a, **kw: {})
 
     def _structured(*args, **kwargs):
         return build_deterministic_minimum_structured(args[2]), False

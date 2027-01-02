@@ -6,6 +6,8 @@ an original even without a receipt. Only completed privacy erasure releases it.
 
 from google.cloud import firestore
 
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
+
 from config.batch_pipeline_record_wal_handoff import pending_limits
 from database._client import run_transactional
 from database.batch_pipeline_privacy import privacy_owner_key
@@ -100,7 +102,7 @@ def erase_file(client, reference, uid, *, fence=None):
     discovery cannot erase their accounting before this transaction.
     """
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def erase(tx):
         if fence is not None:
             fence(tx)
@@ -109,6 +111,10 @@ def erase_file(client, reference, uid, *, fence=None):
             return
         if row.get('owner_id') != uid:
             raise ValueError('WAL reservation erase owner mismatch')
+        if 'wal_pending_since' in row:
+            stage_queue_rows(
+                tx, 'record_wal_handoff', 'done', accepted_at=row.get('wal_pending_since'), disposition='deleted'
+            )
         charge = row.get('quota_bytes')
         if charge is None:  # Reader compatibility with pre-budget receipts.
             tx.delete(reference)
@@ -130,3 +136,13 @@ def erase_file(client, reference, uid, *, fence=None):
         tx.delete(reference)
 
     return run_transactional(client, erase, transient=True)
+
+
+@read_origin('job:record_wal_handoff:pending_sample')
+def pending_sample(client, namespace):
+    """Indexed work discovery, independent of phones, producer switch and TTL."""
+    query = FirestoreTransaction.intake_reference(client, namespace, '_wal_schema').parent
+    # Single-field indexes only. pending_since exists exactly while unsettled.
+    oldest = list(query.order_by('wal_pending_since').limit(1).stream(timeout=10, retry=None))
+    count = query.where('wal_pending_since', '>=', 0).count().get(timeout=10, retry=None)[0][0].value
+    return int(count), (oldest[0].to_dict()['wal_pending_since'] if oldest else None)

@@ -182,6 +182,7 @@ class LabStackConfig:
             # Provider keys are placeholders: every LLM call must go through the proxy.
             'OPENAI_API_KEY': 'pipeline-lab-placeholder-not-a-key',  # pragma: allowlist secret
             # Analytics drop at the source (product_telemetry reads these at call time).
+            'POSTHOG_CAPTURE_MARK_TOKEN': '',
             'POSTHOG_PRODUCT_CAPTURE_TOKEN': '',
             'POSTHOG_PROJECT_API_KEY': '',
             'POSTHOG_BILLING_API_KEY': '',

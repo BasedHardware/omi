@@ -121,7 +121,8 @@ void main() {
     await tester.pump();
     expect(find.text('Connecting…'), findsOneWidget);
     expect(find.byType(OmiSpinner), findsOneWidget);
-    expect(find.byKey(const Key('connect_accessory_add_device')).hitTestable(), findsNothing);
+    // Disabled in place (no blank gap), not a second spinner.
+    expect(tester.widget<OmiButton>(find.byKey(const Key('connect_accessory_add_device'))).onPressed, isNull);
     expect(tester.takeException(), isNull);
     await tester.pump(const Duration(milliseconds: 350)); // past the spinner's first frame
     await _capture(tester, '002-mobile-ios-connect-connecting-one-spinner.png');
@@ -129,7 +130,7 @@ void main() {
     connecting.complete(false);
     await tester.pump();
     await tester.pump();
-    expect(find.byKey(const Key('connect_accessory_add_device')).hitTestable(), findsOneWidget);
+    expect(tester.widget<OmiButton>(find.byKey(const Key('connect_accessory_add_device'))).onPressed, isNotNull);
     debugDefaultTargetPlatformOverride = null;
   });
 }

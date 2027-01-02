@@ -116,7 +116,7 @@ def assert_silent_read_deltas(before, stages, outcome, *, avoided=0):
     assert deltas == expected
 
 
-@pytest.mark.parametrize('profile', ['sidecar', 'sync', 'projection_pump'])
+@pytest.mark.parametrize('profile', ['sidecar', 'sync'])
 def test_silent_read_metrics_survive_cloud_run_scrape(profile):
     config = Path(__file__).resolve().parents[2] / 'deploy' / f'cloud_run_gmp_{profile}.yaml'
     rules = yaml.safe_load(config.read_text())['spec']['endpoints'][0]['metricRelabeling']
@@ -232,6 +232,7 @@ def test_ready_silence_preserves_custody_and_completes_once(lane):
     assert assign(lane, 'b')['state'] == 'ready'
     result = complete(lane)
     assert result == {
+        'archive_evidence_version': 1,
         'new_memories': [],
         'updated_memories': [],
         'failed_segments': 0,

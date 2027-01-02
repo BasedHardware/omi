@@ -1,20 +1,31 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/pages/voice_profile/teach_voice_view.dart';
 import 'package:omi/pages/voice_profile/voice_profile_page.dart';
+import 'package:omi/providers/conversation_provider.dart';
+import 'package:omi/providers/conversations_v3_provider.dart';
+import 'package:omi/providers/home_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/other/temp.dart';
+
+import '../support/capture/capture_replay_world.dart';
+import '../support/capture/scripted_device_connection.dart';
 
 // The one voice-teaching experience: first run's step and the page Home and Settings open show the
 // same view; the page leaves on Continue, Skip and back, and records a new sample even when a
@@ -153,6 +164,8 @@ void main() {
         _app(VoiceProfilePage(entry: VoiceProfileEntry.settings, deviceConnected: false, capture: capture)),
       );
       await tester.pump();
+      expect(tester.widget<OmiPageBar>(find.byType(OmiPageBar)).isStep, isTrue,
+          reason: 'the side rail offers no tab that would leave the microphone running');
       await tester.tap(find.byKey(const Key('first_memory_allow_microphone')));
       await tester.pumpAndSettle();
       expect(capture.starts, 2, reason: 'Allow starts the capture again');
@@ -219,6 +232,54 @@ void main() {
       expect(capture.finished, 0);
     });
 
+    testWidgets('a running Omi conversation is ended and saved, then the page listens', (tester) async {
+      final capture = _RecordingCapture();
+      await _open(tester, capture);
+      expect(find.byKey(const Key('voice_profile_recording_in_progress')), findsOneWidget);
+      expect(find.text('End Conversation and Teach'), findsOneWidget);
+      expect(find.byKey(const Key('first_memory_continue')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('voice_profile_end_and_teach')));
+      await tester.pumpAndSettle();
+      expect(capture.ended, 1);
+      expect(capture.starts, 2);
+      expect(find.byKey(const Key('voice_profile_recording_in_progress')), findsNothing);
+      expect(find.byKey(const Key('first_memory_continue')), findsOneWidget);
+    });
+
+    testWidgets('ending that fails keeps the notice and says so', (tester) async {
+      final capture = _RecordingCapture(endSucceeds: false);
+      await _open(tester, capture);
+      await tester.tap(find.byKey(const Key('voice_profile_end_and_teach')));
+      await tester.pumpAndSettle();
+      expect(capture.starts, 1, reason: 'nothing starts while the recording still runs');
+      expect(find.byKey(const Key('voice_profile_recording_in_progress')), findsOneWidget);
+      expect(find.text("Couldn't end the conversation. Try again."), findsOneWidget);
+    });
+
+    testWidgets('a recording the page cannot end offers only Skip', (tester) async {
+      await _open(tester, _RecordingCapture(endable: false));
+      expect(find.byKey(const Key('voice_profile_recording_in_progress')), findsOneWidget);
+      expect(find.byKey(const Key('voice_profile_end_and_teach')), findsNothing);
+      expect(find.byKey(const Key('first_memory_skip')), findsOneWidget);
+    });
+
+    testWidgets("End appears once the running conversation is verified as this phone's", (tester) async {
+      final capture = _RecordingCapture(endable: false);
+      final live = _Live();
+      addTearDown(live.dispose);
+      await tester
+          .pumpWidget(ChangeNotifierProvider<ConversationsV3Provider?>.value(value: live, child: _host(capture)));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('voice_profile_end_and_teach')), findsNothing);
+
+      capture.endable = true;
+      live.changed();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('voice_profile_end_and_teach')), findsOneWidget);
+    });
+
     testWidgets('records a new voice sample even when a profile exists', (tester) async {
       SharedPreferencesUtil().hasSpeakerProfile = true;
       await _open(tester, _Capture());
@@ -240,22 +301,33 @@ void main() {
       expect(events.propertiesOf('Voice Profile Capture Completed'), containsPair('auto', true));
     });
 
-    testWidgets("a full voice bar waits for the server's words before Continue or moving on", (tester) async {
-      // #26852 review F1: the bar alone finished with no server words, so the sample was dropped.
+    testWidgets('a full voice bar finishes even when the server sends no words', (tester) async {
+      // #27519: the bar fills from the Omi's own audio; when no live words come back, a reader who
+      // talked must still be able to finish, and the sample is kept from the audio.
       final capture = _Capture()..server = ValueNotifier('');
       await _open(tester, capture);
       capture.live.value = _fifteenWords; // The phone's own words: display only.
       capture.voice.value = 1;
       await tester.pump();
-      await tester.tap(find.byKey(const Key('first_memory_continue')));
-      await tester.pump(TeachVoiceView.autoAdvanceDelay * 2);
-      expect(capture.finished, 0, reason: 'no server words: neither Continue nor the auto-advance');
-
-      capture.server!.value = _fifteenWords;
-      await tester.pump();
+      expect(find.text('Got your voice'), findsOneWidget);
+      final continueButton = tester.widget<OmiButton>(find.byKey(const Key('first_memory_continue')));
+      expect(continueButton.onPressed, isNotNull, reason: 'a full bar turns Continue on');
       await tester.pump(TeachVoiceView.autoAdvanceDelay);
       await tester.pumpAndSettle();
-      expect(capture.finished, 1, reason: "the server's words arm the auto-advance");
+      expect(capture.finished, 1, reason: 'a full bar moves on by itself');
+      await AnalyticsManager.flushPending(force: true);
+      expect(events.propertiesOf('Voice Profile Capture Completed'), containsPair('words', 0));
+    });
+
+    testWidgets('a voice bar that is not full still needs Continue to wait', (tester) async {
+      final capture = _Capture()..server = ValueNotifier('');
+      await _open(tester, capture);
+      capture.live.value = _fifteenWords;
+      capture.voice.value = 0.9;
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('first_memory_continue')));
+      await tester.pump(TeachVoiceView.autoAdvanceDelay * 2);
+      expect(capture.finished, 0);
     });
 
     testWidgets('a quiet speaker whose bar lags can still continue after plenty of words', (tester) async {
@@ -283,6 +355,57 @@ void main() {
       await tester.pumpAndSettle();
       expect(capture.finished, 1);
     });
+  });
+
+  group('voice sample', () {
+    // #27519: the bar is filled by the reader's own loud speech, so a full bar keeps the sample
+    // even when no live words came back (the server checks the audio for speech itself).
+    test('a full voice bar is kept with no server words; a short or quiet one needs words', () {
+      const second = 16000 * 2;
+      final full = PipelineActivationCapture.voiceTargetSeconds.toDouble();
+      expect(PipelineActivationCapture.worthEnrolling(pcmBytes: 30 * second, voicedSeconds: full, words: 0), isTrue);
+      expect(PipelineActivationCapture.worthEnrolling(pcmBytes: 30 * second, voicedSeconds: 4, words: 0), isFalse);
+      expect(PipelineActivationCapture.worthEnrolling(pcmBytes: 30 * second, voicedSeconds: 4, words: 10), isTrue);
+      expect(PipelineActivationCapture.worthEnrolling(pcmBytes: 3 * second, voicedSeconds: full, words: 40), isFalse);
+    });
+
+    for (final hasSample in [true, false]) {
+      test(
+          'Continue with ${hasSample ? 'a sample already: nothing is collected or sent, it stays' : 'no sample yet: it is collected and sent'}',
+          () async {
+        final directory = await Directory.systemTemp.createTemp('first-recording-sample-');
+        final world = await CaptureReplayWorld.boot(
+            tempDir: directory, pendantCodec: BleAudioCodec.pcm16, initialPrefs: {'uid': 'owner'});
+        addTearDown(() async {
+          await world.dispose();
+          await directory.delete(recursive: true);
+        });
+        world.deviceConnection = ScriptedDeviceConnection();
+        AnalyticsManager.resetForTesting();
+        AnalyticsManager.configure(events);
+        await AnalyticsManager.init();
+        SharedPreferencesUtil().hasSpeakerProfile = hasSample;
+        await world.controller
+            .streamDeviceRecording(device: BtDevice(id: 'omi', name: 'Omi', type: DeviceType.omi, rssi: -40));
+        await world.settle();
+        final page = PipelineActivationCapture.withProviders(
+            world.controller, ConversationProvider(isSignedIn: () => false), HomeProvider(),
+            expectDevice: true);
+        expect(await page.start(), ActivationStart.listening);
+        for (var second = 0; second < 30; second++) {
+          world.deviceConnection!.emitAudio(value: 32, payloadLength: 32000);
+          await world.settle();
+        }
+        expect(page.voiceProgress.value, hasSample ? 0 : 1);
+        await page.finish(timeout: const Duration(milliseconds: 100));
+        await world.settle();
+        await AnalyticsManager.flushPending(force: true);
+        // Every upload, sent or failed, reports itself.
+        final uploads = events.tracked.where((event) => event.$1.startsWith('Speech Profile'));
+        expect(uploads, hasSample ? isEmpty : isNotEmpty);
+        if (hasSample) expect(SharedPreferencesUtil().hasSpeakerProfile, isTrue);
+      });
+    }
   });
 
   group('FirstMemoryStep', () {
@@ -318,6 +441,77 @@ void main() {
       expect(find.text('Tell Omi about your week'), findsOneWidget);
       expect(find.text('Keep talking…'), findsNothing);
     });
+
+    group('with a voice sample already', () {
+      late _Capture capture;
+      bool? result;
+
+      Future<void> open(WidgetTester tester) async {
+        SharedPreferencesUtil().hasSpeakerProfile = true;
+        capture = _Capture()..server = ValueNotifier('');
+        result = null;
+        await tester.pumpWidget(_app(Scaffold(
+          body: FirstMemoryStep(
+              deviceConnected: false, onDone: ({required bool made}) => result = made, capture: capture),
+        )));
+        await tester.pump();
+      }
+
+      bool canContinue(WidgetTester tester) =>
+          tester.widget<OmiButton>(find.byKey(const Key('first_memory_continue'))).onPressed != null;
+
+      String words(int count) => List.filled(count, 'word').join(' ');
+
+      testWidgets("the phone's words alone turn Continue on at the same number of words", (tester) async {
+        await open(tester);
+        capture.live.value = words(TeachVoiceView.minWords - 1);
+        await tester.pump();
+        expect(canContinue(tester), isFalse);
+        capture.live.value = words(TeachVoiceView.minWords);
+        await tester.pump();
+        expect(canContinue(tester), isTrue);
+        await tester.tap(find.byKey(const Key('first_memory_continue')));
+        await tester.pump();
+        expect(capture.finished, 1);
+        expect(result, isTrue);
+        await AnalyticsManager.flushPending(force: true);
+        expect(events.propertiesOf('Onboarding First Memory Completed'), containsPair('words', 0),
+            reason: "the event still counts the server's words");
+      });
+
+      testWidgets('no words: Continue stays off, however long and loud', (tester) async {
+        await open(tester);
+        capture.voice.value = 1;
+        await tester.pump(const Duration(minutes: 5));
+        expect(canContinue(tester), isFalse);
+        expect(capture.finished, 0);
+      });
+
+      testWidgets('silence or a restart of the recogniser never turns Continue off again', (tester) async {
+        await open(tester);
+        capture.live.value = words(TeachVoiceView.minWords);
+        await tester.pump();
+        capture.live.value = '';
+        await tester.pump(const Duration(minutes: 1));
+        expect(canContinue(tester), isTrue);
+        capture.live.value = 'word';
+        await tester.pump();
+        expect(canContinue(tester), isTrue);
+      });
+    });
+
+    testWidgets("without a voice sample the phone's words still do not count", (tester) async {
+      final capture = _Capture()..server = ValueNotifier('');
+      await tester.pumpWidget(_app(Scaffold(
+        body: FirstMemoryStep(deviceConnected: false, onDone: ({required bool made}) {}, capture: capture),
+      )));
+      await tester.pump();
+      capture.live.value = List.filled(TeachVoiceView.voiceFallbackWords, 'word').join(' ');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('first_memory_continue')));
+      await tester.pump();
+      expect(capture.finished, 0);
+    });
   });
 }
 
@@ -327,4 +521,38 @@ class _AskFirstCapture extends _Capture {
 
   @override
   Future<ActivationStart> start() async => ++starts == 1 ? ActivationStart.needsMicrophone : ActivationStart.listening;
+}
+
+/// The live read, which a test can announce as changed.
+class _Live extends ConversationsV3Provider {
+  _Live() : super(fetchLive: () async => const ApiFailure(ApiProblem(ApiProblemKind.transport)), uid: () => 'u1');
+
+  void changed() => notifyListeners();
+}
+
+/// An Omi conversation is running when the page opens; ending it lets the page listen.
+class _RecordingCapture extends _Capture implements EndsRecordingInProgress {
+  _RecordingCapture({this.endable = true, this.endSucceeds = true});
+
+  bool endable;
+  final bool endSucceeds;
+  bool running = true;
+  int starts = 0;
+  int ended = 0;
+
+  @override
+  Future<ActivationStart> start() async {
+    starts++;
+    return running ? ActivationStart.busy : ActivationStart.listening;
+  }
+
+  @override
+  bool get canEndRecordingInProgress => endable;
+
+  @override
+  Future<bool> endRecordingInProgress() async {
+    ended++;
+    if (endSucceeds) running = false;
+    return endSucceeds;
+  }
 }

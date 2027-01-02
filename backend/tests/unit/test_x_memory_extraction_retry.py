@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+from unittest.mock import Mock
 
+import fakeredis
 import pytest
 from fastapi import HTTPException
 
@@ -19,20 +21,19 @@ async def _inline_run_blocking(_executor, func, *args, **kwargs):
     return func(*args, **kwargs)
 
 
-@pytest.mark.anyio
-async def test_sync_retries_pending_raw_posts_when_a_prior_canonical_write_failed(monkeypatch):
-    """Raw dedupe cannot hide a source whose prior memory write failed."""
+@pytest.fixture
+def pending_sync(monkeypatch):
     post = {'id': 'post-1', 'text': 'I prefer tea', 'created_at': '2026-07-14T00:00:00Z', 'kind': 'tweet'}
     saved_counts = iter([1, 0])
-    extraction_calls = []
     integration_updates = []
 
+    monkeypatch.setattr(x_connector.redis_db, 'r', fakeredis.FakeRedis())
     monkeypatch.setattr(x_connector, 'run_blocking', _inline_run_blocking)
     monkeypatch.setattr(x_connector.users_db, 'get_integration', lambda *args: {'x_user_id': 'x-user'})
     monkeypatch.setattr(
         x_connector.users_db,
         'set_integration',
-        lambda _uid, _key, payload: integration_updates.append(payload),
+        lambda _uid, _key, payload, **_: integration_updates.append(payload),
     )
     monkeypatch.setattr(x_connector.x_posts_db, 'get_newest_tweet_id', lambda _uid: None)
     monkeypatch.setattr(x_connector.x_posts_db, 'save_x_posts', lambda _uid, _posts: next(saved_counts))
@@ -46,6 +47,15 @@ async def test_sync_retries_pending_raw_posts_when_a_prior_canonical_write_faile
     monkeypatch.setattr(x_connector, 'get_valid_access_token', lambda _uid: _async_value('token'))
     monkeypatch.setattr(x_connector, 'fetch_tweets', lambda *args: _async_value([post]))
     monkeypatch.setattr(x_connector, 'fetch_bookmarks', lambda *args: _async_value([]))
+
+    return post, integration_updates
+
+
+@pytest.mark.anyio
+async def test_sync_retries_pending_raw_posts_when_a_prior_canonical_write_failed(monkeypatch, pending_sync):
+    """Raw dedupe cannot hide a source whose prior memory write failed."""
+    post, integration_updates = pending_sync
+    extraction_calls = []
 
     def extract(_uid, posts):
         extraction_calls.append(posts)
@@ -65,12 +75,40 @@ async def test_sync_retries_pending_raw_posts_when_a_prior_canonical_write_faile
     assert integration_updates[-1]['memory_count'] == 1
 
 
+@pytest.fixture
+def failed_extraction(monkeypatch):
+    extract = Mock(side_effect=MemoryExtractionError('external_text_memory_extractor'))
+    ack = Mock()
+    monkeypatch.setattr(x_connector, 'extract_memories_from_text', extract)
+    monkeypatch.setattr(x_connector.x_posts_db, 'mark_memory_extraction_completed', ack)
+    return extract, ack
+
+
+def test_default_extractor_failure_leaves_post_pending(failed_extraction):
+    extract, ack = failed_extraction
+    post = {'id': 'post-1', 'text': 'I prefer tea', 'kind': 'tweet'}
+    assert x_connector._extract_and_index('uid-1', [post]) == 0
+    extract.assert_called_once()
+    assert extract.call_args.kwargs == {'strict': True, 'llm': None}
+    ack.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_sync_without_flex_leaves_failed_extraction_pending(pending_sync, failed_extraction):
+    extract, ack = failed_extraction
+    result = await x_connector.sync_x_for_user('uid-1', background_flex=None)
+    assert result['memories_created'] == 0
+    extract.assert_called_once()
+    assert extract.call_args.kwargs == {'strict': True, 'llm': None}
+    ack.assert_not_called()
+
+
 def test_pending_x_source_is_acknowledged_only_after_memory_writes_succeed(monkeypatch):
     post = {'id': 'post-1', 'text': 'I prefer tea', 'created_at': '2026-07-14T00:00:00Z', 'kind': 'tweet'}
     acknowledgements = []
     memory = Memory(content='User prefers tea', category=MemoryCategory.interesting)
 
-    monkeypatch.setattr(x_connector, 'extract_memories_from_text', lambda *args: [memory])
+    monkeypatch.setattr(x_connector, 'extract_memories_from_text', lambda *args, **kwargs: [memory])
     monkeypatch.setattr(
         x_connector.x_posts_db,
         'mark_memory_extraction_completed',
@@ -91,7 +129,7 @@ def test_pending_x_source_is_acknowledged_only_after_memory_writes_succeed(monke
 
     assert acknowledgements == []
 
-    monkeypatch.setattr(x_connector, 'extract_memories_from_text', lambda *args: [])
+    monkeypatch.setattr(x_connector, 'extract_memories_from_text', lambda *args, **kwargs: [])
     assert x_connector._extract_and_index('uid-1', [post]) == 0
     assert acknowledgements == [('uid-1', ['post-1'])]
 

@@ -16,7 +16,11 @@ from __future__ import annotations
 import pytest
 
 from database import conversations as conversations_db
-from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
+from tests.unit.fixtures.strict_firestore_transaction import (
+    StrictFirestore,
+    StrictFirestoreDocument,
+    StrictFirestoreTransaction,
+)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -39,15 +43,23 @@ class _FakeBatch:
 
 
 class _FakeQuery:
-    def __init__(self, collection: "_FakeCollectionReference", limit: int | None = None):
+    def __init__(self, collection: "_FakeCollectionReference", limit: int | None = None, *, conversation_id=None):
         self._collection = collection
         self._limit = limit
+        self._conversation_id = conversation_id
+
+    def select(self, fields):
+        assert fields == [] and self._conversation_id is not None
+        return self
 
     def limit(self, count: int) -> "_FakeQuery":
-        return _FakeQuery(self._collection, count)
+        return _FakeQuery(self._collection, count, conversation_id=self._conversation_id)
 
-    def stream(self):
+    def stream(self, transaction=None):
         docs = [doc for doc in self._collection.documents.values() if doc.exists]
+        if self._conversation_id is not None:
+            transaction._assert_read_allowed()
+            docs = [doc for doc in docs if doc.data.get('conversation_id') == self._conversation_id]
         return docs if self._limit is None else docs[: self._limit]
 
 
@@ -79,16 +91,26 @@ class _FakeDocumentReference(StrictFirestoreDocument):
     def reference(self) -> "_FakeDocumentReference":
         return self
 
+    @property
+    def parent(self) -> "_FakeCollectionReference":
+        user_id = self.path.split('/')[1]
+        return self._store.collection('users').document(user_id).collection('conversations')
+
     def collection(self, name: str) -> "_FakeCollectionReference":
         if name not in self.subcollections:
             self.subcollections[name] = _FakeCollectionReference(f"{self.path}/{name}", self._store)
         return self.subcollections[name]
 
     def collections(self):
-        # Firestore only lists subcollections that still hold documents.
-        return [sub for sub in self.subcollections.values() if any(d.exists for d in sub.documents.values())]
+        # Firestore only lists subcollections that still hold documents (existing or phantom parents).
+        return [
+            sub
+            for sub in self.subcollections.values()
+            if any(d.exists or bool(d.collections()) for d in sub.documents.values())
+        ]
 
-    def get(self, transaction=None):
+    def get(self, transaction=None, *, field_paths=None):
+        assert field_paths in (None, ['sync_batch_session_id'])
         if transaction is not None:
             transaction._assert_reference_belongs(self)
             transaction._assert_read_allowed()
@@ -110,6 +132,10 @@ class _FakeDocumentReference(StrictFirestoreDocument):
         self.data = data
         self.exists = True
 
+    def update(self, data: dict) -> None:
+        assert self.exists
+        self.data = {**self.data, **data}
+
 
 class _FakeCollectionReference:
     def __init__(self, path: str, store: "_FakeFirestore"):
@@ -122,10 +148,21 @@ class _FakeCollectionReference:
             self.documents[doc_id] = _FakeDocumentReference(f"{self.path}/{doc_id}", self._store)
         return self.documents[doc_id]
 
+    @property
+    def id(self) -> str:
+        return self.path.rsplit('/', 1)[-1]
+
     def limit(self, count: int) -> _FakeQuery:
         return _FakeQuery(self, count)
 
+    def select(self, field_paths) -> _FakeQuery:
+        assert field_paths == []  # Names only: the parts themselves can be large.
+        return _FakeQuery(self)
+
     def where(self, *, filter):
+        if self.id == 'recording_facts':
+            assert filter.field_path == 'conversation_id' and filter.op_string == '=='
+            return _FakeQuery(self, conversation_id=filter.value)
         assert filter.field_path == 'source_id' and filter.op_string == '=='
         # This cascade fixture has no proactive items; the live query is covered
         # by the proactivity emulator proof, including matching-item purges.
@@ -134,6 +171,15 @@ class _FakeCollectionReference:
 
     def stream(self):
         return _FakeQuery(self).stream()
+
+    def list_documents(self, page_size: int | None = None):
+        return (doc for doc in list(self.documents.values()) if doc.exists or bool(doc.collections()))
+
+
+class _CascadeTransaction(StrictFirestoreTransaction):
+    def delete(self, ref):
+        super().delete(ref)
+        ref.delete()
 
 
 class _FakeFirestore(StrictFirestore):
@@ -148,6 +194,12 @@ class _FakeFirestore(StrictFirestore):
         if name not in self.root:
             self.root[name] = _FakeCollectionReference(name, self)
         return self.root[name]
+
+    def transaction(self, max_attempts=None):
+        assert max_attempts is None
+        transaction = _CascadeTransaction(self)
+        self.transactions.append(transaction)
+        return transaction
 
     def batch(self) -> _FakeBatch:
         return _FakeBatch(self)
@@ -183,9 +235,14 @@ def test_delete_conversation_purges_every_subcollection(store):
     """Before the fix only `photos` was purged; the transcript segments and the
     analytics marker survived as unreachable documents."""
     conversation = _seed_conversation(store)
+    facts = store.collection('users').document('uid-1').collection('recording_facts')
+    facts.document('target').data = {'conversation_id': 'conv-1'}
+    facts.document('sibling').data = {'conversation_id': 'conv-2'}
 
     conversations_db.delete_conversation('uid-1', 'conv-1')
 
+    assert not facts.document('target').exists
+    assert facts.document('sibling').exists
     assert not conversation.exists
     survivors = [
         doc.path for sub in conversation.subcollections.values() for doc in sub.documents.values() if doc.exists
@@ -206,6 +263,87 @@ def test_delete_conversation_descends_into_nested_subcollections(store):
     assert store.deleted.index(nested.path) < store.deleted.index('users/uid-1/conversations/conv-1/photos/photo-1')
 
 
+def test_delete_conversation_removes_go_written_transcript_parts(store):
+    """The Go session writer stores a long transcript as parts under the conversation: live
+    parts, parts queued for retirement and the retirement marker. A delete leaves none."""
+    import json
+    from pathlib import Path
+
+    from database import transcript_multipart
+
+    vector = json.loads(
+        (
+            Path(__file__).resolve().parents[3]
+            / 'backend-go/internal/platform/transcriptparts/testdata/go_written_vectors.json'
+        ).read_text()
+    )
+    conversation = store.collection('users').document('uid-1').collection('conversations').document('conv-1')
+    conversation.data = {'transcript_parts_present': True, 'sync_batch_session_id': 'session'}
+    parts = conversation.collection(transcript_multipart.COLLECTION)
+    for key in [*vector['manifest']['parts'], 'f' * 64, '_retirement']:
+        parts.document(key)
+
+    conversations_db.delete_conversation('uid-1', 'conv-1')
+
+    assert not conversation.exists
+    assert [doc.path for doc in parts.documents.values() if doc.exists] == []
+
+
+def _merge_source_in_parts(store):
+    conversation = _seed_conversation(store)
+    conversation.data = {'transcript_parts_present': True}
+    parts = conversation.collection('transcript_parts')
+    for key in ['a' * 64, 'f' * 64, '_retirement']:
+        parts.document(key)
+    return conversation, lambda: sorted(doc.id for doc in parts.documents.values() if doc.exists)
+
+
+def test_a_refused_merge_delete_keeps_every_transcript_part(store):
+    conversation, parts = _merge_source_in_parts(store)
+
+    class Refused:
+        def check(self, *_):
+            raise RuntimeError('claim changed')
+
+    with pytest.raises(RuntimeError, match='claim changed'):
+        conversations_db.delete_conversation('uid-1', 'conv-1', merged_into='target', merge_claim=Refused())
+
+    assert conversation.exists and parts() == ['_retirement', 'a' * 64, 'f' * 64]
+
+
+def test_an_accepted_merge_delete_takes_the_parts_in_the_same_commit(store, monkeypatch):
+    conversation, parts = _merge_source_in_parts(store)
+
+    class Accepted:
+        def check(self, *_):
+            assert parts()
+
+    def interrupted(*_args, **_kwargs):
+        raise RuntimeError('stopped after the commit')
+
+    monkeypatch.setattr(conversations_db, 'stop_quiet_check_for_conversation', interrupted)
+    with pytest.raises(RuntimeError, match='stopped after the commit'):
+        conversations_db.delete_conversation('uid-1', 'conv-1', merged_into='target', merge_claim=Accepted())
+
+    assert not conversation.exists and parts() == []
+
+
+def test_merged_source_cleanup_does_not_need_its_transcript(monkeypatch):
+    from database.transcript_pointer import MultipartTranscriptUnreadable
+    from utils.conversations import merge_conversations
+
+    def unreadable(*_args, **_kwargs):
+        raise MultipartTranscriptUnreadable('synthetic')
+
+    removed = []
+    monkeypatch.setattr(merge_conversations, '_purge_rederive_priors', lambda *a: None)
+    monkeypatch.setattr(conversations_db, 'get_conversation', unreadable)
+    monkeypatch.setattr(conversations_db, 'get_conversation_raw_snapshot', lambda uid, cid: {'id': cid})
+    monkeypatch.setattr(conversations_db, 'delete_conversation', lambda uid, cid, **kwargs: removed.append(cid))
+    merge_conversations.delete_conversation_with_sync_sources('uid-1', 'conv-1', merged_into='target')
+    assert removed == ['conv-1']
+
+
 def test_delete_conversation_without_children_still_deletes_the_document(store):
     conversation = store.collection('users').document('uid-1').collection('conversations').document('conv-1')
 
@@ -216,6 +354,7 @@ def test_delete_conversation_without_children_still_deletes_the_document(store):
     assert store.deleted == [
         'users/uid-1/conversations/conv-1',
         'users/uid-1/transcript_corrections/conv-1',
+        'users/uid-1/summary_auto_retry/conv-1',
         'users/uid-1/pipeline_ledger/conv-1',
     ]
 
@@ -258,6 +397,8 @@ def test_delete_capture_cascades_retained_bridge_sources(store, monkeypatch):
     # The donor intent write goes through its own module-level client; bind it
     # to the same fake store so the purge stays hermetic.
     monkeypatch.setattr(merge_conversations, '_purge_rederive_priors', lambda *a: None)
+    monkeypatch.setattr(merge_conversations.merged_sources, 'claim', lambda uid, cid, listed, **_: list(listed))
+    monkeypatch.setattr(merge_conversations, 'delete_voice_samples_taught_from', lambda *_a, **_k: None)
     monkeypatch.setattr(merge_conversations.conversation_tombstones, 'db', store)
     monkeypatch.setattr(
         merge_conversations, '_delete_conversation_and_related_data', lambda uid, cid, **kw: removed.append(cid)
@@ -289,6 +430,7 @@ def test_failed_ancestor_purge_keeps_survivor_for_retry(store, monkeypatch):
     # The donor intent write goes through its own module-level client; bind it
     # to the same fake store so the purge stays hermetic.
     monkeypatch.setattr(merge_conversations, '_purge_rederive_priors', lambda *a: None)
+    monkeypatch.setattr(merge_conversations.merged_sources, 'claim', lambda uid, cid, listed, **_: list(listed))
     monkeypatch.setattr(merge_conversations.conversation_tombstones, 'db', store)
     monkeypatch.setattr(conversations_db, 'get_conversation', lambda *a: {'sync_merged_from': ['donor']})
 

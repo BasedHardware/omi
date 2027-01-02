@@ -4,6 +4,7 @@ from database import users
 from utils import subscription
 
 import math
+import time
 
 
 def subscription_policy():
@@ -25,6 +26,9 @@ def classify(uid):
         if subscription is None:
             return 'unknown'
         if getattr(subscription.status, 'value', subscription.status) == 'trialing':
+            return 'trial'
+        # Play stores a free trial as an active paid plan and names only its end.
+        if (getattr(subscription, 'trial_end', None) or 0) > time.time():
             return 'trial'
         if policy.is_paid_plan(subscription.plan):
             return 'paid'

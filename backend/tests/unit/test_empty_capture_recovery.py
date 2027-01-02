@@ -358,10 +358,17 @@ def test_batch_recovery_word_clocks_are_preserved(codec, audio_modules, monkeypa
     monkeypatch.setattr(recognizers, 'inspect_audio', lambda *_: (b'', 5, [{'start': 2, 'end': 3}]))
     words = [{'word': 'Synthetic fixture.', 'timestamp': [2.0, 3.0], 'speaker': 'SPEAKER_01'}]
     monkeypatch.setattr(recognizers, 'validate_response', lambda *_, **__: (words, 'en'))
+    listed = {'prod': {}}
+    monkeypatch.setattr(cli, 'read_memberships', lambda uid, firestore_client: listed)
     audio = cli.Audio(None, audio_modules, authorize=lambda _: calls.append('authorized'))
     result = audio.transcribe_pcm(observed, bytes(5 * 32000))
     assert result[0]['start'] == 2 and result[0]['end'] == 3
     assert result[0]['speaker'] == 'SPEAKER_01'
+
+    listed['prod'] = {cli.NO_SERVER_TEXT_COHORT: True}
+    monkeypatch.setattr(provider, 'modulate_prerecorded_from_bytes', lambda *_, **__: pytest.fail('sent'))
+    with pytest.raises(cli.Refused, match='server_text_off'):
+        audio.transcribe_pcm(observed, bytes(5 * 32000))
 
 
 @pytest.mark.parametrize('action', ['reprocess', 'hide'])
@@ -534,7 +541,7 @@ class ProjectedStrictClient:
                 allowed = [tuple(privacy.MASKS[path.split('/')[-2]])]
                 if path.split('/')[-2] == 'conversations':
                     index = importlib.import_module('utils.conversations.typesense_index')
-                    allowed.append(tuple(index._INDEXED_FIRESTORE_FIELDS))
+                    allowed.append(index.INDEX_SOURCE_FIELDS)
                 assert tuple(field_paths) in allowed
                 client.read_paths.append(path)
                 result = raw.get(transaction=transaction)
@@ -741,7 +748,11 @@ def test_actual_search_hook_publishes_current_discard_state_without_content_proj
     client = ProjectedStrictClient(observed)
     census = cli.Census(client, 0.1)
     indexed = []
-    documents = SimpleNamespace(upsert=lambda document: indexed.append(deepcopy(document)))
+    removed = []
+    documents = SimpleNamespace(
+        upsert=lambda document: indexed.append(deepcopy(document)),
+        delete=lambda params: removed.append(params) or {'num_deleted': 1},
+    )
     monkeypatch.setattr(index, 'typesense_configured', lambda: True)
     monkeypatch.setattr(index, 'conversation_index_writes_enabled', lambda: True)
     monkeypatch.setattr(
@@ -756,7 +767,21 @@ def test_actual_search_hook_publishes_current_discard_state_without_content_proj
     assert census.converge(observed)
     assert [document['discarded'] for document in indexed] == [True, False]
     assert all('transcript_segments' not in document for document in indexed)
-    assert census.reads['index'] == 4
+    # Each repair checks account policy, the conversation and its deletion marker.
+    assert census.reads['index'] == 6
+
+    client.store.rows[('users', observed.uid, 'deleted_conversations', observed.conversation_id)] = {
+        'id': observed.conversation_id
+    }
+    with pytest.raises(recovery.AuthorityBlocked):
+        census.converge(observed)
+    # A marker arriving after admission still prevents the index write.
+    masked = privacy.MaskedClient(client, census.reads, 'index')
+    assert index.sync_conversation_index_after_write(
+        observed.uid, observed.conversation_id, firestore_client=masked, db_client=masked
+    )
+    assert len(removed) == 1 and len(indexed) == 2
+    assert census.reads['index'] == 9
 
 
 @pytest.mark.parametrize('requires_byok', [True, None, False])

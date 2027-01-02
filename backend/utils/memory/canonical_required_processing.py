@@ -17,10 +17,10 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Literal, Optional, cast
 
-from google.cloud.firestore_v1 import FieldFilter, transactional
+from google.cloud.firestore_v1 import FieldFilter
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from database._client import db as default_db_client
+from database._client import db as default_db_client, transactional
 from database.firestore_index_registry import REQUIRED_MEMORY_PROCESSING_QUERY
 from database.memory_apply_store import apply_long_term_patch_firestore
 from database.required_intake_fence import RequiredIntakeSourceChanged

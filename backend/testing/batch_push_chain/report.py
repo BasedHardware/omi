@@ -12,14 +12,10 @@ SPANS = (
 )
 
 
-def cell(units: list[dict], kind: str | None, admitted: bool, *, followers: bool = False) -> list[dict]:
-    """Units of one class and group. ``followers`` leaves out the scripted heads (the failed or held unit)."""
+def cell(units: list[dict], kind: str | None, *, followers: bool = False) -> list[dict]:
+    """Units of one class. ``followers`` leaves out the scripted heads (the failed or held unit)."""
     return [
-        unit
-        for unit in units
-        if (kind is None or unit['kind'] == kind)
-        and unit['cohort'] == admitted
-        and not (followers and unit['role'] == 'head')
+        unit for unit in units if (kind is None or unit['kind'] == kind) and not (followers and unit['role'] == 'head')
     ]
 
 
@@ -40,34 +36,29 @@ def _triple(units: list[dict], start: str, end: str) -> str:
 
 def arm_table(arms: dict) -> list[str]:
     lines = [
-        'Seconds, median/90th/max. "on" accounts are the cohort (rule commit_wake on in the accounts and new '
-        'arms); "off" accounts never have it. Rule batch_scan_pace (both scans, every account) is on in the '
-        'new arm only.',
-        f"{'class':7}{'group':6}{'arm':10}{'n':>4}  "
-        + '  '.join(f'{name:>17}' for name, _, _ in SPANS)
-        + '  commit flags',
+        'Seconds, median/90th/max. Both scans are paced in the paced arm only.',
+        f"{'class':7}{'arm':10}{'n':>4}  " + '  '.join(f'{name:>17}' for name, _, _ in SPANS) + '  commit flags',
     ]
     for kind in (*CLASSES, None):
-        for admitted in (True, False):
-            for name in arms:
-                units = cell(arms[name]['rows']['units'], kind, admitted)
-                flags: dict[str, int] = {}
-                for unit in units:
-                    for flag in unit.get('flags') or []:
-                        flags[flag] = flags.get(flag, 0) + 1
-                lines.append(
-                    f"{kind or 'all':7}{'on' if admitted else 'off':6}{name:10}{len(units):>4}  "
-                    + '  '.join(f'{_triple(units, start, end):>17}' for _, start, end in SPANS)
-                    + '  '
-                    + ', '.join(f'{flag} {count}' for flag, count in sorted(flags.items()))
-                )
+        for name in arms:
+            units = cell(arms[name]['rows']['units'], kind)
+            flags: dict[str, int] = {}
+            for unit in units:
+                for flag in unit.get('flags') or []:
+                    flags[flag] = flags.get(flag, 0) + 1
+            lines.append(
+                f"{kind or 'all':7}{name:10}{len(units):>4}  "
+                + '  '.join(f'{_triple(units, start, end):>17}' for _, start, end in SPANS)
+                + '  '
+                + ', '.join(f'{flag} {count}' for flag, count in sorted(flags.items()))
+            )
     return lines
 
 
 def reads_table(arms: dict) -> list[str]:
     lines = ['Firestore reads billed to the two writing instances of each arm, over the same window:']
     origins = sorted({origin for arm in arms.values() for origin in arm['reads']})
-    units = len(arms['baseline']['rows']['units'])
+    units = len(arms['unpaced']['rows']['units'])
     lines.append(f"{'origin':72}" + ''.join(f'{name:>10}' for name in arms))
     for origin in origins:
         lines.append(f'{origin:72}' + ''.join(f"{arm['reads'].get(origin, 0):>10.0f}" for arm in arms.values()))
@@ -75,20 +66,20 @@ def reads_table(arms: dict) -> list[str]:
     lines.append(f"{'all':72}" + ''.join(f'{totals[name]:>10.0f}' for name in arms))
     per_unit = ', '.join(
         f'{name} {totals[name] / units:.1f}'
-        + ('' if name == 'baseline' else f" ({(totals[name] / totals['baseline'] - 1) * 100:+.0f}%)")
+        + ('' if name == 'unpaced' else f" ({(totals[name] / totals['unpaced'] - 1) * 100:+.0f}%)")
         for name in arms
     )
-    lines.append(f"per unit ({units} units, window {arms['new']['window_seconds']:.0f} s): {per_unit}")
+    lines.append(f"per unit ({units} units, window {arms['paced']['window_seconds']:.0f} s): {per_unit}")
     return lines
 
 
 def paths(result: dict) -> dict[str, float]:
-    """Rows written by this world's instances, by what started the walk and by cohort."""
+    """Rows written by this world's instances, by what started the walk."""
     made: dict[str, float] = {}
     for snapshot in result['instances']:
         for name, labels, value in (snapshot or {}).get('samples', []):
             if name == 'omi_batch_pipeline_commit_to_text_seconds_count':
-                key = f"{labels.get('path')}/{labels.get('cohort')}"
+                key = labels['path']
                 made[key] = made.get(key, 0.0) + value
     return dict(sorted(made.items()))
 
@@ -110,6 +101,8 @@ def scenario_lines(name: str, result: dict) -> list[str]:
             # A run that timed out may have written or closed nothing: say so, do not fail the report.
             last = lambda spans: f'{max(spans):.1f} s later' if spans else 'never'
             lines.append(f'  after "{label}": last unit written {last(written)}, last upload closed {last(closed)}')
+    if 'pace_seconds' in result:
+        lines.append(f"  scan pace {result['pace_seconds']:.0f} s")
     if origin is None:
         lines.append('  (no origin)')
     return lines
@@ -122,7 +115,7 @@ def render(results: dict, timing: Timing, wall: float) -> str:
         lines += arm_table(arms) + [''] + reads_table(arms) + ['']
         for name in arms:
             lines.append(f'{name}: rows written by {paths(arms[name])}')
-        seconds = {**arms['new']['phases'], **arms['new']['finish_seconds']}
+        seconds = {**arms['paced']['phases'], **arms['paced']['finish_seconds']}
         lines.append('arms, seconds: ' + ', '.join(f'{label} {value:.0f}' for label, value in seconds.items()))
         lines.append('')
     elif arms:

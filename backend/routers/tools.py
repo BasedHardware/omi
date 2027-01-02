@@ -21,10 +21,11 @@ from datetime import datetime, timezone
 from typing import Any, Literal, Optional
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 
 import database.vector_db as vector_db
+from config.llm_spend import pinecone_enabled
 from utils.other.endpoints import get_current_user_uid, with_rate_limit
 from utils.conversations.transcript_chunks import hydrate_chunk_texts
 from utils.user_clock import clock_for_uid
@@ -89,7 +90,9 @@ def _ok(tool_name: str, text: str, sources: Optional[list[dict]] = None) -> dict
 
 
 class SearchConversationsRequest(BaseModel):
-    query: str = Field(description="Natural-language topic, canonical conversation UUID, or h.omi.me share URL")
+    query: str = Field(
+        max_length=2000, description="Natural-language topic, canonical conversation UUID, or h.omi.me share URL"
+    )
     start_date: Optional[str] = Field(default=None, description="ISO date with timezone")
     end_date: Optional[str] = Field(default=None, description="ISO date with timezone")
     limit: int = Field(default=5, ge=1, le=20)
@@ -108,7 +111,7 @@ class SearchConversationsRequest(BaseModel):
 
 
 class SearchMemoriesRequest(BaseModel):
-    query: str = Field(description="Semantic search query")
+    query: str = Field(max_length=2000, description="Semantic search query")
     limit: int = Field(default=5, ge=1, le=20)
     view: Literal['useful_now', 'history', 'all'] = Field(
         default='useful_now', description='Temporal memory view; history is an explicit dated recall request'
@@ -158,11 +161,15 @@ class CreateCalendarEventRequest(BaseModel):
 def get_conversations(
     start_date: Optional[str] = Query(default=None, description="ISO date with timezone"),
     end_date: Optional[str] = Query(default=None, description="ISO date with timezone"),
-    limit: int = Query(default=20, ge=1, le=5000),
+    limit: int = Query(default=20, ge=1),
     offset: int = Query(default=0, ge=0),
     include_transcript: bool = Query(default=True),
-    uid: str = Depends(get_current_user_uid),
+    uid: str = Depends(with_rate_limit(get_current_user_uid, "tools:search", fail_closed=True)),
 ):
+    # Clamp server-side rather than rejecting with 422 so released desktop builds
+    # that forward model-chosen limits/offsets remain compatible.
+    limit = min(limit, 100)
+    offset = min(offset, 500)
     sources: list[dict] = []
     result = get_conversations_text(
         uid=uid,
@@ -197,7 +204,7 @@ def search_conversations(
 
 
 class SearchChunksRequest(BaseModel):
-    query: str = Field(description="Semantic search query")
+    query: str = Field(max_length=2000, description="Semantic search query")
     limit: int = Field(default=20, ge=1, le=30)
 
 
@@ -236,8 +243,17 @@ def search_conversation_chunks(
     plus typed sources (one per parent conversation, best chunk first) so clients can
     cite verbatim evidence the same way they cite summary results.
     """
+    if not pinecone_enabled():
+        # Pinecone Exit: no transcript-chunk index; summary search stays on the keyword index.
+        return _ok(
+            "search_conversation_chunks",
+            "Transcript excerpt search is unavailable. Use conversation search for title and summary matches.",
+        )
     rows = vector_db.search_transcript_chunks(uid, body.query, limit=body.limit)
-    rows = hydrate_chunk_texts(uid, rows, clock=clock_for_uid(uid))
+    try:
+        rows = hydrate_chunk_texts(uid, rows, clock=clock_for_uid(uid))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail='Transcript excerpts temporarily unavailable') from exc
     if not rows:
         return _ok("search_conversation_chunks", f"No transcript excerpts found matching '{body.query}'.")
     parts = []
@@ -258,7 +274,7 @@ def search_conversation_chunks(
 
 @router.get("/v1/tools/memories", response_model=ToolResponse)
 def get_memories(
-    limit: int = Query(default=50, ge=1, le=5000),
+    limit: int = Query(default=50, ge=1),
     offset: int = Query(default=0, ge=0),
     start_date: Optional[str] = Query(default=None, description="ISO date with timezone"),
     end_date: Optional[str] = Query(default=None, description="ISO date with timezone"),
@@ -266,8 +282,12 @@ def get_memories(
         default='useful_now', description='Temporal memory view; history is an explicit dated recall request'
     ),
     as_of: Optional[datetime] = Query(default=None, description='Optional timezone-aware traversal anchor'),
-    uid: str = Depends(get_current_user_uid),
+    uid: str = Depends(with_rate_limit(get_current_user_uid, "tools:search", fail_closed=True)),
 ):
+    # Clamp server-side rather than rejecting with 422 so released desktop builds
+    # that forward model-chosen limits/offsets remain compatible.
+    limit = min(limit, 100)
+    offset = min(offset, 500)
     sources: list[dict] = []
     result = get_memories_text(
         uid=uid,

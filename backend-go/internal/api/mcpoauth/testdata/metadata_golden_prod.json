@@ -1,0 +1,82 @@
+{
+ "source": "backend/routers/mcp_sse.py",
+ "host": "api.omi.me",
+ "env": {
+  "MCP_AUTHORIZATION_SERVER_URL": "https://api.omi.me",
+  "MCP_RESOURCE_URL": "https://api.omi.me/v1/mcp/sse"
+ },
+ "cases": [
+  {
+   "method": "GET",
+   "path": "/.well-known/oauth-protected-resource",
+   "status": 200,
+   "content_type": "application/json",
+   "content_length": "411",
+   "body": "{\"resource\":\"https://api.omi.me/v1/mcp/sse\",\"authorization_servers\":[\"https://api.omi.me\"],\"scopes_supported\":[\"memories.read\",\"memories.write\",\"conversations.read\",\"action_items.read\",\"action_items.write\",\"goals.read\",\"chat.read\",\"screen_activity.read\",\"people.read\",\"people.rename\",\"people.cleanup\"],\"bearer_methods_supported\":[\"header\"],\"resource_documentation\":\"https://docs.omi.me/doc/developer/mcp/setup\"}",
+   "firestore_reads": 0
+  },
+  {
+   "method": "HEAD",
+   "path": "/.well-known/oauth-protected-resource",
+   "status": 200,
+   "content_type": null,
+   "content_length": "0",
+   "body": "",
+   "firestore_reads": 0
+  },
+  {
+   "method": "GET",
+   "path": "/.well-known/oauth-protected-resource/v1/mcp",
+   "status": 200,
+   "content_type": "application/json",
+   "content_length": "407",
+   "body": "{\"resource\":\"https://api.omi.me/v1/mcp\",\"authorization_servers\":[\"https://api.omi.me\"],\"scopes_supported\":[\"memories.read\",\"memories.write\",\"conversations.read\",\"action_items.read\",\"action_items.write\",\"goals.read\",\"chat.read\",\"screen_activity.read\",\"people.read\",\"people.rename\",\"people.cleanup\"],\"bearer_methods_supported\":[\"header\"],\"resource_documentation\":\"https://docs.omi.me/doc/developer/mcp/setup\"}",
+   "firestore_reads": 0
+  },
+  {
+   "method": "HEAD",
+   "path": "/.well-known/oauth-protected-resource/v1/mcp",
+   "status": 200,
+   "content_type": null,
+   "content_length": "0",
+   "body": "",
+   "firestore_reads": 0
+  },
+  {
+   "method": "GET",
+   "path": "/.well-known/oauth-protected-resource/v1/mcp/sse",
+   "status": 200,
+   "content_type": "application/json",
+   "content_length": "411",
+   "body": "{\"resource\":\"https://api.omi.me/v1/mcp/sse\",\"authorization_servers\":[\"https://api.omi.me\"],\"scopes_supported\":[\"memories.read\",\"memories.write\",\"conversations.read\",\"action_items.read\",\"action_items.write\",\"goals.read\",\"chat.read\",\"screen_activity.read\",\"people.read\",\"people.rename\",\"people.cleanup\"],\"bearer_methods_supported\":[\"header\"],\"resource_documentation\":\"https://docs.omi.me/doc/developer/mcp/setup\"}",
+   "firestore_reads": 0
+  },
+  {
+   "method": "HEAD",
+   "path": "/.well-known/oauth-protected-resource/v1/mcp/sse",
+   "status": 200,
+   "content_type": null,
+   "content_length": "0",
+   "body": "",
+   "firestore_reads": 0
+  },
+  {
+   "method": "GET",
+   "path": "/.well-known/oauth-authorization-server",
+   "status": 200,
+   "content_type": "application/json",
+   "content_length": "654",
+   "body": "{\"issuer\":\"https://api.omi.me\",\"authorization_endpoint\":\"https://api.omi.me/authorize\",\"token_endpoint\":\"https://api.omi.me/token\",\"response_types_supported\":[\"code\"],\"grant_types_supported\":[\"authorization_code\",\"refresh_token\"],\"code_challenge_methods_supported\":[\"S256\"],\"token_endpoint_auth_methods_supported\":[\"client_secret_post\",\"none\"],\"scopes_supported\":[\"memories.read\",\"memories.write\",\"conversations.read\",\"action_items.read\",\"action_items.write\",\"goals.read\",\"chat.read\",\"screen_activity.read\",\"people.read\",\"people.rename\",\"people.cleanup\"],\"authorization_response_iss_parameter_supported\":true,\"client_id_metadata_document_supported\":true}",
+   "firestore_reads": 0
+  },
+  {
+   "method": "HEAD",
+   "path": "/.well-known/oauth-authorization-server",
+   "status": 200,
+   "content_type": null,
+   "content_length": "0",
+   "body": "",
+   "firestore_reads": 0
+  }
+ ]
+}

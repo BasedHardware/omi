@@ -3,7 +3,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { render, cleanup, fireEvent, screen } from '@testing-library/react'
 import { TranscriptionTab } from './TranscriptionTab'
 import { SettingsSearchProvider } from '../SettingsSearchProvider'
-import { getPreferences } from '../../../lib/preferences'
+import { getPreferences, onPreferencesChange, setPreferences } from '../../../lib/preferences'
 
 // The tab syncs the chosen language to the backend via the shared helper; stub it
 // so the test is hermetic (no firebase/axios/network at import time).
@@ -41,6 +41,46 @@ describe('TranscriptionTab', () => {
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'es' } })
     expect(getPreferences().language).toBe('es')
     expect(syncLanguage).toHaveBeenCalledWith('es')
+  })
+
+  it('does not rewrite the language when opening or dismissing the picker', () => {
+    setPreferences({ language: 'es' })
+    renderTab()
+    const dropdown = screen.getByRole('combobox')
+    const changed = vi.fn()
+    const unsubscribe = onPreferencesChange(changed)
+    try {
+      fireEvent.click(dropdown)
+      fireEvent.keyDown(dropdown, { key: 'Escape' })
+    } finally {
+      unsubscribe()
+    }
+    expect(changed).not.toHaveBeenCalled()
+    expect(syncLanguage).not.toHaveBeenCalled()
+  })
+
+  it.each(['Enter', ' '])('leaves %j to the picker and syncs only the change', (key) => {
+    setPreferences({ language: 'es' })
+    renderTab()
+    const dropdown = screen.getByRole('combobox')
+    expect(fireEvent.keyDown(dropdown, { key })).toBe(true)
+    fireEvent.change(dropdown, { target: { value: 'pt-BR' } })
+    fireEvent.click(dropdown)
+    expect(getPreferences().language).toBe('pt-BR')
+    expect(syncLanguage.mock.calls).toEqual([['pt-BR']])
+  })
+
+  it('syncs each mode switch once and restores the last single language', () => {
+    setPreferences({ language: 'es' })
+    renderTab()
+    const auto = screen.getByRole('radio', { name: /Auto-detect/ })
+    const single = screen.getByRole('radio', { name: /Single language/ })
+    fireEvent.click(single)
+    fireEvent.keyDown(auto, { key: ' ' })
+    fireEvent.click(auto)
+    fireEvent.keyDown(single, { key: 'Enter' })
+    expect(getPreferences().language).toBe('es')
+    expect(syncLanguage.mock.calls).toEqual([['multi'], ['es']])
   })
 
   it('offers Brazilian Portuguese and persists its regional code (#7461)', () => {

@@ -136,11 +136,16 @@ class VendorLiveWords implements IPureSocketListener {
   /// Pendant tap: a raw BLE packet including its three-byte transport header.
   void onPendantPacket(List<int> packet, BleAudioCodec codec) {
     if (!_capturing || packet.length <= 3) return;
+    onCaptureFrame(packet.sublist(3), codec);
+  }
+
+  void onCaptureFrame(List<int> frame, BleAudioCodec codec) {
+    if (!_capturing || frame.isEmpty) return;
     if (codec.isOpusSupported()) {
-      final payload = Uint8List.fromList(packet.sublist(3));
+      final payload = Uint8List.fromList(frame);
       _frame(payload, 'opus', opusPacketMs(payload) ?? 1000 / codec.getFramesPerSecond());
     } else if (codec == BleAudioCodec.pcm16) {
-      final payload = Uint8List.fromList(packet.sublist(3));
+      final payload = Uint8List.fromList(frame);
       _frame(payload, 'pcm16', payload.length / 32);
     }
   }

@@ -24,8 +24,16 @@ def code_span(value: str) -> str:
 def render_deadlines(output: str, registry_url: str) -> tuple[str, bool]:
     upcoming = []
     past_due: dict[str, list[dict]] = {}
+    budget = []
     for line in output.splitlines():
-        if line.startswith("FLAG_PAST_DUE "):
+        if line.startswith(("FLAG_BUDGET_PAST_DUE ", "FLAG_BUDGET_DUE_SOON ")):
+            tag, _, payload = line.partition(" ")
+            row = json.loads(payload)
+            state = "passed" if tag == "FLAG_BUDGET_PAST_DUE" else "approaching"
+            budget.append(
+                f"- {code_span(row['name'])} — owner {code_span(row['owner'])}, review_by {row['review_by']} ({state})."
+            )
+        elif line.startswith("FLAG_PAST_DUE "):
             row = json.loads(line.removeprefix("FLAG_PAST_DUE "))
             past_due.setdefault(row["key"], []).append(row)
         elif line.startswith("FLAG_DUE_SOON "):
@@ -60,9 +68,21 @@ def render_deadlines(output: str, registry_url: str) -> tuple[str, bool]:
                 f"- {code_span(key)}{label} — owner {code_span(row['owner'])}. "
                 f"{dates}. Required action: {row['required_action']}."
             )
-    if not upcoming and not past_due:
+    if budget:
+        lines.extend(
+            [
+                "",
+                "## Pipeline flag budget reviews",
+                "",
+                "Rows of `backend/config/flag_budget.json` (ADR 0009). Owners, please renew `review_by` with a "
+                "reason or delete the flag. These rows are reported here and do not fail CI.",
+                "",
+                *budget,
+            ]
+        )
+    if not upcoming and not past_due and not budget:
         lines.append("No feature flag deadlines are in the warning window or past grace.")
-    return "\n".join(lines) + "\n", bool(upcoming or past_due)
+    return "\n".join(lines) + "\n", bool(upcoming or past_due or budget)
 
 
 def github_api(endpoint: str, *args: str, payload: dict[str, str] | None = None) -> str:

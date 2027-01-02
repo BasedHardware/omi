@@ -35,8 +35,10 @@ receivers continue to fence late writes after a queue database session disappear
    verified pin are configured. Both Lane B dependencies must reach main before
    merging this barrier.
 3. Wire aggregate readback and paging in the environment as described below. Exercise both
-   erase paths and a workerd outage with synthetic tenants. Confirm the armed receipt and
-   wipe-start timestamp ordering. The queue and Firestore fences must both be active.
+   erase paths and a workerd outage with synthetic tenants, following
+   [the erase-barrier drill](../../backend/docs/runbooks/erase-barrier-drill.md). Confirm the
+   armed receipt and wipe-start timestamp ordering. The queue and Firestore fences must both
+   be active.
 4. Let wipes that began removing data under the old behavior finish before enabling the
    barrier. Preserve and audit existing wipe-start evidence for any legacy retry.
    In the first live family's release, configure Cloud Tasks dispatch and supply

@@ -79,8 +79,10 @@ CaptureEnvironment environment(
   bool signedIn = true,
   String? accountId = 'account-1',
   bool silencePaused = false,
+  bool pendantAnswers = false,
 }) =>
     CaptureEnvironment(
+      pendantAnswers: pendantAnswers,
       now: now ?? DateTime.now,
       accountId: accountId,
       silencePaused: silencePaused,
@@ -215,7 +217,7 @@ class HarnessPorts {
         runStage: (stage) async {
           await _record('stage:${stage.runtimeType}');
           if (stage is SilencePauseMarkerStage) silencePaused = stage.paused;
-          if (stage is PersistDeviceMuteStage && holdDeviceMute != null) {
+          if ((stage is PersistDeviceMuteStage || stage is ResolveDeviceMuteStage) && holdDeviceMute != null) {
             final held = holdDeviceMute!;
             holdDeviceMute = null;
             await held.future;
@@ -730,6 +732,44 @@ Future<List<ScriptStep>> shrinkEffects(List<ScriptStep> failing, String failure,
 }
 
 void main() {
+  test('automatic pendant starts and reconnects never prompt for location', () {
+    var state = CaptureCoordinatorState.idle();
+    for (var i = 0; i < 24; i++) {
+      final start = transitionCapture(state, DeviceStartRequested(device: pendant), environment(state));
+      final stage = start.effects.whereType<RunStage>().map((e) => e.stage).whereType<StartDeviceSessionStage>().single;
+      expect(stage.promptLocation, isFalse, reason: 'start $i');
+      state =
+          transitionCapture(start.state, DeviceUpdated(null, reconnectDeviceId: pendant.id), environment(start.state))
+              .state;
+    }
+  });
+
+  test('only an explicit start with a pendant can prompt for location', () {
+    final idle = CaptureCoordinatorState.idle();
+    for (final device in [pendant, null]) {
+      final start =
+          transitionCapture(idle, DeviceStartRequested(device: device, userInitiated: true), environment(idle));
+      final stage = start.effects.whereType<RunStage>().map((e) => e.stage).whereType<StartDeviceSessionStage>().single;
+      expect(stage.promptLocation, device != null);
+    }
+  });
+
+  test('explicit microphone start is live and cannot displace another owner', () {
+    final idle = CaptureCoordinatorState.idle();
+    final started = transitionCapture(idle, const MicrophoneStartRequested(), environment(idle));
+    expect(started.state.active?.source, CaptureSource.phone);
+    expect(started.state.active?.mode, CaptureTransport.live);
+    expect(started.state.active?.accountId, 'account-1');
+    final device = transitionCapture(idle, DeviceStartRequested(device: pendant), environment(idle)).state;
+    for (final busy in [device, started.state]) {
+      final denied = transitionCapture(busy, const MicrophoneStartRequested(), environment(busy));
+      expect(denied.effects, isEmpty);
+      expect(denied.state, same(busy));
+    }
+    expect(transitionCapture(idle, const MicrophoneStartRequested(), environment(idle, call: true)).effects, isEmpty);
+    expect(
+        transitionCapture(idle, const MicrophoneStartRequested(), environment(idle, signedIn: false)).effects, isEmpty);
+  });
   test('short same-device link loss preserves the recording identity', () async {
     final fake = HarnessPorts();
     late CaptureCoordinator coordinator;
@@ -968,7 +1008,7 @@ void main() {
       final held = fake.holdDeviceMute = Completer<void>();
       final start = coordinator.dispatch(DeviceStartRequested(device: pendant));
       await pumpEventQueue();
-      expect(fake.log, contains('stage:PersistDeviceMuteStage'));
+      expect(fake.log, contains('stage:ResolveDeviceMuteStage'));
       call = true;
       held.complete();
       (await start).throwIfFailed();
@@ -1674,6 +1714,32 @@ void main() {
         isA<PersistDeviceMuteStage>().having((s) => s.muted, 'muted', isFalse));
   });
 
+  test('a Resume an Omi pendant cannot hear now only asks, and the pause stands', () {
+    final idle = CaptureCoordinatorState.idle();
+    final suspended = [
+      for (final reason in [SuspendReason.reconnect, SuspendReason.call])
+        idle.copyWith(suspended: [
+          SuspendedCapture(
+              source: CaptureSource.pendant,
+              reason: reason,
+              wasPaused: true,
+              mode: CaptureTransport.live,
+              deviceId: pendant.id,
+              deviceType: pendant.type),
+        ]),
+    ];
+    for (final state in [idle, ...suspended]) {
+      for (final event in const [DeviceResumeRequested(), ResumeCaptureRequested(), OfflineMuteToggled()]) {
+        final next = transitionCapture(state, event, environment(state, muted: true, pendantAnswers: true));
+        expect(next.state.phase, CapturePhase.idle);
+        expect(next.state.suspended.map((entry) => entry.wasPaused), everyElement(isTrue));
+        expect(next.effects.whereType<PolicyWrite>(), isEmpty);
+        expect((next.effects.last as RunStage).stage,
+            isA<AskPendantMuteStage>().having((stage) => stage.paused, 'paused', isFalse));
+      }
+    }
+  });
+
   test('device resume from muted idle is inert without a device or while a call holds', () {
     final idle = CaptureCoordinatorState.idle();
     expect(transitionCapture(idle, const DeviceResumeRequested(), environment(idle, muted: true)).effects, isEmpty);
@@ -2241,6 +2307,26 @@ void main() {
     final reopen = stages.indexWhere((stage) => stage is StartDeviceSessionStage);
     expect(process, greaterThanOrEqualTo(0));
     expect(reopen, greaterThan(process));
+  });
+
+  test('finish hands the instant it was asked for to the process stage and decides nothing by it', () {
+    final model = SequenceModel();
+    model.step(const ScriptStep(0));
+    model.step(const ScriptStep(2));
+    final tappedAt = DateTime.utc(2026, 12, 2, 9, 30);
+    List<CaptureStage> stagesOf(FinishRequested event) =>
+        transitionCapture(model.state, event, environment(model.state, muted: model.muted))
+            .effects
+            .whereType<RunStage>()
+            .map((effect) => effect.stage)
+            .toList();
+    final plain = stagesOf(const FinishRequested(liveConversationId: 'window-1'));
+    final tapped = stagesOf(FinishRequested(liveConversationId: 'window-1', tappedAt: tappedAt));
+    expect(tapped.map((stage) => stage.runtimeType), plain.map((stage) => stage.runtimeType));
+    final process = tapped.whereType<ProcessConversationStage>().single;
+    expect(process.tappedAt, tappedAt);
+    expect(process.liveConversationId, 'window-1');
+    expect(plain.whereType<ProcessConversationStage>().single.tappedAt, isNull);
   });
 
   test('launch never reopens hardware, and an orphaned phone pause restores admission', () {

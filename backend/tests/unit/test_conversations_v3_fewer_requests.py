@@ -1,7 +1,7 @@
-"""The live builder pass with fewer database requests: experiments lean_builder_pass,
-outline_context_on_demand and tombstone_check_written_rows.
+"""The live builder pass with fewer database requests: its lease bookkeeping and batched reads, and experiment
+outline_context_on_demand.
 
-Each experiment changes how the pass fetches documents or keeps its lease. These tests pin, piece by piece,
+These tests pin, piece by piece,
 that the new path asks for the same documents and reaches the same answers, and that the old path is what
 runs when an experiment is off. The whole pass against a real database, old against new, is
 tests/integration/test_conversations_v3_fewer_requests_firestore.py.
@@ -27,12 +27,14 @@ from tests.unit.test_conversations_v3_transactions import (
     strict,
 )
 
-LEAN, ON_DEMAND, WRITTEN_ONLY = (
-    experiments.LEAN_BUILDER_PASS_FLAG_KEY,
-    experiments.OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY,
-    experiments.TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY,
-)
+ON_DEMAND = experiments.OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY
 NOW = datetime.now(timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def earlier_outline_path(monkeypatch):
+    """The outline tests here cover the path ``OMI_V3_OUTLINE_POLICY=off`` keeps as the kill switch."""
+    monkeypatch.setenv('OMI_V3_OUTLINE_POLICY', 'off')
 
 
 def switch(monkeypatch, *names):
@@ -148,10 +150,6 @@ def test_a_page_without_terminal_markers_runs_no_clear_transaction(strict, scan)
     limit, pending = store.clear_terminal_pending('synthetic', token, lease_row=lease_row, firestore_client=strict)
     transactions.assert_not_called()
     assert limit == 8 and pending.complete and [doc.id for doc in pending.snapshots] == [f'r{i}' for i in range(9)]
-    # The same answer the baseline reaches through its fenced transaction.
-    strict.rows[L]['v3_bounded_pending_limit'] = 8
-    assert store.clear_terminal_pending('synthetic', token, firestore_client=strict) == limit
-    assert transactions.call_count == 1
 
 
 def test_terminal_markers_are_cleared_as_before_and_leave_the_page(strict, scan):
@@ -208,14 +206,16 @@ def test_adoptable_gives_the_same_rows_either_way(strict, monkeypatch, batched):
     assert found == {'live': {'id': 'live', 'v3_derived': True}}
 
 
-# --- the pass wires them in only when the experiment is on ---------------------------------------------
+# --- the pass wires them in ----------------------------------------------------------------------------
 
 
 @pytest.fixture
 def lean_world(builder, monkeypatch):
-    """The shared builder harness plus the calls only the lean pass makes, each recorded."""
+    """The shared builder harness plus the pass's claim, scan and loads, each recorded."""
     calls = {'renew': 0, 'plain_claim': 0, 'load': [], 'scan': [], 'adoptable': []}
     lease = {'token': 'token', 'until': NOW + timedelta(minutes=4), 'open_id': None}
+    # The pinned loader calls below are main's allowlist pass: no settle-older clock (CONVERSATIONS_V3_SETTLE_OLDER_DEFAULT).
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_DEFAULT', 'off')
     monkeypatch.setattr(leases, 'renew', lambda *a: calls.__setitem__('renew', calls['renew'] + 1))
     monkeypatch.setattr(leases, 'acquire', lambda *a, promote_llm=False: calls.__setitem__('plain_claim', 1) or 'token')
     monkeypatch.setattr(leases, 'acquire_observed', lambda uid, key, gate=None: ('token', lease, gate(lease)))
@@ -223,9 +223,7 @@ def lean_world(builder, monkeypatch):
     monkeypatch.setattr(
         store,
         'clear_terminal_pending',
-        lambda uid, token, lease_row=None: (
-            None if lease_row is None else calls['scan'].append(lease_row) or (None, page)
-        ),
+        lambda uid, token, lease_row: calls['scan'].append(lease_row) or (None, page),
     )
 
     def load(uid, **kwargs):
@@ -240,8 +238,10 @@ def lean_world(builder, monkeypatch):
 @pytest.mark.asyncio
 async def test_the_lean_pass_reuses_its_claim_and_skips_the_renewals(lean_world, builder, monkeypatch):
     calls, lease, page = lean_world
-    switch(monkeypatch, LEAN)
+    preference_read = Mock(return_value='')
+    monkeypatch.setattr('database.users.get_user_language_preference', preference_read)
     assert await service.reconcile('u') == 'committed'
+    preference_read.assert_not_called()
     assert calls['plain_claim'] == 0 and calls['scan'] == [lease]
     assert calls['load'] == [
         {
@@ -259,22 +259,10 @@ async def test_the_lean_pass_reuses_its_claim_and_skips_the_renewals(lean_world,
 
 
 @pytest.mark.asyncio
-async def test_with_the_experiment_off_the_pass_calls_what_it_always_called(lean_world, builder, monkeypatch):
-    calls, _, _ = lean_world
-    switch(monkeypatch)
-    monkeypatch.setattr(store, 'adoptable', lambda *a: calls['adoptable'].append({}) or {})
-    assert await service.reconcile('u') == 'committed'
-    assert calls['plain_claim'] == 1 and not calls['scan']
-    assert [sorted(kwargs) for kwargs in calls['load']] == [['lease_token', 'sibling_reads', 'unlocked_page']]
-    assert calls['adoptable'] == [{}]
-    assert calls['renew'] == 2  # before the one stretch and before the commit
-
-
-@pytest.mark.asyncio
 async def test_the_lean_pass_answers_a_parked_and_a_busy_account_as_before(lean_world, monkeypatch):
     calls, lease, _ = lean_world
-    switch(monkeypatch, LEAN)
-    lease.update(v3_backoff_until=NOW + timedelta(minutes=5), v3_blocked_reason='target_exists')
+    # Collection can precede this pass by more than the entire backoff interval.
+    lease.update(v3_backoff_until=datetime.now(timezone.utc) + timedelta(minutes=5), v3_blocked_reason='target_exists')
     assert await service.reconcile('u') == 'backoff'
     service.drain_processing.assert_awaited_once()  # summaries earlier passes left owed are still served
     assert not calls['load']
@@ -462,27 +450,18 @@ def commit_again(strict, token, recordings, existing, row):
     return store.commit_projection('synthetic', token, recordings, existing, [planned], [], firestore_client=strict)
 
 
-@pytest.mark.parametrize('written_only', [False, True])
-def test_an_unchanged_row_with_a_tombstone_parks_the_baseline_and_is_left_alone_by_the_experiment(
-    strict, monkeypatch, written_only
-):
+def test_an_unchanged_row_with_a_tombstone_is_refused(strict, monkeypatch):
     monkeypatch.setenv('CONVERSATIONS_V3_SKIP_UNCHANGED_WRITES', 'on')
-    switch(monkeypatch, *([WRITTEN_ONLY] if written_only else []))
     token, row, card, existing, recordings = stored_card(strict)
     strict.rows[('users', 'synthetic', 'deleted_conversations', 'c')] = {'deleted': True}
     before = dict(strict.rows[card])
-    if written_only:
-        assert commit_again(strict, token, recordings, existing, row) == set()
-    else:
-        with pytest.raises(store.Conflict, match='^target_deleted$'):
-            commit_again(strict, token, recordings, existing, row)
+    with pytest.raises(store.Conflict, match='^target_deleted$'):
+        commit_again(strict, token, recordings, existing, row)
     assert strict.rows[card] == before
 
 
-@pytest.mark.parametrize('written_only', [False, True])
-def test_a_tombstoned_row_that_would_change_is_never_written(strict, monkeypatch, written_only):
+def test_a_tombstoned_row_that_would_change_is_never_written(strict, monkeypatch):
     monkeypatch.setenv('CONVERSATIONS_V3_SKIP_UNCHANGED_WRITES', 'on')
-    switch(monkeypatch, *([WRITTEN_ONLY] if written_only else []))
     token, row, card, existing, recordings = stored_card(strict)
     strict.rows[('users', 'synthetic', 'deleted_conversations', 'c')] = {'deleted': True}
     before = dict(strict.rows[card])
@@ -491,9 +470,7 @@ def test_a_tombstoned_row_that_would_change_is_never_written(strict, monkeypatch
     assert strict.rows[card] == before
 
 
-@pytest.mark.parametrize('written_only', [False, True])
-def test_a_new_row_is_always_looked_up(strict, monkeypatch, written_only):
-    switch(monkeypatch, *([WRITTEN_ONLY] if written_only else []))
+def test_a_new_row_is_always_looked_up(strict):
     strict.rows[R] = {'recording': True, 'v3_pending': True}
     strict.rows[('users', 'synthetic', 'deleted_conversations', 'c')] = {'deleted': True}
     token = leases.acquire('synthetic', 'builder', firestore_client=strict)
@@ -535,7 +512,6 @@ def test_an_unchanged_row_whose_transcript_parts_are_written_is_still_looked_up(
     existing['c'][store.transcript_multipart.PRIOR_FIELD] = strict.rows[card]['transcript_segments']
     strict.rows[('users', 'synthetic', 'deleted_conversations', 'c')] = {'deleted': True}
     before = {path: dict(value) for path, value in strict.rows.items()}
-    switch(monkeypatch, WRITTEN_ONLY)
     # The row itself equals what is stored, but the batch would write its part documents again.
     with pytest.raises(store.Conflict, match='^target_deleted$'):
         commit_again(strict, token, recordings, existing, row)
@@ -544,7 +520,6 @@ def test_an_unchanged_row_whose_transcript_parts_are_written_is_still_looked_up(
 
 def test_without_unchanged_write_skipping_every_planned_row_is_written_and_so_looked_up(strict, monkeypatch):
     monkeypatch.setenv('CONVERSATIONS_V3_SKIP_UNCHANGED_WRITES', 'off')
-    switch(monkeypatch, WRITTEN_ONLY)
     token, row, card, existing, recordings = stored_card(strict)
     strict.rows[('users', 'synthetic', 'deleted_conversations', 'c')] = {'deleted': True}
     with pytest.raises(store.Conflict, match='^target_deleted$'):

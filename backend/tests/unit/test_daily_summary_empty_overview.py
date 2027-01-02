@@ -13,7 +13,19 @@ generator that returned an empty overview, not the titles-only decline.
 
 from types import SimpleNamespace
 
+import pytest
+
 import utils.other.notifications as notif
+
+
+@pytest.fixture(autouse=True)
+def _stubbed_recap_inputs(monkeypatch):
+    # Input selection is covered by test_recap_window; these cases stub the conversation read.
+    def inputs(uid, date_str, start, now):
+        read = notif.conversations_db.get_conversations
+        return start, read(uid, start_date=start, end_date=now, date_field='started_at')
+
+    monkeypatch.setattr(notif.recap_window, 'uncovered_inputs', inputs)
 
 
 class _FakeConvo:
@@ -37,7 +49,9 @@ def _drive(monkeypatch, overview):
         'generate_comprehensive_daily_summary',
         lambda *a, **k: {'overview': overview, 'headline': 'H', 'day_emoji': 'X'},
     )
-    monkeypatch.setattr(notif.daily_summaries_db, 'create_daily_summary', lambda *a, **k: 'sid')
+    monkeypatch.setattr(
+        notif.daily_summaries_db, 'create_daily_summary_if_absent', lambda uid, data: ('sid', True, data)
+    )
     monkeypatch.setattr(notif.postprocess_executor, 'submit', lambda *a, **k: None)
     monkeypatch.setattr(notif, 'day_summary_webhook', lambda *a, **k: None)
     # The scheduled send now selects the day's learned memories for the review

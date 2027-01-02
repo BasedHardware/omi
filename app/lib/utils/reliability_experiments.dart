@@ -36,26 +36,13 @@ class ReliabilityExperiments {
 
   /// name -> what turning it on changes. Register here before using a name.
   static const Map<String, String> registered = {
-    'receipt_long_poll': 'While foregrounded, one open receipts-wait request (waitForSyncReceipts) reports finished '
-        'upload jobs; those jobs leave the per-job GET polling. Off: GET polling only, the endpoint is never called.',
-    'receipt_finished_note': 'With receipt_long_poll, against a server running the same experiment (its wait reads '
-        'job state only for a job it knows finished). The receipts wait lists the 16 most recently uploaded jobs '
-        'instead of rotating through all of them, and a job the wait covers also gets an ordinary status GET once '
-        'it is a minute old, at most once a minute (the server\'s longer hints still apply); in the foreground a '
-        'reconcile pass runs at least once a minute while jobs are outstanding. Off: a job the wait covers is '
-        'never status-polled.',
+    'shared_capture_receipts': 'For positioned mono WALs, reconcile durable Listen packs before multipart upload.',
+    'receipt_long_poll': 'In the foreground, wait for the 16 newest uploaded jobs using completion notes and '
+        'poll outstanding jobs once a minute as a backstop, honoring longer server hints. Off: paced GETs only.',
     'receipt_check_during_drain': 'While one upload or drain is in flight, accepted jobs are status-checked every '
         '20 s. Off: no status check until the drain ends.',
     'status_fetch_failure_isolated': 'An exception from one job status GET becomes a transient (or throttled) '
         'result and the pass continues. Off: the exception ends the reconcile pass.',
-    'keep_cooldown_after_upload': 'A successful upload clears the rate-limit state only when no cooldown is active. '
-        'Off: it clears unless the cooldown reason is an edge throttle.',
-    'end_open_conversation': 'Every way of ending a conversation (End Conversation, Finish, Wrap Up, the record '
-        'button\'s stop, a pendant double-tap) seals the speech file the phone is still writing, so it uploads in '
-        'the normal order instead of running to its 60 s cap, and sends the moment of the End with the request '
-        '(X-Omi-Ended-At). When the server stores the End before its conversation exists, Home\'s Processing row '
-        'is handed to the conversation that carries the same End time (v3_manual_cut_at) and is removed after two '
-        'minutes if none comes. Off: the open file is left to its own rules and no End time is sent.',
     'end_checkpoint': 'Every way of ending a conversation (End Conversation, Finish, Wrap Up, a pendant double-tap) is a '
         'barrier in the audio: the phone waits up to 1.5 s for the closing pendant packet (the pendant names it in '
         'its double-tap event, else the last packet received plus 300 ms), then sends an end_checkpoint frame right '
@@ -67,20 +54,6 @@ class ReliabilityExperiments {
         'committed with its outline and the moment its summary is stored; Home, the open conversation page and the '
         'processing page apply each answer. Off: they learn of both from their existing polls, and the endpoint is '
         'never called. No layout change.',
-    'end_button_by_device': 'End Conversation also shows on the account\'s open conversation when the server says '
-        'its latest speech came from this app install (v3_capture_device_id on the live read equals this phone\'s '
-        'own device id), whatever the listening connection carries; Finish, Wrap Up and the record button\'s stop '
-        'then name that conversation too. Off: only the listening session\'s own recording or lines decide.',
-    'instant_live_text': 'The phone\'s own speech recognition shows at once. (1) The open conversation\'s '
-        'Transcript also shows the "Live on this phone" lines when the server says its latest speech came from '
-        'this app install (v3_capture_device_id), whatever the listening connection carries. (2) After a '
-        'conversation is ended, Home\'s Listening row comes back as soon as the recogniser hears words spoken '
-        'after that End. (3) The open conversation\'s page reports its transcript as on screen to the listening '
-        'connection while this phone feeds that conversation, as the Listening page does, so the server streams a '
-        'batch-only session from the moment the page opens; the lines it sends back show under the transcript '
-        'until the conversation holds them. Off: the lines show only when the listening session\'s recording is a '
-        'source of the conversation, the Listening row stays hidden until the next conversation arrives or two '
-        'minutes pass, and the open conversation\'s page never reports.',
     'vendor_recognizer_on_opened_app': 'Live words do not depend on one recogniser. While capture is active and '
         'the app is in front, (1) the phone\'s own speech recogniser runs whether or not the server granted the '
         'on-phone preview (audio routing and the local_preview declaration are unchanged), (2) a copy of the audio '
@@ -95,21 +68,6 @@ class ReliabilityExperiments {
     'phone_recogniser_mute': 'Test only. The phone\'s own speech recogniser runs as usual and its results are '
         'dropped before display, so the vendor words of vendor_recognizer_on_opened_app can be seen on a phone '
         'whose recogniser works. Off: its results show.',
-    'early_title_icon': 'An ended conversation shows its title and emoji on Home as soon as the server has fixed '
-        'them (title_locked, set when it is committed with its outline), seconds before its summary. Home\'s list '
-        'takes such a row while its status is still processing, so it replaces the "Processing…" row; with '
-        'fast_end_feedback the outline answer hands it over at once. Its tile shows the emoji, and the line under '
-        'the title keeps saying Transcribing… or Writing summary… until the summary is stored. Off: Home lists only '
-        'completed rows, so "Processing…" stays until the summary is stored, and a tile in the pipeline shows a '
-        'spinner or a pen.',
-    'no_live_player': 'The conversation page of a conversation still in progress has no audio player: its bar is '
-        'Ask Omi and, where it applies, End Conversation; a tap on a transcript line does not seek, and no audio '
-        'is loaded for it. The player comes back when the conversation ends. Off: the Transcript tab shows the '
-        'player over the audio saved so far.',
-    'title_at_end': 'A conversation still in progress reads "Listening" on Home and on its page, whatever name '
-        'the server holds for it; its name shows once it has ended. With the server\'s experiment of the same name '
-        'no name is made before the end at all. Off: a name the server made from the first minutes shows while '
-        'the conversation is still open.',
     'live_words_cascade': 'Needs vendor_recognizer_on_opened_app; alone it does nothing. Parts 2 and 3 also need '
         'end_open_conversation (the End instant comes from it). (1) The merged live words '
         'put the vendor first: per stretch of audio time the list shows the vendor\'s words where it has them and '
@@ -131,17 +89,13 @@ class ReliabilityExperiments {
         'phone\'s recogniser\'s phrases are joined into one paragraph of the draft (a new one after a 3 s pause or '
         '600 characters) instead of one line per phrase. Off: the phone\'s recogniser comes first and the vendor fills its holes, an '
         'End leaves the live words as they are, and the End request carries no words.',
-    'one_capture_transport': 'One transport per listening connection, against a server running the same '
-        'experiment. When the server says it only keeps the connection\'s audio for batch (server_batch_only on '
-        'ready, repeated on each grant renewal), pendant audio is not sent on the connection: a packet goes into '
-        'a phone file, or stays in the safety copy when the phone-file journal declines it, and both upload as '
-        'usual. Packets are held until the first answer so none reaches a batch-only connection first, and the '
-        'safety copies of such a stretch are not tagged with the server\'s recording row. A packet the safety '
-        'copy refused is still sent. A batch session keeps journaling across screen changes. A live session '
-        'streams even with an older phone-file grant and uses the main transcript for display. Off: every packet '
-        'the journal does not take is sent on the connection as well. Does nothing unless end_open_conversation '
-        'is also on for the account: without it End does not close a conversation whose audio arrived only as '
-        'files.',
+    'wal_index_journal': 'The index of recorded audio files (wals.json) is saved by appending. Each save adds one '
+        'checksummed record with the changed rows to wals.journal and flushes it, instead of writing the whole index. '
+        'The whole index is written only at a checkpoint: after the first save for snapshots up to 4 MiB, or when the '
+        'journal reaches 2,000 records or 4 MiB; the backup copy is refreshed there. wals.json keeps its format. '
+        'Loading replays the journal on top of the snapshot it names and stops at the first record that does not '
+        'check; this replay runs whether or not the experiment is on. Off: every save writes the whole index, as '
+        'before, and the first such save removes a journal left from when it was on.',
   };
 
   static Set<String> _selected = localSelectionAllowed ? parse(compileTimeValue) : const {};

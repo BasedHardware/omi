@@ -47,6 +47,9 @@ Future<CrashlyticsRecorder> installCrashlyticsRecorder() async {
       if (call.method == 'Crashlytics#recordError' && recorder.recordErrorFailure != null) {
         throw recorder.recordErrorFailure!;
       }
+      if (call.method == 'Crashlytics#setCrashlyticsCollectionEnabled') {
+        return {'isCrashlyticsCollectionEnabled': call.arguments['enabled']};
+      }
       return null;
     },
   );

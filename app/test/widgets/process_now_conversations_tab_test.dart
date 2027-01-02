@@ -23,6 +23,9 @@ import 'package:omi/services/wals/wal_interfaces.dart';
 
 class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
   @override
+  bool get havingNewFirmware => false;
+
+  @override
   BtDevice? get connectedDevice => null;
 
   @override
@@ -83,7 +86,7 @@ class _TrackingCaptureProvider extends CaptureProvider {
 
   @override
   Future<void> forceProcessingCurrentConversation(
-      {bool manualFinish = false, String? liveConversationId, int? pendantEndPacket}) async {
+      {bool manualFinish = false, String? liveConversationId, int? pendantEndPacket, DateTime? tappedAt}) async {
     forceProcessingCalls++;
   }
 }

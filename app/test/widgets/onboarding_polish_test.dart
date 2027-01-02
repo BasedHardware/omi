@@ -1,12 +1,10 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:flutter_provider_utilities/flutter_provider_utilities.dart';
@@ -15,10 +13,10 @@ import 'package:omi/providers/base_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
-import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/l10n/app_localizations_en.dart';
 import 'package:omi/pages/capture/connect.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate.dart';
 import 'package:omi/pages/onboarding/find_device/pairing_failure_card.dart';
 import 'package:omi/pages/onboarding/found_omi/found_omi_widget.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_step_layout.dart';
@@ -31,7 +29,7 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 
 import '../../integration_test/visual_audit/fakes.dart' show AuditDeviceProvider;
-import '../helpers/sfpro_font_fixtures.dart';
+import '../helpers/render_shells.dart';
 
 typedef Reason = DeviceConnectFailureShownFailureReason;
 
@@ -57,11 +55,13 @@ Widget host(Widget child, {double scale = 1, TargetPlatform platform = TargetPla
   );
 }
 
-Widget survey() => Stack(children: [
-      Positioned.fill(child: Image.asset(Assets.images.onboardingBg1.path, fit: BoxFit.cover)),
-      OnboardingStepLayout(
-          reserveHeader: false, onBack: () {}, child: FoundOmiWidget(goNext: () {}, saveSource: (_) async => true)),
-    ]);
+Widget survey() => OnboardingStepShell(
+      child: OnboardingStepLayout(
+        reserveHeader: false,
+        onBack: () {},
+        child: FoundOmiWidget(goNext: () {}, saveSource: (_) async => true),
+      ),
+    );
 
 class PairingProvider extends BaseProvider with MessageNotifierMixin implements OnboardingProvider {
   @override
@@ -70,6 +70,10 @@ class PairingProvider extends BaseProvider with MessageNotifierMixin implements 
   int pairingFailureVersion = 0;
   @override
   bool isConnected = false;
+  @override
+  bool isClicked = false;
+  @override
+  bool hasBluetoothPermission = true;
   @override
   String deviceName = '';
   @override
@@ -92,13 +96,21 @@ class PairingProvider extends BaseProvider with MessageNotifierMixin implements 
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 
   @override
-  Future<void> scanDevices({required VoidCallback onShowDialog, VoidCallback? onShowLocationDialog}) async {}
+  Future<void> scanDevices({required VoidCallback onShowDialog}) async {}
   @override
   void cancelActiveScan() {}
   @override
   bool get pairingBlockNeedsSettings => false;
   @override
-  Future<bool> recheckPermissionBlock() async => false;
+  Future<bool> recheckPairingBlock() async => false;
+  @override
+  PairingPermission? get pairingPermissionPrompt => null;
+  @override
+  BluetoothAdapterState? get pairingAdapterState => null;
+  @override
+  bool get canRequestPairingPermission => false;
+  @override
+  bool get foundNothing => deviceList.isEmpty && enableInstructions && pairingFailureReason == null;
 }
 
 class PairingHomeProvider extends HomeProvider {
@@ -106,45 +118,14 @@ class PairingHomeProvider extends HomeProvider {
   Future<void> setupHasSpeakerProfile() async {}
 }
 
-Widget connect(OnboardingProvider pairing, {DeviceProvider? device}) => MultiProvider(providers: [
+Widget connect(OnboardingProvider pairing, {DeviceProvider? device, DeviceGate? gate}) => MultiProvider(providers: [
       ChangeNotifierProvider<OnboardingProvider>.value(value: pairing),
       if (device == null)
         ChangeNotifierProvider<DeviceProvider>(create: (_) => AuditDeviceProvider())
       else
         ChangeNotifierProvider<DeviceProvider>.value(value: device),
       ChangeNotifierProvider<HomeProvider>(create: (_) => PairingHomeProvider()),
-    ], child: const ConnectDevicePage());
-
-Future<void> loadFonts() async {
-  final manifest = jsonDecode(await rootBundle.loadString('FontManifest.json')) as List;
-  for (final family in manifest) {
-    final loader = FontLoader(family['family'] as String);
-    for (final font in family['fonts'] as List) {
-      loader.addFont(rootBundle.load(font['asset'] as String));
-    }
-    await loader.load();
-  }
-  for (final name in ['.SF UI Text', '.SF UI Display', '.SF Pro Text', 'SF Pro Display', 'CupertinoSystemText']) {
-    final loader = FontLoader(name)..addFont(sfProFont('SFPRODISPLAYREGULAR.OTF'));
-    await loader.load();
-  }
-  var dir = File(Platform.resolvedExecutable).parent;
-  Directory? fonts;
-  for (var i = 0; i < 8; i++) {
-    final candidate = Directory('${dir.path}/material_fonts');
-    if (File('${candidate.path}/Roboto-Regular.ttf').existsSync()) {
-      fonts = candidate;
-      break;
-    }
-    dir = dir.parent;
-  }
-  expect(fonts, isNotNull);
-  final loader = FontLoader('Roboto');
-  for (final weight in ['Regular', 'Medium', 'Bold']) {
-    loader.addFont(Future.value(ByteData.sublistView(File('${fonts!.path}/Roboto-$weight.ttf').readAsBytesSync())));
-  }
-  await loader.load();
-}
+    ], child: ConnectDevicePage(gate: gate));
 
 void main() {
   setUp(() async {
@@ -189,19 +170,24 @@ void main() {
     expect(blockedFailureReason(DevicePairingBlockedReason.scannerUnavailable), Reason.unknown);
   });
 
+  test('nearby device count uses sentence case for one and many', () {
+    final l10n = AppLocalizationsEn();
+    expect(l10n.devicesFoundNearby(1), '1 device nearby');
+    expect(l10n.devicesFoundNearby(2), '2 devices nearby');
+  });
+
   testWidgets('every failure reason displays its actionable copy and emits once per presentation', (tester) async {
     viewport(tester);
     final l10n = AppLocalizationsEn();
     final copies = {
       Reason.bluetoothOff: 'Turn on Bluetooth on your phone, then try again.',
       Reason.bluetoothPermissionDenied: 'Allow Bluetooth access for Omi in Settings, then try again.',
-      Reason.nearbyDevicesDenied: 'Allow Nearby devices access for Omi in Settings, then try again.',
-      Reason.locationPermissionMissing:
-          'Allow location access for Omi in Settings so this phone can find your device, then try again.',
+      Reason.nearbyDevicesDenied: 'Omi needs this permission to find and connect to your wearable.',
+      Reason.locationPermissionMissing: 'This version of Android needs Location access to find your Omi.',
       Reason.notFoundOrDropped:
-          "Couldn't reach your Omi. Make sure it's charged, close to your phone, and its light is blinking, then try again.",
+          "Check that your Omi is charged and its light is red. Hold it near your phone and try again.",
       Reason.staleBond: 'Forget Omi in your phone’s Bluetooth settings, then try pairing again.',
-      Reason.unknown: 'An error occurred. Please try again.',
+      Reason.unknown: "We couldn't connect. Let's try again.",
     };
     for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
       final events = <RegisteredEvent>[];
@@ -235,8 +221,7 @@ void main() {
     }
   });
 
-  testWidgets('a Bluetooth permission block leads with Open Settings; Try Again and the guide stay under it',
-      (tester) async {
+  testWidgets('a permission block leads with Open Settings; Try Again and the guide stay under it', (tester) async {
     viewport(tester);
     for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
       for (final reason in Reason.values) {
@@ -255,7 +240,11 @@ void main() {
             platform: platform));
         // MaterialApp animates the theme (and its platform) between iterations.
         await tester.pump(const Duration(milliseconds: 300));
-        final permission = reason == Reason.bluetoothPermissionDenied || reason == Reason.nearbyDevicesDenied;
+        final permission = const {
+          Reason.bluetoothPermissionDenied,
+          Reason.nearbyDevicesDenied,
+          Reason.locationPermissionMissing, // Android 11 and older search only with it
+        }.contains(reason);
         final openSettings = find.byKey(const Key('pairing_failure_open_settings'));
         final retry = tester.widget<OmiButton>(find.byKey(const Key('pairing_failure_retry')));
         expect(tester.widget<OmiButton>(find.byKey(const Key('pairing_failure_guide'))).variant,

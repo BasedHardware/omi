@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:fake_async/fake_async.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/services/devices/saved_pendant_reconnect.dart';
 
@@ -28,6 +29,42 @@ void main() {
       async.flushMicrotasks();
       expect(configured, [true]);
       expect(connects, 0);
+      retry.stop();
+    });
+  });
+
+  test('a request while an attempt runs joins it and completes with it, without a second connect', () {
+    fakeAsync((async) {
+      var connects = 0;
+      final link = Completer<void>();
+      final retry = SavedPendantReconnect(
+        target: () => 'saved',
+        blocked: (_) => false,
+        connected: (_) => false,
+        connect: (_, __) {
+          connects++;
+          return link.future;
+        },
+        configure: (_, __) async {},
+        retire: (_) async {},
+        observeTarget: (_) => () {},
+        killed: () => false,
+        record: (_, __, ___, ____) {},
+      );
+      retry.start();
+      unawaited(retry.ensure('launch'));
+      async.flushMicrotasks();
+      expect(connects, 1);
+      var joinedEnded = false;
+      unawaited(retry.ensure('phone_mic_sheet').then((_) => joinedEnded = true));
+      async.flushMicrotasks();
+      // The reader's request waits for the running attempt instead of returning as if it had ended.
+      expect(joinedEnded, isFalse);
+      expect(connects, 1);
+      link.complete();
+      async.flushMicrotasks();
+      expect(joinedEnded, isTrue);
+      expect(connects, 1);
       retry.stop();
     });
   });
@@ -102,6 +139,46 @@ void main() {
       async.elapse(const Duration(minutes: 20));
       expect(calls, 1);
       retry.stop();
+    });
+  });
+
+  test('the policy is read at launch and on resume, never on a timer', () {
+    fakeAsync((async) {
+      var refreshes = 0;
+      final retry = SavedPendantReconnect(
+        target: () => 'saved',
+        blocked: (_) => false,
+        connected: (_) => true,
+        connect: (_, __) async {},
+        configure: (_, __) async {},
+        retire: (_) async {},
+        observeTarget: (_) => () {},
+        killed: () => false,
+        refreshKilled: () async {
+          refreshes++;
+          return false;
+        },
+        record: (_, __, ___, ____) {},
+      );
+      retry.start();
+      async.elapse(const Duration(hours: 1));
+      expect(refreshes, 1);
+      expect(async.pendingTimers, isEmpty);
+      final binding = TestWidgetsFlutterBinding.instance;
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        binding.handleAppLifecycleStateChanged(state);
+      }
+      async.flushMicrotasks();
+      expect(refreshes, 2);
+      retry.stop();
+      binding.resetInternalState();
     });
   });
 

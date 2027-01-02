@@ -23,10 +23,21 @@ class ConversationStateAppBar extends StatelessWidget implements PreferredSizeWi
   /// How long audio has been buffered offline, for [CaptureDisplayState.bufferingOffline].
   final Duration? bufferingFor;
 
-  static bool _isLive(CaptureDisplayState state) =>
-      state == CaptureDisplayState.listening ||
-      state == CaptureDisplayState.capturing ||
-      state == CaptureDisplayState.recording;
+  /// The status dot: the live mark while audio is being kept (offline and not transcribing still
+  /// record), the warning colour only when the pendant's audio is being lost, grey otherwise.
+  static Color _dotColor(CaptureDisplayState state) => switch (state) {
+        CaptureDisplayState.noAudio => OmiColors.warning,
+        CaptureDisplayState.listening ||
+        CaptureDisplayState.capturing ||
+        CaptureDisplayState.recording ||
+        CaptureDisplayState.bufferingOffline ||
+        CaptureDisplayState.checkSttKey ||
+        CaptureDisplayState.sttAudioRefused ||
+        CaptureDisplayState.phoneWarm ||
+        CaptureDisplayState.transcriptionUnavailable =>
+          OmiColors.live,
+        _ => OmiColors.textTertiary,
+      };
 
   /// Key for the back button, for tests.
   final Key? backKey;
@@ -43,7 +54,7 @@ class ConversationStateAppBar extends StatelessWidget implements PreferredSizeWi
           height: 8,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: _isLive(state) ? OmiColors.danger : OmiColors.warning,
+            color: _dotColor(state),
           ),
         ),
     };
@@ -51,7 +62,8 @@ class ConversationStateAppBar extends StatelessWidget implements PreferredSizeWi
       automaticallyImplyLeading: false,
       backgroundColor: OmiColors.surface0,
       centerTitle: true,
-      leading: Center(child: OmiBackButton.circled(key: backKey)),
+      // In the side rail where there is one.
+      leading: OmiSideRail.shownIn(context) ? null : Center(child: OmiBackButton.circled(key: backKey)),
       title: !showStatus
           ? Text(sourceLabel ?? '', style: OmiType.headline)
           : Semantics(

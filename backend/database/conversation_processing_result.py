@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from typing import Any
 
+from database.batch_privacy_attempt import omit_unchanged_conversation_authority
 from models.conversation import ConversationStatus
 from utils.conversations.summary_delivery import present
 from utils.conversations.v3 import policy as v3_policy
@@ -62,3 +63,17 @@ def update_fields(data: Mapping[str, Any]) -> dict:
     for key, value in data.items():
         visit(value, (key,))
     return fields
+
+
+def privacy_neutral_update(data: Mapping[str, Any], existing: Mapping[str, Any]) -> dict:
+    """``update_fields`` for an existing row, minus authority fields it would rewrite unchanged.
+
+    ``existing`` must be this transaction's read of the row, so an omitted field
+    still holds the committed value (a concurrent change aborts the commit). The
+    batch privacy fence then rotates the owner's token only for a real authority
+    change, not for every processing result (SCA-3508 step a). A field absent
+    from the row is never omitted.
+    """
+    payload = dict(data)
+    omit_unchanged_conversation_authority(payload, existing)
+    return update_fields(payload)

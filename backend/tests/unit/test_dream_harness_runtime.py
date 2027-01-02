@@ -17,7 +17,7 @@ from models.agent_tools import VerificationBatch, Verification
 from tests.unit.test_dream_cleanup_edits import store, records, UID  # pyright: ignore[reportUnusedImport]
 from tests.unit.test_dream_session import call, turn
 from utils.agent_capabilities import tools as dream_tools
-from utils import dream_agent, dream_seed, dream_capacity
+from utils import dream_agent, dream_seed, dream_capacity, dream_judge
 from utils.agent_capabilities.evidence import EvidenceRecords
 from utils.dream_harness_transport import MAIN_LANE, VERIFY_LANE
 from utils.llm.shaped_agent import Turn
@@ -27,6 +27,8 @@ from utils.llm.shaped_agent import Turn
 def runtime(store, monkeypatch):
     monkeypatch.setenv('DREAM_AGENT_ENABLED', 'true')
     monkeypatch.setenv('DREAM_AGENT_ELIGIBILITY', 'all')
+    # Synthetic passes without a sweep ID share a judge budget only within this test.
+    monkeypatch.setattr(dream_judge, '_sweep_calls', {})
     monkeypatch.setattr(dream_store, 'get_firestore_client', lambda: store)
     monkeypatch.setattr(
         legal_holds, 'account_deletion_firestore_client', lambda **kwargs: kwargs.get('firestore_client') or store

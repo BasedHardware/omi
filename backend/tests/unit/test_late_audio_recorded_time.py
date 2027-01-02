@@ -7,6 +7,7 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_sync_cross_job_assignment import chunk, intake
 from utils.conversations.recorded_time import is_late, recorded_span
 from utils.sync import late_audio
+from utils.observability.recording_stt import RecordingSTT
 
 T0 = datetime(2026, 10, 29, 1, 4, tzinfo=timezone.utc)
 NOW = T0 + timedelta(hours=4)
@@ -53,7 +54,9 @@ def test_old_chunks_ignore_different_current_live_stamps_and_merge(monkeypatch):
 def test_late_listen_batches_use_real_temporal_assignment_and_retry_enrichment(monkeypatch):
     store = StrictFirestore()
     marks = []
-    monkeypatch.setattr(late_audio.lifecycle, 'ingest_sync_conversation', lambda uid, incoming: intake(store, incoming))
+    monkeypatch.setattr(
+        late_audio.lifecycle, 'ingest_sync_conversation', lambda uid, incoming, **kw: intake(store, incoming)
+    )
     monkeypatch.setattr(late_audio.outbox, 'mark', lambda *a, **k: marks.append((a, k)))
     row = {
         'id': 'live-generation',
@@ -112,7 +115,9 @@ def test_listen_persistence_uses_late_intake_before_live_writes(monkeypatch, tra
         'get_conversation',
         lambda uid, cid, **kw: dict(store.rows[('users', uid, 'conversations', cid)]),
     )
-    monkeypatch.setattr(late_audio.lifecycle, 'ingest_sync_conversation', lambda uid, incoming: intake(store, incoming))
+    monkeypatch.setattr(
+        late_audio.lifecycle, 'ingest_sync_conversation', lambda uid, incoming, **kw: intake(store, incoming)
+    )
     monkeypatch.setattr(late_audio.outbox, 'mark', lambda *a, **kw: None)
     processor = TranscriptProcessor.__new__(TranscriptProcessor)
 
@@ -124,6 +129,8 @@ def test_listen_persistence_uses_late_intake_before_live_writes(monkeypatch, tra
         state=SimpleNamespace(capture_timeline_v2=False),
         persistence=SimpleNamespace(call=call),
     )
+    processor.host.state.current_conversation_id = 'socket-live'
+    processor.host.recording_stt = RecordingSTT(processor.host)
     processor.cache = SimpleNamespace(protection_level='standard')
     original = Conversation(
         id='socket-live',
@@ -144,6 +151,7 @@ def test_listen_persistence_uses_late_intake_before_live_writes(monkeypatch, tra
     )
     saved, _, _ = asyncio.run(processor._update_live_conversation(original, [segment], [], NOW, T0))
     assert saved.id != 'socket-live'
+    assert processor.host.recording_stt.uncertain and not processor.host.recording_stt.words
     assert saved.started_at == T0 and saved.finished_at == T0 + timedelta(seconds=20)
     processor._deliver_segments = AsyncMock()
     asyncio.run(processor._deliver_live_updates(saved, saved.transcript_segments, [], [segment], original.id))
@@ -218,7 +226,9 @@ def test_stale_capture_origin_cannot_bind_old_wal_to_new_live_speech():
 
 def test_late_words_become_one_line_across_batches_and_a_retry_adds_nothing(monkeypatch):
     store = StrictFirestore()
-    monkeypatch.setattr(late_audio.lifecycle, 'ingest_sync_conversation', lambda uid, incoming: intake(store, incoming))
+    monkeypatch.setattr(
+        late_audio.lifecycle, 'ingest_sync_conversation', lambda uid, incoming, **kw: intake(store, incoming)
+    )
     monkeypatch.setattr(late_audio.outbox, 'mark', lambda *a, **k: None)
     row = {
         'id': 'live',
@@ -262,7 +272,7 @@ def test_late_transcript_user_managed_anchor_is_terminal_not_retried(monkeypatch
     )
     from utils.sync.assignment_errors import SyncAssignmentSuperseded
 
-    def guarded(uid, incoming):
+    def guarded(uid, incoming, **kw):
         raise SyncAssignmentSuperseded('sync anchor is user managed')
 
     monkeypatch.setattr(late_audio.lifecycle, 'ingest_sync_conversation', guarded)
@@ -273,9 +283,10 @@ def test_late_transcript_user_managed_anchor_is_terminal_not_retried(monkeypatch
 
     processor.host = SimpleNamespace(
         request=SimpleNamespace(uid='u'),
-        state=SimpleNamespace(capture_timeline_v2=False),
+        state=SimpleNamespace(capture_timeline_v2=False, current_conversation_id='socket-live'),
         persistence=SimpleNamespace(call=call),
     )
+    processor.host.recording_stt = RecordingSTT(processor.host)
     processor.cache = SimpleNamespace(protection_level='standard')
     original = Conversation(
         id='socket-live',
@@ -301,3 +312,4 @@ def test_late_transcript_user_managed_anchor_is_terminal_not_retried(monkeypatch
     # Subclass of the existing terminal handler: callers drop the batch instead
     # of backing off and replaying the same user-authority guard.
     assert isinstance(raised.value, LateTranscriptReplyError)
+    assert processor.host.recording_stt.lost

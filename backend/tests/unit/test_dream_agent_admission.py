@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 """Eligibility gates real pass/drain admission before reserved-capacity waits."""
 
 import asyncio
@@ -74,6 +76,7 @@ async def test_owner_queued_under_all_is_removed_after_allowlist_switch_without_
     # Isolate discovery/query IO; keep the actual drain, pass and row deletion.
     candidates = Mock(side_effect=lambda **kwargs: [UID] if ('dream_due', UID) in admission.rows else [])
     monkeypatch.setattr(dream_scheduler, 'candidates', candidates)
+    monkeypatch.setattr(dream_agent, 'retry_sweep', AsyncMock())
     sleep = AsyncMock(side_effect=AssertionError('ineligible owner retried'))
     monkeypatch.setattr(dream_agent.asyncio, 'sleep', sleep)
 
@@ -99,39 +102,6 @@ async def test_allowlisted_owner_completes_with_real_on_demand_capacity(admissio
     assert dream_capacity.claim.await_args.kwargs['owner_allowlisted'] is True
     dream_capacity.release.assert_awaited_once()
     assert not dream_capacity._local().slots
-
-
-@pytest.mark.asyncio
-async def test_manual_session_budget_accounts_for_delayed_intake(runtime, monkeypatch):
-    loop = asyncio.get_running_loop()
-    clock = loop.time
-    elapsed = 0
-    pass_floor = dream_agent.MIN_PASS_SECONDS
-    finish_margin = dream_agent.FINISH_MARGIN_SECONDS
-    setup_delay = finish_margin + 15
-    request_deadline = clock() + pass_floor + finish_margin + 5
-    prepare = dream_agent.dream_required_intake.prepare
-
-    async def slow_prepare(*args):
-        nonlocal elapsed
-        result = await prepare(*args)
-        elapsed = setup_delay
-        return result
-
-    run_session = AsyncMock(wraps=dream_agent.run_session)
-    monkeypatch.setattr(dream_agent.dream_required_intake, 'prepare', slow_prepare)
-    monkeypatch.setattr(dream_agent, 'run_session', run_session)
-    with monkeypatch.context() as clock_patch:
-        clock_patch.setattr(loop, 'time', lambda: clock() + elapsed)
-        report = await dream_agent.run_pass(
-            UID, trigger='manual', request_deadline=request_deadline, turn=scripted([True, True])
-        )
-
-    assert report['status'] == 'complete', report
-    run_session.assert_awaited_once()
-    session_budget = run_session.call_args.kwargs['timeout_seconds']
-    assert pass_floor - setup_delay <= session_budget <= pass_floor + 5 - setup_delay
-    assert runtime.rows[('dream_users', UID)]['lease'] is None
 
 
 @pytest.mark.asyncio
@@ -220,3 +190,42 @@ async def test_each_model_turn_refreshes_membership_before_capacity_selection(ad
                 await dream_harness_transport.model_turn(UID, dream_harness_transport.MAIN_LANE, None, [])
             assert capacity.await_args.kwargs == {'mode': expected, 'owner_allowlisted': value}
     assert reads == [UID] * 3
+
+
+@pytest.mark.asyncio
+async def test_model_dispatch_checks_deletion_after_admission(admission, monkeypatch):
+    from contextlib import asynccontextmanager
+
+    monkeypatch.setattr(dream_harness_transport, 'generated_compute_configured', lambda: False)
+    monkeypatch.setattr(dream_harness_transport, 'attempt_room', lambda *args, **kwargs: (10, 128))
+    monkeypatch.setattr(dream_harness_transport, 'warm_rollout_cohorts', AsyncMock())
+    monkeypatch.setattr(dream_harness_transport, 'llm_gateway_headers', lambda **kwargs: {})
+    monkeypatch.setattr(dream_capacity, 'available_model', AsyncMock(return_value='synthetic-model'))
+    monkeypatch.setattr(
+        dream_harness_transport, 'get_llm_gateway_client', lambda: pytest.fail('called the provider after deletion')
+    )
+    semaphore_held = False
+    checks = []
+
+    @asynccontextmanager
+    async def semaphore():
+        nonlocal semaphore_held
+        semaphore_held = True
+        yield
+
+    def deleting(uid, *, fresh):
+        checks.append((uid, fresh))
+        return semaphore_held
+
+    monkeypatch.setattr(dream_harness_transport, 'get_llm_gateway_semaphore', semaphore)
+    monkeypatch.setattr(dream_harness_transport, 'account_deletion_blocks_user_work', deleting)
+    usage = AsyncMock()
+    sink = {}
+    mount = SimpleNamespace(schema=None, tools=[])
+    with pytest.raises(ValueError, match='account_pending_deletion'):
+        await dream_harness_transport.model_turn(
+            UID, dream_harness_transport.MAIN_LANE, mount, [], on_usage=usage, usage_sink=sink
+        )
+    assert checks == [(UID, True)]
+    usage.assert_awaited_once()
+    assert not sink

@@ -1,0 +1,20 @@
+{
+  "UTC": {
+    "timezone": "UTC",
+    "created_at": "2026-07-03T01:15:00.123000+00:00",
+    "window_start": "2026-07-02T06:45:00.123+05:30",
+    "headline": "2026-07-03T06:45:00.123+05:30"
+  },
+  "America/New_York": {
+    "timezone": "America/New_York",
+    "created_at": "2026-07-02T21:15:00.123000-04:00",
+    "window_start": "2026-07-02T06:45:00.123+05:30",
+    "headline": "2026-07-03T06:45:00.123+05:30"
+  },
+  "profile": {
+    "timezone": "Asia/Kathmandu",
+    "created_at": "2026-07-03T07:00:00.123000+05:45",
+    "window_start": "2026-07-02T06:45:00.123+05:30",
+    "headline": "2026-07-03T06:45:00.123+05:30"
+  }
+}

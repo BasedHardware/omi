@@ -61,6 +61,7 @@ def decode_row(uid, snapshot, *, data=None, defer_multipart=False, replay=None) 
         segments = conversations.decode_transcript_segments_verified(
             uid, raw_transcript or [], bool(data.get('transcript_segments_compressed'))
         )
+    receipt = data.get('action_item_refresh')
     data = conversations.prepare_conversation_for_read(data, uid)
     if data is None:
         raise Conflict('recording_decode_unavailable')
@@ -70,9 +71,16 @@ def decode_row(uid, snapshot, *, data=None, defer_multipart=False, replay=None) 
         data['transcript_segments'] = segments
     if multipart:
         data[transcript_multipart.PRIOR_FIELD] = raw_transcript
+        data['_v3_multipart_parent_id'] = snapshot.id
         if defer_multipart:
             data[DEFERRED_PARTS] = (snapshot, transcript_multipart.current_read_deadline())
+    if receipt is not None:
+        # Only the size check needs this. The writer reads its own revision-fenced copy.
+        from utils.firestore_document_size import estimate_firestore_value_bytes
+
+        data['_v3_task_receipt_bytes'] = estimate_firestore_value_bytes(receipt)
     data['_v3_revision'] = snapshot.update_time
+    data['_v3_created'] = getattr(snapshot, 'create_time', None) if data['id'] == snapshot.id else None
     data[collisions.FIELDS_KEY] = loaded_fields
     return data
 
@@ -106,6 +114,8 @@ def encode_row(uid, row, prior=None, *, allow_offload=True):
 # Firestore's hard limits: a 1,048,487-byte property and a 1 MiB document.
 HARD_FIELD_LIMIT = 1_048_487
 HARD_DOCUMENT_LIMIT = 1024 * 1024
+# Only this module's refusal says it: Firestore's own size message names no field (the park log tells them apart).
+ESTIMATE_MARK = 'largest field'
 
 
 def report_written(rows, written):
@@ -131,12 +141,33 @@ def guard_staged(data, path):
     The error is Firestore's ``InvalidArgument`` with its document-size message naming the document, so the caller
     parks exactly as on a real rejection.
     """
+    guard_sizes(*staged_sizes(data, path), path)
+
+
+def guard_sizes(field, document, path):
+    """Apply the same refusal to a staged payload or its already measured inline sizes."""
     from google.api_core.exceptions import InvalidArgument
 
-    field, document = staged_sizes(data, path)
     if field > HARD_FIELD_LIMIT or document > HARD_DOCUMENT_LIMIT:
         name = f'projects/-/databases/(default)/documents/{path}'  # Firestore's own message, which callers parse
         raise InvalidArgument(
-            f"Document '{name}' cannot be written because its size ({document} bytes, largest field {field} bytes) "
+            f"Document '{name}' cannot be written because its size ({document} bytes, {ESTIMATE_MARK} {field} bytes) "
             'exceeds the maximum allowed size'
         )
+
+
+def guard_patch(stored, patch, path):
+    """``guard_staged`` for a patch to a document Firestore already holds. True when the estimate stood aside.
+
+    The estimate follows Firestore's documented sizes, and Firestore stores recordings it puts up to 5% over
+    the limit (#27655). A stored copy that is itself over shows the estimate cannot judge a patch to it:
+    Firestore decides, and its own rejection parks the pass exactly as this one does.
+    """
+    merged = {**stored, **patch}
+    field, document = staged_sizes(merged, path)
+    if field <= HARD_FIELD_LIMIT and document <= HARD_DOCUMENT_LIMIT:
+        return False
+    field, document = staged_sizes(stored, path)
+    if field <= HARD_FIELD_LIMIT and document <= HARD_DOCUMENT_LIMIT:
+        guard_staged(merged, path)
+    return True

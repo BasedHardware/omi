@@ -27,7 +27,8 @@ def test_generic_integration_oauth_write_is_provider_restricted():
 
 def test_task_integration_listing_uses_typed_nonsecret_projection():
     fields = _class_fields(BACKEND / 'routers' / 'task_integrations.py', 'TaskIntegrationStatus')
-    assert fields == {'app_key', 'connected'}
+    destination_ids = {'workspace_gid', 'project_gid', 'team_id', 'space_id', 'list_id', 'default_list_id'}
+    assert fields == {'app_key', 'connected'} | destination_ids
     source = (BACKEND / 'routers' / 'task_integrations.py').read_text(encoding='utf-8')
     response_class = source[
         source.index('class TaskIntegrationsResponse') : source.index('class DefaultTaskIntegrationRequest')

@@ -86,6 +86,8 @@ MODES = {
 FIXED_SWITCHES = {
     # This benchmark models projection throughput, not async finish classification.
     'BATCH_PROJECTION_FINISH_ASYNC_SKIP_ENABLED': 'false',
+    # A positive interval launches owed follow-ups outside the virtual clock.
+    'BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS': '0',
     'BATCH_PIPELINE_SWEEP_OWNER_CHAIN_ENABLED': 'true',
     'BATCH_PIPELINE_PROJECTION_PENDING_PAGE_ENABLED': 'true',
     'BATCH_PIPELINE_PROJECTION_TIMING_ENABLED': 'false',

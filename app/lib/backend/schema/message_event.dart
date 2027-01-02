@@ -92,12 +92,8 @@ class MessageServiceStatusEvent extends MessageEvent {
   /// Mobile local-preview lane: the phone renders its own on-device preview and
   /// journals all pendant audio for batch. Only meaningful together with
   /// [mobileStandardBatch]; absent on old servers means today's live transcript.
+  final bool liveWordsFallback;
   final bool localPreview;
-
-  /// Whether the server only keeps this socket's audio for batch (true) or recognises it live (false).
-  /// On `ready`, absent means live. On `mobile_batch_admission` it is present only from a server running
-  /// reliability experiment one_capture_transport; null there means "not said", never "live".
-  final bool? serverBatchOnly;
 
   /// Seconds without speech after which this phone may declare a silence end
   /// of the recording. Absent means: send no silence end.
@@ -111,8 +107,8 @@ class MessageServiceStatusEvent extends MessageEvent {
     this.retryable,
     this.reason,
     this.mobileStandardBatch = false,
+    this.liveWordsFallback = false,
     this.localPreview = false,
-    this.serverBatchOnly,
     this.endSilenceSeconds,
   }) : super(eventType: 'service_status');
 
@@ -125,8 +121,8 @@ class MessageServiceStatusEvent extends MessageEvent {
       retryable: json['retryable'] as bool?,
       reason: json['reason'] as String?,
       mobileStandardBatch: json['mobile_standard_batch'] == true,
+      liveWordsFallback: json['live_words_fallback'] == true,
       localPreview: json['mobile_standard_batch'] == true && json['local_preview'] == true,
-      serverBatchOnly: json['server_batch_only'] is bool ? json['server_batch_only'] as bool : null,
       endSilenceSeconds: json['end_silence_seconds'] is int ? json['end_silence_seconds'] as int : null,
     );
   }

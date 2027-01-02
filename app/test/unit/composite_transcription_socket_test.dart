@@ -14,6 +14,8 @@ import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/sockets/pure_socket.dart';
 import 'package:omi/services/sockets/transcription_service.dart';
 
+import '../helpers/fake_time.dart';
+
 void main() {
   // The service-level tests attach listen client state, which reads WidgetsBinding.
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -86,6 +88,44 @@ void main() {
         ],
         'stt_provider': 'customLive',
       });
+    });
+
+    test('words the primary transcribes while stopping still reach Omi before its socket closes', () async {
+      final primary = _FinalWordsSocket();
+      final secondary = _FakeSocket();
+      final socket = CompositeTranscriptionSocket(primarySocket: primary, secondarySocket: secondary);
+
+      expect(await socket.connect(), isTrue);
+      final stopping = socket.stop();
+      await pumpEventQueue();
+      expect(secondary.status, PureSocketStatus.connected);
+      primary.emitMessage(jsonEncode([
+        {'text': 'the last words'},
+      ]));
+      primary.finished.complete();
+      await stopping;
+
+      expect(jsonDecode(secondary.sent.single as String)['segments'], [
+        {'text': 'the last words'},
+      ]);
+      expect(secondary.status, PureSocketStatus.disconnected);
+    });
+
+    testFakeTime('a primary that never finishes cannot hold the Omi socket open', () async {
+      final primary = _FinalWordsSocket();
+      final secondary = _FakeSocket();
+      final socket = CompositeTranscriptionSocket(
+        primarySocket: primary,
+        secondarySocket: secondary,
+        stopDrainLimit: const Duration(milliseconds: 10),
+      );
+
+      expect(await socket.connect(), isTrue);
+      final stopping = socket.stop();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(secondary.status, PureSocketStatus.disconnected);
+      primary.finished.complete();
+      await stopping;
     });
 
     test('routes Omi controls away from the audio-only Custom Live primary', () async {
@@ -346,7 +386,7 @@ void main() {
       await socket.stop();
     });
 
-    test('a thrown initial Omi connect keeps the custom STT socket live and retries', () async {
+    testFakeTime('a thrown initial Omi connect keeps the custom STT socket live and retries', () async {
       final primary = _ScriptedSocket();
       final secondary = _ScriptedSocket(
         connectErrors: [StateError('header provider failed')],
@@ -421,7 +461,7 @@ void main() {
       expect(listener.closed, [1001]);
     });
 
-    test('the Omi socket is retried in the background and restored', () async {
+    testFakeTime('the Omi socket is retried in the background and restored', () async {
       final primary = _ScriptedSocket();
       final secondary = _ScriptedSocket(connectResults: [false, false, true]);
       final socket = build(primary, secondary);
@@ -439,7 +479,7 @@ void main() {
       await socket.stop();
     });
 
-    test('stopping the composite cancels Omi retries', () async {
+    testFakeTime('stopping the composite cancels Omi retries', () async {
       final primary = _ScriptedSocket();
       final secondary = _ScriptedSocket(connectResults: [false, true]);
       final socket = build(primary, secondary);
@@ -484,7 +524,7 @@ void main() {
       await service.stop();
     });
 
-    test('raw-audio opt-out buffers transcripts and flushes them after Omi reconnects', () async {
+    testFakeTime('raw-audio opt-out buffers transcripts and flushes them after Omi reconnects', () async {
       final primary = _ScriptedSocket();
       final secondary = _ScriptedSocket(connectResults: [false, true]);
       final composite = CompositeTranscriptionSocket(
@@ -520,7 +560,7 @@ void main() {
 
     test('raw-audio opt-out does not replay buffered transcripts into a later session', () async {
       final primary = _ScriptedSocket();
-      final secondary = _ScriptedSocket(connectResults: [false, true]);
+      final secondary = _ScriptedSocket(connectResults: [false, false, false, true]);
       final composite = CompositeTranscriptionSocket(
         primarySocket: primary,
         secondarySocket: secondary,
@@ -543,7 +583,7 @@ void main() {
       await composite.stop();
     });
 
-    test('a primary close clears degraded state so a reconnect retries Omi again', () async {
+    testFakeTime('a primary close clears degraded state so a reconnect retries Omi again', () async {
       final primary = _ScriptedSocket();
       final secondary = _ScriptedSocket(connectResults: [false, false, false, false, false, false, false, true]);
       final socket = build(primary, secondary);
@@ -565,7 +605,7 @@ void main() {
       await socket.stop();
     });
 
-    test('a retry still pending across stop and reconnect cannot disturb the new session', () async {
+    testFakeTime('a retry still pending across stop and reconnect cannot disturb the new session', () async {
       final primary = _ScriptedSocket();
       final gate = Completer<bool>();
       // 1st connect fails (initial), 2nd hangs on [gate] (background retry), later calls succeed.
@@ -687,6 +727,17 @@ class _FakeSocket implements IPureSocket {
   Future<void> stop() => disconnect();
 
   void emitMessage(dynamic message) => _listener?.onMessage(message);
+}
+
+/// A provider that is still transcribing its last buffer when it is told to stop.
+class _FinalWordsSocket extends _FakeSocket {
+  final finished = Completer<void>();
+
+  @override
+  Future<void> stop() async {
+    await finished.future;
+    await super.stop();
+  }
 }
 
 class _RecordingListener implements IPureSocketListener {

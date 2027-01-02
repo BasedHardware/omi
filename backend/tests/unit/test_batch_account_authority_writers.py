@@ -1,4 +1,7 @@
-"""Ratchet raw account-root writes. Runtime Commit observation covers dynamic SDK traffic."""
+"""Ratchet raw account-root writes. Runtime Commit observation covers dynamic SDK traffic.
+
+Merges through ``database.live_account_writes`` read the deletion marker themselves and are not listed here.
+"""
 
 import ast
 from collections import Counter, defaultdict
@@ -10,6 +13,9 @@ from database.batch_account_authority_schema import ACCOUNT_DELETION_COLLECTION,
 
 BACKEND = Path(__file__).resolve().parents[2]
 OPERATIONS = frozenset({'create', 'set', 'update', 'delete'})
+# Private survey notes are user-root writes worth inventorying even though
+# their field does not participate in the account authority protocol.
+TRACKED_USER_UPDATES = frozenset(ACCOUNT_FIELD_GROUPS['users']) | {'pendant_stop_feedback'}
 # Count sites by enclosing function so adding a raw call to an existing writer
 # still needs review. See the reason on every admitted site.
 KNOWN_RAW = {
@@ -28,13 +34,48 @@ KNOWN_RAW = {
         'Operator-only support credit revoke: deletes one grant key of support_transcription_credit in a '
         'transaction guarded by the stored digest; audited in support_actions (SCA-5263).',
     ),
+    ('database/allowance_grace.py', 'write_grant.write', 'users', 'update'): (
+        1,
+        'Automatic grace after a declined charge: one grant key of support_transcription_credit, in a transaction '
+        'that rereads the account and refuses a deleting account or any credit already on record.',
+    ),
+    ('database/account_deletion_analytics.py', '_settle._write', 'account_deletions', 'update'): (
+        1,
+        'Writes only analytics_erase_* fields on a row whose wipe has completed: the transaction rereads the row and '
+        'refuses when it is gone or was armed again; never touches wipe_status or any other deletion field.',
+    ),
     ('database/dream_canary.py', 'ensure_synthetic_owner.ensure', 'users', 'set'): (
         1,
         'Provisioning only for the synthetic Dream canary.',
     ),
+    ('database/flag_experiments.py', 'claim_arm.claim', 'users', 'set'): (
+        1,
+        'Existing profile only: the transaction reads the profile first and returns when it is gone, then '
+        'merge-sets one flag_experiments.<key> arm record; writes no privacy, entitlement or deletion field.',
+    ),
+    ('database/flag_experiments.py', 'mark_exposed.mark', 'users', 'set'): (
+        1,
+        'Existing profile and arm record only (read first in the transaction): merge-sets exposed_at on one '
+        'flag_experiments.<key> record; cannot provision a profile.',
+    ),
     ('database/google_calendar_preferences.py', 'save_selection', 'users', 'update'): (
         1,
         'Exists-only update of selected calendar account preference fields.',
+    ),
+    ('database/shopify_prepaid_grants.py', 'claim_grant._claim', 'users', 'update'): (
+        1,
+        'Shopify prepaid grant claim (SCA-9589): writes only subscription_promo, in the transaction that reads '
+        'the grant and the owner subscription first and refuses a live paid plan or unexpired promo.',
+    ),
+    ('database/live_account_writes.py', 'change_user_row.write', 'users', 'set'): (
+        1,
+        'Merges what the caller makes of the stored row. The same transaction reads the deletion marker first and '
+        'refuses an account in deletion.',
+    ),
+    ('database/shopify_prepaid_grants.py', 'claim_grant._claim', 'users', 'set'): (
+        1,
+        'Shopify prepaid grant claim for a signed-in user with no profile yet: merge-set of subscription_promo '
+        'only, in the same read-first claim transaction; writes no privacy, deletion or Stripe field.',
     ),
     ('database/play_subscriptions.py', 'set_user_fields', 'users', 'update'): (
         1,
@@ -51,14 +92,6 @@ KNOWN_RAW = {
     ('database/notifications.py', '_update_summary_schedule.update', 'users', 'create'): (
         1,
         'Notification token and schedule provisioning may create a profile. Keep its existing transactions and observe root creation.',
-    ),
-    ('database/notifications.py', 'set_mentor_notification_frequency', 'users', 'set'): (
-        1,
-        'Notification token and schedule provisioning may create a profile. Keep its existing transactions and observe root creation.',
-    ),
-    ('database/referrals.py', 'claim_referral_trial.apply', 'users', 'set'): (
-        1,
-        'Referral transaction may provision a profile. Preserve credit and entitlement preconditions.',
     ),
     ('database/speaker_auto_enroll.py', 'publish.commit', 'users', 'update'): (
         1,
@@ -84,66 +117,54 @@ KNOWN_RAW = {
         1,
         'Kill-switch branch keeps the original root deletion.',
     ),
-    ('database/users.py', 'record_user_platform', 'users', 'set'): (
+    ('database/users.py', '_write_user_fields', 'users', 'update'): (
         1,
-        'Client platform registration can provision a profile. Keep its current request-path read/write budget.',
+        'Existing-doc fast path for root settings dotted updates; missing docs fall back to merge_user_row '
+        '(fenced transactionally against account_deletions/{uid}).',
     ),
-    ('database/users.py', 'set_user_cancellation_feedback', 'users', 'set'): (
+    ('database/users.py', 'set_user_pendant_stop_feedback', 'users', 'update'): (
         1,
-        'Feedback can provision a profile. Existing observer records the upsert.',
+        'Exists-only pendant survey feedback. Replaces one feedback record and cannot provision a profile.',
+    ),
+    ('database/users.py', 'record_user_platform', 'users', 'update'): (
+        1,
+        'Existing profile only: exists-precondition update of last-active telemetry and signup_* set-once '
+        'fields, no privacy field, so it keeps the batch privacy token (SCA-3508 step a).',
+    ),
+    ('database/users.py', 'set_paywall_test_arm', 'users', 'update'): (
+        1,
+        'Existing profile only: update of one paywall_tests.<test> arm record; cannot provision a profile and '
+        'writes no privacy or entitlement field.',
     ),
     ('database/users.py', 'update_user_subscription.apply_paid_subscription', 'users', 'update'): (
         1,
-        'Subscription updates may also write the top-level first-paid epoch when the first-week flag is enabled; '
-        'with the flag off the existing subscription-only update remains. The real writer regression is covered.',
-    ),
-    ('database/users.py', 'clear_byok_active', 'users', 'set'): (
-        1,
-        'Entitlement upsert keeps the existing BYOK transaction and can provision a profile.',
-    ),
-    ('database/users.py', '_set_protection_and_purge', 'users', 'set'): (
-        1,
-        'Kill-switch branch deliberately retains the previous merge then purge.',
+        'Exists-only commercial subscription write with first-week sidecars when enabled. A Stripe invoice-grace '
+        'downgrade checks the current term and account deletion marker in this transaction before writing.',
     ),
     ('database/users.py', 'finalize_migration', 'users', 'update'): (
         1,
         'Kill-switch branch deliberately retains the previous protection update.',
     ),
-    ('database/users.py', 'set_user_language_preference', 'users', 'set'): (
+    ('database/users.py', '_read_user_subscription_and_promo_uncached._provision_default', 'users', 'set'): (
         1,
-        'Language preference may provision a profile and remains observed.',
+        'Subscription fallback can provision a profile, fenced transactionally against account_deletions/{uid}.',
     ),
-    ('database/users.py', 'set_user_onboarding_state', 'users', 'set'): (
+    ('database/device_pairing_state.py', 'get_or_update_device_pairing_state._mark', 'users', 'set'): (
         1,
-        'Onboarding can provision a profile. Keep its current profile bootstrap contract.',
-    ),
-    ('database/users.py', '_s4_get_user_subscription_uncached', 'users', 'set'): (
-        1,
-        'Subscription fallback can provision a profile. Keep entitlement bootstrap behavior.',
-    ),
-    ('database/users.py', 'set_user_location_context_consent', 'users', 'set'): (
-        1,
-        'Independent location consent can provision a profile and remains observed.',
-    ),
-    ('database/users.py', 'set_default_task_integration', 'users', 'set'): (
-        1,
-        'Integration preference can provision a profile and remains observed.',
-    ),
-    ('database/voice_preferences.py', 'set_assistant_voice', 'users', 'set'): (
-        1,
-        'Assistant voice metadata can provision a profile and remains observed.',
+        'Records only paired_pendants and first_device_paired_at (set-once) for pre-pairing quarantine anchor resolution; never writes account, entitlement, privacy, or deletion fields.',
     ),
     ('database/voice_profiles.py', 'add_owner_voice_confirmation.pool_in', 'users', 'create'): (
         1,
         'Voice confirmation can provision a root in its existing voice-pool transaction.',
     ),
-    ('routers/dream_cohort.py', 'record_channel', 'users', 'set'): (
+    ('database/voice_profiles.py', 'retract_owner_samples.retract', 'users', 'update'): (
         1,
-        'Existing Dream channel enrollment may provision a root. Commit observer covers it.',
+        'Exists-only transactional update of the voice sample fields. It cannot create an account or write '
+        'privacy, entitlement, or deletion authority fields.',
     ),
-    ('utils/email/lifecycle.py', 'set_lifecycle_opted_out', 'users', 'set'): (
+    ('routers/dream_cohort.py', 'record_channel._write', 'users', 'set'): (
         1,
-        'Email lifecycle opt-out may provision a root. Keep the existing opt-out path.',
+        'Dream channel enrollment may provision a root, fenced transactionally against account_deletions/{uid}.',
     ),
     ('scripts/canonical_apply_control_retry_emulator_test.py', '_cleanup', 'account_deletions', 'delete'): (
         1,
@@ -172,6 +193,12 @@ KNOWN_RAW = {
         'Loopback-only setup and cleanup for synthetic authority fixtures.',
     ),
     (
+        'scripts/provider_merge_emulator_test.py',
+        'test_speech_of_a_deleted_conversation_stays_held',
+        'users',
+        'set',
+    ): (1, 'Loopback-only setup and cleanup for synthetic authority fixtures.'),
+    (
         'scripts/listen_lifecycle_emulator_test.py',
         '_assert_restore_fences_fanout_until_record_registration',
         'users',
@@ -180,6 +207,15 @@ KNOWN_RAW = {
     ('scripts/listen_lifecycle_emulator_test.py', '_assert_batch_reconnect_contention', 'users', 'set'): (
         1,
         'Loopback-only setup and cleanup for synthetic authority fixtures.',
+    ),
+    ('scripts/listen_lifecycle_emulator_test.py', '_assert_projection_settlement', 'users', 'set'): (
+        1,
+        'Seeds cloud sync consent for a fresh synthetic owner in the Firestore emulator to test writer settlement.',
+    ),
+    ('scripts/erase_barrier_drill.py', 'seed_generation', 'account_deletions', 'delete'): (
+        1,
+        'Production drill: removes only a prior harness-owned synthetic marker before seeding the next '
+        'generation. Any marker without the drill owner fields is refused, never adopted.',
     ),
     ('scripts/staging/claim_bench.py', 'cleanup', 'users', 'delete'): (
         1,
@@ -284,9 +320,8 @@ def raw_writes(source):
                 family = _ref_family(node.args[0], definitions)
                 data = node.args[1] if len(node.args) > 1 else None
             fields = _field_roots(data, definitions)
-            if family and (
-                operation != 'update' or fields.intersection(ACCOUNT_FIELD_GROUPS[family]) or None in fields
-            ):
+            tracked_updates = TRACKED_USER_UPDATES if family == 'users' else ACCOUNT_FIELD_GROUPS.get(family, ())
+            if family and (operation != 'update' or fields.intersection(tracked_updates) or None in fields):
                 result[(qualified, family, operation)] += 1
             elif not family and operation in {'set', 'update', 'create'}:
                 # Wipe status is specific to the marker; catch writes in

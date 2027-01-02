@@ -1,24 +1,19 @@
-"""Budget helpers for the supervised backend-sync process group."""
+"""Service gates for backend-sync and its isolated staging service."""
 
 import os
 
+from utils.staging_fence import is_staging
 
-def opted_in() -> bool:
-    return os.environ.get('K_SERVICE') == 'backend-sync' and os.environ.get('OMI_BACKEND_SYNC_WORKERS') == '2'
+STAGING_SYNC_SERVICE = 'backend-sync-staging'
 
 
-def worker_directory() -> str | None:
-    return os.environ.get('OMI_SYNC_WORKER_DIRECTORY') if opted_in() else None
+def is_staging_sync_service() -> bool:
+    return os.environ.get('K_SERVICE') == STAGING_SYNC_SERVICE and is_staging()
 
 
 def staging_telemetry_enabled() -> bool:
-    """The local ``syncing/`` tree exists only on the backend-sync service, in both worker shapes."""
-    return os.environ.get('K_SERVICE') == 'backend-sync'
-
-
-def worker_budget(total: int) -> int:
-    """Split a process-local limit without changing single-worker callers."""
-    return max(1, total // 2) if worker_directory() and total > 0 else total
+    """Sample the local ``syncing/`` tree on backend-sync and its isolated staging service."""
+    return os.environ.get('K_SERVICE') == 'backend-sync' or is_staging_sync_service()
 
 
 def sidecar_port() -> int | None:

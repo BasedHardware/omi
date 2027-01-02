@@ -23,6 +23,7 @@ import {
   cacheKeys,
   getMemoryBackendScope,
   memoryCacheScopeKey,
+  cacheSession,
   type MemoryCacheScope,
 } from '@/lib/cache';
 import {
@@ -30,6 +31,7 @@ import {
   cacheMemories,
   invalidateCache as invalidateMemoryCache,
 } from '@/lib/indexeddb';
+import { withoutOwnerOnly } from '@/lib/ownerOnlyMemories';
 
 export interface UseMemoriesOptions {
   categories?: MemoryCategory[];
@@ -72,6 +74,8 @@ interface CacheEntry {
   nextCursor: string | null;
   hasMore: boolean;
   truncated: boolean;
+  // Owner-only rows may be missing here, so the list must be read again.
+  incomplete: boolean;
 }
 
 function getCacheKey(
@@ -94,27 +98,48 @@ function setToCache(
   nextCursor: string | null,
   hasMore: boolean,
   truncated: boolean,
+  incomplete = false,
 ): void {
+  const saved = withoutOwnerOnly(memories);
   setCache<CacheEntry>(
     key,
-    { memories, offset, nextCursor, hasMore, truncated },
+    {
+      memories: saved,
+      offset,
+      nextCursor,
+      hasMore,
+      truncated,
+      incomplete: incomplete || saved.length < memories.length,
+    },
     CACHE_TTL.MEDIUM,
   );
+}
+
+// Deleted ids stay hidden from any page that was already in flight when the
+// delete landed, so a pre-delete response cannot write the row back.
+function visibleMemories(list: Memory[], suppressed: Set<string>): Memory[] {
+  if (suppressed.size === 0) return list;
+  return list.filter((m) => !suppressed.has(m.id));
 }
 
 function updateCacheMemories(
   key: string,
   updater: (memories: Memory[]) => Memory[],
 ): void {
-  updateCache<CacheEntry>(key, (entry) => ({
-    ...entry,
-    memories: updater(entry.memories),
-  }));
+  updateCache<CacheEntry>(key, (entry) => {
+    const updated = updater(entry.memories);
+    const saved = withoutOwnerOnly(updated);
+    return {
+      ...entry,
+      memories: saved,
+      incomplete: entry.incomplete || saved.length < updated.length,
+    };
+  });
 }
 
 function isCacheStale(key: string): boolean {
   const cached = getCache<CacheEntry>(key);
-  return cached ? cached.isStale : true;
+  return cached ? cached.isStale || cached.data.incomplete : true;
 }
 
 export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn {
@@ -152,6 +177,9 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
   const fetchingRef = useRef(false);
   // In-flight canonical refresh, shared with concurrent callers (see refresh).
   const refreshInFlightRef = useRef<Promise<boolean> | null>(null);
+  const suppressedIdsRef = useRef(new Set<string>());
+  // A mutation's refresh that arrived while another fetch held the lock; run it once idle.
+  const refreshQueuedRef = useRef(false);
   // Track if initial fetch is done
   const initializedRef = useRef(false);
   const scopeKeyRef = useRef<string | null>(null);
@@ -167,7 +195,9 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
   const captureScopeGeneration = () => {
     const requestScopeKey = scopeKeyRef.current;
     const requestGeneration = scopeGenerationRef.current;
+    const isCurrentSession = cacheSession();
     return () =>
+      isCurrentSession() &&
       Boolean(requestScopeKey) &&
       scopeKeyRef.current === requestScopeKey &&
       scopeGenerationRef.current === requestGeneration;
@@ -187,6 +217,7 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
     // A new session abandons any in-flight canonical refresh from the old one.
     fetchingRef.current = false;
     refreshInFlightRef.current = null;
+    refreshQueuedRef.current = false;
     initializedRef.current = false;
     offsetRef.current = 0;
     cursorRef.current = null;
@@ -214,6 +245,7 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
         offset: currentOffset,
         cursor: cursor || undefined,
         categories: categories.length > 0 ? categories : undefined,
+        includeOwnSensitive: true,
       });
     },
     [limit],
@@ -228,7 +260,9 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
     const requestScopeKey = scopeKey;
     const requestGeneration = scopeGenerationRef.current;
     const requestQuery = JSON.stringify(activeCategories);
+    const isCurrentSession = cacheSession();
     const isCurrentRequest = () =>
+      isCurrentSession() &&
       scopeKeyRef.current === requestScopeKey &&
       scopeGenerationRef.current === requestGeneration;
     // Fence by query as well as scope: a view/category change mid-request
@@ -279,17 +313,18 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
         }
         if (indexedDBMemories && indexedDBMemories.length > 0) {
           console.log('[useMemories] Loaded from IndexedDB');
-          setMemories(indexedDBMemories);
+          setMemories(visibleMemories(indexedDBMemories, suppressedIdsRef.current));
           offsetRef.current = indexedDBMemories.length;
           setHasMore(indexedDBMemories.length >= limit);
           // Also update in-memory cache
           setToCache(
             key,
-            indexedDBMemories,
+            visibleMemories(indexedDBMemories, suppressedIdsRef.current),
             indexedDBMemories.length,
             null,
             indexedDBMemories.length >= limit,
             false,
+            true,
           );
           setLoading(false);
           // Continue to background refresh to get latest data
@@ -309,7 +344,8 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
         if (!isCurrentRequest() || !isQueryCurrent()) return;
         const pageHasMore =
           Boolean(page.nextCursor) || (!page.truncated && page.memories.length >= limit);
-        setMemories(page.memories);
+        const visible = visibleMemories(page.memories, suppressedIdsRef.current);
+        setMemories(visible);
         offsetRef.current = page.memories.length;
         cursorRef.current = page.nextCursor;
         setHasMore(pageHasMore);
@@ -317,13 +353,13 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
         // Update both caches
         setToCache(
           key,
-          page.memories,
+          visible,
           page.memories.length,
           page.nextCursor,
           pageHasMore,
           page.truncated,
         );
-        await cacheMemories(page.memories, memoryCacheScope);
+        await cacheMemories(visible, memoryCacheScope);
         if (!isCurrentRequest() || !isQueryCurrent()) return;
       } catch (err) {
         if (!isCurrentRequest() || !isQueryCurrent()) return;
@@ -426,7 +462,8 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
         if (!isCurrentRequest() || !isQueryCurrent()) return;
         const pageHasMore =
           Boolean(page.nextCursor) || (!page.truncated && page.memories.length >= limit);
-        setMemories(page.memories);
+        const visible = visibleMemories(page.memories, suppressedIdsRef.current);
+        setMemories(visible);
         offsetRef.current = page.memories.length;
         cursorRef.current = page.nextCursor;
         setHasMore(pageHasMore);
@@ -434,7 +471,7 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
         // Update cache
         setToCache(
           key,
-          page.memories,
+          visible,
           page.memories.length,
           page.nextCursor,
           pageHasMore,
@@ -495,11 +532,22 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
       setMemories((prev) => {
         // Deduplicate
         const existingIds = new Set(prev.map((m) => m.id));
-        const newMemories = page.memories.filter((m) => !existingIds.has(m.id));
+        const newMemories = visibleMemories(
+          page.memories,
+          suppressedIdsRef.current,
+        ).filter((m) => !existingIds.has(m.id));
         const updated = [...prev, ...newMemories];
         // Update cache with new memories
         const newOffset = offsetRef.current + page.memories.length;
-        setToCache(key, updated, newOffset, page.nextCursor, pageHasMore, page.truncated);
+        setToCache(
+          key,
+          updated,
+          newOffset,
+          page.nextCursor,
+          pageHasMore,
+          page.truncated,
+          getFromCache(key)?.incomplete,
+        );
         return updated;
       });
 
@@ -530,7 +578,12 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
       if (refreshInFlightRef.current) return refreshInFlightRef.current;
       const scope = currentScopeRef.current;
       const requestedScopeKey = scopeKeyRef.current;
-      if (!scope || !requestedScopeKey || fetchingRef.current) return false;
+      if (!scope || !requestedScopeKey) return false;
+      if (fetchingRef.current) {
+        // The in-flight fetch may predate this mutation; re-read once it goes idle.
+        refreshQueuedRef.current = true;
+        return false;
+      }
       fetchingRef.current = true;
       setLoading(true);
       setError(null);
@@ -557,7 +610,8 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
           const pageHasMore =
             Boolean(page.nextCursor) ||
             (!page.truncated && page.memories.length >= limit);
-          setMemories(page.memories);
+          const visible = visibleMemories(page.memories, suppressedIdsRef.current);
+          setMemories(visible);
           offsetRef.current = page.memories.length;
           cursorRef.current = page.nextCursor;
           setHasMore(pageHasMore);
@@ -565,7 +619,7 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
           // Update cache
           setToCache(
             key,
-            page.memories,
+            visible,
             page.memories.length,
             page.nextCursor,
             pageHasMore,
@@ -593,6 +647,13 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
     },
     [activeCategories, doFetch, limit],
   );
+
+  // Every fetch bumps fetchIdleTick when it releases the lock: drain a queued refresh then.
+  useEffect(() => {
+    if (!refreshQueuedRef.current || fetchingRef.current) return;
+    refreshQueuedRef.current = false;
+    void refresh();
+  }, [fetchIdleTick, refresh]);
 
   // Subscribe to cache invalidation - refetch when memories are modified elsewhere
   useEffect(() => {
@@ -668,6 +729,7 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
       const key = getCacheKey(activeCategories, currentScopeRef.current);
       if (!key) return false;
       const isCurrentRequest = captureScopeGeneration();
+      suppressedIdsRef.current.add(id);
       try {
         await deleteMemory(id);
         if (!isCurrentRequest()) return false;
@@ -676,11 +738,14 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
         updateCacheMemories(key, updater);
         return true;
       } catch (err) {
+        suppressedIdsRef.current.delete(id);
+        // A page that landed while the id was suppressed hid a row that still exists.
+        if (isCurrentRequest()) void refresh();
         setError(err instanceof Error ? err.message : 'Failed to delete memory');
         return false;
       }
     },
-    [activeCategories],
+    [activeCategories, refresh],
   );
 
   // Remove multiple memories via the batch API. IDs are sent in chunks of 100 (the
@@ -701,7 +766,14 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
       try {
         for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
           const chunk = ids.slice(i, i + CHUNK_SIZE);
-          await deleteMemoriesBatch(chunk);
+          chunk.forEach((id) => suppressedIdsRef.current.add(id));
+          try {
+            await deleteMemoriesBatch(chunk);
+          } catch (err) {
+            chunk.forEach((id) => suppressedIdsRef.current.delete(id));
+            if (isCurrentRequest()) void refresh();
+            throw err;
+          }
           if (!isCurrentRequest()) return { success: false, deletedIds };
           deletedIds.push(...chunk);
           const removed = new Set(chunk);
@@ -715,7 +787,7 @@ export function useMemories(options: UseMemoriesOptions = {}): UseMemoriesReturn
         return { success: false, deletedIds };
       }
     },
-    [activeCategories],
+    [activeCategories, refresh],
   );
 
   // Toggle visibility

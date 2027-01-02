@@ -55,3 +55,29 @@ def test_cli_refuses_wrong_tier_before_constructing_client(monkeypatch):
         )
         == 2
     )
+
+
+@pytest.mark.parametrize(
+    'project, stage, tier, expected_db',
+    [
+        ('based-hardware', 'prod', 'ro-prod', 'omi-uc1'),
+        ('based-hardware-dev', 'dev', 'ro-dev', '(default)'),
+    ],
+)
+def test_cli_passes_explicit_database_for_project(monkeypatch, project, stage, tier, expected_db):
+    monkeypatch.setenv('GCP_AGENT_TIER', tier)
+    monkeypatch.delenv('FIRESTORE_DATABASE_ID', raising=False)
+    monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
+    seen = {}
+
+    class _StageCountClient(CountClient):
+        def collection(self, name):
+            assert name == f'batch_pipeline_{stage}_results'
+            return super().collection('batch_pipeline_dev_results')
+
+    def capture(**kwargs):
+        seen.update(kwargs)
+        return _StageCountClient([])
+
+    assert tool.main(['--project', project, '--stage', stage, '--sample-time', '2000'], client_factory=capture) == 0
+    assert seen == {'project': project, 'database': expected_db}

@@ -1,7 +1,7 @@
-"""Batch pipeline, polling to push: the whole chain, today's behaviour against the two rules.
+"""Batch pipeline, polling to push: the whole chain, with the serving scans unpaced and paced.
 
-Rule ``commit_wake`` is per account: the commit wake, the head-wait timer and the gone-head skip. Rule
-``batch_scan_pace`` is one switch for every account: it paces both serving scans.
+Every account has the commit wake, the head-wait timer, the gone-head skip and the in-process retry of a
+failed closing attempt, and both serving scans are paced. The unpaced arm exists only for comparison.
 
 The claim under test: every push is only a hint. The database row stays the truth and the timed scans
 still deliver everything, so nothing is lost, written twice or left with an upload that never closes,
@@ -27,29 +27,30 @@ through the development override.
 
 Arms (same accounts, same uploads, side by side on fresh data):
 
-- ``baseline``: both rules off;
-- ``accounts``: ``commit_wake`` on for the ``on`` accounts only, ``batch_scan_pace`` off. The first step
-  of a rollout: the ``off`` accounts share the workers and instances and must see no change;
-- ``new``: the same, plus ``batch_scan_pace`` on, so both scans of the writing instances are paced for
-  every account, the ``off`` ones included.
+- ``unpaced``: both scans of the writing instances read on every pass (``common.connect`` sets the pace to 0);
+- ``paced``: both scans are paced, as in the product.
 
 Account classes: nothing ahead; dead units ahead that hold their place; old vendor-route units ahead
 that never finish; a unit that fails once and returns on the scheduler's retry with a follower ready
 behind it; a unit refused by a policy hold that returns after the head wait with a follower behind it.
 Each arm also holds old uploads that can never close, which every scan keeps reading.
 
-Six delivery scenarios, each in a world of its own with both rules on (``commit_wake`` for the ``on``
-accounts, the scans paced): the wake
-endpoint unreachable; a writing instance killed with wakes and owed follow-ups in memory; the worker
+Seven delivery scenarios, each in a world of its own with the scans paced: the wake endpoint unreachable; a writing instance killed with wakes and owed follow-ups in memory; the worker
 killed with head-wait timers pending; no writing instance up while units commit; the newest-commits read
-failing; duplicate, early and late wakes.
+failing; duplicate, early and late wakes; the closing step of every upload failing once.
 
 Time. The default mode compresses what has a setting so the run fits the emulator-proofs job
 (``testing/batch_push_chain/plans.py`` lists every value): head wait 60 to 10 s, policy hold 180 to 30 s,
-serving pass every 20 to 2 s, newest-commits window 120 to 12 s, the scan pace 300 to 20 s, empty-lane
+serving pass every 20 to 2 s, newest-commits window 120 to 12 s, the scan pace 900 to 20 s, empty-lane
 back-off 10 to 2 s. ``PUSH_CHAIN_TIMINGS=production`` runs the same tests with production's
-values (about 6 minutes). In both modes the pump runs one flight and one publication at a time, because
-the emulator locks a whole collection for any transaction that queries it (see ``plans.py``).
+values. In both modes the scenario worlds start once the arms' worlds have stopped (the arms are the only
+timed comparison), so a run takes the arms plus the slowest scenario rather than the longer of the two: 129 s
+on a loaded CI runner against 98 s when the seven worlds ran beside the arms; the emulator-proofs job budget
+pays that, not a weaker comparison. A production-timing world runs the product's 900 s, except
+scenario 7, which runs 120 s so that it need not wait that long. In both modes the pump runs one
+flight and one publication at a time, because the emulator locks a whole collection for any transaction
+that queries it (see ``plans.py``). Scenario 5 parks the serving clock while the worker commits, then
+advances it one pass at a time to measure how many passes the whole-page fallback needs.
 
 Other switches: ``PUSH_CHAIN_DIR`` keeps logs, ``results.json`` and ``report.txt`` there;
 ``PUSH_CHAIN_ONLY=arms,unreachable`` runs a subset; ``PUSH_CHAIN_SPAWN=exec`` starts each instance with
@@ -60,20 +61,22 @@ Run: FIRESTORE_EMULATOR_HOST=127.0.0.1:<port> \\
      pytest -q -s tests/integration/test_batch_push_wakes_whole_chain_firestore.py
 """
 
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import threading
 import time
 import traceback
 
 import pytest
 
 from testing.batch_push_chain import collect as rows, report
-from testing.batch_push_chain.common import RULES
-from testing.batch_push_chain.plans import CLASSES, COMPRESSED, PRODUCTION
+from testing.batch_push_chain.plans import CLASSES, COMPRESSED, PRODUCTION, text_ceiling
 from testing.batch_push_chain.scenarios import QUIET, SCENARIOS, run_arms
 from testing.batch_push_chain.stack import Stack
+from utils.batch_pipeline.projection_closing_retry import RETRY_DELAYS, RETRY_JITTER
 
 pytestmark = pytest.mark.integration
 
@@ -85,6 +88,16 @@ TOLERANCE = PASS + 3.0
 # Fixed product durations no setting scales.
 WORKER_LEASE_SECONDS = 30.0
 PUMP_MAINTENANCE_SECONDS = 5.0
+# The emulator's lock timeout: what one contended transaction costs there.
+EMULATOR_LOCK_SECONDS = 2.0
+# A scenario that starts only once another one's world has stopped. Every world is a handful of processes
+# on one machine and the arms are compared on their timings, so a scenario added later takes a finished
+# one's place instead of adding to the peak load (a CI runner had none to spare: a harness call of another
+# scenario timed out when scenario 7 first ran beside all the others). The arms are the suite's only timed
+# comparison, so every scenario waits for them: beside the seven scenario worlds a class median moved by
+# more than the tolerance between two runs of the same commit (a contended transaction and a wake's
+# busy-claim retries cost seconds each on a loaded runner), which measured the machine, not the rules.
+STARTS_AFTER = {**{name: 'arms' for name in SCENARIOS}, 'closing_fails': 'unreachable'}
 
 
 @pytest.fixture(scope='module')
@@ -100,12 +113,18 @@ def runs(tmp_path_factory):
     started = time.monotonic()
     stack = Stack(root, fork=os.getenv('PUSH_CHAIN_SPAWN', 'fork') != 'exec').start()
     results: dict = {}
+    stopped = {name: threading.Event() for name in jobs}
 
     def one(name: str) -> None:
         try:
+            earlier = STARTS_AFTER.get(name)
+            if earlier in stopped:  # not selected (PUSH_CHAIN_ONLY): nothing to wait for
+                stopped[earlier].wait()
             results[name] = jobs[name](stack, TIMING)
         except Exception:
             results[name] = {'error': traceback.format_exc()}
+        finally:
+            stopped[name].set()
 
     try:
         with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
@@ -226,41 +245,48 @@ def test_each_arm_runs_the_rules_it_is_named_for(runs):
     arms = got(runs, 'arms')
     if runs['_zygote'] is not None:
         assert runs['_zygote']['threads'] == 1, 'the zygote must fork with nothing but its main thread'
-    switched = {
-        name: (arm['workers'][-1]['state']['rules'], arm['workers'][-1]['state']['pace']) for name, arm in arms.items()
+    assert {name: arm['workers'][-1]['state']['pace'] for name, arm in arms.items()} == {
+        'unpaced': False,
+        'paced': True,
     }
-    assert switched == {'baseline': ([], False), 'accounts': (sorted(RULES), False), 'new': (sorted(RULES), True)}
     for name, world in worlds(runs).items():
         for snapshot in world['instances']:
             assert snapshot is not None, f'{name}: an instance left no final state'
             assert snapshot['state']['resolver_intact'], f'{name}: the per-account resolver was replaced'
-    baseline, accounts, new = arms['baseline'], arms['accounts'], arms['new']
-    # Baseline: no wake is sent, accepted or walked, no timer is set, no wait is skipped, no scan is paced.
-    assert baseline['workers'][-1]['state']['sent']['calls'] == 0
-    assert wake_outcomes(baseline, 'received') == 0
-    assert instance_counter(baseline, 'omi_batch_projection_stock_passes_total') == 0
-    assert rows.counter(baseline['workers'][-1], 'omi_batch_pipeline_merge_wait_timer_total') == 0
-    assert all('gone_head_skip' not in unit['flags'] for unit in baseline['rows']['units'])
-    # With commit_wake: the cohort's rows travel the push path; no row of an account outside it does.
-    for arm in (accounts, new):
-        assert all('gone_head_skip' not in unit['flags'] for unit in arm['rows']['units'] if not unit['cohort'])
-        assert any('gone_head_skip' in unit['flags'] for unit in arm['rows']['units'] if unit['cohort'])
-        assert instance_counter(arm, 'omi_batch_pipeline_commit_to_text_seconds_count', path='wake', cohort='off') == 0
-        assert instance_counter(arm, 'omi_batch_pipeline_commit_to_text_seconds_count', path='wake', cohort='on') > 0
+    unpaced, paced_arm = arms['unpaced'], arms['paced']
+    for arm in (unpaced, paced_arm):
+        assert any('gone_head_skip' in unit['flags'] for unit in arm['rows']['units'])
+        assert instance_counter(arm, 'omi_batch_pipeline_commit_to_text_seconds_count', path='wake') > 0
         assert wake_outcomes(arm, 'received') == wake_outcomes(arm, 'accepted') > 0
-    # The per-account rule alone paces no scan; the scans' own rule paces both.
+    # Both scans are paced in one arm only.
     paced = 'omi_batch_projection_stock_passes_total'
     followups = 'omi_batch_pipeline_projection_followup_outcomes_total'
-    assert instance_counter(accounts, paced) == 0
-    assert instance_counter(accounts, followups, outcome='discovery_paced') == 0
-    assert instance_counter(new, paced, outcome='paced') > 0
-    assert instance_counter(new, followups, outcome='discovery_paced') > 0
+    assert instance_counter(unpaced, paced, outcome='paced') == 0
+    assert instance_counter(unpaced, followups, outcome='discovery_paced') == 0
+    assert instance_counter(paced_arm, paced, outcome='paced') > 0
+    assert instance_counter(paced_arm, followups, outcome='discovery_paced') > 0
+
+
+def test_every_row_a_sweep_wrote_is_counted_with_the_read_that_found_it(runs):
+    """The sweep-read counter is fed by the projector's own write hook, in real sweeps of every world:
+    it moves exactly once per row written on path ``sweep``, and only a paced read's rows can carry
+    ``main`` or ``finish``."""
+    problems = []
+    for name, world in worlds(runs).items():
+        by_sweep = sum(count for path, count in report.paths(world).items() if path == 'sweep')
+        counted = instance_counter(world, 'omi_batch_pipeline_sweep_writes_total')
+        if counted != by_sweep:
+            problems.append(f'{name}: {by_sweep:.0f} rows written by a sweep, {counted:.0f} counted with a read')
+    assert not problems, '\n'.join(problems)
+    assert sum(
+        instance_counter(world, 'omi_batch_pipeline_sweep_writes_total') for world in worlds(runs).values()
+    ), 'no sweep wrote a row in any world'
 
 
 # --- arms ------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize('arm', ['baseline', 'accounts', 'new'])
+@pytest.mark.parametrize('arm', ['unpaced', 'paced'])
 def test_every_unit_is_written_once_and_every_upload_closes(runs, arm):
     assert_delivered(got(runs, 'arms')[arm])
 
@@ -271,7 +297,7 @@ def test_every_arm_stores_the_same_text_per_account(runs):
         name: {owner.split('-', 2)[2]: text['segments'] for owner, text in arm['rows']['text'].items()}
         for name, arm in arms.items()
     }
-    assert counts['baseline'] == counts['accounts'] == counts['new']
+    assert counts['unpaced'] == counts['paced']
     # Not only as many lines: the same planned units, each once. (Every unit carries the same scripted
     # words, so which units are in a conversation is the whole of its text.)
     units = {
@@ -281,34 +307,42 @@ def test_every_arm_stores_the_same_text_per_account(runs):
         }
         for name, arm in arms.items()
     }
-    assert units['baseline'] == units['accounts'] == units['new']
+    assert units['unpaced'] == units['paced']
     per_account = TIMING.units_per_owner
     assert all(
         count == (TIMING.stuck_uploads if account.startswith('stuck') else per_account)
-        for account, count in counts['new'].items()
-    ), counts['new']
+        for account, count in counts['paced'].items()
+    ), counts['paced']
 
 
 def test_the_log_order_is_the_same_in_every_arm(runs):
     arms = got(runs, 'arms')
-    late = {
-        name: {
-            owner.split('-', 2)[2]: positions for owner, positions in rows.late_positions(arm['rows']['units']).items()
-        }
-        for name, arm in arms.items()
-    }
+    order = {}
     problems = []
     for name, arm in arms.items():
-        for account, positions in sorted(late[name].items()):
+        units_by_account = {}
+        for unit in arm['rows']['units']:
+            account = unit['owner'].split('-', 2)[2]
+            units_by_account.setdefault(account, []).append(unit)
+        late = rows.late_positions(arm['rows']['units'])
+        order[name] = {}
+        for account, units in sorted(units_by_account.items()):
             kind = account.split('-')[0]
+            sequence = [unit.get('log_sequence') for unit in units]
+            assert None not in sequence and len(set(sequence)) == len(units), (name, account, sequence)
+            logged = sorted(units, key=lambda unit: unit['log_sequence'])
+            positions = late[units[0]['owner']]
             if kind == 'held':
-                # The held unit returns long after the wait of the units behind it, in every arm: it alone is late.
+                # Only the held head may be overtaken. Followers retain their full log order
+                # even if the head returns between two followers in the production timings.
                 if positions != [0]:
                     problems.append(f'{name}/{account}: late units {positions}, expected the held unit only')
+                logged = [unit for unit in logged if unit['role'] != 'head']
             elif kind == 'slow' and TIMING is COMPRESSED:
                 continue  # judged below: a 10 s wait is close to the 5 s retry on a loaded machine
             elif positions:
                 problems.append(f'{name}/{account}: units {positions} were passed')
+            order[name][account] = [unit['sid'] for unit in logged]
         # A unit about to finish is never passed early: a follower of a retrying unit is never committed
         # through the gone-head skip, and if it did commit past it, it had waited out the whole head wait.
         for unit in arm['rows']['units']:
@@ -319,93 +353,68 @@ def test_the_log_order_is_the_same_in_every_arm(runs):
                 problems.append(f"{name}/{unit['sid']}: skipped the wait behind a unit that was about to return")
             if 'head_wait_bypass' in unit['flags'] and waited < TIMING.head_wait - 0.5:
                 problems.append(f"{name}/{unit['sid']}: passed its head after {waited:.1f} s, before the wait ended")
-    if TIMING is PRODUCTION:
-        assert late['baseline'] == late['accounts'] == late['new'], late
-    else:
-        same = lambda marks: {account: value for account, value in marks.items() if not account.startswith('slow')}
-        assert same(late['baseline']) == same(late['accounts']) == same(late['new'])
     assert not problems, '\n'.join(problems)
+    assert order['unpaced'] == order['paced']
 
 
-@pytest.mark.parametrize('arm', ['accounts', 'new'])
-def test_accounts_outside_the_cohort_are_served_as_in_baseline(runs, arm):
-    """Neither rule may slow anyone who is not on the push path: not the cohort's wakes on shared workers
-    and instances (``accounts``), and not the paced scans (``new``).
+def test_pacing_the_scans_slows_no_class(runs):
+    """Tolerance (``TOLERANCE``): a class median may exceed the unpaced arm's by one serving pass plus three
+    seconds.
 
-    Tolerance (``TOLERANCE``): over all such accounts, the median wait from commit to text and from text
-    to a closed upload may exceed baseline's by one serving pass plus three seconds. Bound: none of their
-    rows waits longer for its text than one stock interval plus two passes, or longer for its upload to
-    close than one follow-up interval plus two passes. Their order wait is not a scan's doing; it must
-    still be the whole head wait behind a unit that cannot arrive, as in baseline."""
-    arms = {name: world for name, world in got(runs, 'arms').items() if name in ('baseline', arm)}
-    off = {name: report.cell(world['rows']['units'], None, False) for name, world in arms.items()}
-    problems = []
-    for label, start, end in (
-        ('committed to written', 'committed_at', 'written_at'),
-        ('written to closed', 'written_at', 'closed_at'),
-    ):
-        before, after = report.median(off['baseline'], start, end), report.median(off[arm], start, end)
-        if after > before + TOLERANCE:
-            problems.append(f'{label}: median {after:.2f} s in the {arm} arm, {before:.2f} s in baseline')
-    written = report.largest(off[arm], 'committed_at', 'written_at')
-    closed = report.largest(off[arm], 'written_at', 'closed_at')
-    if written > TIMING.stock_interval + 2 * PASS + 2:
-        problems.append(f'a row waited {written:.1f} s for its text, past the stock interval')
-    if closed > TIMING.followup_interval + 2 * PASS + 2:
-        problems.append(f'an upload waited {closed:.1f} s to close, past the follow-up interval')
-    for name, world in arms.items():
-        for kind in ('dead', 'aged'):
-            for admitted in (True, False) if name == 'baseline' else (False,):
-                for unit in report.cell(world['rows']['units'], kind, admitted):
-                    waited = unit['committed_at'] - unit['ready_at']
-                    if 'head_wait_bypass' not in unit['flags'] or waited < TIMING.head_wait - 0.5:
-                        problems.append(f"{name}/{unit['sid']}: committed after {waited:.1f} s with {unit['flags']}")
-    assert not problems, '\n'.join(problems)
-
-
-@pytest.mark.parametrize('arm', ['accounts', 'new'])
-def test_cohort_accounts_are_not_slower_than_baseline_in_any_class(runs, arm):
-    """Tolerance (``TOLERANCE``): a class median may exceed baseline's by one serving pass plus three seconds."""
+    Compressed, a row may be written by a paced read itself, so every span that ends at the write measures
+    the pace. Those spans are judged against the pace instead, at the end of this test."""
     arms = got(runs, 'arms')
+    before_units, after_units = arms['unpaced']['rows']['units'], arms['paced']['rows']['units']
     problems = []
     for kind in CLASSES:
-        before = report.cell(arms['baseline']['rows']['units'], kind, True)
-        after = report.cell(arms[arm]['rows']['units'], kind, True)
-        stages = [
-            ('committed to written', 'committed_at', 'written_at'),
-            ('written to closed', 'written_at', 'closed_at'),
-        ]
+        before, after = report.cell(before_units, kind), report.cell(after_units, kind)
+        stages = [('written to closed', 'written_at', 'closed_at')]
         if kind != 'slow' or TIMING is PRODUCTION:
             # Compressed, the order wait of the slow class is the scripted retry (5 s) against a 10 s head
             # wait on a loaded machine, in either arm: it is reported, not compared.
-            stages += [
-                ('result ready to committed', 'ready_at', 'committed_at'),
-                ('result ready to written', 'ready_at', 'written_at'),
-            ]
+            stages.append(('result ready to committed', 'ready_at', 'committed_at'))
+        if TIMING is PRODUCTION:
+            # The wake must carry the rows before the 900 s pace.
+            stages.append(('committed to written', 'committed_at', 'written_at'))
         for label, start, end in stages:
             was, now = report.median(before, start, end), report.median(after, start, end)
             if now > was + TOLERANCE:
-                problems.append(f'{kind}: {label}, median {now:.2f} s in the {arm} arm, {was:.2f} s in baseline')
-    # Where the unit ahead cannot arrive in time, the wait is gone for the cohort and unchanged without the rules.
-    for kind in ('dead', 'aged', 'held'):
-        was = report.median(
-            report.cell(arms['baseline']['rows']['units'], kind, True, followers=True), 'ready_at', 'committed_at'
-        )
-        now = report.median(
-            report.cell(arms[arm]['rows']['units'], kind, True, followers=True), 'ready_at', 'committed_at'
-        )
-        if was < TIMING.head_wait - 1 or now > max(3.0, TIMING.head_wait / 10):
-            problems.append(f'{kind}: order wait {was:.2f} s in baseline, {now:.2f} s for the cohort')
+                problems.append(f'{kind}: {label}, median {now:.2f} s paced, {was:.2f} s unpaced')
     assert not problems, '\n'.join(problems)
+    if TIMING is not PRODUCTION:
+        # What a row the paces found costs: one interval is the longest it waits for the read that takes
+        # it (the newest-commits read is never paced, so a commit inside its window is found by the next
+        # pass and an older one by the interval's next lap), and two passes and one contended transaction
+        # cover the write. A wake-carried row is a second or two.
+        bound = max(TIMING.stock_interval, TIMING.recent_window) + 2 * PASS + EMULATOR_LOCK_SECONDS
+        waited = rows.spans(after_units, 'committed_at', 'written_at')
+        assert waited, 'no row carries both a commit and a write'
+        assert max(waited) <= bound, f'a row waited {max(waited):.1f} s for its text, past the pace'
 
 
-def test_with_the_scans_paced_the_writing_instances_read_no_more_per_unit_than_in_baseline(runs):
-    """The per-account rule alone adds the wake walks' reads and removes none (reported, not judged)."""
+@pytest.mark.parametrize('arm', ['unpaced', 'paced'])
+def test_no_unit_waits_behind_one_that_cannot_arrive(runs, arm):
+    units = got(runs, 'arms')[arm]['rows']['units']
+    # The follower still pays the emulator's lock, contended on a loaded runner: allow three of those.
+    for kind in ('dead', 'aged', 'held'):
+        waited = report.median(report.cell(units, kind, followers=True), 'ready_at', 'committed_at')
+        assert waited <= max(3.0, 3 * EMULATOR_LOCK_SECONDS), f'{kind}: order wait {waited:.2f} s'
+    # The class exists to prove the skip, not only a median: a median can hide one follower that waited and
+    # one that did not. The follower admitted behind its head commits without the head wait. (Later held
+    # followers are not gated: in the production timings their head's remaining hold can be shorter than its
+    # head wait by the time they are ready, and the skip is then correctly declined.)
+    gated = [unit for unit in report.cell(units, 'held', followers=True) if unit['gated']]
+    assert gated, 'the arm has no held follower admitted behind its head'
+    kept = [unit['sid'] for unit in gated if 'gone_head_skip' not in (unit.get('flags') or [])]
+    assert not kept, f'{arm}: held followers that kept the head wait: {kept}'
+
+
+def test_with_the_scans_paced_the_writing_instances_read_no_more_per_unit(runs):
     arms = got(runs, 'arms')
-    units = len(arms['new']['rows']['units'])
-    baseline, new = (sum(arms[name]['reads'].values()) / units for name in ('baseline', 'new'))
-    assert baseline > 0 and new > 0
-    assert new <= baseline, f'{new:.1f} reads per unit in the new arm, {baseline:.1f} in baseline'
+    units = len(arms['paced']['rows']['units'])
+    unpaced, paced = (sum(arms[name]['reads'].values()) / units for name in ('unpaced', 'paced'))
+    assert unpaced > 0 and paced > 0
+    assert paced <= unpaced, f'{paced:.1f} reads per unit paced, {unpaced:.1f} unpaced'
 
 
 def test_nothing_is_left_in_memory_once_everything_is_delivered(runs):
@@ -436,7 +445,9 @@ def test_nothing_is_left_in_memory_once_everything_is_delivered(runs):
 
 
 def test_1_the_wake_endpoint_is_unreachable_for_the_whole_run(runs):
-    """Bound: every row is written within one stock interval plus two passes of its commit."""
+    """Bound: every row is written within the stock path of ``plans.text_ceiling`` of its commit, which
+    adds the newest-commits window a row the newest read missed waits out before the paced stock scan
+    carries it (the wake that would have been a hint is never sent, so every row is a scan's)."""
     result = got(runs, 'unreachable')
     assert_delivered(result)
     worker = result['workers'][-1]['state']
@@ -444,8 +455,8 @@ def test_1_the_wake_endpoint_is_unreachable_for_the_whole_run(runs):
     assert 'sent' not in worker['wake_sender'] and worker['wake_sender']['send_failed'] > 0
     assert wake_outcomes(result, 'received') == 0
     assert instance_counter(result, 'omi_batch_projection_stock_passes_total', outcome='paced') > 0
-    assert not any(path.startswith('wake/') for path in report.paths(result))
-    bound = TIMING.stock_interval + 2 * PASS + 3
+    assert not report.paths(result).get('wake')
+    bound = text_ceiling(result['plan'], TIMING)
     assert max(spans(result['rows']['units'], 'committed_at', 'written_at')) <= bound
 
 
@@ -505,10 +516,7 @@ def test_4_no_writing_instance_is_up_while_units_commit(runs):
 
 
 def test_5_the_newest_commits_read_fails_and_every_pass_falls_back_to_a_whole_page(runs):
-    """Bound: every row is written within five passes of its commit, well inside the scan pace: it is found
-    by the whole-page fallback of the next passes, not by waiting for a paced read. (Three passes is the
-    usual case; two more allow for a contended transaction, which costs the emulator's 2 s lock timeout, on a
-    loaded machine.)"""
+    """Every row committed at clock zero is written by the whole-page fallback before the stock is due."""
     result = got(runs, 'newest_fails')
     assert_delivered(result)
     for snapshot in result['instances']:
@@ -519,7 +527,9 @@ def test_5_the_newest_commits_read_fails_and_every_pass_falls_back_to_a_whole_pa
     assert wake_outcomes(result, 'received') == 0
     bound = 5 * PASS + 6
     assert bound < TIMING.stock_interval
-    assert max(spans(result['rows']['units'], 'committed_at', 'written_at')) <= bound
+    written = result['written_at_pass']
+    assert set(written) == {unit['sid'] for unit in result['rows']['units']}
+    assert max(written.values()) <= bound, written
 
 
 def test_6_duplicate_early_and_late_wakes_write_each_row_once(runs):
@@ -527,12 +537,88 @@ def test_6_duplicate_early_and_late_wakes_write_each_row_once(runs):
     transaction; whatever each of them did, every row is in its conversation once."""
     result = got(runs, 'duplicates')
     assert_delivered(result)
-    posted, admitted = result['wakes_posted'], result['admitted_accounts']
+    posted, accounts = result['wakes_posted'], result['accounts']
     for phase, counts in posted.items():
-        # Every call named every account; only the cohort's are accepted.
-        assert counts['calls'] > 0 and counts['accepted'] == counts['calls'] * admitted, (phase, counts)
+        # Every attempt named every account. A call the route did not
+        # acknowledge is a hint the product's sender would have dropped too, so it is counted as lost
+        # rather than failing the run; every attempt is still counted, and a phase the route never
+        # answered fails here instead of passing as if its wakes had made the duplicates.
+        assert counts['calls'] > 0, (phase, counts)
+        assert counts['acked'] + counts['lost'] == counts['calls'], (phase, counts)
+        assert counts['acked'] > 0, (phase, counts)
+        assert counts['accepted'] == counts['acked'] * accounts, (phase, counts)
     units = len(result['rows']['units'])
     assert wake_outcomes(result, 'accepted') >= 3 * units, 'too few wakes to call them duplicates'
     assert wake_outcomes(result, 'walk_empty') > 0, 'no wake found its row already written'
     # The late wakes changed nothing: the same lines, the same content revision of every conversation.
     assert result['text_before_late_wakes'] == result['rows']['text']
+
+
+def test_7_the_closing_step_fails_once_for_every_upload_while_the_scans_are_paced(runs):
+    """Each upload's first closing attempt fails (an injected fault in the closing step, after the text
+    is written). One writing instance, so only its own next attempt can close the upload.
+    Discovery can see a persisted receipt before a walk hands over its hint. Drop one unit's
+    hints to exercise that ordering and use the actual first-close source for every unit.
+
+    Bound, units whose first close is owed or targeted: close within the first retry delay stretched by its whole
+    jitter, plus three contended transactions on the emulator, two serving passes of a loaded machine and
+    three seconds. That is below the scan pace in both timing modes: no paced read is involved, which the
+    attempt counts by source below state exactly.
+
+    All other attempts close through discovery. Allow one paced read for the first attempt if it
+    was discovered, and bound recovery from the injected failure by the scan backoff plus one pace."""
+    result = got(runs, 'closing_fails')
+    assert_delivered(result)
+    units = result['rows']['units']
+    assert len(units) == 8
+    assert len(result['instances']) == 1
+    state = result['instances'][0]['state']
+    first_failures, closed_by = state['first_close_failures'], state['closed_by']
+    unit_ids = {unit['sid'] for unit in units}
+    assert set(first_failures) == set(closed_by) == unit_ids, 'every upload must fail once and then close'
+    first_sources = Counter(attempt['source'] for attempt in first_failures.values())
+    walk_sources = {'owed', 'targeted'}
+    assert set(first_sources) <= walk_sources | {'discovered'}
+    forced_unit = result['discovery_unit']
+    assert first_failures[forced_unit]['source'] == 'discovered'
+    assert closed_by[forced_unit] == 'discovered'
+    retried = {unit['sid'] for unit in units if first_failures[unit['sid']]['source'] in walk_sources}
+    assert retried, 'a walk-initiated case must exercise the retry'
+    assert closed_by == {sid: 'retried' if sid in retried else 'discovered' for sid in unit_ids}
+    retries = lambda outcome: instance_counter(
+        result, 'omi_batch_pipeline_projection_closing_retry_total', outcome=outcome
+    )
+    attempts = lambda outcome, source: instance_counter(
+        result, 'omi_batch_pipeline_projection_followup_outcomes_by_source_total', outcome=outcome, source=source
+    )
+    closed = lambda source: instance_counter(result, 'omi_batch_pipeline_text_to_closed_seconds_count', source=source)
+    for source, count in first_sources.items():
+        assert attempts('retry', source) >= count, (source, first_sources)
+    assert retries('scheduled') >= len(retried) and retries('fired') >= len(retried)
+    assert attempts('completed', 'retried') == closed('retried') == len(retried)
+    assert not retries('exhausted') and not retries('dropped_full') and not retries('owner_unknown')
+    assert attempts('completed', 'discovered') == closed('discovered') == len(unit_ids - retried)
+    assert closed('owed') == closed('targeted') == 0
+    assert instance_counter(result, 'omi_batch_pipeline_projection_followup_outcomes_total', outcome='discovery_paced')
+    pace, backoff = result['pace_seconds'], result['backoff_seconds']
+    quick = RETRY_DELAYS[0] * (1 + RETRY_JITTER) + 3 * EMULATOR_LOCK_SECONDS + 2 * PASS + 3
+    assert quick < pace
+    for unit in units:
+        sid = unit['sid']
+        failed = first_failures[sid]
+        if sid in retried:
+            assert unit['closed_at'] - unit['written_at'] <= quick, sid
+        else:
+            assert failed['at'] - unit['written_at'] <= pace + 2 * PASS + 5, sid
+            assert unit['closed_at'] - failed['at'] <= backoff + pace + 2 * PASS + 5, sid
+    # Every row the sweep wrote itself is counted with the read that found it. Which read found one varies
+    # between runs, and must: a new process reads the stock (the main cursor and the finish page) on its
+    # first pass whatever the pace, and again every pace interval, while the newest-commits read runs on
+    # every pass. A row a stock pass offers is counted ``main`` or ``finish`` (unit test
+    # ``test_the_sweep_names_the_read_that_found_each_row_it_writes``), so this world may carry those writes
+    # as well as ``newest`` ones; that no upload waited for one is the bounds and close sources above. How
+    # many rows the sweep writes at all also varies: an owner the
+    # sweep handed to the drain is the drain's from then on.
+    writes = lambda **labels: instance_counter(result, 'omi_batch_pipeline_sweep_writes_total', **labels)
+    by_sweep = sum(count for path, count in report.paths(result).items() if path == 'sweep')
+    assert writes(read='newest') + writes(read='main') + writes(read='finish') == by_sweep

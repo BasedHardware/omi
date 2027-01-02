@@ -22,6 +22,12 @@ class $AssetsAgentLogosGen {
   AssetGenImage get claude =>
       const AssetGenImage('assets/agent_logos/claude.png');
 
+  /// File path: assets/agent_logos/dot.png
+  AssetGenImage get dot => const AssetGenImage('assets/agent_logos/dot.png');
+
+  /// File path: assets/agent_logos/duet.png
+  AssetGenImage get duet => const AssetGenImage('assets/agent_logos/duet.png');
+
   /// File path: assets/agent_logos/grok_bot.png
   AssetGenImage get grokBot =>
       const AssetGenImage('assets/agent_logos/grok_bot.png');
@@ -45,8 +51,18 @@ class $AssetsAgentLogosGen {
       const AssetGenImage('assets/agent_logos/openclaw.png');
 
   /// List of all assets
-  List<AssetGenImage> get values =>
-      [chatgpt, claude, grokBot, hermes, instinct, muse, omi, openclaw];
+  List<AssetGenImage> get values => [
+        chatgpt,
+        claude,
+        dot,
+        duet,
+        grokBot,
+        hermes,
+        instinct,
+        muse,
+        omi,
+        openclaw
+      ];
 }
 
 class $AssetsCompetitorLogosGen {
@@ -62,25 +78,6 @@ class $AssetsCompetitorLogosGen {
 
 class $AssetsImagesGen {
   const $AssetsImagesGen();
-
-  /// File path: assets/images/1.mov
-  String get a1 => 'assets/images/1.mov';
-
-  /// File path: assets/images/2.mov
-  String get a2 => 'assets/images/2.mov';
-
-  /// File path: assets/images/3.mov
-  String get a3 => 'assets/images/3.mov';
-
-  /// File path: assets/images/4.mov
-  String get a4 => 'assets/images/4.mov';
-
-  /// File path: assets/images/5.mov
-  String get a5 => 'assets/images/5.mov';
-
-  /// File path: assets/images/Logo Text White.png
-  AssetGenImage get logoTextWhite =>
-      const AssetGenImage('assets/images/Logo Text White.png');
 
   /// File path: assets/images/ai_magic.svg
   String get aiMagic => 'assets/images/ai_magic.svg';
@@ -116,23 +113,9 @@ class $AssetsImagesGen {
   AssetGenImage get calendarLogo =>
       const AssetGenImage('assets/images/calendar_logo.png');
 
-  /// File path: assets/images/checkbox.svg
-  String get checkbox => 'assets/images/checkbox.svg';
-
-  /// File path: assets/images/clone.png
-  AssetGenImage get clone => const AssetGenImage('assets/images/clone.png');
-
   /// File path: assets/images/email_logo.png
   AssetGenImage get emailLogo =>
       const AssetGenImage('assets/images/email_logo.png');
-
-  /// File path: assets/images/emotional_feedback_1.png
-  AssetGenImage get emotionalFeedback1 =>
-      const AssetGenImage('assets/images/emotional_feedback_1.png');
-
-  /// File path: assets/images/facebook_logo.png
-  AssetGenImage get facebookLogo =>
-      const AssetGenImage('assets/images/facebook_logo.png');
 
   /// File path: assets/images/fieldy.webp
   AssetGenImage get fieldy => const AssetGenImage('assets/images/fieldy.webp');
@@ -145,25 +128,9 @@ class $AssetsImagesGen {
   AssetGenImage get googleLogo =>
       const AssetGenImage('assets/images/google_logo.png');
 
-  /// File path: assets/images/gradient_card.png
-  AssetGenImage get gradientCard =>
-      const AssetGenImage('assets/images/gradient_card.png');
-
   /// File path: assets/images/herologo.png
   AssetGenImage get herologo =>
       const AssetGenImage('assets/images/herologo.png');
-
-  /// File path: assets/images/ic_chart.svg
-  String get icChart => 'assets/images/ic_chart.svg';
-
-  /// File path: assets/images/ic_clone_chat.svg
-  String get icCloneChat => 'assets/images/ic_clone_chat.svg';
-
-  /// File path: assets/images/ic_clone_plus.svg
-  String get icClonePlus => 'assets/images/ic_clone_plus.svg';
-
-  /// File path: assets/images/ic_dollar.svg
-  String get icDollar => 'assets/images/ic_dollar.svg';
 
   /// File path: assets/images/imessage_logo.svg
   String get imessageLogo => 'assets/images/imessage_logo.svg';
@@ -172,47 +139,16 @@ class $AssetsImagesGen {
   AssetGenImage get instagramLogo =>
       const AssetGenImage('assets/images/instagram_logo.png');
 
-  /// File path: assets/images/instruction_1.png
-  AssetGenImage get instruction1 =>
-      const AssetGenImage('assets/images/instruction_1.png');
-
-  /// File path: assets/images/instruction_2.png
-  AssetGenImage get instruction2 =>
-      const AssetGenImage('assets/images/instruction_2.png');
-
-  /// File path: assets/images/instruction_3.png
-  AssetGenImage get instruction3 =>
-      const AssetGenImage('assets/images/instruction_3.png');
-
   /// File path: assets/images/limitless.png
   AssetGenImage get limitless =>
       const AssetGenImage('assets/images/limitless.png');
-
-  /// File path: assets/images/link_icon.svg
-  String get linkIcon => 'assets/images/link_icon.svg';
-
-  /// File path: assets/images/linkedin_logo.png
-  AssetGenImage get linkedinLogo =>
-      const AssetGenImage('assets/images/linkedin_logo.png');
 
   /// File path: assets/images/logo_transparent.png
   AssetGenImage get logoTransparent =>
       const AssetGenImage('assets/images/logo_transparent.png');
 
-  /// File path: assets/images/logo_transparent_v2.png
-  AssetGenImage get logoTransparentV2 =>
-      const AssetGenImage('assets/images/logo_transparent_v2.png');
-
   /// File path: assets/images/neo_one.webp
   AssetGenImage get neoOne => const AssetGenImage('assets/images/neo_one.webp');
-
-  /// File path: assets/images/new_background.png
-  AssetGenImage get newBackground =>
-      const AssetGenImage('assets/images/new_background.png');
-
-  /// File path: assets/images/notion_logo.png
-  AssetGenImage get notionLogo =>
-      const AssetGenImage('assets/images/notion_logo.png');
 
   /// File path: assets/images/omi-devkit-without-rope.png
   AssetGenImage get omiDevkitWithoutRope =>
@@ -225,14 +161,6 @@ class $AssetsImagesGen {
   /// File path: assets/images/omi-with-rope-no-padding.webp
   AssetGenImage get omiWithRopeNoPadding =>
       const AssetGenImage('assets/images/omi-with-rope-no-padding.webp');
-
-  /// File path: assets/images/omi-with-rope.webp
-  AssetGenImage get omiWithRope =>
-      const AssetGenImage('assets/images/omi-with-rope.webp');
-
-  /// File path: assets/images/omi-without-rope-green-charging.webp
-  AssetGenImage get omiWithoutRopeGreenCharging =>
-      const AssetGenImage('assets/images/omi-without-rope-green-charging.webp');
 
   /// File path: assets/images/omi-without-rope-red.webp
   AssetGenImage get omiWithoutRopeRed =>
@@ -262,21 +190,6 @@ class $AssetsImagesGen {
   AssetGenImage get onboardingBg4 =>
       const AssetGenImage('assets/images/onboarding-bg-4.webp');
 
-  /// File path: assets/images/onboarding-bg-5-1.webp
-  AssetGenImage get onboardingBg51 =>
-      const AssetGenImage('assets/images/onboarding-bg-5-1.webp');
-
-  /// File path: assets/images/onboarding-bg-5-2.webp
-  AssetGenImage get onboardingBg52 =>
-      const AssetGenImage('assets/images/onboarding-bg-5-2.webp');
-
-  /// File path: assets/images/onboarding-bg-6.webp
-  AssetGenImage get onboardingBg6 =>
-      const AssetGenImage('assets/images/onboarding-bg-6.webp');
-
-  /// File path: assets/images/onboarding.mp4
-  String get onboarding => 'assets/images/onboarding.mp4';
-
   /// File path: assets/images/plaud_note_pin.webp
   AssetGenImage get plaudNotePin =>
       const AssetGenImage('assets/images/plaud_note_pin.webp');
@@ -284,14 +197,6 @@ class $AssetsImagesGen {
   /// File path: assets/images/rayban_meta.png
   AssetGenImage get raybanMeta =>
       const AssetGenImage('assets/images/rayban_meta.png');
-
-  /// File path: assets/images/recording_green_circle_icon.png
-  AssetGenImage get recordingGreenCircleIcon =>
-      const AssetGenImage('assets/images/recording_green_circle_icon.png');
-
-  /// File path: assets/images/slack_logo.png
-  AssetGenImage get slackLogo =>
-      const AssetGenImage('assets/images/slack_logo.png');
 
   /// File path: assets/images/speaker_0_icon.png
   AssetGenImage get speaker0Icon =>
@@ -308,9 +213,6 @@ class $AssetsImagesGen {
   AssetGenImage get splashIcon =>
       const AssetGenImage('assets/images/splash_icon.png');
 
-  /// File path: assets/images/stars.png
-  AssetGenImage get stars => const AssetGenImage('assets/images/stars.png');
-
   /// File path: assets/images/stripe_logo.svg
   String get stripeLogo => 'assets/images/stripe_logo.svg';
 
@@ -322,25 +224,8 @@ class $AssetsImagesGen {
   AssetGenImage get whatsappLogo =>
       const AssetGenImage('assets/images/whatsapp_logo.png');
 
-  /// File path: assets/images/x_logo.png
-  AssetGenImage get xLogo => const AssetGenImage('assets/images/x_logo.png');
-
-  /// File path: assets/images/x_logo_mini.png
-  AssetGenImage get xLogoMini =>
-      const AssetGenImage('assets/images/x_logo_mini.png');
-
-  /// File path: assets/images/youtube_logo.png
-  AssetGenImage get youtubeLogo =>
-      const AssetGenImage('assets/images/youtube_logo.png');
-
   /// List of all assets
   List<dynamic> get values => [
-        a1,
-        a2,
-        a3,
-        a4,
-        a5,
-        logoTextWhite,
         aiMagic,
         appLauncherIcon,
         appleRemindersLogo,
@@ -350,38 +235,19 @@ class $AssetsImagesGen {
         beeDevice,
         blob,
         calendarLogo,
-        checkbox,
-        clone,
         emailLogo,
-        emotionalFeedback1,
-        facebookLogo,
         fieldy,
         friendPendant,
         googleLogo,
-        gradientCard,
         herologo,
-        icChart,
-        icCloneChat,
-        icClonePlus,
-        icDollar,
         imessageLogo,
         instagramLogo,
-        instruction1,
-        instruction2,
-        instruction3,
         limitless,
-        linkIcon,
-        linkedinLogo,
         logoTransparent,
-        logoTransparentV2,
         neoOne,
-        newBackground,
-        notionLogo,
         omiDevkitWithoutRope,
         omiGlass,
         omiWithRopeNoPadding,
-        omiWithRope,
-        omiWithoutRopeGreenCharging,
         omiWithoutRopeRed,
         omiWithoutRopeTurnedOff,
         omiWithoutRope,
@@ -389,25 +255,15 @@ class $AssetsImagesGen {
         onboardingBg2,
         onboardingBg3,
         onboardingBg4,
-        onboardingBg51,
-        onboardingBg52,
-        onboardingBg6,
-        onboarding,
         plaudNotePin,
         raybanMeta,
-        recordingGreenCircleIcon,
-        slackLogo,
         speaker0Icon,
         speaker1Icon,
         splash,
         splashIcon,
-        stars,
         stripeLogo,
         telegramLogo,
-        whatsappLogo,
-        xLogo,
-        xLogoMini,
-        youtubeLogo
+        whatsappLogo
       ];
 }
 
@@ -493,14 +349,165 @@ class $AssetsModelsGen {
   List<String> get values => [sileroVad];
 }
 
-class $AssetsTestGen {
-  const $AssetsTestGen();
+class $AssetsOnboardingGen {
+  const $AssetsOnboardingGen();
 
-  /// File path: assets/test/tts_progressive_probe.mp3
-  String get ttsProgressiveProbe => 'assets/test/tts_progressive_probe.mp3';
+  /// File path: assets/onboarding/aura.webp
+  AssetGenImage get aura => const AssetGenImage('assets/onboarding/aura.webp');
+
+  /// File path: assets/onboarding/battery-charging.svg
+  String get batteryCharging => 'assets/onboarding/battery-charging.svg';
+
+  /// File path: assets/onboarding/bell.svg
+  String get bell => 'assets/onboarding/bell.svg';
+
+  /// File path: assets/onboarding/bluetooth.svg
+  String get bluetooth => 'assets/onboarding/bluetooth.svg';
+
+  /// File path: assets/onboarding/book-open.svg
+  String get bookOpen => 'assets/onboarding/book-open.svg';
+
+  /// File path: assets/onboarding/brain.svg
+  String get brain => 'assets/onboarding/brain.svg';
+
+  /// File path: assets/onboarding/briefcase.svg
+  String get briefcase => 'assets/onboarding/briefcase.svg';
+
+  /// File path: assets/onboarding/calendar.svg
+  String get calendar => 'assets/onboarding/calendar.svg';
+
+  /// File path: assets/onboarding/check.svg
+  String get check => 'assets/onboarding/check.svg';
+
+  /// File path: assets/onboarding/chevron-right.svg
+  String get chevronRight => 'assets/onboarding/chevron-right.svg';
+
+  /// File path: assets/onboarding/circle-stop.svg
+  String get circleStop => 'assets/onboarding/circle-stop.svg';
+
+  /// File path: assets/onboarding/code.svg
+  String get code => 'assets/onboarding/code.svg';
+
+  /// File path: assets/onboarding/credit-card.svg
+  String get creditCard => 'assets/onboarding/credit-card.svg';
+
+  /// File path: assets/onboarding/globe.svg
+  String get globe => 'assets/onboarding/globe.svg';
+
+  /// File path: assets/onboarding/graduation-cap.svg
+  String get graduationCap => 'assets/onboarding/graduation-cap.svg';
+
+  /// File path: assets/onboarding/headphones.svg
+  String get headphones => 'assets/onboarding/headphones.svg';
+
+  /// File path: assets/onboarding/laptop.svg
+  String get laptop => 'assets/onboarding/laptop.svg';
+
+  /// File path: assets/onboarding/list-checks.svg
+  String get listChecks => 'assets/onboarding/list-checks.svg';
+
+  /// File path: assets/onboarding/lock.svg
+  String get lock => 'assets/onboarding/lock.svg';
+
+  /// File path: assets/onboarding/log-out.svg
+  String get logOut => 'assets/onboarding/log-out.svg';
+
+  /// File path: assets/onboarding/map-pin.svg
+  String get mapPin => 'assets/onboarding/map-pin.svg';
+
+  /// File path: assets/onboarding/message-circle.svg
+  String get messageCircle => 'assets/onboarding/message-circle.svg';
+
+  /// File path: assets/onboarding/mic-off.svg
+  String get micOff => 'assets/onboarding/mic-off.svg';
+
+  /// File path: assets/onboarding/play.svg
+  String get play => 'assets/onboarding/play.svg';
+
+  /// File path: assets/onboarding/plus.svg
+  String get plus => 'assets/onboarding/plus.svg';
+
+  /// File path: assets/onboarding/pointer.svg
+  String get pointer => 'assets/onboarding/pointer.svg';
+
+  /// File path: assets/onboarding/rocket.svg
+  String get rocket => 'assets/onboarding/rocket.svg';
+
+  /// File path: assets/onboarding/shield-check.svg
+  String get shieldCheck => 'assets/onboarding/shield-check.svg';
+
+  /// File path: assets/onboarding/signin.webp
+  AssetGenImage get signin =>
+      const AssetGenImage('assets/onboarding/signin.webp');
+
+  /// File path: assets/onboarding/smartphone.svg
+  String get smartphone => 'assets/onboarding/smartphone.svg';
+
+  /// File path: assets/onboarding/star.svg
+  String get star => 'assets/onboarding/star.svg';
+
+  /// File path: assets/onboarding/trash-2.svg
+  String get trash2 => 'assets/onboarding/trash-2.svg';
+
+  /// File path: assets/onboarding/trending-up.svg
+  String get trendingUp => 'assets/onboarding/trending-up.svg';
+
+  /// File path: assets/onboarding/truck.svg
+  String get truck => 'assets/onboarding/truck.svg';
+
+  /// File path: assets/onboarding/users.svg
+  String get users => 'assets/onboarding/users.svg';
+
+  /// File path: assets/onboarding/volume-2.svg
+  String get volume2 => 'assets/onboarding/volume-2.svg';
+
+  /// File path: assets/onboarding/volume-x.svg
+  String get volumeX => 'assets/onboarding/volume-x.svg';
+
+  /// File path: assets/onboarding/x.svg
+  String get x => 'assets/onboarding/x.svg';
 
   /// List of all assets
-  List<String> get values => [ttsProgressiveProbe];
+  List<dynamic> get values => [
+        aura,
+        batteryCharging,
+        bell,
+        bluetooth,
+        bookOpen,
+        brain,
+        briefcase,
+        calendar,
+        check,
+        chevronRight,
+        circleStop,
+        code,
+        creditCard,
+        globe,
+        graduationCap,
+        headphones,
+        laptop,
+        listChecks,
+        lock,
+        logOut,
+        mapPin,
+        messageCircle,
+        micOff,
+        play,
+        plus,
+        pointer,
+        rocket,
+        shieldCheck,
+        signin,
+        smartphone,
+        star,
+        trash2,
+        trendingUp,
+        truck,
+        users,
+        volume2,
+        volumeX,
+        x
+      ];
 }
 
 abstract final class Assets {
@@ -511,7 +518,7 @@ abstract final class Assets {
   static const $AssetsIntegrationAppLogosGen integrationAppLogos =
       $AssetsIntegrationAppLogosGen();
   static const $AssetsModelsGen models = $AssetsModelsGen();
-  static const $AssetsTestGen test = $AssetsTestGen();
+  static const $AssetsOnboardingGen onboarding = $AssetsOnboardingGen();
   static const String shorebird = 'shorebird.yaml';
 
   /// List of all assets

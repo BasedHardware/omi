@@ -12,10 +12,14 @@ const api = vi.hoisted(() => ({
   getCustomerPortal: vi.fn(),
 }));
 
-const selected = vi.hoisted(() => vi.fn());
+const { selected, checkoutOpened } = vi.hoisted(() => ({
+  selected: vi.fn(),
+  checkoutOpened: vi.fn(),
+}));
 vi.mock('@/lib/api', () => api);
 vi.mock('@/lib/analytics/subscriptionFunnel', () => ({
   trackPaywallOpened: vi.fn(),
+  trackCheckoutOpened: checkoutOpened,
   trackUpgradePlanSelected: selected,
   trackUpgradeSucceeded: vi.fn(),
 }));
@@ -29,6 +33,7 @@ import {
 beforeEach(() => {
   Object.values(api).forEach((fn) => fn.mockReset());
   selected.mockClear();
+  checkoutOpened.mockClear();
   vi.stubGlobal('open', vi.fn());
   window.localStorage.clear();
 });
@@ -145,6 +150,7 @@ describe('StorefrontPanel purchase routing', () => {
       await screen.findByRole('radio', { name: 'Yearly · 2 months free' }),
     ).toHaveAttribute('aria-checked', 'true');
     expect(selected.mock.calls).toEqual([['plus', 'year', 'web_plans']]);
+    expect(checkoutOpened).not.toHaveBeenCalled();
     fireEvent.focus(window);
     expect(onUpdate).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Get Plus' }));
@@ -158,6 +164,7 @@ describe('StorefrontPanel purchase routing', () => {
       ['plus', 'year', 'web_plans'],
     ]);
     await waitFor(() => expect(screen.queryByText(CHECKOUT_POPUP_BLOCKED)).toBeNull());
+    expect(checkoutOpened.mock.calls).toEqual([['plus', 'year', 'web_plans']]);
     expect(checkout.opener).toBeNull();
     fireEvent.focus(window);
     expect(onUpdate).toHaveBeenCalledTimes(1);
@@ -297,11 +304,17 @@ describe('BudgetUpsellBanner', () => {
       'https://checkout.stripe.test/pro',
       '_blank',
     );
+    fireEvent.change(screen.getByRole('textbox', { name: /Promotion code/ }), {
+      target: { value: 'ANNUAL-GIFT' },
+    });
     // The yearly chip offers the annual Omi Pro price too.
     fireEvent.click(screen.getByRole('radio', { name: 'Yearly · 3 months free' }));
     fireEvent.click(within(card).getByRole('button', { name: 'Get Unlimited' }));
     await waitFor(() =>
-      expect(api.createCheckoutSession).toHaveBeenCalledWith('price_omi_pro_year'),
+      expect(api.createCheckoutSession).toHaveBeenCalledWith(
+        'price_omi_pro_year',
+        'ANNUAL-GIFT',
+      ),
     );
   });
 });

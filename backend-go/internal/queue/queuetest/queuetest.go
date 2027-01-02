@@ -12,6 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pgtest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/internal/testguard"
 )
 
 const (
@@ -47,18 +48,39 @@ type Harness struct {
 // Open creates the test's database and opens a migrated store declaring kinds.
 func Open(tb testing.TB, policy queue.Config, kinds ...queue.Kind) *Harness {
 	tb.Helper()
+	return open(tb, pgtest.New(tb), (*queue.Store).Migrate, policy, kinds)
+}
+
+// OpenCopy is Open on a new copy of template, whose build ran the queue's migrations.
+func OpenCopy(tb testing.TB, template *pgtest.Template, policy queue.Config, kinds ...queue.Kind) *Harness {
+	tb.Helper()
+	return open(tb, template.New(tb), (*queue.Store).Ready, policy, kinds)
+}
+
+func open(tb testing.TB, url string, prepare func(*queue.Store, context.Context) error, policy queue.Config, kinds []queue.Kind) *Harness {
+	tb.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	url := pgtest.New(tb)
 	store, err := queue.Open(ctx, url, policy, kinds, nil, clock.System{})
 	if err != nil {
 		tb.Fatalf("open queue: %v", err)
 	}
 	tb.Cleanup(store.Close)
-	if err := store.Migrate(ctx); err != nil {
-		tb.Fatalf("migrate queue: %v", err)
+	if err := prepare(store, ctx); err != nil {
+		tb.Fatalf("prepare queue schema: %v", err)
 	}
 	return &Harness{Store: store, URL: url, tb: tb}
+}
+
+// Migrate runs the queue's migrations on the database at url. It is the first step of a
+// pgtest.Template's build.
+func Migrate(ctx context.Context, url string) error {
+	store, err := queue.Open(ctx, url, Policy(), nil, nil, clock.System{})
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	return store.Migrate(ctx)
 }
 
 // Start runs workers for handlers until the test ends.
@@ -114,4 +136,18 @@ func (h *Harness) Until(key, what string, done func(queue.Job) bool) queue.Job {
 		case <-time.After(poll):
 		}
 	}
+}
+
+// Guarded returns a live guard until the test ends.
+func Guarded(tb testing.TB, tenant, key string) queue.Guarded {
+	tb.Helper()
+	guard := testguard.New(tb.Cleanup)
+	return queue.GuardedForTest(guard, tenant, key)
+}
+
+// Admitting returns a live admission until the test ends.
+func Admitting(tb testing.TB, tenant string) queue.Admitting {
+	tb.Helper()
+	guard := testguard.New(tb.Cleanup)
+	return queue.AdmittingForTest(guard, tenant)
 }

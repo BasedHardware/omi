@@ -15,7 +15,7 @@ final class WALServiceDownloadedDataTests: XCTestCase {
     .appendingPathComponent("wal-downloaded-data-test-\(UUID().uuidString)", isDirectory: true)
   private lazy var service = WALService(
     apiClient: APIClient(session: URLSession(configuration: .ephemeral)),
-    walDirectoryForTesting: walDir
+    walDirectory: walDir
   )
 
   override func setUp() async throws {
@@ -76,7 +76,7 @@ final class WALServiceDownloadedDataTests: XCTestCase {
 
     let slowService = WALService(
       apiClient: APIClient(session: URLSession(configuration: .ephemeral)),
-      walDirectoryForTesting: walDir.appendingPathComponent("slow", isDirectory: true),
+      walDirectory: walDir.appendingPathComponent("slow", isDirectory: true),
       frameWriteOverride: { data, url in
         startedContinuation.yield()
         var gate = gateStream.makeAsyncIterator()

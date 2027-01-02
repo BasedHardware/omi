@@ -32,6 +32,10 @@ def run_enrichment(
             return
         # Processing imports are heavy; load them only in the worker that runs a delivery.
         from utils.enrichment import callback as enrichment_callback
+        from utils.batch_pipeline import go_usage
+
+        # Every finished Go sync conversation reaches this delivery: settle that owner's usage once.
+        go_usage.publish_quietly(uid)
 
         try:
             return (process or enrichment_callback.enrich_conversation)(uid, conversation_id, language)

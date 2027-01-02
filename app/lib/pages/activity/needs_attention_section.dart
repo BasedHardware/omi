@@ -1,15 +1,22 @@
 import 'package:flutter/material.dart';
+
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/activity/seen_on_screen.dart';
+import 'package:omi/pages/held_audio/allowance_block_observation.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/pages/chat/widgets/content_blocks/conversation_link_blocks.dart';
+import 'package:omi/pages/conversations/home_rows.dart' show isFailedConversation;
 import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/pages/conversations/widgets/live_capture_card.dart';
+import 'package:omi/pages/held_audio/held_audio_cards.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart';
 import 'package:omi/providers/sync_provider.dart';
@@ -21,17 +28,17 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/providers/transcription_pending_conversations.dart';
 import 'package:omi/widgets/freemium_switch_dialog.dart';
 
-/// Work that could not finish, at the top of Activity: conversations the server gave up summarizing
-/// (with Try Again) and recordings that could not be processed (opening Offline Sync, which owns
-/// their retry). Home never shows these; the bell's warning dot points here.
+/// Work that could not finish, in the Activity log's Processing history: conversations the server
+/// gave up summarizing (with Try Again) and recordings that could not be processed (opening Offline
+/// Sync, which owns their retry). Rows are quiet history, with neutral glyphs and no warning colour.
 ///
-/// Capture problems live here too, read from the capture wedge monitor: a pendant that stopped
-/// sending audio (Home has no banner, so the bell's dot points here), a full phone disk pausing
-/// recordings, an upload stalled long enough to need attention, and a sync pipeline silent for a
-/// full day (the watchdog's stall, the one the local notification also speaks for, #15501). The
-/// storage, upload and sync-stall rows open Offline Sync, which owns storage management and retry;
-/// the link row reconnects in place.
-class NeedsAttentionSection extends StatelessWidget {
+/// Capture problems are listed here too, read from the capture wedge monitor: a pendant that stopped
+/// sending audio, a full phone disk pausing recordings (Home's alert card also speaks for it), an
+/// upload stalled long enough to need attention, and a sync pipeline silent for a full day (the
+/// watchdog's stall, the one the local notification also speaks for, #15501). The storage, upload
+/// and sync-stall rows open Offline Sync, which owns storage management and retry; the link row
+/// reconnects in place.
+class NeedsAttentionSection extends StatefulWidget {
   const NeedsAttentionSection({
     super.key,
     required this.store,
@@ -72,19 +79,38 @@ class NeedsAttentionSection extends StatelessWidget {
       sync == null ? 0 : groupRecordingBlocks(SyncPendingWork.attention(sync)).length;
 
   @override
+  State<NeedsAttentionSection> createState() => _NeedsAttentionSectionState();
+}
+
+class _NeedsAttentionSectionState extends State<NeedsAttentionSection> {
+  AllowanceBlockPresentation? _heldAllowancePresentation;
+
+  @override
   Widget build(BuildContext context) {
-    final sync = syncProvider ?? context.watch<SyncProvider?>();
-    final monitor = captureMonitor ?? CaptureWedgeMonitor.instance;
+    final sync = widget.syncProvider ?? context.watch<SyncProvider?>();
+    final monitor = widget.captureMonitor ?? CaptureWedgeMonitor.instance;
+    final store = widget.store;
+    final failedConversations = widget.failedConversations;
+    final hasEligibleHeld = context.select<UsageProvider?, bool>(
+      (usage) => failedConversations.any((c) => _offersHeldRecordingUpgrade(c, usage)),
+    );
+    if (hasEligibleHeld) {
+      _heldAllowancePresentation ??= AllowanceBlockPresentation();
+    } else {
+      _heldAllowancePresentation = null;
+    }
     return ListenableBuilder(
       listenable: Listenable.merge([store, monitor]),
       builder: (context, _) {
-        if (!hasContent(store, sync, monitor, failedConversations)) return const SizedBox.shrink();
+        if (!NeedsAttentionSection.hasContent(store, sync, monitor, failedConversations)) {
+          return const SizedBox.shrink();
+        }
         final l = context.l10n;
         final dates = OmiDateFormat.of(context);
-        final recordings = _recordingCount(sync);
+        final recordings = NeedsAttentionSection._recordingCount(sync);
         final storage = monitor.storageAtRisk;
         final upload = monitor.uploadStall;
-        final failingRecordings = _failingRecordings(sync);
+        final failingRecordings = NeedsAttentionSection._failingRecordings(sync);
         final syncSilence = monitor.syncSilence;
         final acute = monitor.acuteEpisode;
         final ingressFailure = acute?.trigger == CaptureWedgeMonitor.triggerIngressRecoveryFailed;
@@ -94,16 +120,6 @@ class NeedsAttentionSection extends StatelessWidget {
         final retentionPlausible =
             acute != null && !ingressFailure && acute.trigger != CaptureWedgeMonitor.triggerConnectedNoBytes;
         final retryable = store.attention.where((i) => i.canRetry);
-        final largeText = MediaQuery.textScalerOf(context).scale(1) >= 1.6;
-        final header = Semantics(
-          header: true,
-          child: Text(
-            l.activityNeedsAttention.toUpperCase(),
-            // The same header as Activity's day groups: the row icons carry the warning.
-            style: OmiType.footnote
-                .copyWith(fontWeight: FontWeight.w600, color: OmiColors.textSecondary, letterSpacing: 0.4),
-          ),
-        );
         final retryAll = retryable.length > 1
             ? OmiButton.tertiary(
                 key: const Key('activity_retry_all'),
@@ -115,15 +131,7 @@ class NeedsAttentionSection extends StatelessWidget {
           key: const Key('activity_needs_attention'),
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(OmiSpacing.xxs, OmiSpacing.md, 0, OmiSpacing.xxs),
-              child: largeText
-                  // At the accessibility text sizes Retry all moves under the header, as the rows'
-                  // Try Again does, so the header keeps whole words.
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.start, children: [header, if (retryAll != null) retryAll])
-                  : Row(children: [Expanded(child: header), if (retryAll != null) retryAll]),
-            ),
+            if (retryAll != null) Align(alignment: AlignmentDirectional.centerEnd, child: retryAll),
             Material(
               color: OmiColors.surface1,
               borderRadius: OmiRadius.xlAll,
@@ -151,7 +159,7 @@ class NeedsAttentionSection extends StatelessWidget {
                       onRetry: item.canRetry ? () => store.retry(item) : null,
                       onTap: item.conversationId == null
                           ? null
-                          : () => (openConversation ?? _openConversation)(context, item.conversationId!),
+                          : () => (widget.openConversation ?? _openConversation)(context, item.conversationId!),
                     ),
                   ],
                   for (final (index, conversation) in failedConversations.indexed) ...[
@@ -160,21 +168,15 @@ class NeedsAttentionSection extends StatelessWidget {
                     _FailedConversationRow(
                       key: ValueKey('activity_failed_${conversation.id}'),
                       conversation: conversation,
-                      reprocess: reprocess,
-                      openConversation: openConversation ?? _openConversation,
+                      reprocess: widget.reprocess,
+                      heldPresentation: _heldAllowancePresentation,
+                      openConversation: widget.openConversation ?? _openConversation,
                     ),
                   ],
                   if (recordings > 0) ...[
                     if (store.attention.isNotEmpty || failedConversations.isNotEmpty)
                       Divider(height: 1, thickness: 1, indent: 64, color: OmiColors.surface2),
-                    _AttentionRow(
-                      key: const Key('activity_attention_recordings'),
-                      title: l.syncCardNeedsAttention(recordings),
-                      subtitle: l.syncDetailsTitle,
-                      busy: false,
-                      onRetry: null,
-                      onTap: () => openOfflineSyncDetails(context, sync!),
-                    ),
+                    _RecordingsRow(store: store, sync: sync!, recordings: recordings),
                   ],
                   if (acute != null) ...[
                     if (store.attention.isNotEmpty || failedConversations.isNotEmpty || recordings > 0)
@@ -210,10 +212,12 @@ class NeedsAttentionSection extends StatelessWidget {
                       // paused recordings, so the row names no count. The title
                       // names the condition the retention risk proved: a failed
                       // free-space probe is not a full disk.
-                      title: storage.reason == 'disk_space_unknown'
-                          ? l.activityAttentionStorageUnknownTitle
-                          : l.capturePhoneStorageFull,
-                      subtitle: l.activityAttentionStorageSubtitle,
+                      title: storage.isEarlyWarning
+                          ? l.captureStorageAlmostFull
+                          : storage.reason == 'disk_space_unknown'
+                              ? l.activityAttentionStorageUnknownTitle
+                              : l.capturePhoneStorageFull,
+                      subtitle: storage.isEarlyWarning ? l.phoneStorage : l.activityAttentionStorageSubtitle,
                       onTap: sync == null ? null : () => openOfflineSyncDetails(context, sync, phoneLocal: true),
                     ),
                   ],
@@ -274,11 +278,102 @@ class NeedsAttentionSection extends StatelessWidget {
   }
 }
 
+/// The recordings that need attention, in one row. Failures the signed-in owner can retry count as
+/// seen once the row is on screen.
+class _RecordingsRow extends StatelessWidget {
+  const _RecordingsRow({required this.store, required this.sync, required this.recordings});
+
+  final PendingWorkStore store;
+  final SyncProvider sync;
+  final int recordings;
+
+  @override
+  Widget build(BuildContext context) {
+    final row = _AttentionRow(
+      key: const Key('activity_attention_recordings'),
+      title: context.l10n.syncCardNeedsAttention(recordings),
+      subtitle: context.l10n.syncDetailsTitle,
+      busy: false,
+      onRetry: null,
+      onTap: () {
+        if (ModalRoute.isCurrentOf(context) == false) return;
+        // Read at tap time: the live owner's retryable phone file opens Offline Sync even while an
+        // unrelated recording waits on a disconnected wearable. Device-only work keeps the gate.
+        openOfflineSyncDetails(context, sync,
+            phoneLocal: ownerHasPhoneRetry(sync.derivedWals, store.session?.ownerUid));
+      },
+    );
+    // The cached uid can be written after the session change that reset the store.
+    return StreamBuilder<void>(
+      stream: SharedPreferencesUtil().accountBtDeviceChanges,
+      builder: (context, _) => ValueListenableBuilder<int>(
+        valueListenable: store.failedConversationsSeen,
+        builder: (context, _, __) {
+          final session = store.session;
+          final failed = failedRecordings(sync.derivedWals, session?.ownerUid);
+          return SeenOnScreen(
+            onSeen: store.hasUnseenFailedRecording(failed)
+                ? () => store.markFailedRecordingsSeen(failed, session: session)
+                : null,
+            child: row,
+          );
+        },
+      ),
+    );
+  }
+}
+
+bool _offersHeldRecordingUpgrade(ServerConversation conversation, UsageProvider? usage) {
+  return usage?.hasAllowanceLeft != true && heldRecordingUpgradeLimitMinutes(conversation, usage) != null;
+}
+
+/// Whether [c] failed in a way Try Again can change: not waiting on the plan's allowance, not
+/// already admitted for transcription, and not already sent back for transcription from this phone.
+bool canRetryFailedConversation(ServerConversation c) =>
+    (isFailedConversation(c) || c.showsSummaryRetry) &&
+    !c.isTranscriptionAllowanceHeld &&
+    !c.isAdmittedForTranscription &&
+    !TranscriptionPendingConversations.shows(c);
+
+/// Try Again for a failed conversation: the existing fenced reprocess endpoint, with its answer
+/// applied to Home's list (a finished conversation, or the server's waiting state). Shows the
+/// error toast itself when the retry does not take.
+Future<void> retryFailedConversation(
+  BuildContext context,
+  String conversationId, {
+  Future<ReprocessResult> Function(String)? reprocess,
+}) async {
+  try {
+    final result = await (reprocess ?? reProcessConversationServer)(conversationId);
+    if (!context.mounted) return;
+    switch (result) {
+      case ReprocessSuccess(:final conversation):
+        context.read<ConversationProvider?>()?.applyConversationReprocessResult(conversation);
+      // Not an error: the row shows the server's waiting state, or the not-transcribed status.
+      case ReprocessTranscriptionPending(conversation: final waiting?):
+        context.read<ConversationProvider?>()?.applyConversationReprocessResult(waiting);
+      case ReprocessTranscriptionPending():
+        TranscriptionPendingConversations.mark(conversationId);
+      default:
+        OmiFeedback.error(context, context.l10n.somethingWentWrong);
+    }
+  } catch (_) {
+    if (context.mounted) OmiFeedback.error(context, context.l10n.somethingWentWrong);
+  }
+}
+
 /// These failures are read projections, so retry uses the existing fenced
 /// conversation reprocess endpoint. Ledger-backed failures retain keyed retries.
 class _FailedConversationRow extends StatefulWidget {
-  const _FailedConversationRow({super.key, required this.conversation, required this.openConversation, this.reprocess});
+  const _FailedConversationRow({
+    super.key,
+    required this.conversation,
+    required this.openConversation,
+    this.reprocess,
+    this.heldPresentation,
+  });
   final ServerConversation conversation;
+  final AllowanceBlockPresentation? heldPresentation;
   final Future<void> Function(BuildContext, String) openConversation;
   final Future<ReprocessResult> Function(String)? reprocess;
 
@@ -293,22 +388,7 @@ class _FailedConversationRowState extends State<_FailedConversationRow> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      final retry = widget.reprocess ?? reProcessConversationServer;
-      final result = await retry(widget.conversation.id);
-      if (!mounted) return;
-      switch (result) {
-        case ReprocessSuccess(:final conversation):
-          context.read<ConversationProvider?>()?.applyConversationReprocessResult(conversation);
-        // Not an error: the row shows the server's waiting state, or the not-transcribed status.
-        case ReprocessTranscriptionPending(conversation: final waiting?):
-          context.read<ConversationProvider?>()?.applyConversationReprocessResult(waiting);
-        case ReprocessTranscriptionPending():
-          TranscriptionPendingConversations.mark(widget.conversation.id);
-        default:
-          OmiFeedback.error(context, context.l10n.somethingWentWrong);
-      }
-    } catch (_) {
-      if (mounted) OmiFeedback.error(context, context.l10n.somethingWentWrong);
+      await retryFailedConversation(context, widget.conversation.id, reprocess: widget.reprocess);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -329,33 +409,57 @@ class _FailedConversationRowState extends State<_FailedConversationRow> {
     final l = context.l10n;
     final held = c.isTranscriptionAllowanceHeld;
     final admitted = c.isAdmittedForTranscription;
-    final pending = TranscriptionPendingConversations.contains(c.id);
-    final upgradeMinutes = held ? heldRecordingUpgradeLimitMinutes(c, context.watch<UsageProvider?>()) : null;
+    final pending = TranscriptionPendingConversations.shows(c);
+    final usage = held ? context.watch<UsageProvider?>() : null;
+    // SCA-6157 C: this month's minutes can process this conversation now. A held recording stays
+    // waiting until it is processed with minutes or a plan; a new month does not process it.
+    final canProcess = held && (usage?.hasAllowanceLeft ?? false);
+    final canUpgrade = _offersHeldRecordingUpgrade(c, usage);
     final title = c.structured.title.trim();
     final hasTitle = !c.isLocked && title.isNotEmpty && !TranscriptionPendingConversations.replacesTitle(c);
     final status = switch ((held, admitted, pending)) {
-      (true, _, _) => upgradeMinutes == null ? l.waitingForTranscriptionAllowance : l.freeCapTitle(upgradeMinutes),
+      (true, _, _) => l.heldAudioWaitingStatus,
       (_, true, _) => l.homeStepTranscribing,
-      (_, _, true) => l.summaryTranscriptionPendingTitle,
+      (_, _, true) => TranscriptionPendingConversations.title(l, c),
+      _ when c.showsSummaryRetry => l.conversationSummaryFailed,
       _ => l.processingFailed,
     };
-    return _AttentionRow(
+    final row = _AttentionRow(
       key: held ? Key('activity_held_${c.id}') : null,
       title: hasTitle
           ? c.structured.title
           : held
               ? l.summaryTranscriptionPendingTitle
               : status,
-      subtitle: [if (hasTitle || held) status, dates.dayHeader(at), dates.time(at)].join(' · '),
+      subtitle: [
+        if (hasTitle || held) status,
+        dates.dayHeader(at),
+        dates.time(at),
+      ].join(' · '),
       busy: _busy,
       waiting: held,
-      retryLabel: upgradeMinutes != null ? l.upgrade : null,
-      onRetry: upgradeMinutes != null
-          ? () => FreemiumSwitchHandler.openHeldRecordingUpgrade(context, source: 'held_recording')
-          : held || admitted || pending
-              ? null
-              : _retry,
+      retryLabel: canProcess
+          ? l.processNow
+          : canUpgrade
+              ? l.upgrade
+              : null,
+      onRetry: canProcess
+          ? () => processHeldAudioWithMinutes(context, conversationId: c.id)
+          : canUpgrade
+              ? () => FreemiumSwitchHandler.openHeldRecordingUpgrade(context, source: 'held_recording')
+              : held || admitted || pending
+                  ? null
+                  : _retry,
       onTap: () => widget.openConversation(context, c.id),
+    );
+    if (!canUpgrade || widget.heldPresentation == null) {
+      return row;
+    }
+    return AllowanceBlockObservation(
+      subscription: usage?.subscription,
+      source: AllowanceBlockShownSource.heldRecording,
+      presentation: widget.heldPresentation,
+      child: row,
     );
   }
 }
@@ -428,7 +532,8 @@ class _AttentionRow extends StatelessWidget {
           );
     // At the accessibility text sizes a trailing button leaves the title one letter per line: the
     // action moves under the text instead.
-    final stacked = action != null && MediaQuery.textScalerOf(context).scale(1) >= 1.6;
+    final largeText = MediaQuery.textScalerOf(context).scale(1) >= 1.6;
+    final stacked = action != null && largeText;
     return InkWell(
       onTap: onTap,
       child: Padding(
@@ -442,9 +547,9 @@ class _AttentionRow extends StatelessWidget {
               alignment: Alignment.center,
               child: ExcludeSemantics(
                 child: Icon(
-                  waiting ? Icons.hourglass_empty : Icons.warning_amber_rounded,
+                  waiting ? Icons.hourglass_empty : Icons.history_rounded,
                   size: 18,
-                  color: waiting ? OmiColors.textSecondary : OmiColors.warning,
+                  color: OmiColors.textSecondary,
                 ),
               ),
             ),
@@ -453,7 +558,12 @@ class _AttentionRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: OmiType.body, maxLines: 2, overflow: TextOverflow.ellipsis),
+                  Text(
+                    title,
+                    style: OmiType.body,
+                    maxLines: largeText ? null : 2,
+                    overflow: largeText ? TextOverflow.clip : TextOverflow.ellipsis,
+                  ),
                   if (subtitle.isNotEmpty) ...[
                     const SizedBox(height: 3),
                     Text(subtitle, style: OmiType.subhead.copyWith(color: OmiColors.textTertiary)),
@@ -482,7 +592,7 @@ class _AttentionRow extends StatelessWidget {
 }
 
 /// A capture problem row, drawn like the summary-failure rows above (settings style, no button):
-/// a neutral badge whose amber glyph names the problem (a link, a disk, an upload), the title says
+/// a neutral badge whose glyph names the problem (a link, a disk, an upload), the title says
 /// what is wrong, and a chevron says the row opens Offline Sync. The one exception is an in-place
 /// fix ([actionLabel]): the trailing slot names it in plain text, since a chevron would promise a
 /// page that does not open.
@@ -511,33 +621,31 @@ class _CaptureAttentionRow extends StatelessWidget {
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsetsDirectional.fromSTEB(14, 14, 10, 14),
-        child: Row(
-          children: [
-            Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.mdAll),
-              alignment: Alignment.center,
-              child: ExcludeSemantics(child: Icon(icon, size: 18, color: OmiColors.warning)),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title, style: OmiType.body, maxLines: 2, overflow: TextOverflow.ellipsis),
-                  if (subtitle.isNotEmpty) ...[
-                    const SizedBox(height: 3),
-                    Text(subtitle, style: OmiType.subhead.copyWith(color: OmiColors.textTertiary)),
-                  ],
-                ],
-              ),
-            ),
-            if (onTap != null && actionLabel != null)
-              OmiButton.tertiary(label: actionLabel!, onPressed: onTap, size: OmiButtonSize.compact)
-            else if (onTap != null)
-              Icon(Icons.chevron_right, color: OmiColors.textTertiary),
-          ],
+        child: OmiActionRow(
+          gap: 0,
+          leading: Container(
+            width: 36,
+            height: 36,
+            margin: const EdgeInsetsDirectional.only(end: 14),
+            decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.mdAll),
+            alignment: Alignment.center,
+            child: ExcludeSemantics(child: Icon(icon, size: 18, color: OmiColors.textSecondary)),
+          ),
+          action: onTap == null
+              ? null
+              : actionLabel != null
+                  ? OmiButton.tertiary(label: actionLabel!, onPressed: onTap, size: OmiButtonSize.compact)
+                  : Icon(Icons.chevron_right, color: OmiColors.textTertiary),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: OmiType.body, maxLines: 2, overflow: TextOverflow.ellipsis),
+              if (subtitle.isNotEmpty) ...[
+                const SizedBox(height: 3),
+                Text(subtitle, style: OmiType.subhead.copyWith(color: OmiColors.textTertiary)),
+              ],
+            ],
+          ),
         ),
       ),
     );

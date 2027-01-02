@@ -18,6 +18,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/http/api/play_billing_api.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/env.dart';
+import 'package:omi/services/billing/play_restore_flow.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/models/user_usage.dart';
@@ -38,9 +39,13 @@ import 'package:omi/pages/paywall/outline_paywall_page.dart';
 import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/pages/paywall/web_paywall_page.dart';
 import 'package:omi/services/experiments/paywall_experiment.dart';
+import 'package:omi/services/experiments/onboarding_paywall_tests.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
 
+import '../helpers/render_shells.dart';
+import '../support/recording_analytics.dart';
 import '../support/fake_play_billing.dart';
 import '../support/surface_render.dart';
 
@@ -70,9 +75,7 @@ UserSubscriptionResponse _response({
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       trialEligible: trialEligible,
       playBilling: play,
       prepaidCodeRedeem: prepaidCodeRedeem,
@@ -100,6 +103,7 @@ class _Usage extends UsageProvider {
     String? promotionCode,
     int? trialDays,
     String? currency,
+    bool superwallPaywall = false,
   }) async {
     checkoutSessions++;
     await whileCheckoutInFlight?.call();
@@ -108,7 +112,10 @@ class _Usage extends UsageProvider {
 }
 
 class _Harness extends StatefulWidget {
-  const _Harness();
+  const _Harness({this.source});
+
+  /// The surface the plans were opened from; Settings' own when not given.
+  final String? source;
 
   @override
   State<_Harness> createState() => _HarnessState();
@@ -130,6 +137,7 @@ class _HarnessState extends State<_Harness> with TickerProviderStateMixin {
         arrowController: _animation,
         arrowAnimation: _animation,
         readStorefrontGate: () async => false,
+        analyticsSource: widget.source ?? 'usage_page',
       );
 }
 
@@ -242,29 +250,49 @@ Future<_World> _pump(
   Widget? child,
   bool fetchFirst = true,
   double textScale = 1,
+  FakePlayPlatform? platform,
+  bool stripeCatalog = true,
+  Brightness? brightness,
 }) async {
   tester.view.physicalSize = const Size(430, 2400);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  final world = _World(responses);
+  final world = _World(responses, platform: platform);
   addTearDown(world.billing.dispose);
   addTearDown(world.usage.dispose);
   world.usage.debugSetAvailablePlans({
-    'plans': [
-      {
-        'id': 'price_year',
-        'plan_id': 'unlimited_v2',
-        'title': 'Unlimited Annual',
-        'interval': 'year',
-        'unit_amount': 26991,
-        'currency': 'usd',
-        'price_string': r'$269.91/yr',
-        'is_active': false,
-      },
-    ],
+    if (stripeCatalog)
+      'plans': [
+        {
+          'id': 'price_year',
+          'plan_id': 'unlimited_v2',
+          'title': 'Unlimited Annual',
+          'interval': 'year',
+          'unit_amount': 26991,
+          'currency': 'usd',
+          'price_string': r'$269.91/yr',
+          'is_active': false,
+        },
+      ],
   });
   if (fetchFirst) await world.usage.fetchSubscription();
+  if (brightness != null) {
+    await pumpSheetOnShell(tester, (context) {
+      showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: Colors.transparent,
+        isScrollControlled: true,
+        builder: (_) => child!,
+      );
+    },
+        brightness: brightness,
+        platform: TargetPlatform.android,
+        viewport: const Size(390, 844),
+        providers: [ChangeNotifierProvider<UsageProvider>.value(value: world.usage)]);
+    await tester.pumpAndSettle();
+    return world;
+  }
   await tester.pumpWidget(
     ChangeNotifierProvider<UsageProvider>.value(
       value: world.usage,
@@ -284,6 +312,7 @@ Future<_World> _pump(
 }
 
 void main() {
+  late RecordingAnalytics analytics;
   setUpAll(loadSurfaceRenderFonts);
 
   setUp(() async {
@@ -292,9 +321,14 @@ void main() {
     TranscriptionAllowanceCache.clear();
     Env.overrideApiBaseUrl('http://127.0.0.1:1/');
     PlatformManager.initializeForLocalHarness();
+    AnalyticsManager.resetForTesting();
+    analytics = RecordingAnalytics();
+    AnalyticsManager.configure(analytics.adapter);
+    await AnalyticsManager.init();
   });
 
   tearDown(() {
+    AnalyticsManager.resetForTesting();
     Env.clearApiBaseUrlOverrideForTesting();
   });
 
@@ -333,8 +367,56 @@ void main() {
     await tester.tap(find.byKey(const Key('play_subscribe')));
     await tester.pumpAndSettle();
     expect(world.platform.launched.single.offerToken, 'token-monthly');
+    analytics.expectSingle('Checkout Opened', {
+      'plan': 'unlimited_v2',
+      'billing_interval': 'month',
+      'provider': 'play',
+    });
     expect(world.server.received, isEmpty);
     expect(find.byType(PaymentWebViewPage), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  // Home's free-minutes row is not shown on a build that sells through Google Play, but the phone can
+  // still hold a Stripe answer when its Upgrade is tapped. The plans' own read then says Google Play.
+  for (final from in ['free_minutes_warning', 'usage_page']) {
+    testWidgets('plans opened from $from on a Stripe answer; the read behind them says Google Play', (tester) async {
+      final world = await _pump(
+        tester,
+        [_response(play: null), _response()],
+        child: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => Scaffold(body: _Harness(source: from))),
+            ),
+            child: const Text('home'),
+          ),
+        ),
+      );
+      expect(world.usage.buysThroughPlay, isFalse, reason: 'the answer on hand at the tap is Stripe\'s');
+      await tester.tap(find.text('home'));
+      await tester.pumpAndSettle();
+
+      expect(world.usage.buysThroughPlay, isTrue);
+      expect(world.platform.launched, isEmpty);
+      expect(analytics.propertiesOf('Checkout Opened'), isEmpty);
+      if (from == 'free_minutes_warning') {
+        expect(find.byType(PlansSheet), findsNothing, reason: 'Play\'s Subscribe is never offered from the row');
+        expect(find.byKey(const Key('play_subscribe')), findsNothing);
+        expect(find.text('home'), findsOneWidget);
+      } else {
+        expect(find.byType(PlayPlansContent), findsOneWidget, reason: 'Settings shows Play\'s plans, as before');
+      }
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  }
+
+  testWidgets('refused Play launch emits no checkout opening', (tester) async {
+    final world = await _pump(tester, [_response()]);
+    world.platform.launchResult = false;
+    await tester.tap(find.byKey(const Key('play_subscribe')));
+    await tester.pumpAndSettle();
+
+    expect(world.platform.launched, hasLength(1));
+    expect(analytics.propertiesOf('Checkout Opened'), isEmpty);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('pending Play payment says so and grants nothing yet', (tester) async {
@@ -744,6 +826,9 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(web.loaded.length, 1);
+      expect(find.byType(WebPaywallPage), findsOneWidget);
+      expect(find.byKey(const Key('trial_paywall_proof')), findsNothing,
+          reason: 'the hosted page has no in-app quotes');
       const next = w.NavigationRequest(url: 'https://example.invalid/next', isMainFrame: true);
       // While open and not on Play, the page may navigate.
       expect(await web.navigation.request(next), w.NavigationDecision.navigate);
@@ -883,6 +968,30 @@ void main() {
     }, variant: TargetPlatformVariant.only(platform));
   }
 
+  testWidgets('a stored Stripe yearly-only arm buys the monthly trial displayed by Play', (tester) async {
+    OnboardingPaywallTests.debugRead =
+        ({required assign}) async => const OnboardingPaywallArms(trialTerms: TrialTerms.yearlyOnly);
+    addTearDown(() => OnboardingPaywallTests.debugRead = null);
+    final exposures = <String>[];
+    TrialTerms.debugRecordExposure = (key, variant) {
+      exposures.add(variant);
+      return true;
+    };
+    addTearDown(() => TrialTerms.debugRecordExposure = null);
+    final world = await _pump(tester, [_response()],
+        platform: FakePlayPlatform(details: omiProDetails(trialPeriod: 'P3D')),
+        child: TrialPaywallPage(source: 'test', now: DateTime(2026, 11, 22)));
+    await tester.tap(find.byKey(const Key('trial_paywall_monthly')));
+    await tester.pumpAndSettle();
+    expect(find.text('3 days free, then ₹2,500.00/month'), findsWidgets);
+    world.platform.onLaunch = [playPurchase(PurchaseStatus.canceled)];
+    await tester.tap(find.byKey(const Key('trial_paywall_cta')));
+    await tester.pumpAndSettle();
+    expect(world.platform.launched.single.offerToken, 'token-monthly-trial');
+    expect(world.usage.checkoutSessions, 0);
+    expect(exposures, isEmpty);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('trial paywall shows Play prices, hides the Stripe code hint, and buys the Play trial offer',
       (tester) async {
     final world = await _pump(
@@ -900,6 +1009,79 @@ void main() {
     expect(world.usage.checkoutSessions, 0);
     expect(find.byType(PaymentWebViewPage), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  // What the sign-up placement stores for a closed paywall follows the provider that sells on this
+  // build: a page that showed Play's prices was offered, whatever the Stripe catalog did.
+  testWidgets('trial paywall reports its offer when Play priced it and the Stripe catalog did not load',
+      (tester) async {
+    var offered = 0;
+    final world = await _pump(
+      tester,
+      [_response()],
+      stripeCatalog: false,
+      child: TrialPaywallPage(source: 'onboarding', now: DateTime(2026, 11, 22), onOfferPresented: () => offered++),
+    );
+    expect(world.usage.availablePlans, isEmpty);
+    expect(find.textContaining('₹22,500.00'), findsWidgets);
+    expect(find.byKey(const Key('trial_paywall_cta')), findsOneWidget);
+    expect(offered, 1);
+    // Redraws do not report it again.
+    world.usage.debugSetAvailablePlans({});
+    await tester.pumpAndSettle();
+    expect(offered, 1);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  for (final (name, platform) in [
+    ('unavailable', FakePlayPlatform(available: false)),
+    ('still loading', FakePlayPlatform(hang: true)),
+  ]) {
+    testWidgets('trial paywall reports no offer when Play is $name, even with the Stripe catalog loaded',
+        (tester) async {
+      var offered = 0;
+      final world = _World([_response()], platform: platform);
+      addTearDown(world.billing.dispose);
+      addTearDown(world.usage.dispose);
+      world.usage.debugSetAvailablePlans({
+        'plans': [
+          {'id': 'price_year', 'plan_id': 'unlimited_v2', 'interval': 'year', 'unit_amount': 26991, 'currency': 'usd'},
+        ],
+      });
+      await world.usage.fetchSubscription();
+      await tester.pumpWidget(
+        ChangeNotifierProvider<UsageProvider>.value(
+          value: world.usage,
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: const [Locale('en')],
+            home:
+                TrialPaywallPage(source: 'onboarding', now: DateTime(2026, 11, 22), onOfferPresented: () => offered++),
+          ),
+        ),
+      );
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(world.usage.playBilledPurchaser, isTrue);
+      expect(world.usage.availablePlans, isNotEmpty);
+      // No price from either provider is on the page: nothing the reader could have bought.
+      expect(find.textContaining('269.91'), findsNothing);
+      expect(find.textContaining('₹'), findsNothing);
+      expect(offered, 0);
+      // Past Play's own wait for an answer: still nothing to buy, still not reported.
+      await tester.pump(const Duration(seconds: 11));
+      await tester.pump();
+      expect(find.textContaining('₹'), findsNothing);
+      expect(offered, 0);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  }
+
+  testWidgets('trial paywall reports its Stripe offer once on a Stripe-billed build', (tester) async {
+    var offered = 0;
+    await _pump(tester, [_response(play: null)],
+        child: TrialPaywallPage(source: 'onboarding', now: DateTime(2026, 11, 22), onOfferPresented: () => offered++));
+    expect(find.byKey(const Key('trial_paywall_cta')), findsOneWidget);
+    expect(offered, 1);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('trial paywall: Play disclosure, Play price strings, no computed was or saving', (tester) async {
     await _pump(tester, [_response()], child: TrialPaywallPage(source: 'test', now: DateTime(2026, 11, 22)));
@@ -1158,6 +1340,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(WebPaywallPage), findsNothing);
     expect(find.byType(OutlinePaywallPage), findsOneWidget);
+    expect(find.byKey(const Key('trial_paywall_proof')), findsNothing);
     expect(world.usage.playBilledPurchaser, isTrue);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
@@ -1179,6 +1362,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(find.byType(PlayPlansContent), findsOneWidget);
+    expect(find.byKey(const Key('trial_paywall_proof')), findsNothing, reason: 'no trial page content, no quotes');
     expect(find.textContaining('free'), findsNothing);
     expect(find.textContaining('₹22,500.00'), findsWidgets);
     world.platform.onLaunch = [playPurchase(PurchaseStatus.purchased)];
@@ -1269,6 +1453,110 @@ void main() {
     expect(find.text('In 7 days'), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
+  test('duplicate sign-in callbacks preserve recovery and count each event once', () {
+    final events = <PlayRestoreEvent>[];
+    final flow = PlayRestoreFlow(record: (event) async => events.add(event));
+    flow.accountChanged(true);
+    flow.restored();
+    expect(events, isEmpty);
+    flow.beginSwitch();
+    flow.accountChanged(false);
+    flow.accountChanged(true);
+    flow.accountChanged(true);
+    flow.restored();
+    flow.restored();
+    expect(events, [PlayRestoreEvent.signInCompleted, PlayRestoreEvent.restoreSucceeded]);
+  });
+
+  test('signing out after sign-in ends recovery until a new switch', () {
+    final events = <PlayRestoreEvent>[];
+    final flow = PlayRestoreFlow(record: (event) async => events.add(event));
+    flow.beginSwitch();
+    flow.accountChanged(true);
+    flow.accountChanged(false);
+    flow.accountChanged(true);
+    flow.restored();
+    expect(events, [PlayRestoreEvent.signInCompleted]);
+    flow.beginSwitch();
+    flow.accountChanged(true);
+    flow.restored();
+    expect(events,
+        [PlayRestoreEvent.signInCompleted, PlayRestoreEvent.signInCompleted, PlayRestoreEvent.restoreSucceeded]);
+  });
+
+  for (final brightness in Brightness.values) {
+    testWidgets('verified Play restore and retry states in ${brightness.name}', (tester) async {
+      final world = await _pump(tester, [_response()],
+          brightness: brightness,
+          child: PlayPlansContent(analyticsSource: 'usage_page', hintEnabled: () async => true));
+      world.server.answer =
+          (_, __) => const PlayVerifyResult('error', code: 'purchase_owned_elsewhere', entitledElsewhere: true);
+      world.platform.owned = [playPurchase(PurchaseStatus.restored, token: 'theirs')];
+      final restore = find.byKey(const Key('play_restore'));
+      final subscribe = find.byKey(const Key('play_subscribe'));
+      final seePlans = find.byKey(const Key('play_restore_see_plans'));
+      await tester.ensureVisible(restore);
+      await tester.tap(restore);
+      await tester.pumpAndSettle();
+      // The restore result owns the sheet: no Subscribe beside Switch Account.
+      expect(find.text('We found your Omi Pro'), findsOneWidget);
+      expect(find.text('Switch Account'), findsOneWidget);
+      expect(find.text('Contact Support'), findsOneWidget);
+      expect(subscribe, findsNothing);
+      expect(restore, findsNothing);
+      expect(tester.getTopLeft(find.text('Switch Account')).dy, lessThan(tester.getTopLeft(seePlans).dy));
+      await captureRenderFrame(tester, 'other-${brightness.name}');
+      // See plans is the deliberate way to buy; Restore there brings the result back.
+      await tester.tap(seePlans);
+      await tester.pumpAndSettle();
+      expect(find.text('Switch Account'), findsNothing);
+      expect(subscribe, findsOneWidget);
+      expect(restore, findsOneWidget);
+      await captureRenderFrame(tester, 'plans-${brightness.name}');
+      world.server.answer = (_, __) => const PlayVerifyResult('error', code: 'purchase_owned_elsewhere');
+      await tester.ensureVisible(restore);
+      await tester.tap(restore);
+      await tester.pumpAndSettle();
+      expect(find.text('Switch Account'), findsNothing);
+      expect(find.text('Restore didn’t finish'), findsOneWidget);
+      expect(find.text('Try Again'), findsOneWidget);
+      expect(find.text('Contact Support'), findsOneWidget);
+      expect(subscribe, findsNothing);
+      await captureRenderFrame(tester, 'unavailable-${brightness.name}');
+      // A retry that fails again stays on the result instead of dropping back to the plans.
+      await tester.tap(find.text('Try Again'));
+      await tester.pumpAndSettle();
+      expect(find.text('Try Again'), findsOneWidget);
+      expect(subscribe, findsNothing);
+      world.responses[0] = _response(plan: PlanType.unlimitedV2, provider: 'play');
+      world.server.answer = (_, __) => const PlayVerifyResult('active');
+      await tester.tap(find.text('Try Again'));
+      await tester.pumpAndSettle();
+      expect(find.text('Try Again'), findsNothing);
+      expect(find.byKey(const Key('play_manage_subscription')), findsOneWidget);
+      await captureRenderFrame(tester, 'paid-${brightness.name}');
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  }
+
+  testWidgets('Play restore clears a verified notice on account change', (tester) async {
+    final world = await _pump(tester, [_response()],
+        child: PlayPlansContent(analyticsSource: 'usage_page', hintEnabled: () async => true));
+    world.server.answer =
+        (_, __) => const PlayVerifyResult('error', code: 'purchase_owned_elsewhere', entitledElsewhere: true);
+    world.platform.owned = [playPurchase(PurchaseStatus.restored, token: 'theirs')];
+    await tester.tap(find.byKey(const Key('play_restore')));
+    await tester.pumpAndSettle();
+    expect(find.text('Switch Account'), findsOneWidget);
+    world.usage.debugSetSubscription(_response(
+        play: const PlayBillingConfig(
+            productId: 'omi_pro',
+            basePlans: {'monthly': 'month', 'yearly': 'year'},
+            trialOfferId: 'trial-7d',
+            obfuscatedAccountId: 'other-hash')));
+    await tester.pumpAndSettle();
+    expect(find.text('Switch Account'), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('Restore says when the purchase belongs to another Omi account', (tester) async {
     final world = await _pump(tester, [_response()]);
     world.server.answer = (_, __) => const PlayVerifyResult('error', code: 'purchase_owned_elsewhere');
@@ -1298,7 +1586,7 @@ void main() {
   // ---- "Have a code?" on a Google Play build (the server offers it to every Play build) ---------------
 
   for (final scale in [1.0, 3.2]) {
-    testWidgets('Play build, free reader: "Have a code?" sits under Subscribe and Restore (text x$scale)',
+    testWidgets('Play build, free reader: "Redeem a prepaid code" sits under Subscribe and Restore (text x$scale)',
         (tester) async {
       final world = await _pump(tester, [_response(prepaidCodeRedeem: true)], textScale: scale);
       expect(tester.takeException(), isNull);
@@ -1308,9 +1596,9 @@ void main() {
       final entry = find.byKey(const ValueKey('prepaid_code_entry'));
       await tester.scrollUntilVisible(entry, 200, scrollable: find.byType(Scrollable).first);
       expect(entry, findsOneWidget);
-      expect(find.text('Have a code?'), findsOneWidget);
+      expect(find.text('Redeem a prepaid code'), findsOneWidget);
       // Same component and text style as the Stripe sheet's entry.
-      final style = tester.widget<Text>(find.text('Have a code?')).style!;
+      final style = tester.widget<Text>(find.text('Redeem a prepaid code')).style!;
       expect(style.fontSize, OmiType.subhead.fontSize);
       expect(style.color, OmiColors.textSecondary);
       final below = tester.getTopLeft(entry).dy;
@@ -1366,9 +1654,7 @@ void main() {
         transcriptionSecondsUsed: 0,
         transcriptionSecondsLimit: 0,
         wordsTranscribedUsed: 0,
-        wordsTranscribedLimit: 0,
         insightsGainedUsed: 0,
-        insightsGainedLimit: 0,
         playBilling: playConfig,
         prepaidCodeRedeem: true,
       )
@@ -1653,6 +1939,38 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(refusal.$2), findsOneWidget);
       expect(find.byKey(const ValueKey('prepaid_code_success')), findsNothing);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  }
+
+  // Google Play cannot apply a discount code: the refusal says so before Subscribe charges the full price.
+  for (final (name, child, buy) in [
+    ('plans', null, const Key('play_subscribe')),
+    ('trial paywall', TrialPaywallPage(source: 'test', now: DateTime(2026, 11, 23)), const Key('trial_paywall_cta')),
+  ]) {
+    testWidgets('Play build, $name: a discount code is refused plainly, never saved for the purchase', (tester) async {
+      final world = await _pump(tester, [_response(prepaidCodeRedeem: true)], child: child);
+      world.platform.launchResult = false; // the Play sheet itself is not part of this
+      prepaidCodeRedeemer =
+          (code) async => const ApiFailure(ApiProblem(ApiProblemKind.rejected, statusCode: 400, detail: 'not_prepaid'));
+      addTearDown(() => prepaidCodeRedeemer = redeemPrepaidCode);
+      final entry = find.byKey(const ValueKey('prepaid_code_entry'));
+      await tester.scrollUntilVisible(entry, 200, scrollable: find.byType(Scrollable).first);
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('prepaid_code_field')), 'SAVE50');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('prepaid_code_redeem')));
+      await tester.pumpAndSettle();
+      expect(find.text('Only fully prepaid codes can be redeemed here.'), findsOneWidget);
+      expect(find.textContaining('Use it when you choose a plan'), findsNothing);
+
+      Navigator.of(tester.element(find.byKey(const ValueKey('prepaid_code_field')))).pop();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('₹22,500.00'), findsWidgets);
+      await tester.tap(find.byKey(buy));
+      await tester.pumpAndSettle();
+      expect(world.platform.launched, hasLength(1));
+      expect(world.usage.checkoutSessions, 0);
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   }
 

@@ -14,6 +14,7 @@ from typing import Any, Awaitable, Callable, Mapping, Optional
 
 from models.notification_message import NotificationMessage
 from database.account_deletion_marker import account_deletion_blocks_user_work
+from utils.executors import db_executor, run_blocking
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +33,10 @@ class NotificationKind(str, Enum):
     PAYMENT_RECOVERY = 'payment_recovery'
     TRIAL_ENDING = 'trial_ending'
     BILLING_CONFLICT = 'billing_conflict'
+    SILENT_DEVICE = 'silent_device'
+    SUMMARY_READY = 'summary_ready'
+    NEW_OWNER_OFFER = 'new_owner_offer'
+    BUTTON_AGENT_FAILED = 'button_agent_failed'
 
 
 class NotificationPolicy(str, Enum):
@@ -57,6 +62,10 @@ class NotificationIntent:
     policy: NotificationPolicy = NotificationPolicy.DIRECT
     data: Mapping[str, Any] = field(default_factory=dict)
     app_id: Optional[str] = None
+    # Asked by the transport after its own reads, right before FCM; False sends nothing. Sync dispatch only.
+    before_send: Optional[Callable[[], bool]] = field(default=None, compare=False)
+    # False when the message reaches the person another way: policy still applies, nothing is pushed.
+    push: bool = True
 
     @classmethod
     def app_integration(
@@ -69,6 +78,7 @@ class NotificationIntent:
         target: str = 'app',
         source: str,
         policy: NotificationPolicy = NotificationPolicy.DIRECT,
+        push: bool = True,
     ) -> 'NotificationIntent':
         navigate_to = '/chat/omi' if target == 'main' else f'/chat/{app_id}'
         notification_message = NotificationMessage(
@@ -88,6 +98,7 @@ class NotificationIntent:
             policy=policy,
             data=NotificationMessage.get_message_as_dict(notification_message),
             app_id=app_id,
+            push=push,
         )
 
 
@@ -118,7 +129,7 @@ class NotificationDispatchOutcome:
 
 
 RateLimitReserve = Callable[[str, str, int, int], tuple[bool, int, int]]
-SyncDelivery = Callable[[str, str, str, Optional[dict[str, Any]]], Optional[int]]
+SyncDelivery = Callable[..., Optional[int]]  # (user_id, title, body, data[, before_send=])
 AsyncDelivery = Callable[[str, str, str, Optional[dict[str, Any]]], Awaitable[Optional[int]]]
 Clock = Callable[[], datetime]
 
@@ -134,17 +145,32 @@ def _default_reserve(key: str, policy: str, limit: int, window: int) -> tuple[bo
     return reserve_rate_limit(key, policy, limit, window)
 
 
-def _default_sync_delivery(user_id: str, title: str, body: str, data: Optional[dict[str, Any]]) -> Optional[int]:
+def _refund_slot(key: str) -> None:
+    from database.redis_db import release_rate_limit
+
+    try:
+        release_rate_limit(key, APP_NOTIFICATION_RATE_LIMIT_POLICY)
+    except Exception as error:
+        logger.warning('Notification rate limit refund failed: %s', type(error).__name__)
+
+
+def _default_sync_delivery(
+    user_id: str,
+    title: str,
+    body: str,
+    data: Optional[dict[str, Any]],
+    before_send: Optional[Callable[[], bool]] = None,
+) -> Optional[int]:
     # Keep the transport import lazy: intent and policy tests do not need Firebase.
     from utils.notifications import send_notification_result
 
-    return send_notification_result(user_id, title, body, data)
+    return send_notification_result(user_id, title, body, data, before_send=before_send, raise_on_send_error=True)
 
 
 async def _default_async_delivery(user_id: str, title: str, body: str, data: Optional[dict[str, Any]]) -> Optional[int]:
     from utils.notifications import send_notification_async
 
-    return await send_notification_async(user_id, title, body, data)
+    return await send_notification_async(user_id, title, body, data, raise_on_send_error=True)
 
 
 class NotificationDispatcher:
@@ -192,16 +218,17 @@ class NotificationDispatcher:
             )
         return None
 
-    def _apply_policy(self, intent: NotificationIntent) -> Optional[NotificationDispatchOutcome]:
+    def _apply_policy(self, intent: NotificationIntent) -> tuple[Optional[NotificationDispatchOutcome], str | None]:
         if intent.policy == NotificationPolicy.DIRECT:
-            return None
+            return None, None
         if intent.policy != NotificationPolicy.EXTERNAL_APP_HOURLY or not intent.app_id:
             raise ValueError(f'notification policy {intent.policy.value} requires an app_id')
 
         now = self._clock()
         window_seconds = APP_NOTIFICATION_WINDOW_SECONDS - (int(now.timestamp()) % APP_NOTIFICATION_WINDOW_SECONDS)
+        bucket = f'{intent.app_id}:{intent.user_id}:{now.strftime("%Y-%m-%d-%H")}'
         allowed, remaining, reset_seconds = self._reserve(
-            f'{intent.app_id}:{intent.user_id}:{now.strftime("%Y-%m-%d-%H")}',
+            bucket,
             APP_NOTIFICATION_RATE_LIMIT_POLICY,
             APP_NOTIFICATION_LIMIT,
             window_seconds,
@@ -213,7 +240,7 @@ class NotificationDispatcher:
             retry_after_seconds=0 if allowed else reset_seconds,
         )
         if allowed:
-            return NotificationDispatchOutcome(NotificationDispatchStatus.DISPATCHED, rate_limit=rate_limit)
+            return NotificationDispatchOutcome(NotificationDispatchStatus.DISPATCHED, rate_limit=rate_limit), bucket
 
         logger.info(
             'notification suppressed uid=%s kind=%s source=%s reason=rate_limit',
@@ -221,23 +248,44 @@ class NotificationDispatcher:
             intent.kind.value,
             intent.source,
         )
+        return (
+            NotificationDispatchOutcome(
+                NotificationDispatchStatus.SUPPRESSED,
+                rate_limit=rate_limit,
+                reason='rate_limit',
+            ),
+            None,
+        )
+
+    @staticmethod
+    def _not_pushed(policy_outcome: Optional[NotificationDispatchOutcome]) -> NotificationDispatchOutcome:
         return NotificationDispatchOutcome(
-            NotificationDispatchStatus.SUPPRESSED,
-            rate_limit=rate_limit,
-            reason='rate_limit',
+            NotificationDispatchStatus.DISPATCHED,
+            rate_limit=policy_outcome.rate_limit if policy_outcome else None,
+            reason='push_not_requested',
+            delivered=0,
         )
 
     def dispatch(self, intent: NotificationIntent) -> NotificationDispatchOutcome:
         deletion_outcome = self._deletion_outcome(intent)
         if deletion_outcome is not None:
             return deletion_outcome
-        policy_outcome = self._apply_policy(intent)
+        policy_outcome, bucket = self._apply_policy(intent)
         if policy_outcome and policy_outcome.status == NotificationDispatchStatus.SUPPRESSED:
             return policy_outcome
+        if not intent.push:
+            return self._not_pushed(policy_outcome)
 
         try:
-            delivered = self._sync_delivery(intent.user_id, intent.title, intent.body, dict(intent.data))
+            if intent.before_send is None:
+                delivered = self._sync_delivery(intent.user_id, intent.title, intent.body, dict(intent.data))
+            else:
+                delivered = self._sync_delivery(
+                    intent.user_id, intent.title, intent.body, dict(intent.data), before_send=intent.before_send
+                )
         except Exception:
+            if bucket is not None:
+                _refund_slot(bucket)
             logger.exception(
                 'notification delivery failed uid=%s kind=%s source=%s',
                 intent.user_id,
@@ -263,16 +311,22 @@ class NotificationDispatcher:
         )
 
     async def dispatch_async(self, intent: NotificationIntent) -> NotificationDispatchOutcome:
+        if intent.before_send is not None:
+            raise ValueError('before_send is honoured by sync dispatch only')
         deletion_outcome = self._deletion_outcome(intent)
         if deletion_outcome is not None:
             return deletion_outcome
-        policy_outcome = self._apply_policy(intent)
+        policy_outcome, bucket = self._apply_policy(intent)
         if policy_outcome and policy_outcome.status == NotificationDispatchStatus.SUPPRESSED:
             return policy_outcome
+        if not intent.push:
+            return self._not_pushed(policy_outcome)
 
         try:
             delivered = await self._async_delivery(intent.user_id, intent.title, intent.body, dict(intent.data))
         except Exception:
+            if bucket is not None:
+                await run_blocking(db_executor, _refund_slot, bucket)
             logger.exception(
                 'notification delivery failed uid=%s kind=%s source=%s',
                 intent.user_id,

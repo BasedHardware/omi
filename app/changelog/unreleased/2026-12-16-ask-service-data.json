@@ -1,0 +1,4 @@
+{
+  "change": "The accessory picker can recognize a pendant when its Bluetooth service appears only in service data.",
+  "platforms": ["ios"]
+}

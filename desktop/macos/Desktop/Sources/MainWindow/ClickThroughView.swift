@@ -12,6 +12,11 @@ class ClickThroughHostingView<Content: View>: NSHostingView<Content> {
   /// This prevents the NSView from intercepting clicks meant for overlapping SwiftUI views.
   var isClickThroughEnabled: Bool = true
 
+  #if DEBUG
+    /// Test seam: how many `didBecomeKeyNotification` deliveries reached this view.
+    private(set) var didBecomeKeyDeliveryCountForTesting = 0
+  #endif
+
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
     return isClickThroughEnabled
   }
@@ -29,6 +34,9 @@ class ClickThroughHostingView<Content: View>: NSHostingView<Content> {
       NSEvent.removeMonitor(monitor)
       localMonitor = nil
     }
+    // Drop the previous window's key observer too, so moving between windows (or
+    // re-entering the same one) never stacks duplicate `windowDidBecomeKey` deliveries.
+    NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
 
     guard let window = self.window else { return }
 
@@ -73,6 +81,9 @@ class ClickThroughHostingView<Content: View>: NSHostingView<Content> {
   }
 
   @objc private func windowDidBecomeKey(_ notification: Notification) {
+    #if DEBUG
+      didBecomeKeyDeliveryCountForTesting += 1
+    #endif
     // If we have a pending click from when the window wasn't key, re-send it
     guard let location = pendingClickLocation,
       !wasWindowKey,

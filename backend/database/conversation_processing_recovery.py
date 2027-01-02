@@ -7,11 +7,13 @@ from typing import Any, Callable
 
 from google.cloud import firestore
 
+from utils.conversations import recording_state
 from models.finalization_owner import python_owns_finalization
 
 from database import conversation_finalization_jobs as jobs
 from database._client import get_firestore_client
 from database.conversation_finalization_values import parse_timestamp, uid_from_conversation_path
+from database.conversation_idle_policy import idle_open_claim_at
 from database.conversation_terminal_effects import (
     begin_terminal_transaction_attempt,
     refresh_terminal_visibility_after_commit,
@@ -45,7 +47,7 @@ def _stamp_processing_admission_if_absent_txn(
     if not getattr(snapshot, 'exists', False):
         return False
     data = snapshot.to_dict() or {}
-    if not python_owns_finalization(data) or data.get('status') != 'processing':
+    if recording_state.owns_audio(data) or not python_owns_finalization(data) or data.get('status') != 'processing':
         return False
     if data.get('deleted') or data.get('discarded') or data.get('deferred'):
         return False
@@ -89,7 +91,7 @@ def _complete_unstampable_orphan_conversation_txn(
     if not getattr(snapshot, 'exists', False):
         return False
     data = snapshot.to_dict() or {}
-    if not python_owns_finalization(data) or data.get('status') != 'processing':
+    if recording_state.owns_audio(data) or not python_owns_finalization(data) or data.get('status') != 'processing':
         return False
     if data.get('deleted') or data.get('discarded') or data.get('deferred'):
         return False
@@ -146,6 +148,8 @@ def _complete_orphan_conversation_txn(
     uid: str | None = None,
     time_zone_for_uid: Callable[[str], str | None] | None = None,
     job_ref_for_id: Callable | None = None,
+    *,
+    expected_idle_open_at: datetime | None = None,
 ) -> bool:
     """Terminalize exactly the scanned orphan generation, fencing every live owner.
 
@@ -167,7 +171,7 @@ def _complete_orphan_conversation_txn(
     if not getattr(snapshot, 'exists', False):
         return False
     data = snapshot.to_dict() or {}
-    if not python_owns_finalization(data) or data.get('status') != 'processing':
+    if recording_state.owns_audio(data) or not python_owns_finalization(data) or data.get('status') != 'processing':
         return False
     if data.get('deleted') or data.get('discarded') or data.get('deferred'):
         return False
@@ -177,8 +181,14 @@ def _complete_orphan_conversation_txn(
     expected_admitted = parse_timestamp(expected_admitted_at)
     if admitted_at is None or admitted_at != expected_admitted:
         return False
+    # The heartbeat can advance the lease without changing the first-open receipt.
+    opened_at = idle_open_claim_at(data, conversation_ref.id)
+    if opened_at != expected_idle_open_at:
+        return False
     uid = uid or uid_from_conversation_path(str(getattr(conversation_ref, 'path', '') or ''))
     terminal: dict[str, Any] = {'status': 'completed'}
+    if opened_at is not None and not (data.get('summary_output_present') or data.get('summary_completed_at')):
+        terminal.update(deferred=True, idle_backlog={**data['idle_backlog'], 'opened_at': None})
     terminal = kept_row_terminal_update(
         uid or '',
         data,
@@ -194,7 +204,12 @@ def _complete_orphan_conversation_txn(
 
 @refresh_terminal_visibility_after_commit
 def complete_orphan_conversation(
-    uid: str, conversation_id: str, *, expected_admitted_at: datetime | None, firestore_client: Any = None
+    uid: str,
+    conversation_id: str,
+    *,
+    expected_admitted_at: datetime | None,
+    expected_idle_open_at: datetime | None = None,
+    firestore_client: Any = None,
 ) -> bool:
     """Close one crash orphan through the generation/ownership fence."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
@@ -212,6 +227,7 @@ def complete_orphan_conversation(
             uid,
             lambda zone_uid: user_time_zone(client, zone_uid),
             lambda job_id: client.collection(jobs.FINALIZATION_JOBS_COLLECTION).document(job_id),
+            expected_idle_open_at=expected_idle_open_at,
         )
     if completed:
         stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=client)

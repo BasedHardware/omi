@@ -18,7 +18,6 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 import pytest_asyncio
 
-from config import reliability_experiments
 from config.batch_pipeline import projection_drain_claim_aware_enabled, projection_prefetch_depth
 from config.policy.kill_switches import KILL_SWITCHES
 from database import conversations as conversations_db
@@ -31,7 +30,7 @@ from tests.unit.test_batch_pipeline_owner_chain_projection import BURST, ResultL
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 from tests.unit.test_sync_assignment_contention_retry import sdk_assignment  # noqa: F401 (fixture)
 from tests.unit.test_sync_cross_job_assignment import chunk
-from utils.batch_pipeline import projection, projection_drain, projection_followup, projection_prefetch
+from utils.batch_pipeline import projection, projection_drain, projection_followup, projection_prefetch, push_pace
 from utils.batch_pipeline import projection_drain_diagnostics as diagnostic
 from utils.batch_pipeline.projection_index import ProjectionIndex
 from utils.batch_pipeline.scheduler import owner_key
@@ -130,6 +129,7 @@ async def settle(projector):
 @pytest.mark.asyncio
 async def test_admission_diagnostics_on_off_preserve_real_admissions_rows_and_order(monkeypatch, claims, caplog):
     """Real chain walk; a fresh commit lands after exhaustion but before finished()."""
+    paced_followups(monkeypatch, '0')  # a paced drain starts follow-ups beside itself, and their reads race the count
     caplog.set_level('INFO', logger=diagnostic.__name__)
     monkeypatch.setattr(projection_drain, 'MAX_OWNER_DRAINS', 1)
     monkeypatch.setattr(projection, 'OWNER_DRAIN_STEP_ROWS', 1)
@@ -373,7 +373,7 @@ def serial_owner_steps(monkeypatch):
     """
     monkeypatch.setenv('PROJECTION_DRAIN_CLAIM_AWARE', 'off')
     with ThreadPoolExecutor(max_workers=1) as executor:
-        monkeypatch.setattr(projection_drain, 'sync_executor', executor)
+        monkeypatch.setattr(projection_drain, 'batch_serving_executor', lambda: executor)
         yield
 
 
@@ -516,6 +516,7 @@ async def test_concurrent_drains_are_bounded_and_one_per_owner(monkeypatch, clai
 
 @pytest.mark.asyncio
 async def test_sweep_discovers_owners_and_the_drain_walks_them(monkeypatch):
+    paced_followups(monkeypatch, '0')  # owed rows stay listed until the next pass
     log = ResultLog()
     ids = chain(log, BURST, 'a', 80)
     projector = projector_for(log)
@@ -545,8 +546,9 @@ def test_sweep_leaves_page_rows_of_a_handed_off_owner_to_the_drain():
     assert counts == {'completed': 0, 'waiting': 7, 'blocked': 0, 'error': 0}
 
 
-def test_an_owner_queued_from_an_earlier_pass_still_gets_page_progress():
-    """Requests nobody consumed never stall an owner: each pass persists its head."""
+def test_an_owner_queued_from_an_earlier_pass_still_gets_page_progress(monkeypatch):
+    """Requests nobody consumed never stall an owner: each stock read persists its head."""
+    monkeypatch.setattr(push_pace, 'SCAN_PACE_SECONDS', 0.0)
     log = ResultLog()
     ids = chain(log, BURST, 'a', 3)
     projector = projector_for(log)
@@ -609,6 +611,7 @@ def test_drain_step_holds_the_owner_claim_and_skips_only_the_pre_checks(claims):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('case', ['recent', 'old', 'multipart', 'partial', 'upload', 'off', 'wake_error'])
 async def test_recent_single_record_followup_wakes_at_persist_without_discovery(monkeypatch, case):
+    paced_followups(monkeypatch, '0')  # a paced read starts every owed row at once, woken or not
     monkeypatch.setenv('RECORD_FOLLOWUP_WAKE_ENABLED', 'false' if case == 'off' else 'true')
     log = ResultLog()
     ids = chain(log, BURST, 'record', 2 if case == 'multipart' else 1)
@@ -639,15 +642,12 @@ async def test_recent_single_record_followup_wakes_at_persist_without_discovery(
 
 
 def paced_followups(monkeypatch, interval):
-    """The follow-up read paced by its setting ('300'), by rule batch_scan_pace ('rule'), or not paced."""
+    """The follow-up read paced by its setting ('300'), at the permanent pace (None), or not paced ('0')."""
     name = 'BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS'
-    if interval in (None, 'rule'):
+    if interval is None:
         monkeypatch.delenv(name, raising=False)
     else:
         monkeypatch.setenv(name, interval)
-    if interval == 'rule':
-        key = reliability_experiments.BATCH_SCAN_PACE_FLAG_KEY
-        monkeypatch.setattr(reliability_experiments, '_everyone', lambda rule: rule == key)
 
 
 async def stop_followups(projector):
@@ -660,10 +660,10 @@ async def stop_followups(projector):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('interval, started', [(None, False), ('0', False), ('300', True), ('rule', True)])
+@pytest.mark.parametrize('interval, started', [(None, True), ('0', False), ('300', True)])
 async def test_a_paced_followup_read_starts_the_rows_a_drain_owes_at_once(monkeypatch, interval, started):
-    """With the follow-up read paced (by its setting or by rule batch_scan_pace), the rows a drain wrote
-    do not wait for the next serving pass. Unpaced, they wait for it as before."""
+    """With the follow-up read paced (by its setting or by default), the rows a drain wrote do not wait
+    for the next serving pass. Unpaced, they wait for it."""
     paced_followups(monkeypatch, interval)
     monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_SLOTS', '1')
     log = ResultLog()
@@ -689,7 +689,7 @@ async def test_a_paced_followup_read_starts_the_rows_a_drain_owes_at_once(monkey
 
 @pytest.mark.asyncio
 async def test_rows_a_drain_owes_stay_within_the_schedulers_owed_bound(monkeypatch):
-    paced_followups(monkeypatch, 'rule')
+    paced_followups(monkeypatch, None)
     monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_SLOTS', '1')
     log = ResultLog()
     chain(log, BURST, 'a', 1)
@@ -1815,9 +1815,8 @@ async def test_live_target_hold_keeps_its_wake_without_a_recurring_sweep(monkeyp
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('mode', ['serving', 'pump'])
-async def test_live_target_hold_is_passive_while_a_recurring_sweep_runs(monkeypatch, drain_timers, mode):
-    monkeypatch.setattr(projection_drain, '_recurring_sweep', mode)
+async def test_live_target_hold_is_passive_while_a_recurring_sweep_runs(monkeypatch, drain_timers):
+    monkeypatch.setattr(projection_drain, '_recurring_sweep', 'serving')
     projector, drains = live_target_drain()
     drains.request([BURST])
     await settle(projector)
@@ -1830,7 +1829,7 @@ async def test_live_target_hold_is_passive_while_a_recurring_sweep_runs(monkeypa
 def test_serving_runtime_marks_its_recurring_sweep_only_while_running():
     projection_drain.set_recurring_sweep(None)
     assert not projection_drain.recurring_sweep_active()
-    projection_drain.set_recurring_sweep('pump')
+    projection_drain.set_recurring_sweep('serving')
     assert projection_drain.recurring_sweep_active()
     projection_drain.set_recurring_sweep(None)
     assert not projection_drain.recurring_sweep_active()
@@ -2049,3 +2048,49 @@ async def test_real_intake_with_fresh_merge_off_still_wakes_recent_record_follow
         projector.start_followups.assert_awaited_once_with(tuple(ids), discover=False)
     finally:
         drains.close()
+
+
+def test_on_time_gpu_siblings_commit_unit_zero_at_depth_cap(monkeypatch):
+    # LC-2: unit 0 of an on-time multi-unit recording ends an hour before the
+    # recording does. It must still be stamped fresh, or the depth-cap catch-up
+    # hold parks it behind a full projection backlog.
+    from utils.batch_pipeline.contracts import Priority, WorkResult
+    from utils.batch_pipeline.merge import OrderedMerge
+
+    monkeypatch.delenv('RECORD_FRESH_MERGE_ENABLED', raising=False)
+    monkeypatch.setenv('BATCH_PIPELINE_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_UID_ALLOWLIST', BURST)
+    monkeypatch.setenv('BATCH_PIPELINE_RECORD_PROTOCOL_READY', 'true')
+    now = 100_000.0
+    log = ResultLog()
+    u0, u1 = chain(log, BURST, 'record', 2)
+    binding = replace(log.bindings[u0], record_origin=True, native_record=True, target_conversation_id='capture')
+    assert tuple(binding.segment_ids) == (u0, u1)
+    intake = MemoryStore()
+    intake.rows['conversations', f'{BURST}/capture'] = {
+        'status': 'completed',
+        'record_audio_closed': True,
+        'record_lane_owner': 'batch_sync_v1',
+        'record_upload_revision': 1,
+        'finished_at': datetime.fromtimestamp(now, timezone.utc),
+    }
+    units = [
+        replace(
+            item(sid, owner=BURST, capture=capture, duration=3600, priority=Priority.FRESH),
+            privacy_generation=0,
+        )
+        for sid, capture in ((u0, now - 7200), (u1, now - 3600))
+    ]
+    admit(intake, units, binding, now, namespace='test')
+    assert intake.rows['jobs', u0]['fresh_capture'] is True
+    assert intake.rows['jobs', u1]['fresh_capture'] is True
+
+    intake.rows['jobs', u0].update(
+        state='result_ready', ready_at=now, result=WorkResult(u0, f'gs://synthetic/{u0}').to_dict()
+    )
+    owner = intake.rows.setdefault(('owners', owner_key(BURST)), {})
+    owner['log_sequence'] = 16
+    owner.pop('projection_watermark', None)
+    entry = OrderedMerge(intake).commit_next(BURST, now)
+    assert entry is not None and entry['segment_id'] == u0
+    assert intake.rows['jobs', u0]['state'] == 'committed'

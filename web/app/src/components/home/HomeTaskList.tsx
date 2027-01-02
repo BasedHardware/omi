@@ -3,6 +3,7 @@
 import Link from '@tschk/moonshine-next/link';
 import { Check } from 'lucide-react';
 import type { ActionItem } from '@/types/conversation';
+import { LoadError } from '@/components/ui/LoadError';
 import { cn } from '@/lib/utils';
 
 /**
@@ -19,12 +20,21 @@ const VISIBLE = 4;
 
 interface HomeTaskListProps {
   items: ActionItem[];
+  hasMore?: boolean;
   loading: boolean;
   error: string | null;
+  onRetry: () => void;
   onComplete: (id: string) => void;
 }
 
-export function HomeTaskList({ items, loading, error, onComplete }: HomeTaskListProps) {
+export function HomeTaskList({
+  items,
+  hasMore,
+  loading,
+  error,
+  onRetry,
+  onComplete,
+}: HomeTaskListProps) {
   if (loading) {
     return (
       <div className="w-full space-y-2">
@@ -35,11 +45,11 @@ export function HomeTaskList({ items, loading, error, onComplete }: HomeTaskList
     );
   }
 
-  if (error) {
-    return <p className="text-center text-sm text-error">Could not load tasks.</p>;
+  if (error && !items.length) {
+    return <LoadError className="pl-3" what="your tasks" onRetry={onRetry} />;
   }
 
-  if (items.length === 0) {
+  if (items.length === 0 && !hasMore) {
     return (
       <p className="text-center text-sm text-text-quaternary">
         Nothing&apos;s waiting on you.
@@ -84,13 +94,17 @@ export function HomeTaskList({ items, loading, error, onComplete }: HomeTaskList
         ))}
       </ul>
 
-      {overflow > 0 && (
-        <Link
-          href="/tasks"
-          className="mt-2 block px-3 text-xs text-text-quaternary transition-colors hover:text-text-secondary"
-        >
-          {overflow} more in Tasks
-        </Link>
+      {error ? (
+        <LoadError className="pl-3" what="all your tasks" onRetry={onRetry} />
+      ) : (
+        (hasMore || overflow > 0) && (
+          <Link
+            href="/tasks"
+            className="mt-2 block px-3 text-xs text-text-quaternary transition-colors hover:text-text-secondary"
+          >
+            {hasMore ? 'Load more results' : `${overflow} more in Tasks`}
+          </Link>
+        )
       )}
     </div>
   );

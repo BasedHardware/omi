@@ -21,14 +21,6 @@ from models.workstream import TaskOriginWorkIntent, WorkIntentReceipt, Workstrea
 from config.what_matters_now_smoke_fixture import WHAT_MATTERS_NOW_SMOKE_UID
 
 
-def _canonical_task_router_client() -> TestClient:
-    app = FastAPI()
-    app.include_router(goals_router.router)
-    app.include_router(workstreams_router.router)
-    app.dependency_overrides[goals_router.auth.get_current_user_uid] = lambda: 'not-enrolled'
-    return TestClient(app)
-
-
 def test_openapi_exposes_intent_and_thread_resources_without_manual_workstream_create():
     app = FastAPI()
     app.include_router(goals_router.router)
@@ -322,50 +314,6 @@ def test_qualitative_goal_create_forwards_canonical_shape_without_numeric_defaul
     assert 'metric' not in captured
     assert result['metric'] is None
     assert result['target_value'] == 0
-
-
-def test_all_goals_preserves_active_default_and_can_include_unbounded_history(monkeypatch):
-    expected = [{'goal_id': f'g{index}'} for index in range(125)]
-    captured = {}
-
-    def get_all(uid, include_inactive=False):
-        captured.update(uid=uid, include_inactive=include_inactive)
-        return expected
-
-    monkeypatch.setattr(goals_router.goals_db, 'get_all_goals', get_all)
-    monkeypatch.setattr(goals_router, 'normalize_goal_response', lambda goal: goal)
-
-    assert goals_router.get_all_goals(include_ended=False, uid='u1') == expected
-    assert captured == {'uid': 'u1', 'include_inactive': False}
-    assert goals_router.get_all_goals(include_ended=True, uid='u1') == expected
-    assert captured == {'uid': 'u1', 'include_inactive': True}
-
-
-def test_universal_goal_list_keeps_legacy_and_task_routes_on_one_store(monkeypatch):
-    calls = []
-    monkeypatch.setattr(
-        goals_router.goals_db,
-        'get_all_goals',
-        lambda uid, include_inactive=False: calls.append((uid, include_inactive)) or [],
-    )
-    client = _canonical_task_router_client()
-
-    legacy = client.get('/v1/goals/all')
-    strict = client.get('/v1/goals/canonical/list')
-
-    assert legacy.status_code == 200
-    assert legacy.json() == []
-    assert strict.status_code == 200
-    assert strict.json() == []
-    assert calls == [('not-enrolled', False), ('not-enrolled', False)]
-
-
-def test_canonical_goal_list_projects_enrolled_users(monkeypatch):
-    expected = [{'goal_id': 'goal_1'}]
-    monkeypatch.setattr(goals_router.goals_db, 'get_all_goals', lambda uid, include_inactive=False: expected)
-    monkeypatch.setattr(goals_router, 'normalize_goal_response', lambda goal: goal)
-
-    assert goals_router.get_canonical_goals(include_ended=True, uid='enrolled') == expected
 
 
 def test_goal_update_rejects_null_required_fields():

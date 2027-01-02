@@ -5,6 +5,7 @@ Pure: the GAPIC API is a fake with the same request and response shapes the Fire
 
 import copy
 from contextlib import ExitStack
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -13,8 +14,10 @@ from google.protobuf import timestamp_pb2
 
 from testing.pipeline_lab.scenario import budget, home
 from testing.pipeline_lab.scenario.checks import evaluate, finish_tap_row, outcome
+from testing.pipeline_lab.scenario.run import run_profile_refresh_at_trigger
 from testing.pipeline_lab.scenario.spec import ScenarioError, parse_scenario, plan_events, seed_plan
 from testing.pipeline_lab.scenario.verdict import scenario_verdict
+from utils import ai_profile_refresh
 
 ROOT = 'projects/demo-lab/databases/(default)/documents'
 
@@ -445,6 +448,35 @@ def test_account_document_ops_of_a_racy_caller_are_kept_apart():
     assert summary['writes'] == 1
     assert summary['racy_ops'] == {'utils/ai_profile_refresh.py': {'writes': 1}}
     assert 'racy_ops' in WALL_CLOCK_FIELDS
+
+
+def test_scenario_runs_profile_refresh_at_its_trigger_not_detached(monkeypatch):
+    # Left on a postprocess thread, the refresh races its event: the conversations it reads, whether its write
+    # lands and, through the outline context, the number of outline calls then differ between repeats (Pipeline
+    # Lab Scenarios came out ``nondeterministic`` on main from 2026-12-02 00:38 UTC, when this was dropped).
+    handed_to_executor = []
+
+    def detached(executor, refresh, *args, **kwargs):
+        # The product's hand-off. Recorded and never run, so a runner that leaves it in place fails below
+        # however fast a worker thread would have been.
+        handed_to_executor.append(refresh)
+
+    ran = []
+    monkeypatch.setenv(ai_profile_refresh.KILL_SWITCH_ENV, 'true')
+    monkeypatch.setattr(ai_profile_refresh, 'submit_with_context', detached)
+    monkeypatch.setattr(
+        ai_profile_refresh, 'refresh_if_stale', lambda uid, effect_source=None: ran.append(threading.get_ident())
+    )
+    with ExitStack() as stack:
+        run_profile_refresh_at_trigger(stack)
+        assert ai_profile_refresh.submit_with_context is not detached
+        assert ai_profile_refresh.schedule_refresh('u', None, known=True) is True
+        assert ran == [threading.get_ident()]  # on the calling thread, before schedule_refresh returned
+        # The process slot is released again: a second trigger in the same event is not skipped.
+        assert ai_profile_refresh.schedule_refresh('u', None, known=True) is True
+        assert ran == [threading.get_ident()] * 2
+        assert handed_to_executor == []
+    assert ai_profile_refresh.submit_with_context is detached
 
 
 def test_frames_resolve_against_the_product_arm_not_the_vendored_lab(tmp_path, monkeypatch):

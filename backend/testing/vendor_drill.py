@@ -182,9 +182,9 @@ class DrillArtifacts:
         self.writes[item.segment_id] += 1
         return uri
 
-    def find_recovery_result(self, item, token):
+    def recover_result(self, item, token):
         uri = f'gs://drill/results/{item.segment_id}/{token}.enc'
-        return uri if uri in self.results else None
+        return (uri, self.load_result(item, uri)) if uri in self.results else None
 
     def load_result(self, item, uri):
         return self.results[uri]
@@ -297,8 +297,6 @@ class DrillWorld:
             'BATCH_VENDOR_HELD_REDRIVE_SECONDS',
             'BATCH_VENDOR_HELD_STALE_GRACE_SECONDS',
             'BATCH_VENDOR_HEALTH_THRESHOLDS',
-            'BATCH_VENDOR_ROUTING_UID_ALLOWLIST',
-            'BATCH_VENDOR_ROUTING_SHADOW_PERCENT',
             'BATCH_PIPELINE_MERGE_HEAD_WAIT_SECONDS',
         ):
             mp.delenv(name, raising=False)
@@ -516,6 +514,8 @@ class DrillWorld:
         self._push_abs(self.clock.now + latency, 'finish', (segment_id, claim, plan, response, latency))
 
     def _on_finish(self, segment_id, claim, plan, response, latency):
+        # Match the delivery drivers: the slot stays occupied until the vendor call ends.
+        self.stage._release_call_slot(plan)
         outcome = self.stage._guarded(segment_id, self.stage._finish, plan, response, latency)
         self._settled(segment_id, claim, outcome)
 

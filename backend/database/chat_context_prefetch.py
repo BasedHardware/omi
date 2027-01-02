@@ -81,6 +81,13 @@ def _fence(row, account, documents):
     }
 
 
+def safe_continuity(row, uid, generation):
+    state = json.loads(encryption.decrypt(row['shaped_context'], uid)) if row.get('shaped_context') else {}
+    if state.get('generation', 0) != generation or state.get('excludes_linked_answers') is not True:
+        return {}
+    return state
+
+
 def load(messaging, uid, session_id):
     deadline = time.monotonic() + RPC_SECONDS
     ref = messaging.user(uid).collection('chat_sessions').document(session_id)
@@ -96,10 +103,24 @@ def load(messaging, uid, session_id):
     if not row or not account:
         raise PermissionError('Context session or account unavailable')
     fence = _fence(row, account, documents)
-    state = json.loads(encryption.decrypt(row['shaped_context'], uid)) if row.get('shaped_context') else {}
-    if state.get('generation', 0) != fence['generation']:
-        state = {}
+    state = safe_continuity(row, uid, fence['generation'])
     return dict(state, generation=fence['generation'], revision=fence['revision'], prefetch_fence=fence)
+
+
+def check_access(messaging, uid, session_id, deadline):
+    """Non-transactional, non-retried access check whose reads all end by ``deadline``."""
+
+    def remaining():
+        seconds = deadline - time.monotonic()
+        if seconds <= 0:
+            raise TimeoutError()
+        return seconds
+
+    ref = messaging.user(uid).collection('chat_sessions').document(session_id)
+    row = ref.get(field_paths=['channel_link_id'], timeout=remaining(), retry=no_retry()).to_dict() or {}
+    link_id = row.get('channel_link_id')
+    documents = _batch(messaging, _refs(messaging, uid, session_id, link_id), remaining(), fields=FENCE_FIELDS)
+    _guard(documents, uid, link_id)
 
 
 def validate(messaging, uid, session_id, state, timeout):

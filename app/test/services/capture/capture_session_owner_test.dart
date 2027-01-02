@@ -22,6 +22,19 @@ CaptureSessionOwner _owner({RecordingTransferCoordinator? coordinator}) => Captu
     );
 
 void main() {
+  test('repeated microphone holds start once and release exactly once', () async {
+    final events = <String>[];
+    final owner = CaptureSessionOwner(
+      coordinator: _coordinator(),
+      startForeground: () async => events.add('microphone'),
+      stopForeground: () async => events.add('stop'),
+    );
+    await owner.setForegroundRequired(true);
+    await owner.setForegroundRequired(true);
+    await owner.setForegroundRequired(false);
+    await owner.close();
+    expect(events, ['microphone', 'stop']);
+  });
   test('reusing the published socket does not close its live transport', () async {
     final owner = _owner();
     owner.replaceSession('user-a/device-a');

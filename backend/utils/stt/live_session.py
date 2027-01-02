@@ -12,14 +12,14 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable, cast
 
 from starlette.websockets import WebSocketState
 
+from utils.ws_drain import listen_restart_started
 from utils.observability.fallback import FirstTextDeadlineDiagnostics, ReplayLagDiagnostics, record_fallback
 from utils.observability.transcription import record_live_stt_audio_seconds
 from utils.observability.routing_cohort import current_routing_cohort
-from utils.observability.demand_cohort import current_transport_origin
+from utils.observability.demand_cohort import current_transport_origin, telemetry_call
 from utils.stt_cap_dispatch import CapSocket, session_admission, suppress_socket_audio, set_cap_capture
 from utils.stt import streaming as st
-from utils.stt.edge_shadow import attach_tap as attach_edge_tap
-from utils.dream_vocabulary import keyterms
+from utils.dream_vocabulary import enabled as vocabulary_stt_enabled, keyterms
 from utils.stt.live_failure import PendingLiveFailover, settle_terminal_socket
 from utils.stt.live_outcome import LiveLegOutcome, record_managed_leg_handoff
 from utils.stt.live_metrics import MANAGED_LEGS_OPEN, NONWINDOW_REPLAY_SETTLES
@@ -278,7 +278,6 @@ class LiveChainSession:
                 record_fallback(
                     component='vad', from_mode='gated', to_mode='direct', reason='config_incomplete', outcome='degraded'
                 )
-            attach_edge_tap(gate, self.receiver)
             passthrough = service == st.STTService.modulate
             if epoch is not None:
                 epoch.set_validation_callback(
@@ -325,10 +324,9 @@ class LiveChainSession:
                         translated = epoch.translate(seg_list)
                         if not translated:
                             return
-                        if epoch.replay_origin_sample is not None:
-                            epoch.stitch_replayed_timestamps(translated)
-                        elif gate is not None and not passthrough:
-                            gate.remap_segments(translated)
+                        epoch.place_visible_times(
+                            translated, gate.remap_segments if gate is not None and not passthrough else None
+                        )
                         translated.sort(key=lambda item: item['start'])
                         retained = []
                         for segment in translated:
@@ -412,10 +410,14 @@ class LiveChainSession:
                         language,
                         profile=host.language_profile,
                         idle_budget=getattr(self.receiver, 'soniox_idle_budget', None),
-                        uid=uid,
                     )
                 elif service == st.STTService.modulate:
-                    raw = await connect_modulate(callback, sample_rate, language)
+                    raw = await connect_modulate(
+                        callback,
+                        sample_rate,
+                        language,
+                        custom_terms=keywords if vocabulary_stt_enabled() else None,
+                    )
                 else:
                     raw = await st.process_audio_dg(
                         callback,
@@ -554,7 +556,8 @@ class LiveChainSession:
         except asyncio.CancelledError:
             # A setup timeout/disconnect can arrive after a raw socket opens
             # but before the connector hands it back to the receiver.
-            if self.recovery_enabled:
+            background_stt = getattr(self.receiver, 'background_stt', None)
+            if self.recovery_enabled or (background_stt is not None and background_stt.paused):
                 for candidate in constructed:
                     candidate.retire_for_replay()
                     candidate.mark_owner_teardown()
@@ -990,6 +993,9 @@ class LiveLegSocket(STTSocket):
     def _record_transcript_outcome(self, outcome: str) -> None:
         if self._transcript_outcome is not None:
             return
+        pause = getattr(self.session.receiver, 'background_stt', None)
+        if outcome == 'no_text' and pause is not None and pause.paused:
+            return  # A planned drain is not provider-health evidence.
         self._transcript_outcome = outcome
         if self.routing_endpoint:
             health.record(
@@ -1111,6 +1117,7 @@ class LiveLegSocket(STTSocket):
                 # copy; pre-roll and audio_to_send stay original-level.
                 output = self.gate.process_audio(data, 1.0 + self._seconds, score_pcm, start_sample=start_sample)
             except Exception:
+                telemetry_call(self.session.receiver.host, 'recording_stt', 'gate_lost')
                 if self.window:
                     self._local_death_reason = 'vad_failed'
                     self._dead = True
@@ -1133,6 +1140,8 @@ class LiveLegSocket(STTSocket):
                 self.gate.mode = 'off'
                 self.gate = None
                 self.session.vad_mode = 'off'
+        if output is not None and not self._replaying:
+            telemetry_call(self.session.receiver.host, 'recording_stt', 'score', len(data) // 2, output.is_speech)
         observe = getattr(self.raw, 'observe_vad', None)
         if (
             getattr(self.raw, 'idle_close_enabled', False) is True
@@ -1312,6 +1321,13 @@ class LiveLegSocket(STTSocket):
                 lambda: self.session.parakeet_failback_due(self.service),
             )
 
+    def note_dropped(self, start_sample: int, samples: int, *, resent: bool = False) -> None:
+        """Audio the live tail discarded: later words, and later legs, start after it."""
+        if not resent:  # Resent audio was counted when the refused connection took it.
+            self.session.audio_seconds += samples / self.sample_rate
+        if self._send_tracker is not None:
+            self._send_tracker.note_dropped(start_sample, samples)
+
     async def complete_send(self) -> bool:
         if getattr(self.raw, 'idle_reopen_cost_reselect_pending', False) is True:
             request = cast(Callable[[], Awaitable[bool]], getattr(self.raw, 'request_cost_reselect'))
@@ -1397,7 +1413,7 @@ class LiveLegSocket(STTSocket):
                 and self._speech_ms_for_health >= 1000
             ):
                 self._record_transcript_outcome('no_text')
-            elif self._transcript_outcome is None and self._routing_active:
+            if self._transcript_outcome is None and self._routing_active:
                 self._health_close()
             self._release_open_gauge()
 
@@ -1414,7 +1430,8 @@ class LiveLegSocket(STTSocket):
             return True
         client = getattr(getattr(host, 'request', None), 'websocket', None)
         return (
-            getattr(client, 'client_state', None) == WebSocketState.DISCONNECTED
+            listen_restart_started(client)
+            or getattr(client, 'client_state', None) == WebSocketState.DISCONNECTED
             or getattr(client, 'application_state', None) == WebSocketState.DISCONNECTED
         )
 

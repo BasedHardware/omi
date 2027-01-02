@@ -1,3 +1,4 @@
+import '../../support/wal_audio_proof.dart';
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +11,7 @@ import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/services/wals/wal_syncs.dart';
+import 'package:omi/utils/sync/offline_sync_amounts.dart';
 
 class _Listener implements IWalSyncListener {
   @override
@@ -25,7 +27,8 @@ class _PhoneSync extends LocalWalSyncImpl {
   void start() {}
 
   @override
-  Future<void> deleteAllPendingWals({WalDeleteProgress? onProgress, bool includeAccepted = true}) async {}
+  Future<void> deleteAllPendingWals(
+      {WalDeleteProgress? onProgress, bool includeAccepted = true, bool Function(Wal wal)? where}) async {}
 
   /// When set, a single-recording upload runs until it completes.
   Completer<void>? upload;
@@ -263,33 +266,88 @@ void main() {
           status: status,
           storage: storage,
           fileNum: fileNum,
+          custodyDigest: confirmedDigest(),
+          audioEvidence: status == WalStatus.synced ? WalAudioEvidence.serverAudio : null,
           device: 'pendant',
         );
 
     test('each scope targets only its rows; live buffers and accepted uploads are never targets', () {
       final synced = wal(WalStatus.synced);
+      final syncedOnDevice = wal(WalStatus.synced, storage: WalStorage.flashPage);
       final miss = wal(WalStatus.miss);
       final ring = wal(WalStatus.miss, storage: WalStorage.sdcard, fileNum: -1);
       final refused = wal(WalStatus.uploadRejected);
       final accepted = wal(WalStatus.uploaded);
       final live = wal(WalStatus.miss, storage: WalStorage.mem);
-      final rows = [synced, miss, ring, refused, accepted, live];
+      final rows = [synced, syncedOnDevice, miss, ring, refused, accepted, live];
 
       expect(storageClearTargets(rows, StorageClearScope.uploaded), [synced]);
-      expect(storageClearTargets(rows, StorageClearScope.notUploaded), [miss, ring]);
-      expect(storageClearTargets(rows, StorageClearScope.all), [synced, miss, ring, refused]);
+      expect(storageClearTargets(rows, StorageClearScope.notUploadedPhone), [miss]);
+      expect(storageClearTargets(rows, StorageClearScope.notUploadedOmi), [ring]);
+      expect(storageClearTargets(rows, StorageClearScope.all), [synced, syncedOnDevice, miss, ring, refused]);
+      expect(StorageAmounts.of(rows).uploadedSeconds, synced.seconds);
+    });
+
+    test('ring receipts are all-only targets and contribute no playable audio', () {
+      final markers = [
+        for (final status in [WalStatus.synced, WalStatus.miss])
+          wal(status, seconds: 600)..filePath = 'custody_empty_receipt.ring-empty',
+      ];
+      final amounts = StorageAmounts.of(markers);
+      expect(amounts.allCount, 2);
+      expect(amounts.allSeconds, 0);
+      expect(amounts.unconfirmedCount, 2);
+      expect(amounts.unconfirmedSeconds, 0);
+      final raw = wal(WalStatus.synced)..filePath = 'custody_empty_${'a' * 64}.ring-empty';
+      final empty = wal(WalStatus.synced)..filePath = 'custody_empty_01234567-89ab-4cde-8abc-0123456789ab.ring-empty';
+      expect(StorageAmounts.of([empty]).unconfirmedCount, 0);
+      expect(StorageAmounts.of([raw]).unconfirmedCount, 1);
+      expect(amounts.unuploadedCount, 0);
+      expect(amounts.uploadedCount, 0);
+      for (final scope in StorageClearScope.values) {
+        expect(storageClearTargets(markers, scope), scope == StorageClearScope.all ? markers : isEmpty);
+      }
+      expect(StorageClearScope.notUploadedPhone.phonePendingFilter!(markers.last), isFalse);
+      expect(
+          verifyStorageClear(targets: markers, current: [], elapsed: Duration.zero, failed: false).deletedSeconds, 0);
+    });
+
+    test('cold history preserves saved backups and distinguishes unconfirmed originals from safe copies', () {
+      final backup = wal(WalStatus.miss, seconds: 120)
+        ..onDeviceOnly = true
+        ..conversationId = 'saved';
+      final unconfirmed = wal(WalStatus.synced, seconds: 900)..audioEvidence = WalAudioEvidence.transcriptOnly;
+      final confirmed = wal(WalStatus.synced, seconds: 180);
+      final warm = StorageAmounts.of([backup, wal(WalStatus.miss)]);
+      final cold = StorageAmounts.of([unconfirmed, confirmed, wal(WalStatus.uploadRejected)]);
+      for (final combined in [warm.plus(cold), cold.plus(warm)]) {
+        expect(combined.savedBackupCount, 1);
+        expect(combined.savedBackupSeconds, 120);
+        expect(combined.unconfirmedCount, 1);
+        expect(combined.unconfirmedSeconds, 900);
+        expect(combined.uploadedSeconds, 180);
+        expect(combined.unuploadedSeconds, 120);
+        expect(combined.allSeconds, 1320);
+      }
+      expect(storageClearTargets([backup, unconfirmed, confirmed], StorageClearScope.uploaded), [confirmed]);
+      expect(StorageAmounts.of([unconfirmed..seconds = 0]).unconfirmedCount, 1);
     });
 
     test('amounts are hours by place, with the fresh pendant backlog when the ring row is unlisted', () {
-      final amounts = StorageAmounts.of([
-        wal(WalStatus.synced, seconds: 3600),
-        wal(WalStatus.miss, seconds: 600),
-        wal(WalStatus.miss, storage: WalStorage.sdcard, fileNum: -1, seconds: 7200),
-      ]);
+      final amounts = StorageAmounts.of(
+        [
+          wal(WalStatus.synced, seconds: 3600),
+          wal(WalStatus.miss, seconds: 600),
+          wal(WalStatus.miss, storage: WalStorage.sdcard, fileNum: -1, seconds: 7200),
+        ],
+        freshDeviceSeconds: 39600,
+      );
       expect(amounts.uploadedSeconds, 3600);
       expect(amounts.phonePendingSeconds, 600);
       expect(amounts.devicePendingSeconds, 7200);
       expect(amounts.pendingCount, 2);
+      expect(amounts.phonePendingCount, 1);
+      expect(amounts.devicePendingCount, 1);
 
       expect(amounts.unuploadedSeconds, 7800);
 
@@ -305,6 +363,37 @@ void main() {
       final reading = StorageAmounts.of([wal(WalStatus.miss, seconds: 600)], freshDeviceSeconds: 39600);
       expect(reading.devicePendingSeconds, 39600);
       expect(reading.pendingCount, 2);
+      expect(reading.devicePendingCount, 1);
+    });
+
+    test('fresh pendant duration fills a listed zero-second row without adding a target', () {
+      final phone = wal(WalStatus.miss, seconds: 600);
+      final ring = wal(WalStatus.miss, storage: WalStorage.sdcard, fileNum: -1, seconds: 0);
+      final rows = [phone, ring];
+      final amounts = StorageAmounts.of(rows, freshDeviceSeconds: 39600);
+
+      expect(amounts.devicePendingSeconds, 39600);
+      expect(amounts.devicePendingCount, 1);
+      expect(amounts.allSeconds, 40200);
+      expect(amounts.allCount, 2);
+      expect(storageClearTargets(rows, StorageClearScope.notUploadedOmi), [ring]);
+    });
+
+    test('phone conversation copies count toward the scope that clears and verifies them', () {
+      final copy = wal(WalStatus.miss, seconds: 120)..conversationId = 'conversation';
+      final rows = [copy];
+      expect(walIsConversationCopy(copy), isTrue);
+      final amounts = StorageAmounts.of(rows);
+      final targets = storageClearTargets(rows, StorageClearScope.notUploadedPhone);
+      final result = verifyStorageClear(targets: targets, current: rows, elapsed: Duration.zero, failed: false);
+
+      expect(targets, [copy]);
+      expect(amounts.phonePendingSeconds, 120);
+      expect(amounts.phonePendingCount, 1);
+      expect(result.targetSeconds, amounts.phonePendingSeconds);
+      expect(result.remainingSeconds, amounts.phonePendingSeconds);
+      expect(result.targetCount, amounts.phonePendingCount);
+      expect(result.complete, isFalse);
     });
 
     test('a rebuilt ring row counts as left only beyond what the clear itself could record', () {

@@ -20,10 +20,14 @@ schema to "see if it works."
 | 10,022,630-row billing schema | Last sync around 2026-10-06 | `should_sync: false`, scheduling off. |
 | 2,818,940-row billing schema | Last sync around 2026-10-06 | `should_sync: false`, scheduling off. |
 | 7,312,520-row schema | Synced 2026-10-12; may still be inside the 7-day free window | `should_sync: false`, scheduling off. A later full refresh is billable. |
-| `gcp_billing_export_resource_v1_01B896_918303_539138` | Predecessor billing account, no rows after 2026-07-01 | `should_sync: false` if PostHog has it. Never sum it into finops. |
+| `<predecessor_billing_export_table>` | Predecessor billing account, no rows after 2026-07-01 | `should_sync: false` if PostHog has it. Never sum it into finops. |
 | `cloud_pricing_export` | Public price list, if present | `should_sync: false`. It is not Omi usage. |
-| `gcp_billing_export_resource_v1_01B287_9348DC_02D256` | Current account resource export | Turn off the **PostHog** sync only. Leave the BigQuery export itself running. Direct readers depend on it. |
+| `<active_billing_export_table>` | Current account resource export | Turn off the **PostHog** sync only. Leave the BigQuery export itself running. Direct readers depend on it. |
 | Klaviyo, Shopify, Stripe, Meta Ads (three sources) | Inside the residual row rate; exact counts were not separated | Inventory each schema (id, row estimate, sync type, schedule, webhook support, last success, running/retrying jobs) before `should_sync: false`. |
+
+Resolve the effective tables the way the runtime does: `FINOPS_GCP_BILLING_TABLE` /
+`FINOPS_GCP_PREDECESSOR_BILLING_TABLE` when set, otherwise `billing_export_table` /
+`predecessor_billing_table` in the private FinOps config bundle (`gcp_billing.json`).
 
 The four large billing schemas above sum to about 46,223,299 rows. Which PostHog schema id maps to which physical table was not stored in this repo. Match them in the PostHog source list before flipping flags, and record the id you disabled.
 

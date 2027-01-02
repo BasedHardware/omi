@@ -152,7 +152,8 @@ void main() {
               dueStartDate,
               dueEndDate}) async =>
           const ActionItemsResponse(actionItems: []),
-      createActionItemRequest: ({required description, dueAt, conversationId, completed = false, idempotencyKey}) =>
+      createActionItemRequest: (
+              {required description, dueAt, conversationId, completed = false, idempotencyKey, workstreamId}) =>
           created.future,
     );
     addTearDown(provider.dispose);
@@ -180,7 +181,8 @@ void main() {
               });
       final offsets = <int>[];
       final provider = ActionItemsProvider(
-        createActionItemRequest: ({required description, dueAt, conversationId, completed = false, idempotencyKey}) =>
+        createActionItemRequest: (
+                {required description, dueAt, conversationId, completed = false, idempotencyKey, workstreamId}) =>
             created.future,
         actionItemsApi: ActionItemsApi(
             baseUrl: 'http://fixture.invalid/',
@@ -230,7 +232,12 @@ void main() {
             send: (request) {
               if (Uri.parse(request.url).path == '/v1/action-items') {
                 if (delay) return oldRead.future;
-                return Future.value(fixture.response({'action_items': [], 'has_more': true}));
+                return Future.value(fixture.response({
+                  'action_items': [
+                    {'id': 'existing-task', 'description': 'Existing', 'completed': false}
+                  ],
+                  'has_more': true
+                }));
               }
               return fixture.send(request);
             }),
@@ -248,7 +255,7 @@ void main() {
       expect(await provider.suggestions!.accept(provider.suggestions!.items.single), isTrue);
       oldRead.complete(fixture.response({'action_items': [], 'has_more': false}));
       await read;
-      expect(provider.actionItems.single.id, 'synthetic-task');
+      expect(provider.actionItems.map((item) => item.id), unorderedEquals(['existing-task', 'synthetic-task']));
     });
   }
 

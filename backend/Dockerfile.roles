@@ -18,7 +18,7 @@
 # Keep the release stamp (ARG OMI_RELEASE_SHA) last in each target so a new
 # SHA invalidates metadata only, never the dependency or source layers.
 
-ARG PYTHON_BASE_IMAGE=gcr.io/based-hardware-dev/python:3.11-slim-forky
+ARG PYTHON_BASE_IMAGE=gcr.io/based-hardware-dev/python:3.11-slim-forky@sha256:c03d17c563e917ae01d419ee176cafcd15768b5b2c08f114707018401d8f97c7
 ARG UV_VERSION=0.11.13
 
 FROM ${PYTHON_BASE_IMAGE} AS builder
@@ -88,13 +88,6 @@ LABEL org.opencontainers.image.revision=${OMI_RELEASE_SHA}
 FROM app AS workers
 ENV OMI_ROLE=workers
 CMD ["python", "-m", "backend_server"]
-ARG OMI_RELEASE_SHA=unknown
-ENV OMI_RELEASE_SHA=${OMI_RELEASE_SHA}
-LABEL org.opencontainers.image.revision=${OMI_RELEASE_SHA}
-
-FROM app AS sync-backfill-worker
-ENV OMI_ROLE=workers
-CMD ["python", "-m", "utils.sync.worker_runtime"]
 ARG OMI_RELEASE_SHA=unknown
 ENV OMI_RELEASE_SHA=${OMI_RELEASE_SHA}
 LABEL org.opencontainers.image.revision=${OMI_RELEASE_SHA}

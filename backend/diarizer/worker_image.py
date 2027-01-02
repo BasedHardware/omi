@@ -17,8 +17,11 @@ def running_worker_digest(pod, namespace, name, uid):
     meta = pod['metadata']
     if (meta['namespace'], meta['name'], meta['uid']) != (namespace, name, uid) or not uid:
         return None
-    (worker,) = [c for c in pod['spec']['containers'] if c['name'] == 'worker']
-    (status,) = [c for c in pod['status']['containerStatuses'] if c['name'] == 'worker']
+    (worker,) = [c for c in pod['spec']['containers'] if c['name'] in ('worker', 'cohere-worker')]
+    matches = [c for c in pod['status']['containerStatuses'] if c['name'] == worker['name']]
+    if len(matches) != 1:
+        return None
+    (status,) = matches
     image = worker['image']
     pin = re.fullmatch(r'[^@\s]+@(sha256:[0-9a-f]{64})', image)
     if not pin or not status['state'].get('running'):

@@ -1,6 +1,7 @@
 """Encrypted, versioned shaped-context state and owner-scoped summary source pages."""
 
 import json
+import time
 from datetime import datetime
 
 from google.cloud import firestore
@@ -10,6 +11,7 @@ from database.firestore_transaction_retry import run_with_transaction_contention
 from database import chat as chat_db
 from utils import encryption
 from database import chat_context_prefetch
+from database.conversation_sources import linked_conversations
 
 
 class ChatContextStore:
@@ -42,14 +44,12 @@ class ChatContextStore:
         # documents serially and could observe a session removed after its guard.
         row, user = self.assert_access(uid, session_id)
         version = user.get('chat_context_generation', 0)
-        state = json.loads(encryption.decrypt(row['shaped_context'], uid)) if row.get('shaped_context') else {}
-        if state.get('generation', 0) != version:
-            state = {}
+        state = chat_context_prefetch.safe_continuity(row, uid, version)
         return dict(state, generation=version, revision=row.get('shaped_context_revision', 0))
 
     def save(self, uid, session_id, state, expected_revision):
         ref = self.messaging.user(uid).collection('chat_sessions').document(session_id)
-        payload = encryption.encrypt(json.dumps(state), uid)
+        payload = encryption.encrypt(json.dumps(dict(state, excludes_linked_answers=True)), uid)
 
         @firestore.transactional
         def apply(tx):
@@ -66,13 +66,30 @@ class ChatContextStore:
 
         run_with_transaction_contention_retry(self.messaging.db.transaction, apply, operation_name='shaped_context')
 
-    def source_page(self, uid, session_id, before_id, cursor=None, limit=40):
-        self.assert_access(uid, session_id)
+    def source_page(self, uid, session_id, before_id, cursor=None, limit=40, *, timeout=None):
+        """Read one page of dropped history.
+
+        ``timeout`` is for foreground turns: one shared deadline, no retries.
+        """
+        deadline = None if timeout is None else time.monotonic() + timeout
+
+        def stream(query):
+            if deadline is None:
+                return list(query.stream())
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError()
+            return list(query.stream(timeout=remaining, retry=chat_context_prefetch.no_retry()))
+
+        if deadline is None:
+            self.assert_access(uid, session_id)
+        else:
+            chat_context_prefetch.check_access(self.messaging, uid, session_id, deadline)
         collection = self.messaging.user(uid).collection('messages')
         # App add_message uses Firestore .add(): its document ID is independent
         # of Message.id. Channels happen to use matching IDs. Resolve the wire
         # identity in the owner's collection, then use the actual snapshot cursor.
-        boundaries = list(collection.where(filter=FieldFilter('id', '==', before_id)).limit(2).stream())
+        boundaries = stream(collection.where(filter=FieldFilter('id', '==', before_id)).limit(2))
         if len(boundaries) != 1:
             raise PermissionError('Context boundary missing or ambiguous')
         boundary = boundaries[0]
@@ -89,12 +106,16 @@ class ChatContextStore:
             query = query.start_after(
                 {'created_at': datetime.fromisoformat(cursor['at']), '__name__': collection.document(cursor['id'])}
             )
-        documents = list(query.limit(limit).stream())
+        documents = stream(query.limit(limit))
         messages = []
         for doc in documents:
             row = doc.to_dict() or {}
             if row.get('reported') is not True and not chat_db.is_automatic_chat_message(row):
                 row = chat_db.decrypt_message_payload(row, uid)
+                # A rolling summary cannot later retract one quote. Linked answers
+                # remain available through the separately verified history reader.
+                if linked_conversations(row):
+                    continue
                 text = row.get('text', '')
                 if row.get('files_id'):
                     text += '\n[Files attached: ' + ', '.join(row['files_id']) + ']'

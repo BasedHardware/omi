@@ -21,6 +21,11 @@ import 'heavy_fixture.dart';
 ///  - everything else → fast empty 200/404 so callers settle quickly and
 ///    deterministically; every request is counted for the receipt.
 class HeavyFixtureServer {
+  HeavyFixtureServer({this.port = 0, this.pendantGym = false});
+
+  final int port;
+  final bool pendantGym;
+  final _listeners = <WebSocket>{};
   HttpServer? _server;
   final _counts = <String, int>{};
   int get requestCount => _counts.values.fold(0, (a, b) => a + b);
@@ -32,12 +37,13 @@ class HeavyFixtureServer {
   static const _uploadPrefixes = ['/v2/sync-local-files'];
 
   Future<void> start() async {
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
     server.listen(_handle);
     _server = server;
   }
 
   Future<void> stop() async {
+    await Future.wait(_listeners.toList().map((socket) => socket.close()));
     await _server?.close(force: true);
     _server = null;
   }
@@ -46,10 +52,27 @@ class HeavyFixtureServer {
     try {
       final path = request.uri.path;
       _counts[path] = (_counts[path] ?? 0) + 1;
-      if (kDebugMode) debugPrint('perf-fixture ${request.method} $path');
+      if (kDebugMode && !pendantGym) debugPrint('perf-fixture ${request.method} $path');
+
+      if (pendantGym && path == '/v4/listen' && WebSocketTransformer.isUpgradeRequest(request)) {
+        final socket = await WebSocketTransformer.upgrade(request);
+        _listeners.add(socket);
+        try {
+          await socket.drain<void>();
+        } finally {
+          _listeners.remove(socket);
+        }
+        return;
+      }
 
       // Drain request bodies so clients never stall on a full socket window.
-      unawaited(request.drain<void>().catchError((Object _) {}));
+      // The gym waits for the complete upload before counting its response.
+      final body = request.drain<void>();
+      if (pendantGym) {
+        await body;
+      } else {
+        unawaited(body.catchError((Object _) {}));
+      }
 
       if (path.startsWith('/v1/conversations/perf-heavy-conv-')) {
         final index = int.tryParse(path.split('perf-heavy-conv-').last);
@@ -64,7 +87,7 @@ class HeavyFixtureServer {
         // backend or audio decoder consumes these synthetic framed bytes.
         activeUploads++;
         try {
-          await Future<void>.delayed(const Duration(seconds: 30));
+          if (!pendantGym) await Future<void>.delayed(const Duration(seconds: 30));
           request.response.headers.set('retry-after', '60');
           await _json(request, 429, {'code': 'rate_limited', 'detail': 'perf fixture keeps sync backed off'});
         } finally {

@@ -16,6 +16,7 @@ from config.jev_decisions import (
     SCREEN_TASK_JEV_AUTO_LANE_ID,
     SCREEN_TASK_JEV_MODEL,
 )
+from llm_gateway.gateway.cache_policy import POLICY_FILE, validate_policy_coverage
 from llm_gateway.gateway.dream_lanes import DREAM_LANES, dream_lane_items, validate_dream_route
 from llm_gateway.gateway.schemas import FeatureBundle, GeneratedRouteOverride, LaneConfig, RouteArtifact
 from utils.llm import vertex_pt_routing as ptr
@@ -31,6 +32,7 @@ from utils.llm.model_config import (
 
 # Conversations v3 gateway-only features (never part of the legacy route fingerprint).
 V3_FEATURES = {
+    'conversation_v3_early_name': (LUNA_MODEL, 'openai'),
     'conversation_v3_live_title': (LUNA_MODEL, 'openai'),
     'conversation_v3_outline': (LUNA_MODEL, 'openai'),
     'conversation_v3_summary': (LUNA_MODEL, 'openai'),
@@ -98,6 +100,12 @@ def load_gateway_config(config_dir: str | Path | None = None, *, prod_mode: bool
     _validate_reserved_generation_routes(route_artifacts)
     _validate_lane_routes(lanes, route_artifacts)
     _validate_feature_bundles(feature_bundles, lanes)
+
+    if resolved_prod_mode:
+        try:
+            validate_policy_coverage(set(lanes), path=resolved_config_dir / POLICY_FILE.name)
+        except (OSError, KeyError, TypeError, ValueError, yaml.YAMLError) as exc:
+            raise ConfigValidationError(f'Invalid production cache policy: {exc}') from exc
 
     return GatewayConfig(lanes=lanes, route_artifacts=route_artifacts, feature_bundles=feature_bundles)
 

@@ -7,8 +7,7 @@ from google.cloud.firestore_v1.types import Document, DocumentMask, Precondition
 
 from database import batch_privacy_write_fence as fence
 from database.batch_pipeline_store import FirestoreTransaction
-from database.batch_privacy_attempt import CONVERSATION_AUTHORITY_FIELDS
-from utils.sync.assignment import _omit_unchanged_authority_fields
+from database.batch_privacy_attempt import CONVERSATION_AUTHORITY_FIELDS, omit_unchanged_conversation_authority
 
 ROOT = 'projects/demo/databases/(default)/documents'
 ROW = f'{ROOT}/users/u/conversations/c'
@@ -24,25 +23,57 @@ def _update(payload):
 
 def test_fence_and_writers_share_one_authority_field_set():
     assert fence._CONVERSATION_FIELDS is CONVERSATION_AUTHORITY_FIELDS
+    assert CONVERSATION_AUTHORITY_FIELDS == {
+        'deleted',
+        'sync_merged_into',
+        'record_lane_owner',
+        'uses_custom_stt',
+        'private_cloud_sync_enabled',
+        'deleted_spans',
+        'send_blocked_spans',
+        'v3_audio_erased',
+        'v3_audio_purge_pending',
+        'v3_text_erased',
+        'v3_recording_text_erased',
+        'v3_owner_deleted',
+        'is_deleted',
+        'is_locked',
+        'v3_claims_transferred_to',
+        'pre_pairing_quarantined',
+        'home_hidden_reason',
+        'data_protection_level',
+        'owner_uid',
+        'capture_time_trust',
+    }
+
+
+@pytest.mark.parametrize('field', sorted(CONVERSATION_AUTHORITY_FIELDS))
+def test_only_unchanged_authority_is_omitted(field):
+    current = {field: False}
+    for stored, expected in [(current, {}), ({}, current), ({field: True}, current), ({field: 0}, current)]:
+        payload = {**current, 'claims': []}
+        omit_unchanged_conversation_authority(payload, stored)
+        assert payload == {**expected, 'claims': []}
+        assert bool(fence.authority_tokens([_update(payload)])) == bool(expected)
 
 
 def test_unchanged_consent_is_omitted_and_does_not_rotate():
     current = {'private_cloud_sync_enabled': True, 'record_lane_owner': 'sync', 'title': 'old'}
     payload = {'private_cloud_sync_enabled': True, 'record_lane_owner': 'sync', 'title': 'new'}
-    _omit_unchanged_authority_fields(payload, current)
+    omit_unchanged_conversation_authority(payload, current)
     assert payload == {'title': 'new'}
     assert fence.authority_tokens([_update(payload)]) == set()
 
 
 def test_changed_or_newly_explicit_authority_field_still_rotates():
     changed = {'private_cloud_sync_enabled': False, 'title': 'new'}
-    _omit_unchanged_authority_fields(changed, {'private_cloud_sync_enabled': True})
+    omit_unchanged_conversation_authority(changed, {'private_cloud_sync_enabled': True})
     assert 'private_cloud_sync_enabled' in changed
     assert len(fence.authority_tokens([_update(changed)])) == 1
 
     # Absent consent means enabled, so writing an explicit value is a change.
     explicit = {'private_cloud_sync_enabled': True}
-    _omit_unchanged_authority_fields(explicit, {})
+    omit_unchanged_conversation_authority(explicit, {})
     assert explicit == {'private_cloud_sync_enabled': True}
     assert len(fence.authority_tokens([_update(explicit)])) == 1
 

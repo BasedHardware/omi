@@ -1,0 +1,17 @@
+{
+  "check": {
+    "activate": [],
+    "cancel": [
+      "task_expected"
+    ],
+    "http_status": 409,
+    "task_written": false
+  },
+  "given": {
+    "accept_error": "CandidateConflictError",
+    "admitted_task_id": "task_expected",
+    "point_read_status": "pending"
+  },
+  "phase": "2b",
+  "route": "POST /v1/staged-tasks/detail/promote"
+}

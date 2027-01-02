@@ -518,10 +518,10 @@ def test_backend_can_compose_dev_gateway_with_immutable_backend_image_but_prod_s
         'IMAGE_TAG="${{ steps.image-tag.outputs.short_sha }}" "$DEPLOY_CONTROL_SCRIPTS/deploy-llm-gateway.sh"'
         in workflow
     )
-    # Both share the backend-stack lock; in prod both take the B5 prod-train lock instead.
+    # Development shares the stack lock. Production admits gateway only via the GKE workflows.
     shared_lock = "format('deploy-backend-stack-{0}', github.event.inputs.environment)"
-    assert shared_lock in workflow and "&& 'prod-train' ||" in workflow
-    assert shared_lock in standalone and "&& 'prod-train' ||" in standalone
+    assert shared_lock in workflow and "&& 'deploy-backend-cloud-run-prod' ||" in workflow
+    assert shared_lock in standalone and "&& 'deploy-gke-backend-prod' ||" in standalone
     assert 'IMAGE_TAG=$(git rev-parse --short=7 "$CHECKED_OUT_SHA")' in standalone
 
 
@@ -570,6 +570,7 @@ def test_gateway_vpc_probe_workflows_execute_the_production_parser(tmp_path):
             'GITHUB_RUN_ID': '42',
             'GITHUB_SHA': 'abcdef0123456789',
             'DEPLOY_CONTROL_SCRIPTS': bash_path(BACKEND_ROOT / 'scripts', cwd=REPOSITORY_ROOT),
+            'DEPLOY_CONTROL_ROOT': '.',
             'OMI_TEST_FAKE_BIN': bash_path(tmp_path, cwd=REPOSITORY_ROOT),
         }
         run = (
@@ -634,8 +635,12 @@ def test_auto_dev_revision_fence_targets_the_deployment_project_static_contract(
     promotion = _workflow_step(
         workflow, 'Shift Cloud Run traffic to validated revisions', workflow_name='gcp_backend_auto_dev.yml'
     )
-    assert str(fence['run']).count('--region=${{ inputs.region }}') == 4
-    assert str(promotion['run']).count('--project=${{ inputs.project_id }}') == 4
+    target = '--project=${{ inputs.project_id }} --region=${{ inputs.region }}'
+    for service in ('backend', 'backend-sync', 'backend-integration'):
+        assert f'gcloud run services describe {service} {target}' in fence['run']
+        assert f'gcloud run services update-traffic {service} {target}' in promotion['run']
+    assert 'backend-sync-backfill' not in fence['run']
+    assert 'backend-sync-backfill' not in promotion['run']
 
 
 def test_monitoring_scrapes_llm_gateway_with_shared_metrics_secret_contract():
@@ -759,6 +764,7 @@ _GATEWAY_DEPLOY_INPUTS = (
     'DRY_RUN',
     'SKIP_BACKEND_SECRETS',
     'LLM_GATEWAY_GSA',
+    'DEPLOY_CONTROL_ROOT',
 )
 _CALL_LOG = '''name="$(basename "$0")"
 printf '%s' "$name" >> "$FAKE_CALLS"
@@ -827,6 +833,11 @@ def _run_gateway_deploy(
         shutil.copy(BACKEND_ROOT / 'scripts' / name, scripts / name)
     for chart in ('llm-gateway', 'backend-listen'):
         shutil.copytree(BACKEND_ROOT / 'charts' / chart, layout / 'backend' / 'charts' / chart)
+    # The deploy stamps the chart checkout, independently of the image tag or digest.
+    git = ['git', '-C', str(layout), '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid']
+    subprocess.run([*git, 'init', '-q'], check=True)
+    subprocess.run([*git, 'add', 'backend/charts'], check=True)
+    subprocess.run([*git, 'commit', '-qm', 'Gateway chart fixture'], check=True)
     secrets_reapply = scripts / 'deploy-backend-secrets.sh'
     secrets_reapply.write_text(
         '#!/usr/bin/env bash\nprintf \'secret-reapply\\n\' >> "$FAKE_CALLS"\n',
@@ -882,6 +893,66 @@ def _run_gateway_deploy(
     calls = (root / 'calls.txt').read_text(encoding='utf-8').splitlines()
     manifest = root / 'manifest.yaml'
     return result, calls, manifest.read_text(encoding='utf-8') if manifest.exists() else ''
+
+
+@pytest.mark.parametrize(
+    'script, helpers',
+    [
+        ('deploy-llm-gateway.sh', ['validate-llm-gateway-env.py', 'deploy-backend-secrets.sh']),
+        ('deploy-backend-secrets.sh', ['wait_external_secret_refresh.py', 'verify_k8s_secret_keys.py']),
+    ],
+)
+def test_deploy_scripts_run_helpers_from_their_own_tree_not_the_working_directory(tmp_path, script, helpers):
+    """W8D: deploy-backend-stack runs these from its control copy inside an admitted runtime checkout."""
+    control, runtime, binaries = tmp_path / 'control', tmp_path / 'runtime', tmp_path / 'bin'
+    for tree in (control, runtime):
+        scripts = tree / 'backend' / 'scripts'
+        scripts.mkdir(parents=True)
+        for name in helpers:
+            log = f'{tree.name} {name}'
+            python = f"import os\nopen(os.environ['FAKE_CALLS'], 'a').write({log!r} + '\\n')\n"
+            shell = f"#!/usr/bin/env bash\necho '{log}' >> \"$FAKE_CALLS\"\n"
+            (scripts / name).write_text(python if name.endswith('.py') else shell, encoding='utf-8')
+            (scripts / name).chmod(0o755)
+    shutil.copy(BACKEND_ROOT / 'scripts' / script, control / 'backend/scripts' / script)
+    for chart in ('llm-gateway', 'backend-secrets'):
+        shutil.copytree(BACKEND_ROOT / 'charts' / chart, runtime / 'backend' / 'charts' / chart)
+    binaries.mkdir()
+    for name, body in {
+        'helm': ':',
+        'git': 'echo chart-commit',
+        'sleep': ':',
+        'kubectl': 'echo "{}"',
+        'python': 'exec "$FAKE_PYTHON" "$@"',
+        'python3': 'exec "$FAKE_PYTHON" "$@"',
+    }.items():
+        (binaries / name).write_text(f'#!/usr/bin/env bash\n{body}\n', encoding='utf-8')
+        (binaries / name).chmod(0o755)
+
+    env = {key: value for key, value in os.environ.items() if key not in _GATEWAY_DEPLOY_INPUTS}
+    env.update(
+        PATH=f'{binaries}{os.pathsep}{os.environ["PATH"]}',
+        FAKE_CALLS=str(tmp_path / 'calls.txt'),
+        FAKE_PYTHON=sys.executable,
+        ENVIRONMENT='dev',
+        LLM_GATEWAY_GSA='contract-gsa@example.iam.gserviceaccount.com',
+        IMAGE_TAG='abc1234',
+        GCP_PROJECT_ID='contract-project',
+        GKE_CLUSTER='contract-cluster',
+        REGION='us-central1',
+        DRY_RUN='true' if script == 'deploy-llm-gateway.sh' else 'false',
+    )
+    result = subprocess.run(
+        bash_command(bash_path(control / 'backend/scripts' / script, cwd=runtime)),
+        cwd=runtime,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    calls = (tmp_path / 'calls.txt').read_text(encoding='utf-8').splitlines()
+    assert calls == [f'control {name}' for name in helpers]
 
 
 def _live_deployment(helm_operations: tuple[str, ...]) -> dict:
@@ -984,6 +1055,8 @@ def test_gateway_deploy_dry_runs_the_deployment_that_the_rollout_applies(tmp_pat
     templates = [call for call in calls if call.startswith('helm template')]
     upgrades = [call for call in calls if 'upgrade --install' in call]
     assert len(templates) == 3 and len(upgrades) == 1
+    source = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=tmp_path / 'repo', text=True).strip()
+    assert all(f'--set-string chartSourceCommit={source}' in call for call in templates + upgrades)
     rollout_args = _image_args(upgrades[0])
     assert all(_image_args(call) == rollout_args for call in templates), 'same image for render and rollout'
     assert 'image.tag=abc1234' in rollout_args
