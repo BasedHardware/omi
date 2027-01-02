@@ -49,6 +49,10 @@ enum FinalizationRetryPolicy {
   /// `lastError` prefix that persists a `.permanent` classification across launches.
   static let permanentFailurePrefix = "permanent_rejection: "
 
+  /// The server's code, and the `lastError` of a recording whose text it won't store: the person deleted or
+  /// corrected words of it, or the server can't tell. The text stays on this Mac and isn't sent any more.
+  static let textNotStored = "recording_text_not_stored"
+
   /// 1, 2, 4, 8, 16, 32 minutes, then hourly. A permanent rejection waits the full hour.
   static func backoffSeconds(retryCount: Int, permanentFailure: Bool) -> TimeInterval {
     guard !permanentFailure else { return maxBackoffSeconds }

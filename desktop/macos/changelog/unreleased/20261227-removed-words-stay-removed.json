@@ -1,0 +1,3 @@
+{
+  "change": "Fixed a recording being sent again and again after you removed words from it, and a sync replacing text that this Mac hadn't saved yet"
+}

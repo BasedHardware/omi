@@ -846,6 +846,7 @@ actor TranscriptionStorage {
     return try await db.read { database in
       try TranscriptionSessionRecord
         .filter(Column("backendSynced") == false)
+        .filter(sql: "lastError IS NOT ?", arguments: [FinalizationRetryPolicy.textNotStored])
         .filter(
           sql: """
             status = ?
@@ -889,6 +890,7 @@ actor TranscriptionStorage {
         .filter(Column("backendSynced") == false)
         .filter(Column("status") == TranscriptionSessionStatus.failed.rawValue)
         .filter(Column("retryCount") >= maxRetries)
+        .filter(sql: "lastError IS NOT ?", arguments: [FinalizationRetryPolicy.textNotStored])
         .filter(
           sql: """
             finalizationStrategy = ?
@@ -1033,8 +1035,8 @@ actor TranscriptionStorage {
       let failed =
         try Int.fetchOne(
           database,
-          sql: "SELECT COUNT(*) FROM transcription_sessions WHERE status = ?",
-          arguments: [TranscriptionSessionStatus.failed.rawValue]
+          sql: "SELECT COUNT(*) FROM transcription_sessions WHERE status = ? AND lastError IS NOT ?",
+          arguments: [TranscriptionSessionStatus.failed.rawValue, FinalizationRetryPolicy.textNotStored]
         ) ?? 0
       let completed =
         try Int.fetchOne(
@@ -1082,6 +1084,7 @@ actor TranscriptionStorage {
           .fetchOne(database)
         {
           if existingSession.deleted, let id = existingSession.id { return (id, false) }
+          if let id = existingSession.id, try existingSession.holdsUnsavedText(in: database) { return (id, false) }
           // Firestore update_time is the only server freshness authority.
           // Local cache-write time and recording timestamps are unrelated clocks.
           let incomingIsOlder: Bool
@@ -1299,7 +1302,9 @@ actor TranscriptionStorage {
 
   /// Read the richest cached projection for a detail screen.
   func getCachedConversation(id: String) async throws -> ServerConversation? {
-    guard let session = try await getSessionByBackendId(id), let sessionId = session.id else {
+    guard let session = try await getSessionByBackendId(id), let sessionId = session.id,
+      !session.isTextRefusedByServer
+    else {
       return nil
     }
     let segments = try await getSegments(sessionId: sessionId)

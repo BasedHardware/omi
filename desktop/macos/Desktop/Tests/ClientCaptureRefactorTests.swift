@@ -45,6 +45,8 @@ final class ClientCaptureRefactorStorageTests: XCTestCase {
     XCTAssertEqual(rows.first?.personId, "manual-person")
     XCTAssertEqual(rows.first?.speakerLabelSource, "manual")
 
+    // Only a recording the server has is refreshed from it.
+    _ = try await storage.markSessionCompleted(id: session, backendId: "conversation")
     try await storage.upsertSegmentsFromServerConversation(
       conversation(segment("new", person: "resolved")), sessionId: session)
     rows = try await storage.getSegments(sessionId: session)

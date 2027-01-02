@@ -210,12 +210,22 @@ actor ConversationFinalizationService {
     }
   }
 
-  /// The cloud recording may have reached the server under its own id, where `/from-segments` cannot
-  /// match it and would store the conversation twice. Only a definite "not here", or a copy that
-  /// can't get its words any more, allows the upload; an outage throws, and the next attempt asks again.
+  /// The cloud recording may have reached the server under its own id or the one it got there, where
+  /// `/from-segments` cannot match it and would store the conversation twice. Only a definite "not here", or a
+  /// copy that can't get its words any more, allows the upload; anything else throws, and the next attempt asks
+  /// again. Such a copy may lack words because the person deleted them. The upload then finds that out.
   private func completeFromServerCopy(session: TranscriptionSessionRecord) async throws -> Bool {
-    let serverIds = [session.clientConversationId, session.backendId].compactMap { $0 }.filter { !$0.isEmpty }
-    guard let sessionId = session.id, let serverId = serverIds.first else { return false }
+    var asked: [String] = []
+    for id in [session.clientConversationId, session.backendId].compactMap({ $0 }) where !id.isEmpty {
+      guard !asked.contains(id) else { continue }
+      asked.append(id)
+      if try await completeFromServerCopy(serverId: id, session: session) { return true }
+    }
+    return false
+  }
+
+  private func completeFromServerCopy(serverId: String, session: TranscriptionSessionRecord) async throws -> Bool {
+    guard let sessionId = session.id else { return false }
     let copy: ServerConversation
     do {
       copy = try await apiClient.getConversation(id: serverId)
@@ -224,7 +234,7 @@ actor ConversationFinalizationService {
       try await TranscriptionStorage.shared.markSessionCompleted(
         id: sessionId, backendId: serverId, conversationStatus: .completed, allowBackendIdOverride: true)
       return true
-    } catch  where FinalizationFailureClass.classify(error) == .permanent {
+    } catch APIError.httpError(statusCode: 404, detail: _) {
       return false
     }
     // The words can still come: the server is transcribing, or an Omi device or phone uploads audio.
@@ -398,7 +408,15 @@ actor ConversationFinalizationService {
       client_processing: clientProcessing,
       captureEvidence: nil
     )
-    let response = try await apiClient.createConversationFromSegments(request)
+    let response: APIClient.CreateConversationFromSegmentsResponse
+    do {
+      response = try await apiClient.createConversationFromSegments(request)
+    } catch APIError.httpError(statusCode: 422, detail: FinalizationRetryPolicy.textNotStored) {
+      log("ConversationFinalization: Server won't store the text of session \(sessionId); it stays on this Mac")
+      try await TranscriptionStorage.shared.markSessionFailed(
+        id: sessionId, error: FinalizationRetryPolicy.textNotStored)
+      return false
+    }
     if response.status == "deleted" {
       // A terminal deletion ack resolves this exact upload; never hydrate or retry it.
       try await TranscriptionStorage.shared.deleteSession(id: sessionId, expectedGeneration: uploadGeneration)
