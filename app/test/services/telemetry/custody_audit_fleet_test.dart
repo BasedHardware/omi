@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/telemetry/custody_audit_fleet.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
@@ -17,18 +19,22 @@ void main() {
   final bodies = <Map<String, Object>>[];
   var accept = true;
 
+  void restart() {
+    CustodyAuditFleet.resetForTests();
+    CustodyAuditFleet.send = (body) async {
+      bodies.add(body);
+      return accept ? const ApiSuccess<void>(null) : const ApiFailure<void>(ApiProblem(ApiProblemKind.transport));
+    };
+  }
+
   setUp(() async {
     bodies.clear();
     accept = true;
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
     PlatformManager.initializeForLocalHarness();
-    await setRefactorFlags({});
-    CustodyAuditFleet.resetForTests();
-    CustodyAuditFleet.send = (body) async {
-      bodies.add(body);
-      return accept;
-    };
+    await setRefactorFlags({'custody_durable_audio_release': true});
+    restart();
   });
   tearDown(() {
     CustodyAuditFleet.resetForTests();
@@ -91,7 +97,7 @@ void main() {
       CustodyAuditFleet.send = (body) async {
         bodies.add(body);
         await Future<void>.delayed(const Duration(seconds: 5));
-        return true;
+        return const ApiSuccess<void>(null);
       };
       CustodyAuditFleet.note(Object(), CustodyAuditOutcome.agree);
       CustodyAuditFleet.flush();
@@ -101,6 +107,76 @@ void main() {
       expect(bodies, hasLength(2));
       expect(counts(bodies.last), {'disagree': 1});
     });
+  });
+
+  test('a restart restores unsent counts and the cooldown without another WAL', () async {
+    CustodyAuditFleet.note(Object(), CustodyAuditOutcome.agree, now: start);
+    await flushAt(0);
+    CustodyAuditFleet.note(Object(), CustodyAuditOutcome.digestMismatch, now: start);
+    await flushAt(1);
+    restart();
+    await flushAt(5);
+    expect(bodies, hasLength(1));
+    await flushAt(6);
+    expect(counts(bodies.last), {'digest_mismatch': 1});
+    restart();
+    await flushAt(30);
+    expect(bodies, hasLength(2));
+  });
+
+  for (final status in [429, 503]) {
+    test('Retry-After on $status survives restart and delays an urgent retry', () async {
+      CustodyAuditFleet.send = (body) async {
+        bodies.add(body);
+        return ApiFailure<void>(ApiProblem(status == 429 ? ApiProblemKind.rateLimited : ApiProblemKind.server,
+            statusCode: status, retryAfter: const Duration(minutes: 30)));
+      };
+      CustodyAuditFleet.note(Object(), CustodyAuditOutcome.disagree, now: start);
+      await flushAt(0);
+      restart();
+      await flushAt(29);
+      expect(bodies, hasLength(1));
+      await flushAt(30);
+      expect(bodies, hasLength(2));
+      expect(counts(bodies.last), {'disagree': 1});
+    });
+  }
+
+  test('a different account cannot flush saved counts', () async {
+    accept = false;
+    CustodyAuditFleet.note(Object(), CustodyAuditOutcome.disagree, now: start);
+    await flushAt(0);
+    AnalyticsManager().bindIdentity('another-owner');
+    restart();
+    await flushAt(30);
+    expect(bodies, hasLength(1));
+  });
+
+  test('opting out before the first pass erases saved counts', () async {
+    accept = false;
+    CustodyAuditFleet.note(Object(), CustodyAuditOutcome.disagree, now: start);
+    await flushAt(0);
+    restart();
+    await AnalyticsManager().optOutTracking();
+    expect(SharedPreferencesUtil().getString('custodyAuditFleetV1'), isEmpty);
+    AnalyticsManager().optInTracking();
+    await flushAt(30);
+    expect(bodies, hasLength(1));
+  });
+
+  test('an old response cannot subtract counts recorded after re-enabling', () async {
+    final reply = Completer<ApiResult<void>>();
+    CustodyAuditFleet.send = (_) => reply.future;
+    CustodyAuditFleet.note(Object(), CustodyAuditOutcome.disagree, now: start);
+    final pending = flushAt(0);
+    await AnalyticsManager().optOutTracking();
+    AnalyticsManager().optInTracking();
+    CustodyAuditFleet.note(Object(), CustodyAuditOutcome.disagree, now: start);
+    reply.complete(const ApiSuccess<void>(null));
+    await pending;
+    restart();
+    await flushAt(30);
+    expect(counts(bodies.single), {'disagree': 1});
   });
 
   test('counts the server did not accept go with the next request', () async {

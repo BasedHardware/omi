@@ -231,26 +231,24 @@ stop. No other phone sends this event, so the counts describe the release cohort
 | `agree` | receipt intervals cover it and every local frame matches its receipt digest |
 | `disagree` | the interval check and the digest audit gave different answers |
 | `digest_mismatch` | a local frame differs from its receipt, or two receipts contradict each other, and the interval check refused it too |
-| `unknown` | its stream has receipts, but not enough evidence for this WAL, or the local file could not be read |
+| `unknown` | too little evidence, including a missing stream, failed or unreadable journal, or unreadable local file |
 | `released` | moved to synced retention, after the WAL index was saved |
 
 A WAL counts once per outcome for each app start, so it can be `unknown` first and `agree` later.
-Requests are at least 15 minutes apart, or 6 with a `disagree` or `digest_mismatch`. Counts held back
-by that interval go out when it ends, if the app is still running.
+Requests are at least 15 minutes apart, or 6 with a `disagree` or `digest_mismatch`. A longer
+`Retry-After` on 429 or 503 takes precedence. A timer sends counts when the wait ends. The phone
+saves unsent totals and deadlines for the signed-in account so the next release-enabled pass can
+resume after restart, even without pending WALs. Opting out clears the totals and cancels the timer.
 
-A WAL whose capture stream has no receipt in the phone's journal (none arrived, or the journal could
-not be read or written) is not judged and not counted, not even as `unknown`. These counts therefore
-do not show how many recordings lack receipts.
-
-Unlike the other counters, a request that failed is sent again with the next counts: counting twice
-is acceptable, hiding a disagreement is not. Counts not sent before the app is killed are lost. A
-WAL still pending is judged again at the next start. So zero `disagree` is evidence only beside
+A lost response can count twice. A WAL still pending is judged again at the next start.
+Zero `disagree` is evidence only beside
 positive `agree` and `released` in the same window, and no rejections as `unknown_event`.
 `released` is the phone's statement that receipts issued after both objects committed cover the WAL.
 It does not read the stored objects back, so it does not prove that they still exist.
 
-There is no build label. Builds before this event send nothing. Deploy the server first: an older
-one answers 422 `unknown_event`, and the phone keeps the counts and tries again.
+Pair these totals with server-side flag exposure by build before advancing the ramp. The counters
+have no build label or reporting-phone denominator. Builds before this event send nothing. Deploy
+the server first. An older one answers 422 `unknown_event` and the phone keeps the counts for retry.
 
 ## Deploy and verify
 

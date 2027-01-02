@@ -44,6 +44,7 @@ import 'package:uuid/uuid.dart';
 import 'package:omi/utils/debugging/crashlytics_manager.dart';
 import 'package:omi/services/telemetry/client_telemetry.dart';
 import 'package:omi/services/telemetry/client_telemetry_flags.dart';
+import 'package:omi/services/telemetry/custody_audit_fleet.dart';
 import 'package:omi/utils/analytics/background_checkpoint_store.dart';
 
 part 'analytics_flag_reader.dart';
@@ -125,7 +126,7 @@ class AnalyticsManager {
   static ValueListenable<int> get identityChanges => _identityChanges;
   static bool get identityKnown => _identityKnown;
   static bool get trackingEnabled => _trackingEnabled;
-  static final ValueNotifier<bool> _trackingConsent = ValueNotifier(true);
+  static final _trackingConsent = ValueNotifier(true)..addListener(CustodyAuditFleet.onConsentChanged);
   static ValueListenable<bool> get trackingConsent => _trackingConsent;
   static final ValueNotifier<String?> _settledIdentity = ValueNotifier(null);
 
@@ -298,8 +299,7 @@ class AnalyticsManager {
       } catch (_) {}
       return;
     }
-    // Keep the original completion alive after the caller's deadline. A slow
-    // successful setup must become ready without requiring another app launch.
+    // Let a slow setup finish after the caller's deadline without requiring another app launch.
     final operation = () async {
       try {
         final consentRevision = _consentRevision;

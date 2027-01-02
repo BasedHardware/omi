@@ -75,16 +75,18 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
     // unknown: skip it before claim validation, so even an unscoped pass
     // costs one set lookup per unrelated row.
     final streams = await captureCommits.activeStreams(owner);
-    // An unread journal proves nothing yet: the next flush runs the full pass again.
-    if (!current() || streams == null) return false;
-    if (streams.isEmpty) {
-      if (affected == null) _captureCommitSwept[this] = true;
-      return true;
+    if (!current()) return false;
+    final release = await ClientRefactorFlags.custodyRelease();
+    if (!current()) return false;
+    // Even a pass with no candidates can drain counts saved before a restart.
+    void flushAudit() {
+      if (release) unawaited(CustodyAuditFleet.flush());
     }
+
     // Each candidate is validated once here; its identity is revalidated after
     // every await below before any custody change.
     final identities = <Object?>[];
-    List<Wal> judgeable(Iterable<Wal> rows) {
+    List<Wal> judgeable(Iterable<Wal> rows, {required bool pending}) {
       final judged = <Wal>[];
       for (final wal in rows) {
         final root = wal.captureRoot, epoch = wal.sourceClockEpoch;
@@ -92,8 +94,13 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
             wal.sourceFrameStart == null ||
             root == null ||
             epoch == null ||
-            !streams.contains((root, epoch)) ||
             (affected != null && !affected(wal))) {
+          continue;
+        }
+        if (streams == null || !streams.contains((root, epoch))) {
+          if (release && pending && !wal.isSyncing && !_isDiscardedRecording(wal)) {
+            CustodyAuditFleet.note(wal, CustodyAuditOutcome.unknown);
+          }
           continue;
         }
         if (wal.isSyncing) {
@@ -110,15 +117,20 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
       return judged;
     }
 
-    final pending = judgeable(_commitCandidateDiskWals());
-    final candidates = [...pending, if (includeReleased) ...judgeable(_transcriptReleasedWals())];
+    final pending = judgeable(_commitCandidateDiskWals(), pending: true);
+    final candidates = [
+      ...pending,
+      if (includeReleased && streams != null && streams.isNotEmpty)
+        ...judgeable(_transcriptReleasedWals(), pending: false),
+    ];
     if (candidates.isEmpty) {
+      flushAudit();
+      // An unread journal settles nothing: retry the full pass on the next flush.
+      if (streams == null) return false;
       if (affected == null) _captureCommitSwept[this] = true;
       return true;
     }
 
-    final release = await ClientRefactorFlags.custodyRelease();
-    if (!current()) return false;
     var journalUnavailable = false;
     final auditedDigests = <Wal, String>{};
     final decisions = await captureCommits.evaluateBatch(
@@ -130,7 +142,17 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
       auditedDigests: auditedDigests,
       onJournalUnavailable: () => journalUnavailable = true,
     );
-    if (!current() || journalUnavailable || decisions.length != candidates.length) return false;
+    if (!current()) return false;
+    if (journalUnavailable) {
+      if (release) {
+        for (final wal in pending) {
+          CustodyAuditFleet.note(wal, CustodyAuditOutcome.unknown);
+        }
+        flushAudit();
+      }
+      return false;
+    }
+    if (decisions.length != candidates.length) return false;
     if (affected == null) _captureCommitSwept[this] = true;
     final verified = <Wal, Object>{};
     var evidenceChanged = false;
@@ -183,10 +205,10 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
         }
         rethrow;
       }
+      if (!current()) return false;
       for (final wal in verified.keys) {
         CustodyAuditFleet.note(wal, CustodyAuditOutcome.released);
       }
-      if (!current()) return false;
       if (evidenceChanged) await _refreshWatchCoverageFor(candidates);
       _notifyUpdated(generation);
     } else if (evidenceChanged && includeReleased) {
@@ -199,7 +221,7 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
       if (!current()) return false;
       if (saved) await _refreshWatchCoverageFor(candidates);
     }
-    if (release) unawaited(CustodyAuditFleet.flush());
+    flushAudit();
     return true;
   }
 

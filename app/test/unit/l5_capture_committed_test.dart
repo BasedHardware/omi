@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:crypto/crypto.dart';
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/capture_committed_event.dart';
 import 'package:omi/backend/schema/message_event.dart';
@@ -185,7 +186,7 @@ void main() {
       CustodyAuditFleet.resetForTests();
       CustodyAuditFleet.send = (body) async {
         bodies.add(body);
-        return true;
+        return const ApiSuccess<void>(null);
       };
     });
     tearDown(CustodyAuditFleet.resetForTests);
@@ -204,6 +205,31 @@ void main() {
         await ledger.recordCustodyReceipt(audioReceipt(0, 100, payload: payload), owner: 'owner');
         await pumpEventQueue();
         expect(sent(), want);
+      });
+    }
+
+    for (final journal in ['absent', 'unrelated', 'unreadable']) {
+      test('a pending WAL with an $journal receipt stream counts unknown once', () async {
+        await setRefactorFlags({'custody_durable_audio_release': true});
+        final ledger = await custodyLedger();
+        final copy = wal();
+        await writeWal(directory, copy);
+        ledger.testWals = [copy];
+        if (journal == 'unrelated') {
+          await ledger.captureCommits.record('owner', audioReceipt(0, 100));
+          copy.sourceClockEpoch = 1;
+        } else if (journal == 'unreadable') {
+          final ownerHash = sha256.convert(utf8.encode('owner'));
+          await File('${directory.path}/capture_committed_$ownerHash.jsonl').writeAsString('broken');
+          expect(await ledger.captureCommits.activeStreams('owner'), isNull);
+        }
+        for (var i = 0; i < 2; i++) {
+          await ledger.confirmSessionTranscription(100, 'unrelated-conversation');
+        }
+        await CustodyAuditFleet.flush(now: DateTime.now().add(const Duration(minutes: 20)));
+        expect(bodies, hasLength(1));
+        expect(sent(), {'unknown': 1});
+        expect(copy.status, WalStatus.miss);
       });
     }
 
