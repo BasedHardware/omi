@@ -176,7 +176,7 @@ def test_tombstoned_meetings_are_left_out_of_linking_and_listing(monkeypatch):
 def test_upsert_clears_a_tombstone(monkeypatch):
     stored = {}
     monkeypatch.setattr(calendar_db, 'get_meeting_id_by_calendar_event', lambda *a: 'm-1')
-    monkeypatch.setattr(calendar_db, 'update_meeting', lambda uid, mid, data: stored.update(data))
+    monkeypatch.setattr(calendar_db, 'update_meeting', lambda uid, mid, data: stored.update(data) or True)
     request = calendar_router.StoreMeetingRequest(
         calendar_event_id='e-1',
         calendar_source='ios_calendar',
