@@ -46,6 +46,7 @@ class MarkerReadUnavailable(ConversationMarkersUnavailable):
     operation = 'unknown'
     attempt: int | None = None
     first_timeout_operation: str | None = None
+    missing_id: str | None = None
     in_disclosure = False
 
 
@@ -170,6 +171,7 @@ def deleted_ids(
     read_deadline=None,
     export_context=None,
     timeout_limit: float = 2.0,
+    query_retry_timeout_limit: float | None = None,
 ) -> set[str]:
     from database._client import db
     from database.firestore_retry import FIRESTORE_NO_RETRY
@@ -211,10 +213,16 @@ def deleted_ids(
         # Skip the extra probe, without switching to a slower point-read stream.
         probe = False
         grouped = True
+    # A small marker history can answer the whole recap batch. Bound the probe by
+    # the number of ID queries it would replace and leave room for those queries.
+    recap_window = 0
+    if probe and isinstance(budget, ListReadBudget) and budget.route == 'daily_summaries' and merged is None:
+        recap_window = min(31, (len(keys) + 29) // 30, budget.remaining_documents - len(keys))
     deleted: set[str] = set()
     start = 0
     while start < len(keys):
         first_timeout_operation = None
+        attempt_limit = timeout_limit
         for attempt in range(1 if reserve else 2):
             if export_context is not None:
                 from database.transcript_multipart import ReadDeadline
@@ -222,7 +230,7 @@ def deleted_ids(
                 # Only failed attempts spend the export's shared recovery allowance.
                 read_deadline = ReadDeadline.start(export_context.marker_seconds_remaining)
             # An expired transcript parent cannot authorize even a retry.
-            limit = min(timeout_limit, read_deadline.remaining()) if read_deadline is not None else timeout_limit
+            limit = min(attempt_limit, read_deadline.remaining()) if read_deadline is not None else attempt_limit
             try:
                 retry_batch = attempt and not probe
                 if probe:
@@ -233,7 +241,17 @@ def deleted_ids(
                     )
                     if attempt:
                         marker_retry()
-                    if not has_markers(uid, client=client, budget=budget, timeout_limit=timeout):
+                    if recap_window > 1 and budget is not None:
+                        budget.charge(recap_window)
+                        hits = list(
+                            markers.select([]).limit(recap_window).stream(retry=FIRESTORE_NO_RETRY, timeout=timeout)
+                        )
+                        budget.check()
+                        # A full window proves nothing about the remaining markers.
+                        if len(hits) < recap_window:
+                            budget.visibility_pending = False
+                            return unique.keys() & {hit.id for hit in hits}
+                    elif not has_markers(uid, client=client, budget=budget, timeout_limit=timeout):
                         if budget is not None:
                             budget.visibility_pending = False
                         return set()
@@ -260,7 +278,13 @@ def deleted_ids(
                 if retry_batch:
                     marker_retry()
                 if grouped:
+                    from database.firestore_read_scope import request_read_budget
+
                     query = markers.where(filter=FieldFilter('__name__', 'in', refs)).select(fields)
+                    # At most one match per key. Nested SDK budgets require the bound on the query itself.
+                    nested = request_read_budget.get()
+                    if nested is not None and nested.require_bounded_queries:
+                        query = query.limit(len(refs))
                     hits = list(query.stream(retry=FIRESTORE_NO_RETRY, timeout=timeout))
                     found = {hit.id for hit in hits}
                     if len(found) != len(hits) or not found.issubset(batch):
@@ -280,7 +304,9 @@ def deleted_ids(
                         if merged is not None and snapshot.exists and _kept_by_merge(snapshot):
                             merged.add(snapshot.id)
                     if seen.keys() != set(batch):
-                        raise MarkerReadUnavailable()
+                        missing = MarkerReadUnavailable()
+                        missing.missing_id = min(set(batch) - seen.keys(), default=None)
+                        raise missing
                     deleted.update(key for key, exists in seen.items() if exists)
                 start += len(batch)
                 break
@@ -311,6 +337,9 @@ def deleted_ids(
                 )
                 if timed_out:
                     first_timeout_operation = operation
+                if operation == 'query' and isinstance(exc, DeadlineExceeded) and query_retry_timeout_limit is not None:
+                    # Only this batch's retry gets more time. Recheck the remaining budget before the RPC.
+                    attempt_limit = query_retry_timeout_limit
                 if large_page_budget is not None and grouped and timed_out:
                     # Spend the existing retry on an independent BatchGet.
                     # A timeout never proves that any of these keys is absent.

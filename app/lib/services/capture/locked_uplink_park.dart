@@ -8,7 +8,6 @@
 import 'dart:async';
 import 'dart:collection';
 
-import 'package:omi/services/experiments/locked_park_v2.dart';
 import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/capture/power_signpost.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
@@ -395,7 +394,7 @@ class LockedUplinkPark {
       final prior = _handback;
       if (prior != null) {
         await prior;
-        if (LockedParkV2.enabled && (!_parked || interval != _interval || blocker != null)) return false;
+        if (!_parked || interval != _interval || blocker != null) return false;
       }
       return await enterNative!();
     } catch (error) {
@@ -504,8 +503,7 @@ class LockedUplinkPark {
   // A missing ring or WAL acceptance has an explicit recovery signal. Keep
   // the old fallback for policy changes without a corresponding notification.
   bool get _waitForCustody =>
-      LockedParkV2.enabled &&
-      (_lastBlocker == LockedUplinkParkBlocker.noDurableCustody || _lastBlocker == LockedUplinkParkBlocker.walRefused);
+      _lastBlocker == LockedUplinkParkBlocker.noDurableCustody || _lastBlocker == LockedUplinkParkBlocker.walRefused;
 
   void _armRecheck() {
     _recheck?.cancel();

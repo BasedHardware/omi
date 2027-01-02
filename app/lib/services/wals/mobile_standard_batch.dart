@@ -19,7 +19,7 @@ import 'package:omi/utils/reliability_experiments.dart';
 class MobileStandardBatch {
   MobileStandardBatch({
     required this.buffer,
-    required this.loadVad,
+    this.loadVad,
     required this.freeDiskBytes,
     required this.visibility,
     required this.ownerUid,
@@ -29,13 +29,14 @@ class MobileStandardBatch {
     this.hasCommittedIndexedEndPrefix,
     PendantRingCustody? custody,
     bool Function()? sealOnOpen,
-  })  : custody = custody ?? PendantRingCustody.shared,
+  })  : _foreground = visibility.value.foreground,
+        custody = custody ?? PendantRingCustody.shared,
         _sealOnOpen = sealOnOpen ?? (() => ReliabilityExperiments.enabled('vendor_recognizer_on_opened_app'));
 
   final MobileBatchBuffer buffer;
   final bool Function(Wal)? hasCommittedIndexedEndPrefix;
   final PendantRingCustody custody;
-  final Future<MobileBatchVad> Function() loadVad;
+  final Future<MobileBatchVad> Function()? loadVad;
   final Future<int?> Function() freeDiskBytes;
   final ValueListenable<ListenClientStateSnapshot> visibility;
   final String Function() ownerUid;
@@ -53,6 +54,7 @@ class MobileStandardBatch {
   MobileBatchVad? _vad;
   bool _serverAllowed = false;
   String? _authorizedUid;
+  bool _foreground;
   bool _ready = false;
   bool _closed = false;
   int _queued = 0;
@@ -74,34 +76,31 @@ class MobileStandardBatch {
   /// arriving now are refused (today's WAL path) only until it is ready.
   bool get warmingUp => !_closed && _serverAllowed && !_ready && _initializing;
 
-  /// Account change: frames the local-preview router kept off the socket and
-  /// the safety WAL had not yet made durable are written to this journal for
-  /// the current (old) owner, regardless of authorization, before the account
-  /// cleanup clears the WAL's memory. Synchronous; the sealed file is
-  /// recovered and uploaded through sync when that owner is back. Returns
-  /// whether every frame was written.
-  bool preserveForOwner(
+  /// The bounded preview tail can write directly to the existing Documents
+  /// directory even before the first usage scan or VAD start. Return only
+  /// the sealed prefix so a refusal can hand the rest to the safety WAL.
+  int preserveForOwner(
     List<(List<int>, DateTime)> frames, {
+    required String owner,
     required BleAudioCodec codec,
     String? recordingSessionId,
-    bool microphone = false,
   }) {
-    // Only the journal files are needed, not the VAD: works during warm-up.
-    if (_closed || !_bufferReady || buffer.failed || frames.isEmpty) return false;
+    if (_closed || buffer.failed || frames.isEmpty) return 0;
     buffer.seal();
-    var all = true;
+    var appended = 0, sealed = 0;
     for (final (payload, capturedAt) in frames) {
-      all = buffer.append(payload,
-              uid: ownerUid(),
-              codec: codec,
-              now: capturedAt,
-              recordingSessionId: recordingSessionId,
-              microphone: microphone,
-              preserveAccountChangeFrames: true) &&
-          all;
+      final accepted = buffer.append(payload,
+          uid: owner,
+          codec: codec,
+          now: capturedAt,
+          recordingSessionId: recordingSessionId,
+          preserveAccountChangeFrames: true);
+      if (!accepted || buffer.failed) break;
+      appended++;
+      if (!buffer.hasFrames) sealed = appended;
     }
     buffer.seal();
-    return all;
+    return buffer.failed ? sealed : appended;
   }
 
   /// Wait for all accepted journal frames to reach the on-disk index for manual Finish.
@@ -134,24 +133,45 @@ class MobileStandardBatch {
 
   /// The local-preview authorization is connection-scoped and expires.
   void authorize(bool allowed) {
+    final uid = ownerUid();
+    if (_authorizedUid != null && _authorizedUid != uid) {
+      _ready = false;
+      _loadingVad = false;
+      _generation++;
+      _disableVad();
+    }
     _serverAllowed = allowed;
-    _authorizedUid = ownerUid();
+    _authorizedUid = uid;
     _authorizedAt = now();
     if (!allowed) buffer.seal();
-    if (allowed && !_ready && !_initializing && !_closed) _initialization = _initialize();
+    if (allowed) _startIfNeeded('grant');
   }
 
-  Future<void> _initialize() async {
+  // A reconnect can grant a fresh socket while iOS is parked. Keep a
+  // healthy model. Cold journals wait on the ordinary WAL path until resume.
+  // An admitted journal keeps audio even if its optional VAD fails.
+  bool get _canInitialize => _hasGrant && (defaultTargetPlatform != TargetPlatform.iOS || visibility.value.foreground);
+
+  void _startIfNeeded(String trigger) {
+    if (_initializing || !_canInitialize) return;
+    if (!_ready) {
+      _initialization = _initialize(trigger);
+    } else if (trigger == 'resume' && _vad == null && !_loadingVad) {
+      unawaited(_loadVadAsync(trigger));
+    }
+  }
+
+  Future<void> _initialize(String trigger) async {
     _initializing = true;
     try {
       await buffer.initialize(now: now(), background: !visibility.value.foreground);
       _bufferReady = true;
+      if (!_canInitialize) return;
       final bytes = await freeDiskBytes();
-      if (bytes == null || bytes < 512 * 1024 * 1024 || _closed) return;
-      if (_vad != null) _disableVad();
+      if (bytes == null || bytes < 512 * 1024 * 1024 || !_canInitialize) return;
       _ready = true;
       _lastSpaceCheck = now();
-      unawaited(_loadVadAsync());
+      if (_vad == null && !_loadingVad) unawaited(_loadVadAsync(trigger));
     } catch (_) {
       // Initialization failure retains today's live/WAL path.
       _ready = false;
@@ -160,10 +180,17 @@ class MobileStandardBatch {
     }
   }
 
-  Future<void> _loadVadAsync() async {
+  bool _loadingVad = false;
+
+  Future<void> _loadVadAsync(String trigger) async {
+    _loadingVad = true;
     final generation = ++_generation;
     try {
-      final model = await loadVad();
+      final model = await (loadVad?.call() ??
+          SileroMobileBatchVad.load(
+            canStart: () => generation == _generation && _canInitialize && _ready,
+            trigger: trigger,
+          ));
       if (_closed || generation != _generation || !_ready) {
         await model.close();
         return;
@@ -171,6 +198,8 @@ class MobileStandardBatch {
       _vad = model;
     } catch (_) {
       if (!_closed && generation == _generation) _disableVad();
+    } finally {
+      if (generation == _generation) _loadingVad = false;
     }
   }
 
@@ -189,11 +218,11 @@ class MobileStandardBatch {
     }
   }
 
-  bool get eligible =>
+  bool get eligible => _ready && !buffer.failed && _hasGrant;
+
+  bool get _hasGrant =>
       !_closed &&
-      _ready &&
       _serverAllowed &&
-      !buffer.failed &&
       ownerUid().isNotEmpty &&
       ownerUid() == _authorizedUid &&
       _authorizedAt != null &&
@@ -305,6 +334,9 @@ class MobileStandardBatch {
   }
 
   void visibilityChanged() {
+    final resumed = !_foreground && visibility.value.foreground;
+    _foreground = visibility.value.foreground;
+    if (resumed) _startIfNeeded('resume');
     // Reliability experiment vendor_recognizer_on_opened_app: opening a transcript page seals the phone
     // file so the stored text behind the live words arrives sooner.
     if (visibility.value.transcriptVisible && _sealOnOpen()) buffer.seal();

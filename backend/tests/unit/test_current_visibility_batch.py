@@ -52,13 +52,13 @@ def test_dream_memory(monkeypatch):
     assert reads.read_record('u', 'memory_items/m') is None
 
 
-def test_all_links_and_primary(monkeypatch):
+def test_all_links_and_primary(monkeypatch, intact_conversation_sources):
 
     monkeypatch.setattr(markers, 'deleted_ids', lambda *a, **kw: {'c'})
     mixed = {'provenance': [{'kind': 'conversation', 'id': key} for key in ('c', 'other')]}
     primary = {**mixed, 'conversation_id': 'c'}
     single = {'provenance': mixed['provenance'][:1]}
-    assert visible_action_items('u', [mixed, primary, single]) == [mixed]
+    assert visible_action_items('u', [mixed, primary, single]) == [{'provenance': mixed['provenance'][1:]}]
 
 
 def test_partial_projection_preserves_standalone(monkeypatch):
@@ -74,7 +74,7 @@ def test_source_shape(bad):
 
 
 @pytest.mark.parametrize('merged', [False, True])
-def test_event_sources(monkeypatch, merged):
+def test_event_sources(monkeypatch, merged, intact_conversation_sources):
     refs = [{'kind': 'conversation', 'id': 'c'}]
     if not merged:
         refs.append({'kind': 'conversation', 'id': 'other'})

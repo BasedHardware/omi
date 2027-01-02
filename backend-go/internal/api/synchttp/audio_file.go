@@ -133,7 +133,7 @@ func (p FilePorts) liveFile(ctx context.Context, c apix.Call, r PlaybackRequest,
 	if damaged(file) {
 		return reply(202, fields{"status": "unavailable", "poll_after_ms": 3000}), nil
 	}
-	if heldOrigin(file["recording_id"]) {
+	if heldOrigin(file["recording_id"]) || mixedAudio(row) {
 		p.Artifacts = p.Artifacts.ForOwner(ctx, c)
 		return p.aliasResponse(ctx, c, r)
 	}
@@ -295,10 +295,10 @@ func wavePCM(pcm []byte) []byte {
 
 // OriginalBlocked applies the recording exclusions again inside the receipt snapshot.
 func OriginalBlocked(row fields) bool {
-	if row["pre_pairing_quarantined"] == true || row["home_hidden_reason"] == "pre_account_untrusted_capture" || ruleDiscard(row) || row["status"] == "failed" || row["status"] == "merging" {
+	if mixedAudio(row) || row["pre_pairing_quarantined"] == true || row["home_hidden_reason"] == "pre_account_untrusted_capture" || ruleDiscard(row) || row["status"] == "failed" || row["status"] == "merging" {
 		return true
 	}
-	for _, key := range []string{"merge_job_id", "deleted", "deleted_spans", "v3_backfill_deleted_copies", "is_locked", "discarded", "v3_audio_purge_pending", "record_audio_removal_pending", "v3_claims_transferred_to", "sync_merged_into", "dream_duplicate_of"} {
+	for _, key := range []string{"merge_job_id", "deleted", "deleted_spans", "send_blocked_spans", "v3_backfill_deleted_copies", "is_locked", "discarded", "v3_audio_purge_pending", "record_audio_removal_pending", "v3_claims_transferred_to", "sync_merged_into", "dream_duplicate_of"} {
 		if heldOrigin(row[key]) {
 			return true
 		}

@@ -2203,6 +2203,7 @@ FIELD_INDEX_REQUIREMENTS: tuple[FieldIndexRequirement, ...] = MESSAGING_FIELD_RE
     FieldIndexRequirement('conversations_v3_pending_sweep', 'conversations', 'v3_pending', ('ASCENDING',)),
     FieldIndexRequirement('conversations_v3_processing_sweep', 'conversations', 'v3_process_pending', ('ASCENDING',)),
     FieldIndexRequirement('conversations_v3_memory_sweep', 'conversations', 'v3_memory_pending', ('ASCENDING',)),
+    FieldIndexRequirement('recording_purge_receipt', 'recording_purge_receipts', 'slot', ('ASCENDING',)),
     FieldIndexRequirement(
         'conversations_v3_audio_purge_sweep', 'conversations', 'v3_audio_purge_pending', ('ASCENDING',)
     ),

@@ -26,6 +26,8 @@ import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/legacy_framed_records.dart';
 import 'package:omi/services/wals/legacy_ring_read_guard.dart';
 import 'package:omi/services/wals/legacy_ring_backoff.dart';
+import 'package:omi/services/wals/ring_bulk_pacing.dart';
+import 'package:omi/services/wals/ring_framing.dart';
 import 'package:omi/services/wals/legacy_ring_windows.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/wals/ring_drain_policy.dart' show waitForRingRead, decodeCustodyRingAudio;
@@ -240,12 +242,15 @@ class RingStorageSyncImpl implements RingStorageSync {
     return (liveFrom - info.readSeq).clamp(0, info.unreadPackets);
   }
 
+  final _framing = RingFraming();
+
+  int estimatedRingFrames(String deviceId, RingInfo info, BleAudioCodec codec) =>
+      _framing.estimateFrames(deviceId, info.ringId, codec, info.unreadPackets);
+
   void _publishBacklog(DeviceConnection connection, String deviceId, RingInfo info, BleAudioCodec codec,
       {required bool reading}) {
     final packets = _packetsOutsideLiveTail(connection, deviceId, info);
-    final seconds = packets *
-        (RingProtocol.audioPayloadBytes ~/ (codec.getFramesLengthInBytes() + 1)) ~/
-        codec.getFramesPerSecond();
+    final seconds = _framing.estimateFrames(deviceId, info.ringId, codec, packets) ~/ codec.getFramesPerSecond();
     _backlog = (seconds: seconds, bytes: packets * RingProtocol.recordSize);
     _backlogObservedAt = _clock();
     final droppedDelta = _droppedBaselines.peekDelta('$deviceId:${info.ringId}', info.droppedPackets,
@@ -440,6 +445,8 @@ class RingStorageSyncImpl implements RingStorageSync {
   @visibleForTesting
   set testConnection(DeviceConnection? connection) => _testConnection = connection;
 
+  RingBulkPacing _pacing = RingBulkPacing();
+  (String, int?)? _pacedRing;
   int _windowRecords = ringReadWindowRecords;
 
   @visibleForTesting
@@ -601,6 +608,8 @@ class RingStorageSyncImpl implements RingStorageSync {
         }
         unread = _packetsOutsideLiveTail(connection, device.id, info);
         if (unread == 0) {
+          _backlog = (seconds: 0, bytes: 0);
+          _backlogObservedAt = _clock();
           await _markPairedIfNewEmptyRing(connection, info: info, stillValid: current);
           if (!current()) return;
           final hadInventory = _wals.isNotEmpty;
@@ -637,13 +646,9 @@ class RingStorageSyncImpl implements RingStorageSync {
       final deviceModel = pd.modelNumber.isNotEmpty ? pd.modelNumber : 'Omi';
 
       final fps = codec.getFramesPerSecond();
-      final frameLen = codec.getFramesLengthInBytes();
-      // Estimate seconds: each 440B audio payload holds ~ floor(440 / (frameLen + 1)) frames
-      // (size byte + frame). framesPerRecord rounded down for a conservative duration.
-      final framesPerRecord = frameLen > 0 ? RingProtocol.audioPayloadBytes ~/ (frameLen + 1) : 0;
-      final estimatedFrames = framesPerRecord * unread;
+      final ring = info ?? _lastRingInfoOf(connection);
+      final estimatedFrames = _framing.estimateFrames(device.id, ring?.ringId, codec, unread);
       final estimatedSecs = fps > 0 ? estimatedFrames ~/ fps : 0;
-
       // Skip very small rings (<10s of audio) — same threshold as the file-based path. Not when they lie
       // before the live run: nothing after them can be released until they are read.
       final liveFrom = _custody.liveProofStartSeq(device.id, epoch);
@@ -1124,6 +1129,11 @@ class RingStorageSyncImpl implements RingStorageSync {
       }
       return true;
     }
+    final identity = (custodyDeviceId, ringId);
+    if (_pacedRing != identity) {
+      _pacedRing = identity;
+      _pacing = RingBulkPacing();
+    }
     final passStartedAt = DateTime.now();
     var next = pass.startSeq;
     var recordsReleasedUnread = 0;
@@ -1171,11 +1181,29 @@ class RingStorageSyncImpl implements RingStorageSync {
         // Read a hole up to the audio the phone already holds behind it, not through it.
         readEnd = math.min(readEnd, _custody.nextProvenStart(custodyDeviceId, epoch, next) ?? readEnd);
         if (!stillEpoch()) break;
+        // Android releases the ring HIGH lease on DONE/STOP. Wait outside
+        // the transfer, then recheck epoch, live marks and durable proofs.
+        final wait = _pacing.beforeRead((connection, epoch), _clock());
+        if (wait > Duration.zero) {
+          await Future<void>.delayed(wait);
+          continue;
+        }
         // Held records are read again together with the one behind them.
         final held = pass.held;
-        final wanted = math.min(math.max(math.min(readEnd - next, _windowRecords), held + 1), pass.endSeq - next);
+        final window = _pacing.window(_windowRecords);
+        final wanted = math.min(math.max(math.min(readEnd - next, window), held + 1), pass.endSeq - next);
+        final before = pass.recordsDownloaded;
+        final gaps = _custody.liveGaps(custodyDeviceId, epoch);
         final after = await _readRingRange(pass, next, wanted);
         if (after == next && pass.held > held) continue;
+        _pacing.finish(
+          now: _clock(),
+          requested: wanted,
+          received: pass.recordsDownloaded - before + pass.held,
+          confirmed: after != null && after > next,
+          liveGap: _custody.liveGaps(custodyDeviceId, epoch) != gaps,
+          maximum: _windowRecords,
+        );
         if (after == null || after <= next) break;
         reads++;
         next = after;
@@ -1807,6 +1835,7 @@ class RingStorageSyncImpl implements RingStorageSync {
           skippedPauseGap = true;
           continue;
         }
+        _framing.observe(custodyDeviceId, ringId, wal.codec, frames);
         // Normalize only presentation time. seq/ringId and every durability
         // proof below continue to come from the untouched ring coordinates.
         final ts = deviceCaptureClockRepairOff || useRecordTime(rawTs) ? rawTs : 0;

@@ -1,12 +1,11 @@
-"""The runs of the push-wakes whole-chain test: three arms and seven delivery scenarios, as plain functions.
+"""The runs of the push-wakes whole-chain test: two arms and seven delivery scenarios, as plain functions.
 
 Each function drives one or two worlds from start to stop and returns what it observed (no assertions:
 the test module judges). They are independent of each other and run side by side, one thread each.
 
-Arms: ``baseline`` has both rules off (today's behaviour); ``accounts`` has rule commit_wake on for the
-admitted accounts only and the scans untouched (the first step of a rollout); ``new`` adds rule
-batch_scan_pace, which paces both scans of its writing instances for every account. The same plan runs
-in all three, so each account has its twins in the other arms.
+Arms: ``unpaced`` leaves the scans untouched; ``paced`` runs them as the product does, both
+scans of its writing instances paced. The same plan runs in both, so each account has its
+twin in the other arm.
 """
 
 from concurrent.futures import ThreadPoolExecutor
@@ -14,7 +13,7 @@ import time
 from urllib.error import URLError
 
 from testing.batch_push_chain import collect as rows
-from testing.batch_push_chain.common import RULES, write_json
+from testing.batch_push_chain.common import write_json
 from testing.batch_push_chain.plans import Timing, arm_plan, small_plan, text_ceiling
 from testing.batch_push_chain.stack import Stack, World, post_wake, wait_for
 
@@ -25,7 +24,6 @@ def boot(
     timing: Timing,
     plan: dict,
     *,
-    rules=RULES,
     paced: bool = True,
     wake: str = 'random',
     faults: tuple[dict | None, ...] = (None, None),
@@ -35,15 +33,13 @@ def boot(
 ) -> World:
     """A world with its writing instances listening and its worker seeded and pumping; nothing admitted yet.
 
-    One writing instance per entry of ``faults``. ``pace_seconds`` names the scan pace on the rule's
-    payload; left out, a compressed world names its timing's and a production world names none (the
-    product's default applies)."""
+    One writing instance per entry of ``faults``. ``pace_seconds`` is the scan pace; left out, a
+    compressed world takes its timing's and a production world the product's own."""
     assert timing.stock_interval == timing.followup_interval  # one pace for both scans, as in the product
     if pace_seconds is None and timing.tick:
         pace_seconds = timing.stock_interval
     world = stack.world(
         name,
-        rules=rules,
         pace=paced,
         pace_seconds=pace_seconds,
         settings=timing.settings(),
@@ -206,9 +202,8 @@ def run_arms(stack: Stack, timing: Timing) -> dict:
     """The arms side by side on fresh data, driven in lockstep so they are measured over the same seconds."""
     plan = arm_plan(stack.run, timing)
     shapes = {
-        'baseline': {'rules': (), 'paced': False},
-        'accounts': {'rules': RULES, 'paced': False},
-        'new': {'rules': RULES, 'paced': True},
+        'unpaced': {'paced': False},
+        'paced': {'paced': True},
     }
 
     def start_arm(name: str) -> World:
@@ -227,7 +222,7 @@ def run_arms(stack: Stack, timing: Timing) -> dict:
             world.go()
         load = max(unit['at'] for unit in plan['units'])
         # The paced arm waits its newest-commits window and the stock reads that carry a row the newest
-        # read missed (``plans.text_ceiling``); the other arms finish sooner, and this is a deadline.
+        # read missed (``plans.text_ceiling``); the other arm finishes sooner, and this is a deadline.
         budget = (
             load
             + timing.hold
@@ -273,13 +268,9 @@ def scenario_budget(timing: Timing, plan: dict) -> float:
     return timing.head_wait + text_ceiling(plan, timing) + timing.followup_interval + 2 * timing.pass_period + 60
 
 
-def cohort_owners(plan: dict) -> list[str]:
-    return [owner['id'] for owner in plan['owners'] if owner['id'].split('-')[3] == 'on']
-
-
 def run_unreachable(stack: Stack, timing: Timing) -> dict:
     """Scenario 1: every commit-wake call fails for the whole run (nothing listens on the port)."""
-    cells = [('clean', True, 2), ('clean', True, 2), ('dead', True, 2), ('clean', False, 1)]
+    cells = [('clean', 2), ('clean', 2), ('dead', 2), ('clean', 1)]
     plan = small_plan(stack.run, timing, cells, spacing=3.0)
     world = boot(stack, 'unreachable', timing, plan, wake='unreachable')
     started = world.go()
@@ -289,7 +280,7 @@ def run_unreachable(stack: Stack, timing: Timing) -> dict:
 
 def run_newest_fails(stack: Stack, timing: Timing) -> dict:
     """Scenario 5: the newest-commits read fails on every pass of every instance, and no wake arrives."""
-    cells = [('clean', True, 2), ('clean', True, 2), ('dead', True, 2), ('clean', False, 1)]
+    cells = [('clean', 2), ('clean', 2), ('dead', 2), ('clean', 1)]
     plan = small_plan(stack.run, timing, cells, spacing=3.0)
     fault = {'newest_fail': True, 'pass_clock': True}
     faults = (fault, fault)
@@ -362,14 +353,14 @@ WAKE_ACK_SECONDS = 5.0
 def run_duplicates(stack: Stack, timing: Timing) -> dict:
     """Scenario 6: wakes before any row exists, many times over while rows flow, and after all is written.
 
-    Every call names every account of the world, admitted or not; the worker's own wakes go to every
+    Every call names every account of the world; the worker's own wakes go to every
     instance twice. A few rounds while rows flow already make every wake of the window a duplicate many
     times over, and posting more only takes the emulator's collection locks from the pump's commits. A
     call the runner is too busy to acknowledge is a hint the harness's sender would have dropped (the
     product's own sender would count it ``send_failed``): it is counted as lost, and the rows still have
     to arrive. Every phase still counts its attempts, so a route that never answers fails the test
     instead of passing as if its wakes had made the duplicates."""
-    cells = [('clean', True, 3), ('clean', True, 3), ('dead', True, 2), ('clean', False, 2)]
+    cells = [('clean', 3), ('clean', 3), ('dead', 2), ('clean', 2)]
     plan = small_plan(stack.run, timing, cells, spacing=3.0)
     world = boot(stack, 'duplicates', timing, plan, wake='everywhere_twice')
     owners = [owner['id'] for owner in plan['owners']]
@@ -425,7 +416,7 @@ def run_duplicates(stack: Stack, timing: Timing) -> dict:
         progress=seen,
         started=started,
         wakes_posted=posted,
-        admitted_accounts=len(cohort_owners(plan)),
+        accounts=len(owners),
         text_before_late_wakes=before['text'],
     )
 
@@ -444,9 +435,9 @@ def run_instance_killed(stack: Stack, timing: Timing) -> dict:
 
     Then the victim gets SIGKILL and the survivor's pass is let go.
     """
-    warm = small_plan(stack.run, timing, [('clean', True, 1)], first=20, gate='warm')
-    owed = small_plan(stack.run, timing, [('clean', True, 2), ('clean', True, 2)], spacing=2.0)
-    woken = small_plan(stack.run, timing, [('clean', True, 1), ('dead', True, 1)], first=10, gate='woken')
+    warm = small_plan(stack.run, timing, [('clean', 1)], first=20, gate='warm')
+    owed = small_plan(stack.run, timing, [('clean', 2), ('clean', 2)], spacing=2.0)
+    woken = small_plan(stack.run, timing, [('clean', 1), ('dead', 1)], first=10, gate='woken')
     plan = {
         'owners': warm['owners'] + owed['owners'] + woken['owners'],
         'units': warm['units'] + owed['units'] + woken['units'],
@@ -504,7 +495,7 @@ def run_instance_killed(stack: Stack, timing: Timing) -> dict:
 
 def run_worker_restarted(stack: Stack, timing: Timing) -> dict:
     """Scenario 3: the worker gets SIGKILL while head-wait timers are pending; a new worker process starts."""
-    cells = [('vendor', True, 1), ('vendor', True, 1), ('vendor', False, 1)]
+    cells = [('vendor', 1), ('vendor', 1), ('vendor', 1)]
     plan = small_plan(stack.run, timing, cells)
     world = boot(stack, 'restart', timing, plan)
     first = world.workers[0]
@@ -521,7 +512,7 @@ def run_worker_restarted(stack: Stack, timing: Timing) -> dict:
 
 def run_instances_down(stack: Stack, timing: Timing) -> dict:
     """Scenario 4: no writing instance runs while units commit, for longer than the newest-commits window."""
-    cells = [('clean', True, 2), ('clean', True, 2), ('clean', False, 2), ('clean', False, 1)]
+    cells = [('clean', 2), ('clean', 2), ('clean', 2), ('clean', 1)]
     plan = small_plan(stack.run, timing, cells, spacing=2.0)
     world = boot(stack, 'down', timing, plan)
     wait_for(
@@ -545,8 +536,8 @@ def run_instances_down(stack: Stack, timing: Timing) -> dict:
     return finish(world, plan, timing, progress=seen, started=started, committed=committed, restarted=restarted)
 
 
-# Scenario 7 in production timing: the pace an operator would start rule batch_scan_pace at.
-STARTING_PACE_SECONDS = 120.0
+# Scenario 7 in production timing: shorter than the product's 900 s, so the run need not wait that long.
+CLOSING_FAILS_PACE_SECONDS = 120.0
 # The follow-up scan's first backoff step: the product's, and the compressed world's.
 BACKOFF_SECONDS = 60.0
 COMPRESSED_BACKOFF_SECONDS = 6.0
@@ -556,13 +547,12 @@ def run_closing_fails(stack: Stack, timing: Timing) -> dict:
     """Scenario 7: the closing step of every upload fails once while both scans are paced.
 
     One writing instance, so that nothing but its own next attempt can close an upload: the in-process
-    retry for the accounts rule commit_wake admits, and for the others the paced follow-up discovery
-    read, as before. The pace is carried by the rule's payload."""
-    cells = [('clean', True, 2), ('clean', True, 2), ('clean', False, 2), ('clean', False, 2)]
+    retry, or the paced follow-up discovery read for an attempt discovery made."""
+    cells = [('clean', 2), ('clean', 2), ('clean', 2), ('clean', 2)]
     plan = small_plan(stack.run, timing, cells, spacing=3.0)
     discovery_unit = plan['units'][0]['sid']
     plan['units'][0]['gate'] = 'discovery'
-    pace = timing.stock_interval if timing.tick else STARTING_PACE_SECONDS
+    pace = timing.stock_interval if timing.tick else CLOSING_FAILS_PACE_SECONDS
     backoff = COMPRESSED_BACKOFF_SECONDS if timing.tick else BACKOFF_SECONDS
     fault = {
         'fail_first_close': True,

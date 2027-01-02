@@ -1,0 +1,18 @@
+{
+  "cases": [
+    {
+      "id": "wave11h-memories-detail",
+      "sha256": "dbadaecabe7cf6236e248b9e4fbe22bb0b4122478323883bff6917011a15bd07"
+    }
+  ],
+  "python": {
+    "commit": "4968db3b8e97e61c1ac416f8c98b1861764540f6",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/review_queue.py": "df7fdbf2b2d66e688c0718459c587138b2f67f8b905336117d20a64186c127fe",
+    "backend/routers/memories.py": "9ce71430cdbdd9c64879561d898734676d25a1a5906803acb611acff2bf8b741"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave11h-memories"
+}

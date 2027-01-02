@@ -419,7 +419,7 @@ class ManifestContractTests(unittest.TestCase):
                 expected = (
                     "--changed-files /tmp/nightly-all-files.txt --skip-pr-body-checks --keep-going"
                     if name == "repo-checks.yml"
-                    else "inputs.nightly_main_sha != '' && "
+                    else "(inputs.nightly_main_sha != '' || github.event_name == 'schedule') && "
                     "'--changed-files /tmp/nightly-all-files.txt --skip-pr-body-checks --keep-going'"
                 )
                 self.assertIn(expected, workflow)

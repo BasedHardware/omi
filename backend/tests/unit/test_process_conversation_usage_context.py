@@ -379,6 +379,7 @@ def _load_modules(request):
         )
         conv_stub = fakes["utils.llm.conversation_processing"]
         request.module.usage_tracker = ut
+        patch.setattr(pc.search_disclosure.conversations, 'get_conversation_raw_snapshot', lambda *a, **k: {})
         request.module.process_conversation = pc
         request.module.llm_conv = conv_stub
         yield
@@ -2069,6 +2070,8 @@ def test_summary_vector_outcomes(monkeypatch, discarded, structured, outcome):
     from utils.metrics import OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL as metric
 
     conversation = MagicMock(discarded=discarded, structured=MagicMock() if structured else None)
+    monkeypatch.setattr(process_conversation.search_disclosure, 'vector_source', lambda uid, cid: {'id': cid})
+    monkeypatch.setattr(process_conversation, 'Conversation', lambda **kwargs: conversation)
     embed = MagicMock(return_value=[0.1])
     upsert = MagicMock(return_value=True)
     monkeypatch.setattr(process_conversation, 'generate_embedding', embed)
@@ -2082,6 +2085,8 @@ def test_summary_vector_outcomes(monkeypatch, discarded, structured, outcome):
 @pytest.mark.parametrize('discarded, structured', [(False, True), (True, True), (False, False)])
 def test_summary_vector_update_only_keeps_metadata_semantics(monkeypatch, discarded, structured):
     conversation = MagicMock(discarded=discarded, structured=MagicMock() if structured else None)
+    monkeypatch.setattr(process_conversation.search_disclosure, 'vector_source', lambda uid, cid: {'id': cid})
+    monkeypatch.setattr(process_conversation, 'Conversation', lambda **kwargs: conversation)
     embed = MagicMock()
     upsert = MagicMock()
     update = MagicMock()
@@ -2092,41 +2097,6 @@ def test_summary_vector_update_only_keeps_metadata_semantics(monkeypatch, discar
     embed.assert_not_called()
     upsert.assert_not_called()
     update.assert_called_once()
-
-
-def test_demand_visible_completion_leaves_invisible_work_in_existing_outbox(monkeypatch):
-    """Visible notes persist while memory, vector and task writers wait for settlement."""
-    from utils.sync import reprocess
-
-    monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'true')
-    monkeypatch.setenv('DEMAND_PROCESSING_PERCENT', '100')
-    monkeypatch.setenv('DEMAND_PROCESSING_LAZY_ENABLED', 'true')
-    incoming = MagicMock()
-    incoming.source = 'omi'
-    incoming.get_person_ids.return_value = []
-    completed = _explicit_selection_flow_conversation()
-    completed.discarded = False
-    completed.structured = None
-    notes = MagicMock(return_value=(MagicMock(), False))
-    persisted = MagicMock(return_value=True)
-    debt = MagicMock()
-    memory = MagicMock()
-    submit = MagicMock()
-    monkeypatch.setattr(process_conversation, '_get_structured', notes)
-    monkeypatch.setattr(process_conversation, '_get_conversation_obj', lambda *a, **kw: completed)
-    monkeypatch.setattr(process_conversation.lifecycle_service, 'persist_processed_conversation', persisted)
-    monkeypatch.setattr(reprocess, 'mark_effects', debt)
-    monkeypatch.setattr(process_conversation, '_extract_memories', memory)
-    monkeypatch.setattr(process_conversation, 'submit_with_context', submit)
-    monkeypatch.setattr(process_conversation, 'trigger_conversation_apps', MagicMock())
-    result = process_conversation.process_conversation('uid', 'en', incoming)
-    assert result is completed
-    notes.assert_called_once()
-    persisted.assert_called_once()
-    debt.assert_called_once_with('uid', completed.id, 'en', immediate=False)
-    memory.assert_not_called()
-    deferred = {process_conversation.save_structured_vector, process_conversation._save_action_items}
-    assert all(call.args[1] not in deferred for call in submit.call_args_list)
 
 
 def test_lazy_worker_uses_settled_notes_without_regenerating_them(monkeypatch):

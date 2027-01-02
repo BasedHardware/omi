@@ -1,0 +1,45 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave9-desktop-agent-stop-self",
+  "normalize": [],
+  "python": {
+    "commit": "fe57c9d816a129dd6b26ed912d5f7de732d09022",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave9-desktop.agent-stop-self"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "The cloud Agent VM has been retired and can no longer be provisioned."
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 410
+  },
+  "unit": "wave9-desktop",
+  "when": {
+    "headers": [],
+    "method": "POST",
+    "path": "/v2/agent/vm/stop-self",
+    "query": []
+  }
+}

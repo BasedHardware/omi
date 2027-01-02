@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from typing import Any
 
+from database.batch_privacy_attempt import omit_unchanged_conversation_authority
 from models.conversation import ConversationStatus
 from utils.conversations.summary_delivery import present
 from utils.conversations.v3 import policy as v3_policy
@@ -73,10 +74,6 @@ def privacy_neutral_update(data: Mapping[str, Any], existing: Mapping[str, Any])
     change, not for every processing result (SCA-3508 step a). A field absent
     from the row is never omitted.
     """
-    from database.batch_privacy_attempt import CONVERSATION_AUTHORITY_FIELDS
-
     payload = dict(data)
-    for field in CONVERSATION_AUTHORITY_FIELDS:
-        if field in payload and field in existing and payload[field] == existing[field]:
-            del payload[field]
+    omit_unchanged_conversation_authority(payload, existing)
     return update_fields(payload)

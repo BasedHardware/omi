@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import logging
+import threading
 from types import SimpleNamespace
 import wave
 
@@ -18,6 +19,7 @@ from config.record_audio import record_identity
 from database.batch_engine_pin import EnginePin
 from database.batch_pipeline_privacy import privacy_owner_key
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
+from utils.executors import sync_executor
 from utils.batch_pipeline import go_native_record, go_session, go_session_intake
 from utils.batch_pipeline.go_transport import GoAdmissionRefused, GoAdmissionUnavailable
 from utils.conversations.v3.policy import NATIVE_MANUAL_STOP
@@ -1493,6 +1495,38 @@ def test_external_record_caller_awaits_fresh_grant_after_audio(
     assert outcome['outcome'] == 'go' and len(posts) == 1
     assert len(reads) == (1 if python_admission else 2)
     assert store.rows[FENCE]['submit_state'] == 'submitted'
+
+
+@pytest.mark.asyncio
+async def test_integration_record_drain_submits_and_polls_with_full_sync_pool(
+    external_record, record_ramp, monkeypatch
+):
+    monkeypatch.setenv('K_SERVICE', 'backend-integration')
+    live, store, pending = _serving_off_admission(monkeypatch, external_record.rows[TARGET], external_record)
+    _stub_record_audio(monkeypatch, live)
+    monkeypatch.setattr(live, 'read_reference', lambda client, ref, *a, **kw: reader()(ref))
+    now = SEALED.timestamp() + 1
+    monkeypatch.setattr(live, 'time', SimpleNamespace(time=lambda: now, monotonic=live.time.monotonic))
+    store.rows[JOB] = dict(pending, available_at=now)
+    posts = []
+    monkeypatch.setattr(go_session, '_call', workerd(posts, status=lambda h: {'job_id': h, 'status': 'completed'}))
+
+    release = threading.Event()
+    blockers = [sync_executor.submit(release.wait, 5) for _ in range(sync_executor._max_workers)]
+    try:
+        async with asyncio.timeout(2):
+            while sync_executor.active_count < len(blockers):
+                await asyncio.sleep(0.005)
+            await live.drain_recordings(store)
+            assert store.rows[FENCE]['submit_state'] == 'submitted'
+            now = store.rows[JOB]['available_at'] + 1
+            await live.drain_recordings(store)
+            assert store.rows[JOB]['state'] == 'committed'
+            assert len(posts) == 1
+            assert sync_executor._work_queue.empty()
+    finally:
+        release.set()
+        await asyncio.gather(*(asyncio.wrap_future(blocker) for blocker in blockers))
 
 
 @pytest.mark.parametrize('case', ['step0', 'route_off', 'timeout', 'error', 'rollback'])

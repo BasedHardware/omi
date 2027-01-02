@@ -8,7 +8,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/edgestore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/usernotificationstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/edge"
+	"github.com/BasedHardware/omi/backend-go/internal/api/usernotifications"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 )
@@ -19,6 +21,14 @@ func TestWavedPython(t *testing.T) {
 		name  string
 		mount build
 	}{
+		{"wave-control", candidateReadsUnit},
+		{"wave-profile", ownerWrites},
+		{"wave-preferences", usersReplayUnit},
+		{"wave-dismiss", telemetryReplayUnit},
+		{"wave-notifications", func(_ *testing.T, e env) apix.Unit {
+			s := usernotificationstore.New(e.Docs)
+			return usernotifications.Unit(s, s, usernotificationstore.NewActivity(s, e.Redis, e.Clock, e.Log))
+		}},
 		{"wave-chat", chatSessionsUnit},
 		{"wave-goals", goalReadsUnit},
 		{"wave-legacy", candidateReadsUnit},
@@ -54,6 +64,7 @@ func TestMutationPython(t *testing.T) {
 	}{
 		{"mutation-folder", folderUnit},
 		{"mutation-item", itemUnit},
+		{"mutation-goal-cache", goalReadsUnit},
 		{"mutation-goal", goalReadsUnit},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

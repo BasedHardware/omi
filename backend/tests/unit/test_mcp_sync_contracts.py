@@ -260,7 +260,7 @@ def _items(count, description_chars=40):
 
 
 @pytest.fixture
-def item_store(monkeypatch):
+def item_store(monkeypatch, intact_conversation_sources):
     state = {'items': [], 'sources': {}, 'lookups': [], 'list_calls': [], 'sync_calls': []}
 
     def get_action_items(uid, *, offset, limit, **kwargs):

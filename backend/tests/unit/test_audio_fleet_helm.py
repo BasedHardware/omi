@@ -68,7 +68,7 @@ def test_parakeet_helm_apply_changes_only_hpa_against_origin_main(environment):
         assert len(flags) == len({entry['name'] for entry in flags})
         assert all(entry == {'name': entry['name'], 'value': 'false'} for entry in flags)
         if require_flags:
-            assert {entry['name'] for entry in flags} == allowed
+            assert not flags
         container['env'] = [entry for entry in container['env'] if entry['name'] not in allowed]
         # The graceful-shutdown fields may be added, only with these exact values.
         pod = deployment['spec']['template']['spec']
@@ -111,7 +111,7 @@ def test_parakeet_template_gate_rejects_changes_beside_dark_flags(monkeypatch, m
             pod = deployment['spec']['template']['spec']
             container = next(c for c in pod['containers'] if c['name'] == 'parakeet')
             if mutation == 'enable_flag':
-                next(e for e in container['env'] if e['name'] == 'PARAKEET_PACKING_ENABLED')['value'] = 'true'
+                container['env'].append({'name': 'PARAKEET_PACKING_ENABLED', 'value': 'true'})
             elif mutation == 'duplicate_flag':
                 container['env'].append({'name': 'PARAKEET_PACKING_ENABLED', 'value': 'false'})
             elif mutation == 'other_env':

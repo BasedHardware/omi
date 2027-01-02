@@ -43,6 +43,10 @@ internal class BleTransferPriority<Link : Any>(
         applyPriority(address, connection)
     }
 
+    // READ acquires HIGH. Control chatter and empty DATA must not keep a stalled lease alive.
+    fun ringProgress(address: String, link: Link, opcode: Int, size: Int): Boolean =
+        opcode == 0x03 && size > 1 && progress(address, link, Transfer.RING)
+
     @Synchronized
     fun progress(address: String, link: Link, tag: Transfer): Boolean {
         if (connections[address]?.takeIf { it.link === link }?.leases?.containsKey(tag) != true) return false

@@ -21,6 +21,8 @@ type leader struct {
 	dsn         string
 	recovery    bool
 	secondError bool
+	retention   bool // the background count
+	prune       bool // the operator command
 	mu          sync.Mutex
 	conn        *pgx.Conn
 	held        bool
@@ -52,10 +54,15 @@ func (l *leader) Acquire(ctx context.Context) bool {
 		return false
 	}
 	object := leaderLockObject
-	if l.recovery {
+	switch {
+	case l.recovery:
 		object++
-	} else if l.secondError {
+	case l.secondError:
 		object += 2
+	case l.retention:
+		object += 3
+	case l.prune:
+		object += 4
 	}
 	var locked bool
 	if err := conn.QueryRow(bound, "SELECT pg_try_advisory_lock($1,$2)", leaderLockClass, object).Scan(&locked); err != nil || !locked {

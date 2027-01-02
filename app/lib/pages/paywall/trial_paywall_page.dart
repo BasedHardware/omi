@@ -124,7 +124,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
   Future<void> _readArms() async {
     if (_readingArms || _dismissed) return;
     setState(() => _readingArms = true);
-    final arms = await OnboardingPaywallTests.read(assign: widget.source == 'onboarding')
+    final arms = await OnboardingPaywallTests.read(assign: widget.source == 'onboarding', termsOnly: true)
         .timeout(const Duration(seconds: 4))
         .catchError((_) => null);
     if (!mounted || _dismissed) return;

@@ -12,6 +12,8 @@ from typing import List, Tuple, Dict, Any, Optional, Set, cast
 import httpx
 from fastapi import HTTPException
 from pydantic import ValidationError
+from database import redis_db as app_state
+from models.app_access import permitted_app
 from database.cache import get_memory_cache, get_pubsub_manager
 from database.redis_db import delete_generic_cache
 from database.apps import (
@@ -491,10 +493,15 @@ def get_popular_apps() -> List[App]:
 def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only: bool = False) -> List[App]:
     """Apps this user may see. ``enabled_only`` returns only the apps the user enabled.
 
-    With ``enabled_only`` the result equals ``[app for app in get_available_apps(uid) if app.enabled]``.
+    Execution reads (enabled_only) intersect the current catalog with this account's install grant.
     Under the ``PUSHER_CREATOR_FILTER_FIRST`` kill switch the enabled filter runs before the creator
     deletion check, so a realtime frame checks only the creators of its enabled apps (SCA-3508).
     """
+    # A negative install lookup needs only Redis. Avoid loading catalogs or
+    # creator records on every realtime batch for a user without apps.
+    user_enabled: Set[str] = set(get_enabled_apps(uid))
+    if enabled_only and not user_enabled:
+        return []
     memory_cache = get_memory_cache()
 
     tester = is_tester(uid)
@@ -518,7 +525,6 @@ def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only:
     )
     tester_apps: List[Dict[str, Any]] = cast(List[Dict[str, Any]], user_slice.get('tester_apps', []))
 
-    user_enabled: Set[str] = set(get_enabled_apps(uid))
     public_approved_ids = {app.get('id') for app in public_approved_data if app.get('id')}
     combined_records = (
         [app for app in private_data if app.get('id') not in public_approved_ids]
@@ -540,6 +546,7 @@ def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only:
     apps: List[App] = []
 
     app_ids = [app['id'] for app in all_apps]
+    grants = app_state.get_app_grants(uid, app_ids) if enabled_only else {}
     apps_install = get_apps_installs_count(app_ids)
     apps_review = get_apps_reviews(app_ids) if include_reviews else {}
 
@@ -549,6 +556,8 @@ def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only:
         app_dict = resolve_marketplace_app(app, tester or app.get('uid') == uid)
         if not app_dict:
             continue
+        if enabled_only:
+            app_dict = permitted_app(app_dict, grants.get(app['id']))
         app_dict['enabled'] = app['id'] in user_enabled
         app_dict['rejected'] = app.get('approved') is False
         app_dict['installs'] = apps_install.get(app['id'], 0)
@@ -572,6 +581,13 @@ def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only:
     return apps
 
 
+def get_app_for_execution(app_id: str, uid: str) -> dict[str, Any] | None:
+    app = get_available_app_by_id(app_id, uid, fresh=True)
+    if not app:
+        return None
+    return permitted_app(app, app_state.get_app_grants(uid, [app_id]).get(app_id))
+
+
 def get_available_app_model_by_id(app_id: str, uid: str | None) -> Optional[App]:
     """`get_available_app_by_id` as a validated App model.
 
@@ -579,7 +595,11 @@ def get_available_app_model_by_id(app_id: str, uid: str | None) -> Optional[App]
     (routers/users.py), for readers that must honor what that route admitted
     rather than re-deciding availability with a different check (#10074).
     """
-    raw_app = get_available_app_by_id(app_id, uid)
+    raw_app = (
+        get_app_for_execution(app_id, uid)
+        if uid and is_user_app_enabled(uid, app_id)
+        else get_available_app_by_id(app_id, uid)
+    )
     return _safe_build_app(dict(raw_app)) if raw_app else None
 
 
@@ -1011,7 +1031,11 @@ def find_app_subscription(app_id: str, uid: str, status_filter: str = 'all') -> 
 
 
 def is_audio_bytes_app_enabled(uid: str):
-    enabled_apps = get_enabled_apps(uid)
+    ids = get_enabled_apps(uid)
+    grants = app_state.get_app_grants(uid, ids)
+    # Startup selects candidates only. Delivery applies the published legacy access limit.
+    audio = {'trigger:audio_bytes', 'capability:external_integration'}
+    enabled_apps = [key for key in ids if key not in grants or audio <= grants[key]]
     # https://firebase.google.com/docs/firestore/query-data/queries#in_and_array-contains-any
     limit = 30
     enabled_apps = list(set(enabled_apps))
@@ -1039,11 +1063,8 @@ async def _recent_conversations(uid: str) -> List[Dict[str, Any]]:
     """
     with ask_again_if_unread():
         rows = [row for row in await run_blocking(db_executor, get_conversations, uid, limit=10) if row.get('id')]
-        # The rule leaves a locked row to its caller, so it is asked about each one as if it were not.
-        asked = [{**row, 'is_locked': False} for row in rows]
-        cards = await run_blocking(db_executor, visible_cards, uid, asked, budget=read_budget())
-    locked = {row['id'] for row in rows if row.get('is_locked')}
-    return [{**card, 'is_locked': card['id'] in locked} for card in cards]
+        asked = [row for row in rows if not row.get('is_locked')]
+        return await run_blocking(db_executor, visible_cards, uid, asked, budget=read_budget())
 
 
 async def _persona_sources(
@@ -1066,14 +1087,14 @@ async def _persona_sources(
         return [m.dict() for m in universal_memories if m.visibility == 'public' and not m.is_locked], _NOTHING_SHARED
     unanswered_refresh = refresh and choice is None
     if unanswered_refresh:
-        memories = [m.dict() for m in universal_memories if m.visibility == 'public']
+        memories = [m.dict() for m in universal_memories if m.visibility == 'public' and not m.is_locked]
     else:
         memories = [m.dict() for m in universal_memories if not m.is_locked]
 
     # Get and condense recent conversations
     if recent is None:
         recent = await _recent_conversations(uid)
-    conversations = deserialize_conversations([c for c in recent if unanswered_refresh or not c['is_locked']])
+    conversations = deserialize_conversations([c for c in recent if not c.get('is_locked')])
     conversation_history = conversations_to_string(conversations)
     with track_usage(uid, Features.PERSONA):
         conversation_history = await run_blocking(llm_executor, condense_conversations, [conversation_history])

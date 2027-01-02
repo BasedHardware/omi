@@ -841,7 +841,7 @@ def _action_item(item_id='a1', desc='Email Bob', completed=False, deleted=False,
 
 class TestActionItems:
     @pytest.fixture(autouse=True)
-    def _live_sources(self, monkeypatch):
+    def _live_sources(self, monkeypatch, intact_conversation_sources):
         monkeypatch.setattr(conversation_markers, 'deleted_ids', lambda uid, ids, **kw: set())
 
     @patch('utils.mcp_server.handlers.action_items.action_items_db')
@@ -871,12 +871,12 @@ class TestActionItems:
             sse.execute_tool(UID, 'get_action_items', {'due_start_date': 'not-a-date'})
 
     @patch('utils.mcp_server.handlers.action_items.action_items_db')
-    def test_locked_description_truncated(self, mock_db):
+    def test_locked_description_withheld_from_tool(self, mock_db):
         long_desc = 'x' * 200
         mock_db.get_action_items.return_value = [_action_item('a1', desc=long_desc, locked=True)]
         result = sse.execute_tool(UID, 'get_action_items', {})
-        assert result['action_items'][0]['description'].endswith('...')
-        assert len(result['action_items'][0]['description']) == 73
+        assert result['action_items'] == []
+        assert long_desc[:70] not in str(result)
 
 
 class TestGoals:
@@ -916,6 +916,11 @@ class TestChat:
 
 
 class TestPeople:
+    @pytest.fixture(autouse=True)
+    def prior_withdrawal(self, monkeypatch):
+        # This fake has no per-sample provenance and cannot certify a clean account.
+        monkeypatch.setattr('database.generation_sources.clean_account', lambda uid, **kwargs: False)
+
     def _person(self):
         return {
             'id': 'p1',
@@ -933,7 +938,7 @@ class TestPeople:
         assert result[0]['name'] == 'Bob'
         assert 'speech_samples' not in result[0]
         assert 'speaker_embedding' not in result[0]
-        assert result[0]['speech_sample_transcripts'] == ['hello there', 'how are you']
+        assert result[0]['speech_sample_transcripts'] == []
 
     @patch('utils.mcp_server.handlers.other.users_db')
     def test_tool(self, mock_db):

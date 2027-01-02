@@ -200,6 +200,10 @@ if 'google.cloud.tasks_v2' not in sys.modules:
     sys.modules['google.cloud.tasks_v2'] = MagicMock()
 if 'google.cloud.firestore_v1' not in sys.modules:
     sys.modules['google.cloud.firestore_v1'] = MagicMock()
+if 'google.cloud.storage' not in sys.modules:
+    sys.modules['google.cloud.storage'] = MagicMock()
+if 'google.cloud.storage.retry' not in sys.modules:
+    sys.modules['google.cloud.storage.retry'] = MagicMock()
 if 'google.cloud.exceptions' not in sys.modules:
     _gcp_exc = ModuleType('google.cloud.exceptions')
     _gcp_exc.NotFound = type('NotFound', (Exception,), {})

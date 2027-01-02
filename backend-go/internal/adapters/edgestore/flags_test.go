@@ -164,7 +164,11 @@ func TestAnUnreadableStoreKeepsTheHeldSnapshotAndItsAgeGrows(t *testing.T) {
 	r.setRule("a", map[string]any{"active": true})
 	r.snapshot()
 	r.store.down.Store(true)
-	for range 11 {
+	r.clock.advance(60 * time.Second)
+	if snap := r.snapshot(); !snap.RefreshFailed || !snap.Loaded || snap.Age != time.Minute {
+		t.Fatal("failed refresh lost snapshot or failure state")
+	}
+	for range 10 {
 		r.clock.advance(60 * time.Second)
 		r.snapshot()
 	}
@@ -178,7 +182,7 @@ func TestAnUnreadableStoreKeepsTheHeldSnapshotAndItsAgeGrows(t *testing.T) {
 	}
 	r.store.down.Store(false)
 	r.clock.advance(60 * time.Second)
-	if snap = r.snapshot(); snap.Age != 0 || snap.Version != 5 {
+	if snap = r.snapshot(); snap.RefreshFailed || snap.Age != 0 || snap.Version != 5 {
 		t.Fatalf("after the store returns: v%d age %v; want confirmed again", snap.Version, snap.Age)
 	}
 }

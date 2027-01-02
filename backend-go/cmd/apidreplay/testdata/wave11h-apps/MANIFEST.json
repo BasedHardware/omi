@@ -1,0 +1,22 @@
+{
+  "cases": [
+    {
+      "id": "wave11h-apps-detail",
+      "sha256": "f619c8bacd1f26a8ebbef2cbd65823ca140eebba9bac2b9057c0f6267ccbd37a"
+    }
+  ],
+  "python": {
+    "commit": "3ac4cda9d6b76aabd5da225dbcc73a449b4d25a3",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/apps.py": "8b3c7cae41fbbaff29b70c4511b33069c277a15a17af6960f90d6343c78a2f00",
+    "backend/database/apps_catalog_cache.py": "8f0ffb5d81cc9c2f0c4ec011409a267948f0cfcc6cdf6d462ab3c23b9af25727",
+    "backend/database/redis_db.py": "c19924e1d217eaea01a7b4f3548d33fa8ba3f3db2cc81356d41fa7ff1bb34544",
+    "backend/models/app.py": "80b7560419a2907b91fc0e75b362b451ea0f180539367a97b07896611ccbb2bf",
+    "backend/routers/apps.py": "4da85dc6a5205b946df9bcc710b3841f1e189782d43cd820f221b88f1f58cb9c",
+    "backend/utils/apps.py": "e11e30aff48a89d8edefb203e7cec6c9307e30c4b270edbe0275cf3d1ad9d0ee"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave11h-apps"
+}

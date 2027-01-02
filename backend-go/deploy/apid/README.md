@@ -178,7 +178,7 @@ marks update-policy. A route graduates in the PR that deletes its handler, after
 - There is no inverse to Python. `wave_plan.py plan` and `canary.py plan` refuse
   `--to-weight` below 100 for a graduated route and for a wave that holds one. Roll back apid
   (the previous image), or revert the deletion and deploy `backend` before moving the map.
-- A wave is one URL-map rule, so waves 2A, 2B, 2C and 2E also lose the planner inverse for
+- A wave is one URL-map rule, so waves 2A, 2B, 2C, 2D and 2E also lose the planner inverse for
   their other routes until the graduated ones have a rule of their own. A `gate` `ROLLBACK`
   on those waves cannot be planned.
 - `wave_plan.py restore` (back to the pre-conversion map) refuses a saved map that would send
@@ -187,6 +187,34 @@ marks update-policy. A route graduates in the PR that deletes its handler, after
   change is made there and in Go.
 - The dev project's own Python backend and local Python return 404 or 405 for these routes.
   The public api.omiapi.com host forwards to the production load balancer.
+- Wave 2B `GET /v1/candidates/control` and `GET /v1/static-map` graduated on `2026-12-30`
+  (`SCA-10339` comment `01a2c867-16db-7574-a254-da002e67e9b9`): `6/6` ready `apid` pods serving
+  `1d988d65ba64` (`sha256:3368fcd9030b1df7a64cd9c35921ddef382a77c3e044364125e06df0257a47ed`,
+  including `#31632`) ran cleanly at 100% for over 4 hours (`2026-12-30T15:00Z`–`19:22Z`,
+  exceeding the 2 h Tier-1 window) with zero `5xx` responses (`p99 = 100 ms` on
+  `/v1/candidates/control`, `p99 = 900 ms` on `/v1/static-map`, well within Wave 2B's
+  `20000 ms` SLO) and zero matching `GET` requests on Cloud Run `backend`.
+- On 2026-12-31 (SCA-10339), four more GETs graduated. The live URL map sent them
+  directly to apid at priorities 110 and 190. Its last recorded change was 2026-12-26.
+  All six ready pods reported `sha256:901d1c5dfefcc605aeaf5fb85742fd8c21d1b9cbfb2155f55cb5ae4ccfd67414`
+  at 06:29 UTC. Cloud Run `backend` logged no matching GETs from 02:00 to 06:25 UTC.
+  For the 72 hours ending at 06:25 UTC, apid had no observed 5xx on these routes.
+  Wave 2B p99 was 49.75 ms for `/v1/goals/canonical/list` and 472.5 ms for
+  `/v1/daily-summaries/{summary_id}/shared` (20,000 ms cap). Wave 2E p99 was
+  92.5 ms for `/v1/goals/{goal_id}` and 49.65 ms for `/v2/chat-sessions/{session_id}`
+  (1,000 ms cap). Only the shared recap had a sample in the final four hours (p99 99.5 ms).
+- Wave 2D `POST /v1/action-items/restore-legacy-conversation-items` graduated on
+  `2026-12-31` (SCA-10339). The Go handler validates the query and returns the same inert
+  receipt. From `2026-12-28T05:45Z` to `2026-12-31T06:45Z`, apid recorded zero `5xx`
+  responses and p95/p99 of 5 ms (1,000 ms cap). Cloud Run recorded no matching requests
+  on `backend` or `desktop-backend`. At readback the rule sent 100% to apid, with 6/6
+  ready on `63253c49980f` (`sha256:901d1c5dfefcc605aeaf5fb85742fd8c21d1b9cbfb2155f55cb5ae4ccfd67414`).
+  The previous image (`1eff1700b5f5`) passed the live map's rollback guard.
+- Wave 2B `GET /v1/action-items/shared/{token}` (SCA-10339): the production URL map sent
+  the preview directly to apid. In the 72 hours ending `2026-12-31T07:00Z`, apid recorded
+  no `5xx` responses and p95/p99 were 160/232 ms (p99 limit 20000 ms). Cloud Logging
+  showed no matching Cloud Run `backend` GETs from `2026-12-28T06:00Z` through that cutoff.
+  Python still creates and accepts shares. The separate desktop deprecation handler returns 410.
 
 ## Domain-unit waves
 
@@ -417,9 +445,9 @@ Each wave lists its whole cumulative `canary.allowlist`, and has its own URL-map
 | user-migration | `user-migration` | 1 | route rules only, [POST over backend-sync](#user-migration) |
 | sync-upload | `synchttp-upload` | 1 | route rules only, [POST over backend-sync](#sync-upload), weight zero |
 | mcp-hosted | `mcp-hosted` | 7 | GET chat/wait without explicit wait_seconds, GET/HEAD/DELETE on /v1/mcp and /v1/mcp/sse over backend-integration, weight zero |
-| held-manifest | `synchttp-held-manifest` | 1 | [Exact GET only](#held-replay-manifest), weight zero |
+| held-manifest | `synchttp-held-manifest` | 1 | [Exact GET only](#held-replay-manifest), graduated |
 | mcp-read-post | no new unit | 2 | Exact POST on /v1/mcp and /v1/mcp/sse, weight zero |
-| developer-cards | `developer-cards` | 1 | GET /v1/dev/user/conversations, card pages only, blocked at zero pending read budget |
+| developer-cards | `developer-cards` | 1 | GET /v1/dev/user/conversations, card pages only, weight zero |
 
 `GET /v1/conversations/count` left 2C on 2026-12-15 (SCA-9191). Go walks up to 2,000 candidate
 documents (`internal/adapters/conversationviews/collection.go` `Count`) and answers 503 past them
@@ -703,13 +731,14 @@ marker, a get.
 
 ### Held replay manifest
 
-The cumulative release includes the `held-manifest` wave at weight zero.
-Only GET on the exact `/v2/sync-local-files/held-audio` path is eligible. The status
-poll regex matches a different set of handles. Return this wave to zero independently
-to restore Python. WAV downloads, commit, preflight and all other methods stay there.
+The exact `GET /v2/sync-local-files/held-audio` graduated on 2027-01-01 (SCA-10339).
+At 21:03 UTC, rule 230 sent 100% to apid with 6/6 pods ready. The preceding 24 hours
+had zero Go 5xx responses and p95/p99 of 90/170 ms. Cloud Run recorded no matching
+GETs for over 27 hours. Roll back to the previous apid image. WAV downloads, commit,
+preflight and other methods remain on Python.
 
 Check the prod batch namespace and index, shared Redis UID counter and boost, deletion
-marker cache, CORS and activity coverage before shifting traffic. The read-only snapshot
+marker cache, CORS and activity coverage when changing the manifest. The read-only snapshot
 projects N matching jobs and checks the deletion marker once for nonempty pages,
 versus Python's N query hits and N job rereads. Both incur the same empty-query minimum
 and share admission. The manifest writes no documents and never opens audio objects.
@@ -732,18 +761,33 @@ other methods and paths and any query containing `include_transcript`, `folder_i
 `starred` or `offset`, including empty, false and zero values. A misrouted query
 fails closed. The inverse removes only this wave's rules.
 
-The planner blocks traffic above zero pending a read-budget decision. With six
-matching documents and no folders, `TestDeveloperCardBudget` measures these Go
-Firestore RPC document counts against the Python source contract.
+Firestore document reads equal Python's. With six matching documents and no folders
+(`TestDeveloperCardBudget`, conversation deletion marks aside):
 
-| Credential cache | Deletion cache | Python reads / writes | Go reads / writes |
-| --- | --- | --- | --- |
-| Cold | Cold | 8 / 1 | 10 / 1 |
-| Cold | Warm | 7 / 1 | 9 / 1 |
-| Warm | Cold | 7 / 0 | 8 / 0 |
-| Warm | Warm | 6 / 0 | 7 / 0 |
+| Credential cache | Deletion cache | Python reads / writes | Go reads / writes | Go before |
+| --- | --- | --- | --- | --- |
+| Cold | Cold | 8 / 1 | 8 / 1 | 10 / 1 |
+| Cold | Warm | 7 / 1 | 7 / 1 | 9 / 1 |
+| Warm | Cold | 7 / 0 | 7 / 0 | 8 / 0 |
+| Warm | Warm | 6 / 0 | 6 / 0 | 7 / 0 |
 
-The extra marker reads fence the page snapshot and the cold credential update.
+One request checks the marker up to three times (`deletionmarkercache.Request`): before the
+credential stamp, at the gate, and after the page snapshot. Every check asks Redis, and reads
+Firestore if a marker writer has run or Redis cannot answer. Otherwise it reuses the answer
+under Python's `deletion_marker_cache` contract: at most 30 s old, fenced by Python's marker
+writers, the only ones. So a deletion that starts during the page still refuses it
+(`TestDeveloperCardsRefuseADeletionDuringThePage`), where Python would answer 200.
+
+Two checks are weaker than the in-transaction reads they replace. Both match or exceed
+Python's. A marker written while Redis cannot record Python's writer fence can go unseen for
+up to 30 s, as at the gate. A marker that commits between the stamp's check and its write can
+leave one `last_used_at` on an existing credential; the write never recreates a deleted one.
+`APID_DELETION_MARKER_CACHE=off` costs up to two marker reads more than Python.
+
+Conversation deletion marks cost one read each below ten rows. From ten, one probe proves
+there are none; otherwise ID queries bill the matches, as in Python's `deleted_ids`. Python
+checks a page's marks twice, and Go once in the page snapshot.
+
 Each page scans at most 500 card documents and fetches folder names only for
 referenced folders via the shared folder list. Confirm the backend environment,
 shared Redis, rate boosts and list-cache assumptions in `waves.json` before routing.
@@ -1215,9 +1259,16 @@ more than 90 templates, 900 rules or 900 predicates.
 
 This is an offline candidate only. Zero moves on samples cannot establish 24-hour coverage
 or HTTP 404 behavior. Release must verify complete 24-hour coverage, validate the map with
-Google, and retain the saved map for fingerprint-checked `restore`. The existing install guard
-still refuses an apid default until it can prove unit coverage for a default route. Do not
-apply this candidate or bypass the guard. Python backfills remain open.
+Google, and retain the saved map for fingerprint-checked `restore`. Check the rendered release against the same inventories:
+
+```sh
+python3 wave_plan.py guard "$D/candidate.json" "$D/apid.yaml" --apid "$D/go.json" --python "$D/python.json"
+```
+
+For an apid default the guard regenerates the Python exceptions and checks routed units
+against the rendered allowlist. Missing dumps fail closed. Install and rollback dump routes from
+the candidate image and the admitted Python source. Do not apply this candidate or bypass the guard.
+Python backfills remain open.
 
 `graduate.py list` shows every route. The weight is the highest observed slice, including
 wave query predicates. It does not prove whole-route graduation. Supply `--revision SHA`

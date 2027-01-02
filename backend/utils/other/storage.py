@@ -99,7 +99,7 @@ from utils.other.audio_chunk_replay import (
 from utils.other import temporary_files
 from utils.other.deferred_delete import DeferredDeleter
 from utils.other.local_storage import create_storage_client, iam_signing_kwargs, local_public_url
-from database import archive_links, users as users_db, conversation_tombstones
+from database import archive_links, users as users_db, conversation_tombstones, sync_bridges
 import logging
 
 logger = logging.getLogger(__name__)
@@ -870,6 +870,10 @@ def _download_blob_bounded(blob, file_path: str, max_bytes: int) -> None:
 # ************************************************
 
 
+def sync_audio_writer(uid, cid, bucket, *, bridge=False):
+    return sync_bridges.audio_writer(uid, cid, bridge=bridge) if uses_real_gcs_bucket(bucket) else nullcontext()
+
+
 @sync_phase('gcs')
 def upload_audio_chunk(
     chunk_data: bytes,
@@ -917,25 +921,29 @@ def upload_audio_chunk(
             'sha256': plain_sha256,
         }
         blob.metadata = wanted_metadata
-        try:
-            # Create-only: a retried upload of the same rendition must not
-            # overwrite the committed object and mint a superseded generation
-            # (the batch writer holds the same precondition).
-            blob.upload_from_string(payload, content_type='application/octet-stream', if_generation_match=0)
-        except PreconditionFailed:
-            verified_generation = _stored_chunk_generation(blob, uid, protection_level, upload_data, strict=strict)
-            if verified_generation is not None:
-                # The committed generation already holds these exact bytes; an
-                # object written before SYNC admission may still lack the span
-                # metadata this session wanted, so repair it in place instead
-                # of leaving a legacy-marked rendition behind a no-op.
-                _backfill_chunk_metadata(blob, verified_generation, wanted_metadata)
-                del upload_data
+        with sync_audio_writer(uid, conversation_id, bucket):
+            try:
+                blob.upload_from_string(payload, content_type='application/octet-stream', if_generation_match=0)
+            except PreconditionFailed:
+                # Only a rejected create reaches verification. Firestore errors
+                # from entering or settling the writer must propagate.
+                pass
+            else:
                 return path
-            if strict:  # A confirmed conflict: never overwrite the committed object.
-                raise StoredChunkConflict('stored chunk holds different bytes')
-            # Genuinely different bytes: keep the historical update-in-place semantics for legacy writers.
-            blob.metadata = wanted_metadata
+        verified_generation = _stored_chunk_generation(blob, uid, protection_level, upload_data, strict=strict)
+        if verified_generation is not None:
+            # The committed generation already holds these exact bytes; an
+            # object written before SYNC admission may still lack the span
+            # metadata this session wanted, so repair it in place instead
+            # of leaving a legacy-marked rendition behind a no-op.
+            _backfill_chunk_metadata(blob, verified_generation, wanted_metadata)
+            del upload_data
+            return path
+        if strict:  # A confirmed conflict: never overwrite the committed object.
+            raise StoredChunkConflict('stored chunk holds different bytes')
+        # Genuinely different bytes: keep the historical update-in-place semantics for legacy writers.
+        blob.metadata = wanted_metadata
+        with sync_audio_writer(uid, conversation_id, bucket):
             blob.upload_from_string(payload, content_type='application/octet-stream')
 
     del upload_data
@@ -1369,7 +1377,58 @@ def delete_conversation_audio_files(
     keep_shared_originals: bool = False,
     owner_delete: bool = False,
     source_of: str | None = None,
+    merge_claim=None,
 ) -> None:
+    if merged_into:
+        kept_originals.leave(get_private_cloud_sync_bucket(), uid, conversation_id, merged_into)
+        with audio_purge_gate(uid):
+            kept_originals.check_cleanup(uid, conversation_id, merged_into, merge_claim, source_of)
+            _purge_files(uid, conversation_id, merged_into, True, False, None)
+    else:
+        _purge_files(uid, conversation_id, None, keep_shared_originals, owner_delete, source_of)
+
+
+_AUDIO_PREFIXES = ('chunks', 'audio', 'merged', 'playback', 'raw-live', 'audio-outbox')
+_REGIONAL_PREFIXES = ('record-wal', 'raw-live', 'audio-outbox')
+
+
+def bridge_audio_absent(uid: str, donors: set[str]) -> bool:
+    """Probe all generations cleanup could erase, including files no playback reader lists."""
+    if not private_cloud_sync_bucket or os.getenv('BUCKET_CANONICAL_AUDIO'):
+        return False  # The separate canonical pack store has no per-donor prefix proof.
+    client = _get_storage_client()
+    private = client.bucket(private_cloud_sync_bucket)
+    layout: dict[str, tuple[str, ...]] = {private_cloud_sync_bucket: (*_AUDIO_PREFIXES, 'record-wal')}
+    if derived := os.getenv('BUCKET_AUDIO_DERIVED', '').strip():
+        layout[derived] = layout[private_cloud_sync_bucket]
+    if regional := canonical_regional_bucket():
+        layout[regional] = _REGIONAL_PREFIXES
+    for name, prefixes in layout.items():
+        bucket = client.bucket(name)
+        for cid in donors:
+            for kind in prefixes:
+                files = bucket.list_blobs(
+                    prefix=f'{kind}/{uid}/{cid}/', versions=True, max_results=1, timeout=3, retry=None
+                )
+                if next(iter(files), None) is not None:
+                    return False
+    # Owner-linked originals can be keyed by a different recording. Bound the
+    # metadata read once per request and decline any incomplete inventory.
+    for kind in ('raw-sync', 'raw-mobile-batch'):
+        files = private.list_blobs(prefix=f'{kind}/{uid}/', versions=True, max_results=1001, timeout=3, retry=None)
+        for index, blob in enumerate(files):
+            names = audio_purge.original_names(blob.metadata or {})
+            if (
+                index >= 1000
+                or not names
+                or donors.intersection(names)
+                or (blob.metadata or {}).get(archive_links.UNCERTAIN)
+            ):
+                return False
+    return True
+
+
+def _purge_files(uid, conversation_id, merged_into, keep_shared_originals, owner_delete, source_of):
     """Purge canonical and derived conversation objects, including old generations."""
     if os.getenv('BUCKET_CANONICAL_AUDIO') and merged_into:
         with destructive_operation_gate(uid, kind='audio_conversation_deletion'):
@@ -1382,7 +1441,7 @@ def delete_conversation_audio_files(
     for bucket_name in filter(None, bucket_names):
         bucket = _get_storage_client().bucket(bucket_name)
         real_gcs = uses_real_gcs_bucket(bucket)
-        for prefix in ('chunks', 'audio', 'merged', 'playback', 'raw-live', 'audio-outbox'):
+        for prefix in _AUDIO_PREFIXES:
             try:
                 _delete_owner_bucket_prefix(bucket, f'{prefix}/{uid}/{conversation_id}/')
             except StoragePrefixPurgeBlocked as error:
@@ -1396,9 +1455,15 @@ def delete_conversation_audio_files(
                 real_gcs=real_gcs,
                 tolerate_object_races=False,
             )
-        if bucket_name == private_cloud_sync_bucket:
-            kept_originals.handle_originals(
-                bucket, uid, conversation_id, merged_into, keep_shared_originals, owner_delete, source_of, real_gcs
+        if bucket_name == private_cloud_sync_bucket and not merged_into:
+            audio_purge.delete_linked_originals(
+                bucket,
+                uid,
+                conversation_id,
+                real_gcs=real_gcs,
+                keep_shared=keep_shared_originals,
+                owner_delete=owner_delete,
+                source_of=source_of,
             )
         invalidate_pack_index(bucket, uid, conversation_id)
     if blocked:
@@ -1406,7 +1471,7 @@ def delete_conversation_audio_files(
     regional = canonical_regional_bucket()
     if regional and regional not in bucket_names:
         bucket = _get_storage_client().bucket(regional)
-        for prefix in ('record-wal', 'raw-live', 'audio-outbox'):
+        for prefix in _REGIONAL_PREFIXES:
             delete_owner_bucket_prefix(
                 bucket,
                 f'{prefix}/{uid}/{conversation_id}/',
@@ -3254,9 +3319,14 @@ def reconcile_audio_purges():
     audio_purge.reconcile(_get_storage_client, buckets - {None, ''})
 
 
-def audio_purge_gate(uid: str):
+def recording_purge_bucket(name: str) -> Any:
+    """Reuse the same storage transport for inventory and conditional erasure."""
+    return _get_storage_client().bucket(name)
+
+
+def audio_purge_gate(uid: str, *, controlled=False):
     return destructive_operation_gate(
-        uid, kind='audio_conversation_deletion', recoverable_audio=audio_purge.recoverable()
+        uid, kind='audio_conversation_deletion', recoverable_audio=not controlled and audio_purge.recoverable()
     )
 
 
@@ -3275,6 +3345,7 @@ def delete_privacy_conversation_audio(
     source_ids: List[str] | None = None,
     keep_shared_originals: bool = False,
     owner_delete: bool = False,
+    recording_purge: bool = False,
 ) -> None:
     """Keep the account fenced across pack rewrites and replayable prefix deletes."""
     with audio_purge_gate(uid):
@@ -3287,5 +3358,9 @@ def delete_privacy_conversation_audio(
                 audio_packs.delete_conversation(canonical, uid, cid)
         with delegated_audio_prefixes(uid) if not os.getenv('OMI_LOCAL_STORAGE_ROOT') else nullcontext():
             delete_conversation_audio_files(
-                uid, conversation_id, keep_shared_originals=keep_shared_originals, owner_delete=owner_delete
+                uid,
+                conversation_id,
+                keep_shared_originals=keep_shared_originals,
+                owner_delete=owner_delete,
+                **({'source_of': conversation_id} if recording_purge else {}),
             )

@@ -2,7 +2,6 @@
 // journal and WAL index retain custody of the files across a restart.
 import 'dart:async';
 
-import 'package:omi/services/experiments/locked_park_v2.dart';
 import 'package:omi/services/wals/wal.dart';
 
 enum MobileBatchHoldState {
@@ -194,7 +193,7 @@ class MobileBatchUploadHold {
     final last = _lastFlagRefresh;
     final due = last == null ? Duration.zero : _flagRefreshInterval - now.difference(last);
     var nextTick = _flagTick;
-    if (!_foreground && LockedParkV2.enabled) nextTick = state.limit;
+    if (!_foreground) nextTick = state.limit;
     for (final group in groups.values) {
       var remaining = state.limit;
       var audioMicros = 0;

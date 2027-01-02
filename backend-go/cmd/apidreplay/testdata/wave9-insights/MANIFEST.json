@@ -1,0 +1,18 @@
+{
+  "cases": [
+    {
+      "id": "wave9-insights-wrapped-error",
+      "sha256": "1be7ed494fe7500581a0f106cbe68e00fd1f129a8414dcf37f90c815aa44c6e9"
+    }
+  ],
+  "python": {
+    "commit": "9a5538267b71ea58355b70553405dd8249131050",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/wrapped.py": "a2e981bc025fbd0690312a0499691a95a950a0bd58b3a2afe1f5cefb95c570fa",
+    "backend/routers/wrapped.py": "1aeb63f785789ecd2790850899c42166b5937bf8875763e4bcbaafc7f87c8538"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave9-insights"
+}

@@ -280,9 +280,13 @@ def _rebuild_graph_task(uid: str, user_name: str) -> None:
         return
     if _legacy_graph_mutation_decision(uid) is not LegacyGraphMutation.ALLOWED:
         return
+    from utils.conversations import generation_disclosure
+
     memories: MemoryPayloads = [
         {"id": memory.id, "content": memory.content}
-        for memory in MemoryService(db_client=get_firestore_client()).read(uid, limit=500)
+        for memory in generation_disclosure.sourced(
+            uid, MemoryService(db_client=get_firestore_client()).read(uid, limit=500)
+        )
         if not getattr(memory, "is_locked", False)
     ]
     _run_rebuild_knowledge_graph(uid, memories, user_name)

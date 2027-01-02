@@ -55,8 +55,8 @@ class ProofTests(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-q", "-m", subject)
 
-    def verdict(self, title: str = "") -> str:
-        return proof.prove(self.root, self.base, "HEAD", title)
+    def verdict(self, title: str = "", only: str | None = None) -> str:
+        return proof.prove(self.root, self.base, "HEAD", title, only)
 
     def test_an_assertion_without_the_fix_is_proof(self) -> None:
         self.commit(
@@ -96,6 +96,59 @@ class ProofTests(unittest.TestCase):
         test = TEST.format(module="lib", call="lib.double(2)", want=5)
         self.commit("fix: double doubles", {"scripts/lib.py": FIXED, "scripts/test_lib.py": test})
         self.assertRegex(self.verdict(), r"^NOT PROVED")
+
+    def test_a_file_that_runs_no_test_is_not_proof(self) -> None:
+        test = "import unittest\nimport lib\n\nassert lib\nunittest.main()\n"
+        self.commit("fix: double doubles", {"scripts/lib.py": FIXED, "scripts/test_lib.py": test})
+        self.assertRegex(self.verdict(), r"^NOT PROVED: .*\n.*: scripts/test_lib.py \(no test ran\)")
+
+    def test_a_pytest_style_script_test_goes_to_pytest(self) -> None:
+        test = "import lib\n\n\ndef test_it():\n    assert lib.double(2) == 4\n"
+        self.commit("fix: double doubles", {"scripts/lib.py": FIXED, "scripts/test_lib.py": test})
+        with self.assertRaisesRegex(proof.NotChecked, "backend/.venv is missing"):
+            self.verdict()
+        # Stands in for the backend's Python and answers as pytest does with and without the fix.
+        python = self.root / "backend/.venv/bin/python"
+        python.parent.mkdir(parents=True)
+        python.write_text(
+            f"#!{sys.executable}\n"
+            "import pathlib, sys\n"
+            "assert sys.argv[1:3] == ['-m', 'pytest'] and sys.argv[-1] == 'scripts/test_lib.py'\n"
+            "fixed = '2 * x' in pathlib.Path('scripts/lib.py').read_text()\n"
+            "report = next(a.split('=', 1)[1] for a in sys.argv if a.startswith('--junitxml='))\n"
+            "inner = '' if fixed else '<failure message=\"assert 2 == 4\"/>'\n"
+            "case = f'<testcase classname=\"t\" name=\"test_it\">{inner}</testcase>'\n"
+            "pathlib.Path(report).write_text(f'<testsuite>{case}</testsuite>')\n"
+            "sys.exit(0 if fixed else 1)\n",
+            encoding="utf-8",
+        )
+        python.chmod(0o755)
+        self.assertRegex(self.verdict(), r"^PROVED: 1 changed test.*\n.*t::test_it")
+
+    def test_a_file_with_its_own_text_runner_runs_itself(self) -> None:
+        test = TEST.format(module="lib", call="lib.double(2)", want=4).replace(
+            "unittest.main()",
+            'if __name__ == "__main__":\n'
+            "    suite = unittest.defaultTestLoader.loadTestsFromTestCase(T)\n"
+            "    raise SystemExit(not unittest.TextTestRunner().run(suite).wasSuccessful())",
+        )
+        self.commit("fix: double doubles", {"scripts/lib.py": FIXED, "scripts/test_lib.py": test})
+        self.assertRegex(self.verdict(only="unittest"), r"^PROVED: 1 changed test")
+
+    def test_a_job_runs_only_the_tests_of_its_toolchain(self) -> None:
+        test = TEST.format(module="lib", call="lib.double(2)", want=4)
+        files = {"scripts/test_lib.py": test, "backend/tests/unit/test_a.py": "def test_a(): pass\n"}
+        self.commit("fix: double doubles", {"scripts/lib.py": FIXED, **files})
+        self.assertRegex(self.verdict(only="unittest"), r"^PROVED: 1 changed test")
+        self.assertEqual(self.verdict(only="go"), "NOTHING TO RUN: no changed go test")
+
+    def test_directories_absent_from_a_sparse_checkout_are_not_copied(self) -> None:
+        self.commit("chore: more", {"kept/a.txt": "a", "absent/a.txt": "a"})
+        self.git("sparse-checkout", "init", "--cone")
+        self.git("sparse-checkout", "add", "scripts", "kept")
+        with tempfile.TemporaryDirectory() as temporary:
+            proof.copy_revision(self.root, "HEAD", Path(temporary))
+            self.assertEqual({path.name for path in Path(temporary).iterdir()}, {"scripts", "kept"})
 
     def test_only_fixes_with_production_changes_are_judged(self) -> None:
         self.commit("feat: more", {"scripts/lib.py": FIXED})
@@ -179,10 +232,14 @@ class ReaderTests(unittest.TestCase):
                 read("no such file")
 
     def test_paths_are_sorted_into_tests_and_production(self) -> None:
-        self.assertEqual(proof.runner_for("backend/tests/unit/test_a.py"), "pytest")
-        self.assertEqual(proof.runner_for("backend-go/internal/a/a_test.go"), "go")
-        self.assertEqual(proof.runner_for("app/test/unit/a_test.dart"), "flutter")
-        self.assertIsNone(proof.runner_for("backend/tests/integration/test_a.py"))
+        runners = {
+            "backend/tests/unit/test_a.py": "pytest",
+            "backend-go/internal/a/a_test.go": "go",
+            "app/test/unit/a_test.dart": "flutter",
+            "backend/tests/integration/test_a.py": None,
+        }
+        for path, runner in runners.items():
+            self.assertEqual(proof.runner_for(SCRIPT_DIR, "HEAD", path), runner, path)
         for path in ("backend/tests/unit/helper.py", "backend-go/a/testdata/x.json", "app/test/a.dart"):
             self.assertTrue(proof.is_test_support(path), path)
         for path in ("backend/utils/latest.py", "backend-go/a/a.go", "app/lib/contest.dart"):

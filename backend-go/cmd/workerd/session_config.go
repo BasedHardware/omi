@@ -20,6 +20,7 @@ var summaryQueuePath = regexp.MustCompile(`^projects/([a-zA-Z0-9-]+)/locations/(
 
 type sessionConfig struct {
 	chunkRecovery                     chunkRecovery
+	chunkRetention                    chunkRetention
 	receipts                          receiptConfig
 	primary, derived, regional        string
 	edgeKey, bucket, namespace        string
@@ -94,6 +95,9 @@ func parseVendorConcurrency(raw string) (total, soniox int, err error) {
 func (s *sessionConfig) readAll(lookup lookupEnv) error {
 	var err error
 	if s.chunkRecovery, err = readChunkRecovery(lookup); err != nil {
+		return err
+	}
+	if s.chunkRetention, err = readChunkRetention(lookup); err != nil {
 		return err
 	}
 	return s.read(lookup)

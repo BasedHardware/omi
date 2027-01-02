@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/disclosure"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/pagecursor"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowprep"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/storedcodec"
@@ -34,6 +36,8 @@ type Store struct {
 	CountUnreadableMCP func(float64)
 	ObserveDamage      func()
 
+	// CardHome carries the recording read switch even for stores without list reads.
+	CardHome      readmodel.HomeConfig
 	speechCursor  pagecursor.Codec
 	speechHistory func(context.Context, apix.Call) (string, bool)
 	docs          *docstore.Store
@@ -73,6 +77,9 @@ func (s *Store) WithMedia(shares ShareIndex, recordings RecordingObjects) *Store
 }
 
 type storedDetail struct {
+	photoAllowed      func(time.Time) bool
+	mixedFields       readmodel.Row
+	recordingIDs      []string
 	mcpRevision       string
 	mcpCorrection     string
 	Language          *string                   `firestore:"language"`
@@ -139,7 +146,7 @@ func (s *Store) ReadDetail(ctx context.Context, call apix.Call, id string, inclu
 }
 
 func (s *Store) readDetail(ctx context.Context, call apix.Call, query conversations.DetailQuery) (Detail, error) {
-	id, includeDiscarded, source := query.ID, query.IncludeDiscarded, query.Source
+	id, includeDiscarded := query.ID, query.IncludeDiscarded
 	owner := call.Tenant()
 	ctx, cancel, budget := s.viewContext(ctx)
 	defer cancel()
@@ -154,14 +161,15 @@ func (s *Store) readDetail(ctx context.Context, call apix.Call, query conversati
 		if err != nil {
 			return err
 		}
-		if err = row.checkSource(source); err != nil {
-			return err
-		}
-		if err = applyVisibility(&row, query.Now, includeDiscarded && !query.DefaultDiscarded); err != nil {
+		if err = visibleFor(&row, query); err != nil {
 			return err
 		}
 		if hydrateErr := s.hydrateDetailMultipart(tx, owner, id, &row, includeDiscarded, budget); hydrateErr != nil {
 			return hydrateErr
+		}
+		row, version, err = s.discloseOwner(tx, budget, owner, row, version)
+		if err != nil {
+			return err
 		}
 		wait := row.wait
 		row.wait = captureWait{}
@@ -170,10 +178,13 @@ func (s *Store) readDetail(ctx context.Context, call apix.Call, query conversati
 			return err
 		}
 		row.ownerFields(&detail, wait)
-		if row.HasPhotos && !row.hasMalformedEnhancedTranscript() {
-			detail.Photos, err = readPhotos(tx, []string{"conversations", id}, min(500, budget.MaxDocuments-budget.Charged))
+		if row.readablePhotos() {
+			detail.Photos, err = readPhotos(tx, []string{"conversations", id}, min(500, budget.MaxDocuments-budget.Charged), row.photoAllowed)
 		}
-		if err == nil && wait.present(&detail, row, query.Now) {
+		if err != nil {
+			return err
+		}
+		if wait.present(&detail, row, query.Now) {
 			rows := []Detail{detail}
 			s.admissions(tx, rows, map[string]string{id: row.UserTitle}, query.Now)
 			detail = rows[0]
@@ -187,6 +198,10 @@ func (s *Store) readDetail(ctx context.Context, call apix.Call, query conversati
 		return Detail{}, err
 	}
 	return detail, nil
+}
+
+func (row storedDetail) readablePhotos() bool {
+	return row.HasPhotos && !row.hasMalformedEnhancedTranscript()
 }
 
 func (row storedDetail) checkSource(source *string) error {
@@ -308,7 +323,30 @@ func readOwnerRow(tx docstore.TenantReadTx, owner, id string, fields ...string) 
 	if version.IsZero() || row.ID != id || row.MergedInto != "" || row.Deleted {
 		return storedDetail{}, time.Time{}, ErrMissing
 	}
-	return row, version, nil
+	if disclosure.NeedsProjection(rows[0].Fields) {
+		row.mixedFields = rows[0].Fields
+	}
+	row.recordingIDs, err = ownerRecordingIDs(rows[0].Fields["v3_recording_ids"])
+	return row, version, err
+}
+
+func ownerRecordingIDs(raw any) ([]string, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	values, ok := raw.([]any)
+	if !ok {
+		return nil, ErrUnsupported
+	}
+	ids := make([]string, len(values))
+	for i, value := range values {
+		id, ok := value.(string)
+		if !ok {
+			return nil, ErrUnsupported
+		}
+		ids[i] = id
+	}
+	return ids, nil
 }
 
 func (row storedDetail) access() rules.Access {
@@ -421,4 +459,31 @@ func valueOr(value *string, fallback string) string {
 		return fallback
 	}
 	return *value
+}
+
+func (s *Store) discloseOwner(tx docstore.TenantReadTx, budget *viewBudget, owner string, row storedDetail, version time.Time) (storedDetail, time.Time, error) {
+	var err error
+	if row.mixedFields != nil {
+		cards := disclosure.New(speechReader{tx, budget, pageMarkers{}}, owner).WithClaimedSources()
+		if row.hasMalformedEnhancedTranscript() {
+			return mixedMetadata(cards, row, version)
+		}
+		var view readmodel.Row
+		row, view, err = s.mixedStored(cards, owner, row.mixedFields, row)
+		if err != nil {
+			return storedDetail{}, time.Time{}, err
+		}
+		row.photoAllowed = cards.PhotoFilter(row.ID)
+		if at, ok := view["updated_at"].(time.Time); ok {
+			version = at
+		}
+	}
+	return row, version, nil
+}
+
+func visibleFor(row *storedDetail, q conversations.DetailQuery) error {
+	if err := row.checkSource(q.Source); err != nil {
+		return err
+	}
+	return applyVisibility(row, q.Now, q.IncludeDiscarded && !q.DefaultDiscarded)
 }

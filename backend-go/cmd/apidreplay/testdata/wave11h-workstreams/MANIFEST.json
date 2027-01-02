@@ -1,0 +1,21 @@
+{
+  "cases": [
+    {
+      "id": "workstream-detail-wave11h-workstreams-edit",
+      "sha256": "733c44e01ada3d388832506bdd8fde16cfe41944732824cfa03e1ef4e4d56bf1"
+    }
+  ],
+  "python": {
+    "commit": "afd81b36da690c8f6a088bb74fc28b7182878b37",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/workstreams.py": "d8fc0cbcf4a475c3e015405d6b0a305a1eaeb83bfe1381dcb1b5927411442690",
+    "backend/models/action_item.py": "c0c9c7ee2e79982af9094012b9afc56b67b1a0b33c767283f6cac1e015d2001a",
+    "backend/models/workstream.py": "9469b44e22012f0a0c48f671e62d3d98be863a24a04cc1a2d964bfee2affe8ef",
+    "backend/routers/canonical_task_access.py": "947fd83c69fb03a6bc2017978cd6f0cc846f6fd7dfc31ad82cbc180b8a95a796",
+    "backend/routers/workstreams.py": "eab2649903856b391e0c1db2a2b7ef4cd22d497bab0a171f7bd50501a481d2f5"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "workstream-detail-wave11h-workstreams"
+}

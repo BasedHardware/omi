@@ -124,7 +124,9 @@ def test_the_builder_makes_the_card_of_words_that_landed_just_now(sent, monkeypa
 def test_an_old_talk_gets_its_card_and_nothing_goes_out(sent):
     # Two days old: a talk may still get tasks for three.
     now = datetime.now(timezone.utc).replace(microsecond=0)
-    seed_conversation('123', card('old', now, timedelta(days=2)))
+    row = card('old', now, timedelta(days=2))
+    seed_conversation('123', row)
+    seed_conversation('123', recording_of(row))
     write_notes_and_deliver('old')
     stored = read_conversation('123', 'old')
     assert stored['structured']['overview'] and stored['v3_notes_written'] and stored['tile_state'] == 'done'
@@ -134,7 +136,9 @@ def test_an_old_talk_gets_its_card_and_nothing_goes_out(sent):
 
 def test_a_finished_old_card_that_gets_more_words_sends_nothing(sent):
     now = datetime.now(timezone.utc).replace(microsecond=0)
-    seed_conversation('123', card('old', now, timedelta(days=2), v3_notes_written=True, v3_rewrites=1))
+    row = card('old', now, timedelta(days=2), v3_notes_written=True, v3_rewrites=1)
+    seed_conversation('123', row)
+    seed_conversation('123', recording_of(row))
     write_notes_and_deliver('old')
     assert read_conversation('123', 'old')['tile_state'] == 'done'
     assert sent() == {} and read_action_items('123') == []

@@ -361,7 +361,7 @@ async def test_two_concurrent_reconciles_publish_one_copy(strict, monkeypatch):
 
     async def blocking(pool, fn, *args, **kwargs):
         if fn is store.clear_terminal_pending:
-            return None
+            return None, None
         if fn is original_load:
             entered.set()
             await resume.wait()
@@ -425,12 +425,14 @@ def test_delete_during_capture_rearms_purge_at_settlement(strict, monkeypatch):
     erased = []
     monkeypatch.setattr(store, 'get_firestore_client', lambda: strict)
     monkeypatch.setattr(legal_holds, 'account_deletion_firestore_client', lambda firestore_client=None: strict)
-    monkeypatch.setattr(storage, 'delete_privacy_conversation_audio', lambda *a: erased.append(a))
+    monkeypatch.setattr(
+        storage, 'delete_privacy_conversation_audio', lambda *a, recording_purge: erased.append((*a, recording_purge))
+    )
     monkeypatch.setattr(
         service.conversations_db, 'update_conversation', lambda uid, cid, patch: strict.rows[R].update(patch)
     )
     service.purge_audio('synthetic', 'r')
-    assert erased == [('synthetic', 'r')]
+    assert erased == [('synthetic', 'r', True)]
     assert strict.rows[R]['v3_audio_erased'] is True
     assert strict.rows[R]['v3_audio_purge_pending'] is False
 
@@ -482,11 +484,17 @@ def purge_world(strict, monkeypatch):
     The legal-hold preflight and the account gate are the real ones, on the strict client.
     """
     calls = []
+    # Writes keep DELETE_FIELD for assertions. A subsequent Firestore snapshot omits those fields.
+    snapshot_data = StrictFirestoreSnapshot.to_dict
+    monkeypatch.setattr(
+        StrictFirestoreSnapshot, 'to_dict', lambda snap: _live(snapshot_data(snap)) if snap.exists else None
+    )
     monkeypatch.setattr(store, 'get_firestore_client', lambda: strict)
     monkeypatch.setattr(legal_holds, 'account_deletion_firestore_client', lambda firestore_client=None: strict)
     monkeypatch.setattr(cloud_tasks, 'is_conversation_batch_purge_dispatch_configured', lambda: False)
 
-    def erase(uid, cid, **kw):
+    def erase(uid, cid, *, recording_purge, **kw):
+        assert recording_purge is True
         _assert_audio_gate_held(uid)
         calls.append(('erase', cid, kw))
 
@@ -1207,7 +1215,7 @@ def test_blob_delete_failure_keeps_the_purge_pending_for_the_next_sweep(strict, 
         storage, 'delete_privacy_conversation_audio', lambda uid, cid, **kw: purge_world.append(('erase', cid, kw))
     )
     service.purge_audio('synthetic', 'r')
-    assert purge_world == [('intakes', 'r'), ('intakes', 'r'), ('erase', 'r', {})]
+    assert purge_world == [('intakes', 'r'), ('intakes', 'r'), ('erase', 'r', {'recording_purge': True})]
     assert strict.rows[R]['v3_audio_purge_pending'] is False and _purge_count('erased') == before + 1
 
 
@@ -2378,10 +2386,38 @@ async def test_historical_append_before_outline_attempt_stops_both_routes(strict
         )
     read.assert_called_once()
     assert [ref.path for ref in read.call_args.args[0]] == [R]
-    assert read.call_args.kwargs['field_paths'] == ['processing_tier']
+    assert set(read.call_args.kwargs['field_paths']) == {
+        'processing_tier',
+        'deleted',
+        'is_deleted',
+        'v3_text_erased',
+        'pre_pairing_quarantined',
+        'home_hidden_reason',
+        'is_locked',
+        'v3_audio_erased',
+        'v3_audio_purge_pending',
+        'v3_recording_text_erased',
+        'v3_owner_deleted',
+        'deleted_spans',
+        'send_blocked_spans',
+    }
     assert read.call_args.kwargs['transaction'] is not None
     assert not strict.transactions[-1].has_written
     model.assert_not_called()
+
+
+@pytest.mark.parametrize('quarantined', [False, True])
+def test_mixed_clock_trust_does_not_clear_an_explicit_source_quarantine(strict, quarantined):
+    uid = 'synthetic'
+    token = leases.acquire(uid, 'builder', firestore_client=strict)
+    strict.rows[R] = {'recording': True, 'capture_time_trust': 'untrusted', 'pre_pairing_quarantined': quarantined}
+    strict.rows[(*R[:-1], 'trusted')] = {'recording': True, 'capture_time_trust': 'trusted'}
+    if quarantined:
+        with pytest.raises(store.Conflict, match='source_changed'):
+            store.outline_attempt(uid, token, 'mixed', ['r', 'trusted'], firestore_client=strict)
+        assert not strict.transactions[-1].has_written
+    else:
+        assert store.outline_attempt(uid, token, 'mixed', ['r', 'trusted'], firestore_client=strict)
 
 
 @pytest.mark.asyncio
@@ -2664,3 +2700,15 @@ def test_a_long_redirect_keeps_the_recording_purge_pending(strict, purge_world, 
     service.purge_audio('synthetic', 'r')
     assert strict.rows[R]['v3_audio_purge_pending'] and not purge_world
     assert _purge_count('hop_limit') == before + 1
+
+
+def test_controlled_proof_refusal_aborts_first_claim(strict):
+    strict.rows[R] = dict(status='completed', recording=True, claims=[], v3_audio_purge_pending=True)
+
+    def refuse(tx):
+        raise RuntimeError('epoch lost')
+
+    with pytest.raises(RuntimeError, match='epoch lost'):
+        store.claim_audio_purge('synthetic', 'r', firestore_client=strict, controlled=refuse)
+    assert not strict.rows[R].get('deleted')
+    assert _tombstone('r') not in strict.rows

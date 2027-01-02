@@ -24,6 +24,7 @@ def test_classification_persists_minimum_and_restore_clears_marker(monkeypatch, 
 
     monkeypatch.setenv('MEDIA_NOISE_MODE', 'serve')
     monkeypatch.setattr(pc.funded_processing, 'enabled', lambda *_: False)
+    monkeypatch.setattr(pc.search_disclosure.conversations, 'get_conversation_raw_snapshot', lambda *a, **k: {})
     actual_structured = pc._get_structured
     spies = _spy_managed_effects(monkeypatch, pc)
     monkeypatch.setattr(pc, 'should_defer_desktop_processing', lambda _: False)

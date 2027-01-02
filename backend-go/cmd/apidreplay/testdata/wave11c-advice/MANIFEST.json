@@ -1,0 +1,17 @@
+{
+  "cases": [
+    {
+      "id": "wave11c-advice-advice",
+      "sha256": "4c8ea5a33503ea89606e821eec4b3bb650684ef583f26a07c924c047a91b3677"
+    }
+  ],
+  "python": {
+    "commit": "2fd18d8fadd5a77edc785df9ee9331028a252c15",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/routers/advice.py": "5552b4122912de600a3428df6d55011f48dee285ced60b3c3f2aa8f1692b1009"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave11c-advice"
+}

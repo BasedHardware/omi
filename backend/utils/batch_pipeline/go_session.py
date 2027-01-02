@@ -353,7 +353,7 @@ def _call(
     capture=None,
     replay=False,
     limit=65536,
-):
+) -> dict[str, Any] | None:
     origin, audience = workerd_endpoint()
     secret = session_edge_key().encode()
     if not secret and method == 'POST' and path in (AUDIO_CLAIM_PATH, AUDIO_PATH, AUDIO_SAVED_PATH, AUDIO_OWNED_PATH):
@@ -415,6 +415,8 @@ def _call(
             follow_redirects=False,
         ) as response:
             status = response.status_code
+            if status == 409 and path == RETRY_PATH:
+                return {'version': 1, 'refused': True}
             if status == 409 and (replay or path == '/internal/batch/session-receipt'):
                 raise AdmissionPrivacyBlocked('deleted session receipt')
             # A paid release must not read a workerd without the route as done: only 410 is final there.
@@ -455,6 +457,20 @@ def _call(
         if status in {401, 403, 422}:
             raise GoAdmissionRefused('session workerd refused the request', reason=failure) from None
         raise GoAdmissionUnavailable('session workerd request unavailable', reason=failure) from None
+
+
+RETRY_PATH = '/internal/batch/session-retry'
+
+
+def owner_retry(uid, conversation_id):
+    reply = _call('POST', RETRY_PATH, uid, _json_bytes({'conversation_id': conversation_id}), timeout=15)
+    if reply is None:
+        return 404
+    if reply.get('refused') is True:
+        return 409
+    if reply.get('version') != 1 or reply.get('home_step') != 'transcribing':
+        raise GoAdmissionUnavailable('invalid retry receipt')
+    return 200
 
 
 def record_summary_delivery(uid, session_id, conversation_id, committed_at):
@@ -830,3 +846,7 @@ def sealed_receipts(uid, epoch, after, *, early=False):
         receipts.append((content_id, handle, row['cancelled']))
         after = content_id
     return receipts
+
+
+def recording_offer(uid, offer):
+    return _session_call('/internal/batch/recording-offer', uid, offer)

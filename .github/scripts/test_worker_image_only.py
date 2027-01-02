@@ -650,6 +650,46 @@ class PreservationTests(unittest.TestCase):
             self.deploy()
         self.assertEqual(self.cluster.writes, 0)
 
+    def add_saver(self):
+        saver = deployment("go-playback-saver")
+        saver["spec"]["replicas"] = 2
+        self.cluster.siblings.append(saver)
+        self.baseline = worker.snapshot(self.cluster)[1]
+        return saver
+
+    def test_saver_scale_during_roll_is_allowed(self):
+        saver = self.add_saver()
+        receipt = self.deploy()
+        for replicas in (0, 5):
+            with self.subTest(replicas=replicas):
+                saver["spec"]["replicas"] = replicas
+                items = self.cluster("get", worker.RESOURCES, "-o", "json")["items"]
+                worker.require_consumers(self.baseline["consumers"], items, "consumer drift")
+                worker.verify(receipt, self.cluster)
+
+    def test_saver_spec_and_identity_stay_bound(self):
+        saver = self.add_saver()
+        receipt = self.deploy()
+        changes = {key: copy.deepcopy(saver) for key in ("env", "image", "minReadySeconds", "uid")}
+        worker.pod_spec(changes["env"])["containers"][0]["env"][0]["value"] = "changed"
+        worker.pod_spec(changes["image"])["containers"][0]["image"] = NEW
+        changes["minReadySeconds"]["spec"]["minReadySeconds"] = 10
+        changes["uid"]["metadata"]["uid"] = "recreated"
+        for change, live in changes.items():
+            with self.subTest(change=change):
+                self.cluster.siblings[-1] = live
+                with self.assertRaisesRegex(ValueError, "consumer drift"):
+                    worker.verify(receipt, self.cluster)
+        self.cluster.siblings.pop()
+        with self.assertRaisesRegex(ValueError, "consumer drift"):
+            worker.verify(receipt, self.cluster)
+
+    def test_saver_created_during_roll_is_refused(self):
+        receipt = self.deploy()
+        self.cluster.siblings.append(deployment("go-playback-saver"))
+        with self.assertRaisesRegex(ValueError, "consumer drift"):
+            worker.verify(receipt, self.cluster)
+
     def test_unlisted_deployment_and_statefulset_replicas_stay_bound(self):
         other = deployment("other-consumer")
         stateful = deployment("stateful-consumer")
@@ -2149,16 +2189,16 @@ print(json.dumps({"items": snapshots[index].get(resource, [])}))
         ('worker-env-rehearsal', 0, 'Validate production rehearsal inputs'): "4d08f5a323522624a1df7a77d9888b0d4767fba19fd02762962790d53129cbf2",
         ('worker-env-rehearsal', 4, 'Rehearse forward and round-trip env patches'): "33459ca849b925ab24d10ada83a624bbdf0b6108de3f4b3a6da819318254539a",
         ('worker-env-rehearsal', 5, 'Rehearse standalone inverse on isolated fixtures'): "e993745d9cc2eec7292be9c8d8b5aa433dce51f576f7a76896daad23da7b54f4",
-        ('deploy', 1, 'Validate Environment Input'): "3b0271d1daa8fed0f05999b9560c20f54d2ab832ba4b542c20af44a6fa8126d8",
+        ('deploy', 1, 'Validate Environment Input'): "fa45787ed6356de73613d11ec62d26419bb4d64a00a43bd2b85056c0107c6c87",
         ('deploy', 2, 'Delete huge unnecessary tools folder'): "496e7aba08a76c8e0b34f81ecc69e45598d04711050ebe106ba8402639048374",
         ('deploy', 4, "Fetch main's commit history"): "a54be3cdb8e99a486639a452ed3a535f807c2b0d24b18d711c791d621f01efed",
         ('deploy', 5, 'Select merged production source and image tag'): "8b198e9602520496adc3871e8fbfa5a9b8ef90388e6a822c529b4c6a5c4c89f8",
-        ('deploy', 10, 'Resolve deployment target'): "5460bf242c4355f8202f1d417c30f06a2d4fbf9a4b87630d3a3845b5f541388c",
+        ('deploy', 10, 'Resolve deployment target'): "97edc7b30cf7c7a1f7b45efa34ac4a703f27be9f513e07d0f14d710e6918b34a",
         ('deploy', 14, None): "b88016e0f07aaff9db04763b6caccc3cb422b2b2254e850c736b7b4ed6399131",
-        ('deploy', 16, 'Verify promoted worker digest'): "056e49857ac17eed185f56054b279491c8b1179a2add910494721987d3eca406",
-        ('deploy', 17, 'Admit producer-proof contract'): "3aeb57679efe41d3fee284916d1c1679e9f48bacaf5311c805b1fadafee9e8e4",
-        ('deploy', 24, 'Dry-run worker image preserving live runtime'): "69e8633b819c9b41d41bdca246ae545afb064f73e4d14ab9f0b33e8129080c94",
-        ('deploy', 32, 'Dry-run the dormant T4 image repin'): "79e2c18c35b95cc5bfc964c60df03c62bea7d69c2e014bb695ea7e74524490de",
+        ('deploy', 17, 'Verify promoted worker digest'): "056e49857ac17eed185f56054b279491c8b1179a2add910494721987d3eca406",
+        ('deploy', 18, 'Admit producer-proof contract'): "3aeb57679efe41d3fee284916d1c1679e9f48bacaf5311c805b1fadafee9e8e4",
+        ('deploy', 25, 'Dry-run worker image preserving live runtime'): "69e8633b819c9b41d41bdca246ae545afb064f73e4d14ab9f0b33e8129080c94",
+        ('deploy', 33, 'Dry-run the dormant T4 image repin'): "79e2c18c35b95cc5bfc964c60df03c62bea7d69c2e014bb695ea7e74524490de",
     }
 
     @staticmethod
@@ -2209,9 +2249,9 @@ print(json.dumps({"items": snapshots[index].get(resource, [])}))
         ('deploy', 11, 'google-github-actions/auth@v3'): "3286efbdc0d1bd5adf1bf9c3afe2c88d539cd036e9aa5a42b0edb88fd9a62f40",
         ('deploy', 12, 'google-github-actions/auth@v3'): "6fc980f3f5bfc28ac2316bf7d0b0a8d3742dcb06f095984d3b19f5db6849f6b4",
         ('deploy', 13, 'google-github-actions/setup-gcloud@v3'): "e3fd7e6baeab8ee7db74e6663c5ab2aa64e920cda51244892d565afbf67e34dd",
-        ('deploy', 18, 'google-github-actions/get-gke-credentials@v3'): "8a9d8e3f7f225df5a89848df7a79275196ee00d189e97b336b808e67fc9968d1",
-        ('deploy', 34, 'BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc'): "498ffc07e6298380cd1f1d525e80e4ced421b55f61d1dcd7c8e6a85f1545bdd4",
-        ('deploy', 35, 'BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc'): "3e4f1023d7be669b318d1bbbbecafdd9f63aa8f8b64f80af6eda38a5c49449ed",
+        ('deploy', 19, 'google-github-actions/get-gke-credentials@v3'): "8a9d8e3f7f225df5a89848df7a79275196ee00d189e97b336b808e67fc9968d1",
+        ('deploy', 35, 'BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc'): "498ffc07e6298380cd1f1d525e80e4ced421b55f61d1dcd7c8e6a85f1545bdd4",
+        ('deploy', 36, 'BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc'): "3e4f1023d7be669b318d1bbbbecafdd9f63aa8f8b64f80af6eda38a5c49449ed",
     }
 
     @staticmethod
@@ -2319,7 +2359,7 @@ print(json.dumps({"items": snapshots[index].get(resource, [])}))
             self.assertLess(names.index(gate), names.index(step["name"]))
         self.assertNotIn("continue-on-error", step)
 
-    INPUTS_DIGEST = "6e20a0a4927b67ae0c50af2985a2903193799bdf727cc8fdbfbd552a1ffa4a25"
+    INPUTS_DIGEST = "fec04ce059141d8a9d4fc97ada52471d10d72022bf7ffdb3d43a9eb1f633a83f"
 
     def test_registry_read_reachable_in_dry_run_is_time_bounded(self):
         # The mode holds prod-train; a hung registry read must not hold it for the whole job cap.

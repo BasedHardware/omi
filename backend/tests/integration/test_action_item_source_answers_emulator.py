@@ -173,7 +173,12 @@ def test_a_saved_evaluation(person, suggested, monkeypatch, sources, visible, li
     saved = lambda: client.get(path, headers={'X-Omi-Debug': 'true'})
     assert saved().json()['projection']['recommendations'][0]['headline'] == TEXT
     remove(user, 'a')
-    assert saved().status_code == (200 if visible and not linked else 404)
+    response = saved()
+    assert response.status_code == (200 if visible and not linked else 404)
+    if response.status_code == 200:
+        debug = response.json()
+        for record in debug['projection']['recommendations'] + debug['decisions']:
+            assert [ref['id'] for ref in record['evidence_refs']] == ['b']
     unavailable(monkeypatch)
     assert saved().status_code == 503
 

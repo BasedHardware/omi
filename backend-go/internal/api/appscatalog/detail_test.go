@@ -38,9 +38,9 @@ func TestDetailServesAPublicAppWithItsSignals(t *testing.T) {
 		`"rating_avg":3.6666666666666665,"rating_count":3,"enabled":true`, `"installs":41`,
 		`"payment_link":"https://buy.example.test/a?client_reference_id=uid_uid-test-viewer"`, `"is_user_paid":true`,
 		`"thumbnail_urls":["https://storage.googleapis.com/thumbs-test/t1.jpg"]`, `"chat_prompt":"be helpful"`,
-		`"reviews":[{"uid":"uid-test-stranger","rated_at":"2026-12-01T10:00:00Z","score":4.0,"review":"good","username":"","response":"","responded_at":null},{"uid":"uid-test-3"`,
+		`"reviews":[{"uid":"anon_f1009699d4fe4fea","rated_at":"2026-12-01T10:00:00Z","score":4.0,"review":"good","username":"","response":"","responded_at":null},{"uid":"anon_e36fc1d2d2657a0e"`,
 		`"user_review":{"uid":"uid-test-viewer","rated_at":"2026-12-01T10:00:00Z","score":2.0,"review":""`,
-		`"money_made":12.5,"usage_count":300`,
+		`"money_made":null,"usage_count":null`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("detail lacks %s:\n%s", want, body)
@@ -64,8 +64,8 @@ func TestDetailOfAPrivateAppHasNoUsageAndNeedsItsOwner(t *testing.T) {
 	if refusal := refusalOf(t, err); refusal.Status != 404 || refusal.Detail != "App not found" || refusal.Reason != appscatalog.ReasonAppNotFound {
 		t.Fatalf("a guessed private id does not exist: %+v", refusal)
 	}
-	if !slices.Contains(b.log, "tester") {
-		t.Fatal("another user's private app is decided with the tester document")
+	if slices.Contains(b.log, "tester") {
+		t.Fatal("tester status cannot override private detail visibility")
 	}
 }
 
@@ -86,7 +86,7 @@ func TestDetailRefusals(t *testing.T) {
 		detail   string
 	}{
 		{"an unknown id", "nope", 404, "App not found"},
-		{"a tester asking for an approved private app", "approved-private", 403, "You are not authorized to view this app"},
+		{"a tester asking for an approved private app", "approved-private", 404, "App not found"},
 		{"another user's unapproved app", "pending", 404, "App not found"},
 		{"a document the model refuses", "malformed", 404, "App not found"},
 		{"an app whose creator is being deleted", "orphaned", 404, "App not found"},
@@ -100,14 +100,92 @@ func TestDetailRefusals(t *testing.T) {
 	}
 }
 
-func TestDetailNeedsCountedUsageForAPublicApp(t *testing.T) {
+func TestDetailDoesNotReadUnusedCounters(t *testing.T) {
 	t.Parallel()
 	b := open(t)
 	b.byID["a"] = stored("a", nil)
 	b.usageErr = appscatalog.ErrSignalsUnavailable
-	_, _, err := b.do(detailOf("a", viewer))
-	if refusal := refusalOf(t, err); refusal.Status != 500 || refusal.Reason != appscatalog.ReasonCountersUnavailable {
-		t.Fatalf("refusal = %+v", refusal)
+	_, body, err := b.do(detailOf("a", viewer))
+	if err != nil || !strings.Contains(body, `"money_made":null,"usage_count":null`) {
+		t.Fatalf("detail %s: %v", body, err)
+	}
+}
+
+func TestAppViewerProjection(t *testing.T) {
+	b := open(t)
+	record := stored("a", func(f map[string]any) {
+		f["disabled_error"], f["memory_prompt"], f["email"] = "hidden", "hidden", "never"
+		f["chat_prompt"] = "Personal Facts and Context: hidden"
+		f["payment_price_id"] = "never"
+		f["external_integration"] = map[string]any{"webhook_url": "hidden", "chat_tools_manifest_url": "hidden", "triggers_on": "audio_bytes"}
+	})
+	b.byID["a"], b.public, b.enabled = record, []map[string]any{record}, []string{"a"}
+	for _, pattern := range []string{"/v1/apps", "/v1/approved-apps", "/v2/apps/search"} {
+		_, body, err := b.do(request{pattern: pattern, as: viewer})
+		if err != nil || strings.Contains(body, "hidden") || !strings.Contains(body, `"webhook_url":""`) {
+			t.Fatalf("%s: %s %v", pattern, body, err)
+		}
+	}
+	out, body, err := b.do(detailOf("a", viewer))
+	if err != nil || strings.Contains(body, "hidden") || strings.Contains(body, "never") || out.Header["X-App-Access-Review"] != `["capability:chat", "trigger:audio_bytes"]` {
+		t.Fatalf("detail %s %v %v", body, out.Header, err)
+	}
+	b.access = []string{"trigger:audio_bytes", "capability:chat"}
+	out, body, err = b.do(detailOf("a", creator))
+	if err != nil || !strings.Contains(body, `"webhook_url":"hidden"`) || !strings.Contains(body, `"memory_prompt":"hidden"`) || strings.Contains(body, "never") || out.Header["X-App-Access-Review"] != "" {
+		t.Fatalf("owner %s %v %v", body, out.Header, err)
+	}
+}
+
+func TestReviewVisibility(t *testing.T) {
+	b := open(t)
+	b.reviews["a"] = []rules.ReviewEntry{entry(viewer, 4, "good")}
+	req := request{pattern: "/v1/apps/{app_id}/reviews", path: map[string]string{"app_id": "a"}}
+	for _, record := range []map[string]any{nil, stored("a", private(creator)), stored("a", func(f map[string]any) { f["approved"] = false }), stored("a", owned(stranger))} {
+		b.byID["a"] = record
+		b.deleting = map[string]bool{stranger: true}
+		if _, body, err := b.do(req); err != nil || body != "[]" {
+			t.Fatalf("hidden reviews %s %v", body, err)
+		}
+	}
+	b.byID["a"] = stored("a", private(creator))
+	req.as = creator
+	if _, body, err := b.do(req); err != nil || !strings.Contains(body, viewer) {
+		t.Fatalf("owner private reviews %s %v", body, err)
+	}
+	b.byID["a"] = stored("a", nil)
+	for _, req.as = range []string{creator, viewer} {
+		if _, body, err := b.do(req); err != nil || !strings.Contains(body, viewer) {
+			t.Fatalf("visible reviews %s %v", body, err)
+		}
+	}
+	// Cached allowed marker (b.deleting[creator]=false) must not hide a live deletion marker.
+	b.deleting = map[string]bool{creator: false}
+	b.currentDeleting = map[string]bool{creator: true}
+	req.as = viewer
+	if _, body, err := b.do(req); err != nil || body != "[]" {
+		t.Fatalf("reviews must use CurrentDeleting: %s %v", body, err)
+	}
+}
+
+func TestPublicCatalogPreservesAuthorIntegrationAddresses(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	app := stored("a", func(f map[string]any) {
+		f["external_integration"] = map[string]any{
+			"triggers_on": "memory_creation",
+			"webhook_url": "https://hook.example.test/secret",
+		}
+	})
+	b.public = []map[string]any{app}
+	b.byID["a"] = app
+	_, anonBody, err := b.do(request{pattern: "/v1/approved-apps"})
+	if err != nil || strings.Contains(anonBody, "hook.example.test") {
+		t.Fatalf("anonymous public catalog leaked webhook_url: %s %v", anonBody, err)
+	}
+	_, authorBody, err := b.do(request{pattern: "/v1/approved-apps", as: creator})
+	if err != nil || !strings.Contains(authorBody, "hook.example.test") {
+		t.Fatalf("author public catalog stripped own webhook_url: %s %v", authorBody, err)
 	}
 }
 
@@ -128,11 +206,12 @@ func TestReviewsListsOnlyReviewsWithText(t *testing.T) {
 	t.Parallel()
 	b := open(t)
 	b.reviews["a"] = []rules.ReviewEntry{entry(stranger, 4, "good"), entry(viewer, 2, "")}
+	b.byID["a"], b.byID["bad"] = stored("a", nil), stored("bad", nil)
 	reviewsOf := func(id string) request {
 		return request{pattern: "/v1/apps/{app_id}/reviews", path: map[string]string{"app_id": id}}
 	}
 	_, body, err := b.do(reviewsOf("a"))
-	want := `[{"uid":"uid-test-stranger","rated_at":"2026-12-01T10:00:00Z","score":4.0,"review":"good","username":"","response":"","responded_at":null}]`
+	want := `[{"uid":"anon_f1009699d4fe4fea","rated_at":"2026-12-01T10:00:00Z","score":4.0,"review":"good","username":"","response":"","responded_at":null}]`
 	if err != nil || body != want {
 		t.Fatalf("reviews = %s, %v", body, err)
 	}

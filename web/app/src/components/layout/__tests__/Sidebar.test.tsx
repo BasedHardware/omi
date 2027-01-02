@@ -116,6 +116,32 @@ describe('profile menu row shape', () => {
   });
 });
 
+describe('sidebar download link', () => {
+  const appStore =
+    'https://apps.apple.com/us/app/omi-ai-smart-meeting-notes/id6502156163?ct=web_sidebar&mt=8';
+
+  it.each([
+    ['Macintosh; Intel Mac OS X', 'https://macos.omi.me/'],
+    [
+      'Linux; Android 14',
+      'https://play.google.com/store/apps/details?id=com.friend.ios&referrer=utm_source%3Dweb_sidebar%26utm_medium%3Dweb_app',
+    ],
+    ['iPhone; CPU iPhone OS 17_0 like Mac OS X', appStore],
+    ['iPad; CPU OS 17_0 like Mac OS X', appStore],
+    ['Windows NT 10.0', appStore],
+  ])('routes %s to the expected download', async (userAgent, href) => {
+    const ua = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(userAgent);
+    try {
+      localStorage.setItem('sidebar-expanded', 'true');
+      render(<Sidebar isOpen onClose={vi.fn()} />);
+      const link = await screen.findByRole('link', { name: /Try Omi on/ });
+      expect(link).toHaveAttribute('href', href);
+    } finally {
+      ua.mockRestore();
+    }
+  });
+});
+
 describe('macOS promotion dismissal', () => {
   it('fires one neutral canvas explosion before dismissing permanently', async () => {
     localStorage.setItem('sidebar-expanded', 'true');

@@ -140,11 +140,14 @@ abstract final class RetentionTuning {
 
   /// Whether the signed-in account is in the share that a percent [knob] names. A permanent place per
   /// account and knob, so raising the number only adds accounts.
-  static bool picks(RetentionKnob knob) {
+  /// [whileLoading] lets an assigned onboarding plan choose the order until the first tuning
+  /// answer for this account. A cached answer or a fresh rollback always takes precedence.
+  static bool picks(RetentionKnob knob, {bool whileLoading = false}) {
     final share = knob.value;
-    if (share <= 0) return false;
     final uid = SharedPreferencesUtil().uid;
     if (uid.isEmpty) return false;
+    if (_raw == null && _toldFor != uid && _consent) return whileLoading;
+    if (share <= 0) return false;
     final digest = sha256.convert(utf8.encode('${knob.wireName}:$uid')).bytes;
     return ((digest[0] << 16) + (digest[1] << 8) + digest[2]) % 100 < share;
   }

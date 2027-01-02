@@ -23,11 +23,9 @@ def test_live_stt_background_pause_on_listen(name, percent):
     environment = COMPOSER['compose_manifest']()['environments'][name]
     env = environment['gke']['backend-listen']['env']
     assert env[key] == {'value': percent, 'category': 'rollout'}
-    assert env['STT_LIVE_DEMAND_PERCENT']['value'] == '0'
     chart = ROOT / f'backend/charts/backend-listen/{name}_omi_backend_listen_values.yaml'
     values = yaml.load(chart.read_text(), Loader=SAFE_LOADER)
     assert [item for item in values['env'] if item['name'] == key] == [{'name': key, 'value': percent}]
-    assert [item['value'] for item in values['env'] if item['name'] == 'STT_LIVE_DEMAND_PERCENT'] == ['0']
 
 
 def test_derived_service_forbidden_env_removes_inherited_values_and_keeps_inherited_forbidden():
@@ -276,22 +274,26 @@ def test_request_tracing_is_off_in_production():
     assert {value for _, value in found} == {'false'}
 
 
-def test_recording_shadow_is_dark_until_reader_and_retention_are_live():
-    key = 'GO_RECORDING_SHADOW'
+@pytest.mark.parametrize('key', ['GO_RECORDING_SHADOW', 'SYNC_PART_CUSTODY', 'SYNC_PART_TRANSCRIBE'])
+def test_recording_shadow_is_dark_until_reader_and_retention_are_live(key):
     for stage, env in COMPOSER['compose_manifest']()['environments'].items():
+        expected = 'true' if (key == 'GO_RECORDING_SHADOW' and stage == 'prod') else 'false'
         cloud = env['cloud_run']
         for service in (env['desktop_backend'], *cloud['services'].values(), *cloud['jobs'].values()):
-            assert service['env'][key] == {'value': 'false', 'category': 'ops_kill'}
+            assert service['env'][key] == {'value': expected, 'category': 'ops_kill'}
         for chart in ('backend-listen', 'pusher'):
-            assert env['gke'][chart]['env'][key] == {'value': 'false', 'category': 'ops_kill'}
+            assert env['gke'][chart]['env'][key] == {'value': expected, 'category': 'ops_kill'}
             folder = ROOT / 'backend/charts' / chart
             for filename in ('values.yaml', f"{stage}_omi_{chart.replace('-', '_')}_values.yaml"):
+                chart_expected = 'true' if (key == 'GO_RECORDING_SHADOW' and filename.startswith('prod_')) else 'false'
                 values = yaml.load((folder / filename).read_text(), Loader=SAFE_LOADER)
-                assert [item['value'] for item in values['env'] if item['name'] == key] == ['false']
+                assert [item['value'] for item in values['env'] if item['name'] == key] == [chart_expected]
 
     for folder in ('backend-go/deploy/pushd', 'backend-go/deploy/workerd', 'backend/charts/batch-pipeline-worker'):
         directory = ROOT / folder
         for manifest in (directory / 'values.yaml', *directory.glob('*prod*.yaml')):
-            assert yaml.load(manifest.read_text(), Loader=SAFE_LOADER)[key] == 'false', manifest
+            expected = 'true' if (key == 'GO_RECORDING_SHADOW' and 'prod' in manifest.name) else 'false'
+            assert yaml.load(manifest.read_text(), Loader=SAFE_LOADER)[key] == expected, manifest
     slot = ROOT / 'backend/deploy/listen-canary-slot-b.values.yaml'
-    assert yaml.load(slot.read_text(), Loader=SAFE_LOADER)[key] == 'false'
+    slot_expected = 'true' if key == 'GO_RECORDING_SHADOW' else 'false'
+    assert yaml.load(slot.read_text(), Loader=SAFE_LOADER)[key] == slot_expected

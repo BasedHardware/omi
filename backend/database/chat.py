@@ -1,5 +1,11 @@
-from database.conversation_sources import SourceRemoved as SourceRemoved, filter_chat_sources, names_a_document
+from database.conversation_sources import (
+    SourceRemoved as SourceRemoved,
+    filter_chat_sources,
+    model_messages,
+    names_a_document,
+)
 from database.conversation_markers import deleted_in
+from database import legal_holds
 from database.conversation_effect_fence import require_active_account
 from database.chat_history_window import (
     cache_aligned_history_limit as cache_aligned_history_limit,
@@ -368,7 +374,7 @@ def add_summary_message(text: str, uid: str) -> Message:
 
 @prepare_for_read(decrypt_func=_prepare_message_for_read)
 def get_app_messages(
-    uid: str, app_id: str, limit: int = 20, include_conversations: bool = False
+    uid: str, app_id: str, limit: int = 20, include_conversations: bool = False, *, for_model: bool = False
 ) -> List[Dict[str, Any]]:
     """Return an app's newest visible messages, up to ``limit``.
 
@@ -430,27 +436,9 @@ def get_app_messages(
         if len(documents) < batch_limit:
             break
 
-    conversations_id = filter_chat_sources(uid, messages, client=db)
-    if not include_conversations:
-        return messages
-
-    # Fetch all conversations at once
-    conversations: Dict[str, Any] = {}
-    conversations_ref = user_ref.collection('conversations')
-    doc_refs = [conversations_ref.document(str(conversation_id)) for conversation_id in conversations_id]
-    docs = db.get_all(doc_refs)
-    for doc in docs:
-        if doc.exists and not is_pre_pairing_quarantined(conversation := typed_message_document(doc)):
-            conversations[doc.id] = conversation
-
-    # Attach conversations to messages
-    for message in messages:
-        message['memories'] = [
-            conversations[conversation_id]
-            for conversation_id in message.get('memories_id', [])
-            if conversation_id in conversations
-        ]
-
+    if for_model:
+        return model_messages(uid, messages, client=db, attach=include_conversations)
+    filter_chat_sources(uid, messages, client=db, attach=include_conversations)
     return messages
 
 
@@ -464,6 +452,7 @@ def get_messages(
     chat_session_id: Optional[str] = None,
     *,
     budget: Optional[ListReadBudget] = None,
+    for_model: bool = False,
 ) -> List[Dict[str, Any]]:
     """Return a visible chat page with offset counted only in visible rows.
 
@@ -541,26 +530,12 @@ def get_messages(
     # Reaching the scan ceiling without the lookahead does not establish end of history.
     if budget is not None and scanned >= scan_budget and len(messages) < limit:
         raise ListReadBudgetExhausted('documents')
-    conversations_id = filter_chat_sources(uid, messages, client=db, budget=budget)
+    if for_model:
+        messages = model_messages(uid, messages, client=db, budget=budget, attach=include_conversations)
+    else:
+        filter_chat_sources(uid, messages, client=db, budget=budget, attach=include_conversations)
     if not include_conversations:
         return messages
-
-    # Fetch all conversations at once
-    conversations: Dict[str, Any] = {}
-    conversations_ref = user_ref.collection('conversations')
-    doc_refs = [conversations_ref.document(str(conversation_id)) for conversation_id in conversations_id]
-    docs = db.get_all(doc_refs)
-    for doc in docs:
-        if doc.exists and not is_pre_pairing_quarantined(conversation := typed_message_document(doc)):
-            conversations[doc.id] = conversation
-
-    # Attach conversations to messages
-    for message in messages:
-        message['memories'] = [
-            conversations[conversation_id]
-            for conversation_id in message.get('memories_id', [])
-            if conversation_id in conversations
-        ]
 
     # Fetch file chat
     files: Dict[str, Any] = {}
@@ -917,17 +892,23 @@ def delete_multi_files(uid: str, files_data: List[Dict[str, Any]]) -> None:
         batch.commit()
 
 
+def _file_text_fields(row: dict[str, Any]) -> dict[str, Any]:
+    fields = {'document_text': firestore.DELETE_FIELD} if 'document_text' in row else {}
+    video = row.get('video')
+    if isinstance(video, dict) and 'transcript' in video:
+        fields['video.transcript'] = firestore.DELETE_FIELD
+    return fields
+
+
 def remove_file_text(uid: str, files_data: List[Dict[str, Any]]) -> None:
     """Remove the text read from these files and leave their rows."""
     files_ref = db.collection('users').document(uid).collection('files')
     for file_data in files_data:
-        fields = ['document_text'] if 'document_text' in file_data else []
-        if (file_data.get('video') or {}).get('transcript'):
-            fields.append('video.transcript')
+        fields = _file_text_fields(file_data)
         if not fields:
             continue
         try:
-            files_ref.document(file_data['id']).update({field: firestore.DELETE_FIELD for field in fields})
+            files_ref.document(file_data['id']).update(fields)
         except NotFound:
             pass  # a repeated delete already removed the row
 
@@ -1085,6 +1066,68 @@ def get_chat_session_by_id(uid: str, chat_session_id: str) -> Optional[Dict[str,
         return _normalize_chat_session(data, uid)
 
     return None
+
+
+def get_shared_file_ids(
+    uid: str, exclude_session_id: str, file_ids: list[Any], *, firestore_client: Any = None, transaction: Any = None
+) -> set[str]:
+    """Find attachments still linked to another session, including sessions of other apps."""
+    ids = list(dict.fromkeys(fid for fid in file_ids if isinstance(fid, str) and fid))
+    if not ids:
+        return set()
+
+    client = firestore_client if firestore_client is not None else db
+    sessions = client.collection('users').document(uid).collection('chat_sessions')
+    shared: set[str] = set()
+    # Firestore accepts at most 30 values per array_contains_any query.
+    for start in range(0, len(ids), 30):
+        batch = ids[start : start + 30]
+        query = sessions.where(filter=FieldFilter('file_ids', 'array_contains_any', batch)).select(['file_ids'])
+        for doc in query.stream(transaction=transaction):
+            if doc.id != exclude_session_id:
+                shared.update(fid for fid in typed_message_document(doc)['file_ids'] if fid in batch)
+    return shared
+
+
+def unlink_session_files(uid: str, chat_session_id: str) -> list[dict[str, Any]]:
+    """Return files whose last link was removed, only after their text is gone."""
+    user = db.collection('users').document(uid)
+    session = user.collection('chat_sessions').document(chat_session_id)
+    files = user.collection('files')
+
+    def unlink_batch(transaction):
+        ids = typed_message_document(session.get(transaction=transaction)).get('file_ids') or []
+        if not ids:
+            return [], False
+        legal_holds.assert_account_deletion_permitted(uid)
+        # Reading other links in this transaction makes concurrent removals conflict.
+        # The retry sees the committed unlink and takes responsibility for the last copy.
+        # Only direct children of this owner's files collection are attachments.
+        links = list(dict.fromkeys(fid for fid in ids if isinstance(fid, str) and fid and '/' not in fid))
+        batch = links[:30]
+        shared = get_shared_file_ids(uid, chat_session_id, batch, transaction=transaction)
+        refs = [files.document(fid) for fid in batch if fid not in shared]
+        docs = list(transaction.get_all(refs)) if refs else []
+        rows = []
+        for doc in docs:
+            if not doc.exists:
+                continue
+            row = typed_message_document(doc)
+            row['id'] = doc.id
+            fields = _file_text_fields(row)
+            if fields:
+                transaction.update(doc.reference, fields)
+            rows.append(row)
+        remaining = links[30:]
+        transaction.update(session, {'file_ids': remaining})
+        return rows, bool(remaining)
+
+    pending = []
+    while True:
+        rows, more = run_in_transaction(db, unlink_batch)
+        pending.extend(rows)
+        if not more:
+            return pending
 
 
 def get_session_ids_with_files(uid: str, app_id: Optional[str]) -> List[str]:

@@ -89,7 +89,7 @@ class _LanguageSelectorWidgetState extends State<LanguageSelectorWidget> {
                         shape: const RoundedRectangleBorder(borderRadius: OmiRadius.smAll),
                         // Picking a language is the answer: it selects and closes the picker.
                         onTap: () {
-                          OmiHaptics.selection();
+                          OmiHaptics.rigid();
                           widget.onLanguageSelected(language.value, language.key);
                           Navigator.of(context).pop();
                         },
@@ -165,7 +165,6 @@ class _PrimaryLanguageWidgetState extends State<PrimaryLanguageWidget> {
     final userProvider = Provider.of<UserProvider>(context, listen: false);
     final saved = await homeProvider.saveOnboardingPrimaryLanguage(selectedLanguage!, userProvider: userProvider);
     if (!mounted || !saved) return;
-    OmiHaptics.selection();
     widget.goNext();
   }
 
@@ -209,7 +208,7 @@ class _PrimaryLanguageWidgetState extends State<PrimaryLanguageWidget> {
                 title: names[code] ?? primaryLanguageOption(available, code)?.key ?? code,
                 trailing: OmiFreshCheck(on: code == selectedLanguage),
                 onTap: () {
-                  OmiHaptics.selection();
+                  OmiHaptics.rigid();
                   setState(() {
                     selectedLanguage = code;
                     selectedLanguageName = names[code] ?? code;
@@ -238,6 +237,7 @@ class _PrimaryLanguageWidgetState extends State<PrimaryLanguageWidget> {
           label: l10n.continueButton,
           expand: true,
           maxLines: null,
+          haptic: OmiHaptic.medium,
           onPressed: selectedLanguage == null ? null : _continue,
         ),
       ],
@@ -303,6 +303,7 @@ class _PrimaryLanguageWidgetState extends State<PrimaryLanguageWidget> {
             key: const Key('onboarding_language_continue'),
             label: context.l10n.continueButton,
             expand: true,
+            haptic: OmiHaptic.medium,
             onPressed: selectedLanguage == null ? null : _continue,
           ),
         ],

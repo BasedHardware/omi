@@ -118,12 +118,6 @@ checks:
     lanes: ["local", "ci"]
     platforms: ["linux", "macos"]
     reason: "prove the worker Go compute-only primitive journals and refuses drift; fcntl keeps it POSIX-only; registered after the test sat unwired since it was added"
-  - id: worker-shadow-percent-only-tests
-    command: ["python3", ".github/scripts/test_worker_shadow_percent_only.py"]
-    triggers: [".github/scripts/worker_shadow_percent_only.py", ".github/scripts/worker_image_only.py", ".github/agent-docs/worker-shadow-percent.md", ".github/scripts/test_worker_shadow_percent_only.py", ".github/checks-manifest.yaml"]
-    lanes: ["local", "ci"]
-    platforms: ["linux", "macos"]
-    reason: "prove the worker shadow-percent primitive changes only its percent and journals the change; fcntl keeps it POSIX-only; registered after the test sat unwired since it was added"
   - id: firestore-missing-index-alert-tests
     command: ["python3", ".github/scripts/test_ensure_firestore_missing_index_alert.py"]
     triggers: [".github/scripts/ensure_firestore_missing_index_alert.py", ".github/scripts/ensure_monitoring_metric_alert_policy.py", ".github/workflows/gcp_backend.yml", ".github/scripts/test_ensure_firestore_missing_index_alert.py", ".github/checks-manifest.yaml"]
@@ -588,6 +582,16 @@ checks:
     triggers: [".github/workflows/**", ".github/actions/**", ".github/scripts/check_workflow_checkout_stall_bounds.py", ".github/scripts/test_check_workflow_checkout_stall_bounds.py", "scripts/run-workflow-checkout-stall-bounds.sh", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "git has no stall timeout; a hosted-runner fetch that stops receiving data waits 7-10 min for the TCP reset before actions/checkout retries (run 39435458398 lost 498 s of a 10-minute cap). #22890 bounded six workflows by hand and left ~66 unbounded, so every workflow that checks out, directly or through a local composite action, must set GIT_HTTP_LOW_SPEED_LIMIT/TIME at workflow level"
+  - id: checkout-recovery-sync
+    command: ["python3", ".github/scripts/sync_checkout_recovery.py", "--check"]
+    triggers: [".github/workflows/**", ".github/scripts/sync_checkout_recovery.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "the checkout recovery script has to be inline in 19 workflows, and hand-edited copies drifted (stale shallow.lock cleanup reached them one incident at a time); every copy must match the one template"
+  - id: checkout-recovery-tests
+    command: ["python3", ".github/scripts/test_sync_checkout_recovery.py"]
+    triggers: [".github/scripts/sync_checkout_recovery.py", ".github/scripts/test_sync_checkout_recovery.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "the recovery path runs only while github.com is failing, so an ordinary run never executes it; this drives the rendered script against a local origin (locks, repeated --unshallow, sparse, branch, outage)"
   - id: pre-push-hatch-disclosure
     command: ["python3", ".github/scripts/check_pre_push_hatch_disclosure.py"]
     triggers: ["scripts/pre-push", ".github/scripts/check_pre_push_hatch_disclosure.py", ".github/checks-manifest.yaml"]
@@ -826,7 +830,7 @@ checks:
     command: ["python3", ".github/scripts/check_fix_pr_test_proof.py", "--base", "{base}", "--head", "{head}"]
     triggers: ["backend/**", "backend-go/**", "app/**", "scripts/**", ".github/scripts/**"]
     lanes: ["local", "ci"]
-    reason: "report only, never fails: for a fix, says whether a changed test fails on an assertion once the production change is taken out"
+    reason: "report only, never fails: for a fix, says whether a changed test fails on an assertion once the production change is taken out. In CI this runs the unittest files; the backend, Go and mobile workflows run the rest with --runner"
   - id: fix-pr-test-proof-tests
     command: ["python3", ".github/scripts/test_check_fix_pr_test_proof.py"]
     triggers: [".github/scripts/check_fix_pr_test_proof.py", ".github/scripts/test_check_fix_pr_test_proof.py", ".github/checks-manifest.yaml"]
@@ -1621,6 +1625,13 @@ checks:
     triggers: ["backend-go/deploy/apid/**", "backend/deploy/runtime_env/_base.yaml", "backend/deploy/runtime_env/prod.overlay.yaml", "backend/deploy/compose_runtime_env.py", "backend/charts/backend-secrets/prod_omi_backend_secrets_values.yaml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "SCA-10339 / #28725 compare rendered apid settings and secret references to the composed Python production services"
+  - id: routeburndown-python-routes
+    command: ["bash", "scripts/dev-harness/run-python.sh", "-m", "unittest", "discover", "-s", "backend-go/tools/routeburndown", "-p", "test_*.py"]
+    triggers: ["backend-go/tools/routeburndown/**", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.5
+    reason: "SCA-12017: the Python route dump must export WebSocket routes as GET so apid-default inversion keeps them on Python"
   - id: backend-runtime-env-compose
     command: ["bash", "backend/scripts/check_runtime_env_compose.sh"]
     triggers: ["backend/deploy/runtime_env/_base.yaml", "backend/deploy/runtime_env/dev.overlay.yaml", "backend/deploy/runtime_env/prod.overlay.yaml", "backend/deploy/compose_runtime_env.py", "backend/deploy/_generate_runtime_env_sources.py", "backend/deploy/runtime_env.yaml", "backend/scripts/check_runtime_env_compose.sh", ".github/checks-manifest.yaml"]
@@ -2126,9 +2137,9 @@ checks:
     reason: "SCA-8664: 47 merge groups in a row failed make check on 2026-12-12 and merged anyway because Backend Go Checks was path-filtered and so could not be required; the Backend Go gate job must report on every pull request and merge group and pass only on a real make check pass or a decided out-of-scope change"
   - id: backend-go-test-cache
     command: ["python3", "backend-go/scripts/test_go_test_cache.py"]
-    triggers: ["backend-go/scripts/package_sets.py", "backend-go/scripts/content_mtimes.py", "backend-go/scripts/test_go_test_cache.py", "backend-go/Makefile", "backend-go/**/*.go", ".github/checks-manifest.yaml"]
+    triggers: ["backend-go/scripts/package_sets.py", "backend-go/scripts/content_mtimes.py", "backend-go/scripts/test_go_test_cache.py", "backend-go/Makefile", "backend-go/**/*.go", ".github/scripts/go_port_tasks.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "SCA-9202: go replays a cached test pass without seeing service state, child processes or files outside the module, so every package that uses one must stay in the set that always runs"
+    reason: "SCA-9202: go replays a cached test pass without seeing service state, child processes or files outside the module, so every package that uses one must stay in the set that always runs; and a non-Python file outside backend-go that a Go test reads must select the Go checks"
   - id: backend-go-dockerignore-sources
     command: ["python3", "backend-go/scripts/check-dockerignore.py"]
     triggers: ["backend-go/**", ".dockerignore", "backend/utils/stt/assets/**", ".github/checks-manifest.yaml"]
@@ -2163,7 +2174,7 @@ checks:
     reason: "SCA-8216 prevents a stale prod release from restarting a stopped Cloud Run lever"
   - id: backend-release-floor-fixtures
     command: ["python3", ".github/scripts/test_verify_backend_release_floor.py"]
-    triggers: [".github/workflows/gcp_backend.yml", ".github/actions/deploy-backend-stack/**", ".github/scripts/verify_backend_release_floor.py", ".github/scripts/test_verify_backend_release_floor.py", "backend/deploy/release_floor.json", ".github/checks-manifest.yaml"]
+    triggers: [".github/workflows/gcp_backend.yml", ".github/workflows/gcp_backend_listen_helm.yml", ".github/actions/deploy-backend-stack/**", ".github/scripts/verify_backend_release_floor.py", ".github/scripts/test_verify_backend_release_floor.py", "backend/deploy/release_floor.json", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "#25692 prevents manual backend admission below the purge-safe floor, including under break-glass"
   - id: automatic-backend-release-admission
@@ -2390,7 +2401,7 @@ checks:
     command: ["bash", "scripts/run-plugin-notion-crm-tests.sh"]
     triggers: ["plugins/oauth/**", "plugins/plugin_transport_wire.py", "backend/utils/plugin_transport.py", "scripts/run-plugin-notion-crm-tests.sh", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "the Notion CRM conversation webhook must bind its write to a verified Plugin Transport v2 delivery credential in enforce mode and only accept a counted legacy unsigned call in transition mode"
+    reason: "the Notion CRM conversation webhook must bind its write to a verified Plugin Transport v2 delivery credential and refuse unsigned calls"
   - id: plugin-account-binding-tests
     command: ["bash", "scripts/run-plugin-account-binding-tests.sh"]
     triggers: ["plugins/*/omi_plugin_auth.py", "plugins/test_omi_plugin_auth.py", "plugins/omi-slack-app/**", "plugins/omi-notion-app/**", "plugins/omi-dropbox-app/**", "plugins/omi-clickup-app/**", "backend/utils/plugin_transport.py", "scripts/run-plugin-account-binding-tests.sh", ".github/checks-manifest.yaml"]

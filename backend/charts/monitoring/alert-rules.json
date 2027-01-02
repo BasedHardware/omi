@@ -28829,6 +28829,232 @@
     "record": null
   },
   {
+    "uid": "omi-scrape-cohere-worker-metrics",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Scrape health",
+    "title": "cohere-worker-metrics scrape health (down/empty)",
+    "condition": "B",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "prometheus",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(min(up{job=\"cohere-worker-metrics\"}) < bool 1) + (min(min_over_time(scrape_samples_scraped{job=\"cohere-worker-metrics\"}[15m])) < bool 1)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "B"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "B",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-07-15T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "30m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "__dashboardUid__": "omi-resilience-fallbacks",
+      "__panelId__": "6",
+      "summary": "cohere-worker-metrics scrape targets are down or repeatedly returning empty scrapes for 30m; dependent telemetry may be blind",
+      "threshold": "min up{job=\"cohere-worker-metrics\"} < 1 or min scrape_samples_scraped{job=\"cohere-worker-metrics\"} over 15m < 1, sustained 30m",
+      "user_impact": "The Cohere worker HPA keeps its size and its alerts may go blind; waiting audio still moves to its vendor after 5 minutes.",
+      "scope": "prod-omi-batch-pipeline-worker-cohere pods in prod-omi-backend; absence is legitimate and only existing targets are checked.",
+      "verification": "helm ls -n prod-omi-backend to confirm prod-omi-batch-pipeline-worker-cohere is installed; then inspect its pods, readiness, target up and scrape sample counts.",
+      "safe_next_action": "If the lane is off, no action is needed. If it is on, restore the scrape through the monitoring Helm path; see the Cohere GPU lane section of batch-vendor-routing-capacity.md."
+    },
+    "labels": {
+      "severity": "warning",
+      "instatus_component": "observability",
+      "alert_identity": "omi-scrape-cohere-worker-metrics",
+      "component": "observability",
+      "impact": "infrastructure",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-scrape-cohere-queue-metrics",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Scrape health",
+    "title": "cohere-queue-metrics scrape health (down/empty)",
+    "condition": "B",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "prometheus",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(min(up{job=\"cohere-queue-metrics\"}) < bool 1) + (min(min_over_time(scrape_samples_scraped{job=\"cohere-queue-metrics\"}[15m])) < bool 1)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "B"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "B",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-07-15T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "30m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "__dashboardUid__": "omi-resilience-fallbacks",
+      "__panelId__": "6",
+      "summary": "cohere-queue-metrics scrape targets are down or repeatedly returning empty scrapes for 30m; dependent telemetry may be blind",
+      "threshold": "min up{job=\"cohere-queue-metrics\"} < 1 or min scrape_samples_scraped{job=\"cohere-queue-metrics\"} over 15m < 1, sustained 30m",
+      "user_impact": "The Cohere worker HPA keeps its size and its alerts may go blind; waiting audio still moves to its vendor after 5 minutes.",
+      "scope": "workerd pods in prod-omi-backend, scraped for the Cohere queue age only.",
+      "verification": "Inspect the workerd pods, their metrics port, target up and scrape sample counts.",
+      "safe_next_action": "If the lane is off, no action is needed. If it is on, restore the scrape through the monitoring Helm path; see the Cohere GPU lane section of batch-vendor-routing-capacity.md."
+    },
+    "labels": {
+      "severity": "warning",
+      "instatus_component": "observability",
+      "alert_identity": "omi-scrape-cohere-queue-metrics",
+      "component": "observability",
+      "impact": "infrastructure",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
     "uid": "omi-scrape-record-seal-worker-metrics",
     "orgID": 1,
     "folderUID": "betdycdziadc0e",
@@ -41712,12 +41938,12 @@
     "for": "5m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "A Go Batch piece was not saved: other audio holds every name within 5 ms of its start",
+      "summary": "A Go Batch piece was not saved: other audio holds every name within 50 ms of its start",
       "threshold": "Any conflict in 30 minutes, for 5 minutes. One piece can lose audio even at low traffic.",
       "user_impact": "Part of a recording may be missing from playback: its saved audio could not be confirmed, and its staged copy expires.",
       "scope": "gmp-cloud-run omi_go_session_audio_chunks_total from Cloud Run and the Batch playback saver. It reports recent conflicts and clears 30 minutes after the last one, whether or not the piece was saved since.",
-      "verification": "Check audio_state by count in backend-go/deploy/workerd/README.md. A piece that starts with the stored audio adds the rest. Other audio is saved up to 5 ms further on. Neither counts.",
-      "safe_next_action": "Compare the length and hash in the six stored objects' metadata with the staged piece before staging expires. Leave the existing objects intact. Nothing retries the piece until its session is saved again.",
+      "verification": "Check audio_state by count in backend-go/deploy/workerd/README.md. A piece that starts with the stored audio adds the rest. Other audio is saved up to 50 ms further on. Neither counts.",
+      "safe_next_action": "Compare the staged piece with the length and hash of each object from its start through +50 ms before staging expires. Leave the existing objects intact. Nothing retries the piece until its session is saved again.",
       "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
     },
     "labels": {
@@ -41856,6 +42082,396 @@
       "severity": "ticket",
       "instatus_component": "api",
       "alert_identity": "omi-merged-originals-age",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-merge-source-review",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Go-batch",
+    "title": "Merge source review pending for over an hour",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 1800,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "max(omi_sync_originals_owed_oldest_seconds{why=\"merge_cleanup\"} >= 0)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 3600",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "C",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "D",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-29T08:00:00Z",
+    "noDataState": "NoData",
+    "execErrState": "KeepLast",
+    "for": "15m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "Review pending source maintenance after a merge",
+      "threshold": "Oldest merge source review exceeds one hour for 15m.",
+      "user_impact": "The merged conversation or its sources may need review.",
+      "scope": "gmp-cloud-run omi_sync_originals_owed_oldest_seconds for merge_cleanup on the conversation purge lease holder.",
+      "verification": "Follow backend/docs/runbooks/merge-source-review.md and compare the result with the sealed sources.",
+      "safe_next_action": "Check the merge result and any later merges. Preserve all source evidence during review.",
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
+    },
+    "labels": {
+      "component": "go-batch",
+      "impact": "infrastructure",
+      "severity": "ticket",
+      "instatus_component": "api",
+      "alert_identity": "omi-merge-source-review",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-merge-owner-deleted",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Go-batch",
+    "title": "Owner deletion pending merge review for over an hour",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 1800,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "max(omi_sync_originals_owed_oldest_seconds{why=\"merge_owner_deleted\"} >= 0)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 3600",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "C",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "D",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-29T08:00:00Z",
+    "noDataState": "NoData",
+    "execErrState": "KeepLast",
+    "for": "15m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "Review the deletion scope and all linked recordings",
+      "threshold": "Oldest merge source review exceeds one hour for 15m.",
+      "user_impact": "The merged conversation or its sources may need review.",
+      "scope": "gmp-cloud-run omi_sync_originals_owed_oldest_seconds for merge_owner_deleted on the conversation purge lease holder.",
+      "verification": "Follow backend/docs/runbooks/merge-source-review.md and compare the result with the sealed sources.",
+      "safe_next_action": "Check the merge result and any later merges. Preserve all source evidence during review.",
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
+    },
+    "labels": {
+      "component": "go-batch",
+      "impact": "infrastructure",
+      "severity": "ticket",
+      "instatus_component": "api",
+      "alert_identity": "omi-merge-owner-deleted",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-merge-result-missing",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Go-batch",
+    "title": "Merge destination unconfirmed for over an hour",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 1800,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "max(omi_sync_originals_owed_oldest_seconds{why=\"merge_result_missing\"} >= 0)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 3600",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "C",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "D",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-29T08:00:00Z",
+    "noDataState": "NoData",
+    "execErrState": "KeepLast",
+    "for": "15m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "Check the merge destination and custody of the recording",
+      "threshold": "Oldest merge source review exceeds one hour for 15m.",
+      "user_impact": "The merged conversation or its sources may need review.",
+      "scope": "gmp-cloud-run omi_sync_originals_owed_oldest_seconds for merge_result_missing on the conversation purge lease holder.",
+      "verification": "Follow backend/docs/runbooks/merge-source-review.md and compare the result with the sealed sources.",
+      "safe_next_action": "Check the merge result and any later merges. Preserve all source evidence during review.",
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
+    },
+    "labels": {
+      "component": "go-batch",
+      "impact": "infrastructure",
+      "severity": "ticket",
+      "instatus_component": "api",
+      "alert_identity": "omi-merge-result-missing",
       "tier": "agent",
       "audience": "agent",
       "owner": "two-lane-lead"
@@ -45314,6 +45930,526 @@
     "record": null
   },
   {
+    "uid": "omi-go-batch-cohere-fallback-rate-high",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Go-batch",
+    "title": "More than 20% of Cohere GPU audio went to a paid vendor in 1 hour",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 3600,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "100 * sum(increase(omi_go_batch_cohere_fallback_total{job=\"prod-omi-workerd\"}[1h])) / clamp_min(sum(increase(omi_go_batch_cohere_fallback_total{job=\"prod-omi-workerd\"}[1h])) + sum(increase(omi_go_batch_route_chunks_total{job=\"prod-omi-workerd\",route=\"cohere\",outcome=\"settled\"}[1h])), 1) and on () (sum(increase(omi_go_batch_cohere_fallback_total{job=\"prod-omi-workerd\"}[1h])) > 20) or vector(0)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 20",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "C",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "D",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-30T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "15m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "More than 20% of Cohere GPU audio went to a paid vendor in 1 hour",
+      "threshold": "Over 20% of the chunks that left the lane in 1 hour, and more than 20 chunks, for 15 minutes.",
+      "user_impact": "None while vendors answer: the audio is transcribed there, up to five minutes later and at vendor price.",
+      "scope": "The cohere route on prod-omi-workerd in gmp-cloud-run.",
+      "verification": "Split omi_go_batch_cohere_fallback_total by reason. The limit is a starting point: no production series exists before the lane serves.",
+      "safe_next_action": "Deactivate the flag batch_cohere_lane to empty the lane, then read the cohere-worker logs. Runbook: docs/runbooks/batch-vendor-routing-capacity.md#cohere-gpu-lane.",
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
+    },
+    "labels": {
+      "alert_identity": "omi-go-batch-cohere-fallback-rate-high",
+      "component": "go-batch",
+      "impact": "infrastructure",
+      "severity": "ticket",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead",
+      "instatus_component": "api"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-go-batch-cohere-queue-age-high",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Go-batch",
+    "title": "Cohere GPU audio has waited over 4 minutes for 5 minutes",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "max(omi_go_batch_route_oldest_runnable_age_seconds{job=\"prod-omi-workerd\",route=\"cohere\"}) or vector(0)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 240",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "C",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "D",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-30T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "5m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "Cohere GPU audio has waited over 4 minutes for 5 minutes",
+      "threshold": "Oldest claimable chunk over 240 s for 5 minutes. workerd moves a chunk to its vendor at 300 s.",
+      "user_impact": "None while vendors answer: the audio is transcribed there, up to five minutes later and at vendor price.",
+      "scope": "The cohere route on prod-omi-workerd in gmp-cloud-run.",
+      "verification": "Compare omi_go_batch_route_pending and active_leases for route cohere with the HPA replica count.",
+      "safe_next_action": "Deactivate the flag batch_cohere_lane to empty the lane, then read the cohere-worker logs. Runbook: docs/runbooks/batch-vendor-routing-capacity.md#cohere-gpu-lane.",
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
+    },
+    "labels": {
+      "alert_identity": "omi-go-batch-cohere-queue-age-high",
+      "component": "go-batch",
+      "impact": "infrastructure",
+      "severity": "ticket",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead",
+      "instatus_component": "api"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-go-batch-cohere-pool-not-ready",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Go-batch",
+    "title": "The Cohere GPU pool takes no work while its flag is on",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "sum(increase(omi_go_batch_cohere_decisions_total{job=\"prod-omi-workerd\",decision=~\"unhealthy|breaker\"}[15m])) or vector(0)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 0",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "C",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "D",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-30T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "15m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "The Cohere GPU pool takes no work while its flag is on",
+      "threshold": "Any chunk refused because no worker pulled for 2 minutes, or because 5 sends in a row failed, for 15 minutes.",
+      "user_impact": "None: new audio starts at its vendor. The GPU is paid for and idle.",
+      "scope": "Admission on prod-omi-workerd in gmp-cloud-run. Quiet while the flag is off.",
+      "verification": "Check that prod-omi-batch-pipeline-worker-cohere has a ready pod and that batch-cohere-pool has an L4 node.",
+      "safe_next_action": "Deactivate the flag batch_cohere_lane to empty the lane, then read the cohere-worker logs. Runbook: docs/runbooks/batch-vendor-routing-capacity.md#cohere-gpu-lane.",
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
+    },
+    "labels": {
+      "alert_identity": "omi-go-batch-cohere-pool-not-ready",
+      "component": "go-batch",
+      "impact": "infrastructure",
+      "severity": "ticket",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead",
+      "instatus_component": "api"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-go-batch-cohere-vram-high",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Go-batch",
+    "title": "The Cohere GPU worker uses over 92% of its GPU memory",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 600,
+          "to": 0
+        },
+        "datasourceUid": "prometheus",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(100 * DCGM_FI_DEV_FB_USED{container=\"cohere-worker\"} / (DCGM_FI_DEV_FB_USED{container=\"cohere-worker\"} + DCGM_FI_DEV_FB_FREE{container=\"cohere-worker\"})) or vector(0)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 92",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "C",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "D",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-30T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "10m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "The Cohere GPU worker uses over 92% of its GPU memory",
+      "threshold": "Over 92% of L4 memory for 10 minutes.",
+      "user_impact": "None yet. An out-of-memory error restarts the worker and its audio goes to a vendor.",
+      "scope": "DCGM series of the cohere-worker container in the in-cluster Prometheus.",
+      "verification": "Compare with the peak of the qualification run. An engine that reserves a fixed share needs a limit above that share.",
+      "safe_next_action": "Deactivate the flag batch_cohere_lane to empty the lane, then read the cohere-worker logs. Runbook: docs/runbooks/batch-vendor-routing-capacity.md#cohere-gpu-lane.",
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
+    },
+    "labels": {
+      "alert_identity": "omi-go-batch-cohere-vram-high",
+      "component": "go-batch",
+      "impact": "infrastructure",
+      "severity": "ticket",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead",
+      "instatus_component": "api"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
     "uid": "omi-held-replay-refusals",
     "orgID": 1,
     "folderUID": "betdycdziadc0e",
@@ -45397,6 +46533,258 @@
       "mute_time_intervals": [
         "omi-tier-silent"
       ]
+    }
+  },
+  {
+    "uid": "omi-recording-purge-safety",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Recording erasure",
+    "title": "Recording purge safety stop or missing readback",
+    "condition": "B",
+    "data": [
+      {
+        "refId": "A",
+        "relativeTimeRange": {
+          "from": 5400,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "max((max(last_over_time(omi_recording_purge_control{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",measure=\"safety\"}[90m])) > 0) or (time() >= (max(last_over_time(omi_recording_purge_control{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",measure=\"readback_deadline\"}[90m])) > 0)))",
+          "instant": true,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "type": "threshold",
+          "expression": "A",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  0
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "0s",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
+      "summary": "A proof failed, a mutation is uncertain or a required readback is overdue.",
+      "user_impact": "Recording erasure may be incomplete or outside the approved scope.",
+      "scope": "Controlled recording sweeps only. Missing observations cannot certify settlement.",
+      "verification": "Inspect the aggregate control status and compare it with the frozen approval and private receipts.",
+      "safe_next_action": "Page Release and privacy. Stop the epoch and reconcile every approved entry. Keep unresolved reservations blocked.",
+      "runbook": "backend/docs/runbooks/recording-purge-control.md"
+    },
+    "labels": {
+      "alert_identity": "omi-recording-purge-safety",
+      "component": "conversations-v3",
+      "impact": "product",
+      "severity": "warning",
+      "instatus_component": "speech-processing",
+      "tier": "page",
+      "audience": "human",
+      "owner": "omi-pipeline"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": []
+    }
+  },
+  {
+    "uid": "omi-recording-purge-debt",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Recording erasure",
+    "title": "Recording purge needs operational review",
+    "condition": "B",
+    "data": [
+      {
+        "refId": "A",
+        "relativeTimeRange": {
+          "from": 5400,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "max((max(last_over_time(omi_recording_purge_control{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",measure=\"failures\"}[90m])) > 0) or ((time() - max(last_over_time(omi_recording_purge_control{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",measure=\"heartbeat\"}[90m])) > 2700) and (max(last_over_time(omi_recording_purge_control{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",measure=\"stopped\"}[90m])) == 0)) or (time() > max(last_over_time(omi_recording_purge_control{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",measure=\"lease_until\"}[90m])) > 0) or (max(last_over_time(omi_recording_purge_control{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",measure=\"growth\"}[90m])) >= 10))",
+          "instant": true,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "type": "threshold",
+          "expression": "A",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  0
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "0s",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
+      "summary": "Execution failures, a stalled lease, stale observations or rising pending stock need review.",
+      "user_impact": "Recording erasure may be incomplete or outside the approved scope.",
+      "scope": "Controlled recording sweeps only. Missing observations cannot certify settlement.",
+      "verification": "Inspect the aggregate control status and compare it with the frozen approval and private receipts.",
+      "safe_next_action": "Operations should inspect the control, verify the scheduler revision and review capacity without increasing limits.",
+      "runbook": "backend/docs/runbooks/recording-purge-control.md"
+    },
+    "labels": {
+      "alert_identity": "omi-recording-purge-debt",
+      "component": "conversations-v3",
+      "impact": "product",
+      "severity": "warning",
+      "instatus_component": "speech-processing",
+      "tier": "page",
+      "audience": "human",
+      "owner": "omi-pipeline"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": []
+    }
+  },
+  {
+    "uid": "omi-recording-purge-absent",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Recording erasure",
+    "title": "Armed recording purge lacks a fresh heartbeat",
+    "condition": "B",
+    "data": [
+      {
+        "refId": "A",
+        "relativeTimeRange": {
+          "from": 93600,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "(max(last_over_time(omi_recording_purge_control{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",measure=\"armed_at\"}[26h])) > max(last_over_time(omi_recording_purge_control{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",measure=\"stopped_at\"}[26h]))) unless (max(last_over_time(omi_recording_purge_control{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\",measure=\"heartbeat\"}[45m])) > time() - 2700)",
+          "instant": true,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "refId": "B",
+          "type": "threshold",
+          "expression": "A",
+          "conditions": [
+            {
+              "evaluator": {
+                "type": "gt",
+                "params": [
+                  0
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "0s",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
+      "summary": "An armed recording purge has no heartbeat in the last 45 minutes.",
+      "user_impact": "Recording erasure may be incomplete or outside the approved scope.",
+      "scope": "Controlled recording sweeps only. Missing observations cannot certify settlement.",
+      "verification": "Inspect the aggregate control status and compare it with the frozen approval and private receipts.",
+      "safe_next_action": "Page Release and privacy. Stop the epoch and verify the scheduler and the durable control directly.",
+      "runbook": "backend/docs/runbooks/recording-purge-control.md"
+    },
+    "labels": {
+      "alert_identity": "omi-recording-purge-absent",
+      "component": "conversations-v3",
+      "impact": "product",
+      "severity": "warning",
+      "instatus_component": "speech-processing",
+      "tier": "page",
+      "audience": "human",
+      "owner": "omi-pipeline"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": []
     }
   }
 ]

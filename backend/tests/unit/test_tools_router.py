@@ -97,6 +97,7 @@ _SYS_MODULE_NAMES = [
     "database.redis_db",
     "database.auth",
     "database.conversation_markers",
+    "database.conversation_sources",
     "database.conversations",
     "database.users",
     "database.memories",
@@ -114,6 +115,7 @@ _SYS_MODULE_NAMES = [
     "utils.conversations.search",
     "utils.conversations.mcp_transcript_search",
     "utils.conversations.transcript_chunks",
+    "utils.conversations.search_disclosure",
     "utils.conversations.history_gate",
     "utils.conversations.transcript_for_llm",
     "utils.conversations.layer",
@@ -180,6 +182,9 @@ sys.modules["database.auth"].get_user_name = MagicMock(return_value="Test User")
 # Stub database packages
 _stub_package("database")
 markers = _stub_module("database.conversation_markers")
+sources = _stub_module("database.conversation_sources")
+sources.sources_to_check = lambda uid, ids, **kwargs: ids
+sources.withheld_sources = lambda *args, **kwargs: set()
 markers.BATCH_READ_SECONDS = 2
 markers.deleted_ids = lambda *args, **kwargs: set()
 # Let the real task source validator import the storage-neutral exception.
@@ -369,6 +374,7 @@ transcript_search_mod.merge_summary_and_transcript_ids = MagicMock(
 transcript_search_mod.search_chat_transcript_chunks = MagicMock(return_value=_ChatTranscriptSearch([], False))
 transcript_chunks_mod = _stub_module("utils.conversations.transcript_chunks")
 # The free-history gate has its own suite; here it hides nothing.
+_stub_module("utils.conversations.search_disclosure").cards = lambda _uid, rows, **kwargs: rows
 history_gate_mod = _stub_module("utils.conversations.history_gate")
 history_gate_mod.search_note = lambda _cutoff: ''
 history_gate_mod.apply = lambda _uid, rows: list(rows)
@@ -1669,7 +1675,7 @@ class TestErrorHandling:
         conversations_db.get_conversations.side_effect = Exception("Firestore unavailable")
         result = conversations_svc.get_conversations_text(uid="test-uid")
         assert "Error" in result
-        assert "Firestore unavailable" in result
+        assert "temporary failure" in result and "Firestore unavailable" not in result
         conversations_db.get_conversations.side_effect = None
 
     def test_search_conversations_vector_error(self):
@@ -1677,7 +1683,7 @@ class TestErrorHandling:
         vector_db.query_vectors.side_effect = Exception("Pinecone timeout")
         result = conversations_svc.search_conversations_text(uid="test-uid", query="test")
         assert "Error" in result
-        assert "Pinecone timeout" in result
+        assert "temporary failure" in result and "Pinecone timeout" not in result
         vector_db.query_vectors.side_effect = None
 
     def test_get_memories_db_error(self):

@@ -459,7 +459,7 @@ def test_historical_promotion_accepts_candidate_before_retiring_row(monkeypatch)
     assert events == ['accept', 'retire']
 
 
-def test_retired_migrate_and_restore_routes_are_inert(monkeypatch):
+def test_retired_conversation_migration_is_inert(monkeypatch):
     monkeypatch.setattr(
         staged_router.staged_tasks_db,
         'restore_legacy_conversation_items',
@@ -467,10 +467,3 @@ def test_retired_migrate_and_restore_routes_are_inert(monkeypatch):
     )
 
     assert staged_router.migrate_conversation_items(uid='user-1', limit=50, cursor=None)['restored'] == 0
-    assert staged_router.restore_legacy_conversation_items(uid='user-1', limit=50, cursor=None) == {
-        'status': 'ok',
-        'restored': 0,
-        'skipped_existing': 0,
-        'has_more': False,
-        'next_cursor': None,
-    }

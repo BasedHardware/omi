@@ -26,7 +26,7 @@ import 'package:omi/pages/onboarding/interactive_device_onboarding/steps/power_c
 import 'package:omi/pages/onboarding/interactive_device_onboarding/widgets/onboarding_intro_screen.dart';
 import 'package:omi/pages/onboarding/name/name_widget.dart';
 import 'package:omi/pages/onboarding/permissions/fresh_permissions_step.dart';
-import 'package:omi/pages/onboarding/permissions/onboarding_permissions_panel.dart';
+import 'package:omi/pages/onboarding/permissions/onboarding_permissions_source.dart';
 import 'package:omi/pages/onboarding/permissions/permission_priming_step.dart';
 import 'package:omi/pages/onboarding/primary_language/primary_language_widget.dart';
 import 'package:omi/pages/onboarding/variants/pocket/accessory_pairing_step.dart';
@@ -71,8 +71,6 @@ class _Permissions implements OnboardingPermissionsSource {
   final OmiPermissionStatus? after;
   final asked = <OnboardingPermission>[];
 
-  @override
-  List<OnboardingPermission> get permissions => OnboardingPermission.values;
   @override
   Future<OmiPermissionStatus> status(OnboardingPermission permission) async =>
       asked.contains(permission) ? after ?? now : now;

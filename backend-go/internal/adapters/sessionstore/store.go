@@ -33,6 +33,7 @@ type CopyLookup interface {
 
 // Store persists session and chunk state in Postgres.
 type Store struct {
+	RecordingReads   bool
 	HeldCopies       HeldCopier
 	RecordingFailure func() // non-nil enables shadow publication
 	ObserveDeletion  func(stage, outcome string)
@@ -99,8 +100,10 @@ type Store struct {
 	// project; nil everywhere else.
 	AfterFence func(ctx context.Context, handle string)
 	// claimTurns counts claims with backfill slots per route for aged turns.
-	turnMu     sync.Mutex
-	claimTurns map[session.Route]uint64
+	turnMu             sync.Mutex
+	claimTurns         map[session.Route]uint64
+	observeCohereLeft  func(CohereFallback, session.Route, int)
+	observeCohereAudio func(outcome string, seconds float64)
 }
 
 var _ session.Store = (*Store)(nil)
@@ -162,9 +165,9 @@ func (s *Store) checkSchema(ctx context.Context, db database, apply pgx.Tx) erro
 			if _, writeErr := apply.Exec(ctx, "INSERT INTO schema_sessionstore VALUES ($1,$2)", file.Name(), checksum); writeErr != nil {
 				return writeErr
 			}
-		case errors.Is(err, pgx.ErrNoRows) && file.Name() == "028_recording.sql":
+		case errors.Is(err, pgx.ErrNoRows) && (file.Name() == "028_recording.sql" || file.Name() == "029_owner_retry.sql" || file.Name() == "030_audio_age_cover.sql" || file.Name() == "031_cohere_route.sql"):
 			// Readiness of the live session log does not depend on the optional
-			// projection. Manual installation and checksum validation remain strict.
+			// projection, retry budget or Cohere lane. Manual installation and checksum validation remain strict.
 			continue
 		case err != nil:
 			return fmt.Errorf("session schema %s: %w", file.Name(), err)

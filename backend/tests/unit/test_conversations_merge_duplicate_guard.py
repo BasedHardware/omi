@@ -286,6 +286,7 @@ def merge_status(conv, monkeypatch):
         ('dead_letter', 'rolled_back', 'merge_lease_expired', 'rolled_back', 'rolled_back'),
         ('dead_letter', 'held', 'merge_deletion_unproven', 'held', 'held'),
         ('dead_letter', 'source_cleanup', 'merge_cleanup_exhausted', 'dead_letter', 'failed'),
+        ('cleanup_owed', 'source_cleanup', None, 'dead_letter', 'failed'),
     ],
 )
 def test_merge_status_returns_only_owner_visible_job_fields(merge_status, status, phase, code, state, outcome):
@@ -309,7 +310,7 @@ def test_merge_status_returns_only_owner_visible_job_fields(merge_status, status
     assert response.json() == {
         'job_id': 'merge-1',
         'state': state,
-        'terminal': status in ('completed', 'dead_letter'),
+        'terminal': status in ('completed', 'dead_letter', 'cleanup_owed'),
         'outcome': outcome,
         'failure_code': code,
         'source_conversation_ids': ['c2', 'c1'],

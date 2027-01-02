@@ -19,7 +19,7 @@ const cardKind = "developer_conversations"
 
 // Only the Developer card mask. No transcript, pictures, application output,
 // private speaker data, attachments or conversation-detail hydration.
-const cardFields = "recording id status discarded deleted dream_duplicate_of sync_merged_into sync_bridge_pending relevance_decision sync_relevance_user_kept has_photos starred folder_user_set created_at started_at finished_at arrival_at clock language is_locked data_protection_level user_title source structured geolocation folder_id home_hidden_reason pre_pairing_quarantined summary_blocked_reason home_transcription_pending_at home_transcription_deadline_at record_lane_owner record_projection_revision record_upload_failed finalization_status record_admitted_at home_transcription_queue_observed_at has_content episode_transcription_pending_at episode_transcription_deadline_at sync_content_revision server_batch_audio_received server_batch_audio_closed"
+const cardFields = "deleted_spans send_blocked_spans v3_recording_ids claims recording id status discarded deleted dream_duplicate_of sync_merged_into sync_bridge_pending relevance_decision sync_relevance_user_kept has_photos starred folder_user_set created_at started_at finished_at arrival_at clock language is_locked data_protection_level user_title source structured geolocation folder_id home_hidden_reason pre_pairing_quarantined summary_blocked_reason home_transcription_pending_at home_transcription_deadline_at record_lane_owner record_projection_revision record_upload_failed finalization_status record_admitted_at home_transcription_queue_observed_at has_content episode_transcription_pending_at episode_transcription_deadline_at sync_content_revision server_batch_audio_received server_batch_audio_closed"
 
 type cardPosition struct {
 	Stamp string `json:"ts"`
@@ -95,23 +95,27 @@ func (c cardCursor) encode(pos cardPosition) (string, error) {
 
 // CardProjection decides storage visibility before pagination. A nil visible
 // row still consumes a slot (locked and malformed records are filtered later).
-type CardProjection func(docstore.ScanRow, time.Time) (developer.Document, bool)
+type CardProjection = func(docstore.ScanRow) (developer.Document, bool, error)
 
 // FolderNames reads the existing ordered folder projection in the same snapshot.
 type FolderNames func(docstore.TenantReadTx) (map[string]string, error)
 
-// Cards binds the conversation and folder projections to one read-only snapshot.
-func (s *Store) Cards(project CardProjection, folders FolderNames, now func() time.Time) developer.CardPage {
+// Cards binds the conversation and folder projections to one read-only snapshot. marker is the
+// gate's deletion read (deletionmarkercache.Request): it is checked again after the snapshot,
+// before a page is returned. It reads Firestore if Redis shows a marker writer or cannot
+// answer; otherwise an answer is reused for at most Python's deletion_marker_cache TTL (30 s).
+func (s *Store) Cards(marker docstore.MarkerRead, project func(docstore.TenantReadTx, string, time.Time) CardProjection, folders FolderNames, now func() time.Time) developer.CardPage {
 	return func(ctx context.Context, call apix.Call, q developer.PageQuery) (developer.Page, error) {
-		scan, cursor, err := cardQuery(call.Tenant(), q)
+		uid := call.Tenant()
+		scan, cursor, err := cardQuery(uid, q)
 		if err != nil {
 			return developer.Page{}, err
 		}
 		var page developer.Page
 		at := now()
-		err = s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
+		err = s.docs.ReadTenantThenCheck(ctx, call, marker, func(tx docstore.TenantReadTx) error {
 			var e error
-			page, e = scanCards(tx, scan, cursor, q.Limit, project, at)
+			page, e = scanCards(tx, scan, cursor, q.Limit, project(tx, uid, at))
 			if e != nil {
 				return e
 			}
@@ -148,13 +152,12 @@ type cardWindow struct {
 	seen              int
 	limit             int
 	project           CardProjection
-	now               time.Time
 }
 
 // Stop at the lookahead without advancing past it. Under a long hidden
 // run resume at the last scanned position instead of claiming exhaustion.
-func scanCards(tx docstore.TenantReadTx, scan docstore.GroupScan, cursor cardCursor, limit int, project CardProjection, now time.Time) (developer.Page, error) {
-	w := cardWindow{limit: limit, project: project, now: now, page: developer.Page{Progress: &developer.PageProgress{}}}
+func scanCards(tx docstore.TenantReadTx, scan docstore.GroupScan, cursor cardCursor, limit int, project CardProjection) (developer.Page, error) {
+	w := cardWindow{limit: limit, project: project, page: developer.Page{Progress: &developer.PageProgress{}}}
 	for left := 500; left > 0; {
 		scan.Limit = min(left, limit+1-w.seen)
 		rows, err := tx.ScanChildren(nil, scan)
@@ -208,13 +211,16 @@ func (w *cardWindow) cards(tx docstore.TenantReadTx, rows []docstore.ScanRow) ([
 	var ids []string
 	var checked []int
 	for i, r := range rows {
-		body, visible := w.project(r, w.now)
+		body, visible, err := w.project(r)
+		if err != nil {
+			return nil, &apix.Error{Status: 503, Reason: developer.ReasonUnavailable, Detail: "Conversations temporarily unavailable"}
+		}
 		cards[i] = card{r, body, visible}
 		if visible {
 			ids, checked = append(ids, rowID(r.Path)), append(checked, i)
 		}
 	}
-	markers, err := tx.GetMany("deleted_conversations", ids)
+	markers, err := deletedCards(tx, ids)
 	if err != nil {
 		return nil, &apix.Error{Status: 503, Reason: developer.ReasonUnavailable, Detail: "Conversations temporarily unavailable"}
 	}
@@ -224,6 +230,22 @@ func (w *cardWindow) cards(tx docstore.TenantReadTx, rows []docstore.ScanRow) ([
 		}
 	}
 	return cards, nil
+}
+
+// deletedCards answers GetMany of the deletion markers, from ten ids at Python's cost
+// (conversation_markers.deleted_ids): one read proves an empty collection, and then queries
+// of 30 ids bill only the markers that exist.
+func deletedCards(tx docstore.TenantReadTx, ids []string) ([]docstore.Snapshot, error) {
+	const collection = "deleted_conversations"
+	if len(ids) < 10 {
+		return tx.GetMany(collection, ids)
+	}
+	fields := []string{"__name__"}
+	found, err := tx.ScanChildren(nil, docstore.GroupScan{Collection: collection, Fields: fields, Limit: 1})
+	if err != nil || len(found) == 0 {
+		return nil, err
+	}
+	return tx.GetMasked(collection, ids, fields)
 }
 
 func (w *cardWindow) consume(cards []card) bool {

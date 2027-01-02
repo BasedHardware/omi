@@ -107,7 +107,7 @@ class _VoiceReplyStepState extends State<VoiceReplyStep> with SingleTickerProvid
     _provider.selectVoiceResponseMode(mode);
     _preferences.voiceResponseMode = mode;
     (widget.onModeAnalytics ?? AnalyticsManager().voiceResponseModeChanged)(mode);
-    unawaited(OmiHaptics.selection());
+    unawaited(OmiHaptics.rigid());
   }
 
   Widget _freshPage(int mode) {
@@ -192,6 +192,7 @@ class _VoiceReplyStepState extends State<VoiceReplyStep> with SingleTickerProvid
           onPressed: widget.onComplete,
           expand: true,
           maxLines: null,
+          haptic: OmiHaptic.medium,
         ),
       ],
     );
@@ -280,6 +281,7 @@ class _VoiceReplyStepState extends State<VoiceReplyStep> with SingleTickerProvid
               label: context.l10n.deviceOnboardingContinue,
               onPressed: widget.onComplete,
               expand: true,
+              haptic: OmiHaptic.medium,
               labelStyle: OmiType.callout.copyWith(fontWeight: FontWeight.w600, fontFamily: 'Roboto'),
             ),
             const SizedBox(height: OmiSpacing.lg),

@@ -98,11 +98,10 @@ def test_default_on_call_sites_use_central_parser(monkeypatch, module, function,
 
 RECIPES = [
     ('audio-archive', 64, 'fraction', ':', False),
-    ('batch-pipeline-shadow', 32, 'fraction', ':', False),
     ('capture_shared_speech_v1', 64, 'fraction', ':', False),
     ('', 32, 'modulo', ':', False),  # demand processing
     ('dream-agent-paid', 32, 'modulo', ':', False),
-    ('listen_poll', 64, 'modulo', ':', False),  # Firestore lever name is the salt
+    ('disclosure_memo', 64, 'modulo', ':', False),  # Firestore lever name is the salt
     ('relevance-arm-v2', 64, 'fraction', '\0', True),
     ('live-demand', 64, 'fraction', ':', False),
     ('free-tier-cohort', 32, 'modulo', ':', False),

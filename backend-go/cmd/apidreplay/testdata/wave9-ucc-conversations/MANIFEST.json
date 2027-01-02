@@ -1,0 +1,48 @@
+{
+  "cases": [
+    {
+      "id": "wave9-ucc-conversations-count",
+      "sha256": "7f4dbe7cfd0f8073727659024a1d136a6c8e78ed7260947b9182bbeae5f7408c"
+    },
+    {
+      "id": "wave9-ucc-conversations-detail",
+      "sha256": "1ca3c93bff4be7d84e449a50131c5370006612846a6946a0315d4dfdbcb84309"
+    },
+    {
+      "id": "wave9-ucc-conversations-list",
+      "sha256": "30f9f28758bdce8221ed15a6a6c5db102ca1befca4ea50e3486c03a25af89c45"
+    },
+    {
+      "id": "wave9-ucc-conversations-noise",
+      "sha256": "d8d752e415bd550f01b16edaeee138f710b09baf6766e2be17d82dff8e5ebd6c"
+    },
+    {
+      "id": "wave9-ucc-conversations-photos",
+      "sha256": "1acefbdc9674877e393b77f510f07bcc3b2a24242d7be056a2d285a9d288def8"
+    },
+    {
+      "id": "wave9-ucc-conversations-recording",
+      "sha256": "9a75eb6a4f0c8d0458d7b90e9f9c85838014fc0b3e96b4ab11682fbf8e617371"
+    },
+    {
+      "id": "wave9-ucc-conversations-transcripts",
+      "sha256": "cf8ef9a06740ed6c6f820e3505e9c965e51d66fdd5d2ddca4885f34076d59255"
+    }
+  ],
+  "python": {
+    "commit": "6e2f484dad9b4eb4f868817b277a6d10835eb081",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/conversation_visibility_counts.py": "0b61ad4269370962ab46cd6d7d59fc82f8baca86231a6b6b3bc8912a0b18d5d4",
+    "backend/database/conversations.py": "559d03d5bd879010e442eaaf53d89ff2b2beb8da584c374737ff30183c7e8848",
+    "backend/database/hidden_noise_counts.py": "b8b0c24027108d60064b1fe8c77a52e350dda6c99ca0ebbd0fd4e39872e168a2",
+    "backend/models/conversation.py": "5b6fd8ac26f4e6094a9865121adacf65ef2ad39788fff952333e0526adfd5c96",
+    "backend/models/conversation_photo.py": "55c34e4708f402d5eb1b3f4b821e32ee39785ac01dbfd77966df9da3bf4f59d6",
+    "backend/models/transcript_segment.py": "daa07e06cd13dcc20a0059e8def867f453a00e593659a204b13df8f8311f3323",
+    "backend/routers/conversations.py": "974fba5688b759f7d90dbd4bf660f0afabdcf2f9c250b7646e3c050a70dd426d",
+    "backend/utils/other/storage.py": "a143c34d427360d8f57af50ae0614071ab78e378ad96429c5f5783962e9a5a56"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "wave9-ucc-conversations"
+}

@@ -28,7 +28,6 @@ from config.batch_pipeline_language import (
     go_session_language,
     guarded_unit_provider_enabled,
     profile_inherited_language,
-    unsupported_declaration_kept,
 )
 from config.batch_pipeline_vendor_overflow import (
     legacy_capacity_fallback_enabled,
@@ -39,7 +38,6 @@ from config.batch_pipeline_providers import provider_config
 from config.firestore_read_levers import lever_enabled
 from config.go_batch import byok_held_on_python, byok_sync_route_contains, session_log_configured
 from config.prerecorded_language import language_guard_enabled, language_class
-from config.reliability_experiments import enabled as experiment
 from config.policy.kill_switches import cloud_admission_enabled
 from config.request_clock import context_fields
 from config.stt_cap_dispatch import offline_enforcement_enabled
@@ -87,6 +85,7 @@ from utils.batch_pipeline.erased_receipt import batch_receipt_response
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from utils.batch_pipeline.go_session_intake import admit_session_upload
 from utils.batch_pipeline.intake_support import (
+    UnavailableBranch,
     next_unit,
     select_intake_route,
     source_decode_context,
@@ -504,7 +503,7 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
                 )
             )
         )
-        if status == 'completed' and experiment('batch_frame_outcomes', uid):
+        if status == 'completed':
             # Use the already-read units to mark text or empty frames on a copy.
             # Held, failed or unattributable units get no verdict.
             result = frame_outcomes.attach(result, intake, jobs)
@@ -530,13 +529,11 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
 
     status = store.run(read)
     if status is not None and '_coalescing_intake' in status:
-        if experiment('batch_frame_outcomes', uid):
-            # Experiment batch_frame_outcomes: a coalesced member stores its target's result as
-            # its own receipt. The target's verdicts span every member, so they stay out of it.
-            return member_status(
-                store, uid, status['_coalescing_intake'], partial(_status_without_frame_outcomes, poll=poll)
-            )
-        return member_status(store, uid, status['_coalescing_intake'], partial(durable_status, poll=poll))
+        # A coalesced member stores its target's result as its own receipt. The target's frame
+        # verdicts span every member, so they stay out of it.
+        return member_status(
+            store, uid, status['_coalescing_intake'], partial(_status_without_frame_outcomes, poll=poll)
+        )
     if spent_redrives:
         # Class 6 counter: same signal as the nightly scan, once per committed poll re-drive.
         from utils.backlog_metrics import record_transition
@@ -686,23 +683,19 @@ def _end_checkpoint_metadata(intake_context: dict | None) -> dict:
 async def _upload_languages(
     target: dict,
     user: dict,
-    uid: str,
     admission_language: str | None,
     sampled: bool,
     mode: LegacySyncMode,
     evidence: IntakeRouteEvidence | None,
 ) -> tuple[str, str, str | None] | None:
     """Resolve upload-level language and apply legacy eligibility before staging."""
-    # Experiment declared_unsupported_language_route: a multilingual-profile user's declared language that
-    # Parakeet cannot serve stays the declaration, so the route below is the vendor's from admission.
-    keep_unsupported = await unsupported_declaration_kept(target, user, uid)
-    language = declared_language(target, user, keep_unsupported)
+    language = declared_language(target, user)
     # Switch-off retains legacy sync's input; new custody inherits known
     # context. Previous batch receipts above always keep their original lane.
     prefs = user.get('transcription_preferences') or {}
     input_language = normalized_stt_language(user.get('language')) if prefs.get('single_language_mode') else 'multi'
     inherit = language_inheritance_enabled()
-    inherited = profile_inherited_language(target, user, inherit, keep_unsupported)
+    inherited = profile_inherited_language(target, user, inherit)
     if inherited:
         language = inherited
         if language_class(inherited) == 'supported':
@@ -1248,7 +1241,7 @@ async def accept_upload(
                     total_files=len(paths),
                     lane=lane,
                 )
-        upload_languages = await _upload_languages(target, user, uid, admission_language, sampled, mode, evidence)
+        upload_languages = await _upload_languages(target, user, admission_language, sampled, mode, evidence)
         if upload_languages is None:
             return None
         language, input_language, inherited = upload_languages
@@ -1401,7 +1394,7 @@ async def accept_upload(
             )
             per_file = source_reuse_eligible(decode_paths, decode_context)
             iterator = overlap.prepare(iterator)
-        # Experiment batch_frame_outcomes: the source frames each unit holds, kept for the status read.
+        # The source frames each unit holds, kept for the status read.
         frame_runs: dict[str, tuple] = {}
         receipt_group = upload_run(content_id, client_device_id, paths, intake_context)
 
@@ -1692,9 +1685,9 @@ async def accept_upload(
                     **({'release': release} if release else {}),
                     # When the server accepted this held file: its card is quiet if the words land over a day later.
                     **({'held_accepted_at': backfill.accepted_at} if backfill and backfill.accepted_at else {}),
-                    # Experiment batch_frame_outcomes: that mapping otherwise exists only inside the
-                    # encrypted staged audio, which the status route cannot read. Off, nothing is added.
-                    **frame_outcomes.intake_fields(uid, frame_runs),
+                    # Which source frames each unit holds: otherwise only inside the encrypted staged
+                    # audio, which the status route cannot read.
+                    **frame_outcomes.intake_runs(frame_runs),
                 },
                 enqueue=provider_enqueue(route, outbox, wakes) if enqueue_provider else None,
                 silent_results=silent_results,
@@ -2224,9 +2217,8 @@ def _expired_go_receipt(previous, repair_job_id) -> bool:
     return repair_job_id is None and previous.get('engine') == 'go' and previous.get('status') == 'go_session_receipt'
 
 
-def _python_intake_refused_code(previous, decode, conversation_id, target, routed) -> str | None:
-    # Go never adopts content a prior owner holds; held audio stays server-side.
-    # A helper keeps accept_upload under Pyright's code-flow complexity limit.
+def _python_intake_refused_code(previous, decode, conversation_id, target, routed) -> UnavailableBranch | None:
+    # Go never adopts prior content. Keep this decision outside accept_upload for Pyright's flow limit.
     if not (previous or decode is not None) or not python_intake_refused():
         return None
     if decode is not None:
@@ -2240,7 +2232,7 @@ def _python_intake_refused_code(previous, decode, conversation_id, target, route
     return 'python_intake_refused'
 
 
-def _python_intake_refusal(code: str = 'python_intake_refused') -> JSONResponse:
+def _python_intake_refusal(code: UnavailableBranch = 'python_intake_refused') -> JSONResponse:
     # Intentional (BATCH_PIPELINE_PYTHON_INTAKE_REFUSE): the rollout guard must not count it as an error.
     designed_refusal.mark_designed_refusal(code)
     return sync_unavailable_response(code)

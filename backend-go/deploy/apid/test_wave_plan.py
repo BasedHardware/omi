@@ -120,7 +120,7 @@ def test_wave_2e_moves_only_reads_and_adds_only_the_folders_and_memories_units()
     assert NAMES[-7:] == ["2E", "D1", "sync-upload", "mcp-hosted", "held-manifest", "mcp-read-post", "developer-cards"]  # appended in order: every earlier wave keeps its route-rule priority
     assert w["allowlist"] == [*before["allowlist"], "folders", "memories"]
     assert w["secretEnv"] == before["secretEnv"] and w["env"] == before["env"]
-    assert {r["method"] for r in w["routes"]} == {"GET"} and len(w["routes"]) == 25
+    assert {r["method"] for r in w["routes"]} == {"GET"} and len(w["routes"]) == 24
     # Templates are pathTemplateMatch (one segment); these Python GET literals (and 2B fallback
     # literals when 2B rolls back to 0) sit under them.
     assert [wave_plan.route_key(g) for g in w["guards"]] == [
@@ -195,7 +195,8 @@ def test_prod_values_load_held_manifest_and_mcp_hosted_after_sync_upload_at_weig
     cards = wave_plan.values("developer-cards")
     dream = {"name": "DREAM_AGENT_ELIGIBILITY", "value": "paid"}
     assert cards == {**expected, "allowlist": [*expected["allowlist"], "developer-cards"], "env": [dream, *expected["env"]]}
-    expected = cards
+    prod_flags = [{"name": name, "value": "true"} for name in ("GO_RECORDING_STATE_READS", "GO_OWNER_RETRY")]
+    expected = {**cards, "env": [*prod_flags, *cards["env"]]}
     values = yaml.safe_load((HERE / "values-prod.yaml").read_text())["canary"]
     assert {k: values[k] for k in ("allowlist", "secretEnv", "env")} == expected
     manifest = subprocess.check_output(["helm", "template", "dark", HERE, *PROD_INSTALL], text=True)
@@ -463,7 +464,7 @@ def test_waves_stage_independently(tmp_path):
     upload = subprocess.check_output(["helm", "template", "dark", HERE, *options], text=True)
     for name in set(NAMES) - set(PATH_NAMES):
         assert wave_plan.current_weight(live, name) == 0
-        with pytest.raises(ValueError, match="blocked route" if name == "developer-cards" else "cannot express"):
+        with pytest.raises(ValueError, match="cannot express"):
             wave_plan.plan(live, name, 0, 10, apid_timeout_seconds=130, apid_manifest=upload if name in ("sync-upload", "developer-cards") else None)
 
 
@@ -671,24 +672,23 @@ def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ce
 
 
 def test_a_wave_below_the_request_floor_needs_a_named_acceptance(tmp_path):
-    live = snapshot()
+    live = wave_plan.convert(snapshot())
     with pytest.raises(ValueError, match="accept-low-traffic"):
-        wave_plan.plan(live, "2D", 0, 10)
+        wave_plan.plan(live, "user-migration", 0, 10)
     with pytest.raises(ValueError, match="accept-low-traffic"):
-        wave_plan.plan(live, "2D", 0, 10, "  ")
-    assert wave_plan.current_weight(apply(live, wave_plan.plan(live, "2D", 0, 10, "David")), "2D") == 10
-    staged = snapshot(wave_plan.rule(wave_plan.wave("2D"), 10))
-    assert wave_plan.current_weight(apply(staged, wave_plan.plan(staged, "2D", 10, 0)), "2D") == 0  # inverse open
-    # The CLI, without the fixtures: refused on the floor, then planned once accepted (the real
-    # values-prod.yaml carries the boost since #28647), echoing who accepted for the receipt.
+        wave_plan.plan(live, "user-migration", 0, 10, "  ")
+    staged = apply(live, wave_plan.plan(live, "user-migration", 0, 10, "David"))
+    assert wave_plan.current_weight(staged, "user-migration") == 10
+    assert wave_plan.current_weight(apply(staged, wave_plan.plan(staged, "user-migration", 10, 0)), "user-migration") == 0  # inverse open
+    # Exercise the real CLI on a low-traffic wave that still has a Python inverse.
     (tmp_path / "map.json").write_text(json.dumps(live))
-    cli = [sys.executable, HERE / "wave_plan.py", "plan", tmp_path / "map.json", "--wave", "2D",
+    cli = [sys.executable, HERE / "wave_plan.py", "plan", tmp_path / "map.json", "--wave", "user-migration",
            "--from-weight", "0", "--to-weight", "10"]
     out = subprocess.run(cli, capture_output=True, text=True)
     assert out.returncode == 2 and "accept-low-traffic" in out.stderr
     out = subprocess.run([*cli, "--accept-low-traffic", "David"], capture_output=True, text=True)
     assert out.returncode == 0 and "low traffic accepted by: David" in out.stderr
-    assert wave_plan.current_weight(apply(live, json.loads(out.stdout)), "2D") == 10
+    assert wave_plan.current_weight(apply(live, json.loads(out.stdout)), "user-migration") == 10
 
 
 MCP_PATH = "/.well-known/oauth-authorization-server"
@@ -961,6 +961,9 @@ def test_cli(tmp_path):
     (tmp_path / "map.json").write_text(json.dumps(live))
     (tmp_path / "obs.json").write_text(json.dumps(observation()))
     apid, python = dumps()
+    for path in ("/v1/goals/{goal_id}", "/v1/goals/canonical/list", "/v2/chat-sessions/{session_id}",
+                 "/v1/daily-summaries/{summary_id}/shared", "/v1/action-items/shared/{token}"):
+        python.remove({"method": "GET", "path": path})
     (tmp_path / "apid.json").write_text(json.dumps(apid))
     (tmp_path / "py.json").write_text(json.dumps(python))
     cli = [sys.executable, HERE / "wave_plan.py"]
@@ -973,7 +976,7 @@ def test_cli(tmp_path):
     audit = run("audit", tmp_path / "apid.json", tmp_path / "py.json")
     assert sorted(audit.pop("path_rule_unsafe")) == sorted(MCP_PATH_WARNINGS)
     assert audit == {"clean": True, "problems": []}
-    python.remove({"method": "GET", "path": "/v1/static-map"})
+    python.remove({"method": "GET", "path": "/v1/health"})
     (tmp_path / "py.json").write_text(json.dumps(python))
     assert subprocess.run([*cli, "audit", tmp_path / "apid.json", tmp_path / "py.json"], capture_output=True).returncode == 1
     assert subprocess.run([*cli, "plan", tmp_path / "map.json", "--wave", "2A", "--from-weight", "0", "--to-weight", "100"],
@@ -1454,7 +1457,7 @@ def test_sync_upload_requires_pinned_env_and_exact_writes(tmp_path):
 
 # --- Graduated routes: the Python handler is deleted -----------------------------------------
 
-@pytest.mark.parametrize("name", ["2A", "2B", "2C", "receipts-wait", "2E"])
+@pytest.mark.parametrize("name", ["2A", "2B", "2C", "2D", "receipts-wait", "2E", "held-manifest"])
 def test_a_wave_with_a_graduated_route_never_goes_below_100(name):
     w = wave_plan.wave(name)
     assert wave_plan.graduated(w)
@@ -1469,7 +1472,9 @@ def test_a_wave_with_a_graduated_route_never_goes_below_100(name):
 
 
 def test_a_wave_without_graduated_routes_keeps_its_inverse():
-    w = wave_plan.wave("2D")
+    w = wave_plan.wave("P1")
     assert not wave_plan.graduated(w)
-    live = snapshot(wave_plan.rule(w, 100))
-    assert wave_plan.current_weight(apply(live, wave_plan.plan(live, "2D", 100, 0)), "2D") == 0
+    live = wave_plan.convert(snapshot())
+    for frm, to in ((0, 10), (10, 100), (100, 0)):
+        live = apply(live, wave_plan.plan(live, w["name"], frm, to))
+        assert wave_plan.current_weight(live, w["name"]) == to

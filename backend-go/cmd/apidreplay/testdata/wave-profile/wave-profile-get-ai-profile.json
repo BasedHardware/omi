@@ -1,0 +1,139 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-three": {
+        "fields": {
+          "ai_user_profile": {
+            "mapValue": {
+              "fields": {
+                "generated_at": {
+                  "stringValue": "2026-01-02T03:00:00Z"
+                },
+                "profile_text": {
+                  "stringValue": "Enjoys hiking"
+                },
+                "refreshed_at": {
+                  "stringValue": "2026-01-02T03:00:00Z"
+                },
+                "source": {
+                  "stringValue": "user_edit"
+                }
+              }
+            }
+          },
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-three"
+          }
+        }
+      },
+      "users/uid-test-two": {
+        "fields": {
+          "ai_user_profile": {
+            "mapValue": {
+              "fields": {
+                "generated_at": {
+                  "stringValue": "2026-01-02T03:00:00Z"
+                },
+                "profile_text": {
+                  "stringValue": "Enjoys hiking"
+                },
+                "refreshed_at": {
+                  "stringValue": "2026-01-02T03:00:00Z"
+                },
+                "source": {
+                  "stringValue": "user_edit"
+                }
+              }
+            }
+          },
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-two"
+          }
+        }
+      },
+      "users/uid-test-w1": {
+        "fields": {
+          "ai_user_profile": {
+            "mapValue": {
+              "fields": {
+                "generated_at": {
+                  "stringValue": "2026-01-02T03:00:00Z"
+                },
+                "profile_text": {
+                  "stringValue": "Enjoys hiking"
+                },
+                "refreshed_at": {
+                  "stringValue": "2026-01-02T03:00:00Z"
+                },
+                "source": {
+                  "stringValue": "user_edit"
+                }
+              }
+            }
+          },
+          "language": {
+            "stringValue": "es"
+          },
+          "name": {
+            "stringValue": "uid-test-w1"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "wave-profile-get-ai-profile",
+  "normalize": [],
+  "python": {
+    "commit": "a27b176a4c5ddafddbb0b1fad3e4fe752139f668",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "wave-profile.get"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "data_sources_used": null,
+      "generated_at": "2026-01-02T03:00:00Z",
+      "profile_text": "Enjoys hiking",
+      "refreshed_at": "2026-01-02T03:00:00Z",
+      "source": "user_edit"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "wave-profile",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/users/ai-profile",
+    "query": []
+  }
+}

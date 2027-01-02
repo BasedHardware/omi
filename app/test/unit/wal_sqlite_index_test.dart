@@ -23,6 +23,7 @@ import 'package:omi/services/wals/wal_sqlite_store.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import 'package:omi/utils/wal_index_journal.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqlite3/sqlite3.dart' show sqlite3;
 
 class _Listener implements IWalSyncListener {
   @override
@@ -675,6 +676,39 @@ void main() {
       receipt = File('${LiveWalReceipt.directory(dir).path}/$name.json');
       receiptBytes = await receipt.readAsBytes();
     }
+
+    test('keyed projections preserve order and never grant release from a partial scan', () async {
+      await seedReceiptRow();
+      final rows = [wal, _row(42), _row(3, owner: 'other')];
+      writeIndex('wals.json', rows);
+      await boot();
+      custodyLookupOverride = true;
+      final db = sqlite3.open(sqlite());
+      addTearDown(db.dispose);
+      final stored = db.select('SELECT row_key, payload_json FROM wals ORDER BY seq');
+      final keys = stored.map((r) => r['row_key']).toList();
+      expect(keys, hasLength(3));
+      final snapshot = walSqliteProjectionsSync(sqlite());
+      expect(snapshot.keys, keys);
+      expect(snapshot.rows.map((r) => r.custody?.custodyPath), rows.map((w) => w.filePath));
+
+      void replaceMiddle(String payload) =>
+          db.execute('UPDATE wals SET payload_json=? WHERE row_key=?', [payload, keys[1]]);
+      replaceMiddle('{');
+      final seen = <String>[];
+      expect(() => store((s) => s.visitKeyedRows((key, _) => seen.add(key))), throwsFormatException);
+      expect(seen, [keys.first], reason: 'the first row is consumed before the second is decoded');
+      expect(() => walSqliteProjectionsSync(sqlite()), throwsFormatException);
+      final custody = PendantRingCustody();
+      final incomplete = await custody.createReadValidator();
+      expect(await incomplete(ref), isFalse, reason: 'even the valid first file must stay on the pendant');
+      expect(await receipt.readAsBytes(), receiptBytes);
+
+      replaceMiddle(stored[1]['payload_json'] as String);
+      final complete = await custody.createReadValidator();
+      expect(await complete(ref), isTrue, reason: 'the same proof passes after a complete scan');
+      expect(await incomplete(ref), isFalse);
+    });
 
     test('receipt retirement and pendant custody read SQLite, never the stale JSON', () async {
       await seedReceiptRow();

@@ -1,0 +1,12 @@
+{
+  "open": "",
+  "sealed": "transcribing",
+  "transcribing": "transcribing",
+  "held": "transcribing",
+  "words_saved": "writing_notes",
+  "visible": "ready",
+  "silent": "noise",
+  "no_audio": "noise",
+  "failed": "failed",
+  "erased": ""
+}

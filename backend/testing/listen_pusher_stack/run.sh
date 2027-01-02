@@ -40,16 +40,15 @@ if [[ "${1:-}" == "--lifecycle-only" ]]; then
   shift
 fi
 runner_args=""
-lifecycle_args=""
-lifecycle_state=""
+caller_state=""
 next_is_state=false
 for argument in "$@"; do
   if [[ "$next_is_state" == true ]]; then
-    lifecycle_state="$argument"
+    caller_state="$argument"
     next_is_state=false
     printf -v escaped_argument ' %q' "$attempt_state_token"
   elif [[ "$argument" == --state-dir=* ]]; then
-    lifecycle_state="${argument#--state-dir=}"
+    caller_state="${argument#--state-dir=}"
     printf -v escaped_argument ' %q' "--state-dir=$attempt_state_token"
   else
     printf -v escaped_argument ' %q' "$argument"
@@ -57,16 +56,12 @@ for argument in "$@"; do
   runner_args+="$escaped_argument"
   if [[ "$argument" == --state-dir ]]; then
     next_is_state=true
-  elif [[ "$argument" == --keep ]]; then
-    lifecycle_args+=" --keep"
   fi
 done
-if [[ -n "$lifecycle_state" ]]; then
-  printf -v escaped_state ' %q' "$attempt_state_token/lifecycle-sim"
-  lifecycle_args+=" --state-dir$escaped_state"
-fi
 
-runner_command="PYTHONPATH=backend backend/.venv/bin/python -m testing.listen_pusher_stack.run${runner_args} && PYTHONPATH=backend backend/.venv/bin/python -m pytest backend/tests/unit/test_stale_processing_emulator_concurrency.py -v && PYTHONPATH=backend backend/.venv/bin/python -m testing.lifecycle_sim.run${lifecycle_args} --extra-test-module testing/lifecycle_properties/test_properties.py"
+# The lifecycle scenarios and properties run in the required Backend emulator
+# proofs (run-emulator-proofs.sh), so this gauntlet does not repeat them.
+runner_command="PYTHONPATH=backend backend/.venv/bin/python -m testing.listen_pusher_stack.run${runner_args} && PYTHONPATH=backend backend/.venv/bin/python -m pytest backend/tests/unit/test_stale_processing_emulator_concurrency.py -v"
 lifecycle_command="PYTHONPATH=backend backend/.venv/bin/python -m testing.lifecycle_sim.run${runner_args}"
 
 # Firebase needs a concrete loopback port and can only bind it after this script
@@ -80,8 +75,8 @@ emulator_args=(
   --max-total-seconds "${OMI_STACK_EMULATOR_MAX_TOTAL_SECONDS:-900}"
   --readiness-timeout "${OMI_STACK_EMULATOR_READINESS_TIMEOUT:-120}"
 )
-if [[ -n "$lifecycle_state" ]]; then
-  emulator_args+=(--log-dir "$lifecycle_state/emulator" --state-dir "$lifecycle_state")
+if [[ -n "$caller_state" ]]; then
+  emulator_args+=(--log-dir "$caller_state/emulator" --state-dir "$caller_state")
 fi
 
 if [[ "$lifecycle_only" == true ]]; then

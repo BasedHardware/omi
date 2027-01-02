@@ -7,6 +7,7 @@ from enum import Enum, auto
 class FundingReason(Enum):
     PAID = auto()
     TRIAL = auto()
+    PAID_RENEWAL_GRACE = auto()
     ONE_TIME_DECLINED_TRIAL_GRACE = auto()
     FIRST_PAIRING_WINDOW = auto()
     BYOK = auto()
@@ -54,6 +55,7 @@ class Facts:
     byok: bool = False
     active: bool = True
     paid: bool = False
+    paid_renewal_grace: bool = False
     trialing: bool = False
     grace: Grace | None = None
     first_paired_at: int | None = None
@@ -83,6 +85,8 @@ def admit_cloud(facts: Facts) -> AdmitCloud | RefuseKeepOnDevice:
         return RefuseKeepOnDevice(RefuseReason.INACTIVE)
     if facts.paid:
         return AdmitCloud(FundingReason.TRIAL if facts.trialing else FundingReason.PAID)
+    if facts.paid_renewal_grace:
+        return AdmitCloud(FundingReason.PAID_RENEWAL_GRACE)
     if first_pairing_window_live(facts.first_paired_at, facts.now):
         return AdmitCloud(FundingReason.FIRST_PAIRING_WINDOW)
     grace = facts.grace
