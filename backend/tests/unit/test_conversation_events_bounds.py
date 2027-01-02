@@ -160,9 +160,13 @@ def router():
     v3_fence = ModuleType("database.conversations_v3_fence")
     v3_fence.ProcessingPersistenceFenced = type("ProcessingPersistenceFenced", (RuntimeError,), {})
 
+    transcript_pointer = ModuleType("database.transcript_pointer")
+    transcript_pointer.MultipartTranscriptUnreadable = type("MultipartTranscriptUnreadable", (RuntimeError,), {})
+
     gateway_error_contract = ModuleType("utils.llm.gateway_error_contract")
     gateway_error_contract.BYOK_INVALID_KEY_ERROR_DETAIL = {"code": "byok_invalid_key"}
     gateway_error_contract.BYOK_QUOTA_ERROR_DETAIL = {"code": "byok_quota"}
+    gateway_error_contract.BYOK_RATE_LIMIT_ERROR_DETAIL = {"code": "byok_rate_limit"}
     gateway_error_contract.RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL = {
         "code": "conversation_processing_retryable"
     }
@@ -188,6 +192,8 @@ def router():
         "database._client": client_mod,
         "database.account_deletion_marker": deletion_marker,
         "database.conversations_v3_fence": v3_fence,
+        "database.transcript_pointer": transcript_pointer,
+        "database.firestore_transaction_retry": _pkg("database.firestore_transaction_retry"),
         "database.legal_holds": legal_holds,
         "database.conversations": _pkg("database.conversations"),
         "database.conversation_scan": _pkg("database.conversation_scan"),
@@ -252,6 +258,8 @@ def router():
         "utils.llm": _pkg("utils.llm"),
         "utils.llm.conversation_processing": _pkg("utils.llm.conversation_processing"),
         "utils.llm.gateway_error_contract": gateway_error_contract,
+        "utils.llm.output_language": _pkg("utils.llm.output_language"),
+        "utils.sync.playback_index_demand": _pkg("utils.sync.playback_index_demand"),
         "utils.speaker_identification": _pkg("utils.speaker_identification"),
         "utils.speaker_tag_prompts.service": _pkg("utils.speaker_tag_prompts.service"),
         "utils.subscription": _pkg("utils.subscription"),

@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from tests.unit.fixtures.byok_quota_errors import openrouter_credits_exhausted
+from tests.unit.fixtures.byok_quota_errors import gateway_rate_limited, openrouter_credits_exhausted
 from tests.unit.fixtures.gemini_errors import gemini_permission_denied
 
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-fake-for-unit-tests')
@@ -98,6 +98,12 @@ def test_classify_byok_llm_error_insufficient_quota():
     from utils.llm.byok_errors import classify_byok_llm_error
 
     assert classify_byok_llm_error(_HTTPError("insufficient_quota", 429)) == 'quota'
+
+
+def test_gateway_rate_limit_does_not_trigger_quota_notification():
+    from utils.llm.byok_errors import classify_byok_llm_error
+
+    assert classify_byok_llm_error(gateway_rate_limited()) is None
 
 
 def test_classify_byok_llm_error_ignores_transient_rate_limit():

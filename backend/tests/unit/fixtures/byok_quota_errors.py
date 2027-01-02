@@ -1,4 +1,4 @@
-"""OpenRouter and gateway credit failures as surfaced by the OpenAI SDK."""
+"""OpenRouter and gateway credit and rate-limit failures as surfaced by the OpenAI SDK."""
 
 import httpx
 import openai
@@ -23,4 +23,10 @@ def openrouter_credits_exhausted(status_code: int = 402) -> openai.APIStatusErro
 def gateway_quota_exhausted() -> openai.APIStatusError:
     return _quota_error(
         'https://gateway.test/v1/chat/completions', 429, code='credential_failure', failure_class='byok_quota'
+    )
+
+
+def gateway_rate_limited() -> openai.APIStatusError:
+    return _quota_error(
+        'https://gateway.test/v1/chat/completions', 429, code='credential_failure', failure_class='byok_rate_limit'
     )

@@ -8,7 +8,11 @@ from types import SimpleNamespace
 import pytest
 
 from database import users as users_db
-from tests.unit.fixtures.byok_quota_errors import gateway_quota_exhausted, openrouter_credits_exhausted
+from tests.unit.fixtures.byok_quota_errors import (
+    gateway_quota_exhausted,
+    gateway_rate_limited,
+    openrouter_credits_exhausted,
+)
 from tests.unit.fixtures.gemini_errors import gemini_permission_denied
 from utils.byok import set_byok_keys, set_byok_uid, set_validated_byok_keys
 from utils.llm import conversation_topic
@@ -158,14 +162,15 @@ def test_gemini_byok_rejection_surfaces_typed_failure(monkeypatch):
 
 @pytest.mark.parametrize('validated', [True, False], ids=['validated', 'unvalidated'])
 @pytest.mark.parametrize(
-    ('provider', 'error_factory'),
+    ('provider', 'error_factory', 'expected_error'),
     [
-        pytest.param('openrouter', openrouter_credits_exhausted, id='openrouter-402'),
-        pytest.param('openrouter', lambda: openrouter_credits_exhausted(429), id='openrouter-429'),
-        pytest.param('openai', gateway_quota_exhausted, id='gateway-429'),
+        ('openrouter', openrouter_credits_exhausted, conversation_topic.ConversationTopicByokQuotaError),
+        ('openrouter', lambda: openrouter_credits_exhausted(429), conversation_topic.ConversationTopicByokQuotaError),
+        ('openai', gateway_quota_exhausted, conversation_topic.ConversationTopicByokQuotaError),
+        ('openai', gateway_rate_limited, conversation_topic.ConversationTopicByokRateLimitError),
     ],
 )
-def test_topic_quota_requires_validated_key(monkeypatch, validated, provider, error_factory):
+def test_topic_account_failure_requires_validated_key(monkeypatch, validated, provider, error_factory, expected_error):
     def reject(_prompt, *, config):
         raise error_factory()
 
@@ -178,7 +183,7 @@ def test_topic_quota_requires_validated_key(monkeypatch, validated, provider, er
         set_byok_keys(keys)
     try:
         if validated:
-            with pytest.raises(conversation_topic.ConversationTopicByokQuotaError):
+            with pytest.raises(expected_error):
                 conversation_topic.generate_conversation_topic('uid', transcript)
         else:
             assert conversation_topic.generate_conversation_topic('uid', transcript) is None

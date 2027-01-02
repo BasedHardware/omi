@@ -11,6 +11,7 @@ from config.output_language import episode_output_language_pinned
 from utils.llm.byok_errors import CONVERSATION_TOPIC_TAG
 from utils.llm.gateway_error_contract import (
     BYOK_QUOTA_FAILURE_CLASS,
+    BYOK_RATE_LIMIT_FAILURE_CLASS,
     classify_conversation_topic_byok_failure,
     log_byok_provider_failure,
 )
@@ -48,6 +49,10 @@ class ConversationTopicByokInvalidKeyError(Exception):
     """The caller's provider account rejected the key used to generate the topic."""
 
 
+class ConversationTopicByokRateLimitError(Exception):
+    """The gateway reported a rate limit on the caller's key."""
+
+
 class ConversationTopicByokQuotaError(Exception):
     """OpenRouter or the gateway reported exhausted quota on the caller's key."""
 
@@ -78,6 +83,7 @@ def generate_conversation_topic(
     Returns an empty topic for an empty transcript. Raises
     ``ConversationTopicByokInvalidKeyError`` for a classified Gemini BYOK key rejection
     or ``ConversationTopicByokQuotaError`` for OpenRouter or gateway BYOK quota failures.
+    Gateway BYOK rate limits raise ``ConversationTopicByokRateLimitError``.
     Returns ``None`` for other model-call failures or when parsing fails.
     """
     language_pin_enabled = episode_output_language_pinned()
@@ -121,6 +127,8 @@ def generate_conversation_topic(
         failure = classify_conversation_topic_byok_failure(error)
         if failure:
             log_byok_provider_failure(failure, route=CONVERSATION_TOPIC_TAG)
+            if failure.failure_class == BYOK_RATE_LIMIT_FAILURE_CLASS:
+                raise ConversationTopicByokRateLimitError() from None
             if failure.failure_class == BYOK_QUOTA_FAILURE_CLASS:
                 raise ConversationTopicByokQuotaError() from None
             raise ConversationTopicByokInvalidKeyError() from None
