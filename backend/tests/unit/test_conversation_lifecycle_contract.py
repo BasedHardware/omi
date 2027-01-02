@@ -6,6 +6,7 @@ import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any
 from unittest.mock import Mock
 
@@ -268,6 +269,36 @@ def test_rollback_processing_admission_respects_discard(lifecycle_store):
 
     assert lifecycle_service.rollback_processing_admission('uid', 'conversation') is False
     assert lifecycle_store.conversation('uid', 'conversation')['status'] == ConversationStatus.processing.value
+
+
+def test_rollback_desktop_processing_restores_its_quiet_check(lifecycle_store):
+    from database.quiet_check_retirement import quiet_check_id
+
+    job_path = ('conversation_finalization_jobs', quiet_check_id('uid', 'conversation'))
+    lifecycle_store.put_conversation(
+        'uid',
+        'conversation',
+        status=ConversationStatus.processing.value,
+        discarded=False,
+        source='desktop',
+    )
+    lifecycle_store.documents[job_path] = {
+        'kind': 'listen_quiet_check',
+        'status': 'quiet_done',
+        'uid': 'uid',
+        'conversation_id': 'conversation',
+        'dispatch_generation': 3,
+        'expires_at': datetime(2027, 1, 2, tzinfo=timezone.utc),
+    }
+
+    assert lifecycle_service.rollback_processing_admission('uid', 'conversation') is True
+    assert lifecycle_store.conversation('uid', 'conversation')['status'] == ConversationStatus.in_progress.value
+    job = lifecycle_store.documents[job_path]
+    assert job['status'] == 'waiting_quiet'
+    assert job['dispatch_generation'] == 4
+    assert isinstance(job['due_at'], datetime)
+    assert isinstance(job['reconcile_after_at'], datetime)
+    assert isinstance(job['updated_at'], datetime)
 
 
 def test_a_discard_does_not_fence_a_processing_result_or_completion(lifecycle_store):

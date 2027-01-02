@@ -2090,6 +2090,7 @@ FIELD_SITES = {
         ('_evaluate_quiet_check.evaluate', 'status', "'done'", ('reason', 'status')),
         ('_evaluate_quiet_check.evaluate', 'status', "'done'", ('reason', 'status')),
         ('_evaluate_quiet_check.evaluate', 'status', "'done'", ('status',)),
+        ('_evaluate_quiet_check.evaluate', 'status', "'repair'", ('exit', 'reason', 'status')),
         ('_evaluate_quiet_check.evaluate', 'status', "'stale'", ('status',)),
         ('_evaluate_quiet_check.evaluate', 'status', "'stale'", ('status',)),
         (

@@ -15,6 +15,9 @@ from utils.observability.fallback import record_fallback
 logger = logging.getLogger(__name__)
 
 
+QUIET_SOURCES = frozenset({'omi', 'phone', 'desktop'})
+
+
 def quiet_check_id(uid: str, conversation_id: str) -> str:
     return 'quiet-' + sha256(f'{uid}\0{conversation_id}'.encode()).hexdigest()
 
@@ -71,7 +74,7 @@ def restore_quiet_check_in_transaction(
     """
     if (
         conversation.get('status') != 'in_progress'
-        or conversation.get('source') not in {'omi', 'phone'}
+        or conversation.get('source') not in QUIET_SOURCES
         or any(
             conversation.get(key)
             for key in ('deleted', 'discarded', 'is_locked', 'sync_merged_into', 'finalization_job_id')
