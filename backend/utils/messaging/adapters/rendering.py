@@ -19,7 +19,10 @@ CITATIONS = re.compile(CITATION_PATTERN)
 # Removing "details [3]." must not leave "details ." behind.
 _CITATIONS_WITH_SPACE = re.compile(r'[ \t\u00a0]*+(?:' + CITATION_PATTERN + ')')
 _MARKDOWN_LINK = re.compile(r'\[([^\]\n]*)\]\(([^)\n]*)\)')
-_UNSAFE_SCHEME = re.compile(r'(?i)(?:javascript|data|vbscript|file)\s*:[^\s<>()]*|\bhttp(?!s)\s*:[^\s<>()]*')
+# "Profile: designer" and "**Data:** 5" are words: a link starts a word and goes on after the colon.
+_UNSAFE_SCHEME = re.compile(
+    r'(?i)(?<![a-z0-9])(?:javascript|data|vbscript|file|http)\s*:(?![*_~`|"\')\]]*(?:\s++(?!//)|$))[^\s<>()]*'
+)
 _BUTTON_LABEL_LIMIT = 30
 
 
