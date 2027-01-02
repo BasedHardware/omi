@@ -165,7 +165,7 @@ func seedAppKeys(t *testing.T, rdb *redisx.Client, uid string, c parityCase) []s
 	case strings.HasPrefix(c.ID, "app-summary-"):
 		globalKeys = []string{seedAppSummary(t, rdb, c)}
 	case strings.HasPrefix(c.ID, "app-removal-"):
-		globalKeys = reserveCatalogKeys(t, rdb)
+		globalKeys = reserveAppKeys(t, rdb, catalogKeys())
 	case strings.HasPrefix(c.ID, "app-notification-") || strings.HasPrefix(c.ID, "app-tasks-"):
 		globalKeys = reserveAppKeys(t, rdb, []string{"apps:projection:v2:consumer"})
 	case strings.HasPrefix(c.ID, "app-reauthorize-"):

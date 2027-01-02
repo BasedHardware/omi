@@ -8,6 +8,7 @@ import (
 )
 
 func TestPromotionPassesUnreadableFinishes(t *testing.T) {
+	t.Parallel()
 	f := openRecordFixture(t, nil)
 	ctx := t.Context()
 	if _, err := f.pool.Exec(ctx, `INSERT INTO queue_tenants(uid) VALUES ('owner');

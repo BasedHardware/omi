@@ -6,6 +6,7 @@ import (
 )
 
 func TestCoverDueWalksEveryOwnerInPages(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	admitRecording(t, f.Store, "neighbour", 1000, 40)
 	admitRecording(t, f.Store, "owner", 1000, 40)
@@ -26,6 +27,7 @@ func TestCoverDueWalksEveryOwnerInPages(t *testing.T) {
 
 // Fair use reads fresh speech as today's, and a release can hold days of it.
 func TestReleasedSpeechIsNotCountedAsFresh(t *testing.T) {
+	t.Parallel()
 	for _, expired := range []bool{false, true} {
 		f := newCoverFixture(t)
 		admitRecording(t, f.Store, "owner", 1000, 40)
@@ -45,6 +47,7 @@ func TestReleasedSpeechIsNotCountedAsFresh(t *testing.T) {
 }
 
 func TestCoverDueListsOwnersAtRiskOldestAudioFirst(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	admitRecording(t, f.Store, "owner", 1000, 40)
 	admitRecording(t, f.Store, "neighbour", 1000, 40)

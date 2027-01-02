@@ -386,10 +386,6 @@ def _preamble() -> list[str]:
         "   `update_channel` was measured unreliable (person-side channel null or",
         "   `stable` for most Beta installs). Bundle identity is the authority.",
         "",
-        "`BetaDogfoodRollout` is the shared client shape: non-production requires an",
-        "explicit `OMI_FORCE_*=1` (except where noted), Beta is on unless the kill is",
-        "true, stable is on only when the enable flag is true.",
-        "",
     ]
 
 

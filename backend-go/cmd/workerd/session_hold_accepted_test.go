@@ -18,6 +18,7 @@ import (
 
 // The request header says when the server first accepted held audio. The body may not, and other audio has no such time.
 func TestHeldAudioAdmissionKeepsWhenItWasAccepted(t *testing.T) {
+	t.Parallel()
 	store, privacy, pool, q := openSessionHTTPTestStores(t)
 	now := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
 	db := docstoretest.Open(t)

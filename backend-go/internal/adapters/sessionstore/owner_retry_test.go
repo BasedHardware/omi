@@ -20,6 +20,7 @@ func (c *retryCounter) RecordingState(context.Context, queue.Admitting, session.
 }
 
 func TestOwnerRetried(t *testing.T) {
+	t.Parallel()
 	f := newCoverFixture(t)
 	ctx := t.Context()
 	f.ReadDeletion = func(context.Context, docstore.Live, []docstore.DeletionBinding) (bool, error) { return false, nil }

@@ -13,6 +13,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
+// The tests here and the others with transcripts large enough for parts run serially: a publication
+// has 4 seconds, which several of them at once can use up in a busy emulator.
 func TestNativePublicationIntoParts(t *testing.T) {
 	f := openRecordFixture(t, nil)
 	ctx := t.Context()

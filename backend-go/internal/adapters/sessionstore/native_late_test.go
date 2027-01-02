@@ -6,6 +6,7 @@ import (
 )
 
 func TestLateRecordingWordsReopenNotes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		result   string
@@ -18,6 +19,7 @@ func TestLateRecordingWordsReopenNotes(t *testing.T) {
 		{"replay", `{"words":[{"word":"old"}]}`, 1, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			b := newLateBench(t)
 			b.exec("INSERT INTO session_record_retention(uid,conversation_id,blocked) VALUES ('owner','cid',false)")
 			b.exec("UPDATE sessions SET kind='native_record',target_conversation_id='cid'")
@@ -40,6 +42,7 @@ func TestLateRecordingWordsReopenNotes(t *testing.T) {
 
 // A recording without a word has nothing to write notes from. It must still close, or its epoch never seals.
 func TestSilentRecordingSettlesItsNotes(t *testing.T) {
+	t.Parallel()
 	b := newLateBench(t)
 	b.exec("INSERT INTO session_record_retention(uid,conversation_id,blocked) VALUES ('owner','cid',false)")
 	b.exec(`UPDATE sessions SET kind='native_record',target_conversation_id='cid',summary_at=NULL,finished_at=now(),

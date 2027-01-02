@@ -133,7 +133,7 @@ func TestEraseGrantRejectsExpiredOrStaleClaim(t *testing.T) {
 
 func TestEraseEndpointCommitsTenantFence(t *testing.T) {
 	t.Parallel()
-	h := queuetest.Open(t, queuetest.Policy(), testKind())
+	h := queuetest.OpenCopy(t, queueSchema, queuetest.Policy(), testKind())
 	eraser, ok := any(h.Store).(queueOnlyEraser)
 	if !ok {
 		t.Skip("requires Lane B queue routine (#25825)")

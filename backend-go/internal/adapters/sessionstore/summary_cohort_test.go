@@ -13,6 +13,7 @@ import (
 )
 
 func TestSummaryCohortSurvivesReopenAndRestart(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	s.SummaryRevision = "first"
@@ -87,6 +88,7 @@ func TestSummaryCohortSurvivesReopenAndRestart(t *testing.T) {
 }
 
 func TestSummaryCohortLeavesLateBudgetIntact(t *testing.T) {
+	t.Parallel()
 	b := newLateBench(t)
 	b.s.SummaryRevision = "first"
 	b.exec("UPDATE sessions SET summary_at=NULL")
@@ -120,6 +122,7 @@ func TestSummaryCohortLeavesLateBudgetIntact(t *testing.T) {
 }
 
 func TestSummaryCohortReadback(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	ctx := t.Context()
 	query, err := os.ReadFile("summary_cohort.sql")
@@ -200,6 +203,7 @@ func TestSummaryCohortReadback(t *testing.T) {
 }
 
 func TestSummaryCohortFinishReplacement(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	s.SummaryRevision = "first"
 	chunk := recordChunk(101, "native", "recording")

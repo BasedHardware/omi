@@ -11,6 +11,7 @@ import (
 // Two leaders see enough space for one more piece. Neither an abort nor a
 // restart can let both spend those seconds.
 func TestSecondErrorConcurrentBudget(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	ctx := t.Context()
 	if _, err := s.pool.Exec(ctx, `INSERT INTO session_second_error_budget
@@ -47,6 +48,7 @@ func TestSecondErrorConcurrentBudget(t *testing.T) {
 }
 
 func TestSecondErrorMigrationOnPopulatedTable(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	ctx := t.Context()
 	if _, err := s.pool.Exec(ctx, `DELETE FROM schema_sessionstore WHERE name='024_second_error.sql';
