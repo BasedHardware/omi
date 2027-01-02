@@ -689,7 +689,9 @@ def test_standalone_platform_backfill_installs_fence_before_admin_client(world, 
         installed.append(True)
 
     monkeypatch.setattr(w.fence, 'install_write_fence', record_install)
-    monkeypatch.setattr(sys, 'argv', ['backfill', '--force', '--limit', '1', '--no-scan-conversations'])
+    monkeypatch.setattr(
+        sys, 'argv', ['backfill', '--apply', '--force', '--confirm-force', '--limit', '1', '--no-scan-conversations']
+    )
     monkeypatch.setattr(backfill.fa, 'initialize_app', lambda: None)
     # Limit enumeration to this synthetic owner, retaining the real document
     # reference and writer, protobuf encoding, Commit and server behavior.

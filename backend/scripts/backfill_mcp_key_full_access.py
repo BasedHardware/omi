@@ -86,12 +86,14 @@ def main() -> None:
         description="Inventory and backfill MCP keys so agent MCP keys are full-access by default."
     )
     parser.add_argument("--apply", action="store_true", help="Write repairs. Default is dry-run inventory only.")
-    parser.add_argument("--limit", type=int, default=0, help="Optional max number of MCP keys to inspect.")
+    parser.add_argument("--confirm-count", type=int, help="Required with --apply: keys_needing_backfill of a dry run.")
+    parser.add_argument("--limit", type=int, default=0, help="Max MCP keys to inspect; 1-100 with --apply.")
     args = parser.parse_args()
 
     db: Any = get_firestore_client()
     counts: defaultdict[str, int] = defaultdict(int)
     grant_cache: dict[str, Any] = {}
+    candidates: list[tuple[str, Any, str, str, list[str]]] = []
     query = db.collection("mcp_api_keys").select(["id", "user_id", "app_id", "scopes", "explicit_scopes"])
     if args.limit:
         query = query.limit(args.limit)
@@ -134,11 +136,17 @@ def main() -> None:
 
         if needs_key_update or needs_grant_update:
             counts["keys_needing_backfill"] += 1
-            if args.apply:
-                _write_full_access(db, uid, doc.reference, key_id, app_id, scopes)
+            candidates.append((uid, doc.reference, key_id, app_id, scopes))
     counts["unique_users_checked_for_grants"] = len(grant_cache)
     counts["dry_run"] = not args.apply
     print(dict(counts))
+
+    if not args.apply:
+        return
+    if not 1 <= args.limit <= 100 or args.confirm_count != len(candidates):
+        parser.error(f"--apply requires --limit 1..100 and --confirm-count {len(candidates)}; nothing written")
+    for uid, key_ref, key_id, app_id, scopes in candidates:
+        _write_full_access(db, uid, key_ref, key_id, app_id, scopes)
 
 
 if __name__ == "__main__":
