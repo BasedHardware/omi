@@ -49,6 +49,10 @@ class SyncTransferForegroundService : Service() {
             context.getSharedPreferences(TIMEOUT_PREFS, Context.MODE_PRIVATE)
         )
 
+        /** Android resets the dataSync time limit when the user brings the app to the foreground. */
+        @MainThread
+        fun onAppForegrounded(context: Context) = timeoutPolicy(context).onAppForegrounded()
+
         /**
          * Promote the service to the foreground and hold a partial wake lock.
          * Returns whether the OS accepted the start request.
@@ -329,6 +333,10 @@ internal class DataSyncTimeoutPolicy(private val preferences: SharedPreferences)
         if (!preferences.edit().putLong(TIMED_OUT_AT_KEY, nowMs).commit()) {
             Log.e("SyncTransfer.FgService", "Failed to persist dataSync timeout timestamp")
         }
+    }
+
+    fun onAppForegrounded() {
+        if (preferences.contains(TIMED_OUT_AT_KEY)) preferences.edit().remove(TIMED_OUT_AT_KEY).apply()
     }
 
     fun canStart(nowMs: Long = System.currentTimeMillis()): Boolean {

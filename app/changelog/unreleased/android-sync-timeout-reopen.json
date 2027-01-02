@@ -1,0 +1,4 @@
+{
+  "change": "Fixed recording sync staying paused in the background after you reopened the app.",
+  "platforms": ["android"]
+}

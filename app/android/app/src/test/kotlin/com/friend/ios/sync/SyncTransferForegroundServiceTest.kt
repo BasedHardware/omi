@@ -115,6 +115,21 @@ class SyncTransferForegroundServiceTest {
     }
 
     @Test
+    fun `bringing the app to the foreground lifts the refusal until the next timeout`() {
+        val context = RuntimeEnvironment.getApplication()
+        DataSyncTimeoutPolicy(preferences()).onTimeout()
+        assertFalse(SyncTransferForegroundService.start(context))
+
+        SyncTransferForegroundService.onAppForegrounded(context)
+
+        assertTrue(SyncTransferForegroundService.start(context))
+        assertNotNull(shadowOf(context).getNextStartedService())
+
+        DataSyncTimeoutPolicy(preferences()).onTimeout()
+        assertFalse(SyncTransferForegroundService.start(context))
+    }
+
+    @Test
     fun `queued restart delivered after dataSync timeout promotes shortService before stopping`() {
         val context = RuntimeEnvironment.getApplication()
         assertTrue(SyncTransferForegroundService.start(context))

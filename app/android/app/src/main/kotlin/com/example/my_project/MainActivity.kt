@@ -175,6 +175,7 @@ class MainActivity: FlutterActivity() {
     override fun onResume() {
         super.onResume()
         OmiBleManager.isAppForeground = true
+        SyncTransferForegroundService.onAppForegrounded(this)
         AppUpdatedReceiver.dismissNotice(this)
         OmiBleForegroundService.instance?.recordPermissionStates()
     }
