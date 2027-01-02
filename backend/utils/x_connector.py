@@ -282,6 +282,7 @@ async def get_valid_access_token(uid: str) -> Optional[str]:
         ):
             emit_auth_refresh_failed(telemetry_context, 'grant_changed')
             return None
+        await run_blocking(db_executor, _register_user, uid)
         emit_auth_refresh_succeeded(telemetry_context)
         return token_resp['access_token']
     except Exception as e:

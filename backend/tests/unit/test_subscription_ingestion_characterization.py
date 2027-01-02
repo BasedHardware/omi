@@ -109,6 +109,7 @@ def lane(monkeypatch):
     monkeypatch.setattr(payment.stripe.Subscription, 'search', lambda **kwargs: SimpleNamespace(data=[]))
     monkeypatch.setattr(payment, 'set_credits_invalidation_signal', effect('credits'))
     monkeypatch.setattr(payment, 'clear_fair_use_on_upgrade', effect('fair_use'))
+    monkeypatch.setattr(payment, 'has_recoverable_locked_content', lambda uid: False)
     for module, method, name in (
         (payment.conversations_db, 'unlock_all_conversations', 'conversations'),
         (payment.memories_db, 'unlock_all_memories', 'memories'),
@@ -2799,4 +2800,35 @@ def test_refused_billing_write_never_unlocks_or_invalidates(lane, monkeypatch, p
         result = deliver()
         assert result is None if path == 'upgrade' else result['status'] == 'success'
     assert attempted == ['fixture-user']
+    assert lane.calls == []
+
+
+def test_late_paid_grace_retry_replays_unlocks_when_locked_content_remains(lane, monkeypatch):
+    lane.current = _stored_basic()
+    lane.stripe_obj = _canceled_snapshot()
+    lane.event = _invoice_event('invoice.paid')
+    locked = {'on': True}
+    fail_once = {'boom': True}
+
+    def unlock_memories(uid):
+        if fail_once['boom']:
+            fail_once['boom'] = False
+            raise RuntimeError('transient firestore unlock error')
+        lane.calls.append(('memories', (uid,)))
+        locked['on'] = False
+
+    monkeypatch.setattr(payment.memories_db, 'unlock_all_memories', unlock_memories)
+    monkeypatch.setattr(payment, 'has_recoverable_locked_content', lambda uid: locked['on'])
+
+    with pytest.raises(HTTPException) as err:
+        run(lane)
+    assert err.value.status_code == 503
+    assert lane.current.plan == PlanType.unlimited_v2
+
+    lane.calls.clear()
+    assert run(lane) == {'status': 'success'}
+    assert _call_names(lane) == ['conversations', 'memories', 'actions', 'credits']
+
+    lane.calls.clear()
+    assert run(lane) == {'status': 'success'}
     assert lane.calls == []

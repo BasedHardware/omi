@@ -14,6 +14,7 @@ from typing import Any, Awaitable, Callable, Mapping, Optional
 
 from models.notification_message import NotificationMessage
 from database.account_deletion_marker import account_deletion_blocks_user_work
+from utils.executors import db_executor, run_blocking
 
 logger = logging.getLogger(__name__)
 
@@ -325,8 +326,6 @@ class NotificationDispatcher:
             delivered = await self._async_delivery(intent.user_id, intent.title, intent.body, dict(intent.data))
         except Exception:
             if bucket is not None:
-                from utils.executors import db_executor, run_blocking
-
                 await run_blocking(db_executor, _refund_slot, bucket)
             logger.exception(
                 'notification delivery failed uid=%s kind=%s source=%s',

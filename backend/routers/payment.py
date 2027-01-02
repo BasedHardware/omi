@@ -1306,7 +1306,18 @@ def _store_modified_subscription(
             stripe_write=StripeSubscriptionWrite(current_subscription, None, users_db.get_stripe_customer_id(uid)),
         )
         if outcome == 'changed':
-            raise HTTPException(503, "Subscription changed during upgrade; retry")
+            stored = users_db.get_existing_user_subscription(uid)
+            already_applied = (
+                stored is not None
+                and stored.stripe_subscription_id == new_subscription.stripe_subscription_id
+                and stored.plan == new_subscription.plan
+                and stored.status == new_subscription.status
+                and stored.current_period_end == new_subscription.current_period_end
+                and stored.cancel_at_period_end == new_subscription.cancel_at_period_end
+            )
+            if not already_applied:
+                raise HTTPException(503, "Subscription changed during upgrade; retry")
+            new_subscription = stored
         if outcome == 'deleting':
             return None
         set_credits_invalidation_signal(uid)
@@ -1805,19 +1816,29 @@ def cancel_subscription_endpoint(
 
 
 async def _dispatch_claimed_notification(
-    background_tasks: BackgroundTasks | None, intent: NotificationIntent, release: Callable[[], None]
+    background_tasks: BackgroundTasks | None,
+    intent: NotificationIntent,
+    release: Callable[[], None],
+    *,
+    await_delivery: bool = False,
 ) -> None:
-    def send():
-        outcome = dispatch_notification(intent)
-        if outcome and outcome.status == NotificationDispatchStatus.FAILED:
-            release()
+    if not await_delivery and background_tasks is not None:
 
-    if background_tasks is not None:
+        def send():
+            outcome = dispatch_notification(intent)
+            if outcome and outcome.status == NotificationDispatchStatus.FAILED:
+                release()
+
         background_tasks.add_task(send)
+        return
+    if background_tasks is not None:
+        outcome = await run_blocking(db_executor, dispatch_notification, intent)
     else:
         outcome = await dispatch_notification_async(intent)
-        if outcome and outcome.status == NotificationDispatchStatus.FAILED:
-            await run_blocking(db_executor, release)
+    if outcome and outcome.status == NotificationDispatchStatus.FAILED:
+        await run_blocking(db_executor, release)
+        if await_delivery:
+            raise HTTPException(503, "Notification delivery failed; retry")
 
 
 async def _schedule_payment_recovery_notification(
@@ -2007,6 +2028,7 @@ async def _schedule_trial_ending_notification(
         background_tasks,
         intent,
         functools.partial(release_trial_ending_notification, uid, subscription_id, int(subscription_obj['trial_end'])),
+        await_delivery=True,
     )
 
 
@@ -2127,6 +2149,17 @@ async def _restore_paid_cancel_grace(invoice: dict, subscription_obj: dict) -> N
     if restored is None or not is_paid_plan(restored.plan):
         return
     if is_paid_plan(current.plan) and (current.current_period_end or 0) >= (restored.current_period_end or 0):
+        # A retry after a post-write unlock failure sees the restored grace row already saved; replay
+        # the idempotent unlocks and credit invalidation only when locked content remains.
+        if (
+            current.cancel_at_period_end
+            and current.current_period_end == restored.current_period_end
+            and await run_blocking(db_executor, has_recoverable_locked_content, uid)
+        ):
+            await run_blocking(db_executor, conversations_db.unlock_all_conversations, uid)
+            await run_blocking(db_executor, memories_db.unlock_all_memories, uid)
+            await run_blocking(db_executor, action_items_db.unlock_all_action_items, uid)
+            await run_blocking(db_executor, set_credits_invalidation_signal, uid)
         return
     active_paid = await run_blocking(stripe_executor, find_active_paid_subscription_for_user, uid)
     if active_paid and active_paid.stripe_subscription_id != subscription_id:

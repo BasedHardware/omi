@@ -119,9 +119,20 @@ def transition(current: Subscription | None, event: ResolvedStripeEvent) -> Tran
         if event.candidate is None or event.schedule_status not in {'completed', 'canceled'}:
             return Transition(current)
         # Schedule events may arrive after a provider switch or after a newer term has lapsed.
+        live_play = (
+            current is not None
+            and current.provider == 'play'
+            and current.plan in PAID_PLAN_TYPES
+            and current.current_period_end is not None
+            and current.current_period_end >= event.now
+        )
         if current is not None and (
-            current.provider == 'play'
-            or (current.stripe_subscription_id != event.subscription_id and current.plan in PAID_PLAN_TYPES)
+            live_play
+            or (
+                current.provider != 'play'
+                and current.stripe_subscription_id != event.subscription_id
+                and current.plan in PAID_PLAN_TYPES
+            )
         ):
             return Transition(current, outcome='preserved_current')
         candidate = event.candidate

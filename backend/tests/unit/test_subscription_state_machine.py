@@ -66,6 +66,17 @@ def test_schedule_cancel_trusts_live_renewal_and_checkout_duplicate_has_no_effec
     assert decision.effects == ()
 
 
+def test_schedule_preserves_live_play_but_not_expired_play():
+    candidate = Subscription(plan=PlanType.plus, stripe_subscription_id='sub-one', current_period_end=500)
+    event = ResolvedStripeEvent(
+        'subscription_schedule.completed', 'sub-one', candidate, 200, schedule_status='completed'
+    )
+    live_play = Subscription(plan=PlanType.unlimited, provider='play', current_period_end=300)
+    expired_play = Subscription(plan=PlanType.unlimited, provider='play', current_period_end=100)
+    assert transition(live_play, event).outcome == 'preserved_current'
+    assert transition(expired_play, event).outcome == 'projected'
+
+
 @pytest.mark.parametrize('adopt_same', [False, True])
 def test_late_downgrade_of_the_live_paid_subscription_adopts_it_only_when_asked(adopt_same):
     """#27851: active_paid naming the event's own subscription means the event is older than Stripe."""

@@ -340,5 +340,11 @@ def test_trial_releases_claim_only_on_failed_dispatch(lane, monkeypatch, backgro
         if tasks is not None:
             await tasks()
 
-    asyncio.run(deliver())
-    assert lane.claims == (set() if failed else {('user-trial', 'sub-trial', NOW + 3 * DAY)})
+    if failed:
+        with pytest.raises(payment.HTTPException) as exc:
+            asyncio.run(deliver())
+        assert exc.value.status_code == 503
+        assert lane.claims == set()
+    else:
+        asyncio.run(deliver())
+        assert lane.claims == {('user-trial', 'sub-trial', NOW + 3 * DAY)}
