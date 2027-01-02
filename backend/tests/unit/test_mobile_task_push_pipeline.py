@@ -61,6 +61,8 @@ def pipeline(monkeypatch):
     monkeypatch.setattr(
         action_items.action_items_db, 'get_action_item', lambda uid, task_id: dict(state.tasks[task_id])
     )
+    monkeypatch.setattr(action_items.action_items_db, 'claim_action_item_export', lambda uid, task_id: 'claimed')
+    monkeypatch.setattr(action_items.action_items_db, 'release_action_item_export_claim', lambda uid, task_id: None)
     monkeypatch.setattr(action_items.action_items_db, 'update_action_item', update)
     monkeypatch.setattr(task_sync.users_db, 'get_default_task_integration', lambda uid: state.default)
     monkeypatch.setattr(task_sync.users_db, 'get_task_integration', integration)

@@ -164,6 +164,7 @@ from utils.executors import (
     sync_executor,
     run_blocking,
     start_background_task,
+    submit_with_context,
 )
 from utils.fair_use import (
     FAIR_USE_ENABLED,
@@ -2612,6 +2613,24 @@ async def _record_demand_playback_outcome(request: Request, response) -> None:
     record_demand_playback_outcome(payload, None if response is None else response.body)
 
 
+async def _await_build_holding_lock(lock_key: str, lock_token: str, build_coro):
+    """Await a background audio build; if cancelled while running, release the lock when the build ends."""
+    build_task = asyncio.ensure_future(build_coro)
+    try:
+        return await asyncio.shield(build_task)
+    except asyncio.CancelledError:
+
+        def _release_when_done(finished_task) -> None:
+            try:
+                finished_task.exception()
+            except (asyncio.CancelledError, Exception):
+                pass
+            submit_with_context(db_executor, release_job_run_lock, lock_key, lock_token)
+
+        build_task.add_done_callback(_release_when_done)
+        raise
+
+
 async def _handle_audio_merge_job(request: Request, task_retry_count: int):
     from database.legal_holds import (
         DestructiveOperationInProgress,
@@ -2674,6 +2693,7 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
         return JSONResponse(status_code=409, content={'status': 'locked'})
 
     release_lock = True
+    build_in_flight = False
     try:
         if await run_blocking(db_executor, should_skip_background_account_mutation, uid):
             return JSONResponse(status_code=200, content={'status': 'skipped', 'reason': 'account_cutover'})
@@ -2697,18 +2717,26 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
 
         try:
             with PLAYBACK_BUILD_SECONDS.labels('file').time() if playback_on_demand() else nullcontext():
-                mp3_data = await run_blocking(
-                    postprocess_executor,
-                    sync_playback.build_playback_artifact,
-                    uid,
-                    conversation_id,
-                    timestamps,
-                    **(
-                        {'source_fingerprint': payload.get('source_fingerprint')}
-                        if payload.get('source_fingerprint')
-                        else {}
-                    ),
-                )
+                build_in_flight = True
+                try:
+                    mp3_data = await _await_build_holding_lock(
+                        lock_key,
+                        lock_token,
+                        run_blocking(
+                            postprocess_executor,
+                            sync_playback.build_playback_artifact,
+                            uid,
+                            conversation_id,
+                            timestamps,
+                            **(
+                                {'source_fingerprint': payload.get('source_fingerprint')}
+                                if payload.get('source_fingerprint')
+                                else {}
+                            ),
+                        ),
+                    )
+                finally:
+                    build_in_flight = False
         except PlaybackSourceChanged:
             return await _refuse_changed_playback_source(payload)
         except FileNotFoundError:
@@ -2800,8 +2828,10 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
         logger.debug(f'audio_merge: built artifact conv={conversation_id} file={audio_file_id} size={len(mp3_data)}')
         return JSONResponse(status_code=200, content={'status': 'done'})
     except asyncio.CancelledError:
-        # Cancellation cannot stop a running executor build. Let the lock expire.
-        release_lock = False
+        # When cancelled while the executor build is running, _await_build_holding_lock
+        # releases the lock as soon as the build finishes. Pre-build cancellations release immediately.
+        if build_in_flight:
+            release_lock = False
         raise
     finally:
         if release_lock:
@@ -2836,6 +2866,7 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
         return JSONResponse(status_code=409, content={'status': 'locked'})
 
     release_lock = True
+    build_in_flight = False
     try:
         if await run_blocking(db_executor, should_skip_background_account_mutation, uid):
             return JSONResponse(status_code=200, content={'status': 'skipped', 'reason': 'account_cutover'})
@@ -2908,17 +2939,29 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
 
         try:
             with PLAYBACK_BUILD_SECONDS.labels('conversation').time() if demand else nullcontext():
-                mp3_size, spans = await run_blocking(
-                    postprocess_executor,
-                    playback_build.ensure_conversation_artifact,
-                    uid,
-                    conversation_id,
-                    audio_files,
-                    started_at_ts,
-                    artifact_fingerprint,
-                    strict_sources=demand,
-                    **({'conversation': conversation} if conversation.get('recording_pieces') is not None else {}),
-                )
+                build_in_flight = True
+                try:
+                    mp3_size, spans = await _await_build_holding_lock(
+                        lock_key,
+                        lock_token,
+                        run_blocking(
+                            postprocess_executor,
+                            playback_build.ensure_conversation_artifact,
+                            uid,
+                            conversation_id,
+                            audio_files,
+                            started_at_ts,
+                            artifact_fingerprint,
+                            strict_sources=demand,
+                            **(
+                                {'conversation': conversation}
+                                if conversation.get('recording_pieces') is not None
+                                else {}
+                            ),
+                        ),
+                    )
+                finally:
+                    build_in_flight = False
             captured_duration = round(sum(s['len'] for s in spans), 3)
             wall_duration = round(spans[-1]['wall_offset'] + spans[-1]['len'], 3)
             await run_blocking(
@@ -3057,8 +3100,10 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
         )
         return JSONResponse(status_code=200, content={'status': 'done'})
     except asyncio.CancelledError:
-        # Cancellation cannot stop a running executor build. Let the lock expire.
-        release_lock = False
+        # When cancelled while the executor build is running, _await_build_holding_lock
+        # releases the lock as soon as the build finishes. Pre-build cancellations release immediately.
+        if build_in_flight:
+            release_lock = False
         raise
     finally:
         if release_lock:

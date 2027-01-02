@@ -29,7 +29,7 @@ from database.ports.action_items import (
 from database.ports.base import Page
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import logging
 import os
 from typing import Any, Dict, Iterable, List, Optional, Protocol, Tuple, cast, overload
@@ -1043,8 +1043,16 @@ def _unchanged_action_item_patch(current: Dict[str, Any], patch: Dict[str, Any])
     )
 
 
+EXPORT_CLAIM_TTL = timedelta(minutes=15)
+
+
 def claim_action_item_export(uid: str, item_id: str) -> str:
-    """Reserve a direct cloud create before contacting the provider."""
+    """Reserve a direct cloud create before contacting the provider.
+
+    Claims carry a bounded lease (``EXPORT_CLAIM_TTL``) so concurrent retries do
+    not double-create while a crashed worker or transient 5xx cannot wedge an
+    action item permanently.
+    """
     ref = db.collection('users').document(uid).collection(action_items_collection).document(item_id)
 
     def claim(transaction: firestore.Transaction) -> str:
@@ -1054,9 +1062,15 @@ def claim_action_item_export(uid: str, item_id: str) -> str:
         data = typed_doc(snapshot)
         if data.get('exported') is True:
             return 'already_exported'
+        now = datetime.now(timezone.utc)
         if data.get('export_claim') == 'creating':
-            return 'in_progress'
-        transaction.update(ref, {'export_claim': 'creating'})
+            claimed_at = data.get('export_claim_at')
+            if isinstance(claimed_at, datetime):
+                if claimed_at.tzinfo is None:
+                    claimed_at = claimed_at.replace(tzinfo=timezone.utc)
+                if now - claimed_at < EXPORT_CLAIM_TTL:
+                    return 'in_progress'
+        transaction.update(ref, {'export_claim': 'creating', 'export_claim_at': now})
         return 'claimed'
 
     return run_in_transaction(db, claim)
@@ -1066,7 +1080,7 @@ def release_action_item_export_claim(uid: str, item_id: str) -> None:
     """Allow retry only after a known non-create. Never recreate a deleted item."""
     ref = db.collection('users').document(uid).collection(action_items_collection).document(item_id)
     try:
-        ref.update({'export_claim': firestore.DELETE_FIELD})
+        ref.update({'export_claim': firestore.DELETE_FIELD, 'export_claim_at': firestore.DELETE_FIELD})
     except NotFound:
         pass
 

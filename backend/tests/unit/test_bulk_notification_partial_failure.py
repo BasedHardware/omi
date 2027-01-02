@@ -10,12 +10,13 @@ from utils import notifications
 @pytest.mark.asyncio
 async def test_failed_batch_does_not_discard_invalid_tokens(monkeypatch):
     invalid = SimpleNamespace(success=False, exception=SimpleNamespace(code='UNREGISTERED'))
+    ok = SimpleNamespace(success=True, exception=None)
     remove = Mock()
 
     def send(messages):
         if len(messages) == 1:
             raise RuntimeError('batch unavailable')
-        return SimpleNamespace(responses=[invalid])
+        return SimpleNamespace(responses=[invalid] + [ok] * (len(messages) - 1))
 
     monkeypatch.setattr(notifications, '_send_messages', send)
     monkeypatch.setattr(notifications.notification_db, 'remove_bulk_tokens', remove)

@@ -203,17 +203,34 @@ async def _sync_to_cloud_service(
             if claim != "claimed":
                 return {"synced": False, "platform": app_key, "reason": SOURCE_UNAVAILABLE}
 
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        result = await create_task_internal(
-            uid=uid,
-            app_key=app_key,
-            integration=integration,
-            title=action_item["description"],
-            due_date=action_item.get("due_at"),
-            due_day=_all_day_due(action_item),
-            client=client,
-            before_create=attempt.begin_provider if attempt is not None else None,
-        )
+    provider_post_started = False
+
+    def _before_create(provider_key: str) -> bool:
+        nonlocal provider_post_started
+        if attempt is not None and not attempt.begin_provider(provider_key):
+            return False
+        provider_post_started = True
+        return True
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            result = await create_task_internal(
+                uid=uid,
+                app_key=app_key,
+                integration=integration,
+                title=action_item["description"],
+                due_date=action_item.get("due_at"),
+                due_day=_all_day_due(action_item),
+                client=client,
+                before_create=_before_create,
+            )
+    except Exception:
+        if item_id and direct_export and not provider_post_started:
+            try:
+                await run_blocking(db_executor, action_items_db.release_action_item_export_claim, uid, item_id)
+            except Exception:
+                logger.warning("Auto-sync export claim release failed user=%s app=%s", uid, app_key)
+        raise
 
     if result.get("error_code") == "lease_lost":
         return {"synced": False, "reason": "lease_lost"}
@@ -227,6 +244,7 @@ async def _sync_to_cloud_service(
         }
         if direct_export:
             exported["export_claim"] = firestore.DELETE_FIELD
+            exported["export_claim_at"] = firestore.DELETE_FIELD
         if external_id is not None:
             exported["external_task_id"] = external_id
         # The provider may already have the task. If the local write fails, the

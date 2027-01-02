@@ -518,12 +518,15 @@ class TestAudioMergeExecutorChoice:
     async def test_schema_v1_build_playback_artifact_uses_postprocess_executor(self, cancel):
         seen_executors = []
         real_run_blocking = routers_sync.run_blocking
+        build_started = asyncio.Event()
+        finish_build = asyncio.Event()
 
         async def recording_run_blocking(executor, fn, *args, **kwargs):
             seen_executors.append((fn, executor))
             if fn is routers_sync.sync_playback.build_playback_artifact:
                 if cancel:
-                    raise asyncio.CancelledError
+                    build_started.set()
+                    await finish_build.wait()
                 return b'mp3-bytes'
             return await real_run_blocking(executor, fn, *args, **kwargs)
 
@@ -536,6 +539,9 @@ class TestAudioMergeExecutorChoice:
 
         with ExitStack() as stack:
             stack.enter_context(patch.object(routers_sync, 'run_blocking', side_effect=recording_run_blocking))
+            stack.enter_context(
+                patch.object(routers_sync, 'submit_with_context', side_effect=lambda _ex, fn, *a, **k: fn(*a, **k))
+            )
             stack.enter_context(patch.object(routers_sync, 'try_acquire_job_run_lock', return_value='tok'))
             stack.enter_context(patch.object(routers_sync, 'release_job_run_lock'))
             stack.enter_context(
@@ -546,13 +552,21 @@ class TestAudioMergeExecutorChoice:
             )
             stack.enter_context(patch.object(routers_sync, 'get_playback_artifact_signed_url', return_value=None))
             stack.enter_context(patch.object(routers_sync, 'upload_playback_artifact'))
-            job = routers_sync.run_audio_merge_job(_FakeReq(), task_retry_count=0)
             if cancel:
+                task = asyncio.create_task(routers_sync.run_audio_merge_job(_FakeReq(), task_retry_count=0))
+                await build_started.wait()
+                task.cancel()
                 with pytest.raises(asyncio.CancelledError):
-                    await job
+                    await task
+                # Lock stays held while the background build is still running...
                 routers_sync.release_job_run_lock.assert_not_called()
+                # ...and releases as soon as the build finishes.
+                finish_build.set()
+                await asyncio.sleep(0)
+                await asyncio.sleep(0)
+                routers_sync.release_job_run_lock.assert_called_once_with('audio:c1:af1', 'tok')
             else:
-                result = await job
+                result = await routers_sync.run_audio_merge_job(_FakeReq(), task_retry_count=0)
                 assert result.status_code == 200
                 routers_sync.release_job_run_lock.assert_called_once()
 
@@ -563,12 +577,15 @@ class TestAudioMergeExecutorChoice:
     async def test_schema_v2_ensure_conversation_artifact_uses_postprocess_executor(self, cancel):
         seen_executors = []
         real_run_blocking = routers_sync.run_blocking
+        build_started = asyncio.Event()
+        finish_build = asyncio.Event()
 
         async def recording_run_blocking(executor, fn, *args, **kwargs):
             seen_executors.append((fn, executor))
             if fn is routers_sync.playback_build.ensure_conversation_artifact:
                 if cancel:
-                    raise asyncio.CancelledError
+                    build_started.set()
+                    await finish_build.wait()
                 return 123, [{'len': 1.0, 'wall_offset': 0.0}]
             return await real_run_blocking(executor, fn, *args, **kwargs)
 
@@ -582,13 +599,22 @@ class TestAudioMergeExecutorChoice:
             for patcher in patches:
                 stack.enter_context(patcher)
             stack.enter_context(patch.object(routers_sync, 'run_blocking', side_effect=recording_run_blocking))
-            job = routers_sync._run_conversation_merge_job(payload, task_retry_count=0)
+            stack.enter_context(
+                patch.object(routers_sync, 'submit_with_context', side_effect=lambda _ex, fn, *a, **k: fn(*a, **k))
+            )
             if cancel:
+                task = asyncio.create_task(routers_sync._run_conversation_merge_job(payload, task_retry_count=0))
+                await build_started.wait()
+                task.cancel()
                 with pytest.raises(asyncio.CancelledError):
-                    await job
+                    await task
                 routers_sync.release_job_run_lock.assert_not_called()
+                finish_build.set()
+                await asyncio.sleep(0)
+                await asyncio.sleep(0)
+                routers_sync.release_job_run_lock.assert_called_once_with('audio:c1:conversation', 'tok')
             else:
-                result = await job
+                result = await routers_sync._run_conversation_merge_job(payload, task_retry_count=0)
                 assert result.status_code == 200
                 routers_sync.release_job_run_lock.assert_called_once()
 

@@ -78,7 +78,11 @@ class _Ref:
         self._store.events.append(('update', self.path, dict(patch)))
         if self.path not in self._store.docs:
             raise NotFound(self.path)
-        self._store.docs[self.path].update(patch)
+        for key, value in patch.items():
+            if value is firestore.DELETE_FIELD:
+                self._store.docs[self.path].pop(key, None)
+            else:
+                self._store.docs[self.path][key] = value
         self._store.touch(self.path)
 
     def delete(self) -> None:
@@ -172,7 +176,7 @@ class TaskFirestore:
         self.events.append(('batch',))
         return _Batch(immediate=False, events=self.events)
 
-    def transaction(self) -> _Batch:
+    def transaction(self, max_attempts: Optional[int] = None) -> _Batch:
         self.events.append(('transaction',))
         return _Batch(immediate=True, events=self.events)
 
