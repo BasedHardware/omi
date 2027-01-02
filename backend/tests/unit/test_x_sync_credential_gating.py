@@ -12,6 +12,7 @@ import importlib.util
 import os
 from pathlib import Path
 
+import fakeredis
 import pytest
 
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
@@ -66,6 +67,7 @@ def test_sweep_runs_when_oauth_configured(monkeypatch, sync_job):
 async def test_rapidapi_fallback_skipped_when_key_unset(monkeypatch):
     integration_updates = []
 
+    monkeypatch.setattr(x_connector.redis_db, 'r', fakeredis.FakeRedis())
     monkeypatch.setattr(x_connector, 'run_blocking', _inline_run_blocking)
     monkeypatch.setattr(x_connector.users_db, 'get_integration', lambda *_args: {'handle': 'somebody'})
     monkeypatch.setattr(

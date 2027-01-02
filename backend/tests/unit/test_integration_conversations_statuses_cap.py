@@ -56,6 +56,7 @@ def _setup_gates(monkeypatch):
     )
     monkeypatch.setattr(integ.redis_db, 'get_enabled_apps', lambda uid: ['app-1'])
     monkeypatch.setattr(integ.apps_utils, 'app_can_read_conversations', lambda app: True)
+    monkeypatch.setattr(integ, 'check_rate_limit_inline', lambda *_args, **_kwargs: None)
 
 
 def _call(statuses, monkeypatch, spy):

@@ -116,6 +116,10 @@ def test_prod_rollback_only_removes_the_size_floor():
     assert RETIRED_CHUNKS_DELETE not in desired_rules
     assert RETIRED_CHUNKS_DELETE not in before_rules
     assert desired_rules[1]["condition"].pop("sizeAboveBytes") == 131072
+    assert desired_rules.pop() == {
+        "action": {"type": "Delete"},
+        "condition": {"daysSinceCustomTime": 0, "matchesPrefix": ["diagnostics/"]},
+    }
     assert desired_rules == before_rules
 
 
@@ -171,7 +175,7 @@ def test_prod_live_check_rejects_retention_drift_and_accepts_only_size_floor():
     )
     unexpected = {**expected_after, "lifecycle": {"rule": _rules(expected_after) + [RETIRED_CHUNKS_DELETE]}}
     assert validate_against_live(unexpected, live)
-    live["lifecycle"]["rule"].pop()
+    live["lifecycle"]["rule"].pop(0)
     assert validate_against_live(before, live, allow_rule_removal=True)
 
 
@@ -181,7 +185,17 @@ def test_dev_rollback_only_drops_coldline():
     assert all(rule["action"]["type"] == "Delete" for rule in rollback_rules)
     assert all(rule in apply_rules for rule in rollback_rules)
     dropped = [rule for rule in apply_rules if rule not in rollback_rules]
-    assert [rule["action"]["type"] for rule in dropped] == ["SetStorageClass"]
+    assert dropped == [
+        {"action": {"type": "Delete"}, "condition": {"daysSinceCustomTime": 0, "matchesPrefix": ["diagnostics/"]}},
+        {
+            "action": {"type": "SetStorageClass", "storageClass": "COLDLINE"},
+            "condition": {
+                "age": 30,
+                "matchesPrefix": ["chunks/"],
+                "matchesStorageClass": ["STANDARD", "MULTI_REGIONAL"],
+            },
+        },
+    ]
 
 
 def test_bucket_wide_set_storage_class_rule_is_rejected():

@@ -138,6 +138,11 @@ func (p PodProof) stopped(f row, now time.Time) bool {
 		if f["record_audio_closed"] == true && f["status"] == "completed" && f["pod"] == nil && nested["pod"] == nil {
 			return true
 		}
+		// A batch producer clears its token only after its audio is stored, so a
+		// registered recording with no token left is drained (seal_record_audio).
+		if f["record_lane_owner"] == "batch_live_v1" && number(f[revisionField]) > 0 && f["pod"] == nil && nested["pod"] == nil {
+			return p.signalsExpired(f) && p.signalsExpired(nested)
+		}
 		tokens = row{"stream": f}
 		if nested["pod"] != nil {
 			tokens["stream"] = nested

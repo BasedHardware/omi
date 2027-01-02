@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -117,12 +118,18 @@ func New(redis *redisx.Client, c clock.Clock, notify Notifier, obs Observer, cfg
 	return newWithTransport(redis, c, notify, obs, cfg, transport)
 }
 
+const liveMaxRetryDelay = 250 * time.Millisecond
+
 func newWithTransport(redis *redisx.Client, c clock.Clock, notify Notifier, obs Observer, cfg Config, rt http.RoundTripper) (*Webhooks, error) {
 	if redis == nil || c == nil || notify == nil || obs == nil {
 		return nil, errors.New("devwebhook: redis, clock, notifier and observer are required")
 	}
 	if cfg.RetryDelays == nil {
 		cfg.RetryDelays = []time.Duration{time.Second, 5 * time.Second, 30 * time.Second}
+	}
+	var delays []time.Duration
+	if len(cfg.RetryDelays) > 0 {
+		delays = []time.Duration{min(cfg.RetryDelays[0], liveMaxRetryDelay)}
 	}
 	if cfg.ResponseTimeout <= 0 {
 		cfg.ResponseTimeout = 30 * time.Second
@@ -139,7 +146,7 @@ func newWithTransport(redis *redisx.Client, c clock.Clock, notify Notifier, obs 
 	}
 	return &Webhooks{
 		redis: redis, client: client, clock: c, breakers: safehttp.NewBreakers(c), notify: notify, obs: obs,
-		delays: cfg.RetryDelays, slots: make(chan struct{}, cfg.Concurrency), locks: uidLocks{held: map[string]*uidLock{}},
+		delays: delays, slots: make(chan struct{}, cfg.Concurrency), locks: uidLocks{held: map[string]*uidLock{}},
 	}, nil
 }
 
@@ -200,16 +207,48 @@ func (w *Webhooks) Audio(ctx context.Context, uid string, item pushd.AudioItem) 
 		return err
 	}
 	defer unlock()
+	return w.sendAudioChunks(ctx, uid, target, item)
+}
+
+func (w *Webhooks) sendAudioChunks(ctx context.Context, uid, target string, item pushd.AudioItem) error {
 	chunk := max(item.SampleRate, 1) * 2
-	var resp response
+	hadFailure := false
+	anySucceeded := false
 	for start := 0; start < len(item.Data); start += chunk {
-		resp, err = w.post(ctx, delivery{hook: AudioBytes, uid: uid, target: target,
-			body: item.Data[start:min(start+chunk, len(item.Data))], contentType: "application/octet-stream"})
-		if err != nil || !success(resp.status) {
+		if start > 0 && !w.breakers.Allow(target) {
+			w.obs.Delivery(AudioBytes, BreakerOpen)
+			hadFailure = true
 			break
 		}
+		resp, err := w.post(ctx, delivery{hook: AudioBytes, uid: uid, target: target,
+			body: item.Data[start:min(start+chunk, len(item.Data))], contentType: "application/octet-stream"})
+		if ctx.Err() != nil {
+			w.breakers.Release(target)
+			w.obs.Delivery(AudioBytes, Cancelled)
+			return ctx.Err()
+		}
+		if err != nil {
+			return w.settle(ctx, AudioBytes, uid, target, resp, err)
+		}
+		if !success(resp.status) {
+			hadFailure = true
+			w.breakers.Failure(target)
+			w.obs.Delivery(AudioBytes, Rejected)
+			if w.recordFailure(ctx, uid, AudioBytes, resp.status, "HTTP "+strconv.Itoa(resp.status)) {
+				return w.disable(ctx, uid, AudioBytes)
+			}
+			continue
+		}
+		anySucceeded = true
 	}
-	return w.settle(ctx, AudioBytes, uid, target, resp, err)
+	if anySucceeded {
+		w.breakers.Success(target)
+	}
+	if !hadFailure {
+		w.recordSuccess(ctx, uid, AudioBytes)
+		w.obs.Delivery(AudioBytes, Delivered)
+	}
+	return nil
 }
 
 // target reads the webhook's toggle and stored setting from Redis. A non-empty outcome means
@@ -259,7 +298,8 @@ func (w *Webhooks) settle(ctx context.Context, hook Webhook, uid, target string,
 		w.breakers.Success(target)
 		w.recordSuccess(ctx, uid, hook)
 		w.obs.Delivery(hook, Delivered)
-		if message := resp.message; resp.status == http.StatusOK && utf8.RuneCountInString(message) > 5 {
+		length := utf8.RuneCountInString(resp.message)
+		if message := resp.message; resp.status == http.StatusOK && isHTTPS(target) && length > 5 && length <= 240 {
 			// Python swallows a failed `message` notification.
 			if notifyErr := w.notify.Notify(ctx, uid, "Webhook says", message); notifyErr != nil {
 				w.obs.Attempt(hook, "notify_error")
@@ -278,6 +318,12 @@ func (w *Webhooks) settle(ctx context.Context, hook Webhook, uid, target string,
 		return w.disable(ctx, uid, hook)
 	}
 	return nil
+}
+
+// isHTTPS reports whether a reply from target may reach the user as a notification.
+func isHTTPS(target string) bool {
+	u, err := url.Parse(target)
+	return err == nil && strings.EqualFold(u.Scheme, "https")
 }
 
 func success(status int) bool { return status >= 200 && status < 300 }

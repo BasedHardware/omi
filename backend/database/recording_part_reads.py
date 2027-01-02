@@ -16,7 +16,7 @@ def deletion_markers(client, uid: str, since: datetime, transaction):
         .document(uid)
         .collection('deleted_conversations')
         .where(filter=FieldFilter('deleted_at', '>=', since))
-        .select(['started_at', 'finished_at', 'has_merged_sources'])
+        .select(['started_at', 'finished_at', 'has_merged_sources', 'kept_by_merge', 'sync_merged_into'])
         .limit(DELETION_PAGE)
     )
     return list(query.stream(transaction=transaction))

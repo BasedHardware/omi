@@ -31,7 +31,7 @@ final class AudioCaptureResampleCapacityTests: XCTestCase {
     XCTAssertEqual(
       SystemAudioCaptureService.resampledFrameCapacity(
         frameCount: 441, sourceSampleRate: 44100, targetSampleRate: 16000),
-      160)
+      161)
   }
 
   func testZeroFrameCountOrTargetReturnsZero() {
@@ -46,15 +46,19 @@ final class AudioCaptureResampleCapacityTests: XCTestCase {
   }
 
   func testDownsampleAndUpsampleRoundUp() {
-    // 48kHz -> 16kHz: 480 frames -> 160.
+    XCTAssertEqual(
+      AudioCaptureService.resampledFrameCapacity(
+        frameCount: 481, sourceSampleRate: 48000, targetSampleRate: 16000),
+      162)
+    // 48kHz -> 16kHz: 480 frames -> 160 plus one spare frame.
     XCTAssertEqual(
       AudioCaptureService.resampledFrameCapacity(
         frameCount: 480, sourceSampleRate: 48000, targetSampleRate: 16000),
-      160)
+      161)
     // Upsample 8kHz -> 16kHz doubles the frames.
     XCTAssertEqual(
       AudioCaptureService.resampledFrameCapacity(
         frameCount: 100, sourceSampleRate: 8000, targetSampleRate: 16000),
-      200)
+      201)
   }
 }

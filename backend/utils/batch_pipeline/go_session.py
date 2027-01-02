@@ -19,6 +19,7 @@ from google.oauth2.id_token import fetch_id_token
 
 from config.go_audio_saver import audio_saver_key
 from config.go_batch import session_edge_key, workerd_endpoint
+from config.record_seal_rules import overlap_trim_enabled
 from utils.batch_pipeline.go_transport import (
     AdmissionFailure,
     GoAdmissionRefused,
@@ -31,7 +32,7 @@ logger = logging.getLogger(__name__)
 # Never expose arbitrary remote headers or exception text to Cloud Logging.
 _REJECTION_TAGS = frozenset(
     'owner_proof byok_disabled wire envelope manifest expired deleted privacy privacy_pending receipt_conflict '
-    'record_busy record_timeout invalid_input epoch_sealed store wav epoch generation funding route capture vendor_spans metadata'.split()
+    'record_busy record_timeout record_inventory privacy_unavailable invalid_input epoch_sealed store wav epoch generation funding route capture vendor_spans metadata'.split()
 )
 
 
@@ -66,9 +67,13 @@ def _json_bytes(value):
 
 
 def chunk_key(owner, audio, capture_at):
+    return chunk_key_of(owner, hashlib.sha256(audio).digest(), capture_at)
+
+
+def chunk_key_of(owner, digest, capture_at):
     # Matches session.Key, including the canonical representation of -0.0.
     return hashlib.sha256(
-        struct.pack('>Q', len(owner)) + owner + struct.pack('>d', capture_at + 0.0) + hashlib.sha256(audio).digest()
+        struct.pack('>Q', len(owner)) + owner + struct.pack('>d', capture_at + 0.0) + digest
     ).hexdigest()
 
 
@@ -80,6 +85,27 @@ def successor_id(session):
 def upload_handle(keys):
     digest = keys[0] if len(keys) == 1 else hashlib.sha256(''.join(keys).encode()).hexdigest()
     return 'bp_go_' + digest
+
+
+def inventory_digest(chunks, primary):
+    """Match recordaudio.Summary.InventoryDigest in capture order, including repeated pack fragments."""
+    digest = hashlib.sha256()
+    for chunk in chunks:
+        for field in (chunk.get('bucket') or primary, chunk['path'], str(int(chunk['generation']))):
+            digest.update(field.encode())
+            digest.update(b'\0')
+    return digest.hexdigest()
+
+
+def retained_tail(chunks, primary, finishes):
+    """The listing and Finish clocks workerd checks its own read against."""
+    snapshot, current = (finish.timestamp() if finish is not None else 0 for finish in finishes)
+    return {
+        'inventory': inventory_digest(chunks, primary),
+        'strict_overlap': not overlap_trim_enabled(),
+        'snapshot': snapshot,
+        'current': current,
+    }
 
 
 class RetainedRecord:
@@ -446,7 +472,9 @@ def _call(
             _warn(status, reason)
             if status == 503 and reason in {'record_busy', 'record_timeout'}:
                 # Workerd only sends these before publication. A lost reply remains ambiguous.
-                raise GoAdmissionRefused('retained record refused before admission', reason=failure) from None
+                raise GoAdmissionRefused(
+                    'retained record refused before admission', reason=failure, rejection=reason
+                ) from None
             if status == 503 and reason == 'epoch_sealed':
                 # Only a single-request native claim can hand back on this proof.
                 raise AdmissionEpochSealed('session epoch sealed', reason=failure) from None
@@ -457,7 +485,10 @@ def _call(
         # Workerd answers 401 only before admission or after an expired admission rolled back.
         if status in {401, 403, 422}:
             raise GoAdmissionRefused('session workerd refused the request', reason=failure) from None
-        raise GoAdmissionUnavailable('session workerd request unavailable', reason=failure) from None
+        rejection = reason if status and reason in _REJECTION_TAGS else ''
+        raise GoAdmissionUnavailable(
+            'session workerd request unavailable', reason=failure, rejection=rejection
+        ) from None
 
 
 RETRY_PATH = '/internal/batch/session-retry'
@@ -869,3 +900,12 @@ def sealed_receipts(uid, epoch, after, *, early=False):
 
 def recording_offer(uid, offer):
     return _session_call('/internal/batch/recording-offer', uid, offer)
+
+
+def recording_offer_shadow(uid, offer):
+    """The same plan with the reason of a refusal, without a receipt. Workerd answers it while custody is off."""
+    body = _json_bytes({**offer, 'shadow': True})
+    reply = _call('POST', '/internal/batch/recording-offer', uid, body, timeout=5, token_timeout=2)
+    if reply is None or reply.get('version') != 1:
+        raise GoAdmissionUnavailable('session route unavailable')
+    return reply

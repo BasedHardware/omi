@@ -181,6 +181,9 @@ _V3_ROTATION_LISTEN_ONLY = frozenset(
 LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
     "dev": frozenset(
         {
+            # Listen creates the recording, so only it chooses the sealer. Pusher reads the stored choice.
+            "GO_RECORD_SEAL_OWNER_ENABLED",
+            "GO_RECORD_SEAL_OWNER_PERCENT",
             # Listen mounts sync upload admission; pusher never accepts sync filenames.
             "SYNC_FUTURE_CAPTURE_CLAMP_ENABLED",
             "SYNC_BACKFILL_MAX_AGE_SECONDS",
@@ -280,6 +283,9 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
     | _BATCH_PIPELINE_LISTEN_ONLY,
     "prod": frozenset(
         {
+            # Listen creates the recording, so only it chooses the sealer. Pusher reads the stored choice.
+            "GO_RECORD_SEAL_OWNER_ENABLED",
+            "GO_RECORD_SEAL_OWNER_PERCENT",
             # Only Listen holds live socket audio while the deletion gate refuses writes.
             "LIVE_AUDIO_HOLD_ENABLED",
             # Listen admits listend peers on its WebSocket receiver.

@@ -21,11 +21,13 @@ func TestInstallerProgress(t *testing.T) {
 			if err := http.NewResponseController(w).Flush(); err != nil {
 				return
 			}
-			time.Sleep(4 * time.Second)
+			time.Sleep(60 * time.Millisecond)
 		}
 	}))
 	defer s.Close()
-	c := NewCandidates("test", nil, nil)
+	tr := candidateTransport(200 * time.Millisecond)
+	tr.ResponseHeaderTimeout = 5 * time.Second
+	c := NewCandidates("test", nil, tr)
 	body := c.open(t.Context(), s.URL+"/Omi.zip")
 	if body == nil {
 		t.Fatal("installer unavailable")
@@ -34,6 +36,34 @@ func TestInstallerProgress(t *testing.T) {
 	if closeErr := body.Close(); err != nil || closeErr != nil || n != 16 {
 		t.Fatalf("downloaded %d: %v, %v", n, err, closeErr)
 	}
+
+	t.Run("gap exceeds idle deadline", func(t *testing.T) {
+		slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if _, err := w.Write([]byte("data")); err != nil {
+				return
+			}
+			if err := http.NewResponseController(w).Flush(); err != nil {
+				return
+			}
+			select {
+			case <-time.After(250 * time.Millisecond):
+			case <-r.Context().Done():
+			}
+		}))
+		defer slow.Close()
+		tr := candidateTransport(80 * time.Millisecond)
+		tr.ResponseHeaderTimeout = 5 * time.Second
+		c := NewCandidates("test", nil, tr)
+		body := c.open(t.Context(), slow.URL+"/Omi.zip")
+		if body == nil {
+			t.Fatal("installer unavailable")
+		}
+		n, err := io.Copy(io.Discard, body)
+		timeout, ok := errors.AsType[net.Error](err)
+		if closeErr := body.Close(); closeErr != nil || !ok || !timeout.Timeout() {
+			t.Fatalf("expected idle timeout after %d bytes: %v, close: %v", n, err, closeErr)
+		}
+	})
 }
 
 func TestInstallerStalledRead(t *testing.T) {

@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import time
@@ -114,6 +115,7 @@ _SOURCE_ROOT_REGISTRY_SNIPPET = (
     'json.dump(firebase_index_manifest(), sys.stdout)\n'
 )
 SOURCE_ROOT_REGISTRY_TIMEOUT_SECONDS = 60.0
+_CREDENTIAL_ENVIRONMENT_PREFIXES = ('ACTIONS_ID_TOKEN_', 'GOOGLE_', 'CLOUDSDK_')
 REGISTRY_RELATIVE_PATH = Path('backend') / 'database' / 'firestore_index_registry.py'
 
 
@@ -122,12 +124,16 @@ def _generated_manifest_at_source_root(source_root: Path) -> dict[str, Any]:
 
     The registry is imported in a bounded subprocess of this same interpreter so
     the deploying workflow's registry can validate a manifest checked out at the
-    admitted target SHA without importing target code into this process.
+    admitted target SHA without importing target code into this process. The
+    subprocess gets none of this job's cloud credentials or OIDC request token.
     """
 
     registry_path = source_root / REGISTRY_RELATIVE_PATH
     if not registry_path.is_file():
         raise ValueError(f'{source_root} does not contain {REGISTRY_RELATIVE_PATH}')
+    environment = {
+        name: value for name, value in os.environ.items() if not name.startswith(_CREDENTIAL_ENVIRONMENT_PREFIXES)
+    }
     try:
         result = subprocess.run(
             [sys.executable, '-c', _SOURCE_ROOT_REGISTRY_SNIPPET, str(source_root / 'backend')],
@@ -135,6 +141,7 @@ def _generated_manifest_at_source_root(source_root: Path) -> dict[str, Any]:
             capture_output=True,
             text=True,
             timeout=SOURCE_ROOT_REGISTRY_TIMEOUT_SECONDS,
+            env=environment,
         )
     except subprocess.TimeoutExpired as exc:
         raise ValueError('source-root index registry did not produce a manifest before the bound expired') from exc

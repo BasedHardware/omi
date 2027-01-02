@@ -295,6 +295,7 @@ def test_wrapped_rechecks_task_provenance_and_aborts_on_unavailable(monkeypatch,
 
     monkeypatch.setattr(wrapped, 'generated_compute_allowed', Mock(return_value=True))
     monkeypatch.setattr(wrapped, '_update_progress', Mock())
+    monkeypatch.setattr(wrapped.notification_db, 'get_user_time_zone', Mock(return_value='UTC'))
     rows = [{'id': 'note'}] if outage == 'conversation' else []
     monkeypatch.setattr(wrapped.conversations_db, 'get_conversations_without_photos', Mock(return_value=rows))
     monkeypatch.setattr(media_disclosure, 'read_card', Mock(side_effect=media_disclosure.CardUnreadable))
@@ -317,4 +318,4 @@ def test_wrapped_rechecks_task_provenance_and_aborts_on_unavailable(monkeypatch,
         stats.assert_not_called()
         assert update.call_args.args[2] == wrapped.WrappedStatus.ERROR
     else:
-        stats.assert_called_once_with([], [])
+        assert stats.call_args.args[:3] == ([], 0, 0)

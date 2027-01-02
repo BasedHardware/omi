@@ -368,11 +368,14 @@ def check_diff_rules(base: dict[str, Any], registry: dict[str, Any], errors: lis
                 errors.append(f"{key}: owner names an account; name the owning lane or area")
             continue
         old = base_flags[key]
-        # Like the ramp plan, the extension binds only while the row is still an open rollout.
+        # One extension per row, for every lifecycle with a deadline. A settled row may drop its
+        # extension, never replace it.
+        extension = entry.get("extension", {})
         if (
             "extension" in old
-            and _ramp_applies_to(entry)
-            and old["extension"]["until"] != entry.get("extension", {}).get("until")
+            and entry["lifecycle"] in {"rollout", "experiment"}
+            and any(old["extension"][field] != extension.get(field) for field in ("until", "granted"))
+            and (extension or entry["decision"] not in SETTLED_DECISIONS or _ramp_applies_to(entry))
         ):
             errors.append(f"{key}: second extension refused: ramp or retire")
         if old.get("ramp", {}).get("done_by") and "ramp" not in entry and _ramp_applies_to(entry):

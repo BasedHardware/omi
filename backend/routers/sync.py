@@ -61,7 +61,7 @@ from utils.sync.resume_policy import ResumeCheck, may_resume
 from utils.sync.recovery_source import recovery_source_conversation
 from utils.sync.deleted_conversation import deleted_conversation_result, is_conversation_deleted
 from utils.sync import designed_refusal
-from utils.batch_pipeline import go_session_intake, late_rollover, record_wal_metrics
+from utils.batch_pipeline import go_session_intake, late_rollover, record_wal_metrics, recording_part_shadow
 from utils.batch_pipeline.go_engine import GO_STATUS_PREFIX as GO_BATCH_STATUS_PREFIX
 from utils.sync.go_batch_status import read_go_sync_job_status
 from database.account_deletion_marker import account_deletion_blocks_user_work
@@ -1318,6 +1318,17 @@ async def sync_local_files_v2(
     )
     if refusal is not None:
         record_wal_metrics.observe_phone_clock(measurement_clock)
+        await recording_part_shadow.observe_early(
+            files,
+            filenames,
+            refusal,
+            uid=uid,
+            cid=conversation_id,
+            sid=recording_session_id,
+            source=source.value,
+            device=client_device_context.client_device_id,
+            clock=measurement_clock,
+        )
         return pace_conflict(refusal)
 
     # Create job_id early so we have it for the directory
@@ -2686,7 +2697,7 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
         try:
             with PLAYBACK_BUILD_SECONDS.labels('file').time() if playback_on_demand() else nullcontext():
                 mp3_data = await run_blocking(
-                    sync_executor,
+                    postprocess_executor,
                     sync_playback.build_playback_artifact,
                     uid,
                     conversation_id,
@@ -2891,7 +2902,7 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
         try:
             with PLAYBACK_BUILD_SECONDS.labels('conversation').time() if demand else nullcontext():
                 mp3_size, spans = await run_blocking(
-                    sync_executor,
+                    postprocess_executor,
                     playback_build.ensure_conversation_artifact,
                     uid,
                     conversation_id,

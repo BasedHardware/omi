@@ -14,7 +14,9 @@ import (
 )
 
 func TestWave9SpacesMessaging(t *testing.T) {
+	t.Parallel()
 	t.Run("spaces", func(t *testing.T) {
+		t.Parallel()
 		replay(t, "testdata/spaces", func(_ *testing.T, e env) apix.Unit {
 			spaces := taskspacestail.Spaces{
 				Enabled: strings.EqualFold(e.Variables["SPACES_SYNC_API_ENABLED"], "true"),
@@ -28,6 +30,7 @@ func TestWave9SpacesMessaging(t *testing.T) {
 		})
 	})
 	t.Run("messaging-links", func(t *testing.T) {
+		t.Parallel()
 		replay(t, "testdata/messaging-links", func(_ *testing.T, e env) apix.Unit {
 			lookup := func(k string) (string, bool) { v, ok := e.Variables[k]; return v, ok }
 			return integrationstail.LinksUnit(integrationstailstore.Store{Docs: e.Docs}, integrationsstore.Unlinker(e.Docs, e.Clock, lookup))

@@ -23,6 +23,7 @@ import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/sockets/on_device_apple_provider.dart';
 import 'package:omi/services/sockets/on_device_whisper_provider.dart';
 import 'package:omi/services/sockets/pure_socket.dart';
+import 'package:omi/services/sockets/transcript_payload.dart';
 import 'package:omi/services/sockets/transcription_service.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/utils/debug_log_manager.dart';
@@ -337,7 +338,7 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
     final List<int>? audioFrame = message is List<int> ? message : null;
     final connectedOnEntry = audioFrame != null && _socket.status == PureSocketStatus.connected;
     _socket.send(message);
-    if (connectedOnEntry && _socket.status == PureSocketStatus.connected) {
+    if (connectedOnEntry && _socket.status == PureSocketStatus.connected && deliversToOmi) {
       _binaryAudioBytesSent += audioFrame.length;
     }
     return;
@@ -372,9 +373,10 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
       socket.sendEvidenceAudioFrame(evidence, frame.payload);
     } else {
       socket.send(evidence);
+      if (socket.status != PureSocketStatus.connected) return;
       socket.send(frame.payload);
     }
-    if (_socket.status == PureSocketStatus.connected) {
+    if (_socket.status == PureSocketStatus.connected && deliversToOmi) {
       _binaryAudioBytesSent += frame.payload.length;
     }
   }
@@ -387,6 +389,17 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
     } catch (e) {
       Logger.debug('finalization_reason send failed: $e');
     }
+  }
+
+  /// End barriers must resolve in the same turn, before more audio is sent.
+  bool trySendControl(String message) {
+    final socket = _socket;
+    bool available() =>
+        socket.status == PureSocketStatus.connected &&
+        !(socket is CompositeTranscriptionSocket && socket.secondaryDegraded);
+    if (!available()) return false;
+    socket.send(message);
+    return available();
   }
 
   Future sendText(String message) async {
@@ -446,30 +459,31 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
     dynamic jsonEvent;
     try {
       jsonEvent = jsonDecode(event);
-    } on FormatException catch (e) {
-      Logger.debug(e.toString());
-      DebugLogManager.logWarning('transcription_socket_parse_error', {'error': e.toString()});
+    } on FormatException {
+      // The exception quotes the frame, which can be transcript text.
+      DebugLogManager.logWarning('transcription_socket_parse_error', {if (event is String) 'length': event.length});
     }
     if (jsonEvent == null) {
-      Logger.debug("Can not decode message event json $event");
+      Logger.debug('transcription_socket_parse_error${event is String ? ' (length=${event.length})' : ''}');
       return;
     }
 
     // Transcript segments
     if (jsonEvent is List) {
-      var segments = _dropSecretSegments(jsonEvent);
+      final segments = parseTranscriptSegments(_dropSecretSegments(jsonEvent));
       if (segments.isEmpty) {
         return;
       }
       _listeners.forEach((k, v) {
-        v.onSegmentReceived(segments.map((e) => TranscriptSegment.fromJson(e)).toList());
+        v.onSegmentReceived(segments);
       });
       return;
     }
 
     // Message event
     if (jsonEvent is Map<String, dynamic> && jsonEvent.containsKey('type')) {
-      final event = MessageEvent.fromJson(jsonEvent);
+      final event = parseTranscriptEvent(jsonEvent);
+      if (event == null) return;
       if (jsonEvent['type'] == 'audio_custody' || jsonEvent['type'] == 'capture_committed') {
         _dispatchCustodyReceipt(event);
         return;
@@ -488,8 +502,13 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
       return;
     }
 
-    Logger.debug(event.toString());
-    DebugLogManager.logInfo('transcription_socket_unhandled_message: ${event.toString()}');
+    // Key names and type only: the values can be transcript text.
+    final shape = <String, Object?>{
+      'type': jsonEvent.runtimeType.toString(),
+      if (jsonEvent is Map) 'keys': jsonEvent.keys.map((k) => k.toString()).toList()..sort(),
+    };
+    Logger.debug('transcription_socket_unhandled_message: $shape');
+    DebugLogManager.logInfo('transcription_socket_unhandled_message', shape);
   }
 
   void _dispatchCustodyReceipt(MessageEvent event) {
@@ -554,6 +573,10 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
     _binaryAudioBytesSent = 0;
     _stoppedIntentionally = false;
     _attachClientState();
+    if (state != SocketServiceState.connected) {
+      _detachClientState();
+      return;
+    }
     _listeners.forEach((k, v) {
       v.onConnected();
     });

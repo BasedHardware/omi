@@ -109,7 +109,7 @@ def test_payable_past_due_keeps_the_paid_plan(lane, grace_on):
     (payload,) = _writes(lane)
     assert payload['_first_week_payment_status'] == 'past_due'
     assert '_first_week_paid_since' not in payload
-    assert [name for name, _ in lane.calls][:5] == ['customer', 'conversations', 'memories', 'actions', 'write']
+    assert [name for name, _ in lane.calls][:5] == ['customer', 'write', 'conversations', 'memories', 'actions']
 
 
 @pytest.mark.parametrize('source', ['all', 'percent', 'uid'])

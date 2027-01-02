@@ -38,6 +38,7 @@ def _legacy_card():
         v3_derived=False,
         manual_end=False,
         home_hidden_reason=None,
+        started_at=None,
         transcript_segments=[segment],
         structured=SimpleNamespace(overview='A synthetic overview long enough to extract from.'),
     )

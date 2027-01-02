@@ -94,7 +94,12 @@ def plan_digest(value):
 def seal_refusal(
     job, row, *, producer_proof=None, producers_stopped=False, repair_upload_failed=False, repair_closed=False
 ):
-    if row.get('record_seal_engine') == 'go':
+    # Go seals only registered uploads that did not fail. This proof-backed repair keeps the rest.
+    if (
+        row.get('record_seal_engine') == 'go'
+        and row.get('record_upload_revision')
+        and not row.get('record_upload_failed')
+    ):
         return 'go_owned'
     if job.get('state') != 'record_pending' or not job.get('record_content_id'):
         return 'not_pending'

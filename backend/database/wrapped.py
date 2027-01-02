@@ -4,10 +4,11 @@ Database operations for Wrapped (yearly recap) stored in users/{uid}/wrapped/{ye
 
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, cast
+import uuid
 
 from google.api_core.exceptions import NotFound
 
-from ._client import db
+from ._client import db, run_in_transaction
 
 # Collection name under user document
 WRAPPED_COLLECTION = 'wrapped'
@@ -112,12 +113,75 @@ def create_wrapped(uid: str, year: int) -> Dict[str, Any]:
     return wrapped_data
 
 
+def claim_wrapped_generation(uid: str, year: int) -> tuple[Dict[str, Any], bool, Optional[str]]:
+    """
+    Atomically claim the right to generate a wrapped document.
+
+    A done document, or a processing one with a live heartbeat, is left alone. A missing, errored or
+    stuck document is reset to processing under a new generation_id, which fences out any earlier worker.
+
+    Returns:
+        (wrapped document data, whether this call claimed it, the new generation_id when claimed)
+    """
+    wrapped_ref = _wrapped_doc_ref(uid, year)
+
+    def claim(transaction: Any) -> tuple[Dict[str, Any], bool, Optional[str]]:
+        doc = wrapped_ref.get(transaction=transaction)
+        if doc.exists:
+            existing = _typed_doc(doc)
+            status = existing.get('status')
+            if status == WrappedStatus.DONE or (status == WrappedStatus.PROCESSING and not is_wrapped_stuck(existing)):
+                return existing, False, None
+
+        now = datetime.now(timezone.utc)
+        generation_id = str(uuid.uuid4())
+        wrapped_data: Dict[str, Any] = {
+            'year': year,
+            'status': WrappedStatus.PROCESSING,
+            'generation_id': generation_id,
+            'started_at': now,
+            'updated_at': now,
+            'completed_at': None,
+            'result': None,
+            'error': None,
+            'progress': None,
+            'schema_version': 1,
+        }
+        transaction.set(wrapped_ref, wrapped_data)
+        return wrapped_data, True, generation_id
+
+    return run_in_transaction(db, claim)
+
+
+def _update_wrapped(wrapped_ref: Any, update_data: Dict[str, Any], generation_id: Optional[str]) -> bool:
+    """Update an existing document. With a generation_id, only while that generation still owns it."""
+    if generation_id is not None:
+
+        def write(transaction: Any) -> bool:
+            doc = wrapped_ref.get(transaction=transaction)
+            if not doc.exists or _typed_doc(doc).get('generation_id') != generation_id:
+                return False
+            transaction.update(wrapped_ref, update_data)
+            return True
+
+        return run_in_transaction(db, write)
+
+    if not getattr(wrapped_ref.get(), "exists", False):
+        return False
+    try:
+        wrapped_ref.update(update_data)
+        return True
+    except NotFound:
+        return False
+
+
 def update_wrapped_status(
     uid: str,
     year: int,
     status: str,
     result: Optional[Dict[str, Any]] = None,
     error: Optional[str] = None,
+    generation_id: Optional[str] = None,
 ) -> bool:
     """
     Update the status of a wrapped document.
@@ -128,15 +192,12 @@ def update_wrapped_status(
         status: New status (processing, done, error)
         result: Result payload (only when status=done)
         error: Error message (only when status=error)
+        generation_id: When given, write only if this generation still owns the document
 
     Returns:
-        True if updated successfully
+        True if updated successfully, False if the document is gone or another generation owns it
     """
     wrapped_ref = _wrapped_doc_ref(uid, year)
-
-    if not getattr(wrapped_ref.get(), "exists", False):
-        return False
-
     now = datetime.now(timezone.utc)
     update_data: Dict[str, Any] = {
         'status': status,
@@ -151,14 +212,10 @@ def update_wrapped_status(
         update_data['error'] = error
         update_data['result'] = None
 
-    try:
-        wrapped_ref.update(update_data)
-        return True
-    except NotFound:
-        return False
+    return _update_wrapped(wrapped_ref, update_data, generation_id)
 
 
-def update_wrapped_progress(uid: str, year: int, progress: Dict[str, Any]) -> bool:
+def update_wrapped_progress(uid: str, year: int, progress: Dict[str, Any], generation_id: Optional[str] = None) -> bool:
     """
     Update the progress of a wrapped generation (heartbeat).
 
@@ -166,25 +223,16 @@ def update_wrapped_progress(uid: str, year: int, progress: Dict[str, Any]) -> bo
         uid: User ID
         year: Year (e.g., 2025)
         progress: Progress info (e.g., {"step": "computing_stats", "pct": 0.5})
+        generation_id: When given, write only if this generation still owns the document
 
     Returns:
-        True if updated successfully
+        True if updated successfully, False if the document is gone or another generation owns it
     """
-    wrapped_ref = _wrapped_doc_ref(uid, year)
-
-    if not getattr(wrapped_ref.get(), "exists", False):
-        return False
-
-    try:
-        wrapped_ref.update(
-            {
-                'progress': progress,
-                'updated_at': datetime.now(timezone.utc),
-            }
-        )
-        return True
-    except NotFound:
-        return False
+    return _update_wrapped(
+        _wrapped_doc_ref(uid, year),
+        {'progress': progress, 'updated_at': datetime.now(timezone.utc)},
+        generation_id,
+    )
 
 
 def reset_wrapped_for_regeneration(uid: str, year: int) -> Dict[str, Any]:

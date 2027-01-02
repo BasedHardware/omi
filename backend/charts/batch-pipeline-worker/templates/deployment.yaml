@@ -262,13 +262,16 @@ spec:
             httpGet: {path: /ready, port: http}
             periodSeconds: 10
             failureThreshold: 120
+            timeoutSeconds: 6
           readinessProbe:
             httpGet: {path: /ready, port: http}
             periodSeconds: 10
+            timeoutSeconds: 6
           livenessProbe:
             httpGet: {path: /health, port: http}
             periodSeconds: 20
             failureThreshold: 3
+            timeoutSeconds: 6
           resources:
             {{- toYaml $resources | nindent 12 }}
           volumeMounts:
@@ -291,6 +294,7 @@ spec:
             - {name: GO_RECORDING_SHADOW, value: {{ .Values.GO_RECORDING_SHADOW | quote }}}
             - {name: SYNC_PART_CUSTODY, value: {{ .Values.SYNC_PART_CUSTODY | quote }}}
             - {name: SYNC_PART_TRANSCRIBE, value: {{ .Values.SYNC_PART_TRANSCRIBE | quote }}}
+            - {name: SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT, value: {{ .Values.SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT | quote }}}
             - {name: FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED, value: {{ .Values.firstWeekSummaryGuaranteeEnabled | quote }}}
             {{- if not (has "ROLLOUT_POD_TEMPLATE_HASH" $preserveLiveEnv) }}
             # Immutable rollout exporter identity, including supervised GPU children.

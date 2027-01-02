@@ -195,7 +195,10 @@ async def mint_session(
             _OPENAI_CLIENT_SECRETS_URL,
             "openai",
             {"Authorization": f"Bearer {key}"},
-            {"session": {"type": "realtime", "model": _OPENAI_REALTIME_MODEL}},
+            {
+                "session": {"type": "realtime", "model": _OPENAI_REALTIME_MODEL},
+                "expires_after": {"anchor": "created_at", "seconds": 600},
+            },
         )
         if error:
             return error

@@ -79,6 +79,8 @@ class _BaseChatModel:
 
     def bind(self, **kwargs):
         bound = self.__class__(**self._constructor_kwargs)
+        # Real RunnableBinding forwards the resolved metadata to its bound model.
+        bound.metadata = getattr(self, "metadata", {})
         bound.bound_kwargs = kwargs
         return bound
 

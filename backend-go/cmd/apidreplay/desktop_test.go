@@ -16,6 +16,7 @@ func desktopCase(id string) bool {
 }
 
 func TestScreenAdmissionPython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "screen-admission"), func(_ *testing.T, e env) apix.Unit {
 		s := stagedtaskstore.ScreenStore{DB: e.Docs, Redis: e.Redis}
 		return stagedtasks.ScreenAdmission(s.ScreenEligible, e.Variables["SCREEN_TASK_STOP"], e.Variables["SCREEN_TASK_MIN_MACOS_BUILD"], e.Variables["OMI_DESKTOP_SCREEN_TASK_OPTIN_ONLY"])
@@ -23,10 +24,12 @@ func TestScreenAdmissionPython(t *testing.T) {
 }
 
 func TestVoiceProxyPython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "voice-proxy"), desktopVoice)
 }
 
 func TestDesktopReleasesPython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "desktop-releases"), desktopVoice)
 }
 

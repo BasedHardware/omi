@@ -29,6 +29,7 @@ import (
 
 // TestW1Telemetry: POST /v1/telemetry/home-rows, GET /v1/csat/config, GET /v1/announcements/pending.
 func TestW1Telemetry(t *testing.T) {
+	t.Parallel()
 	replay(t, "testdata/telemetry", telemetryReplayUnit)
 }
 
@@ -64,6 +65,7 @@ func telemetryReplayUnit(t *testing.T, e env) apix.Unit {
 
 // TestW1Users: PATCH /v1/users/geolocation, PATCH /v1/users/onboarding.
 func TestW1Users(t *testing.T) {
+	t.Parallel()
 	replay(t, "testdata/users", usersReplayUnit)
 }
 
@@ -74,6 +76,7 @@ func usersReplayUnit(t *testing.T, e env) apix.Unit {
 
 // TestW1UserContent: POST /v1/users/desktop-usage/daily.
 func TestW1UserContent(t *testing.T) {
+	t.Parallel()
 	replay(t, "testdata/user-content", usageUnit)
 }
 
@@ -86,7 +89,7 @@ func usageUnit(_ *testing.T, e env) apix.Unit {
 // Python records platform and device activity before rejecting the request.
 // Go rejects first. Keep both behaviors visible until they converge.
 func TestUsageRateLimitDivergence(t *testing.T) {
-	host, rdb := desktopStores(t)
+	host, rdb := desktopStores(t), leaseRedis(t)
 	raw, err := os.ReadFile("testdata/divergences/user-content-w1-usage-rate-limited.json")
 	if err != nil {
 		t.Fatal(err)

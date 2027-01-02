@@ -1,5 +1,7 @@
 """Legacy daily-recap generation: deletion guard, status stubs and locked retries."""
 
+import json
+from pydantic import ValidationError
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -29,7 +31,9 @@ def producer(monkeypatch):
         writes.append(dict(payload))
         return payload['id']
 
-    monkeypatch.setattr(notif.daily_summaries_db, 'create_daily_summary', save)
+    monkeypatch.setattr(
+        notif.daily_summaries_db, 'create_daily_summary_if_absent', lambda uid, data: (save(uid, data), True, data)
+    )
     monkeypatch.setattr(notif.daily_summaries_db, 'update_daily_summary', save)
     monkeypatch.setattr(notif.conversations_db, 'get_conversations', lambda *_a, **_k: list(rows))
     monkeypatch.setattr(notif.recap_window, 'app_cards', lambda _uid, shown: shown)
@@ -134,3 +138,20 @@ def test_cron_recap_generation_declares_a_flex_budget(producer, monkeypatch, swi
     assert (seen['daily_summary'] == background_flex.DAILY_RECAP_FLEX_SECONDS * 1000) is expect_flex
     assert seen['other'] == 0
     assert background_flex.budget_ms('daily_summary') == 0
+
+
+@pytest.mark.parametrize(
+    'error', [json.JSONDecodeError('invalid', 'x', 0), ValidationError.from_exception_data('payload', [])]
+)
+def test_bad_reply_releases_day_for_retry(producer, error):
+    producer.model.side_effect = error
+    with pytest.raises(type(error)):
+        generate()
+    assert not producer.store and not producer.writes
+    producer.release.assert_called_once_with('synthetic-owner', '2026-01-01')
+    notif.daily_summaries_db.set_daily_summary_generation_status.assert_called_with(
+        'synthetic-owner', '2026-01-01', 'failed'
+    )
+    producer.model.side_effect = None
+    assert generate()[1] is True
+    assert len(producer.writes) == 1

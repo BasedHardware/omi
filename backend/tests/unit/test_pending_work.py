@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from database import processing_attention as store
@@ -809,6 +809,59 @@ def test_claimed_retry_runs_under_the_reprocess_deadline(monkeypatch):
     routes.run_claimed_retry(UID, 'i1', operation, Mock())
     assert operation['state'] == 'succeeded' and seen[0] is not None
     assert request_deadline.request_deadline_absolute() is None
+
+
+def _runnable_claims(monkeypatch):
+    """Real claims and finishes; only the card read and the model run are faked."""
+    from routers import conversations as conversation_routes
+    from utils.other import endpoints
+
+    monkeypatch.setattr(routes, 'read_product_conversation', lambda *a, **k: dict(ROW))
+    monkeypatch.setattr('utils.conversations.factory.deserialize_conversation', lambda row: Mock(id='c1'))
+    monkeypatch.setattr(conversation_routes, 'read_card', lambda *a, **k: Mock(holds_deleted=False))
+    monkeypatch.setattr(routes, 'refuse_deleted_text', lambda *a, **k: None)
+    reprocess = Mock(return_value=Mock(structured=Mock(overview='')))
+    monkeypatch.setattr(conversation_routes, 'execute_reprocess', reprocess)
+    reserve = Mock(side_effect=[None] * 10 + [HTTPException(status_code=429, detail='Rate limit exceeded')])
+    monkeypatch.setattr(endpoints, 'reserve_rate_limit_inline', reserve)
+    return reprocess, reserve
+
+
+@pytest.mark.usefixtures('no_deletion_markers')
+@pytest.mark.parametrize('retry_all', [False, True])
+def test_eleventh_user_retry_is_refused_before_the_model_and_ends_failed(database, http_client, monkeypatch, retry_all):
+    item_id = create_item(database)
+    reprocess, reserve = _runnable_claims(monkeypatch)
+    attention_query(database, monkeypatch, [item_id])
+
+    def tap(n):
+        if retry_all:
+            return http_client.post('/v1/attention-items/retry-all', json={'idempotency_key': f'tap-{n}'})
+        return http_client.post(f'/v1/attention-items/{item_id}/retry', headers={'Idempotency-Key': f'tap-{n}'})
+
+    assert [tap(n).status_code for n in range(10)] == [200] * 10
+    refused = tap(10)
+
+    if retry_all:
+        assert refused.status_code == 200
+        assert [op['state'] for op in refused.json()['operations']] == ['failed']
+    else:
+        assert refused.status_code == 429
+    assert reprocess.call_count == 10
+    assert reserve.call_args.args == (UID, 'conversations:reprocess')
+    claim = database.rows[(*CONV_PATH, 'processing_retry_claims', store.claim_id('c1', store.generation(ROW)))]
+    assert claim['state'] == 'failed'
+
+
+def test_automatic_retry_spends_no_reprocess_budget(database, monkeypatch):
+    item_id = create_item(database)
+    reprocess, reserve = _runnable_claims(monkeypatch)
+    operation, _ = store.claim(UID, 'c1', item_id)
+
+    routes.run_claimed_retry(UID, item_id, operation, Mock(), automatic=True)
+
+    reprocess.assert_called_once()
+    reserve.assert_not_called()
 
 
 def test_sync_admission_always_indexes_jobs(monkeypatch):

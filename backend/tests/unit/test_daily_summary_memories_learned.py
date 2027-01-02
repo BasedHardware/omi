@@ -295,7 +295,9 @@ def _drive_day_summary_endpoint(monkeypatch, memories_learned):
 
     monkeypatch.setattr(users_router, 'generate_comprehensive_daily_summary', _fake_generate)
     monkeypatch.setattr(
-        users_router.daily_summaries_db, 'create_daily_summary', lambda uid, data: sent.update(stored=data) or 'sum-1'
+        users_router.daily_summaries_db,
+        'create_daily_summary_if_absent',
+        lambda uid, data: sent.update(stored=data) or ('sum-1', True, data),
     )
     monkeypatch.setattr(
         users_router, 'send_notification', lambda uid, title, body, data, tokens=None: sent.update(data=data, body=body)

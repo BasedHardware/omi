@@ -44,6 +44,7 @@ import utils.llm.fair_use_classifier as fair_use_classifier
 import utils.llm.goals as llm_goals
 import utils.open_loops.daily as open_loops_daily
 import utils.other.notifications as notifications_utils
+from utils.other import recap_window
 import utils.retrieval.tool_services.conversations as tool_conversations
 import utils.retrieval.tools.conversation_tools as conversation_tools
 import utils.speaker_tag_prompts.service as speaker_tag_service
@@ -335,6 +336,7 @@ def _run_integration_list(monkeypatch: pytest.MonkeyPatch, capture: HelperCaptur
     )
     _stub(monkeypatch, integration_router.redis_db, 'get_enabled_apps', lambda uid: {'app-1'})
     _stub(monkeypatch, integration_router.apps_utils, 'app_can_read_conversations', lambda app: True)
+    _stub(monkeypatch, integration_router, 'check_rate_limit_inline', lambda *args, **kwargs: None)
     for statuses in ([], ['completed'], ['processing', 'completed']):
         for discarded in _DISCARDED:
             for start, end in _DATE_PAIRS:
@@ -487,8 +489,10 @@ def _run_daily_summary_generation(monkeypatch: pytest.MonkeyPatch, capture: Help
 
 
 def _run_recap_window_read(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
-    from utils.other import recap_window
-
+    # The three full reads have the same query shape. Exercise each entry point as well as the projection.
+    _run_daily_summary_regenerate(monkeypatch, capture)
+    _run_daily_summary_test_route(monkeypatch, capture)
+    _run_daily_summary_generation(monkeypatch, capture)
     trial(capture, recap_window.read_started_between, 'u1', FROZEN_NOW, FROZEN_LATER)
 
 
@@ -621,6 +625,7 @@ def _run_support_ops_metadata_rows(monkeypatch: pytest.MonkeyPatch, capture: Hel
 
 def _run_wrapped(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
     _stub(monkeypatch, wrapped_2025, '_update_progress', lambda *a, **k: None)
+    _stub(monkeypatch, wrapped_2025.notification_db, 'get_user_time_zone', lambda _uid: None)
     trial(capture, wrapped_2025.generate_wrapped_2025, 'u1')
 
 
@@ -734,22 +739,6 @@ WITNESSES: dict[str, CallerWitness] = {
             _run_people_stats_recipe,
         ),
         CallerWitness(
-            'routers/users.py:regenerate_daily_summary:database.conversations.get_conversations',
-            'database.conversations.get_conversations',
-            'database.conversations.get_conversations',
-            ('daily-summary-regenerate',),
-            1,
-            _run_daily_summary_regenerate,
-        ),
-        CallerWitness(
-            'routers/users.py:test_daily_summary:database.conversations.get_conversations',
-            'database.conversations.get_conversations',
-            'database.conversations.get_conversations',
-            ('daily-summary-test',),
-            1,
-            _run_daily_summary_test_route,
-        ),
-        CallerWitness(
             'utils/apps.py:_recent_conversations:database.conversations.get_conversations',
             'database.conversations.get_conversations',
             'utils.apps.get_conversations',
@@ -799,19 +788,11 @@ WITNESSES: dict[str, CallerWitness] = {
             _run_goal_context,
         ),
         CallerWitness(
-            'utils/other/notifications.py:_generate_and_store_daily_summary:database.conversations.get_conversations',
+            'utils/other/recap_window.py:_paged_conversations:database.conversations.get_conversations',
             'database.conversations.get_conversations',
             'database.conversations.get_conversations',
-            ('daily-summary-generation',),
-            1,
-            _run_daily_summary_generation,
-        ),
-        CallerWitness(
-            'utils/other/recap_window.py:read_started_between:database.conversations.get_conversations',
-            'database.conversations.get_conversations',
-            'database.conversations.get_conversations',
-            ('daily-recap-inputs',),
-            1,
+            ('daily-summary-generation', 'daily-recap-inputs'),
+            2,
             _run_recap_window_read,
         ),
         CallerWitness(

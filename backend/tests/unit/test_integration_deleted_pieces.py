@@ -99,13 +99,14 @@ def app(store, monkeypatch):
         return dict(items=items, current_page=1, total_pages=2, per_page=10)
 
     monkeypatch.setattr(integration, 'search_conversations', index)
+    monkeypatch.setattr(integration, 'check_rate_limit_inline', lambda *_args, **_kwargs: None)
     monkeypatch.setattr(store, 'collection', _with_queries(store))
     api = FastAPI()
     api.include_router(integration.router)
     client = TestClient(api, headers={'Authorization': 'Bearer synthetic'})
 
     def call(endpoint, **params):
-        params = {'uid': UID, 'max_transcript_segments': -1, **params}
+        params = {'uid': UID, 'max_transcript_segments': 1000, **params}
         if endpoint == 'list':
             return client.get(LIST, params=params)
         return client.post(SEARCH, params=params, json={'query': 'speech'})

@@ -109,9 +109,9 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 			return sessionprivacy.OwnerPending(ctx, docs, uid)
 		},
 		nativeRecord: s.nativeRecord, cohere: gpu.cohere,
-		recordSlots: make(chan struct{}, recordReadSlots),
-		walkRecord:  s.recordReader(storage.Objects, docs, &codec),
-		saverKey:    []byte(s.saverKey), pullAudio: s.pullAudio,
+		recordSlots: make(chan struct{}, recordReadSlots), recordReadable: sessionprivacy.RecordReads(docs),
+		walkRecord: s.recordReader(storage.Objects, docs, &codec),
+		saverKey:   []byte(s.saverKey), pullAudio: s.pullAudio,
 		intake:         session.Intake{Queue: q, Store: store, Objects: objects},
 		observeInvalid: func(detail string) { invalid.WithLabelValues(detail).Inc() },
 		observeIntake:  func(outcome string) { intakes.WithLabelValues(outcome).Inc() },
@@ -221,7 +221,7 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 	}, []string{"detail"})
 	units := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_completed_units_total",
 		Help: "Go Batch units newly settled successfully or admitted as silent."}, []string{"outcome"})
-	for _, outcome := range []string{"ok", "error", "expired", "record_busy", "record_timeout"} {
+	for _, outcome := range []string{"ok", "error", "expired", "record_busy", "record_timeout", "record_inventory", "privacy_unavailable"} {
 		intakes.WithLabelValues(outcome)
 	}
 	for _, outcome := range []string{"complete", "silent"} {

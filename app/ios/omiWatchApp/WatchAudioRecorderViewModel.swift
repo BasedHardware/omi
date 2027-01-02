@@ -123,7 +123,7 @@ class WatchAudioRecorderViewModel: NSObject, WatchRecorderControlling {
                             self.recoveryError = String(localized: "watch.recovery.captureStopped")
                         }
                     }
-                    self.session.sendMessage(["method": "startRecording"], replyHandler: nil)
+                    self.sendLiveSignal("startRecording")
                 } catch {
                     self.recoveryError = String(localized: "watch.recovery.storageError")
                 }
@@ -161,7 +161,17 @@ class WatchAudioRecorderViewModel: NSObject, WatchRecorderControlling {
         do { try archive?.finish() }
         catch { recoveryError = String(localized: "watch.recovery.storageError") }
         drainRecoveryTransfers()
-        session.sendMessage(["method": "stopRecording"], replyHandler: nil)
+        sendLiveSignal("stopRecording")
+    }
+
+    private func sendLiveSignal(_ method: String) {
+        let session = self.session
+        WatchLiveSignal.send(
+            ["method": method, "sentAt": Date().timeIntervalSince1970],
+            isReachable: session.isReachable,
+            live: { session.sendMessage($0, replyHandler: nil, errorHandler: $1) },
+            queued: { session.transferUserInfo($0) }
+        )
     }
 
     /// End microphone ownership independently of pending file transfers. This

@@ -16,19 +16,21 @@ Those two fields are the write-time form of the Python defaults True / 22.
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.time_zone_admission import is_schedulable_time_zone
 
+from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.cloud.firestore_v1.base_query import FieldFilter
 from google.cloud import firestore
 from google.cloud.firestore import DELETE_FIELD
 from config.daily_summary_depth import VALID_DAILY_SUMMARY_DEPTHS, normalize_daily_summary_depth
 from config.plan_catalog import PAID_PLAN_IDS
-from ._client import db, get_firestore_client
+from ._client import db, get_firestore_client, run_transactional
 from database.account_deletion_marker import account_deletion_blocks_user_work
-from database.conversation_effect_fence import require_active_account
+from database.conversation_effect_fence import AccountUnavailable, require_active_account
 from database.live_account_writes import merge_user_row, set_for_account
 from .cache import get_memory_cache
 from .firestore_index_registry import DAILY_SUMMARY_RECIPIENTS_QUERY
 from .firestore_transaction_retry import run_with_transaction_contention_retry
 import logging
+import datetime as _dt
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterator, List, Mapping, NamedTuple, Optional, Tuple, Union, cast
 from utils.other.daily_summary_budget import DeferredTokens
@@ -484,8 +486,17 @@ def remove_bulk_tokens(refused: Mapping[str, str]) -> int:
 
         for doc in query.stream():
             data = _typed_doc(doc)
+            token_val = data.get('token')
+            if not isinstance(token_val, str) or not token_val or token_val not in refused:
+                continue
             created_at = data.get('created_at')
-            if refused[data['token']] in _NOT_REGISTERED_CODES and created_at and created_at > fresh_since:
+            if isinstance(created_at, _dt.datetime) and created_at.tzinfo is None:
+                created_at = created_at.replace(tzinfo=timezone.utc)
+            if (
+                refused[token_val] in _NOT_REGISTERED_CODES
+                and isinstance(created_at, _dt.datetime)
+                and created_at > fresh_since
+            ):
                 platform = doc.id.split('_', 1)[0]
                 logger.warning('fresh push token kept platform=%s', platform if platform in _PLATFORMS else 'other')
                 continue
@@ -499,11 +510,47 @@ def remove_bulk_tokens(refused: Mapping[str, str]) -> int:
                 batch = db.batch()
                 count = 0
 
-        # Commit remaining deletes
-        if count > 0:
+        if count:
             batch.commit()
 
+        # The legacy field has no registration timestamp. Clear each profile under the
+        # account-deletion fence and re-check the stored value so a rotated token is kept.
+        users = db.collection('users').where(filter=FieldFilter('fcm_token', 'in', chunk))
+        for doc in users.stream():
+            legacy = _typed_doc(doc).get('fcm_token')
+            if not isinstance(legacy, str) or not legacy or legacy not in refused:
+                continue
+            uid = getattr(doc, 'id', None) or getattr(getattr(doc, 'reference', None), 'id', None)
+            if not isinstance(uid, str) or not uid:
+                continue
+            if _clear_legacy_token(uid, legacy):
+                removed += 1
+
     return removed
+
+
+def _clear_legacy_token(uid: str, expected_token: str) -> bool:
+    ref = db.collection('users').document(uid)
+    cleared = False
+
+    @firestore.transactional
+    def write(transaction):
+        nonlocal cleared
+        cleared = False
+        require_active_account(transaction, db, uid)
+        snapshot = ref.get(transaction=transaction)
+        if not getattr(snapshot, 'exists', False):
+            return
+        if _typed_doc(snapshot).get('fcm_token') != expected_token:
+            return
+        transaction.update(ref, {'fcm_token': DELETE_FIELD})
+        cleared = True
+
+    try:
+        run_transactional(db, write, transient=True)
+    except (AccountUnavailable, FailedPrecondition, NotFound):
+        return False
+    return cleared
 
 
 def get_users_token_in_timezones(timezones: list[str]) -> List[str]:

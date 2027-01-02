@@ -31,7 +31,7 @@ from google.cloud import firestore
 
 from database import apps as apps_db, cache, redis_db
 from routers import apps as apps_router
-from utils import http_client
+from utils import http_client, mcp_client
 from utils.retrieval.tools import app_tools
 
 pytestmark = pytest.mark.integration
@@ -206,6 +206,13 @@ def oauth_provider(monkeypatch):
         return real_safe_targets(url)
 
     monkeypatch.setattr(http_client, 'safe_request_targets', _allow_local_provider)
+    real_origin_allowed = mcp_client._is_oauth_origin_allowed
+    local_origin = ('http', '127.0.0.1', server.server_port)
+    monkeypatch.setattr(
+        mcp_client,
+        '_is_oauth_origin_allowed',
+        lambda origin: origin == local_origin or real_origin_allowed(origin),
+    )
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
     try:

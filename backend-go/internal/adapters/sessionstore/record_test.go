@@ -51,6 +51,7 @@ func readRecordSession(t *testing.T, s *Store, id string) session.Session {
 }
 
 func TestRecordKindsKeepTheirOwnSessionsAndEvidence(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ranges := []session.RecordRange{{Start: 100, End: 400, Revision: 1}}
 	native := session.UploadDetails{Files: 1, Lane: "fresh", Kind: session.NativeRecord, RecordRanges: ranges}
@@ -103,6 +104,7 @@ func TestRecordKindsKeepTheirOwnSessionsAndEvidence(t *testing.T) {
 }
 
 func TestNativeFinishIsOrderedAndPromotionIsRecordedOnce(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ranges := []session.RecordRange{{Start: 100, End: 400, Revision: 1}}
 	chunk := recordChunk(100, "rec", "recording")
@@ -176,6 +178,7 @@ func TestNativeFinishIsOrderedAndPromotionIsRecordedOnce(t *testing.T) {
 }
 
 func TestFinishedRecordingPublishesAndSummarizesWithoutIdle(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ranges := []session.RecordRange{{Start: 100, End: 400, Revision: 1}}
 	finish := session.Finish{JobID: "job", Revision: 1, UploadRevision: 1, SealedAt: 1764000000}
@@ -229,6 +232,7 @@ func TestFinishedRecordingPublishesAndSummarizesWithoutIdle(t *testing.T) {
 }
 
 func TestExternalPartsCannotAcquireRecordEvidence(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	first, last := recordChunk(100, "first", ""), recordChunk(200, "last", "")
 	details := session.UploadDetails{Files: 1, Lane: "fresh", EngineEpoch: 1, ContentID: string(first.Key),
@@ -263,6 +267,7 @@ func TestExternalPartsCannotAcquireRecordEvidence(t *testing.T) {
 }
 
 func TestNativeRecordStatusReportsSettledSpeechSeconds(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	spoken := recordChunk(100, "spoken", "recording")
@@ -302,6 +307,7 @@ func TestNativeRecordStatusReportsSettledSpeechSeconds(t *testing.T) {
 }
 
 func TestRetainedFailureNeverPublishesSiblings(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	first, last := recordChunk(100, "first", "recording"), recordChunk(110, "last", "recording")

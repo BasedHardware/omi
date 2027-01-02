@@ -11,6 +11,7 @@ import (
 )
 
 func TestMessagingProofs(t *testing.T) {
+	t.Parallel()
 	records := pythonRecords(t)
 	replay(t, unpackCases(t, "messaging-proofs"), func(_ *testing.T, e env) apix.Unit {
 		seed := make([]byte, 24)

@@ -9,6 +9,7 @@ import (
 )
 
 func TestMemorySearchPython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "memory-search"), func(_ *testing.T, e env) apix.Unit {
 		product := memoryProduct(e)
 		if n, err := strconv.Atoi(e.Variables["OMI_MEMORY_SEARCH_MAX_SCAN_ROWS"]); err == nil && n > 0 {

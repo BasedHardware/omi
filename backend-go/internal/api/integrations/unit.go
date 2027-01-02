@@ -1,7 +1,11 @@
 // Package integrations owns the Slice 1a HTTP surface and admission policies.
 package integrations
 
-import "github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+import (
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+)
 
 // Unit-specific reasons registered with the HTTP shell.
 const (
@@ -54,11 +58,17 @@ func userPolicy() apix.Policy {
 	}
 }
 
-func appPolicy(domain apix.DataDomain, maxBody int64) apix.Policy {
+// readLimit declares a Python read bucket. The handler charges it for both app:{app_id} and
+// app:{app_id}:uid:{uid}, keys the shell cannot make.
+func readLimit(name string, perHour int) apix.RateLimit {
+	return apix.RateLimit{Name: "integration:" + name, Subject: apix.SubjectCustom, Max: perHour, Window: time.Hour, Outage: apix.OutageRefuse}
+}
+
+func appPolicy(domain apix.DataDomain, maxBody int64, limit apix.RateLimit) apix.Policy {
 	return apix.Policy{
 		Effect:   apix.EffectPureRead,
 		Auth:     []apix.AuthClass{apix.AuthDevAPIKey},
-		Deletion: apix.GateEnforced, RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault,
+		Deletion: apix.GateEnforced, RateLimit: limit, Timeout: apix.TimeoutDefault,
 		MaxBodyBytes: maxBody, JSONBody: maxBody != apix.BodyNone, Surface: apix.SurfaceDeveloperAPI, DataDomain: domain,
 	}
 }
@@ -93,12 +103,12 @@ func (h Handlers) userRoutes() []apix.Route {
 func (h Handlers) appRoutes() []apix.Route {
 	return []apix.Route{
 		{Method: "GET", Pattern: "/v2/integrations/{app_id}/memories",
-			Policy: appPolicy(apix.DomainMemories, apix.BodyNone), Handle: h.Memories},
+			Policy: appPolicy(apix.DomainMemories, apix.BodyNone, readLimit("memories_read", 120)), Handle: h.Memories},
 		{Method: "GET", Pattern: "/v2/integrations/{app_id}/conversations",
-			Policy: appPolicy(apix.DomainConversations, apix.BodyNone), Handle: h.Conversations},
+			Policy: appPolicy(apix.DomainConversations, apix.BodyNone, readLimit("conversations_read", 60)), Handle: h.Conversations},
 		{Method: "POST", Pattern: "/v2/integrations/{app_id}/search/conversations",
-			Policy: appPolicy(apix.DomainConversations, 64<<10), Handle: h.Search},
+			Policy: appPolicy(apix.DomainConversations, 64<<10, readLimit("search", 60)), Handle: h.Search},
 		{Method: "GET", Pattern: "/v2/integrations/{app_id}/tasks",
-			Policy: appPolicy(apix.DomainActionItems, apix.BodyNone), Handle: h.Tasks},
+			Policy: appPolicy(apix.DomainActionItems, apix.BodyNone, readLimit("tasks_read", 120)), Handle: h.Tasks},
 	}
 }
