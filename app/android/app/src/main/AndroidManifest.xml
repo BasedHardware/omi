@@ -83,6 +83,10 @@
         android:requestLegacyExternalStorage="true"
         android:usesCleartextTraffic="true"
         tools:replace="android:label,android:appComponentFactory">
+        <!-- Pushes that name no channel use the app's Awesome Notifications channel. -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="channel" />
         <!-- Geolocator binds this service for one-shot fixes. It never runs in the foreground. -->
         <service
             android:name="com.baseflow.geolocator.GeolocatorLocationService"

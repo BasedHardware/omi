@@ -35,7 +35,14 @@ from database.webhook_health import (
 )
 from models.app import App, ChatTool
 from utils.mcp_client import McpSignInRequired, call_mcp_tool
-from utils.http_client import UnsafeWebhookURLError, get_webhook_circuit_breaker, pinned_request
+from utils.http_client import (
+    TOOL_BODY_CAP,
+    ResponseTooLarge,
+    UnsafeWebhookURLError,
+    get_webhook_circuit_breaker,
+    get_webhook_semaphore,
+    pinned_request,
+)
 from utils.executors import db_executor, run_blocking
 from utils.model_text import UNTRUSTED_LEGEND, truncation_note, untrusted_block
 from utils.notifications import send_notification
@@ -643,9 +650,15 @@ async def _call_tool_endpoint(
                 request_kwargs['headers_for_attempt'] = sign_attempt
 
             # Pin the completed URL. Each address attempt receives a fresh delivery grant.
-            response = await pinned_request(
-                client, method, url, before_attempt=delivery_check_for_attempt(uid, 'app_tool'), **request_kwargs
-            )
+            async with get_webhook_semaphore():
+                response = await pinned_request(
+                    client,
+                    method,
+                    url,
+                    max_bytes=TOOL_BODY_CAP,
+                    before_attempt=delivery_check_for_attempt(uid, 'app_tool'),
+                    **request_kwargs,
+                )
 
             if response.status_code >= 200 and response.status_code < 300:
                 cb.record_success()
@@ -758,6 +771,21 @@ async def _call_tool_endpoint(
         return f"Error: Could not connect to {app_tool.name}. The app endpoint may be unreachable."
     except Exception as e:
         cb.record_failure()
+        if isinstance(e, ResponseTooLarge):
+            status = e.status_code
+            if status is not None and status >= 400:
+                code, reason = status, f'HTTP {status}'
+            else:
+                code, reason = 0, type(e).__name__
+            action = await run_blocking(
+                db_executor, record_app_webhook_failure, app_id, code, reason, ENDPOINT_CHAT_TOOL
+            )
+            await run_blocking(db_executor, _handle_app_webhook_disable, app_id, action, reason)
+            if status in (401, 403):
+                return _refused_by_app(app_tool.name, None, connection)
+            if status is not None and 400 <= status < 500:
+                return f"Error calling {app_tool.name}: HTTP {status}"
+            return f"Error: Tool response too large. {UNKNOWN_OUTCOME_NOTE}"
         action = await run_blocking(
             db_executor, record_app_webhook_failure, app_id, 0, type(e).__name__, ENDPOINT_CHAT_TOOL
         )

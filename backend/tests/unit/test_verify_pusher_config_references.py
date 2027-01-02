@@ -323,6 +323,7 @@ def test_rendered_dev_pusher_direct_bindings_match_source_contract(preflight: Si
         "GO_RECORDING_SHADOW": "false",
         "SYNC_PART_CUSTODY": "false",
         "SYNC_PART_TRANSCRIBE": "false",
+        "SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT": "1",
         "GO_RECORD_SEAL": "false",
         "GOOGLE_CLOUD_PROJECT": "based-hardware-dev",
         "HOSTED_LID_API_URL": "",

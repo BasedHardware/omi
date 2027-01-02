@@ -14,11 +14,24 @@ from utils.apps import get_available_app_by_id
 from utils.executors import critical_executor, db_executor, run_blocking
 from utils.other.endpoints import enforce_account_deletion_http_access
 from utils.webhook_delivery import DeliveryBlocked, DeliveryCheckUnavailable, check_delivery
-from utils.http_client import safe_request_target, get_auth_client, get_pinned_delivery_client, UnsafeWebhookURLError
+from utils.http_client import (
+    WEBHOOK_BODY_CAP,
+    ResponseTooLarge,
+    safe_request_target,
+    get_auth_client,
+    get_pinned_delivery_client,
+    UnsafeWebhookURLError,
+    send_bounded,
+)
 from utils.plugin_transport import plugin_transport, replace_query_params
 from utils.request_validation import is_web_url
 from database.redis_db import enable_app
-from utils.apps import is_user_app_enabled, get_is_user_paid_app, is_tester
+from utils.apps import (
+    can_tester_access_app,
+    disabled_app_install_detail,
+    get_is_user_paid_app,
+    is_user_app_enabled,
+)
 from models.app import App as AppModel, ActionType
 from models.app_access import requested_access
 
@@ -198,6 +211,8 @@ async def oauth_token(
     app = AppModel.deserialize_safe(await run_blocking(db_executor, get_available_app_by_id, app_id, uid, fresh=True))
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
+    if app.disabled:
+        raise HTTPException(status_code=400, detail=disabled_app_install_detail(app, uid))
 
     if not app.external_integration or not is_web_url(app.external_integration.app_home_url):
         raise HTTPException(status_code=400, detail="App not configured for OAuth or app home URL not set")
@@ -212,7 +227,11 @@ async def oauth_token(
     # Validate if the user has enabled this app, if not, try to enable it automatically
     if not await run_blocking(db_executor, is_user_app_enabled, uid, app_id):
         if app.private is not None:
-            if app.private and app.uid != uid and not await run_blocking(db_executor, is_tester, uid):
+            if (
+                app.private
+                and app.uid != uid
+                and not await run_blocking(db_executor, can_tester_access_app, uid, app_id)
+            ):
                 raise HTTPException(
                     status_code=403, detail="This app is private and you are not authorized to enable it."
                 )
@@ -229,8 +248,11 @@ async def oauth_token(
                 pinned_url, pin_kwargs = await run_blocking(db_executor, safe_request_target, setup_url)
                 client = get_pinned_delivery_client() if transport else get_auth_client()
                 await check_delivery(uid, event_type='app_setup')
-                res = await client.get(
+                res = await send_bounded(
+                    client,
+                    'GET',
                     pinned_url,
+                    max_bytes=WEBHOOK_BODY_CAP,
                     headers=pin_kwargs['headers'],
                     extensions=pin_kwargs['extensions'],
                     follow_redirects=False,
@@ -256,7 +278,7 @@ async def oauth_token(
                     status_code=503,
                     detail=f'Failed to verify app setup completion. Please try again later or contact support.',
                 )
-            except ValueError:
+            except (ValueError, ResponseTooLarge):
                 raise HTTPException(
                     status_code=503,
                     detail='Could not verify app setup due to an invalid response from the app. Please contact app developer or support.',
@@ -273,7 +295,7 @@ async def oauth_token(
                 app.approved
                 and not app.private
                 and app.uid != uid
-                and not await run_blocking(db_executor, is_tester, uid)
+                and not await run_blocking(db_executor, can_tester_access_app, uid, app_id)
             )
             access = requested_access(app.model_dump(mode='json'))
             await run_blocking(db_executor, enable_app, uid, app_id, counted, access)

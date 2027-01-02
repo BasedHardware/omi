@@ -13,6 +13,8 @@ from unittest.mock import MagicMock, AsyncMock, patch
 
 import pytest
 
+from testing.bounded_http import mock_post
+
 os.environ.setdefault(
     "ENCRYPTION_SECRET",
     "omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv",
@@ -277,8 +279,11 @@ import asyncio as _asyncio
 _http_mod = sys.modules.get("utils.http_client")
 if _http_mod is not None and not hasattr(_http_mod, '__file__'):
     # Stub module — safe to add mock attributes for import resolution
-    _http_mod.get_webhook_client = MagicMock()
     _http_mod.get_pinned_delivery_client = MagicMock()
+    _http_mod.WEBHOOK_BODY_CAP = 65536
+    _http_mod.TOOL_BODY_CAP = 512 * 1024
+    _http_mod.ResponseTooLarge = RuntimeError
+    _http_mod.send_bounded = mock_post
     _http_mod.get_maps_client = MagicMock()
     _http_mod.get_maps_semaphore = MagicMock(return_value=_asyncio.Semaphore(8))
     _mock_cb = MagicMock()
@@ -346,7 +351,7 @@ class TestDurableExternalIntegrationFanout:
         client = AsyncMock()
         for name, value in {
             'get_available_apps': [app],
-            'get_webhook_client': client,
+            'get_pinned_delivery_client': client,
             'get_webhook_circuit_breaker': cb,
             'conversation_to_dict': {},
         }.items():
@@ -372,7 +377,7 @@ class TestDurableExternalIntegrationFanout:
         client = AsyncMock()
         for name, value in {
             'get_available_apps': [app],
-            'get_webhook_client': client,
+            'get_pinned_delivery_client': client,
             'get_webhook_circuit_breaker': MagicMock(),
             'conversation_to_dict': {},
             'as_sent': None,
@@ -397,7 +402,7 @@ class TestDurableExternalIntegrationFanout:
         attempt = MagicMock()
 
         with patch.object(app_integrations, 'get_available_apps', return_value=[app]), patch.object(
-            app_integrations, 'get_webhook_client', return_value=client
+            app_integrations, 'get_pinned_delivery_client', return_value=client
         ), patch.object(app_integrations, 'conversation_to_dict', return_value={}), patch.object(
             app_integrations, 'ClientJourneyAttempt', return_value=attempt
         ) as journey_factory:
@@ -421,7 +426,7 @@ class TestDurableExternalIntegrationFanout:
         client.post = AsyncMock(return_value=response)
 
         with patch.object(app_integrations, 'get_available_apps', return_value=[app]), patch.object(
-            app_integrations, 'get_webhook_client', return_value=client
+            app_integrations, 'get_pinned_delivery_client', return_value=client
         ), patch.object(
             app_integrations,
             'conversation_to_dict',
@@ -445,7 +450,7 @@ class TestDurableExternalIntegrationFanout:
         attempt = MagicMock()
 
         with patch.object(app_integrations, 'get_available_apps', return_value=[app]), patch.object(
-            app_integrations, 'get_webhook_client', return_value=client
+            app_integrations, 'get_pinned_delivery_client', return_value=client
         ), patch.object(app_integrations, 'conversation_to_dict', return_value={}), patch.object(
             app_integrations, 'ClientJourneyAttempt', return_value=attempt
         ), pytest.raises(
@@ -470,7 +475,7 @@ class TestDurableExternalIntegrationFanout:
         attempt = MagicMock()
 
         with patch.object(app_integrations, 'get_available_apps', return_value=[app]), patch.object(
-            app_integrations, 'get_webhook_client', return_value=client
+            app_integrations, 'get_pinned_delivery_client', return_value=client
         ), patch.object(app_integrations, 'conversation_to_dict', return_value={}), patch.object(
             app_integrations, 'ClientJourneyAttempt', return_value=attempt
         ), pytest.raises(
@@ -495,7 +500,7 @@ class TestDurableExternalIntegrationFanout:
         circuit_breaker.allow_request.return_value = True
 
         with patch.object(app_integrations, 'get_available_apps', return_value=[app]), patch.object(
-            app_integrations, 'get_webhook_client', return_value=client
+            app_integrations, 'get_pinned_delivery_client', return_value=client
         ), patch.object(app_integrations, 'conversation_to_dict', return_value={}), patch.object(
             app_integrations, 'get_webhook_circuit_breaker', return_value=circuit_breaker
         ), patch.object(
@@ -521,7 +526,7 @@ class TestDurableExternalIntegrationFanout:
         client.post = AsyncMock(return_value=response)
 
         with patch.object(app_integrations, 'get_available_apps', return_value=[app]), patch.object(
-            app_integrations, 'get_webhook_client', return_value=client
+            app_integrations, 'get_pinned_delivery_client', return_value=client
         ), patch.object(app_integrations, 'conversation_to_dict', return_value={}):
             messages = await app_integrations.trigger_external_integrations(
                 'uid-1', conversation, idempotency_key='fanout-1', require_delivery=True
@@ -546,7 +551,7 @@ class TestDurableExternalIntegrationFanout:
         client.post = AsyncMock(return_value=response)
 
         with patch.object(app_integrations, 'get_available_apps', return_value=[app]), patch.object(
-            app_integrations, 'get_webhook_client', return_value=client
+            app_integrations, 'get_pinned_delivery_client', return_value=client
         ), patch.object(app_integrations, 'conversation_to_dict', return_value={}), patch.object(
             app_integrations, 'record_fallback'
         ) as fallback:
@@ -589,7 +594,7 @@ class TestRetryReachesOnlyUnansweredApps:
         settled = set()
         redis_db = app_integrations.redis_db
         with patch.object(app_integrations, 'get_available_apps', return_value=apps), patch.object(
-            app_integrations, 'get_webhook_client', return_value=types.SimpleNamespace(post=post)
+            app_integrations, 'get_pinned_delivery_client', return_value=types.SimpleNamespace(post=post)
         ), patch.object(app_integrations, 'conversation_to_dict', return_value={}), patch.object(
             app_integrations, 'add_app_message', return_value='message'
         ) as add_message, patch.object(
@@ -651,7 +656,7 @@ class TestSSRFConfigRejection:
         cb.allow_request.return_value = True
 
         with patch.object(app_integrations, 'get_available_apps', return_value=[app]), patch.object(
-            app_integrations, 'get_webhook_client', return_value=client
+            app_integrations, 'get_pinned_delivery_client', return_value=client
         ), patch.object(
             app_integrations, 'safe_request_target', side_effect=app_integrations.UnsafeWebhookURLError('private')
         ), patch.object(
@@ -678,7 +683,7 @@ class TestSSRFConfigRejection:
         cb.allow_request.return_value = True
 
         with patch.object(app_integrations, 'get_available_apps', return_value=[app]), patch.object(
-            app_integrations, 'get_webhook_client', return_value=client
+            app_integrations, 'get_pinned_delivery_client', return_value=client
         ), patch.object(
             app_integrations, 'safe_request_target', side_effect=app_integrations.UnsafeWebhookURLError('private')
         ), patch.object(
@@ -718,7 +723,7 @@ class TestAsyncTriggerRealtimeAudioBytes:
         mock_client.post = AsyncMock(return_value=mock_response)
 
         with patch.object(app_integrations, "get_available_apps", return_value=[app1, app2]), patch.object(
-            app_integrations, "get_webhook_client", return_value=mock_client
+            app_integrations, "get_pinned_delivery_client", return_value=mock_client
         ):
             await app_integrations.trigger_realtime_audio_bytes("uid-1", 8000, bytearray(b'\x00' * 10))
 
@@ -736,7 +741,7 @@ class TestAsyncTriggerRealtimeAudioBytes:
 
         with caplog.at_level(logging.DEBUG, logger="utils.app_integrations"):
             with patch.object(app_integrations, "get_available_apps", return_value=[app]), patch.object(
-                app_integrations, "get_webhook_client", return_value=mock_client
+                app_integrations, "get_pinned_delivery_client", return_value=mock_client
             ):
                 await app_integrations.trigger_realtime_audio_bytes("uid-1", 8000, bytearray(b'\x00' * 10))
                 await app_integrations.trigger_realtime_audio_bytes("uid-1", 8000, bytearray(b'\x00' * 10))
@@ -761,7 +766,7 @@ class TestAsyncTriggerRealtimeAudioBytes:
         mock_client.post = AsyncMock(return_value=mock_response)
 
         with patch.object(app_integrations, "get_available_apps", return_value=[app]), patch.object(
-            app_integrations, "get_webhook_client", return_value=mock_client
+            app_integrations, "get_pinned_delivery_client", return_value=mock_client
         ):
             await app_integrations.trigger_realtime_audio_bytes("uid-1", 16000, bytearray(b'\x00' * 10))
 
@@ -782,7 +787,7 @@ class TestAsyncTriggerRealtimeAudioBytes:
         mock_client.post = AsyncMock(return_value=mock_response)
 
         with patch.object(app_integrations, "get_available_apps", return_value=[app]), patch.object(
-            app_integrations, "get_webhook_client", return_value=mock_client
+            app_integrations, "get_pinned_delivery_client", return_value=mock_client
         ):
             await app_integrations.trigger_realtime_audio_bytes("uid-1", 16000, bytearray(b'\x00' * 10))
 
@@ -813,7 +818,7 @@ class TestAsyncTriggerRealtimeAudioBytes:
         mock_client.post = AsyncMock(side_effect=_side_effect)
 
         with patch.object(app_integrations, "get_available_apps", return_value=[app1, app2]), patch.object(
-            app_integrations, "get_webhook_client", return_value=mock_client
+            app_integrations, "get_pinned_delivery_client", return_value=mock_client
         ):
             # Should not raise
             await app_integrations.trigger_realtime_audio_bytes("uid-1", 8000, bytearray(b'\x00'))
@@ -838,7 +843,7 @@ class TestAsyncTriggerRealtimeAudioBytes:
         mock_client.post = AsyncMock(return_value=mock_response)
 
         with patch.object(app_integrations, "get_available_apps", return_value=[app1]), patch.object(
-            app_integrations, "get_webhook_client", return_value=mock_client
+            app_integrations, "get_pinned_delivery_client", return_value=mock_client
         ):
             await app_integrations.trigger_realtime_audio_bytes("uid-1", 8000, bytearray(b'\x00'))
             mock_client.post.assert_awaited()
@@ -865,7 +870,7 @@ class TestAudioBytesChunkedFanOut:
         mock_client.post = AsyncMock(return_value=mock_response)
 
         with patch.object(app_integrations, "get_available_apps", return_value=apps), patch.object(
-            app_integrations, "get_webhook_client", return_value=mock_client
+            app_integrations, "get_pinned_delivery_client", return_value=mock_client
         ):
             await app_integrations.trigger_realtime_audio_bytes("uid-1", 8000, bytearray(b'\x00' * 100))
 
@@ -898,7 +903,7 @@ class TestAsyncTriggerRealtimeIntegrations:
         mock_client.post = AsyncMock(return_value=mock_response)
 
         with patch.object(app_integrations, "get_available_apps", return_value=[app1, app2]), patch.object(
-            app_integrations, "get_webhook_client", return_value=mock_client
+            app_integrations, "get_pinned_delivery_client", return_value=mock_client
         ):
             await app_integrations.trigger_realtime_integrations("uid-1", [{"text": "hi"}], "conv-1")
 
@@ -918,7 +923,7 @@ class TestAsyncTriggerRealtimeIntegrations:
         mock_client.post = AsyncMock(return_value=mock_response)
 
         with patch.object(app_integrations, "get_available_apps", return_value=[app1]), patch.object(
-            app_integrations, "get_webhook_client", return_value=mock_client
+            app_integrations, "get_pinned_delivery_client", return_value=mock_client
         ), patch.object(
             app_integrations, "send_app_notification_async", new_callable=AsyncMock
         ) as mock_notify, patch.object(
@@ -943,7 +948,7 @@ class TestAsyncTriggerRealtimeIntegrations:
         mock_client.post = AsyncMock(return_value=mock_response)
 
         with patch.object(app_integrations, "get_available_apps", return_value=[app1]), patch.object(
-            app_integrations, "get_webhook_client", return_value=mock_client
+            app_integrations, "get_pinned_delivery_client", return_value=mock_client
         ):
             await app_integrations.trigger_realtime_integrations("uid-1", [{"text": "hi"}], None)
 

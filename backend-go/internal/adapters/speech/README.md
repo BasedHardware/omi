@@ -48,7 +48,10 @@ already have been written. Any other `Do` error, including a write or a read
 after the body started, stays `speech_unresolved` and must not upload again.
 At-most-once charging still applies once the request may have reached Modulate.
 The client uses a private transport with no environment proxy, so a customer
-upload cannot share `http.DefaultTransport`. Callers must keep the vendor route
+upload cannot share `http.DefaultTransport`. The reserved Soniox client uses the
+same kind of transport and no whole-request timeout: uploads and the paid create
+run until the caller's deadline or the 120 seconds `SendReserved` allows one call,
+whichever is first. Each poll, transcript read or DELETE gets at most 20 seconds. Callers must keep the vendor route
 fixed for the operation. `Recover` reads successfully committed replies;
 otherwise it returns `ErrNotCommitted` for operator reconciliation. This policy
 favors at-most-once charging over guaranteed completion. The stored response
@@ -104,4 +107,6 @@ propagates to the caller. Errors contain closed causes, with no vendor payload o
 | Reserved sends refuse owner keys unbilled, with no request and no key in the error | `TestReservedSendsRefuseOwnerKeysWithoutNetworkOrLeak` |
 | The upload carries `language` only for a `LanguageHint` batch Parakeet cannot serve, with Python's aliases | `TestReservedSendsLanguageOnlyWhenGated`, `TestModulateLanguageHintMatchesPython` |
 | The hintable codes and aliases match `backend/config/stt_provider_policy.py` | `TestModulateHintCodesMatchPython` |
+| Reserved Soniox uses its own hardened transport, and a slow upload is not cut off at 20 seconds | `TestReservedSonioxUsesItsOwnHardenedTransport`, `TestReservedSonioxUploadOutlivesTwentySeconds` |
+| A hung Soniox poll is cut off and asked again within the call | `TestReservedSonioxHungPollIsAskedAgain` |
 | A joined Soniox word retains a missing speaker marker from any token | `TestSonioxResumedWordTokens` |

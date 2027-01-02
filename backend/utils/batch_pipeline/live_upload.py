@@ -80,7 +80,7 @@ from utils.capture.batch_coverage import covered_response
 from utils.batch_pipeline import go_record_wal, go_session, go_session_intake, late_rollover
 from utils.batch_pipeline import record_gap_fill, record_wal_handoff, record_wal_metrics, record_wal_sample
 from utils.batch_pipeline import record_wal_duplicate, record_wal_settle, record_wal_settle_shadow
-from utils.batch_pipeline import record_wal_packet_diff, record_wal_rollover, refused_speech
+from utils.batch_pipeline import record_wal_packet_diff, record_wal_rollover, recording_part_shadow, refused_speech
 from utils.executors import db_executor, storage_executor, run_blocking, sync_executor
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.reasons import ReasonFamily, reason_label
@@ -719,9 +719,31 @@ async def registered_record_response(
     # Only fresh admission may resolve policy. Pinned replay follows its existing owner.
     if policy is None and replay_pin is None:
         policy = resolve_batch_policy(uid)
-    response = await _registered_record_response(
-        uid=uid, policy=policy, replay_pin=replay_pin, expired=expired, **kwargs
-    )
+    sample = await recording_part_shadow.keep_staged(kwargs.get('paths')) if expired else None
+    try:
+        response = await _registered_record_response(
+            uid=uid, policy=policy, replay_pin=replay_pin, expired=expired, **kwargs
+        )
+        response = _bound_wait(response, expired)
+        if sample is not None:
+            sample.finish(
+                response,
+                uid=uid,
+                cid=kwargs.get('conversation_id'),
+                sid=kwargs.get('recording_session_id'),
+                source=kwargs.get('source'),
+                device=kwargs.get('client_device_id'),
+                clock=kwargs.get('measurement_clock'),
+            )
+    finally:
+        if sample is not None:
+            sample.drop()
+    if expired and replay_pin is not None:
+        refused_speech.count_refusal(uid, response)
+    return response
+
+
+def _bound_wait(response, expired):
     if (
         expired
         and isinstance(response, _WaitResponse)
@@ -734,8 +756,6 @@ async def registered_record_response(
         go_held = getattr(response, 'go_held', False)
         response = _custody_conflict(response.wait_reason)
         setattr(response, 'go_held', go_held)
-    if expired and replay_pin is not None:
-        refused_speech.count_refusal(uid, response)
     return response
 
 

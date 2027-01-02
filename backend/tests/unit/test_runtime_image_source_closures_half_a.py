@@ -83,6 +83,7 @@ def prepared_closures(contracts_module, tmp_path_factory, request):
     return prepared, trees
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize('contract_name', _registered_half_names())
 def test_registered_runtime_image_sources_are_closed(contracts_module, prepared_closures, contract_name):
     prepared, trees = prepared_closures

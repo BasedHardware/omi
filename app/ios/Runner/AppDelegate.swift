@@ -137,7 +137,7 @@ final class QuickActionsIconPatcher: NSObject {
     var flutterWatchAPI: WatchRecorderFlutterAPI?
     private var watchRecoveryFlutterAPI: BleFlutterApi?
     var rayBanMetaHostApi: RayBanMetaHostApiImpl?
-  private var isRecordingActive: Bool = false // Track recording state to handle app restarts
+  private var watchGate = WatchLiveGate() // Track recording state to handle app restarts
 
   private static let periodicSyncIdentifier = "com.omi.recording-sync.refresh"
   private var periodicSyncChannel: FlutterMethodChannel?
@@ -1196,7 +1196,7 @@ final class QuickActionsIconPatcher: NSObject {
     }
 
     private func handleAudioChunk(_ message: [String: Any]) {
-        guard isRecordingActive else {
+        guard watchGate.isRecordingActive else {
             print("Ignoring audio chunk - recording not active") // probably started recording with main omi app closed
             return
         }
@@ -1271,7 +1271,7 @@ extension AppDelegate: WCSessionDelegate {
 
             switch method {
             case "startRecording":
-                self.isRecordingActive = true
+                guard self.watchGate.apply(method, sentAt: message["sentAt"] as? Double) else { return }
                 
                 DispatchQueue.main.async {
                     self.flutterWatchAPI?.onRecordingStarted() { result in
@@ -1284,7 +1284,7 @@ extension AppDelegate: WCSessionDelegate {
                     }
                 }
             case "stopRecording":
-                self.isRecordingActive = false
+                guard self.watchGate.apply(method, sentAt: message["sentAt"] as? Double) else { return }
                 self.flutterWatchAPI?.onRecordingStopped() { result in
                     switch result {
                     case .success:
@@ -1382,8 +1382,17 @@ extension AppDelegate: WCSessionDelegate {
             switch method {
             case "sendAudioChunk":
                 self.handleAudioChunk(userInfo)
+            case "startRecording":
+                guard self.watchGate.apply(method, sentAt: userInfo["sentAt"] as? Double) else { return }
+                DispatchQueue.main.async {
+                    self.flutterWatchAPI?.onRecordingStarted() { result in
+                        if case .failure(let error) = result {
+                            print("Start recording (background) sent to Flutter - Error: \(error.message)")
+                        }
+                    }
+                }
             case "stopRecording":
-                self.isRecordingActive = false
+                guard self.watchGate.apply(method, sentAt: userInfo["sentAt"] as? Double) else { return }
                     self.flutterWatchAPI?.onRecordingStopped() { result in
                     switch result {
                     case .success:

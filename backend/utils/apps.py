@@ -37,6 +37,7 @@ from database.apps import (
     remove_tester_db,
     is_tester_db,
     can_tester_access_app_db,
+    get_tester_allowed_app_ids_db,
     get_apps_for_tester_db,
     update_app_in_db,
     get_audio_apps_count,
@@ -99,7 +100,13 @@ from utils import stripe
 from utils.llm.persona import condense_conversations, condense_memories, generate_persona_description, condense_tweets
 from utils.llm.usage_tracker import track_usage, Features
 from utils.plugin_transport import plugin_transport
-from utils.http_client import UnsafeWebhookURLError, safe_request_targets
+from utils.http_client import (
+    WEBHOOK_BODY_CAP,
+    ResponseTooLarge,
+    UnsafeWebhookURLError,
+    safe_request_targets,
+    send_bounded_sync,
+)
 from utils.executors import run_blocking, db_executor, llm_executor
 from utils.social import get_twitter_timeline
 from utils.marketplace_reviewers import parse_marketplace_reviewers, is_marketplace_reviewer
@@ -197,6 +204,7 @@ def _pinned_request(
     headers: Optional[Dict[str, str]] = None,
     timeout: float = 10.0,
     follow_redirects: bool = False,
+    max_bytes: int | None = WEBHOOK_BODY_CAP,
     **kwargs: Any,
 ) -> httpx.Response:
     """Send one request to a developer-controlled URL through the public-address guard.
@@ -210,13 +218,10 @@ def _pinned_request(
     with httpx.Client(timeout=timeout, follow_redirects=False) as client:
         for pinned_url, pin in safe_request_targets(url):
             try:
-                return client.request(
-                    method,
-                    pinned_url,
-                    headers={**(headers or {}), **pin['headers']},
-                    extensions=pin['extensions'],
-                    **kwargs,
-                )
+                options = dict(headers={**(headers or {}), **pin['headers']}, extensions=pin['extensions'], **kwargs)
+                if max_bytes is not None:
+                    return send_bounded_sync(client, method, pinned_url, max_bytes=max_bytes, **options)
+                return client.request(method, pinned_url, **options)
             except (httpx.ConnectError, httpx.ConnectTimeout) as e:
                 last_error = e
     assert last_error is not None  # safe_request_targets never returns an empty list
@@ -298,6 +303,11 @@ def validate_app_endpoints_for_reenable(app_dict: Dict[str, Any], update_dict: D
             raise HTTPException(
                 status_code=400, detail=f'Cannot connect to {label} endpoint. Fix it before re-enabling.'
             )
+        except ResponseTooLarge:
+            raise HTTPException(
+                status_code=400,
+                detail=f'{label.capitalize()} endpoint response exceeded the size limit. Fix it before re-enabling.',
+            )
         except UnsafeWebhookURLError:
             raise HTTPException(
                 status_code=400,
@@ -312,6 +322,24 @@ def validate_app_endpoints_for_reenable(app_dict: Dict[str, Any], update_dict: D
             )
 
 
+def disabled_app_install_detail(app: App, uid: str) -> str:
+    """Explain a blocked install truthfully.
+
+    The previous copy claimed a live connectivity problem and that the developer
+    had been notified. Neither is checked here: `disabled` is a stored flag set
+    up to months earlier, and the notification went out then. Owners chased
+    their own healthy servers looking for a request that is never sent.
+    """
+    when = f' on {app.disabled_at[:10]}' if app.disabled_at else ''
+    if app.uid == uid:
+        cause = f' Last error: {app.disabled_error}.' if app.disabled_error else ''
+        return (
+            f'This app was automatically disabled{when} after its webhook endpoint failed for 72 hours.'
+            f'{cause} Fix the endpoint, then press Re-enable on the app page.'
+        )
+    return f'This app was disabled{when} because its endpoint stopped responding. Its developer has to re-enable it.'
+
+
 # ********************************
 # ************ TESTER ************
 # ********************************
@@ -323,6 +351,10 @@ def is_tester(uid: str) -> bool:
 
 def can_tester_access_app(uid: str, app_id: str) -> bool:
     return can_tester_access_app_db(app_id, uid)
+
+
+def get_tester_allowed_app_ids(uid: str) -> Set[str]:
+    return get_tester_allowed_app_ids_db(uid)
 
 
 def _invalidate_tester_cache(uid: str) -> None:
@@ -544,6 +576,9 @@ def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only:
     if enabled_only:
         all_apps = [record for record in all_apps if record['id'] in user_enabled]
     apps: List[App] = []
+    allowed_tester_apps = (
+        get_tester_allowed_app_ids(uid) if tester and any(app.get('uid') != uid for app in all_apps) else set()
+    )
 
     app_ids = [app['id'] for app in all_apps]
     grants = app_state.get_app_grants(uid, app_ids) if enabled_only else {}
@@ -553,7 +588,8 @@ def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only:
     for app in all_apps:
         if app.get('disabled'):
             continue
-        app_dict = resolve_marketplace_app(app, tester or app.get('uid') == uid)
+        preview = app.get('uid') == uid or app['id'] in allowed_tester_apps
+        app_dict = resolve_marketplace_app(app, preview)
         if not app_dict:
             continue
         if enabled_only:
@@ -608,7 +644,7 @@ def marketplace_record_for_viewer(app: dict, uid: str | None) -> dict | None:
     if is_app_creator_deletion_blocked(app, fresh=True):
         return None
     restricted = app.get('private') or app.get('approved') is not True or app.get('has_draft')
-    preview = bool(uid and (owner == uid or (restricted and is_tester(uid))))
+    preview = bool(uid and (owner == uid or (restricted and can_tester_access_app(uid, app.get('id') or ''))))
     return resolve_marketplace_app(app, preview)
 
 
@@ -1929,6 +1965,7 @@ def fetch_app_chat_tools_from_manifest(
         response = _pinned_request(
             'GET',
             manifest_url,
+            max_bytes=WEBHOOK_BODY_CAP,
             timeout=float(timeout),
             headers={'Accept': 'application/json', 'User-Agent': 'Omi-App-Store/1.0'},
         )
@@ -1995,6 +2032,9 @@ def fetch_app_chat_tools_from_manifest(
 
         return result
 
+    except ResponseTooLarge:
+        logger.warning("Manifest response exceeded the size limit")
+        return None
     except UnsafeWebhookURLError as e:
         logger.warning(f"⚠️ Manifest URL rejected (not a public address): {e}")
         return None
