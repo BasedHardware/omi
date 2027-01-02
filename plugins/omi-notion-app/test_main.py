@@ -479,6 +479,15 @@ class ListedPageIdTests(unittest.TestCase):
             created = asyncio.run(notion.tool_create_page(Mock(json=AsyncMock(return_value={"uid": "test-user", "title": "Row", "database_id": self.DATABASE_ID}))))
             self.assertIsNone(created.error, created.error)
 
+    def test_create_page_without_a_parent_creates_it_in_the_workspace(self):
+        api = AsyncMock(return_value=self.page())
+        tokens = {"access_token": "test-placeholder", "workspace_id": "3c90c3cc-0d44-4b50-8888-8dd25736052a"}
+        request = Mock(json=AsyncMock(return_value={"uid": "test-user", "title": "Groceries"}))
+        with patch.object(notion, "get_valid_access_token", return_value="test-placeholder"), patch.object(notion, "get_notion_tokens", return_value=tokens), patch.object(notion, "log"), patch.object(notion, "notion_api_request", api):
+            created = asyncio.run(notion.tool_create_page(request))
+        self.assertIsNone(created.error, created.error)
+        self.assertNotIn("parent", api.await_args.kwargs["json_data"])
+
     def test_truncated_id_is_not_a_page(self):
         calls, doubles = self.exact_id_api("get")
         request = Mock(json=AsyncMock(return_value={"uid": "test-user", "page_id": self.PAGE_ID[:20]}))
