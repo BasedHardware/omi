@@ -3831,6 +3831,10 @@ export interface McpCreateActionItem {
   due_at?: string | null;
 }
 
+export interface McpMemoryEdit {
+  value: string;
+}
+
 export interface McpOauthGrantsResponse {
   connector_access?: Record<string, ConnectorAccess>;
   grants?: Array<Record<string, unknown>>;
@@ -7882,6 +7886,7 @@ export interface OmiApiSchemas {
   "McpApiKeyCreated": McpApiKeyCreated;
   "McpAuthorizeResponse": McpAuthorizeResponse;
   "McpCreateActionItem": McpCreateActionItem;
+  "McpMemoryEdit": McpMemoryEdit;
   "McpOauthGrantsResponse": McpOauthGrantsResponse;
   "McpPersonMutationResponse": McpPersonMutationResponse;
   "McpPersonRenameRequest": McpPersonRenameRequest;
@@ -20414,7 +20419,7 @@ export async function search_memories_v1_mcp_memories_search_get(query: { query:
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function edit_memory_v1_mcp_memories__memory_id__patch(path: { memory_id: string }, query: { value: string }, init?: OmiApiClientInit): Promise<McpStatusResponse> {
+export async function edit_memory_v1_mcp_memories__memory_id__patch(path: { memory_id: string }, query: { value?: string | null }, body: McpMemoryEdit | null, init?: OmiApiClientInit): Promise<McpStatusResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/mcp/memories/${path.memory_id}`;
   const _params = query ? Object.entries(query)
@@ -20424,9 +20429,11 @@ export async function edit_memory_v1_mcp_memories__memory_id__patch(path: { memo
   const _res = await fetch(`${_base}${_path}${_search}`, {
     method: "PATCH",
     headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
       ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
       ...init?.headers,
     },
+    body: body ? JSON.stringify(body) : undefined,
   });
   if (!_res.ok) throw new OmiApiError(_res.status, _res);
   return _res.status === 204 ? (undefined as any) : await _res.json();

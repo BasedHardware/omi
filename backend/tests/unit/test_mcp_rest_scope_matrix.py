@@ -134,7 +134,7 @@ def _request(client, operation):
     if method == 'POST' and path == '/v1/mcp/memories':
         body = {'content': 'test fact'}
     elif method == 'PATCH' and '/memories/' in path:
-        body = {'content': 'updated fact'}
+        body = {'value': 'updated fact'}
     elif method in {'POST', 'PATCH'} and '/action-items' in path and not path.endswith('/complete'):
         body = {'description': 'test task'}
     elif method == 'PATCH' and path.endswith('/name'):
@@ -142,8 +142,6 @@ def _request(client, operation):
     params = {}
     if path.endswith('/search'):
         params['query'] = 'test query'
-    if '/memories/' in path and method == 'PATCH':
-        params['value'] = 'updated fact'
     return client.request(method, path, json=body, params=params)
 
 

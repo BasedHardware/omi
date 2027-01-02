@@ -2,7 +2,7 @@ import asyncio
 import contextvars
 from utils.mcp_dates import local_date_window, rest_datetime_window, localize_timestamps
 from datetime import datetime
-from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple, Union
+from typing import Annotated, Any, Dict, List, Literal, Optional, Sequence, Tuple, Union
 
 from utils.external_list_reads import ExternalListCacheRoute, cached_external_list, lever_enabled
 from utils.other.list_budget import (
@@ -21,6 +21,7 @@ from utils.executors import (
 )
 
 from fastapi import APIRouter, HTTPException, Depends, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from google.api_core.exceptions import DeadlineExceeded
 from pydantic import BaseModel, Field, ValidationError
@@ -113,6 +114,11 @@ class _McpRoute(ExternalListCacheRoute):
         async def route_handler(request: Request):
             try:
                 return await original(request)
+            except RequestValidationError:
+                if self.endpoint is edit_memory:
+                    # Validation details can include the submitted memory.
+                    raise HTTPException(status_code=422, detail="Invalid memory edit") from None
+                raise
             except HTTPException as exc:
                 if exc.status_code != 429:
                     raise
@@ -333,12 +339,24 @@ def delete_memory(
     return {"status": "ok"}
 
 
+class McpMemoryEdit(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    value: str
+
+
 @router.patch("/v1/mcp/memories/{memory_id}", tags=["mcp"], response_model=McpStatusResponse)
 def edit_memory(
     memory_id: str,
-    value: str,
+    value: Annotated[Optional[str], Query(deprecated=True)] = None,
     auth_context: ProductAuthorizationContext = Depends(get_mcp_memory_default_memory_write_context),
+    body: Optional[McpMemoryEdit] = None,
 ):
+    if body is not None:
+        value = body.value
+    if value is None:
+        raise HTTPException(status_code=422, detail="Invalid memory edit")
+
     # Fail closed: a legacy/read-only MCP key (no persisted memories.write grant)
     # must not mutate canonical memories.
     write_grant = authorize_memory_external_default_memory_write(auth_context, db_client=db)
