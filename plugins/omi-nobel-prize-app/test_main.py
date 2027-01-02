@@ -202,6 +202,23 @@ class TestOmiNobelPrizeApp(unittest.TestCase):
         self.assertIn("attosecond pulses of light", result)
 
     @patch("httpx.AsyncClient.get", new_callable=AsyncMock)
+    def test_get_nobel_prizes_for_a_year_lists_every_category(self, mock_get):
+        """A year without a limit returns all six prizes."""
+        names = ["Chemistry", "Economic Sciences", "Literature", "Peace", "Physics", "Physiology or Medicine"]
+        prizes = [
+            {"awardYear": "2023", "category": {"en": name}, "categoryFullName": {"en": f"Prize in {name}"}}
+            for name in names
+        ]
+
+        async def first_page(url, params=None, **kwargs):
+            return MockResponse(200, {"nobelPrizes": prizes[: params["limit"]]})
+
+        mock_get.side_effect = first_page
+        result = self.client.post("/tools/get_nobel_prizes", json={"year": 2023}).json()["result"]
+        for name in names:
+            self.assertIn(f"Prize in {name}", result)
+
+    @patch("httpx.AsyncClient.get", new_callable=AsyncMock)
     def test_get_nobel_prizes_empty(self, mock_get):
         """POST /tools/get_nobel_prizes returns friendly message when no records match."""
         mock_get.return_value = MockResponse(200, {"nobelPrizes": []})
