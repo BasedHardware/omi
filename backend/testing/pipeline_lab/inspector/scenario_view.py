@@ -10,14 +10,14 @@ A run directory is either
 - a run (``scenario run --keep``, layout in ``scenario/verdict.py``): ``run.json``, ``verdict.json`` and one
   directory per scenario holding ``result.json``, ``home.json`` and ``scenario.json``, and with ``--repeat N``
   the repeats 2..N in ``<name>/repeat-<k>/`` (each file optional; the page says which is missing), or
-- a compare run (``scenario compare --keep``): ``base/`` and ``head/``, each a run as above, and
-  ``compare.json``, or
+- a compare run (``scenario compare --keep``): one run per arm named in ``compare.json`` (legacy: ``base/``
+  and ``head/``), or
 - one scenario's directory (``result.json`` at its root).
 
 Routes (JSON unless noted):
     GET /api/run                      layout, run.json, verdict.json, compare.json, scenarios with outcomes
     GET /api/scenarios/<name>[?repeat=k]
-                                      {sides: {"run"|"base"|"head": {result, home, scenario, verdict, repeats,
+                                      {sides: {<run or arm name>: {result, home, scenario, verdict, repeats,
                                       repeat, missing}}}; ``verdict`` is the scenario's verdict.json row
     GET /, /static/<file>             the page (scenario.html, scenario.css, scenario.js)
 """
@@ -67,23 +67,45 @@ class RunDir:
         if not self.root.is_dir():
             raise NotFound(f'{root} is not a directory')
 
+        try:
+            self.compare, self.compare_problem = _read_json(self._inside(self.root / 'compare.json'))
+        except BadRequest:
+            self.compare, self.compare_problem = None, 'outside the run directory'
+        self.arms = self._compare_arms()
+
+    def _compare_arms(self) -> tuple[str, ...]:
+        """Baseline first, then challengers in manifest order."""
+        if isinstance(self.compare, dict) and self.compare.get('schema') == 2:
+            entries = self.compare.get('arms')
+            if isinstance(entries, list):
+                names = [entry.get('name') if isinstance(entry, dict) else None for entry in entries]
+                baseline = self.compare.get('baseline')
+                if (
+                    len(names) >= 2
+                    and all(isinstance(name, str) and _NAME.fullmatch(name) for name in names)
+                    and len(set(names)) == len(names)
+                    and baseline in names
+                ):
+                    return (baseline, *(name for name in names if name != baseline))
+        return SIDES if all((self.root / side).is_dir() for side in SIDES) else ()
+
     # ---- layout
 
     @property
     def kind(self) -> str:
-        if all((self.root / side).is_dir() for side in SIDES):
+        if self.arms:
             return 'compare'
         if (self.root / 'result.json').is_file() or (self.root / 'home.json').is_file():
             return 'scenario'
         return 'run'
 
     def sides(self) -> tuple[str, ...]:
-        return SIDES if self.kind == 'compare' else (SINGLE,)
+        return self.arms or (SINGLE,)
 
     def _side_root(self, side: str) -> Path:
         if side not in self.sides():
             raise BadRequest(f'unknown side {side!r}')
-        return self.root / side if side in SIDES else self.root
+        return self._inside(self.root / side) if self.arms else self.root
 
     def _inside(self, path: Path) -> Path:
         resolved = path.resolve()
@@ -188,10 +210,10 @@ class RunDir:
         kind = self.kind
         out: dict[str, Any] = {'kind': kind, 'root': str(self.root), 'sides': {}, 'missing': []}
         if kind == 'compare':
-            value, problem = _read_json(self.root / 'compare.json')
-            out['compare'] = value
-            if problem:
-                out['missing'].append({'file': 'compare.json', 'problem': problem})
+            out['arms'] = self.arms
+            out['compare'] = self.compare
+            if self.compare_problem:
+                out['missing'].append({'file': 'compare.json', 'problem': self.compare_problem})
         names: list[str] = []
         for side in self.sides():
             files = self.run_files(side) if kind != 'scenario' else {'run': None, 'verdict': None, 'missing': []}
@@ -199,7 +221,7 @@ class RunDir:
             outcomes = {n: self.outcome(side, n, files.get('verdict')) for n in side_names}
             out['sides'][side] = {**files, 'outcomes': outcomes}
             names += [n for n in side_names if n not in names]
-        primary = 'head' if kind == 'compare' else SINGLE
+        primary = self.arms[1] if self.arms else SINGLE
 
         def rank(name: str) -> tuple[int, str]:
             outcome = out['sides'][primary]['outcomes'].get(name, 'unknown')
