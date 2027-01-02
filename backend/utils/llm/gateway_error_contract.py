@@ -10,6 +10,14 @@ from typing import NamedTuple
 
 from fastapi import HTTPException
 
+try:
+    from langchain_core.exceptions import OutputParserException
+    from openai import LengthFinishReasonError
+
+    _NOTES_OUTPUT_ERRORS: tuple[type[BaseException], ...] = (OutputParserException, LengthFinishReasonError)
+except ImportError:  # Import-isolation tests provide minimal SDK stubs.
+    _NOTES_OUTPUT_ERRORS = ()
+
 from utils.byok import get_byok_key, has_validated_byok_keys
 from utils.conversations.processing_metrics import REPROCESS_METRIC_ROUTE, record_retryable_processing_response
 from utils.conversations.processing_retry import retryable_provider_failure_class
@@ -501,6 +509,10 @@ def retryable_provider_failure_http_exception(error: BaseException, *, route: st
     """
     budget_cut = isinstance(error, RequestDeadlineExceeded)
     failure_class = 'request_budget_exhausted' if budget_cut else retryable_provider_failure_class(error)
+    # Only the structured conversation boundary owns these failures. App results and
+    # task handlers keep their existing policy. Do not dispatch another paid call here.
+    if route == 'conversation_processing' and isinstance(error, _NOTES_OUTPUT_ERRORS):
+        failure_class = 'notes_output'
     if failure_class is None or not retryable_provider_failure_answer_enabled():
         return None
     record_retryable_processing_response(failure_class, route)

@@ -768,7 +768,7 @@ def _get_or_create_openrouter_llm(
 
 
 _OPENAI_COMPLETION_LIMITS = {
-    'conv_structure': 1500,
+    'conv_structure': 8192,  # Long notes allow 3,500 words plus sections, tasks and events in JSON.
     'conv_action_items': 2000,
     'conv_app_result': 2000,
     'memories': 1500,
