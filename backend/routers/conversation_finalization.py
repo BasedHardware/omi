@@ -26,6 +26,7 @@ from services.conversation_finalization import (
 )
 from utils.cloud_tasks import verify_listen_finalization_cloud_tasks_oidc
 from utils.account_cutover.access import should_skip_background_account_mutation
+from utils.app_integrations import ExternalIntegrationFanoutError
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations import quiet_finalization
 from utils.conversations.processing_trigger import ProcessingTrigger, trigger_for_finalization_job
@@ -419,6 +420,8 @@ async def run_listen_finalization_job(
                 return JSONResponse(status_code=200, content={'status': 'dead_letter'})
             if disposition == 'requeued':
                 return JSONResponse(status_code=200, content={'status': 'delayed_requeue'})
+            if disposition == 'retryable' and isinstance(error.__cause__, ExternalIntegrationFanoutError):
+                return retry_response(RetryReason.DEPENDENCY_WARMING)
             return JSONResponse(status_code=500, content={'status': 'retry'})
 
         if disposition == ConversationFinalizationDisposition.deferred:

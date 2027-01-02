@@ -732,12 +732,12 @@ or raw exception text. `blocked_byok` is an explicit recovery state: durable
 offline BYOK is not supported without a separately reviewed credential broker;
 the worker must never silently use Omi keys.
 
-An app webhook failure is retryable (`ExternalIntegrationFanoutError`) only for a
-retryable HTTP response, a request transport error, an open circuit or an unavailable
-delivery check. Each app gets a fresh check inside the outbound slot just before POST.
-A blocked check ends the obligation as refused. Neither check outcome changes endpoint
-health. Local transport configuration and unexpected processing errors stay deterministic, so the terminal
-attempt never drops them as undeliverable.
+The Cloud Tasks worker records webhook retries (`ExternalIntegrationFanoutError`) and
+returns 409 `dependency_warming` for retryable HTTP responses, request transport errors,
+open circuits or unavailable delivery checks. The last attempt drops only failed deliveries
+and continues. Each app gets a fresh check inside the outbound slot before POST. A refusal
+ends delivery. Checks leave endpoint health unchanged. Local setup and unexpected processing
+errors stay deterministic.
 
 #### Keyed managed notes
 
