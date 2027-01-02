@@ -265,6 +265,7 @@ _http_mod = sys.modules.get("utils.http_client")
 if _http_mod is not None and not hasattr(_http_mod, '__file__'):
     _http_mod.get_pinned_delivery_client = MagicMock()
     _http_mod.WEBHOOK_BODY_CAP = 65536
+    _http_mod.TOOL_BODY_CAP = 512 * 1024
     _http_mod.ResponseTooLarge = RuntimeError
     _http_mod.send_bounded = mock_post
     _http_mod.get_maps_client = MagicMock()

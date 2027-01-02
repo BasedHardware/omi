@@ -205,8 +205,10 @@ async def test_oversized_delivery_uses_pinned_client(delivery, event, registered
     monkeypatch.setattr(apps, '_handle_webhook_health_action', Mock())
     monkeypatch.setattr(http_client, 'get_webhook_client', lambda: pytest.fail('pooled webhook client used'))
 
+    cap = http_client.TOOL_BODY_CAP if event == 'app_transcript' else http_client.WEBHOOK_BODY_CAP
+
     async def chunks():
-        yield b' ' * 65536
+        yield b' ' * cap
         yield b'x'
         pytest.fail('consumed the tail')
 

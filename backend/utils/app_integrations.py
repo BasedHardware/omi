@@ -19,6 +19,7 @@ from utils.http_client import (
     safe_request_target,
     UnsafeWebhookURLError,
     get_pinned_delivery_client,
+    TOOL_BODY_CAP,
     WEBHOOK_BODY_CAP,
     ResponseTooLarge,
     send_bounded,
@@ -1023,11 +1024,12 @@ async def _async_trigger_realtime_integrations(
                         return
                     effect_begun = True
                 await check_delivery(uid, event_type='app_transcript', fresh=False)
+                # Proactive notification prompts allow up to 128,000 characters (<= 512 KiB in UTF-8).
                 response = await send_bounded(
                     client,
                     'POST',
                     pinned_url,
-                    max_bytes=WEBHOOK_BODY_CAP,
+                    max_bytes=TOOL_BODY_CAP,
                     json=payload,
                     headers=headers,
                     extensions=pin_kwargs['extensions'],
