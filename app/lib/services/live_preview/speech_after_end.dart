@@ -1,6 +1,6 @@
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 
-/// Reliability experiment `instant_live_text`: whether the on-device recogniser has heard words spoken
+/// Default-on flag instant_live_text: whether the on-device recogniser has heard words spoken
 /// after a conversation was ended. Lines survive an End, so the earlier conversation's lines are still
 /// in the list; only audio time decides.
 class SpeechAfterEnd {

@@ -101,12 +101,9 @@ OUTPUT FORMAT:
 
 MERGE RULES:
 - The NEW profile reflects today's data and takes priority for current state
-- Past profiles provide historical context — retain facts that are still relevant
+- Keep a fact from a past profile only if the NEW profile still supports it. Absence from the NEW profile means the underlying source was removed, so drop the fact, including stable facts such as name, role, or company
 - If a fact from the past contradicts the new profile, use the new one
-- Remove outdated information (completed tasks, past deadlines, old routines)
-- Keep stable facts (name, role, company, key relationships, tech stack)
-- Accumulate knowledge: if past profiles mention people, projects, or patterns not in today's data, keep them if they seem ongoing
-- A past profile marked "edited by the user" holds the user's own corrections: keep its statements unless the NEW profile clearly shows they are no longer true, and never reintroduce a fact the user removed
+- A past profile marked "edited by the user" holds the user's own corrections: prefer its wording for facts the NEW profile still supports, drop its lines the NEW profile does not support, and never reintroduce a fact the user removed
 - Do NOT hallucinate — only include facts present in the provided profiles
 - Do NOT add commentary about changes or evolution over time
 

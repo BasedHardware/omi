@@ -15,6 +15,7 @@ import (
 // A successful mutation needs a nonempty delta. This is a fixture inventory,
 // not a claim that every registered route is selected or has passed a replay.
 func TestOracleCoverage(t *testing.T) {
+	t.Parallel()
 	f, err := os.Open("../apid/testdata/routes.jsonl")
 	if err != nil {
 		t.Fatal(err)

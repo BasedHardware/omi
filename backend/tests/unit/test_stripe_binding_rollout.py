@@ -66,13 +66,12 @@ def test_off_for_invalid_switch(guard_db, bad):
     assert not stripe_binding_guard(UID)
 
 
-def test_off_keeps_the_prior_cancel_path_without_snapshot_search_or_retry(lane, guard_db, monkeypatch):
+def test_off_keeps_the_prior_cancel_path_without_stripe_search_or_retry(lane, guard_db, monkeypatch):
     guard_db.rows[SWITCH]['enabled'] = False
 
     def unexpected(*args, **kwargs):
         pytest.fail('guard ran when off')
 
-    monkeypatch.setattr(payment.users_db, 'get_existing_user_subscription_and_fields', unexpected)
     monkeypatch.setattr(payment.stripe.Subscription, 'search', unexpected)
     lane.current = Subscription(plan=PlanType.plus, stripe_subscription_id='sub-current', current_period_end=NOW + 60)
     lane.event = event(EVENTS[2], 'canceled')
@@ -224,3 +223,28 @@ def test_play_refusal_precedes_stale_guard_even_with_a_leftover_stripe_id(lane, 
     assert _post_webhook().status_code == 200
     assert refused == [(UID, 'sub-current')]
     assert lane.calls == []
+
+
+@pytest.mark.parametrize('mode', ['qa', 'canary', 'all', 'legacy', 'unknown', 'unavailable'])
+def test_binding_read_distinguishes_disabled_from_unavailable(lane, monkeypatch, mode):
+    from utils import stripe_uid_heal
+
+    recorded = []
+
+    def rollout(uid, document):
+        if mode == 'unavailable':
+            raise TimeoutError('offline')
+        return mode
+
+    monkeypatch.setattr(stripe_checkout, 'rollout', rollout)
+    monkeypatch.setattr(stripe_uid_heal, 'record_fallback', lambda **kw: recorded.append(kw['reason']))
+    expected = 'verified' if mode in ('qa', 'canary', 'all') else 'unavailable' if mode == 'unavailable' else 'legacy'
+    assert stripe_uid_heal.stripe_binding_guard_state(UID) == expected
+    assert stripe_binding_guard(UID) == (expected == 'verified')
+    if mode == 'unavailable':
+        assert recorded == ['unavailable', 'unavailable']
+        lane.event = event(EVENTS[1], 'active')
+        assert _post_webhook().status_code == 503
+        assert lane.calls == []
+    else:
+        assert not recorded

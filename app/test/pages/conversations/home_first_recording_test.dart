@@ -26,7 +26,6 @@ import 'package:omi/providers/people_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
-import 'package:omi/services/experiments/home_sample_conversation_gate.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/widgets/shimmer_with_timeout.dart';
 
@@ -175,9 +174,7 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({'uid': 'new-1'});
     await SharedPreferencesUtil.init();
-    HomeSampleConversationGate.debugSetFlag(true);
   });
-  tearDown(HomeSampleConversationGate.debugReset);
 
   for (final after in const [Duration(seconds: 5), Duration(seconds: 60), Duration(seconds: 140)]) {
     testWidgets('listed ${after.inSeconds} s after Home opened: the row comes up alone and the sample leaves with it',

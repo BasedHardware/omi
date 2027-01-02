@@ -11,6 +11,7 @@ import 'package:omi/pages/capture/connect.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
+import 'package:omi/providers/home_provider.dart';
 import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -115,12 +116,15 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
       context,
       expectDevice: true,
       standalone: widget.standalone,
+      learnsVoice: _learnsVoice,
     );
   }
 
   _Phase _phase = _Phase.starting;
   bool _left = false;
-  late final bool _learnsVoice = widget.standalone || !SharedPreferencesUtil().hasSpeakerProfile;
+  late final bool _learnsVoice = widget.standalone ||
+      !(context.read<HomeProvider?>()?.speakerProfileKnown ?? true) ||
+      !SharedPreferencesUtil().hasSpeakerProfile;
 
   /// The voice bar is the step's goal: Continue waits for it, and a full bar moves on by itself.
   late final ValueListenable<double>? _voiceGoal =

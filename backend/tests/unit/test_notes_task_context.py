@@ -162,7 +162,7 @@ def test_probe_error_retains_pinecone(flow, monkeypatch):
     assert fallback.call_args.kwargs['to_mode'] == 'pinecone'
 
 
-def test_exclusions_reach_probe_and_hydrated_filter(flow, monkeypatch):
+def test_exclusions_reach_probe_and_hydrated_filter(flow, monkeypatch, intact_conversation_sources):
     from database import conversations
 
     monkeypatch.setattr(

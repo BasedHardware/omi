@@ -7,34 +7,37 @@ import (
 	"cloud.google.com/go/firestore"
 )
 
-// TouchDeveloperCredential sets last_used_at on an existing Developer API credential and
-// writes nothing else. Its caller must have verified the bearer and checked revocation.
-// The transaction reads only the owner's deletion marker: one read and one write per cache
-// miss. Update carries the exists precondition, so a deleted credential returns ErrMissing,
-// as Python's update raises NotFound (dev_api_key.py:313-324). An owner whose marker blocks
-// access gets no write and no error: Python stamps and then answers 403 from its deletion
-// fence (endpoints.py:121-134), which apix's gate reproduces.
-func (s *Store) TouchDeveloperCredential(ctx context.Context, owner, id string, at time.Time) error {
-	ref, err := Doc("dev_api_keys", id)
-	if err != nil {
-		return err
-	}
-	marker, err := Doc(MarkerCollection, owner)
-	if err != nil {
-		return err
-	}
-	return classify(s.client.RunTransaction(ctx, func(_ context.Context, raw *firestore.Transaction) error {
-		tx := &Tx{store: s, tx: raw, owner: owner}
-		var fields map[string]any
-		exists, err := tx.Get(marker, &fields)
+// StampDeveloperCredential returns the last_used_at stamp of an existing Developer API
+// credential. Its caller must have verified the bearer and checked revocation.
+//
+// marker is checked just before the write, which reads nothing itself: with the request's
+// shared marker read, a cache miss costs Python's one write and no read of its own. Update
+// carries the exists precondition, so a deleted credential returns ErrMissing and is never
+// recreated, as Python's update raises NotFound (dev_api_key.py:313-324). An owner whose
+// marker blocks access gets no write and no error: Python stamps and then answers 403 from
+// its deletion fence (endpoints.py:121-134), which apix's gate reproduces. A marker that
+// lands between the check and the write can leave one last_used_at on a credential that the
+// wipe has yet to delete; Python stamps every deleting owner's.
+func (s *Store) StampDeveloperCredential(marker MarkerRead) func(ctx context.Context, owner, id string, at time.Time) error {
+	return func(ctx context.Context, owner, id string, at time.Time) error {
+		ref, err := Doc("dev_api_keys", id)
 		if err != nil {
 			return err
 		}
-		if Blocks(exists, fields[markerStatusField]) {
+		// An owner that is not a document ID has no marker to check.
+		if _, err = Doc(MarkerCollection, owner); err != nil {
+			return err
+		}
+		fields, err := marker(ctx, owner)
+		if err != nil {
+			return err
+		}
+		if Blocks(fields != nil, fields[markerStatusField]) {
 			return nil
 		}
-		return tx.Update(ref, map[string]any{"last_used_at": at})
-	}))
+		_, err = s.client.Doc(ref.path).Update(ctx, []firestore.Update{{Path: "last_used_at", Value: at}})
+		return classify(err)
+	}
 }
 
 // LookupDeveloperGrant resolves only the grant needed before tenant admission.

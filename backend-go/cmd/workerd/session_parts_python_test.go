@@ -133,6 +133,7 @@ func writeIntoPythonParts(t *testing.T, enabled bool) {
 // The switch is Python's multipart_transcript_write_enabled: on and a valid cohort, or nobody.
 // A cohort can hold user IDs, so the startup line gives only their number.
 func TestPartsSwitchAdmitsNobodyWithoutAValidCohort(t *testing.T) {
+	t.Parallel()
 	const missing = "\x00"
 	for name, c := range map[string]struct {
 		writes, cohort string
@@ -156,6 +157,7 @@ func TestPartsSwitchAdmitsNobodyWithoutAValidCohort(t *testing.T) {
 		"everyone":                {"on", "all", []string{"owner-a", "owner-b", "owner-c"}, "on=true cohort_valid=true everyone=true percent=0 named_users=0"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			parts := readParts(func(key string) (string, bool) {
 				v := map[string]string{"CONVERSATIONS_V3_MULTIPART_WRITES": c.writes, "CONVERSATIONS_V3_MULTIPART_WRITE_COHORT": c.cohort}[key]
 				if v == missing {

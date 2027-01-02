@@ -45,6 +45,7 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
     bool? supported,
     bool Function()? powerTelemetryV2Enabled,
     Future<List<Object?>?> Function()? readMetricKitPayloads,
+    Future<List<Object?>?> Function()? readMetricKitDiagnostics,
     Future<void> Function(String method, [Object? argument])? metricKitControl,
   })  : _readBattery = readBattery ?? (() => _channel.invokeMapMethod<String, Object?>('read')),
         _readBuild = readBuild ?? (() async => (await PackageInfo.fromPlatform()).buildNumber),
@@ -60,6 +61,8 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
         _powerTelemetryV2Override = powerTelemetryV2Enabled,
         _readMetricKitPayloads =
             readMetricKitPayloads ?? (() => _channel.invokeListMethod<Object?>('takeMetricKitPayloads')),
+        _readMetricKitDiagnostics =
+            readMetricKitDiagnostics ?? (() => _channel.invokeListMethod<Object?>('takeMetricKitDiagnostics')),
         _metricKitControl = metricKitControl ?? ((method, [argument]) => _channel.invokeMethod<void>(method, argument));
 
   bool get _usesAndroidElapsed => defaultTargetPlatform == TargetPlatform.android;
@@ -84,7 +87,9 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
   static const buildFirstRunKey = 'phone_battery_build_first_run_v2';
   static const powerTelemetryV2PreferenceKey = 'power_telemetry_v2_enabled';
   static const metricKitEventName = 'MetricKit Daily Power';
+  static const metricKitDiagnosticEventName = 'MetricKit Diagnostic';
   static const metricKitMaxPayloads = 3;
+  static const metricKitMaxDiagnostics = 5;
   // Fence of the settled identity that owns the native MetricKit queue.
   static const metricKitOwnerKey = 'power_metrickit_owner_v1';
   static const metricKitLastEmitKey = 'power_metrickit_last_emit_v1';
@@ -100,6 +105,57 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
     'bg_audio_time_ms',
     'bg_location_time_ms',
     'disk_write_bytes',
+  ];
+  static const metricKitExitFields = [
+    'exit_fg_normal',
+    'exit_fg_memory_limit',
+    'exit_fg_bad_access',
+    'exit_fg_abnormal',
+    'exit_fg_illegal_instruction',
+    'exit_fg_watchdog',
+    'exit_bg_normal',
+    'exit_bg_memory_limit',
+    'exit_bg_bad_access',
+    'exit_bg_abnormal',
+    'exit_bg_illegal_instruction',
+    'exit_bg_watchdog',
+    'exit_bg_cpu_limit',
+    'exit_bg_memory_pressure',
+    'exit_bg_suspended_locked_file',
+    'exit_bg_assertion_timeout',
+  ];
+  static const metricKitDiagnosticKinds = {
+    'crash',
+    'hang',
+    'cpu_exception',
+    'disk_write_exception',
+    'app_launch',
+  };
+  static const _metricKitDiagnosticNonNegativeIntFields = [
+    'hang_duration_ms',
+    'cpu_time_ms',
+    'sampled_time_ms',
+    'disk_write_bytes',
+    'launch_duration_ms',
+    'top_offset',
+  ];
+  static const _metricKitDiagnosticSignedIntFields = [
+    'exception_type',
+    'exception_code',
+    'signal',
+  ];
+  static const _metricKitDiagnosticBoundedStringFields = {
+    'app_version': 32,
+    'app_build': 32,
+    'os_version': 48,
+    'termination_namespace': 32,
+    'termination_code': 24,
+    'top_binary': 64,
+    'top_uuid': 40,
+  };
+  static const _metricKitDiagnosticBoolFields = [
+    'is_testflight',
+    'low_power_mode',
   ];
   // MetricKit windows are ~24h; anything longer or reversed is not a daily payload.
   static const _metricKitMaxWindowMs = 2 * Duration.millisecondsPerDay;
@@ -121,6 +177,7 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
   final bool _supported;
   final bool Function()? _powerTelemetryV2Override;
   final Future<List<Object?>?> Function() _readMetricKitPayloads;
+  final Future<List<Object?>?> Function() _readMetricKitDiagnostics;
   final Future<void> Function(String method, [Object? argument]) _metricKitControl;
   Future<void> _metricKitSync = Future.value();
   bool _metricKitInFlight = false;
@@ -318,6 +375,86 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
         return null;
       }
     }
+    for (final field in metricKitExitFields) {
+      if (!raw.containsKey(field) || raw[field] == null) continue;
+      final value = raw[field];
+      if (value is int && value >= 0) {
+        properties[field] = value;
+      } else {
+        return null;
+      }
+    }
+    return properties;
+  }
+
+  /// Validates one native MetricKit diagnostic summary against a strict allow-list.
+  /// Unknown keys are dropped; malformed required or optional fields reject the item.
+  static Map<String, Object?>? metricKitDiagnosticProperties(Object? raw) {
+    if (raw is! Map) return null;
+    final kind = raw['kind'];
+    final start = raw['window_start_ms'];
+    final end = raw['window_end_ms'];
+    if (kind is! String ||
+        !metricKitDiagnosticKinds.contains(kind) ||
+        start is! int ||
+        end is! int ||
+        start <= 0 ||
+        end < start ||
+        end - start > _metricKitMaxWindowMs) {
+      return null;
+    }
+    final properties = <String, Object?>{
+      'schema_version': 1,
+      'kind': kind,
+      'window_start_ms': start,
+      'window_end_ms': end,
+    };
+    for (final field in _metricKitDiagnosticNonNegativeIntFields) {
+      if (!raw.containsKey(field) || raw[field] == null) continue;
+      final value = raw[field];
+      if (value is int && value >= 0) {
+        properties[field] = value;
+      } else {
+        return null;
+      }
+    }
+    for (final field in _metricKitDiagnosticSignedIntFields) {
+      if (!raw.containsKey(field) || raw[field] == null) continue;
+      final value = raw[field];
+      if (value is int) {
+        properties[field] = value;
+      } else {
+        return null;
+      }
+    }
+    for (final entry in _metricKitDiagnosticBoundedStringFields.entries) {
+      if (!raw.containsKey(entry.key) || raw[entry.key] == null) continue;
+      final value = raw[entry.key];
+      if (value is String && value.isNotEmpty && value.length <= entry.value) {
+        properties[entry.key] = value;
+      } else {
+        return null;
+      }
+    }
+    for (final field in _metricKitDiagnosticBoolFields) {
+      if (!raw.containsKey(field) || raw[field] == null) continue;
+      final value = raw[field];
+      if (value is bool) {
+        properties[field] = value;
+      } else {
+        return null;
+      }
+    }
+    if (raw.containsKey('frames') && raw['frames'] != null) {
+      final rawFrames = raw['frames'];
+      if (rawFrames is! List) return null;
+      final frames = <String>[];
+      for (final frame in rawFrames.take(12)) {
+        if (frame is! String || frame.isEmpty || frame.length > 96) return null;
+        frames.add(frame);
+      }
+      if (frames.isNotEmpty) properties['frames'] = frames;
+    }
     return properties;
   }
 
@@ -375,32 +512,48 @@ class PhoneBatterySampleTelemetry with WidgetsBindingObserver {
       final identity = _identityFence;
       if (_prefs!.getString(metricKitOwnerKey) != identity) return;
       final payloads = await _readMetricKitPayloads();
-      if (payloads == null || payloads.isEmpty) return;
+      final diagnostics = await _readMetricKitDiagnostics();
       // Payloads taken under a changed identity or withdrawn consent are dropped, never re-attributed.
       if (!_enabled || !_metricKitAllowed || generation != _generation || identity != _identityFence) return;
       if (_prefs!.getString(metricKitOwnerKey) != identity) return;
-      Map<String, Object?>? newest;
-      for (final raw in payloads.take(metricKitMaxPayloads)) {
-        final properties = metricKitProperties(raw);
-        if (properties == null) continue;
-        if (newest == null || (properties['window_end_ms'] as int) > (newest['window_end_ms'] as int)) {
-          newest = properties;
+      if (payloads != null && payloads.isNotEmpty) {
+        Map<String, Object?>? newest;
+        for (final raw in payloads.take(metricKitMaxPayloads)) {
+          final properties = metricKitProperties(raw);
+          if (properties == null) continue;
+          if (newest == null || (properties['window_end_ms'] as int) > (newest['window_end_ms'] as int)) {
+            newest = properties;
+          }
+        }
+        if (newest != null) {
+          // At most one daily event per 24h, and never a window at or before the last one sent.
+          final nowMs = _now().millisecondsSinceEpoch;
+          final last = _record(_prefs!.getString(metricKitLastEmitKey));
+          final lastAt = last?['at_ms'];
+          final lastWindow = last?['window_end_ms'];
+          final windowAllowed = lastWindow is! int || (newest['window_end_ms'] as int) > lastWindow;
+          final intervalAllowed =
+              lastAt is! int || nowMs - lastAt < 0 || nowMs - lastAt >= metricKitMinInterval.inMilliseconds;
+          if (windowAllowed && intervalAllowed) {
+            if (await _prefs!.setString(
+              metricKitLastEmitKey,
+              jsonEncode({'at_ms': nowMs, 'window_end_ms': newest['window_end_ms']}),
+            )) {
+              if (_enabled && _metricKitAllowed && generation == _generation && identity == _identityFence) {
+                _emit(metricKitEventName, newest);
+              }
+            }
+          }
         }
       }
-      if (newest == null) return;
-      // At most one daily event per 24h, and never a window at or before the last one sent.
-      final nowMs = _now().millisecondsSinceEpoch;
-      final last = _record(_prefs!.getString(metricKitLastEmitKey));
-      final lastAt = last?['at_ms'];
-      final lastWindow = last?['window_end_ms'];
-      if (lastWindow is int && (newest['window_end_ms'] as int) <= lastWindow) return;
-      if (lastAt is int && nowMs - lastAt >= 0 && nowMs - lastAt < metricKitMinInterval.inMilliseconds) return;
-      if (!await _prefs!
-          .setString(metricKitLastEmitKey, jsonEncode({'at_ms': nowMs, 'window_end_ms': newest['window_end_ms']}))) {
-        return;
+      if (diagnostics != null && diagnostics.isNotEmpty) {
+        for (final raw in diagnostics.take(metricKitMaxDiagnostics)) {
+          if (!_enabled || !_metricKitAllowed || generation != _generation || identity != _identityFence) return;
+          final properties = metricKitDiagnosticProperties(raw);
+          if (properties == null) continue;
+          _emit(metricKitDiagnosticEventName, properties);
+        }
       }
-      if (!_enabled || !_metricKitAllowed || generation != _generation || identity != _identityFence) return;
-      _emit(metricKitEventName, newest);
     } on MissingPluginException {
       // A host without the MetricKit bridge has nothing to drain.
     } catch (_) {

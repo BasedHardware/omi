@@ -48,7 +48,9 @@ def _sourced(uid: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     # A failed check raises: the callers then go on without related tasks.
     from utils.conversations import generation_disclosure
 
-    return generation_disclosure.sourced(uid, visible_action_items(uid, items, include_evidence=True), tasks=True)
+    # Generation needs the original citations, before list projection strips removed secondary evidence.
+    sourced = generation_disclosure.sourced(uid, items, tasks=True)
+    return visible_action_items(uid, sourced, include_evidence=True)
 
 
 def _mentioned_tasks(uid: str, ids: list[str], query: str, excluded: set[str]) -> list[dict[str, Any]]:

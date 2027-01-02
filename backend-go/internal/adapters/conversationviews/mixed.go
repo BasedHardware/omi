@@ -31,9 +31,19 @@ func (h *homeDisclosure) project(rows []readmodel.Row, b *readmodel.Budget) (boo
 	if err := h.cards.PrepareMixed(rows); err != nil {
 		return false, err
 	}
+	withdrawn, err := h.cards.WithdrawnSources(rows)
+	if err != nil {
+		return false, err
+	}
 	refill := false
 	for i, row := range rows {
 		view, err := mixedView(h.cards, row)
+		if err == nil && withdrawn[i] && !disclosure.NeedsProjection(row) {
+			view, err = sourcedView(h.cards, row)
+			if err == nil && row["status"] == "completed" && row["structured"] != nil {
+				view["structured"] = row["structured"] // page_views keeps a finished note on Home.
+			}
+		}
 		if errors.Is(err, ErrMissing) {
 			id, ok := row["id"].(string)
 			if !ok || id == "" || h.rejected[id] {
@@ -51,8 +61,17 @@ func (h *homeDisclosure) project(rows []readmodel.Row, b *readmodel.Budget) (boo
 	return refill, nil
 }
 
+// sourcedView is what a card cut from recordings may still show after one of them was withdrawn.
+func sourcedView(cards *disclosure.Cards, row readmodel.Row) (readmodel.Row, error) {
+	view, _, err := cards.Project(row)
+	if errors.Is(err, disclosure.ErrHidden) {
+		return nil, ErrMissing
+	}
+	return view, err
+}
+
 func mixedView(cards *disclosure.Cards, row readmodel.Row) (readmodel.Row, error) {
-	if !disclosure.Mixed(row) || truthy(row["is_locked"]) {
+	if !disclosure.NeedsProjection(row) || truthy(row["is_locked"]) && !disclosure.StandaloneRanges(row) {
 		return row, nil
 	}
 	allowed, err := cards.Allowed(row)
@@ -72,24 +91,27 @@ func mixedView(cards *disclosure.Cards, row readmodel.Row) (readmodel.Row, error
 // The older detail and collection readers decode into a struct. Rebuild it
 // from the reduced projection so no full-card fields are restored afterwards.
 func (s *Store) mixedStored(cards *disclosure.Cards, uid string, fields readmodel.Row, row storedDetail) (storedDetail, readmodel.Row, error) {
-	if !disclosure.Mixed(fields) || row.Locked {
+	if !disclosure.NeedsProjection(fields) || row.Locked && !disclosure.StandaloneRanges(fields) {
 		return row, fields, nil
 	}
-	segments, err := s.mcpSegments(uid, row)
-	if err != nil {
-		return storedDetail{}, nil, err
-	}
-	lines := make([]any, len(segments))
-	for i, line := range segments {
-		lines[i] = line
-	}
 	prepared := maps.Clone(fields)
-	prepared["id"], prepared["transcript_segments"] = row.ID, lines
+	prepared["id"] = row.ID
+	if !row.Locked {
+		segments, err := s.mcpSegments(uid, row)
+		if err != nil {
+			return storedDetail{}, nil, err
+		}
+		lines := make([]any, len(segments))
+		for i, line := range segments {
+			lines[i] = line
+		}
+		prepared["transcript_segments"] = lines
+	}
 	view, err := mixedView(cards, prepared)
 	if err != nil {
 		return storedDetail{}, nil, err
 	}
-	if disclosure.Mixed(view) {
+	if disclosure.NeedsProjection(view) {
 		return row, fields, nil
 	}
 	projected, err := storedProjection(view)

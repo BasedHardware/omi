@@ -208,6 +208,7 @@ def speakers_client():
     from routers import recording_speakers as routes
 
     app = FastAPI()
+    register_account_gate_handlers(app)  # as main.py does
     app.include_router(routes.router)
     app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: 'u'
     return TestClient(app)
@@ -321,7 +322,7 @@ def test_a_recording_rename_says_what_it_wrote_before_a_failed_check(recording, 
     with speakers_client() as client:
         rename = client.patch('/v1/conversations/c1/recording-speakers', json=request().model_dump())
     if not allowed:
-        assert rename.status_code == 503
+        assert (rename.status_code, rename.headers['retry-after']) == (503, '2')
         assert recording.rows == before and asked == ['c1']
         return
     assert rename.status_code == 200 and asked == ['c1', 'c0', 'c2']

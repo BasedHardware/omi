@@ -38,14 +38,18 @@ class GenerateWrappedResponse(BaseModel):
     message: str
 
 
-def _run_wrapped_generation(uid: str, year: int):
+def _run_wrapped_generation(uid: str, year: int, generation_id: Optional[str] = None):
     """Run wrapped generation in background executor."""
     try:
-        generate_wrapped_2025(uid, year)
+        generate_wrapped_2025(uid, year, generation_id=generation_id)
     except Exception as e:
         logger.error(f"Error in wrapped generation for user {uid}: {type(e).__name__}")
         wrapped_db.update_wrapped_status(
-            uid, year, WrappedStatus.ERROR, error="Failed to generate Wrapped. Please try again later."
+            uid,
+            year,
+            WrappedStatus.ERROR,
+            error="Failed to generate Wrapped. Please try again later.",
+            generation_id=generation_id,
         )
 
 
@@ -106,43 +110,35 @@ def generate_wrapped(
     if year != 2025:
         raise HTTPException(status_code=400, detail="Only year 2025 is currently supported")
 
-    wrapped = wrapped_db.get_wrapped(uid, year)
+    wrapped = wrapped_db.get_wrapped(uid, year) or {}
+    restarting = wrapped_db.is_wrapped_stuck(wrapped)
+    settled = wrapped.get('status') == WrappedStatus.DONE or (
+        wrapped.get('status') == WrappedStatus.PROCESSING and not restarting
+    )
 
-    # Already done - no regeneration in v1
-    if wrapped and wrapped.get('status') == WrappedStatus.DONE:
+    generation_id = None
+    if not settled:
+        require_generated_compute(uid, 'wrapped_analysis', allow_byok=False)
+        # The read above is only a hint: a concurrent request may have claimed or finished it since.
+        wrapped, claimed, generation_id = wrapped_db.claim_wrapped_generation(uid, year)
+        settled = not claimed
+
+    if settled:
+        # Already done - no regeneration in v1
+        if wrapped.get('status') == WrappedStatus.DONE:
+            return GenerateWrappedResponse(
+                status=WrappedStatus.DONE,
+                message="Your Wrapped 2025 is already generated",
+            )
         return GenerateWrappedResponse(
-            status=WrappedStatus.DONE,
-            message="Your Wrapped 2025 is already generated",
+            status=WrappedStatus.PROCESSING,
+            message="Generation is already in progress",
         )
 
-    # Already processing - check if stuck
-    if wrapped and wrapped.get('status') == WrappedStatus.PROCESSING:
-        if wrapped_db.is_wrapped_stuck(wrapped):
-            require_generated_compute(uid, 'wrapped_analysis', allow_byok=False)
-            # Restart stuck job
-            wrapped_db.reset_wrapped_for_regeneration(uid, year)
-            llm_executor.submit(_run_wrapped_generation, uid, year)
-            return GenerateWrappedResponse(
-                status=WrappedStatus.PROCESSING,
-                message="Restarting stuck generation...",
-            )
-        else:
-            return GenerateWrappedResponse(
-                status=WrappedStatus.PROCESSING,
-                message="Generation is already in progress",
-            )
-
-    require_generated_compute(uid, 'wrapped_analysis', allow_byok=False)
-    # Error or not generated - start fresh
-    if wrapped and wrapped.get('status') == WrappedStatus.ERROR:
-        wrapped_db.reset_wrapped_for_regeneration(uid, year)
-    else:
-        wrapped_db.create_wrapped(uid, year)
-
     # Start generation in background
-    llm_executor.submit(_run_wrapped_generation, uid, year)
+    llm_executor.submit(_run_wrapped_generation, uid, year, generation_id)
 
     return GenerateWrappedResponse(
         status=WrappedStatus.PROCESSING,
-        message="Starting Wrapped 2025 generation...",
+        message="Restarting stuck generation..." if restarting else "Starting Wrapped 2025 generation...",
     )

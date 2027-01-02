@@ -10,12 +10,12 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/usagequotastore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/chatextras"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
 
 func TestDesktopRealtimeUsage(t *testing.T) {
-	host, rdb := desktopStores(t)
+	t.Parallel()
+	host := desktopStores(t)
 	var rows []json.RawMessage
 	desktopRecording(t, "usage", &rows)
 	if len(rows) != 66 {
@@ -27,24 +27,24 @@ func TestDesktopRealtimeUsage(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Run(c.ID, func(t *testing.T) {
-			replayOne(t, host, rdb, raw, c.When.Path, c.ID, func(_ *testing.T, e env) apix.Unit {
+			t.Parallel()
+			replayOne(t, host, leaseRedis(t), raw, c.When.Path, c.ID, func(_ *testing.T, e env) apix.Unit {
 				return chatextras.RealtimeUsage(chatextras.Ports{Clock: e.Clock, Store: &chatextrasstore.Store{DB: e.Docs, Clock: e.Clock}, Billing: usagequotastore.New(e.Docs, e.Clock)})
 			}, nil)
 		})
 	}
 }
 
-func desktopStores(t *testing.T) (string, *redisx.Client) {
+func desktopStores(t *testing.T) string {
 	t.Helper()
-	host := os.Getenv("FIRESTORE_EMULATOR_HOST")
+	host := docstoretest.Host()
 	if host == "" && os.Getenv("TEST_FIRESTORE_REQUIRED") != "1" {
 		t.Skip("run through scripts/with-firestore.sh")
 	}
 	if host == "" {
 		t.Fatal("missing emulator")
 	}
-	rdb := redistest.Open(t, os.Getenv)
-	return host, rdb
+	return host
 }
 
 func desktopRecording(t *testing.T, name string, rows any) {

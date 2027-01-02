@@ -387,7 +387,7 @@ def test_kill_switch_skips_firestore_and_counts_disabled(monkeypatch):
     assert not registry.get_sample_value('omi_batch_timeliness_observed_at_seconds')
 
 
-def test_rules_page_on_new_delivery_breach_and_keep_diagnostics_agent_tier():
+def test_rules_page_on_delivery_breach_and_stale_sample_and_keep_scan_blind_agent_tier():
     rules = {rule['uid']: rule for rule in json.loads(PENDING.read_text(encoding='utf-8'))}
     alarm = rules['omi-batch-unit-unpublished-2h']
     exprs = [q['model'].get('expr') or q['model'].get('expression') for q in alarm['data']]
@@ -401,7 +401,7 @@ def test_rules_page_on_new_delivery_breach_and_keep_diagnostics_agent_tier():
     gate = json.loads((BACKEND / 'charts/monitoring/live-alert-gate.json').read_text())
     for uid, rule in rules.items():
         assert uid in gate['uids']
-        if uid == 'omi-batch-unit-unpublished-2h':
+        if uid in ('omi-batch-unit-unpublished-2h', 'omi-batch-timeliness-sample-stale'):
             assert rule['labels']['tier'] == 'page'
             assert rule['labels']['audience'] == 'human'
             assert not rule['notification_settings']['mute_time_intervals']

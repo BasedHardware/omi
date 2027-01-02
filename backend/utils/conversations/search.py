@@ -452,7 +452,7 @@ def search_conversations(
     query: str,
     page: int = 1,
     per_page: int = 10,
-    include_discarded: bool = True,
+    include_discarded: bool = False,
     start_date: Optional[int] = None,
     end_date: Optional[int] = None,
     speaker_id: Optional[str] = None,

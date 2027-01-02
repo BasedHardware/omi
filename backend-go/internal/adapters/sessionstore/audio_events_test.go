@@ -51,6 +51,7 @@ const (
 // Every committed transition counts once, and a repeat of it (a second upload of the same
 // chunk, a duplicate settle, a replayed receipt, a repeated expiry sweep) counts nothing.
 func TestAudioCountersCountEachChunkOncePerRealEvent(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	// Replay stamps the staged object for purge, a column the privacy schema adds.
 	raw, err := os.ReadFile("../sessionprivacy/migrations/005_refused_staging.sql")
@@ -146,6 +147,7 @@ func TestAudioCountersCountEachChunkOncePerRealEvent(t *testing.T) {
 }
 
 func TestVendorAttemptNamesPaidAttemptsOnly(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		route                   session.Route
 		paid, failed, payload   bool
@@ -167,6 +169,7 @@ func TestVendorAttemptNamesPaidAttemptsOnly(t *testing.T) {
 // The ready age counts only what a claim could take; the held age counts parked chunks and
 // entitlement-held GPU chunks. Each read must be an index range read that stops at its first match.
 func TestAgeSampleReadsAndPlans(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	for _, f := range []string{"006_publication.sql", "007_publication_parked.sql"} {
 		raw, err := os.ReadFile("../sessionprivacy/migrations/" + f)

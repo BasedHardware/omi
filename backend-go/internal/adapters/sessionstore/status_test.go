@@ -18,6 +18,7 @@ import (
 )
 
 func TestSilentUploadStatusIsTerminalAndTenantScoped(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	input := []session.Audio{
 		{Bytes: []byte("one"), Duration: 2, CaptureStart: 100, Silent: true},
@@ -52,6 +53,7 @@ func TestSilentUploadStatusIsTerminalAndTenantScoped(t *testing.T) {
 
 // Finished agrees with Status on terminal uploads, for several owners in one read.
 func TestFinishedMatchesStatusAcrossOwners(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	intake := session.Intake{Queue: q, Store: s}
@@ -82,6 +84,7 @@ func TestFinishedMatchesStatusAcrossOwners(t *testing.T) {
 
 // An upload whose every chunk lapsed unfunded says so, so the sync edge can take a re-upload as new.
 func TestStatusReportsAllowanceExpiry(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	for i, name := range []string{"expired", "mixed", "deleted", "plain"} {
@@ -134,6 +137,7 @@ func TestStatusReportsAllowanceExpiry(t *testing.T) {
 // A shared chunk can match handles from different batches. Check the
 // original owner/handle pairs and every state that can hold back a wake.
 func TestFinishedSharedChunks(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	if _, err := s.pool.Exec(ctx, `
@@ -183,6 +187,7 @@ func TestFinishedSharedChunks(t *testing.T) {
 }
 
 func TestUploadAudioProof(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		saved, text, noSpeech, heard bool
 		want                         string
@@ -209,6 +214,7 @@ func TestUploadAudioProof(t *testing.T) {
 }
 
 func TestDeletedUploadHasNoStorageClaim(t *testing.T) {
+	t.Parallel()
 	var s UploadStatus
 	r := &UploadResult{}
 	s.addChunk(r, session.Failed, true, false, false, "", false, false)
@@ -220,6 +226,7 @@ func TestDeletedUploadHasNoStorageClaim(t *testing.T) {
 }
 
 func TestSettledSilenceNeedsWorkerEvidence(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	for i, tc := range []struct {
 		result session.Result
@@ -246,6 +253,7 @@ func TestSettledSilenceNeedsWorkerEvidence(t *testing.T) {
 }
 
 func TestStatusChunkAudioEvidence(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	if _, err := s.pool.Exec(ctx, `

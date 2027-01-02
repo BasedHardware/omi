@@ -15,6 +15,7 @@ import (
 )
 
 func TestWave9Go100(t *testing.T) {
+	t.Parallel()
 	records := pythonRecords(t)
 	for _, tc := range []struct {
 		name  string
@@ -42,6 +43,7 @@ func TestWave9Go100(t *testing.T) {
 		{"wave9-staged-tasks", candidateReadsUnit},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			replay(t, "testdata/"+tc.name, tc.mount, func(d *apitest.Deps) { d.RecordsActivity = records })
 		})
 	}

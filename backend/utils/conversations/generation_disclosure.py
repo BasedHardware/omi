@@ -7,9 +7,69 @@ from typing import Any, TypeVar
 from database import conversation_markers, conversation_sources
 from database.conversation_revisions import SnapshotRow, SyncConversationPersistenceFenced
 from utils.conversations import media_disclosure, merge_speech, recording_intervals, search_disclosure
+from utils.conversations.fragment_visibility import SETTLING_FIELDS
+from utils.conversations.home_titles import SUMMARY_DEBT_FIELDS
+from utils.conversations.recorded_time import SPAN_FIELDS
+from utils.conversations.v3.policy import END_RECORD
 from utils.other.list_budget import budgeted_get_all
 
 T = TypeVar('T')
+
+
+# Shared evidence for visibility, title preparation and generation_disclosure.context.
+CONTEXT_FIELDS = sorted(
+    {
+        *media_disclosure.LIVE_SOURCE_FIELDS,
+        *SETTLING_FIELDS,
+        *SUMMARY_DEBT_FIELDS,
+        *SPAN_FIELDS,
+        END_RECORD,
+        'data_protection_level',
+        'visibility',
+        'status',
+        'source',
+        'created_at',
+        'updated_at',
+        # Linked cards require decoded lines and their recording window for read_card.
+        'started_at',
+        'finished_at',
+        'transcript_segments',
+        'transcript_segments_compressed',
+        'structured',
+        'user_title',
+        'user_corrections',
+        'user_corrections_compressed',
+        'has_transcript_corrections',
+        'external_data',
+        'merge_target_job_id',
+        'processing_deferred',
+        'processing_admitted_at',
+        'discarded',
+        'dream_duplicate_of',
+        'sync_bridge_pending',
+        'sync_processing_hold',
+        'sync_batch_session_id',
+        'sync_relevance',
+        'sync_relevance_user_kept',
+        'relevance_decision',
+        'has_photos',
+        'starred',
+        'folder_user_set',
+        'has_content',
+        'finalization_status',
+        'summary_retryable',
+        'home_hidden',
+        'tile_state',
+        'home_step',
+        'has_sync_speech_revision',
+        'sync_recorded_end_at',
+        'last_speech_at',
+        'audio_timeline',
+        'capture_evidence',
+        '_v3_unreadable',
+        '_recovery_transcript_decoded',
+    }
+)
 
 
 def _eligible(row):
@@ -64,6 +124,14 @@ def _eligible(row):
         return True
     return isinstance(ids, list) and all(
         conversation_markers.valid_marker_id(key) and key != row.get('id') for key in ids
+    )
+
+
+def whole_page(uid, rows, *, client):
+    """Like whole for decoded, marker-checked cards, sharing the page's source reads."""
+    eligible = [row for row in rows if _eligible(row) and not row.get('processing_deferred')]
+    return search_disclosure.cards(
+        uid, eligible, firestore_client=client, require_sources=True, unreadable=set(), allow_all_unreadable=True
     )
 
 
@@ -256,7 +324,7 @@ def conversation_allowed(uid, conversation):
     return True
 
 
-def context(uid, rows, *, budget=None, client=None):
+def context(uid, rows, *, budget=None, client=None, raise_on_unavailable=False):
     """Batch the backing recordings and copy reads for a page with checked owner markers."""
     eligible = [
         r
@@ -269,7 +337,7 @@ def context(uid, rows, *, budget=None, client=None):
             linked.append(row)
         else:
             plain.append(row)
-    visible = {id(row) for row in plain if whole(uid, row)}
+    visible = {id(row) for row in plain if whole(uid, row, raise_on_unavailable=raise_on_unavailable)}
     unreadable = set()
     try:
         views = search_disclosure.cards(
@@ -282,12 +350,19 @@ def context(uid, rows, *, budget=None, client=None):
             require_sources=True,
         )
         visible.update(id(view) for view in views if not isinstance(view, media_disclosure.IntervalView))
-    except (conversation_markers.ConversationMarkersUnavailable, KeyError, TypeError, ValueError, OverflowError):
+    except conversation_markers.ConversationMarkersUnavailable:
+        if raise_on_unavailable:
+            raise
+    except (KeyError, TypeError, ValueError, OverflowError):
         pass
+    if raise_on_unavailable and unreadable:
+        raise conversation_markers.ConversationMarkersUnavailable('Conversation sources unavailable')
     return [row for row in eligible if id(row) in visible]
 
 
-def sourced(uid: str, rows: list[T], *, tasks=False, budget=None, released=False) -> list[T]:
+def sourced(
+    uid: str, rows: list[T], *, tasks=False, budget=None, released=False, raise_on_unavailable=False
+) -> list[T]:
     """Load each referenced conversation once before stripping provenance for prompt rendering."""
     inputs: list[tuple[T, set[str], str | None]] = []
     ids: set[str] = set()
@@ -321,11 +396,15 @@ def sourced(uid: str, rows: list[T], *, tasks=False, budget=None, released=False
             allowed, sources = generation_context.released(
                 uid, sorted(ids), tasks=tasks, fields=_CURRENT, budget=budget
             )
-            visible = {r['id']: r for r in context(uid, sources, budget=budget)}
+            visible = {
+                r['id']: r for r in context(uid, sources, budget=budget, raise_on_unavailable=raise_on_unavailable)
+            }
         except (conversation_markers.ConversationMarkersUnavailable, *media_disclosure.READ_ERRORS):
+            if raise_on_unavailable:
+                raise
             allowed = set()
     elif ids:
-        visible = _task_sources(uid, ids, budget)
+        visible = _task_sources(uid, ids, budget, raise_on_unavailable)
     allowed.update(visible)
     pending: dict[str, set[str]] = {}
     for _, refs, survivor in inputs:
@@ -335,12 +414,12 @@ def sourced(uid: str, rows: list[T], *, tasks=False, budget=None, released=False
         return [row for row, refs, _ in inputs if refs <= allowed]
     # Only a task's own verified survivor can stand in for a donor citation.
     # The sparse read may have admitted the survivor without loading its lineage.
-    visible.update(_task_sources(uid, pending.keys() - visible.keys(), budget))
-    verified = _transferred(uid, pending, visible, budget)
+    visible.update(_task_sources(uid, pending.keys() - visible.keys(), budget, raise_on_unavailable))
+    verified = _transferred(uid, pending, visible, budget, raise_on_unavailable)
     return [row for row, refs, cid in inputs if refs - allowed <= verified.get(cid, set())]
 
 
-def _task_sources(uid, ids, budget):
+def _task_sources(uid, ids, budget, raise_on_unavailable):
     visible = {}
     ordered = sorted(ids)
     for start in range(0, len(ordered), 100):
@@ -348,13 +427,18 @@ def _task_sources(uid, ids, budget):
             sources = search_disclosure.conversations.get_conversations_by_id_without_photos(
                 uid, ordered[start : start + 100], include_discarded=True, verify_transcript=True, read_budget=budget
             )
-            visible.update((row['id'], row) for row in context(uid, sources, budget=budget))
+            visible.update(
+                (row['id'], row)
+                for row in context(uid, sources, budget=budget, raise_on_unavailable=raise_on_unavailable)
+            )
         except (conversation_markers.ConversationMarkersUnavailable, *media_disclosure.READ_ERRORS):
+            if raise_on_unavailable:
+                raise
             continue
     return visible
 
 
-def _transferred(uid, pending, visible, budget):
+def _transferred(uid, pending, visible, budget, raise_on_unavailable):
     """Verify redirects against the surviving lineage, including manual sources removed outright."""
     verified = {}
     client = media_disclosure.get_firestore_client()
@@ -370,6 +454,8 @@ def _transferred(uid, pending, visible, budget):
             for doc in budgeted_get_all(client, refs, budget, field_paths=fields):
                 rows[doc.reference.path] = doc.to_dict() if doc.exists else None
         except media_disclosure.READ_ERRORS:
+            if raise_on_unavailable:
+                raise
             continue
     for cid, candidates in pending.items():
         target = visible.get(cid)

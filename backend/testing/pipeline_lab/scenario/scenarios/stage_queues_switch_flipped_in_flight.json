@@ -283,14 +283,14 @@
     }
   ],
   "budget": {
-    "reads": 976,
+    "reads": 896,
     "writes": 200,
     "deletes": 4,
-    "noop_writes": 20,
+    "noop_writes": 0,
     "vendor_calls": {
       "stt": 0,
       "llm": 23
     },
-    "note": "Both 2027-01-01 replays used 898 reads, including 86 for generation disclosure, 10 other recording interval reads and 28 other card visibility reads. Keep the previous margin of 78 reads. Searches at +2340 and +3600 seconds complete on the scenario clock."
+    "note": "Both 2027-01-02 replays used 818 reads, including 50 account deletion checks and 123 deleted conversation marker reads. The live builder reuses the pending page and renews leases by age. Searches at +2340 and +3600 seconds complete on the scenario clock."
   }
 }

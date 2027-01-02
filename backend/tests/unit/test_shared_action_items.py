@@ -288,3 +288,19 @@ def test_post_commit_failure_does_not_release_duplicate_acceptance(
 
     mock_db.create_action_items_batch.assert_called_once()
     mock_redis.undo_accept_task_share.assert_not_called()
+
+
+@patch("routers.action_items._schedule_action_item_reminder")
+@patch("routers.action_items.upsert_action_item_vector")
+@patch("routers.action_items.action_items_db")
+@patch("routers.action_items.redis_db")
+def test_accept_preserves_date_precision(redis, db, vector, reminder, sample_request):
+    due = {'kind': 'date', 'date': '2026-03-08', 'timezone': 'America/New_York'}
+    redis.get_task_share.return_value = {'uid': 'sender', 'display_name': 'Sender', 'task_ids': ['task']}
+    redis.try_accept_task_share.return_value = True
+    db.get_action_item.return_value = {'description': 'Call', 'due': due, 'due_at': None}
+    db.create_action_items_batch.return_value = ['copy']
+    accept_shared_action_items(request=sample_request, uid='recipient')
+    [payload] = db.create_action_items_batch.call_args.args[1]
+    assert payload['due'] == due and payload['due_at'] is None
+    reminder.assert_called_once_with('recipient', 'copy', 'Call', datetime(2026, 3, 8, 5, tzinfo=timezone.utc))

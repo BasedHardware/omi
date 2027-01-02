@@ -156,6 +156,10 @@ fi
 [[ "$intake_render" == *'{name: GO_BATCH_SAVE_SESSION_AUDIO, value: "off"}'* ]] || { echo 'prod must keep audio saving off' >&2; exit 1; }
 [[ "$(render "${intake[@]}" --set-string intake.saveSessionAudio=off)" == *'{name: GO_BATCH_SAVE_SESSION_AUDIO, value: "off"}'* ]] ||
   { echo 'audio save kill switch did not render' >&2; exit 1; }
+[[ "$intake_render" != *GO_SESSION_CHUNKS_RETENTION* ]] || { echo 'default intake pinned the chunk retention switch' >&2; exit 1; }
+[[ "$(render "${intake[@]}" --set-string intake.chunkRetention=false)" == *'{name: GO_SESSION_CHUNKS_RETENTION_ENABLED, value: "false"}'* ]] ||
+  { echo 'chunk retention kill switch did not render' >&2; exit 1; }
+! render "${intake[@]}" --set-string intake.chunkRetention=off >/dev/null 2>&1 || { echo 'intake accepted a malformed chunk retention value' >&2; exit 1; }
 [[ "$intake_render" != *GO_BATCH_REPEAT_CHECK_ENABLED* ]] || { echo 'default intake pinned the repeat check switch' >&2; exit 1; }
 [[ "$(render "${intake[@]}" --set-string intake.repeatCheck=off)" == *'{name: GO_BATCH_REPEAT_CHECK_ENABLED, value: "off"}'* ]] ||
   { echo 'repeat check kill switch did not render' >&2; exit 1; }
@@ -258,6 +262,9 @@ claims_ok "$toggles" "${toggles/\"6\"/\"24+7\"}" || { echo 'claims preflight ref
 off_switch='[{"name":"GO_BATCH_CHUNK_RECOVERY","value":"off"},{"name":"GO_BATCH_GPU_SECOND_TRANSCRIBER","value":"off"},{"name":"GO_BATCH_KEEP_STAGED_AUDIO","value":"off"},{"name":"GO_BATCH_SAVE_SESSION_AUDIO","value":"off"},{"name":"GO_BATCH_REPEAT_CHECK_ENABLED","value":"off"}]'
 claims_ok '[]' "$off_switch" && claims_ok "$off_switch" '[]' ||
   { echo 'claims preflight refused the running-worker kill switches' >&2; exit 1; }
+retention_switch='[{"name":"GO_SESSION_CHUNKS_RETENTION_ENABLED","value":"false"}]'
+claims_ok '[]' "$retention_switch" && claims_ok "$retention_switch" '[]' ||
+  { echo 'claims preflight refused the chunk retention kill switch' >&2; exit 1; }
 # A release must not switch pull on or silently replace a live pull with the chart default.
 pull_switch='[{"name":"GO_BATCH_SAVE_SESSION_AUDIO","value":"pull"}]'
 # Install and explicit rollback share this check, before any Helm mutation.

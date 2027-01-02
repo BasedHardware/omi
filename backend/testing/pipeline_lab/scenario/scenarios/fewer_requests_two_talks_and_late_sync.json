@@ -1,8 +1,8 @@
 {
   "name": "fewer_requests_two_talks_and_late_sync",
-  "description": "The live builder with experiments lean_builder_pass, outline_context_on_demand and tombstone_check_written_rows on (fewer database round trips, same stored conversations). Two recordings of five minutes each, forty minutes apart, close on silence and become two conversations. An hour later a device sync delivers F, continuous speech that ends just before the second recording starts, and joins its card. The expectations are those of the baseline; the budget is what the pass costs with the experiments on, so a change that brings the extra reads, lease writes or round trips back fails here.",
+  "description": "The live builder with experiment outline_context_on_demand on (fewer database round trips, same stored conversations). Two recordings of five minutes each, forty minutes apart, close on silence and become two conversations. An hour later a device sync delivers F, continuous speech that ends just before the second recording starts, and joins its card. The expectations are those of the baseline; the budget is what the pass costs with the experiments on, so a change that brings the extra reads, lease writes or round trips back fails here.",
   "env": {
-    "OMI_RELIABILITY_EXPERIMENTS": "lean_builder_pass,outline_context_on_demand,tombstone_check_written_rows"
+    "OMI_RELIABILITY_EXPERIMENTS": "outline_context_on_demand"
   },
   "origins": [
     {
@@ -143,7 +143,7 @@
     }
   ],
   "budget": {
-    "reads": 560,
+    "reads": 546,
     "writes": 117,
     "deletes": 3,
     "noop_writes": 0,
@@ -151,6 +151,6 @@
       "stt": 0,
       "llm": 16
     },
-    "note": "Both 2027-01-01 replays used 544 reads, including 56 for generation disclosure, 14 other recording interval reads and 22 other card visibility reads. Keep the previous margin of 16 reads. With experiments off the same replay costs 585 reads and 11 no-op writes, exceeding both limits."
+    "note": "Both 2027-01-02 replays used 530 reads, including 35 account deletion checks and 72 deleted conversation marker reads. The live builder reuses the pending page and renews leases by age. With the default key outline policy, both arms of fewer_requests.json cost 530 reads and zero no-op writes. The outline_context_on_demand switch only affects the legacy policy."
   }
 }

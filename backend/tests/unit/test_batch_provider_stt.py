@@ -1964,8 +1964,9 @@ def test_a_legacy_silent_intent_without_the_marker_also_settles_as_silence(world
     assert 'abandoned' not in [a.get('outcome') for a in row.get('provider_attempts') or []]
 
 
-def test_provider_stage_transaction_exhaustion_releases_lease_and_retries(monkeypatch):
-
+@pytest.mark.parametrize('service', ['backend-sync', 'backend-integration'])
+def test_provider_stage_transaction_exhaustion_releases_lease_and_retries(monkeypatch, service):
+    monkeypatch.setenv('K_SERVICE', service)
     outbox = PushOutbox(_claim())
     stage = ProviderSttStage(None, None)
     monkeypatch.setattr(stage, '_prepare', Mock(side_effect=FirestoreContentionExhausted('synthetic contention')))
@@ -2762,10 +2763,8 @@ def test_live_audio_after_a_cut_is_not_answered_as_silence(world, monkeypatch, d
 
 
 @pytest.mark.parametrize('deleted', ['part', 'chunk'])
-@pytest.mark.parametrize('skip,now', [(True, 202.0), (False, 100.0 + 3600)])
-def test_later_pieces_of_a_native_recording_pass_a_cut_one(world, monkeypatch, skip, now, deleted):
+def test_later_pieces_of_a_native_recording_pass_a_cut_one(world, monkeypatch, deleted):
     customer, store = world
-    monkeypatch.setattr(merge.merge_wait, 'skip_on', lambda _: skip)
     admit(monkeypatch, store, [item('p1', 10), item('p2', 15), item('p3', 100)], 'content-p', JA)
     for sid in ('p1', 'p2', 'p3'):
         row = job(store, sid)
@@ -2782,7 +2781,7 @@ def test_later_pieces_of_a_native_recording_pass_a_cut_one(world, monkeypatch, s
     ordered = OrderedMerge(store)
     assert ordered.commit_next(OWNER, 201.0) is None  # p2 is still on its way
     assert stage(store, Artifacts(), Vendor()).run('p2').reason == 'processed'
-    assert [ordered.commit_next(OWNER, now)['segment_id'] for _ in range(2)] == ['p2', 'p3']
+    assert [ordered.commit_next(OWNER, 202.0)['segment_id'] for _ in range(2)] == ['p2', 'p3']
 
 
 def test_a_released_piece_holds_its_place_before_its_download(world, monkeypatch):

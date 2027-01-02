@@ -11,7 +11,7 @@ import pytest
 
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, item
 from utils.batch_pipeline import pump as module
-from utils.batch_pipeline.contracts import PoolCapacity, WorkResult
+from utils.batch_pipeline.contracts import LeasedWork, PoolCapacity, WorkResult
 from utils.batch_pipeline.merge import OrderedMerge
 from utils.batch_pipeline.errors import FatalGpuError
 from utils.batch_pipeline.pump import Pump
@@ -752,3 +752,74 @@ async def test_maintenance_reads_follow_executor_and_reset_after_failure():
             raise RuntimeError('retry')
     trace_request_reads(3)
     assert counter._value.get() - before == 7
+
+
+@pytest.mark.asyncio
+async def test_renew_bounds_heartbeats_and_reports_failure(monkeypatch, caplog):
+    _, queue, pump = setup()
+    leases = [LeasedWork(item(str(i)), 'token', 1, 120.0) for i in range(8)]
+    done, release = asyncio.Event(), asyncio.Event()
+    lost = set()
+    active = peak = calls = 0
+
+    async def heartbeat(segment_id, token, now):
+        nonlocal active, peak, calls
+        calls += 1
+        if segment_id == '0':
+            raise RuntimeError('private detail')
+        active += 1
+        peak = max(peak, active)
+        if active == 4:
+            asyncio.get_running_loop().call_soon(release.set)
+        await release.wait()
+        active -= 1
+        done.set()
+        return True
+
+    async def run(stage, executor, function, *args):
+        return await function(*args)
+
+    monkeypatch.setattr(queue, 'heartbeat', heartbeat)
+    monkeypatch.setattr(pump, '_run_blocking', run)
+    monkeypatch.setattr(module, 'HEARTBEAT_SECONDS', 0.001)
+    await asyncio.wait_for(pump._renew(leases, done, lost), timeout=2)
+    assert calls == 8 and peak == 4
+    assert lost == {'0'}
+    assert 'segment_id=0 exception_type=RuntimeError' in caplog.text
+    assert 'private detail' not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_renew_shares_concurrency_cap_across_concurrent_flights(monkeypatch):
+    _, queue, pump = setup()
+    flight_a = [LeasedWork(item(f'a-{i}'), 'token', 1, 120.0) for i in range(4)]
+    flight_b = [LeasedWork(item(f'b-{i}'), 'token', 1, 120.0) for i in range(4)]
+    done_a, done_b, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    active = peak = calls = 0
+
+    async def heartbeat(segment_id, token, now):
+        nonlocal active, peak, calls
+        calls += 1
+        active += 1
+        peak = max(peak, active)
+        if active == 4:
+            asyncio.get_running_loop().call_soon(release.set)
+        await release.wait()
+        active -= 1
+        if segment_id.startswith('a-'):
+            done_a.set()
+        else:
+            done_b.set()
+        return True
+
+    async def run(stage, executor, function, *args):
+        return await function(*args)
+
+    monkeypatch.setattr(queue, 'heartbeat', heartbeat)
+    monkeypatch.setattr(pump, '_run_blocking', run)
+    monkeypatch.setattr(module, 'HEARTBEAT_SECONDS', 0.001)
+    await asyncio.wait_for(
+        asyncio.gather(pump._renew(flight_a, done_a, set()), pump._renew(flight_b, done_b, set())),
+        timeout=2,
+    )
+    assert calls == 8 and peak == 4

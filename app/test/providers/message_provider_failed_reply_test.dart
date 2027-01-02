@@ -10,6 +10,13 @@ import 'package:omi/backend/schema/message.dart';
 import 'package:omi/models/plan_storefront.dart';
 import 'package:omi/providers/message_provider.dart';
 
+ServerMessageChunk _done(String id, String text) => ServerMessageChunk(
+      id,
+      '',
+      MessageChunkType.done,
+      message: ServerMessage(id, DateTime.utc(2026), text, MessageSender.ai, MessageType.text, null, false, [], [], []),
+    );
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -26,6 +33,7 @@ void main() {
         sent.add(text);
         if (fail) throw Exception('socket closed');
         yield ServerMessageChunk('reply-1', 'All good.', MessageChunkType.data);
+        yield _done('reply-1', 'All good.');
       };
 
     provider.addMessageLocally('hello');
@@ -71,6 +79,7 @@ void main() {
         sent.add(text);
         if (fail) throw Exception('socket closed');
         yield ServerMessageChunk('reply-1', 'All good.', MessageChunkType.data);
+        yield _done('reply-1', 'All good.');
       };
     provider.addMessageLocally('hello');
     await provider.sendMessageStreamToServer('hello');
@@ -104,9 +113,11 @@ void main() {
     final provider = MessageProvider()
       ..replyStreamOverride = (text, {appId, filesId, context, chatSessionId}) async* {
         yield ServerMessageChunk('x', 'fine', MessageChunkType.data);
+        yield _done('x', 'fine');
       };
     await provider.sendMessageStreamToServer('hi');
     final reply = provider.messages.last;
+    expect(provider.isReplyFailed(reply), isFalse);
     final count = provider.messages.length;
 
     await provider.retryFailedReply(reply);

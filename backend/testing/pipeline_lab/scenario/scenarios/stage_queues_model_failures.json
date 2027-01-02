@@ -115,14 +115,14 @@
     }
   ],
   "budget": {
-    "reads": 299,
+    "reads": 280,
     "writes": 60,
     "deletes": 1,
-    "noop_writes": 4,
+    "noop_writes": 0,
     "vendor_calls": {
       "stt": 0,
       "llm": 7
     },
-    "note": "Both 2027-01-01 replays used 298 reads, including 29 for generation disclosure, 6 other recording interval reads and 9 other card visibility reads. Keep the previous margin of 1 read."
+    "note": "Both 2027-01-02 replays used 279 reads, including 18 account deletion checks and 42 deleted conversation marker reads. The live builder reuses the pending page and renews leases by age."
   }
 }

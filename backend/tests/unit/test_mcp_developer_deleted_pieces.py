@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable
 
-from database import mcp_read_queries
+from database import conversation_disclosure, mcp_read_queries
 from dependencies import ApiKeyAuth
 from routers import developer, mcp as rest, mcp_sse
 from tests.unit.test_integration_deleted_pieces import SHAPES, SPEECH, _add, _at, _claim, _install, _source
@@ -501,6 +501,7 @@ def test_uncut_rows_keep_the_same_response(store, read, monkeypatch, name):
 
 
 def test_every_projection_loads_what_the_rule_reads():
+    assert mcp_read_queries.WITHDRAWAL_FIELDS == conversation_disclosure.WITHDRAWAL_FIELDS
     needed = {*media_disclosure.PAIRING_FIELDS, 'id', 'v3_recording_ids', 'deleted', 'is_locked'}
     needed |= {'v3_audio_erased', 'v3_audio_purge_pending', 'created_at', 'status'}
     assert needed <= set(mcp_read_queries.MCP_CONVERSATION_CARD_FIELD_PATHS)

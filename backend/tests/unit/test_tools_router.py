@@ -97,6 +97,7 @@ _SYS_MODULE_NAMES = [
     "database.redis_db",
     "database.auth",
     "database.conversation_markers",
+    "database.conversation_sources",
     "database.conversations",
     "database.users",
     "database.memories",
@@ -181,6 +182,9 @@ sys.modules["database.auth"].get_user_name = MagicMock(return_value="Test User")
 # Stub database packages
 _stub_package("database")
 markers = _stub_module("database.conversation_markers")
+sources = _stub_module("database.conversation_sources")
+sources.sources_to_check = lambda uid, ids, **kwargs: ids
+sources.withheld_sources = lambda *args, **kwargs: set()
 markers.BATCH_READ_SECONDS = 2
 markers.deleted_ids = lambda *args, **kwargs: set()
 # Let the real task source validator import the storage-neutral exception.
@@ -278,6 +282,7 @@ class FakeMemoryService:
 memory_service_stub.MemoryService = FakeMemoryService
 boundary_stub = _stub_module("utils.retrieval.tool_result_boundaries")
 boundary_stub.preserve_chat_memory_tool_result_boundary = MagicMock(side_effect=lambda _tool_name, result: result)
+boundary_stub.bound_tool_result = MagicMock(side_effect=lambda _tool_name, result, **_kwargs: result)
 
 
 class FakeCalendarEventTool:

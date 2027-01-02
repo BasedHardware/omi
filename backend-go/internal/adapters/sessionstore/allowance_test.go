@@ -94,6 +94,7 @@ func storeDecision(t *testing.T, s *Store, uid string, seconds float64, at time.
 }
 
 func TestLifecycleOnDemandAudio(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
 	s, h := audioStore(t, now)
 	for i := 1; i <= 22; i++ {
@@ -136,6 +137,7 @@ func TestLifecycleOnDemandAudio(t *testing.T) {
 }
 
 func TestLifecycleIntroductoryAllowance(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
 	s, h := audioStore(t, now)
 	for i := 1; i <= 4; i++ {

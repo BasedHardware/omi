@@ -10,6 +10,7 @@ import (
 // TestPL1002FirestoreBinding uses the same expected project/database pairs as
 // the Python client factory test. Configuration is read without opening Firestore.
 func TestPL1002FirestoreBinding(t *testing.T) {
+	t.Parallel()
 	data, err := os.ReadFile("../../../backend/tests/fixtures/firestore_database_binding.json")
 	if err != nil {
 		t.Fatal(err)
@@ -30,6 +31,7 @@ func TestPL1002FirestoreBinding(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.Name, func(t *testing.T) {
+			t.Parallel()
 			env := fixtureEnv()
 			env["FIRESTORE_PROJECT"] = tc.Project
 			if tc.Input != nil {

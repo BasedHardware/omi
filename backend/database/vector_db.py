@@ -942,6 +942,16 @@ def delete_memory_vector(uid: str, memory_id: str) -> None:
 X_POSTS_NAMESPACE = "ns_x"
 
 
+@_off_when_pinecone_disabled(_none)
+def delete_x_post_vectors(uid: str) -> None:
+    """Remove only this owner's imported post vectors before disconnecting X."""
+    if index is None:
+        raise RuntimeError('Pinecone index not initialized for X post vector delete')
+    owner_index(index, uid, index_name=_pinecone_index_name).delete(
+        filter={'uid': {'$eq': uid}}, namespace=X_POSTS_NAMESPACE
+    )
+
+
 @_off_when_pinecone_disabled(_zero)
 @_account_external_data_write
 def upsert_x_post_vectors_batch(uid: str, items: List[Dict[str, Any]]) -> int:
@@ -1124,6 +1134,24 @@ def delete_screen_activity_vectors(uid: str, ids: List[str]) -> None:
 ACTION_ITEMS_NAMESPACE = "ns4"
 
 
+def _upsert_task_vectors(uid: str, payload: List[VectorRecordDoc]) -> Any:
+    """Retry the same IDs and embeddings once, inside the caller's write fence."""
+    scoped = owner_index(index, uid, index_name=_pinecone_index_name)
+    try:
+        return scoped.upsert(vectors=payload, namespace=ACTION_ITEMS_NAMESPACE)
+    except Exception as error:
+        status = getattr(error, 'status', None)
+        # The SDK can also surface its HTTP transport's errors directly.
+        transient = (
+            isinstance(error, (ConnectionError, TimeoutError, pinecone.PineconeProtocolError))
+            or type(error).__name__ in {'MaxRetryError', 'ProtocolError', 'ReadTimeoutError', 'ConnectTimeoutError'}
+            or (isinstance(status, int) and (status in (408, 429) or 500 <= status < 600))
+        )
+        if not transient:
+            raise
+        return scoped.upsert(vectors=payload, namespace=ACTION_ITEMS_NAMESPACE)
+
+
 @_off_when_pinecone_disabled(_none)
 def upsert_action_item_vector(uid: str, action_item_id: str, description: str) -> List[float] | None:
     """Index one action item for semantic search.
@@ -1148,9 +1176,7 @@ def upsert_action_item_vector(uid: str, action_item_id: str, description: str) -
                     "created_at": int(datetime.now(timezone.utc).timestamp()),
                 },
             }
-            res = owner_index(index, uid, index_name=_pinecone_index_name).upsert(
-                vectors=[data], namespace=ACTION_ITEMS_NAMESPACE
-            )
+            res = _upsert_task_vectors(uid, [data])
         logger.info(f'upsert_action_item_vector {action_item_id} {res}')
         return vector
     except Exception as e:
@@ -1191,9 +1217,7 @@ def upsert_action_item_vectors_batch(uid: str, items: List[Dict[str, Any]]) -> i
             }
             for i, item in enumerate(items)
         ]
-        res = owner_index(index, uid, index_name=_pinecone_index_name).upsert(
-            vectors=payload, namespace=ACTION_ITEMS_NAMESPACE
-        )
+        res = _upsert_task_vectors(uid, payload)
         logger.info(f'upsert_action_item_vectors_batch count={len(payload)} {res}')
         return len(payload)
     except Exception as e:
@@ -1502,14 +1526,14 @@ def search_transcript_chunks(
 
 @_off_when_pinecone_disabled(_none)
 @_account_external_data_write
-def delete_transcript_chunk_vectors(uid: str, conversation_id: str) -> None:
+def delete_transcript_chunk_vectors(uid: str, conversation_id: str, *, raise_on_failure: bool = False) -> None:
     """Delete all chunk vectors for one conversation (id-prefix listing on serverless)."""
     if index is None:
         return
-    _delete_chunks(uid, conversation_id)
+    _delete_chunks(uid, conversation_id, raise_on_failure=raise_on_failure)
 
 
-def _delete_chunks(uid, conversation_id):
+def _delete_chunks(uid, conversation_id, *, raise_on_failure=False):
     prefix = f'{uid}-{conversation_id}-c'
     try:
         ids: List[str] = []
@@ -1524,6 +1548,8 @@ def _delete_chunks(uid, conversation_id):
         if ids:
             logger.info(f'delete_transcript_chunk_vectors uid={uid} conversation={conversation_id} count={len(ids)}')
     except Exception:
+        if raise_on_failure:
+            raise
         logger.warning(f'delete_transcript_chunk_vectors failed uid={uid} conversation={conversation_id}')
 
 

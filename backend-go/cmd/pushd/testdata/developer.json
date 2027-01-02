@@ -426,29 +426,6 @@
               ],
               "session_id": "pushd-wire"
             }
-          ],
-          [
-            "/exhausted?flag=&source=a+b&uid=pushd-wire",
-            "application/json",
-            0,
-            {
-              "segments": [
-                {
-                  "text": "Olá 🎙",
-                  "start": 0.5
-                },
-                {
-                  "text": "二",
-                  "words": [
-                    {
-                      "speaker": "a"
-                    }
-                  ],
-                  "end": null
-                }
-              ],
-              "session_id": "pushd-wire"
-            }
           ]
         ],
         "notifications": [],
@@ -803,17 +780,45 @@
             "application/octet-stream",
             0,
             "7e4d04b3310d99ddc805474bfae744334340037b68edeffd98756be1fd7ff2f7"
+          ],
+          [
+            "/rejected?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "application/octet-stream",
+            1,
+            "7e4d04b3310d99ddc805474bfae744334340037b68edeffd98756be1fd7ff2f7"
+          ],
+          [
+            "/rejected?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "application/octet-stream",
+            2,
+            "e3cdd35e6f1d88a3e6725817bb8e2e842d63b12b8f50221058a04bd9c26dadcc"
           ]
         ],
         "notifications": [],
         "health": {
-          "failure_count": "1",
+          "failure_count": "3",
           "last_failure_at": "now",
           "last_status": "400",
           "last_error": "HTTP 400"
         },
         "enabled": true,
         "letters": [
+          {
+            "webhook_name": "send_audio_bytes_developer_webhook",
+            "webhook_url": "https://delivery.invalid/rejected?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "status_code": 400,
+            "error": "HTTP 400",
+            "idempotency_key": 2,
+            "source_id": null
+          },
+          {
+            "webhook_name": "send_audio_bytes_developer_webhook",
+            "webhook_url": "https://delivery.invalid/rejected?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "status_code": 400,
+            "error": "HTTP 400",
+            "idempotency_key": 1,
+            "source_id": null
+          },
           {
             "webhook_name": "send_audio_bytes_developer_webhook",
             "webhook_url": "https://delivery.invalid/rejected?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
@@ -850,19 +855,53 @@
           [
             "/exhausted?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
             "application/octet-stream",
-            0,
+            1,
             "7e4d04b3310d99ddc805474bfae744334340037b68edeffd98756be1fd7ff2f7"
+          ],
+          [
+            "/exhausted?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "application/octet-stream",
+            1,
+            "7e4d04b3310d99ddc805474bfae744334340037b68edeffd98756be1fd7ff2f7"
+          ],
+          [
+            "/exhausted?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "application/octet-stream",
+            2,
+            "e3cdd35e6f1d88a3e6725817bb8e2e842d63b12b8f50221058a04bd9c26dadcc"
+          ],
+          [
+            "/exhausted?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "application/octet-stream",
+            2,
+            "e3cdd35e6f1d88a3e6725817bb8e2e842d63b12b8f50221058a04bd9c26dadcc"
           ]
         ],
         "notifications": [],
         "health": {
-          "failure_count": "1",
+          "failure_count": "3",
           "last_failure_at": "now",
           "last_status": "500",
           "last_error": "HTTP 500"
         },
         "enabled": true,
         "letters": [
+          {
+            "webhook_name": "send_audio_bytes_developer_webhook",
+            "webhook_url": "https://delivery.invalid/exhausted?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "status_code": 500,
+            "error": "HTTP 500",
+            "idempotency_key": 2,
+            "source_id": null
+          },
+          {
+            "webhook_name": "send_audio_bytes_developer_webhook",
+            "webhook_url": "https://delivery.invalid/exhausted?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",
+            "status_code": 500,
+            "error": "HTTP 500",
+            "idempotency_key": 1,
+            "source_id": null
+          },
           {
             "webhook_name": "send_audio_bytes_developer_webhook",
             "webhook_url": "https://delivery.invalid/exhausted?flag=&source=a+b&sample_rate=8000&uid=pushd-wire",

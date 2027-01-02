@@ -75,6 +75,7 @@ def _stubs(harness: _Harness, *, default_app: str = 'todoist'):
         'database.action_items': _module(
             'database.action_items',
             get_action_item=get_action_item,
+            claim_action_item_export=lambda *_: 'claimed',
             update_action_item=update_action_item,
             batch_set_sync_requested=lambda *_a, **_k: None,
         ),

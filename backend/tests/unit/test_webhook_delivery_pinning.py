@@ -13,6 +13,7 @@ from prometheus_client import REGISTRY
 
 from database import webhook_health
 from models.users import WebhookType
+from testing.bounded_http import mock_post
 from utils import http_client, webhook_delivery, webhooks
 
 PUBLIC_IP = '8.8.8.8'
@@ -30,6 +31,7 @@ def delivery(monkeypatch):
     client = MagicMock()
     client.post = AsyncMock(return_value=httpx.Response(200))
     monkeypatch.setattr(webhooks, 'get_pinned_delivery_client', lambda: client)
+    monkeypatch.setattr(webhooks, 'send_bounded', mock_post)
     monkeypatch.setattr(webhooks.asyncio, 'sleep', AsyncMock())
     monkeypatch.setattr(webhooks, 'enqueue_dev_webhook_dlq', MagicMock())
     monkeypatch.setattr(webhooks, 'user_webhook_status_db', MagicMock(return_value=True))
@@ -277,7 +279,8 @@ async def test_delivery_stops_without_an_endpoint_outcome(delivery, delivery_che
     assert client.post.await_count == posts
     fresh = kind not in (WebhookType.realtime_transcript, WebhookType.audio_bytes)
     assert delivery_check.call_args_list == [call('uid', fresh=fresh)] * len(decisions)
-    assert webhooks.asyncio.sleep.await_args_list == [call(delay) for delay in delays]
+    expected_delays = [call(delay) for delay in delays] if fresh else [call(min(delay, 0.25)) for delay in delays[:1]]
+    assert webhooks.asyncio.sleep.await_args_list == expected_delays
     _assert_no_outcome(cb)
     webhooks.enqueue_dev_webhook_dlq.assert_not_called()
 
@@ -290,8 +293,9 @@ async def test_unavailable_check_queues_after_retries_without_endpoint_failure(d
     await _deliver(kind)
     client.post.assert_not_awaited()
     fresh = kind not in (WebhookType.realtime_transcript, WebhookType.audio_bytes)
-    assert delivery_check.call_args_list == [call('uid', fresh=fresh)] * 3 + [call('uid', fresh=True)]
-    assert webhooks.asyncio.sleep.await_args_list == [call(1), call(5)]
+    attempts = 3 if fresh else 2
+    assert delivery_check.call_args_list == [call('uid', fresh=fresh)] * attempts + [call('uid', fresh=True)]
+    assert webhooks.asyncio.sleep.await_args_list == ([call(1), call(5)] if fresh else [call(0.25)])
     _assert_no_outcome(cb)
     webhooks.enqueue_dev_webhook_dlq.assert_called_once()
     assert webhooks.enqueue_dev_webhook_dlq.call_args.kwargs['error'] == 'DeliveryCheckUnavailable'
@@ -346,7 +350,7 @@ async def test_delivery_when_allowed(delivery, delivery_check, kind, recover):
     await _deliver(kind)
     fresh = kind not in (WebhookType.realtime_transcript, WebhookType.audio_bytes)
     assert delivery_check.call_args_list == [call('uid', fresh=fresh)] * (2 if recover else 1)
-    assert webhooks.asyncio.sleep.await_args_list == ([call(1)] if recover else [])
+    assert webhooks.asyncio.sleep.await_args_list == ([call(1 if fresh else 0.25)] if recover else [])
     client.post.assert_awaited_once()
     cb.record_success.assert_called_once_with()
     cb.record_failure.assert_not_called()
@@ -696,3 +700,79 @@ async def test_delivery_check_labels_are_closed(delivery, delivery_check):
     assert {(sample.labels['event_type'], sample.labels['result']) for sample in samples} == {
         (event, result) for event in events for result in ('allowed', 'blocked', 'unavailable')
     }
+
+
+async def _open_circuit_day_summary(delivery, monkeypatch, summary_json):
+    client, _, cb = delivery
+    cb.allow_request.return_value = False
+    redis = MagicMock()
+    monkeypatch.setattr(webhook_health, 'r', redis)
+    monkeypatch.setattr(webhooks, 'enqueue_dev_webhook_dlq', webhook_health.enqueue_dev_webhook_dlq)
+    await webhooks.day_summary_webhook('uid', 'private', summary_json)
+    client.post.assert_not_awaited()
+    return redis
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'summary_json,expected_date',
+    [({'id': 'sum-1', 'date': '2026-12-31', 'text': 'private'}, '2026-12-31'), (None, None)],
+    ids=['date', 'none'],
+)
+async def test_open_circuit_day_summary_queues_only_the_id(
+    delivery, delivery_check, monkeypatch, summary_json, expected_date
+):
+    enqueue = MagicMock(wraps=webhook_health.enqueue_dev_webhook_dlq)
+    monkeypatch.setattr(webhook_health, 'enqueue_dev_webhook_dlq', enqueue)
+
+    redis = await _open_circuit_day_summary(delivery, monkeypatch, summary_json)
+
+    assert 'payload' not in enqueue.call_args.kwargs
+    redis.lpush.assert_called_once()
+    entry = json.loads(redis.lpush.call_args.args[1])
+    assert entry['source_kind'] == 'day_summary'
+    if expected_date is not None:
+        assert entry['source_id'] == expected_date
+    else:
+        assert len(entry['source_id']) == 10
+    assert entry['idempotency_key'] == f"uid:day_summary:{entry['source_id']}"
+    assert entry['error'] == 'circuit_open'
+    assert 'private' not in str(entry)
+
+
+@pytest.mark.asyncio
+async def test_open_circuit_day_summary_is_not_queued_when_delivery_is_blocked(delivery, delivery_check, monkeypatch):
+    delivery_check.return_value = True
+
+    redis = await _open_circuit_day_summary(delivery, monkeypatch, {'id': 'sum-1'})
+
+    redis.lpush.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_open_circuit_day_summary_is_not_queued_when_dispatch_is_privacy_blocked(delivery, monkeypatch):
+    monkeypatch.setattr(webhooks, '_authorize_unsent_dispatch', AsyncMock(side_effect=webhooks._SourceRemoved()))
+
+    redis = await _open_circuit_day_summary(delivery, monkeypatch, {'id': 'sum-1'})
+
+    redis.lpush.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('exc', [webhooks._SourceRemoved(), webhooks.ConversationMarkersUnavailable()])
+async def test_open_circuit_day_summary_is_not_queued_when_source_is_hidden_or_unavailable(delivery, monkeypatch, exc):
+    monkeypatch.setattr(webhooks, '_check_summary_source', MagicMock(side_effect=exc))
+
+    redis = await _open_circuit_day_summary(delivery, monkeypatch, {'id': 'sum-1'})
+
+    redis.lpush.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_closed_circuit_day_summary_success_is_not_queued(delivery):
+    _, _, cb = delivery
+
+    await webhooks.day_summary_webhook('uid', 'summary', {'id': 'sum-1'})
+
+    webhooks.enqueue_dev_webhook_dlq.assert_not_called()
+    cb.record_success.assert_called_once_with()

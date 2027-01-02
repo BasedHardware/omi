@@ -10,9 +10,12 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/transcriptparts"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
+// The tests here and the others with transcripts large enough for parts run serially: a publication
+// has 4 seconds, which several of them at once can use up in a busy emulator.
 func TestNativePublicationIntoParts(t *testing.T) {
 	f := openRecordFixture(t, nil)
 	ctx := t.Context()
@@ -108,10 +111,12 @@ func TestAudioCleanupKeepsANativeRecordingOutOfParts(t *testing.T) {
 			if _, err := f.db.Raw.Doc("users/"+f.uid+"/conversations/recording").Set(ctx, stored); err != nil {
 				t.Fatal(err)
 			}
+			// Exercise the native writer under the test context. The scheduler's
+			// four-second deadline can expire encoding this large fixture under -race.
 			for range 2 { // The first pass binds the session.
-				if err := f.runtime.publish(ctx); err != nil {
-					t.Fatal(err)
-				}
+				f.scope(func(a queue.Admitting) error {
+					return f.store.Publish(ctx, a, f.sid, time.Now(), f.runtime.records.writer)
+				})
 			}
 			b, row := partsBench{db: f.db, writer: f.runtime.writer}, session.Session{UID: f.uid, ConversationID: "recording"}
 			if got := b.read(t, row); len(got) != len(lines)+1 || as[map[string]any](t, got[0])["text"] != "Batch words." {

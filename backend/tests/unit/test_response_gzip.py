@@ -29,6 +29,18 @@ def _build_app() -> FastAPI:
     async def audio():
         return StreamingResponse(iter([b'B' * 8000]), media_type='audio/ogg')
 
+    @app.post('/v2/messages')
+    async def messages():
+        return StreamingResponse(iter([b'data: ' + b'x' * 8000 + b'\n\n']), media_type='text/event-stream')
+
+    @app.get('/v2/messages')
+    async def history():
+        return BIG_BODY
+
+    @app.delete('/v2/messages')
+    async def clear():
+        return BIG_BODY
+
     @app.post('/v2/chat/completions')
     async def completions():
         return StreamingResponse(iter([b'{"tok": "' + b'x' * 8000 + b'"}']), media_type='application/json')
@@ -93,6 +105,23 @@ def test_conditional_stream_route_not_compressed():
     r = client.post('/v2/chat/completions', headers={'Accept-Encoding': 'gzip'})
     assert r.status_code == 200
     assert 'content-encoding' not in r.headers
+
+
+def test_mobile_chat_stream_not_compressed():
+    assert _is_exempt('/v2/messages')
+    r = client.post('/v2/messages', headers={'Accept-Encoding': 'gzip'})
+    assert r.status_code == 200
+    assert 'content-encoding' not in r.headers
+
+
+def test_mobile_chat_history_stays_compressed():
+    r = client.get('/v2/messages', headers={'Accept-Encoding': 'gzip'})
+    assert r.headers.get('content-encoding') == 'gzip'
+
+
+def test_mobile_chat_delete_stays_compressed():
+    r = client.delete('/v2/messages', headers={'Accept-Encoding': 'gzip'})
+    assert r.headers.get('content-encoding') == 'gzip'
 
 
 def test_all_streaming_response_routes_are_exempt():

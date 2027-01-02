@@ -3131,13 +3131,13 @@
           "from": 600,
           "to": 0
         },
-        "datasourceUid": "prometheus",
+        "datasourceUid": "gmp-cloud-run",
         "model": {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
-          "expr": "sum(rate(omi_sync_dispatch_attempts_total{mode=\"enqueue_uncertain\"}[10m])) / clamp_min(sum(rate(omi_sync_dispatch_attempts_total[10m])), 1e-9)",
+          "expr": "sum(rate(omi_sync_dispatch_attempts_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\",mode=\"enqueue_uncertain\"}[10m])) / (sum(rate(omi_sync_dispatch_attempts_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-sync\"}[10m])) > 0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -3210,20 +3210,20 @@
       }
     ],
     "updated": "2026-07-08T21:00:00Z",
-    "noDataState": "OK",
-    "execErrState": "Error",
+    "noDataState": "NoData",
+    "execErrState": "KeepLast",
     "for": "10m",
     "keep_firing_for": "0s",
     "annotations": {
       "runbook": "backend/docs/runbooks/sync-dispatch-fallback.md",
-      "summary": "Paused: backend-sync metrics not scraped by GKE Prometheus — use Cloud Logging",
+      "summary": "More than 20% of sync v2 session dispatches lack a reliable acknowledgement.",
       "threshold": "0.2 (20% enqueue uncertainty)",
       "__dashboardUid__": "omi-resilience-fallbacks",
       "__panelId__": "3",
-      "user_impact": "Users may see this Omi capability fail, slow down, or become unavailable.",
-      "scope": "The Omi API production service path.",
-      "verification": "Verify the condition in the linked Grafana panel and correlate it with production traffic before intervention.",
-      "safe_next_action": "Inspect the linked dashboard and service readiness; use the documented rollback or capacity path only after verification."
+      "user_impact": "Uploads may remain pending while the service resolves whether workerd accepted the audio.",
+      "scope": "Cloud Run backend-sync session admissions to workerd.",
+      "verification": "Check admission volume and uncertain receipts in GMP. NoData means there is no measurable share.",
+      "safe_next_action": "Check workerd availability and receipt errors before retrying any upload. Preserve staged audio and ownership."
     },
     "isPaused": false,
     "notification_settings": {
@@ -3272,7 +3272,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name=\"custom-domains-api-omi-me-backend-listen-49a4-be\", response_code_class=\"400\"}[5m])) or vector(0)",
+          "expr": "avg_over_time((sum(avg without (instance) (stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name=~\"custom-domains-api-omi-me-(backend-listen|listend)-49a4-be\",response_code_class=\"400\"})) or (0 * sum(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name=\"custom-domains-api-omi-me-listend-49a4-be\"})))[5m:1m]) / 60",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -3366,18 +3366,18 @@
       }
     ],
     "updated": "2026-06-20T02:27:38Z",
-    "noDataState": "OK",
+    "noDataState": "NoData",
     "execErrState": "KeepLast",
     "for": "10m",
     "keep_firing_for": "0s",
     "annotations": {
-      "__dashboardUid__": "6d3d0897-c5a8-4f7b-b034-a3718c52a63b",
-      "__panelId__": "19",
-      "threshold": ">8 rps for 10m. Supplied production sweep of each rule's own query A, 2026-09-28..2026-10-12 at 1h steps: old >1 rps threshold breached 71% of hours; p50 1.68 / p90 3.07 / p99 4.36 / max 4.79 rps. Threshold above the measured maximum.",
+      "__dashboardUid__": "855b2e16-c098-407a-85dc-dc9ce87698a9",
+      "__panelId__": "3",
+      "threshold": ">8 rps for 10m.",
       "summary": "Omi live transcription alert: Backend-listen - 4XX error rate is high.",
       "user_impact": "Users may see this Omi capability fail, slow down, or become unavailable.",
       "scope": "The Omi live transcription production service path.",
-      "verification": "Verify the condition in the linked Grafana panel and correlate it with production traffic before intervention.",
+      "verification": "Check listend on the Backend-listen dashboard and compare LB requests for both listend and backend-listen. Confirm listend samples are present.",
       "safe_next_action": "Inspect the linked dashboard and service readiness; use the documented rollback or capacity path only after verification."
     },
     "isPaused": false,
@@ -3427,7 +3427,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name=\"custom-domains-api-omi-me-backend-listen-49a4-be\", response_code_class=\"500\"}[5m])) or vector(0)",
+          "expr": "avg_over_time((sum(avg without (instance) (stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name=~\"custom-domains-api-omi-me-(backend-listen|listend)-49a4-be\",response_code_class=\"500\"})) or (0 * sum(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name=\"custom-domains-api-omi-me-listend-49a4-be\"})))[5m:1m]) / 60",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -3526,13 +3526,13 @@
     "for": "3m",
     "keep_firing_for": "0s",
     "annotations": {
-      "__dashboardUid__": "6d3d0897-c5a8-4f7b-b034-a3718c52a63b",
-      "__panelId__": "19",
+      "__dashboardUid__": "855b2e16-c098-407a-85dc-dc9ce87698a9",
+      "__panelId__": "3",
       "threshold": "1",
       "summary": "Omi live transcription alert: Backend-listen - 5XX error rate is high.",
       "user_impact": "Users may see this Omi capability fail, slow down, or become unavailable.",
       "scope": "The Omi live transcription production service path.",
-      "verification": "Verify the condition in the linked Grafana panel and correlate it with production traffic before intervention.",
+      "verification": "Check listend on the Backend-listen dashboard and compare LB requests for both listend and backend-listen. Confirm listend samples are present.",
       "safe_next_action": "Inspect the linked dashboard and service readiness; use the documented rollback or capacity path only after verification."
     },
     "labels": {
@@ -4198,7 +4198,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(((sum by (zone, listen_slot) (omi_listen_lb_ready_pods) > 0) unless on (zone, listen_slot) ((label_replace(sum by (zone) (label_replace(avg_over_time(avg without (instance) (stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name=\"custom-domains-api-omi-me-backend-listen-49a4-be\",backend_name=\"prod-backend-listen-neg\",backend_type=\"NETWORK_ENDPOINT_GROUP\",backend_scope_type=\"ZONE\"})[10m:1m]), \"zone\", \"$1\", \"backend_scope\", \"(.+)\")), \"listen_slot\", \"a\", \"zone\", \".+\") or label_replace(sum by (zone) (label_replace(avg_over_time(avg without (instance) (stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name=\"custom-domains-api-omi-me-backend-listen-slot-b-49a4-be\",backend_name=\"prod-backend-listen-slot-b-neg\",backend_type=\"NETWORK_ENDPOINT_GROUP\",backend_scope_type=\"ZONE\"})[10m:1m]), \"zone\", \"$1\", \"backend_scope\", \"(.+)\")), \"listen_slot\", \"b\", \"zone\", \".+\")) > 0)) and on (listen_slot) (sum by (listen_slot) ((label_replace(sum by (zone) (label_replace(avg_over_time(avg without (instance) (stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name=\"custom-domains-api-omi-me-backend-listen-49a4-be\",backend_name=\"prod-backend-listen-neg\",backend_type=\"NETWORK_ENDPOINT_GROUP\",backend_scope_type=\"ZONE\"})[10m:1m]), \"zone\", \"$1\", \"backend_scope\", \"(.+)\")), \"listen_slot\", \"a\", \"zone\", \".+\") or label_replace(sum by (zone) (label_replace(avg_over_time(avg without (instance) (stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name=\"custom-domains-api-omi-me-backend-listen-slot-b-49a4-be\",backend_name=\"prod-backend-listen-slot-b-neg\",backend_type=\"NETWORK_ENDPOINT_GROUP\",backend_scope_type=\"ZONE\"})[10m:1m]), \"zone\", \"$1\", \"backend_scope\", \"(.+)\")), \"listen_slot\", \"b\", \"zone\", \".+\"))) > 0) and on (listen_slot) (omi_listen_lb_routed == 1)) or (sum by (zone, listen_slot) (omi_listen_lb_ready_pods) * 0)",
+          "expr": "((sum by (zone) (kube_pod_status_ready{namespace=\"prod-omi-backend\",pod=~\"prod-omi-listend-[a-f0-9]+-[a-z0-9]+\",condition=\"true\"} * on (namespace, pod) group_left(node) kube_pod_info{namespace=\"prod-omi-backend\",pod=~\"prod-omi-listend-[a-f0-9]+-[a-z0-9]+\"} * on (node) group_left(zone) label_replace(kube_node_info{job=\"kube-state-metrics\"}, \"zone\", \"$1\", \"provider_id\", \"gce://[^/]+/([^/]+)/.+\")) unless on (zone) (sum by (zone) (label_replace(max_over_time(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name=\"custom-domains-api-omi-me-listend-49a4-be\",backend_type=\"NETWORK_ENDPOINT_GROUP\",backend_scope_type=\"ZONE\",backend_scope!=\"\"}[10m]), \"zone\", \"$1\", \"backend_scope\", \"(.+)\")) > 0)) or (sum by (zone) (kube_pod_status_ready{namespace=\"prod-omi-backend\",pod=~\"prod-omi-listend-[a-f0-9]+-[a-z0-9]+\",condition=\"true\"} * on (namespace, pod) group_left(node) kube_pod_info{namespace=\"prod-omi-backend\",pod=~\"prod-omi-listend-[a-f0-9]+-[a-z0-9]+\"} * on (node) group_left(zone) label_replace(kube_node_info{job=\"kube-state-metrics\"}, \"zone\", \"$1\", \"provider_id\", \"gce://[^/]+/([^/]+)/.+\")) * 0)) * on () group_left() (sum(max_over_time(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name=\"custom-domains-api-omi-me-listend-49a4-be\"}[10m])) > bool 0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -4256,14 +4256,12 @@
     "annotations": {
       "__dashboardUid__": "855b2e16-c098-407a-85dc-dc9ce87698a9",
       "__panelId__": "1",
-      "summary": "A zone with Ready backend-listen pods receives no load balancer backend requests.",
-      "threshold": "One or more Ready stable listen pods in a zone, but zero requests to that zonal NEG while the backend is serving traffic, for 10m.",
+      "summary": "A zone with Ready listend pods receives no load balancer backend requests.",
+      "threshold": "At least one Ready listend pod in a zone but no zonal NEG requests while listend serves traffic, for 10m.",
       "user_impact": "The load balancer can leave Ready listen capacity idle while other zones handle the traffic, increasing live transcription latency or failures.",
-      "scope": "Stable backend-listen pods in prod-omi-backend, grouped by GKE node zone; backend_scope identifies the served NEG zone.",
-      "verification": "Compare Ready listen pods by zone with backend_request_count grouped by backend_scope for the listen backend service.",
-      "safe_next_action": "Inspect the backend service and its zonal NEG attachments; restore a missing zone only after confirming the NEG and pod endpoints.",
-      "evaluated_bad": "2026-10-18 07:40Z: query A returns us-central1-c=11 Ready pods and us-central1-a=0; no us-central1-c NEG request samples are present.",
-      "evaluated_good": "2026-10-18 07:44Z: query A returns us-central1-a=0 and us-central1-c=0 after zonal NEG attachment; both zones have LB request samples."
+      "scope": "Ready prod-omi-listend pods in prod-omi-backend grouped by GKE node zone.",
+      "verification": "Compare Ready listend pods by node zone with listend backend_request_count by backend_scope.",
+      "safe_next_action": "Inspect the backend service and its zonal NEG attachments; restore a missing zone only after confirming the NEG and pod endpoints."
     },
     "labels": {
       "severity": "critical",
@@ -5870,7 +5868,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name=\"custom-domains-api-omi-me-backend-listen-49a4-be\"}[10m])) or vector(0)",
+          "expr": "avg_over_time(sum(avg without (instance) (stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name=~\"custom-domains-api-omi-me-(backend-listen|listend)-49a4-be\"}))[10m:1m]) / 60 and on () sum(max_over_time(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name=\"custom-domains-api-omi-me-listend-49a4-be\"}[10m]))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -5947,13 +5945,13 @@
     "for": "10m",
     "keep_firing_for": "0s",
     "annotations": {
-      "__dashboardUid__": "6d3d0897-c5a8-4f7b-b034-a3718c52a63b",
-      "__panelId__": "17",
-      "summary": "Backend-listen receiving zero LB traffic for 10+ minutes — transcription pipeline may be down",
+      "__dashboardUid__": "855b2e16-c098-407a-85dc-dc9ce87698a9",
+      "__panelId__": "1",
+      "summary": "Listen LB traffic is effectively zero or listend telemetry is missing for 10 minutes.",
       "threshold": "< 0.001 rps (effectively zero)",
       "user_impact": "Users may be unable to complete this Omi interaction or may experience degraded results.",
       "scope": "The Omi live transcription production service path.",
-      "verification": "Verify the condition in the linked Grafana panel and correlate it with production traffic before intervention.",
+      "verification": "Check listend on the Backend-listen dashboard and compare LB requests for both listend and backend-listen. Confirm listend samples are present.",
       "safe_next_action": "Inspect the linked dashboard and the affected user path; mitigate through the documented service runbook only after verification."
     },
     "labels": {
@@ -7955,7 +7953,7 @@
     "for": "10m",
     "keep_firing_for": "0s",
     "annotations": {
-      "dashboard_url": "https://monitor.omi.me/d/07e4c65f-ae79-414d-bf05-99468267d199",
+      "dashboard_url": "https://monitor.omi.me/d/42c46538-7de5-4bd5-a948-9713131330c0",
       "summary": "A GPU has used more than 90% of its framebuffer memory for 10 minutes.",
       "user_impact": "No user impact yet; the next allocation spike on this GPU may OOM and fail transcription requests.",
       "scope": "One GPU on one GKE node (DCGM exporter, grouped by Hostname and gpu).",
@@ -23270,10 +23268,10 @@
       "alert_identity": "omi-batch-timeliness-sample-stale",
       "component": "batch-pipeline",
       "impact": "product",
-      "severity": "warning",
+      "severity": "critical",
       "instatus_component": "speech-processing",
-      "tier": "agent",
-      "audience": "agent",
+      "tier": "page",
+      "audience": "human",
       "owner": "two-lane-lead"
     },
     "isPaused": false,
@@ -23282,12 +23280,10 @@
       "group_by": [
         "alertname"
       ],
-      "group_wait": "5m",
-      "group_interval": "1h",
-      "repeat_interval": "24h",
-      "mute_time_intervals": [
-        "omi-tier-silent"
-      ]
+      "group_wait": "30s",
+      "group_interval": "5m",
+      "repeat_interval": "4h",
+      "mute_time_intervals": []
     },
     "record": null
   },
@@ -41938,12 +41934,12 @@
     "for": "5m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "A Go Batch piece was not saved: other audio holds every name within 5 ms of its start",
+      "summary": "A Go Batch piece was not saved: other audio holds every name within 50 ms of its start",
       "threshold": "Any conflict in 30 minutes, for 5 minutes. One piece can lose audio even at low traffic.",
       "user_impact": "Part of a recording may be missing from playback: its saved audio could not be confirmed, and its staged copy expires.",
       "scope": "gmp-cloud-run omi_go_session_audio_chunks_total from Cloud Run and the Batch playback saver. It reports recent conflicts and clears 30 minutes after the last one, whether or not the piece was saved since.",
-      "verification": "Check audio_state by count in backend-go/deploy/workerd/README.md. A piece that starts with the stored audio adds the rest. Other audio is saved up to 5 ms further on. Neither counts.",
-      "safe_next_action": "Compare the length and hash in the six stored objects' metadata with the staged piece before staging expires. Leave the existing objects intact. Nothing retries the piece until its session is saved again.",
+      "verification": "Check audio_state by count in backend-go/deploy/workerd/README.md. A piece that starts with the stored audio adds the rest. Other audio is saved up to 50 ms further on. Neither counts.",
+      "safe_next_action": "Compare the staged piece with the length and hash of each object from its start through +50 ms before staging expires. Leave the existing objects intact. Nothing retries the piece until its session is saved again.",
       "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
     },
     "labels": {
@@ -46786,5 +46782,133 @@
       "repeat_interval": "24h",
       "mute_time_intervals": []
     }
+  },
+  {
+    "uid": "omi-live-translation-failure-rate",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Resilience",
+    "title": "Live translation - failure rate above 0.5% in 24h",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 86400,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "(sum(increase(omi_translation_errors_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[24h])) or vector(0)) / clamp_min(sum(increase(omi_translation_requests_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[24h]) or increase(omi_translation_errors_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics\"}[24h])), 1)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 0.005",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "C",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "D",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2027-01-02T00:00:00Z",
+    "noDataState": "NoData",
+    "execErrState": "KeepLast",
+    "for": "5m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "Live translation failures exceed the 99.5% success objective over 24 hours.",
+      "user_impact": "People viewing a transcript may see original text without a translation.",
+      "scope": "Production Listen and Cloud Run translation attempts across providers. Requests count successes only.",
+      "verification": "Compare the translation dashboard with errors by provider and error type, gateway latency and scrape health.",
+      "safe_next_action": "Check recent Listen and gateway releases. Ask Release to roll back a confirmed regression.",
+      "dashboard_url": "https://monitor.omi.me/d/omi-translation-pipeline",
+      "runbook": "backend/docs/translation-on-demand.md",
+      "threshold": "errors / (successes + errors) > 0.005 for 5m"
+    },
+    "labels": {
+      "component": "live-translation",
+      "impact": "user-experience",
+      "severity": "critical",
+      "instatus_component": "live-transcription",
+      "alert_identity": "omi-live-translation-failure-rate",
+      "tier": "page",
+      "audience": "human",
+      "owner": "two-lane-lead"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "30s",
+      "group_interval": "5m",
+      "repeat_interval": "4h"
+    },
+    "record": null
   }
 ]

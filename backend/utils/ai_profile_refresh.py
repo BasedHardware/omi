@@ -179,6 +179,7 @@ def _conversations(uid: str, now: datetime) -> tuple[list[str], tuple[ProfileCon
         conversations_db.get_conversations_without_photos(
             uid,
             limit=CONVERSATION_LIMIT,
+            fields=generation_disclosure.CONTEXT_FIELDS,
             start_date=now - timedelta(days=CONVERSATION_DAYS),
             end_date=now,
         )

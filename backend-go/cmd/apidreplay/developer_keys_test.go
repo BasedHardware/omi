@@ -14,6 +14,7 @@ import (
 )
 
 func TestDeveloperKeys(t *testing.T) {
+	t.Parallel()
 	allow := func(context.Context, apix.Call, apix.Input) (map[string]string, *apix.Error) { return nil, nil }
 	replay(t, unpackCases(t, "developer-keys"), func(t *testing.T, e env) apix.Unit {
 		t.Helper()

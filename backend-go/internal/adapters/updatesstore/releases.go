@@ -3,6 +3,7 @@ package updatesstore
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"time"
@@ -77,10 +78,10 @@ type ReleaseLists struct {
 }
 
 // NewReleaseLists returns the store. observe is called for each Event; it may be nil.
-// namespace must be empty outside tests.
+// A nil Redis client disables caching. namespace must be empty outside tests.
 func NewReleaseLists(redis *redisx.Client, github Lister, c clock.Clock, namespace string, observe func(updates.Feed, Event)) (*ReleaseLists, error) {
-	if redis == nil || github == nil || c == nil {
-		return nil, errors.New("updatesstore: redis, a lister and a clock are required")
+	if github == nil || c == nil {
+		return nil, errors.New("updatesstore: a lister and a clock are required")
 	}
 	if observe == nil {
 		observe = func(updates.Feed, Event) {}
@@ -142,11 +143,44 @@ func (s *ReleaseLists) ByTag(ctx context.Context, _ apix.Call, tag string) (rule
 //
 // live is the request's apix.Call; only its Err is used.
 func (s *ReleaseLists) Read(ctx context.Context, live interface{ Err() error }, feed updates.Feed) (Loaded, error) {
-	if err := live.Err(); err != nil {
+	if err := cmp.Or(live.Err(), ctx.Err()); err != nil {
 		return Loaded{}, err
 	}
-	if raw, ok := s.read(ctx, feed, feedPath(feed)); ok {
+	path := feedPath(feed)
+	if raw, ok := s.read(ctx, feed, path); ok {
 		return s.loaded(feed, raw, rules.ListFresh), nil
+	}
+	r := s.cache.redis
+	if r == nil {
+		return s.refresh(ctx, live, feed)
+	}
+	key, token := s.cache.key(path+":fill"), rand.Text()
+	claimed, err := r.Claim(ctx, key, token, 30*time.Second)
+	switch {
+	case err != nil:
+		s.observe(feed, EventCacheWriteFailed)
+	case claimed:
+		defer func() {
+			const release = "if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0"
+			if _, err := r.Do(context.WithoutCancel(ctx), "EVAL", release, "1", key, token); err != nil {
+				s.observe(feed, EventCacheWriteFailed)
+			}
+		}()
+		// A previous holder may have filled and released since our miss.
+		if raw, _ := s.recheckLive(ctx, feed); raw != nil {
+			return s.loaded(feed, raw, rules.ListFresh), nil
+		}
+	default:
+		if loaded, ok := s.waitForFill(ctx, live, feed); ok {
+			return loaded, nil
+		}
+	}
+	return s.refresh(ctx, live, feed)
+}
+
+func (s *ReleaseLists) refresh(ctx context.Context, live interface{ Err() error }, feed updates.Feed) (Loaded, error) {
+	if err := cmp.Or(live.Err(), ctx.Err()); err != nil {
+		return Loaded{}, err
 	}
 	refresh := s.github.List(ctx, live, feedKeeps(feed))
 	if refresh.Outcome == rules.FetchCapped {
@@ -167,11 +201,7 @@ func (s *ReleaseLists) Read(ctx context.Context, live interface{ Err() error }, 
 		return s.loaded(feed, refresh.Raw, rules.ListFresh), nil
 	case rules.ListLastGood:
 		s.write(ctx, feed, feedPath(feed), lastGood, plan.LiveTTL)
-		s.observe(feed, EventLastGoodServed)
-		loaded := s.loaded(feed, lastGood, rules.ListLastGood)
-		loaded.Cause = refresh.Cause
-		loaded.LastGoodAge, loaded.AgeKnown = s.lastGoodAge(ctx, feed)
-		return loaded, nil
+		return s.serveLastGood(ctx, feed, lastGood, refresh.Cause), nil
 	case rules.ListEmpty:
 		s.write(ctx, feed, feedPath(feed), nil, plan.LiveTTL)
 		return Loaded{Source: rules.ListEmpty}, nil
@@ -186,6 +216,59 @@ func (s *ReleaseLists) Read(ctx context.Context, live interface{ Err() error }, 
 	loaded := s.loaded(feed, refresh.Raw, rules.ListPartial)
 	loaded.Cause = refresh.Cause
 	return loaded, nil
+}
+
+// Rechecks count a read failure once and stop polling. The initial read already
+// counted any corrupt value. An empty cached list is a hit, distinct from nil.
+func (s *ReleaseLists) recheckLive(ctx context.Context, feed updates.Feed) (raw []json.RawMessage, failed bool) {
+	payload, found, err := s.cache.get(ctx, feedPath(feed))
+	if err != nil {
+		s.observe(feed, EventCacheReadFailed)
+		return nil, true
+	}
+	if !found {
+		return nil, false
+	}
+	raw, _ = decodeList(payload)
+	return raw, false
+}
+
+// A waiter never publishes the last good list over the holder's in-flight refresh.
+func (s *ReleaseLists) waitForFill(ctx context.Context, live interface{ Err() error }, feed updates.Feed) (Loaded, bool) {
+	const tick, budget = 50 * time.Millisecond, 2 * time.Second
+	wait, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	for range budget / tick {
+		select {
+		case <-wait.Done():
+		case <-s.clock.After(tick):
+		}
+		if live.Err() != nil || ctx.Err() != nil {
+			return Loaded{}, false
+		}
+		if wait.Err() != nil {
+			break
+		}
+		raw, failed := s.recheckLive(wait, feed)
+		if failed {
+			break
+		}
+		if raw != nil {
+			return s.loaded(feed, raw, rules.ListFresh), true
+		}
+	}
+	if raw, ok := s.read(ctx, feed, feedPath(feed)+":lkg"); ok && len(raw) > 0 {
+		return s.serveLastGood(ctx, feed, raw, rules.CauseNone), true
+	}
+	return Loaded{}, false
+}
+
+func (s *ReleaseLists) serveLastGood(ctx context.Context, feed updates.Feed, raw []json.RawMessage, cause rules.FetchCause) Loaded {
+	s.observe(feed, EventLastGoodServed)
+	loaded := s.loaded(feed, raw, rules.ListLastGood)
+	loaded.Cause = cause
+	loaded.LastGoodAge, loaded.AgeKnown = s.lastGoodAge(ctx, feed)
+	return loaded
 }
 
 func (s *ReleaseLists) loaded(feed updates.Feed, raw []json.RawMessage, source rules.ListSource) Loaded {

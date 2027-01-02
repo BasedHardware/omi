@@ -291,7 +291,7 @@ def test_binding_guard_keeps_legacy_response_and_primary_read_budget(billing, mo
     assert budget.docs_scanned == len(primary_budgets) + api.run_query.call_count
     if guard_timeout:
         fallback.assert_called_once()
-        assert fallback.call_args.kwargs['to_mode'] == 'legacy'
+        assert fallback.call_args.kwargs['to_mode'] == 'unavailable'
         assert fallback.call_args.kwargs['outcome'] == 'degraded'
     else:
         fallback.assert_not_called()

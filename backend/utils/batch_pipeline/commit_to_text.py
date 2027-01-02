@@ -20,23 +20,14 @@ just written, in the same place and for the same units as ``capture_latency``:
 - ``sweep``: the periodic projection scan wrote the row itself.
 - ``other``: recovery wakes, explicit reconcile requests, repair.
 
-``cohort`` is ``on`` when the ``commit_wake`` rule admits the owner, else ``off``. The share of ``wake`` in
-``cohort="on"`` is the share of that cohort's results the wake carried; what is left under ``sweep`` and ``drain``
-is what the scan still had to find.
-
-The cohort is the rule's answer when the text is written, not when the result was committed: nothing on the
-result row records whether its commit sent a wake. While the rule is unchanged the two agree, since admission is
-a fixed function of the rule and the owner. After the rule is edited they can differ for results committed before
-the edit and written after it, and for the 15 to 60 s in which the worker and the serving backend can hold
-different copies of the rule. A newly admitted owner's earlier results then count as ``cohort="on"`` on ``sweep`` or
-``drain`` although no wake was ever sent for them, so compare the cohorts over a window that starts after the
-edit has settled.
+The share of ``wake`` is the share of results the wake carried; what is left under ``sweep`` and ``drain`` is what
+the scan still had to find.
 
 ``omi_batch_pipeline_sweep_writes_total`` counts the same writes of path ``sweep`` by the read that found
 the row: ``read`` is ``newest`` (the newest-commits read, never paced), ``main`` (the main cursor over
 every pending row) or ``finish`` (the finish page); ``step`` is ``page`` for a row that read offered and
 ``chain`` for a row the sweep wrote while walking on along that row's owner. ``main`` and ``finish``
-are the reads rule batch_scan_pace makes rarer, so their share of the counter is the share of the
+are the paced reads (``push_pace``), so their share of the counter is the share of the
 sweep's writes that would wait for a paced read. With the owner drain on, the sweep hands the rest
 of an owner's chain to the drain: those rows are on path ``drain`` and not in this counter.
 
@@ -53,32 +44,26 @@ from typing import Iterator
 
 from prometheus_client import Counter, Histogram
 
-from utils.batch_pipeline.commit_wake_sender import enabled as wake_enabled
-
 logger = logging.getLogger(__name__)
 
 PATHS = ('wake', 'provider', 'drain', 'sweep', 'other')
-COHORTS = ('on', 'off')
 # A woken write lands within a second or two; a scanned one within a serving tick; a backlog within minutes.
 BUCKETS = (0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300, 600)
 COMMIT_TO_TEXT = Histogram(
     'omi_batch_pipeline_commit_to_text_seconds',
-    'Ordered commit of a batch result to its speech written into the recording row, by what started the walk and '
-    'by commit_wake cohort',
-    ['path', 'cohort'],
+    'Ordered commit of a batch result to its speech written into the recording row, by what started the walk',
+    ['path'],
     buckets=BUCKETS,
 )
 READY_TO_TEXT = Histogram(
     'omi_batch_pipeline_ready_to_text_seconds',
-    'Transcript ready to its speech written into the recording row, by what started the walk and by commit_wake '
-    'cohort',
-    ['path', 'cohort'],
+    'Transcript ready to its speech written into the recording row, by what started the walk',
+    ['path'],
     buckets=BUCKETS,
 )
 for _path in PATHS:
-    for _cohort in COHORTS:
-        COMMIT_TO_TEXT.labels(_path, _cohort)
-        READY_TO_TEXT.labels(_path, _cohort)
+    COMMIT_TO_TEXT.labels(_path)
+    READY_TO_TEXT.labels(_path)
 
 READS = ('newest', 'main', 'finish')
 STEPS = ('page', 'chain')
@@ -143,19 +128,17 @@ def _ready_since(job: dict):
     return ready
 
 
-def observe(entry: dict | None, job: dict | None, uid: str | None, now: float) -> None:
+def observe(entry: dict | None, job: dict | None, now: float) -> None:
     try:
         path = _origin.get()
-        # The rule as it stands at this write, not at the commit (module docstring).
-        cohort = 'on' if wake_enabled(uid) else 'off'
         committed = _seconds(now, (entry or {}).get('committed_at'))
         if committed is not None:
-            COMMIT_TO_TEXT.labels(path, cohort).observe(committed)
+            COMMIT_TO_TEXT.labels(path).observe(committed)
         found = _found.get()
         if path == 'sweep' and found is not None:
             SWEEP_WRITES.labels(*found).inc()
         ready = _seconds(now, _ready_since(job or {}))
         if ready is not None:
-            READY_TO_TEXT.labels(path, cohort).observe(ready)
+            READY_TO_TEXT.labels(path).observe(ready)
     except Exception as error:
         logger.warning('event=commit_to_text outcome=error exception_type=%s', type(error).__name__)

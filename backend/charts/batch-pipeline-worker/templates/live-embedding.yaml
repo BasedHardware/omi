@@ -44,6 +44,8 @@ metadata:
 spec:
   default:
     timeoutSec: {{ int .Values.liveEmbedding.gatewayTimeoutSeconds }}
+    connectionDraining:
+      drainingTimeoutSec: {{ int .Values.liveEmbedding.gatewayTimeoutSeconds }}
   targetRef:
     group: ""
     kind: Service

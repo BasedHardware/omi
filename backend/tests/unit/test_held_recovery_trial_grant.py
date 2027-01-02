@@ -237,15 +237,14 @@ def test_a_plan_change_while_trialing_never_converts(release_hooks):
 
 
 def test_a_stripe_outage_is_retried_then_counted_not_silent(monkeypatch):
-    import stripe
-
     attempts, errors = [], []
 
     def retrieve(subscription_id):
         attempts.append(subscription_id)
         raise RuntimeError('synthetic outage')
 
-    monkeypatch.setattr(stripe.Subscription, 'retrieve', retrieve)
+    client = SimpleNamespace(subscriptions=SimpleNamespace(retrieve=retrieve))
+    monkeypatch.setattr(worker.billing_reads, 'recovery_stripe_client', lambda: client)
     monkeypatch.setattr(worker.time, 'sleep', lambda seconds: None)
     monkeypatch.setattr(worker, 'record_backlog_choice', lambda source, outcome: errors.append((source, outcome)))
     assert worker._stripe_status('sub_synthetic') is None
@@ -446,3 +445,18 @@ def test_new_recordings_on_a_trial_transcribe_normally(monkeypatch):
     trial = Subscription(plan=PlanType.unlimited_v2, current_period_end=int(TRIAL_START) + 30 * 86400)
     result = funded.allowance(UID, subscription=trial, usage={'transcription_seconds': 10**7})
     assert result.managed
+
+
+def test_invalid_subscription_stops_conversion_immediately(monkeypatch):
+    retrieve = Mock(side_effect=worker.stripe.InvalidRequestError('invalid', 'id'))
+    factory = Mock(return_value=(SimpleNamespace(subscriptions=SimpleNamespace(retrieve=retrieve)), TimeoutError))
+    sleep, record = Mock(), Mock()
+    monkeypatch.setattr(worker.stripe, 'api_key', 'sk_test_synthetic')
+    monkeypatch.setattr(worker.billing_reads, '_stripe_client', factory)
+    monkeypatch.setattr(worker.time, 'sleep', sleep)
+    monkeypatch.setattr(worker, 'record_backlog_choice', record)
+    assert worker._stripe_status('sub_bad') is None
+    factory.assert_called_once_with(5.0, 'sk_test_synthetic')
+    retrieve.assert_called_once_with('sub_bad')
+    sleep.assert_not_called()
+    record.assert_called_once_with('conversion', worker.BacklogChoiceOutcome.ERROR)

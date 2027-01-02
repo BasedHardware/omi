@@ -266,7 +266,7 @@ final onboardingScenarios = <AuditScenario>[
         scaffold: false,
       );
       expect(find.byKey(const Key('pairing_accessory_try_again')), findsOneWidget);
-      await a.shot('No Omi found: what to check and Try again', step: 'none-found');
+      await a.shot('Device not found: what to check and Try again', step: 'none-found');
       await a.pump(_connectFirst(AboutYouStep(goNext: () {})), scaffold: false);
       await a.shot('What they do and what they want Omi for; Skip', step: 'about');
     },
@@ -287,7 +287,7 @@ final onboardingScenarios = <AuditScenario>[
             onUseMac: () {},
           ));
       await a.pump(room(ordered: false), scaffold: false);
-      await a.shot("Get Omi Device, I've Ordered Mine, I Have an Omi; no way past", step: 'offer');
+      await a.shot("Get an Omi, I've Ordered Mine, I Have an Omi; no way past", step: 'offer');
       await a.pump(room(ordered: true), scaffold: false);
       await a.shot('Ordered: track the parcel, connect when it arrives', step: 'ordered');
     },
@@ -384,7 +384,7 @@ class _NoDevicesOnboardingProvider extends OnboardingProvider {
     enableInstructions = true;
   }
   @override
-  Future<void> scanDevices({required VoidCallback onShowDialog}) async {}
+  Future<void> scanDevices({required VoidCallback onShowDialog, bool userRetry = false}) async {}
 }
 
 /// The page asks HomeProvider for the speaker profile, which reports to analytics through an

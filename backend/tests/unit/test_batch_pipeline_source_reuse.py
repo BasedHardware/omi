@@ -969,9 +969,22 @@ def test_racer_still_waits_without_matching_live_canonical_ledger(defect, monkey
     else:
         fields['status'] = 'dead_letter'
     patch_document(store, sync_content_ledger_ref(store.client, UID, 'source-content'), fields)
+    waits = source_reuse.EVENTS.labels('alias_wait')
+    before = waits._value.get()
     with pytest.raises(reuse.SourceReuseUnavailable, match='canonical source result not ready'):
         project_alias(store, copy, binding, NOW, policy=ProjectionPolicy())
+    assert waits._value.get() == before + 1
     assert 'projection' not in store.ref('results', COPY).get().to_dict()
+
+    # A later sweep can now project the copy using the durable source evidence.
+    monkeypatch.delenv('BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED', raising=False)
+    patch_document(
+        store,
+        sync_content_ledger_ref(store.client, UID, 'source-content'),
+        {'status': 'completed', 'job_id': 'source-job'},
+    )
+    assert project_alias(store, copy, binding, NOW, policy=ProjectionPolicy())
+    assert store.ref('results', COPY).get().to_dict()['projection']['disposition'] == 'source_alias'
 
 
 def test_accepted_alias_keeps_settled_ledger_proof_with_racer_switch_on(monkeypatch):

@@ -108,9 +108,9 @@ func Decide(surface Surface, f Facts, v Viewer) Verdict {
 	case SurfaceSearchMineInstalled:
 		return listed(f.ownedBy(v))
 	case SurfaceSearchInstalled:
-		return listed(v.Enabled && (f.ownedBy(v) || v.Tester || f.public()))
+		return listed(v.Enabled && (f.ownedBy(v) || v.Granted || f.public()))
 	case SurfaceSearchInstalledMany:
-		return listed(v.Enabled && (f.ownedBy(v) || v.Tester || f.public()))
+		return listed(v.Enabled && (f.ownedBy(v) || v.Granted || f.public()))
 	case SurfaceDetail:
 		return detail(f, v)
 	}

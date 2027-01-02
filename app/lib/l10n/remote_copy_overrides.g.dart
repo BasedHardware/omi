@@ -1592,6 +1592,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'errorCopied',
     'errorLoadingAudio',
     'errorProcessingConversation',
+    'errorRequestingPermission',
+    'errorStartingRecording',
     'errorUpdatingAppStatus',
     'errorUpdatingConversationTitle',
     'errorUpdatingStripeDetails',
@@ -2882,6 +2884,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'pairingEmptyBlue',
     'pairingEmptyRed',
     'pairingEmptyWake',
+    'pairingErrorTryAgain',
     'pairingHavingTrouble',
     'pairingHelpKeepClose',
     'pairingHelpLightBlinking',
@@ -3734,6 +3737,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'setupAnswerAllQuestions',
     'setupCompleted',
     'setupCompletedUrl',
+    'setupGetOmiDevice',
     'setupInstructions',
     'setupOnDevice',
     'setupQuestionAge',
@@ -4977,9 +4981,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'errorConnectingRayBanMeta': ['error'],
     'errorInstallingApp': ['appName', 'error'],
     'errorLabel': ['error'],
-    'errorRequestingPermission': ['error'],
     'errorSaving': ['error'],
-    'errorStartingRecording': ['error'],
     'errorSwitchingAudioDevice': ['error'],
     'errorWithMessage': ['error'],
     'estimatedHours': ['count'],
@@ -12122,17 +12124,16 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('errorProcessingConversation', localeName) ?? super.errorProcessingConversation;
 
   @override
-  String errorRequestingPermission(String error) =>
-      RemoteCopy.active?.format('errorRequestingPermission', localeName, [error]) ??
-      super.errorRequestingPermission(error);
+  String get errorRequestingPermission =>
+      RemoteCopy.active?.text('errorRequestingPermission', localeName) ?? super.errorRequestingPermission;
 
   @override
   String errorSaving(String error) =>
       RemoteCopy.active?.format('errorSaving', localeName, [error]) ?? super.errorSaving(error);
 
   @override
-  String errorStartingRecording(String error) =>
-      RemoteCopy.active?.format('errorStartingRecording', localeName, [error]) ?? super.errorStartingRecording(error);
+  String get errorStartingRecording =>
+      RemoteCopy.active?.text('errorStartingRecording', localeName) ?? super.errorStartingRecording;
 
   @override
   String errorSwitchingAudioDevice(String error) =>
@@ -17458,6 +17459,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get pairingEmptyWake => RemoteCopy.active?.text('pairingEmptyWake', localeName) ?? super.pairingEmptyWake;
 
   @override
+  String get pairingErrorTryAgain =>
+      RemoteCopy.active?.text('pairingErrorTryAgain', localeName) ?? super.pairingErrorTryAgain;
+
+  @override
   String get pairingHavingTrouble =>
       RemoteCopy.active?.text('pairingHavingTrouble', localeName) ?? super.pairingHavingTrouble;
 
@@ -20964,6 +20969,9 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get setupCompletedUrl => RemoteCopy.active?.text('setupCompletedUrl', localeName) ?? super.setupCompletedUrl;
+
+  @override
+  String get setupGetOmiDevice => RemoteCopy.active?.text('setupGetOmiDevice', localeName) ?? super.setupGetOmiDevice;
 
   @override
   String get setupInstructions => RemoteCopy.active?.text('setupInstructions', localeName) ?? super.setupInstructions;

@@ -83,8 +83,6 @@ class OmiCompanionManager(
         callback: CompanionDeviceManager.Callback,
         handler: Handler,
     ) {
-        disassociateAll()
-
         val requestBuilder = AssociationRequest.Builder()
             .setSingleDevice(deviceAddress != null) // Single device if we know the address
 
@@ -161,12 +159,9 @@ class OmiCompanionManager(
         val address = scanResult.device.address
         Log.d(TAG, "Selected device: $address")
 
-        startObserving()
+        startObserving(address)
         return address
     }
-
-    @Suppress("deprecation")
-    fun getAssociations(): List<String> = companionDeviceManager.associations
 
     fun getMacAddresses(): List<String> {
         return if (Build.VERSION.SDK_INT >= 33) {
@@ -179,26 +174,14 @@ class OmiCompanionManager(
         }
     }
 
-    fun disassociate(idOrAddress: String) {
-        try {
-            companionDeviceManager.disassociate(idOrAddress)
-        } catch (e: Exception) {
-            Log.w(TAG, "disassociate failed: ${e.message}")
-        }
-    }
-
-    fun disassociateAll() {
-        getAssociations().forEach { disassociate(it) }
-    }
-
     /**
-     * Start observing device presence for the most recent association.
+     * Start observing device presence for [address]'s association, else the most recent one.
      * This enables BleCompanionService to receive appear/disappear callbacks.
      * Requires API 33+ (startObservingDevicePresence). On older APIs, auto-reconnect
      * relies on autoConnect=true GATT and ForegroundService.
      */
     @Suppress("deprecation")
-    fun startObserving() {
+    fun startObserving(address: String? = null) {
         if (Build.VERSION.SDK_INT < 33) {
             Log.d(TAG, "startObserving: skipped (API ${Build.VERSION.SDK_INT} < 33)")
             return
@@ -207,7 +190,15 @@ class OmiCompanionManager(
         val associations = companionDeviceManager.myAssociations
         if (associations.isEmpty()) return
 
-        val association = associations.last()
+        val association = if (address != null) {
+            associations.lastOrNull { it.deviceMacAddress?.toString().equals(address, ignoreCase = true) }
+                ?: run {
+                    Log.w(TAG, "startObserving: no association matched $address")
+                    return
+                }
+        } else {
+            associations.last()
+        }
 
         if (Build.VERSION.SDK_INT >= 36) {
             try {

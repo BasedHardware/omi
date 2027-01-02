@@ -81,15 +81,17 @@ def _install_generation_fakes(monkeypatch, *, existing_by_date=None, tokens_unus
     monkeypatch.setattr(notif, 'generate_comprehensive_daily_summary', _generate)
     monkeypatch.setattr(
         notif.daily_summaries_db,
-        'create_daily_summary',
-        lambda uid, payload: created.append(payload) or payload.get('id'),
+        'create_daily_summary_if_absent',
+        lambda uid, payload: created.append(payload) or (payload.get('id'), True, payload),
     )
     monkeypatch.setattr(notif.daily_summaries_db, 'mark_daily_summary_delivery_completed', lambda *_a: None)
     # Without this stub the scheduled path reaches the real MemoryService and issues a
     # live Firestore query from a unit test, which hangs under api_core's retry (the
     # empty-overview suite documents the same trap).
     monkeypatch.setattr(notif, 'memories_learned_payload', lambda *a, **k: [])
-    monkeypatch.setattr(notif, 'send_notification_result', lambda *a, **k: sent.append({'args': a, 'kwargs': k}) or 1)
+    monkeypatch.setattr(
+        notif, 'send_notification_detailed', lambda *a, **k: sent.append({'args': a, 'kwargs': k}) or (["tok1"], [], [])
+    )
 
     # A coroutine, like the real one. The webhook is awaited inline now, so a sync stub would
     # hand asyncio.run a None and the harness itself would be the thing under test.
@@ -181,7 +183,7 @@ def test_existing_day_is_one_firestore_read_and_no_llm(monkeypatch):
     gen = MagicMock()
     monkeypatch.setattr(notif, 'generate_comprehensive_daily_summary', gen)
     monkeypatch.setattr(notif.conversations_db, 'get_conversations', MagicMock())
-    monkeypatch.setattr(notif, 'send_notification_result', MagicMock(return_value=1))
+    monkeypatch.setattr(notif, 'send_notification_detailed', MagicMock(return_value=(["tok1"], [], [])))
 
     record, _created, _declined = notif._generate_and_store_daily_summary(
         'u1', date_str, datetime.utcnow(), datetime.utcnow()
@@ -773,8 +775,8 @@ def test_failed_generation_releases_its_day_lock_for_the_next_tick(monkeypatch):
 
 def test_failed_push_retries_stored_recap_once_without_regeneration(monkeypatch):
     generated, created, sent, released, webhooks = _install_generation_fakes(monkeypatch)
-    working_send = notif.send_notification_result
-    monkeypatch.setattr(notif, 'send_notification_result', lambda *_a, **_k: 0)
+    working_send = notif.send_notification_detailed
+    monkeypatch.setattr(notif, 'send_notification_detailed', lambda *_a, **_k: ([], [], ["tok1"]))
     cohort = datetime(2026, 10, 3, 11, 45, tzinfo=timezone.utc)
     user = ('uid1', ['tok1'], 'UTC', cohort)
 
@@ -784,7 +786,7 @@ def test_failed_push_retries_stored_recap_once_without_regeneration(monkeypatch)
     assert sent == webhooks == []
 
     monkeypatch.setattr(notif.daily_summaries_db, 'get_daily_summary_by_date', lambda *_a: created[0])
-    monkeypatch.setattr(notif, 'send_notification_result', working_send)
+    monkeypatch.setattr(notif, 'send_notification_detailed', working_send)
     notif._send_summary_notification((*user, True, True))
     assert len(generated) == len(created) == len(sent) == len(webhooks) == 1
     notif._send_summary_notification(user)
@@ -824,28 +826,28 @@ def test_timeout_after_persistence_retries_uncertain_push_and_honors_late_receip
     def create(_uid, payload):
         created.append(payload)
         stored.update(payload)
-        return payload['id']
+        return payload['id'], True, payload
 
     def acknowledge(_uid, summary_id):
         assert summary_id == stored['id']
         stored['notification_delivery_completed'] = True
         receipts.append(summary_id)
 
-    monkeypatch.setattr(notif.daily_summaries_db, 'create_daily_summary', create)
+    monkeypatch.setattr(notif.daily_summaries_db, 'create_daily_summary_if_absent', create)
     monkeypatch.setattr(notif.daily_summaries_db, 'mark_daily_summary_delivery_completed', acknowledge)
     monkeypatch.setattr(notif, 'DAILY_SUMMARY_USER_BUDGET_SECONDS', 0.05)
     entered_push, release_push, worker_finished = threading.Event(), threading.Event(), threading.Event()
     send_attempts = []
-    working_send = notif.send_notification_result
+    working_send = notif.send_notification_detailed
 
     def blocked_send(*args, **kwargs):
         assert stored, 'the real worker must persist the recap before the timeout'
         send_attempts.append(args)
         entered_push.set()
         assert release_push.wait(timeout=5)
-        return working_send(*args, **kwargs) if late_push_succeeds else 0
+        return working_send(*args, **kwargs) if late_push_succeeds else ([], [], ["tok1"])
 
-    monkeypatch.setattr(notif, 'send_notification_result', blocked_send)
+    monkeypatch.setattr(notif, 'send_notification_detailed', blocked_send)
     working_worker = notif._send_summary_notification
 
     def worker(user):
@@ -867,7 +869,7 @@ def test_timeout_after_persistence_retries_uncertain_push_and_honors_late_receip
         release_push.set()
         assert worker_finished.wait(timeout=5)
 
-    monkeypatch.setattr(notif, 'send_notification_result', working_send)
+    monkeypatch.setattr(notif, 'send_notification_detailed', working_send)
     retry_stats = notif.DailySummaryJobStats(retry_recipients=dict(stats.retry_recipients))
     asyncio.run(
         notif._send_bulk_summary_notification(
@@ -950,3 +952,137 @@ def test_generation_failure_persists_failed_status(monkeypatch):
     with pytest.raises(RuntimeError, match='synthetic failure'):
         notif._generate_and_store_daily_summary('synthetic-owner', '2026-10-20', None, None)
     assert notif.daily_summaries_db.set_daily_summary_generation_status.call_args.args[-1] == 'failed'
+
+
+def test_transaction_loser_does_not_push(monkeypatch):
+    generated, _, sent, _, _ = _install_generation_fakes(monkeypatch)
+    winner = {'id': 'winner', 'headline': 'Saved', 'date': '2026-08-20'}
+    create = MagicMock(return_value=('winner', False, winner))
+    monkeypatch.setattr(notif.daily_summaries_db, 'create_daily_summary_if_absent', create)
+    notif._send_summary_notification(('u1', ['tok1'], 'UTC'))
+    assert generated and create.called
+    assert sent == []
+
+
+@pytest.mark.parametrize('hour, day', [(8, 2), (18, 2), (22, 3)])
+@pytest.mark.parametrize('zone', ['UTC', None])
+def test_cron_and_manual_recap_share_evening_cutoff(monkeypatch, hour, day, zone):
+    from routers import users
+
+    now = datetime(2026, 10, 3, hour, tzinfo=timezone.utc)
+    assert notif._display_date_for_now(zone, now) == now.date().replace(day=day)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz)
+
+    monkeypatch.setattr(users, 'datetime', Clock)
+    monkeypatch.setattr(users, 'require_generated_compute', MagicMock())
+    monkeypatch.setattr(users, 'enforce_chat_quota', MagicMock())
+    monkeypatch.setattr(users.notification_db, 'get_user_time_zone', lambda uid: zone)
+    monkeypatch.setattr(users.notification_db, 'get_all_tokens', lambda uid: ['t'])
+    read = MagicMock(return_value=[])
+    monkeypatch.setattr(users.recap_window, 'read_full_started_between', read)
+    with pytest.raises(HTTPException):
+        users.test_daily_summary(uid='u', x_app_platform=None)
+    assert read.call_args.args[1].date() == now.date().replace(day=day)
+
+
+def test_saturday_morning_excluded_from_friday(monkeypatch):
+    _install_generation_fakes(monkeypatch)
+    start = datetime(2026, 10, 2, tzinfo=timezone.utc)
+    end = start + timedelta(days=1) - timedelta(microseconds=1)
+    saturday = start + timedelta(days=1, hours=1)
+
+    def inputs(uid, date_str, since, until):
+        assert until == end
+        return since, [{'id': 'saturday'}] if saturday <= until else []
+
+    monkeypatch.setattr(notif.recap_window, 'uncovered_inputs', inputs)
+    assert notif._generate_and_store_daily_summary('u', '2026-10-02', start, end, current=True)[0] is None
+
+
+def test_partial_push_retries_only_unavailable_device(monkeypatch):
+    from utils import notifications as transport
+
+    generated, created, _, released, webhooks = _install_generation_fakes(monkeypatch)
+    monkeypatch.setattr(notif, 'send_notification_detailed', transport.send_notification_detailed)
+    monkeypatch.setattr(transport, 'account_deletion_blocks_user_work', lambda uid: False)
+    batches = []
+
+    def send(messages):
+        batches.append([m.token for m in messages])
+        return SimpleNamespace(
+            responses=[
+                SimpleNamespace(
+                    success=m.token == 'a' or len(batches) > 1, exception=SimpleNamespace(code='UNAVAILABLE')
+                )
+                for m in messages
+            ]
+        )
+
+    monkeypatch.setattr(transport, '_send_messages', send)
+    monkeypatch.setattr(
+        notif.daily_summaries_db,
+        'record_daily_summary_pushes',
+        lambda uid, sid, hashes: created[0].update(notification_delivered_hashes=hashes),
+    )
+    mark = MagicMock()
+    monkeypatch.setattr(notif.daily_summaries_db, 'mark_daily_summary_delivery_completed', mark)
+    user = ('u', ['a', 'b'], 'UTC', datetime(2026, 10, 3, 8, tzinfo=timezone.utc))
+    with pytest.raises(notif.DailySummaryDeliveryError):
+        notif._send_summary_notification(user)
+    mark.assert_not_called()
+    assert created[0]['notification_delivered_hashes'] == [notif._token_hash('a')]
+    from models.daily_summary import DailySummaryResponse
+
+    assert 'notification_delivered_hashes' not in DailySummaryResponse.model_validate(created[0]).model_dump()
+    assert released and not webhooks
+    monkeypatch.setattr(notif.daily_summaries_db, 'get_daily_summary_by_date', lambda *args: created[0])
+    notif._send_summary_notification((*user, True, True))
+    assert batches == [['a', 'b'], ['b']]
+    assert len(generated) == len(webhooks) == 1
+    mark.assert_called_once()
+
+
+def test_partial_push_receipt_write_error_does_not_retry_acknowledged_device(monkeypatch):
+    monkeypatch.setattr(notif, 'send_notification_detailed', lambda *args, **kwargs: (['a'], [], ['b']))
+    monkeypatch.setattr(
+        notif.daily_summaries_db,
+        'record_daily_summary_pushes',
+        MagicMock(side_effect=RuntimeError('firestore unavailable')),
+    )
+    notif._deliver_current_day_summary(
+        'u', '2026-10-02', {'id': 'sum1', 'date': '2026-10-02', 'headline': 'H', 'overview': 'O'}, ['a', 'b']
+    )
+
+
+def test_sixth_same_date_summary_reused_by_both_guards(monkeypatch):
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+
+    db = notif.daily_summaries_db
+    date = '2026-10-02'
+    client = StrictFirestore(
+        {('users', 'u', 'daily_summaries', str(i)): {'date': date, 'id': str(i), 'hidden': i < 5} for i in range(6)}
+    )
+    monkeypatch.setattr(db, 'visible_records', lambda uid, rows, **kwargs: rows)
+    monkeypatch.setattr(db, 'require_account_not_erasing', lambda *args: None)
+    monkeypatch.setattr(db, 'run_transactional', lambda client, fn, **kwargs: fn.to_wrap(client.transaction()))
+    records = list(client.rows.values())
+    query = MagicMock()
+    query.where.return_value.order_by.return_value.limit.return_value = query
+    query.start_after.return_value = query
+    query.stream.side_effect = [
+        [MagicMock(to_dict=lambda r=r: r) for r in records[:5]],
+        [MagicMock(to_dict=lambda: records[5])],
+    ]
+    fake = MagicMock()
+    fake.collection.return_value.document.return_value.collection.return_value = query
+    monkeypatch.setattr(db, 'db', fake)
+    assert db.get_daily_summary_by_date('u', date)['id'] == '5'
+    query.start_after.assert_called_once()
+    assert db.create_daily_summary_if_absent('u', {'id': 'new', 'date': date}, firestore_client=client)[:2] == (
+        '5',
+        False,
+    )

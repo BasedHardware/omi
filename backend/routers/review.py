@@ -30,6 +30,7 @@ from models.review import (
     ReviewAnswerV2,
 )
 from utils import entity_pages, review
+from utils.conversations import media_disclosure
 from utils.observability.speaker_edits import observe_edit
 from utils.open_loops import service as open_loops_service
 from utils.other import endpoints as auth
@@ -214,6 +215,10 @@ def _projection(request, response, uid, key, reader, ceiling):
             status_code=503,
             detail='entity_read_budget_exhausted',
             headers={OMI_LIST_TRUNCATED_HEADER: OMI_LIST_TRUNCATED_VALUE},
+        ) from exc
+    except media_disclosure.CardUnreadable as exc:
+        raise HTTPException(
+            status_code=503, detail='Conversation temporarily unavailable', headers={'Retry-After': '2'}
         ) from exc
     except ConversationMarkersUnavailable as exc:
         raise HTTPException(status_code=503, detail='Conversation temporarily unavailable') from exc

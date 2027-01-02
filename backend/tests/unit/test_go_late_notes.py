@@ -123,6 +123,7 @@ def world(restore_store, monkeypatch):  # noqa: F811
     monkeypatch.setattr(processor, 'trigger_conversation_apps', sent['apps'])
     for name in (
         '_extract_memories',
+        'save_structured_vector',
         'update_goal_progress',
         '_enrich_meeting_context',
         'record_usage',

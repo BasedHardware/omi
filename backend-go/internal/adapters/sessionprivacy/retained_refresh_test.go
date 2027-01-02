@@ -90,7 +90,8 @@ func TestRefreshFindsLostRefusalForLockedAudioThatWasPaidFor(t *testing.T) {
 	if s.locked != session.LockedInDecember() {
 		t.Fatalf("a real store looks at %v", s.locked)
 	}
-	from := time.Now().AddDate(0, 0, -61).Truncate(time.Microsecond)
+	// Match the database fixture's UTC days even when the host crosses a DST boundary.
+	from := time.Now().UTC().AddDate(0, 0, -61).Truncate(time.Microsecond)
 	s.locked = session.LockedUploads{From: from, Until: from.Add(time.Hour)}
 	run := func(query string, args ...any) {
 		t.Helper()
@@ -188,5 +189,29 @@ func TestRefreshClaimsStayOnTheTenMinuteGrid(t *testing.T) {
 		AND due_at>clock_timestamp() AND due_at<=clock_timestamp()+interval '10 minutes'
 		FROM session_privacy_refresh`).Scan(&aligned); err != nil || !aligned {
 		t.Fatalf("due_at off the grid: %v %v", aligned, err)
+	}
+}
+
+func TestRefreshSelectsSettledTranscriptsWithoutAudioOncePerCycle(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO queue_tenants(uid) VALUES ('settled');
+		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,flushed)
+			VALUES ('settled','s','published',1,2,1,1);
+		INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,settled_at,result)
+			SELECT 'settled',key,'s',1,2,'complete',now(),'{}'::jsonb FROM (VALUES ('a'),('b')) AS clips(key)`); err != nil {
+		t.Fatal(err)
+	}
+	total := 0
+	for slice := range int64(refreshSlices) {
+		var n int
+		if err := s.pool.QueryRow(ctx, "SELECT count(*) FROM ("+refreshOwnersSQL+") q WHERE uid='settled'", slice, s.locked.From, s.locked.Until).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		total += n
+	}
+	if total != 1 {
+		t.Fatalf("settled owner reads per cycle = %d, want 1", total)
 	}
 }

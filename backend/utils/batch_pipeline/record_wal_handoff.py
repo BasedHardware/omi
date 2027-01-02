@@ -28,6 +28,54 @@ MAX_BUNDLE_BYTES = 160 * 1024 * 1024
 MAX_FRAMES = 200000
 
 
+def _check_header(info):
+    codec, rate, channels = info.get('codec'), info.get('sample_rate'), info.get('channels')
+    if (
+        codec not in {'opus', 'pcm16', 'pcm8'}
+        or rate not in {8000, 12000, 16000, 24000, 48000}
+        or channels != 1
+        or info.get('frame_size') not in {80, 160, 320, 480, 640, 960}
+        or not math.isfinite(info.get('capture_start', float('nan')))
+        or info['capture_start'] <= 0
+    ):
+        raise ValueError('unsupported WAL header')
+
+
+def _inspect_wal(name, raw, info):
+    """Packet headers only: nothing is decoded."""
+    codec, rate = info['codec'], info['sample_rate']
+    frames = 0
+    samples = 0
+    for packet in wal_packets(raw):
+        frames += 1
+        if frames > MAX_FRAMES:
+            raise ValueError('WAL frame budget exceeded')
+        if codec == 'opus':
+            count = opus_packet_samples(packet, rate)
+            if not 0 < count <= rate * 120 // 1000 or count != info['frame_size']:
+                raise ValueError('invalid Opus packet header')
+        else:
+            width = 2 if codec == 'pcm16' else 1
+            if len(packet) % width or len(packet) > info['frame_size'] * width:
+                raise ValueError('invalid PCM frame')
+            count = len(packet) // width
+        samples += count
+    if not frames:
+        raise ValueError('empty or changed WAL')
+    return {
+        'name': name,
+        'sha256': hashlib.sha256(raw).hexdigest(),
+        'size': len(raw),
+        'codec': codec,
+        'sample_rate': rate,
+        'channels': info['channels'],
+        'frame_size': info['frame_size'],
+        'capture_start': info['capture_start'],
+        'frame_count': frames,
+        'sample_count': samples,
+    }
+
+
 def inspect_files(paths):
     if not 0 < len(paths) <= MAX_FILES:
         raise ValueError('bounded nonempty WAL bundle required')
@@ -46,49 +94,11 @@ def inspect_files(paths):
         if info['format'] == 'as-captured-file-v1':
             unstructured = True
             continue
-        codec, rate, channels = info.get('codec'), info.get('sample_rate'), info.get('channels')
-        if (
-            codec not in {'opus', 'pcm16', 'pcm8'}
-            or rate not in {8000, 12000, 16000, 24000, 48000}
-            or channels != 1
-            or info.get('frame_size') not in {80, 160, 320, 480, 640, 960}
-            or not math.isfinite(info.get('capture_start', float('nan')))
-            or info['capture_start'] <= 0
-        ):
-            raise ValueError('unsupported WAL header')
+        _check_header(info)
         raw = Path(path).read_bytes()
-        frames = 0
-        samples = 0
-        for packet in wal_packets(raw):
-            frames += 1
-            if frames > MAX_FRAMES:
-                raise ValueError('WAL frame budget exceeded')
-            if codec == 'opus':
-                count = opus_packet_samples(packet, rate)
-                if not 0 < count <= rate * 120 // 1000 or count != info['frame_size']:
-                    raise ValueError('invalid Opus packet header')
-            else:
-                width = 2 if codec == 'pcm16' else 1
-                if len(packet) % width or len(packet) > info['frame_size'] * width:
-                    raise ValueError('invalid PCM frame')
-                count = len(packet) // width
-            samples += count
-        if not frames or len(raw) != size:
+        if len(raw) != size:
             raise ValueError('empty or changed WAL')
-        files.append(
-            {
-                'name': name,
-                'sha256': hashlib.sha256(raw).hexdigest(),
-                'size': size,
-                'codec': codec,
-                'sample_rate': rate,
-                'channels': channels,
-                'frame_size': info['frame_size'],
-                'capture_start': info['capture_start'],
-                'frame_count': frames,
-                'sample_count': samples,
-            }
-        )
+        files.append(_inspect_wal(name, raw, info))
     if len({entry['name'] for entry in files}) != len(files):
         raise ValueError('duplicate WAL names')
     # The handoff owns the whole upload or none of it. Other filename layouts
@@ -254,15 +264,31 @@ async def settle(*, store, uid, held, outcome, speech_seconds) -> bool:
 
 def recording_frames(uid, content_id, paths):
     """Keep original length headers. The PCM view is only for local speech detection."""
-    from utils.other.audio_opus import opus_decoder
-
     files = inspect_files(paths)
     if not files or len(files) != 1:
         raise ValueError('expected one bounded WAL')
     _check_replay_identity(uid, content_id, paths, files)
     entry = files[0]
     raw = Path(paths[0]).read_bytes()
-    if hashlib.sha256(raw).hexdigest() != entry['sha256'] or entry['sample_rate'] != 16000:
+    if hashlib.sha256(raw).hexdigest() != entry['sha256']:
+        raise ValueError('changed or unsupported WAL')
+    return _decode_frames(entry, raw)
+
+
+def recording_bytes_frames(name, raw, max_seconds):
+    """``recording_frames`` for one upload in memory, whose bytes nothing will store. None: over ``max_seconds``."""
+    info = filename_provenance(name)
+    if info['format'] == 'as-captured-file-v1' or not 0 < len(raw) <= MAX_FILE_BYTES:
+        raise ValueError('expected one bounded WAL')
+    _check_header(info)
+    entry = _inspect_wal(name, raw, info)
+    return _decode_frames(entry, raw) if entry['sample_count'] <= max_seconds * entry['sample_rate'] else None
+
+
+def _decode_frames(entry, raw):
+    from utils.other.audio_opus import opus_decoder
+
+    if entry['sample_rate'] != 16000:
         raise ValueError('changed or unsupported WAL')
     if entry['codec'] not in ('opus', 'pcm16'):
         raise ValueError('unsupported codec')

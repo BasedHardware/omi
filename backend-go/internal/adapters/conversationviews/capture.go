@@ -25,6 +25,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // ListConfig is the list read's process configuration, read once by cmd/apid.
@@ -45,8 +46,6 @@ type ListConfig struct {
 	// serves a row only where the cohort cannot change the answer.
 	LiveRecapCohort string
 	LiveRecapSet    bool
-	// ExperimentEnabled resolves the owner's pending-audio experiment on plain detail.
-	ExperimentEnabled func(context.Context, apix.Call, string) bool
 	// FreeHistory is the free-history-30d rule's payload when it admits the owner, for the
 	// detail route only (readmodel/historygate). Nil hides nothing.
 	FreeHistory func(context.Context, apix.Call) (payload string, on bool)
@@ -275,8 +274,7 @@ func (s *Store) homeMode(ctx context.Context, tx docstore.TenantReadTx, f conver
 	mode := homemode.Resolve(req, facts)
 	platform := strings.ToLower(strings.TrimSpace(f.Platform))
 	if mode.V3Home && f.Offset == 0 && f.Cursor == nil && (platform == "ios" || platform == "android") {
-		// Experiment pending_audio_card: Python asks its flag store, which Go does not read,
-		// whether to put an unstored card first (_pending_audio_served).
+		// Python may put the unstored card for waiting audio first (_pending_audio_served).
 		return readmodel.HomeMode{}, refusal{reasonPendingAudioList, conversations.ErrUnsupported}
 	}
 	return mode, nil
@@ -356,6 +354,9 @@ func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmode
 	}
 	prepare := func(st readmodel.Stored) (readmodel.Row, bool, error) {
 		hide.marked.add(st)
+		if playback.Withdrawn(st.Fields) {
+			return nil, false, nil // page_views drops the row after paging, so its place stays used
+		}
 		var spent error
 		t, err := s.listTranscript(&st, owner, capture, s.parts(ctx, tx, st.ID, b, &spent), tx, b)
 		if errors.Is(err, disclosure.ErrHidden) {
@@ -378,14 +379,19 @@ func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmode
 			st.Fields["updated_at"] = st.UpdateTime
 		}
 		row, ok, err := rowprep.Prepare(st, t, owner, s.codec, reveal, facts, now)
-		if err != nil && !errors.Is(err, readmodel.ErrBudgetExhausted) && !errors.Is(err, readmodel.ErrUnprovable) {
-			err = raise(reasonRowprepRaises)
-		}
-		return row, ok, err
+		return row, ok, rowprepError(err)
 	}
 	mint := func(p readmodel.Position, branch string) string { return s.mintCursor(req, mode, p, branch) }
 	result, err := pagefill.Fill(src, req, mode, nil, cur, visible, scout, prepare, mint, b, l.clk)
 	return result, mode, err
+}
+
+// rowprepError keeps the refusals a page knows. Any other failure is one Python raises.
+func rowprepError(err error) error {
+	if err == nil || errors.Is(err, readmodel.ErrBudgetExhausted) || errors.Is(err, readmodel.ErrUnprovable) {
+		return err
+	}
+	return raise(reasonRowprepRaises)
 }
 
 // scope is the cursor scope of the arm that serves: the legacy list scope, or the indexed

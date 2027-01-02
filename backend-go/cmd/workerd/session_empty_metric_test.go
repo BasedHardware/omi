@@ -9,6 +9,7 @@ import (
 )
 
 func TestEmptyReplyLengthsAboveSendingFloor(t *testing.T) {
+	t.Parallel()
 	reg := prometheus.NewRegistry()
 	observe := emptyReplyLengths(reg)
 	observe(session.GPU, 0, false)

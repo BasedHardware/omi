@@ -1,7 +1,8 @@
 """Owner-scoped decrypted reads; no writes or fixed planner retrieval."""
 
 from utils.action_item_visibility import task_visible, task_sources
-from database.conversation_sources import memory_conversation_ids
+from database.conversation_sources import memory_conversation_ids, withheld_sources
+from database.conversation_disclosure import WITHDRAWAL_FIELDS
 from utils.conversations import recording_intervals, search_disclosure
 from utils.conversations.layer import read_product as read_product_conversation
 from datetime import datetime, timezone
@@ -36,8 +37,7 @@ READ_COLLECTIONS = {
 # unless a speaker filter needs person ids or the capture has no title to show.
 _CONVERSATION_PREVIEW_FIELDS = (
     'v3_recording_ids',
-    'v3_audio_erased',
-    'v3_audio_purge_pending',
+    *WITHDRAWAL_FIELDS,
     'claims',
     'deleted_spans',
     'send_blocked_spans',
@@ -94,15 +94,18 @@ def search_hydration_unavailable(error):
 
 def _marked(uid, key, raw, checked, budget=None):
     ids = [item for item in conversation_markers.marker_ids(key, raw.get('id')) if item not in checked]
-    return _marked_sources(uid, ids, budget)
+    return _marked_sources(uid, ids, budget, derivative=False)
 
 
-def _marked_sources(uid, ids, budget, task=None):
+def _marked_sources(uid, ids, budget, task=None, *, derivative=True):
+    ids = list(ids)
     merged = set() if task is not None else None
     try:
         removed = (
             conversation_markers.deleted_ids(uid, ids, budget=budget, batch_get=True, merged=merged) if ids else set()
         )
+        if derivative and withheld_sources(uid, set(ids) - removed, budget=budget):
+            return True
         return bool(removed) if task is None else not task_visible(task, removed, merged)
     except conversation_markers.ConversationMarkersUnavailable as error:
         if budget is None or not error.budget_or_timeout:

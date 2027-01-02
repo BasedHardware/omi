@@ -445,19 +445,13 @@ keeps its retry behavior.
 
 ### Sync upload tail GPU priority
 
-The server-only Omi flag `sync_upload_tail_gpu_priority` chooses a stable
-owner cohort at admission. `BATCH_PIPELINE_TAIL_PRIORITY_MODE` defaults to
-`serve`, so the rule decides who receives the promotion. Set the mode to
-`off` to stop new promotions. Eligible work records its arm on the admitted
-job. A promoted unit keeps its RECENT admission priority and returns to that
-class on ordinary retry or allowance release. See the
-[Release readout](changes/2026-11-30-end-unit-priority.md).
-
-At most one unit per original fresh-lane sync upload moves from RECENT to
-FRESH. The latest decoded capture end must be within 600 seconds at admission
-and no later than the server received the upload. Admission requires the
-existing device-bound capture proof and excludes clock repairs and recovery.
-The GPU scheduler uses the existing strict classes and per-owner FIFO.
+Sync admission records at most one eligible RECENT tail per original fresh-lane
+upload as `control` for metrics. Its decoded capture end must be within 600 seconds
+of admission and no later than receipt, with device-bound capture proof and no
+clock repair or recovery. This marker does not change the scheduling class or
+per-owner FIFO. Repeated admission, retries and recovery preserve the stored
+priority and arm of earlier jobs, including previously promoted tails. See the
+[batch scheduling change](changes/2027-01-02-batch-scheduling.md).
 
 ### Dark batch projection follow-ups
 
@@ -516,7 +510,7 @@ integration.
 
 The maintenance leader can also hand recently admitted, still-held units to the same path, oldest first:
 
-- `BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS` (60 seconds to six hours) plus account admission to `recovery_fresh_dispatch` enable this
+- `BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS` (60 seconds to six hours) enables this
   pass. `BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS` must exceed the fresh window and may extend to the seven-day held expiry, draining
   older work in batches of one eighth the dispatch size. Both default to off; the ordinary sweep keeps serving other units.
 - Past the catch-up window the sweep parks a dormant `held` unit (`quarantine_parked`), except a language-guarded unit with no recovery
@@ -723,13 +717,12 @@ Writers without this code keep the wait.
 [Ambient ASR](changes/2026-12-16-fresh-ambient.md) uses idle capacity above 15 min.
 Fresh head waits cap at 10 s.
 
-### Head wait: retry timer and gone-head skip (per-account rules)
+### Head wait: retry timer and gone-head skip
 
-Both are parts of Omi flag store rule `commit_wake`, read per owner on every
-ordered-merge commit (`config/reliability_experiments.py`,
-`merge_wait.timer_on` and `merge_wait.skip_on`); no rule or an inactive rule
-is off, and the head wait itself is unchanged. The serving scans' pace has a
-rule of its own, `batch_scan_pace`, which is one switch for every account.
+Both apply to every account on every ordered-merge commit; the head wait itself
+is unchanged. The serving scans read old stock at most once per 900 s per process, and so the follow-up
+discovery page unless `BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS` is set (`0` reads every
+pass). The newest-commits read runs on every pass.
 
 Retry timer: a commit refused only because a ready row is still inside the head wait leaves the instant that wait ends
 (`OrderedMerge.wait_due`). The GPU pump sets one in-memory timer per owner (at most 4,096) and drains the owner again one to three seconds

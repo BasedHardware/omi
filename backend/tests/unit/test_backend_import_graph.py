@@ -96,10 +96,76 @@ def test_decorators_and_defaults_are_import_time(graph):
 def test_lazy_import_counts_one_hop_only(graph):
     # api.handler lazily imports lazy_target: api's importers are selected.
     assert graph.dependent_tests("core/lazy_target.py", TESTS) == {"tests/unit/test_api.py"}
-    # helpers.later lazily imports deep_lazy; helpers is imported by api at
-    # module level, so test_api is selected, and test_helpers_lazy imports
-    # helpers only inside a test function (one lazy hop from helpers, not two).
-    assert graph.dependent_tests("core/deep_lazy.py", TESTS) == {"tests/unit/test_api.py"}
+    # helpers.later lazily imports deep_lazy. test_api reaches helpers through api,
+    # and test_helpers_lazy imports helpers inside a test function, which runs.
+    assert graph.dependent_tests("core/deep_lazy.py", TESTS) == {
+        "tests/unit/test_api.py",
+        "tests/other/test_helpers_lazy.py",
+    }
+
+
+def test_imports_inside_test_functions_reach_the_shared_modules_below_them(tmp_path):
+    root = _tree(
+        tmp_path,
+        {
+            "shared.py": "LIMIT = 1\n",
+            "middle.py": "import shared\n",
+            "service.py": "import middle\n",
+            "caller.py": "def run():\n    import service\n",
+            "other.py": "",
+            "tests/conftest.py": "def helper():\n    import service\n",
+            "tests/helpers.py": "def build():\n    import service\n",
+            "tests/unit/test_in_function.py": "def test_x():\n    from service import middle\n",
+            "tests/unit/test_helper.py": "from tests import helpers\n",
+            "tests/unit/test_production_lazy.py": "import caller\n",
+            "tests/unit/test_unrelated.py": "def test_x():\n    import other\n",
+        },
+    )
+    tests = [f"tests/unit/test_{name}.py" for name in ("in_function", "helper", "production_lazy", "unrelated")]
+    graph = graph_module.build_import_graph(root, workers=1)
+    # Production function bodies and conftest.py stay one lazy hop: following them selects nearly every test.
+    assert graph.dependent_tests("shared.py", tests) == {"tests/unit/test_in_function.py", "tests/unit/test_helper.py"}
+    # The pull-request hop limit still bounds the walk.
+    assert graph.dependent_tests("shared.py", tests, max_hops=2) == set()
+    assert graph.dependent_tests("middle.py", tests, max_hops=2) == {"tests/unit/test_in_function.py"}
+
+
+def test_a_shared_config_change_selects_the_test_that_reaches_it_from_a_function(selector_and_all_tests):
+    selector, all_tests = selector_and_all_tests
+    selected, _ = selector.tests_for_changed_paths(["backend/config/sync_audio_coverage.py"], all_tests)
+    assert "tests/unit/test_sync_lineage_flags_off_parity.py" in selected
+
+
+def test_imports_inside_testing_helper_functions_are_followed_except_in_production_imported_packages(tmp_path):
+    root = _tree(
+        tmp_path,
+        {
+            "shared.py": "LIMIT = 1\n",
+            "metrics.py": "import shared\n",
+            "testing/harness/driver.py": "def run():\n    import metrics\n",
+            "testing/parity_pack_v0/live.py": "def export():\n    import metrics\n",
+            "router.py": "from testing.parity_pack_v0 import live\n",
+            "tests/unit/test_driver.py": "def test_x():\n    from testing.harness import driver\n    driver.run()\n",
+            "tests/unit/test_router.py": "import router\n",
+        },
+    )
+    tests = ["tests/unit/test_driver.py", "tests/unit/test_router.py"]
+    graph = graph_module.build_import_graph(root, workers=1)
+    assert graph.dependent_tests("shared.py", tests) == {"tests/unit/test_driver.py"}
+    # The production-imported package still gets the ordinary single lazy hop.
+    assert graph.dependent_tests("metrics.py", tests) == set(tests)
+
+
+def test_merge_group_plan_catalog_change_selects_the_replay_harness_privacy_test(selector_and_all_tests):
+    selector, all_tests = selector_and_all_tests
+    target = "tests/unit/test_replay_harness_privacy.py"
+    # PrivacyCacheDriver.run() imports database.privacy_check_metrics, which imports config.plan_catalog.
+    for source in ("config/plan_catalog.py", "database/privacy_check_metrics.py"):
+        assert target in selector.import_graph().dependent_tests(source, all_tests), source
+        # No hop limit, as in the merge group. Selected by dependency, not by a full-suite fallback.
+        selected, reason = selector.tests_for_changed_paths([f"backend/{source}"], all_tests, max_hops=None)
+        assert target in selected, source
+        assert selected != all_tests, reason
 
 
 def test_package_init_and_conftest_dependencies(graph):

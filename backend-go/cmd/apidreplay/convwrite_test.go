@@ -15,6 +15,7 @@ import (
 )
 
 func TestConversationActionsPython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "convwrite"), func(_ *testing.T, e env) apix.Unit {
 		lookup := func(k string) (string, bool) { v, ok := e.Variables[k]; return v, ok }
 		s := livepoll.New(e.Docs, e.Redis, e.Clock, crypt.New("test-encryption-secret-for-e2e-testing-32chars!"), lookup, nil)
@@ -81,6 +82,8 @@ func actionTokens(t *testing.T, id string, v any) any {
 	for path, doc := range asObject(v) {
 		var key string
 		switch {
+		case strings.HasPrefix(path, "batch_pipeline_privacy/"):
+			key = "memo_token"
 		case strings.Contains(path, "/conversations/"):
 			key = "home_source_version"
 		case strings.HasPrefix(path, "conversation_search_index_jobs/"):

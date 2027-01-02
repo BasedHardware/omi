@@ -121,6 +121,13 @@ def _byok_request() -> bool:
     return has_byok_keys()
 
 
+def structured_with_request_options(model: Any, schema: Any) -> Any:
+    """LangChain forwards with_structured_output to the unbound model. Restore get_llm's request fields."""
+    structured = model.with_structured_output(schema)
+    options = getattr(model, 'kwargs', None)
+    return structured.bind(**options) if isinstance(options, Mapping) and options else structured
+
+
 def with_cache_write_opt_out(runnable: Any) -> Any:
     """Bind the opt-out to an already-structured runnable, which is the only order that works.
 

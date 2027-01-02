@@ -148,6 +148,18 @@ func (s Store) observeSeal(tx *docstore.Tx, uid, cid string) error {
 	return s.observeState(tx, uid, cid, "sealed")
 }
 
+// observeOpen queues the seal workerd owes. Published words outrank any "open"
+// (recording/rules.Next), so a row that may have them reports them again under Go.
+// Python's recording_facts.reopened follows the same rule.
+func (s Store) observeOpen(tx *docstore.Tx, uid, cid string, fields row) error {
+	for _, key := range []string{closedField, "transcript_segments", "transcript_parts_present"} {
+		if truthy(fields[key]) {
+			return s.observeState(tx, uid, cid, "words_saved")
+		}
+	}
+	return s.observeState(tx, uid, cid, "open")
+}
+
 func (s Store) observeState(tx *docstore.Tx, uid, cid, state string) error {
 	if !s.Config.RecordingShadow {
 		return nil

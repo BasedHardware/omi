@@ -443,7 +443,7 @@ def validate_recovery_workflow(text: str) -> list[str]:
         "cancel-in-progress: false",
         "environment: prod",
         "Checkout recovery controls",
-        "actions/checkout@v7",
+        "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
         "recover-desktop-backend-prod",
         "serving.knative.dev/service",
         'ready.get("status") != "True"',

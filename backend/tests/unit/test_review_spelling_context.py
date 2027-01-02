@@ -159,7 +159,8 @@ def test_local_http_list_enriches_queued_items_and_offers_encrypted_context(stor
         lambda **kwargs: SimpleNamespace(intelligence_product_enabled=False),
     )
     monkeypatch.setattr(store, 'list_proposals', lambda uid: [store.require_doc(uid, raw)])
-    loader = Mock(return_value=ROW)
+    loader = Mock(return_value=deepcopy(ROW))
+    monkeypatch.setattr(review.conversation_markers, 'deleted_ids', lambda *args, **kwargs: set())
     monkeypatch.setattr(review.conversations, 'get_conversation', loader)
     app = FastAPI()
     app.include_router(router.router)
@@ -170,10 +171,11 @@ def test_local_http_list_enriches_queued_items_and_offers_encrypted_context(stor
     context = response.json()['items'][0]['spelling']['context']
     assert context['conversation_title'] == 'Toy launch planning'
     assert context['segments'][context['main_index']]['is_user']
-    if snapshot:
-        loader.assert_not_called()
-    else:
-        loader.assert_called_once_with(UID, 'toy')
+    loader.assert_called_once_with(UID, 'toy', include_transcript_decode_status=True)
+    loader.return_value = {**ROW, 'v3_text_erased': True}
+    with TestClient(app) as client:
+        revoked = client.get(f'/{api}/review/items')
+    assert revoked.status_code == 200 and revoked.json()['items'] == []
     offered = storage.rows[('users', UID, 'review_answers', store.safe_id(legacy.item_id))]
     assert 'design group' not in str(offered)
     assert store.require_doc(UID, offered)['item']['spelling']['context']['quote_start'] == context['quote_start']
@@ -239,6 +241,7 @@ def test_dream_enqueue_marks_origin_and_plain_enqueue_does_not(storage):
 
 
 def test_ineligible_owners_lose_dream_questions_and_keep_ordinary_ones(monkeypatch):
+    monkeypatch.setattr(review, '_review_conversation', lambda *_: deepcopy(ROW))
     _quiet_review(monkeypatch)
     dreamed = item()
     dreamed.item_id = 'spelling:dream'
@@ -320,6 +323,7 @@ def test_ineligible_owner_cannot_answer_a_dream_question_and_eligible_owner_can(
 
 
 def test_unmarked_preexisting_dream_question_is_hidden_when_the_owner_becomes_ineligible(storage, monkeypatch):
+    monkeypatch.setattr(review, '_review_conversation', lambda *_: deepcopy(ROW))
     source_ref = REF + '#b'
     quote = 'UL'
     legacy = item(source_ref, quote)

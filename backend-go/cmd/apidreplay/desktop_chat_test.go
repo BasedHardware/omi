@@ -31,7 +31,8 @@ type chatVector struct {
 }
 
 func TestDesktopChat(t *testing.T) {
-	host, redis := desktopStores(t)
+	t.Parallel()
+	host := desktopStores(t)
 	var rows []chatVector
 	desktopRecording(t, "chat", &rows)
 	if len(rows) != 128 {
@@ -39,7 +40,8 @@ func TestDesktopChat(t *testing.T) {
 	}
 	for _, row := range rows {
 		t.Run(row.Name, func(t *testing.T) {
-			replayOne(t, host, redis, row.Case, "/v2/chat/completions", "desktop-chat-"+row.Name, row.mountDisconnect(false), nil)
+			t.Parallel()
+			replayOne(t, host, leaseRedis(t), row.Case, "/v2/chat/completions", "desktop-chat-"+row.Name, row.mountDisconnect(false), nil)
 		})
 	}
 }

@@ -17,6 +17,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from testing.bounded_http import mock_post
+
 from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -223,7 +225,8 @@ def integration_harness() -> Iterator[SimpleNamespace]:
         ),
         'utils.http_client': _auto_module(
             'utils.http_client',
-            get_webhook_client=MagicMock(),
+            get_pinned_delivery_client=MagicMock(),
+            send_bounded=mock_post,
             get_webhook_circuit_breaker=MagicMock(return_value=circuit_breaker),
             get_webhook_semaphore=MagicMock(return_value=asyncio.Semaphore(1)),
             latest_wins_start=MagicMock(return_value=1),
@@ -395,7 +398,7 @@ async def test_realtime_message_uses_async_notification_boundary(integration_har
     notifier = AsyncMock(return_value=None)
 
     with patch.object(app, 'get_available_apps', return_value=[external_app]), patch.object(
-        app, 'get_webhook_client', return_value=client
+        app, 'get_pinned_delivery_client', return_value=client
     ), patch.object(app, 'send_app_notification_async', notifier):
         result = await app.trigger_realtime_integrations('user-message', [{'text': 'hello'}], 'conv-1')
 
@@ -414,7 +417,7 @@ async def test_realtime_notification_failure_remains_fail_soft(integration_harne
     integration_harness.add_app_message.reset_mock()
 
     with patch.object(app, 'get_available_apps', return_value=[external_app]), patch.object(
-        app, 'get_webhook_client', return_value=client
+        app, 'get_pinned_delivery_client', return_value=client
     ), patch.object(app, 'send_app_notification_async', AsyncMock(side_effect=RuntimeError('fcm unavailable'))):
         result = await app.trigger_realtime_integrations('user-message', [{'text': 'hello'}], 'conv-1')
 
@@ -444,7 +447,7 @@ async def test_realtime_non_public_webhook_rejected_fail_soft(integration_harnes
 
     with patch.object(app, 'get_available_apps', return_value=[external_app]), patch.object(
         app, 'safe_request_target', side_effect=app.UnsafeWebhookURLError('private ip')
-    ), patch.object(app, 'get_webhook_client', return_value=client):
+    ), patch.object(app, 'get_pinned_delivery_client', return_value=client):
         result = await app.trigger_realtime_integrations('user-ssrf', [{'text': 'hi'}], 'conv-ssrf')
 
     assert result == []

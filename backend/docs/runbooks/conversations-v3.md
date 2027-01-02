@@ -88,17 +88,12 @@ Set `CONVERSATIONS_V3_PASS_BUDGET=off` on backend-sync to roll back the pass bud
 
 ## Fewer database requests per pass
 
-Three per-account experiments (Omi flag store rules, default off) make the live builder pass read and write
-less without changing what it plans: `lean_builder_pass` (lease bookkeeping, pending rows read once, batched
-reads), `outline_context_on_demand` (the outline prompt's account background is read only when the model is
-asked) and `tombstone_check_written_rows` (the commit looks up tombstones only for rows it writes, and for
-absorbed, retired and settled rows as before; a planned row it leaves unwritten is no longer looked up).
-Design, the two declared differences in outcome and the evidence:
-`backend/docs/listen_pusher_pipeline/changes/2026-12-01-v3-builder-fewer-requests.md`.
+The live builder pass reads the back-off state inside its lease claim, renews the lease by age, reads the
+pending rows once and batches its source reads. One per-account experiment (default off),
+`outline_context_on_demand`, reads account background only when an outline needs it. Every pass checks
+deletion markers for every planned row, including unchanged conversations. See
+[planned row deletion checks](../listen_pusher_pipeline/changes/2027-01-02-v3-planned-row-deletion-checks.md).
 
-- Admit accounts in that order. `tombstone_check_written_rows` changes the commit's deletion guard: no account
-  is admitted to it, the internal cohort included, before the owner of conversation deletion has reviewed and
-  agreed it.
 - Watch shares and rates per committed pass, never raw counts. These counters grow with traffic and carry no
   account label, so admitted accounts cannot be picked out: compare the whole fleet with the same hours before
   the rule, and expect a change in proportion to the admitted share of passes. Per committed pass
@@ -238,11 +233,11 @@ than 24 hours on Home through a rebuild. The row keeps its reason (`below_word_m
 `uncertain_background_below_word_minimum`), gets the same notes as when it was hidden and owes no
 conversation-created delivery. Media and recognized background stay hidden. To roll back, set the five
 prod overlay entries to `off`; deleting them leaves the value on the service.
-Flag-store rule `pending_audio_card` (per account, default off): while the owner has audio on the server
+For an owner on v3 Home in the iOS or Android app, while audio is on the server
 that is not a conversation yet, the first default Home page of the phone app starts with one unstored
-`processing` / `transcribing` row, and `GET /v1/conversations/{id}` answers it for its id. Design, limits
-and rollout: `backend/docs/listen_pusher_pipeline/changes/2026-12-02-home-pending-audio-card.md`.
-Rollback: deactivate the rule.
+`processing` / `transcribing` row, and `GET /v1/conversations/{id}` answers it for its id. Design and
+limits: `backend/docs/listen_pusher_pipeline/changes/2026-12-02-home-pending-audio-card.md`. There is no live switch:
+to roll it back, revert and redeploy the serving image.
 A mobile capture is audio-only when the user finishes it: the transcript is produced by the
 batch pipeline afterwards. The finalization worker closes such a recording through
 `complete_server_batch_capture`, which stores `v3_manual_end_requested` for a `client_finalize` job.
@@ -929,12 +924,13 @@ only scanned rows. Expired markers stay in place. The builder still loads the
 oldest recordings for a woken owner. Summary and created deliveries from a
 sweep are quiet after 24 hours, manual End included.
 
-The full sweep also has a transcript parts phase, so `conversations-v3-parts-sweep` stays paused while
-multipart writes are off for every account. Enable it for the first account that gets them, and only when backend-sync serves
-`POST /v1/conversations-v3/sweep-transcript-parts`, reclamation is on and you need
+In production `conversations-v3-sweep` is paused and `conversations-v3-parts-sweep` is enabled, as declared in
+`backend/deploy/scheduler/jobs.yaml`. The parts job runs independently and stays enabled when multipart writes
+are turned off, because it cleans up after them. It needs backend-sync to serve
+`POST /v1/conversations-v3/sweep-transcript-parts` and reclamation to be on. It reports
 [separate cleanup results](../listen_pusher_pipeline/changes/2026-12-27-v3-parts-sweep.md).
-Pause it again after the clean runs, on repeated failures or before rolling back the route,
-leaving the full sweep enabled.
+Pause it on repeated failures or before rolling back the route. Change either state in the manifest as well as in production,
+or the next Scheduler reconcile will undo the change.
 
 Watch `omi_conversations_v3_sweep_steps_total{phase,outcome}` across consecutive runs.
 

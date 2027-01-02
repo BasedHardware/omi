@@ -59,7 +59,7 @@ extension _ConversationProcessingLifecycle on ConversationProvider {
       !row.isAdmittedForTranscription &&
       (row.homeStep == 'failed' || _failedHomeProcessingIds.contains(_processingTargetId(row)));
 
-  // Reliability experiment early_title_icon: an ended conversation whose title and emoji the server has
+  // Default-on flag early_title_icon: an ended conversation whose title and emoji the server has
   // already fixed is a Home row while its summary is still being written, not a processing row.
   bool _isHomeListRow(ServerConversation row) =>
       row.status == ConversationStatus.completed ||

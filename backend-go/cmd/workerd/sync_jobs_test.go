@@ -13,6 +13,7 @@ import (
 )
 
 func TestSyncJobsSelectionAndOIDC(t *testing.T) {
+	t.Parallel()
 	env := map[string]string{"SYNC_TASKS_INVOKER_SA": "sender", "SYNC_TASKS_OIDC_AUDIENCE": "sender-aud"}
 	lookup := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
 	validate := func(_ context.Context, token, aud string) (*idtoken.Payload, error) {

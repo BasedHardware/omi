@@ -207,10 +207,11 @@ void main() {
           ([1], clock),
           ([2], clock.add(const Duration(milliseconds: 20)))
         ],
+        owner: uid,
         codec: BleAudioCodec.opus,
         recordingSessionId: 'old-recording',
       ),
-      isTrue,
+      2,
     );
     final sealed = cappedBuffer.pendingSeals.single;
     expect(readFrames(File('${directory.path}/${sealed.filePath}')), [
@@ -223,6 +224,28 @@ void main() {
     expect(published.single.ownerUid, 'owner');
     expect(published.single.recordingSessionId, 'old-recording');
     expect(cappedBuffer.append([9], uid: uid, codec: BleAudioCodec.opus, now: clock), isFalse);
+  });
+
+  test('partial preview preservation reports only the sealed prefix for retry', () async {
+    final limited = MobileBatchBuffer(directory: directory, maxBytes: 5, publish: (wal) async => published.add(wal));
+    final cold = MobileStandardBatch(
+      buffer: limited,
+      loadVad: () async => fail('preservation must not start VAD'),
+      freeDiskBytes: () async => 0,
+      visibility: state,
+      ownerUid: () => 'successor',
+      now: () => clock,
+    );
+    final saved = cold.preserveForOwner([
+      ([1], clock),
+      ([2], clock)
+    ], owner: 'retiring', codec: BleAudioCodec.opus);
+    await cold.close();
+    expect(saved, 1);
+    expect(published.single.ownerUid, 'retiring');
+    expect(readFrames(File('${directory.path}/${published.single.filePath}')), [
+      [1]
+    ]);
   });
 
   test('realtime demand seals the journal and returns the packet to streaming', () async {
@@ -243,6 +266,21 @@ void main() {
     expect(route(3), false);
     lane.authorize(false);
     expect(route(4), false);
+  });
+
+  test('a new account cannot score audio using the prior owner’s recurrent state', () async {
+    final first = vad;
+    await enable();
+    expect(route(1), isTrue);
+    await lane.pendingInference;
+    lane.authorize(false);
+    uid = 'successor';
+    vad = FakeVad();
+    await enable();
+    expect(route(2), isTrue);
+    await lane.pendingInference;
+    expect(first.calls, 1);
+    expect(vad.calls, 1);
   });
 
   test('model errors seal once and subsequent frames remain journaled', () async {

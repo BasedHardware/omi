@@ -5,6 +5,8 @@ gate cleared in the middle of the afternoon and a user could trigger a second fu
 persona regeneration, with its LLM calls, inside one of their own days.
 """
 
+import asyncio
+from unittest.mock import Mock
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -12,6 +14,7 @@ import fakeredis
 import pytest
 
 from database import redis_db
+from utils import apps
 
 
 @pytest.fixture
@@ -88,3 +91,45 @@ def test_a_refresh_that_failed_frees_only_the_gate_it_closed(monkeypatch):
 
     redis_db.clear_persona_update_timestamp('uid_1', rebuilt)
     assert redis_db.can_update_persona('uid_1')
+
+
+@pytest.mark.parametrize('failure', [None, 'exception', 'unsaved'])
+def test_persona_batch_limits_parallelism_and_keeps_daily_mark_after_read(monkeypatch, failure):
+    active = peak = completed = 0
+    personas = [{'id': index, 'private_sources': 'public_only'} for index in range(8)]
+
+    async def update(persona, *, recent):
+        nonlocal active, peak, completed
+        active += 1
+        peak = max(active, peak)
+        await asyncio.sleep(0)
+        active -= 1
+        completed += 1
+        if persona['id'] == 0 and failure:
+            if failure == 'exception':
+                raise RuntimeError('failed refresh')
+            return False
+        return True
+
+    clear = Mock()
+    monkeypatch.setattr(apps, 'generated_compute_allowed', Mock(return_value=True))
+    monkeypatch.setattr(apps, 'can_update_persona', lambda uid: True)
+    monkeypatch.setattr(apps, '_persona_gate_zone', lambda uid: timezone.utc)
+    monkeypatch.setattr(apps, 'get_omi_personas_by_uid_db', lambda uid: personas)
+    monkeypatch.setattr(apps, 'set_persona_update_timestamp', Mock(return_value='mark'))
+    monkeypatch.setattr(apps, 'clear_persona_update_timestamp', clear)
+    monkeypatch.setattr(apps, 'update_persona_prompt', update)
+    try:
+        previous_loop = asyncio.get_event_loop()
+    except RuntimeError:
+        previous_loop = None
+    try:
+        apps.update_personas_async('owner')
+    finally:
+        asyncio.set_event_loop(previous_loop)
+    assert completed == 8
+    assert peak == 4
+    # A failed persona refresh after the conversation read must not reopen the
+    # once-a-day gate, or a persistently failing persona re-runs sibling LLM work
+    # on every subsequent memory write.
+    clear.assert_not_called()

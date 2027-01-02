@@ -76,12 +76,9 @@ from database.action_item_refresh import Rewrite
 import database.folders as folders_db
 import database.calendar_meetings as calendar_db
 import database.screen_activity as screen_activity_db
-from database.vector_db import (
-    upsert_action_item_vectors_batch,
-    delete_action_item_vectors_batch,
-)
+from database.vector_db import delete_action_item_vectors_batch, upsert_action_item_vectors_batch
 from database.apps import record_app_usage, get_omi_personas_by_uid_db
-from database.vector_db import upsert_vector2, update_vector_metadata, delete_vector
+from database.vector_db import upsert_vector2, update_vector_metadata, delete_vector, vector_index_available
 from utils.conversations import generation_disclosure, search_disclosure
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.app import App, UsageHistoryType
@@ -1218,13 +1215,24 @@ def update_goal_progress(
             account_generation = (
                 goals_db.get_task_workflow_account_generation(uid) if idempotency_key_prefix is not None else None
             )
-            extract_and_update_goal_progress(
+            source_time = (
+                getattr(conversation, 'finished_at', None)
+                or getattr(conversation, 'started_at', None)
+                or getattr(conversation, 'created_at', None)
+            )
+            result = extract_and_update_goal_progress(
                 uid,
                 text,
                 idempotency_key_prefix=idempotency_key_prefix,
                 account_generation=account_generation,
+                allow_decrease=False,
+                source_time=source_time,
                 **({"effect_source": effect_source} if effect_source is not None else {}),
             )
+            if isinstance(result, dict) and result.get('status') == 'partial':
+                if idempotency_key_prefix is None:
+                    redis_db.release_conversation_goal_lock(uid, conversation.id)
+                return False
         return True
     except ConversationEffectFenced:
         logger.info('event=goal_progress outcome=source_fenced uid=%s conversation=%s', uid, conversation.id)
@@ -2465,9 +2473,9 @@ def _deliver_written_action_items(
     job = _date_then_sync if asking else _run_auto_sync
     if not after_vectors:
         submit_with_context(postprocess_executor, job)
-    upsert_action_item_vectors_batch(
-        uid, [{'action_item_id': item['id'], 'description': item['description']} for item in result.live]
-    )
+    live_vectors = [{'action_item_id': item['id'], 'description': item['description']} for item in result.live]
+    if upsert_action_item_vectors_batch(uid, live_vectors) == 0 and live_vectors and vector_index_available():
+        raise RuntimeError(f'Action item vector batch upsert failed for uid={uid} conversation={conversation.id}')
     if after_vectors:
         submit_with_context(postprocess_executor, job)
 
@@ -3119,10 +3127,7 @@ def _process_conversation_steps(
     held_summary = historical_minimum.held_summary(conversation, trigger)  # first-party, summary-only seam
     first_party_only = first_party_only or held_summary
     historical = silent_backfill or historical_tier or v3_backfilled or held_summary
-    backlog_authorized = trigger in {
-        ProcessingTrigger.BACKLOG_CHOICE,
-        ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE,
-    }
+    backlog_authorized = trigger is ProcessingTrigger.BACKLOG_CHOICE
     mode = PROCESSING_MODES[trigger]
     force_process, is_reprocess = mode.run_now, mode.reprocess
     settle_manual_deferral = trigger is ProcessingTrigger.USER_REPROCESS and getattr(conversation, 'deferred', False)
@@ -3253,8 +3258,6 @@ def _process_conversation_steps(
             return conversation
         if waiting:
             conversation.processing_deferred = False
-    if trigger is ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE and getattr(conversation, 'processing_deferred', False):
-        conversation.processing_deferred = False
     # The synthetic release-probe identity (dev pusher release lane) is
     # exempt from the desktop deferral gates below so the probe certifies
     # the full terminal desktop path end to end. New desktop gates must
@@ -3628,7 +3631,6 @@ def _process_conversation_steps(
     if trigger in {
         ProcessingTrigger.SYNC_UPDATE,
         ProcessingTrigger.BACKLOG_CHOICE,
-        ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE,
     }:
         effect_kwargs['effect_source'] = ConversationEffectSource(
             conversation.id, conversation.sync_content_revision, conversation.finalization_owner_epoch
@@ -3749,9 +3751,9 @@ def _process_conversation_steps(
                     return
                 if insights_gained > 0:
                     record_usage(uid, insights_gained=insights_gained)
-            # Durable finalization owns indexing for deferred work and replays.
-            if not defer_derived_effects and not is_reprocess and not is_server_minimum(conversation):
-                submit_with_context(postprocess_executor, save_structured_vector, uid, conversation)
+            # Deferred finalization and smart-merge survivor refresh each own their indexing checkpoint.
+            if not defer_derived_effects and smart_merge_refresh is None and not is_server_minimum(conversation):
+                submit_when_permanent(save_structured_vector, uid, conversation)
             effects_transcript = (
                 derived_effects_transcript_digest(conversation.transcript_segments) if is_reprocess else None
             )
@@ -3772,7 +3774,7 @@ def _process_conversation_steps(
                     'template-only reprocess: keeping derived effects uid=%s conversation=%s', uid, conversation.id
                 )
             memories_ran = False
-            owed = trigger is not ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE and not template_only
+            owed = not template_only
             if owed and defer_memory_extraction and memory_deferred_observer is not None:
                 memory_deferred_observer()  # the caller runs memory extraction as its own stage and owes it now
             if owed and not defer_memory_extraction:

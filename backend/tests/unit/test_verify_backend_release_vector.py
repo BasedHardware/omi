@@ -449,7 +449,7 @@ def test_static_backend_deploys_only_check_the_serving_firestore_schema() -> Non
     assert '--proposal-output "$FIRESTORE_PROPOSAL_PATH"' in composite
     assert '--source-commit "$FIRESTORE_SOURCE_COMMIT"' in composite
     assert '--proposal-ttl-seconds 3600' in composite
-    assert 'actions/upload-artifact@v7' in composite
+    assert 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9' in composite
     assert 'steps.validate_firestore_proposal.outcome == \'success\'' in composite
     assert 'if-no-files-found: error' in composite
     assert 'retention-days: 1' in composite

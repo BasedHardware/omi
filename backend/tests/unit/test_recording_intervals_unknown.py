@@ -5,7 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from database import memory_source_diagnostics
+from database.conversation_markers import ConversationMarkersUnavailable
 from utils.conversations import recording_intervals as intervals
+from utils.other.list_budget import ListReadBudget
 
 AT = datetime(2026, 1, 1, 9, tzinfo=timezone.utc)
 TEXT = 'Synthetic words about the plan for the trip and who books the hotel'
@@ -171,6 +174,79 @@ def test_window_is_read_in_pages(count, complete):
     assert client.reads <= 2 + intervals._PAGES and set(client.timeouts) == {2.0}
 
 
+def old_cuts(count):
+    far = AT - timedelta(days=9)
+    old = dict(started_at=far, deleted_spans=[dict(start=far, end=far, conversation_id='old')])
+    return [Doc(f'old-{i}', old) for i in range(count)]
+
+
+def dense_window():
+    return [Doc(str(i), {'started_at': AT}) for i in range(intervals._PAGES * intervals._LIMIT)]
+
+
+def test_memory_probe_keeps_a_deletion_after_the_first_65_hits_without_a_range_scan():
+    client = Client([*old_cuts(65), PROOF], marker=PERSON)
+    budget = ListReadBudget.for_request(None, route='memories')
+    sources = intervals.evidence('u', [card()], client=client, budget=budget)
+    assert not intervals.unavailable(sources) and omitted(sources)
+    assert client.reads == 2
+
+
+@pytest.mark.parametrize('field', intervals.PROBE_FIELDS)
+def test_memory_checks_cuts_after_eight_full_pages(field):
+    row = PROOF.to_dict()
+    row[field] = row.pop('deleted_spans')
+    client = Client(old_cuts(intervals._LIMIT), [*dense_window(), Doc('late', row)], marker=PERSON)
+    budget = ListReadBudget.for_request(None, route='memories')
+    sources = intervals.evidence('u', [card()], client=client, budget=budget)
+    assert list(sources) == ['late'] and not intervals.unavailable(sources) and omitted(sources)
+    assert client.reads == 2 + intervals._PAGES + 1 and set(client.timeouts) == {2.0}
+
+
+def test_memory_damaged_late_cut_is_not_skipped():
+    bad = Doc('late', dict(started_at=AT, send_blocked_spans=None))
+    client = Client(old_cuts(intervals._LIMIT), [*dense_window(), bad])
+    budget = ListReadBudget.for_request(None, route='memories')
+    assert intervals.unavailable(intervals.evidence('u', [card()], client=client, budget=budget))
+
+
+def test_memory_prefetched_full_probe_still_requires_the_window():
+    client = Client([], [PROOF], marker=PERSON)
+    probes = {'deleted_spans': old_cuts(65), 'send_blocked_spans': []}
+    budget = ListReadBudget.for_request(None, route='memories')
+    sources = intervals.evidence('u', [card()], client=client, budget=budget, prefetched=probes)
+    assert omitted(sources) and client.reads == 1
+
+
+def test_memory_timeout_on_continuation_leaves_evidence_incomplete():
+    class SlowClient(Client):
+        def stream(self, *, timeout, retry):
+            if self.ordered and self.first == intervals._PAGES * intervals._LIMIT:
+                assert timeout <= 2.0 and retry is None
+                raise TimeoutError
+            return super().stream(timeout=timeout, retry=retry)
+
+    client = SlowClient(old_cuts(intervals._LIMIT), dense_window())
+    budget = ListReadBudget.for_request(None, route='memories')
+    sources = intervals.evidence('u', [card()], client=client, budget=budget)
+    assert sources.incomplete and intervals.can_retry(sources)
+
+
+@pytest.mark.parametrize('extra, reason', [(0, 'evidence_window_limit'), (3, 'budget_exhausted')])
+def test_incomplete_memory_window_reports_exhausted_pages(caplog, extra, reason):
+    window = dense_window()
+    limit = 2 * intervals._LIMIT + len(window) + extra
+    window.extend(Doc(f'extra-{i}', {'started_at': AT}) for i in range(4))
+    client = Client(old_cuts(intervals._LIMIT), [*window, PROOF])
+    budget = ListReadBudget.for_request(None, route='memories', max_documents=limit)
+    with pytest.raises(ConversationMarkersUnavailable), memory_source_diagnostics.observe(budget):
+        sources = intervals.evidence('u', [card()], client=client, budget=budget)
+        assert sources.incomplete
+        raise ConversationMarkersUnavailable()
+    assert budget.docs_scanned == limit
+    assert f'memory source verification failure={reason} conversation_id=unknown' in caplog.messages
+
+
 def test_build_waits_only_while_the_recording_is_newly_due():
     due = [dict(v3_pending=True, v3_pending_since=AT)]
     assert intervals.defers_build(None, due, AT + timedelta(minutes=1))
@@ -226,3 +302,43 @@ def test_disclosure_probes_needed_skips_plain_pages():
     assert media.disclosure_probes_needed([{'id': 'compact', 'v3_recording_ids': ['r']}]) == (True, True)
     assert media.disclosure_probes_needed([{'id': 'claimed', 'claims': [{'conversation_id': 'c'}]}]) == (True, False)
     assert media.disclosure_probes_needed([card()]) == (False, True)
+
+
+def test_matching_skips_distant_deletions_but_keeps_clock_correction_and_line_overrun(monkeypatch):
+    # This line ends long after the listed card. Its clock can also drift up to the anchor reach.
+    row = dict(card(), transcript_segments=[dict(line('sync:wal-1'), start=400, end=406)])
+    calls = []
+    hide = intervals.sync_repeats.hide
+
+    def counted(lines, covering, **kwargs):
+        calls.append(len(covering))
+        return hide(lines, covering, **kwargs)
+
+    monkeypatch.setattr(intervals.sync_repeats, 'hide', counted)
+    sources = {}
+    for i in range(100):
+        at = AT + timedelta(seconds=400 + i * 120)
+        cut = dict(start=at, end=at + timedelta(seconds=6), conversation_id=str(i))
+        sources[str(i)] = dict(started_at=at, deleted_spans=[cut], transcript_segments=[line('socket:0')])
+    assert '0' in intervals.matching_lines(row, sources)
+    assert calls == [1, 1]
+
+
+def test_batch_sync_classification_is_linear():
+    class Lines(list):
+        scans = 0
+
+        def __iter__(self):
+            self.scans += 1
+            return super().__iter__()
+
+    lines = Lines([line('final:batch:0')] * 500)
+    row = dict(card(), transcript_segments=lines, sync_live_target=True)
+    assert not intervals.has_sync(row)
+    assert lines.scans <= 2
+    lines.append(line('socket:0'))
+    assert intervals.has_sync(row)
+    row['server_batch_only'] = True
+    assert not intervals.has_sync(row)
+    lines.append(line('sync:wal'))
+    assert intervals.has_sync(row)

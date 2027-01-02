@@ -110,6 +110,31 @@ class BlePowerPolicyTest {
     }
 
     @Test
+    fun onlyRingPayloadRenewsHighAndLateDataCannotRestartIt() {
+        val timers = TimerQueue()
+        val link = Any()
+        var now = 0L
+        val changes = mutableListOf<Boolean>()
+        val policy = BleTransferPriority<Any>({ now }, timers::schedule, timers::cancel) { _, high ->
+            changes.add(high)
+            true
+        }
+        policy.begin("device", link)
+        policy.renew("device", link, Transfer.RING)
+        now = 9_000
+        assertTrue(policy.ringProgress("device", link, 0x03, 445))
+        now = 10_000
+        timers.tasks.keys.single().run()
+        assertEquals(9_000L, timers.tasks.values.single())
+        assertFalse(policy.ringProgress("device", link, 0x05, 13))
+        assertFalse(policy.ringProgress("device", link, 0x03, 1))
+        now = 19_000
+        timers.tasks.keys.single().run()
+        assertFalse(policy.ringProgress("device", link, 0x03, 445))
+        assertEquals(listOf(false, true, false), changes)
+    }
+
+    @Test
     fun sparseRssiDoesNotClaimARadioTrajectory() {
         assertEquals("gap", BleRssiDiagnostics.trend(emptyList(), 25_000))
         assertEquals("unknown", BleRssiDiagnostics.trend(listOf(24_000L to -74), 25_000))

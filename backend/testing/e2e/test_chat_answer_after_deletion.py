@@ -283,7 +283,7 @@ def test_earlier_answer_in_the_same_chat_that_quoted_the_deleted_text(ask, clien
 
 def test_earlier_answer_stays_out_of_the_prompt_when_the_chat_has_a_file(ask, client, auth_headers):
     from models.chat import Message
-    from utils.llm.chat import _get_agentic_qa_prompt
+    from utils.llm.chat import _get_agentic_qa_prompt, build_untrusted_context_block
 
     _conversation('gone', f'The jam was {SECRET}.')
     _conversation('stays', f'The bread was {KEPT}.')
@@ -294,6 +294,8 @@ def test_earlier_answer_stays_out_of_the_prompt_when_the_chat_has_a_file(ask, cl
         for i, (sender, text, files) in enumerate(turns)
     ]
     system = _get_agentic_qa_prompt(UID, messages=messages, tz='UTC')
-    assert 'file-1' in system
+    context = build_untrusted_context_block(None, [], messages)
+    assert 'file-1' in context
+    assert SECRET not in context
     history = [{'role': 'user' if sender == 'human' else 'assistant', 'content': text} for sender, text, _ in turns]
     _assert_kept_without_secret(ask(READ_CONVERSATIONS, history=history, system=system))

@@ -194,14 +194,14 @@
     }
   ],
   "budget": {
-    "reads": 661,
+    "reads": 608,
     "writes": 107,
     "deletes": 3,
-    "noop_writes": 12,
+    "noop_writes": 0,
     "vendor_calls": {
       "stt": 0,
       "llm": 13
     },
-    "note": "Both 2027-01-01 replays used 610 reads, including 43 for generation disclosure, 42 other recording interval reads and 15 other card visibility reads. Keep the previous margin of 51 reads. Keeping the pending capture visible (#30017) adds frozen-clock lease renewals. The no-op limit stays exact."
+    "note": "Both 2027-01-02 replays used 557 reads, including 31 account deletion checks and 60 deleted conversation marker reads. The live builder reuses the pending page and renews leases by age."
   }
 }

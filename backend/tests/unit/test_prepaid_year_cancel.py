@@ -306,6 +306,8 @@ def test_stripe_not_confirming_the_kept_end_is_reported(cancellation):
 
 
 def _webhook(monkeypatch, retrieve, modify, fence=None):
+    monkeypatch.setattr(payment, 'stripe_binding_guard_state', lambda uid: 'legacy')
+    monkeypatch.setattr(payment.users_db, 'get_existing_user_subscription_and_fields', lambda uid, fields: (None, {}))
     monkeypatch.setattr(payment, 'record_subscription_event', Mock())
     monkeypatch.setattr(payment, '_deletion_webhook_blocks_entitlement', AsyncMock(return_value=False))
     monkeypatch.setattr(payment, '_cancel_grace_window_open', Mock(return_value=False))

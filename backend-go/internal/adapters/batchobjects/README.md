@@ -15,3 +15,8 @@ failed chunk puts its audio over the generation the failed attempt left, and
 only that one. A copy under a hold cannot be replaced and does not end with its age,
 so it is reused, also when the hold came after the look-up and the bucket answers the
 write with 403 or 412. `Open` reports a copy the bucket no longer has as `ErrCopyGone`. `TestRestageReplacesOnlyTheEndedCopy` covers the races.
+
+`RetryReusable` tells a phone retry whether it may keep a copy that an earlier try
+staged. The copy must be young enough or under a hold. Any other answer, including a
+failed read, a changed generation or an unreadable time, refuses it
+(`TestRetryReusableNeedsRemainingLifetime`).

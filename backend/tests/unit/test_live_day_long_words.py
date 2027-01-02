@@ -213,6 +213,7 @@ def _session(monkeypatch, store):
     return host, clock, finalized, load
 
 
+@pytest.mark.slow
 @pytest.mark.asyncio
 async def test_a_day_of_private_speech_is_stored_word_for_word(monkeypatch):
     store = SizedFirestore()

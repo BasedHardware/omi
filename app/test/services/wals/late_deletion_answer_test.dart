@@ -60,7 +60,7 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   final Future<void> Function()? retiring;
   var cleared = 0;
   @override
-  Future<bool> clearUserData({bool accountDeleted = false}) async {
+  Future<bool> clearUserData({bool accountDeleted = false, String? ownerUid}) async {
     cleared++;
     await retiring?.call();
     return true;

@@ -30,12 +30,12 @@ from google.api_core import exceptions as google_exceptions
 
 import database.conversations as conversations_db
 from database.record_audio import fence_record_audio_removal
-from database import conversation_tombstones, conversations_v3_backfill_runs, merged_sources
+from database import conversation_tombstones, conversations_v3_backfill_runs, merged_sources, redis_db
 from database.conversation_merge_policy import TARGET_JOB, UploadPending, source_has_merge_receipt, unsafe_speech
 from database._client import db as firestore_db
 from database.go_conversation_purge import GO_SESSION_BINDING, merged_cloud_sync
 from database.kept_originals import merged_by_hand as _merged_by_hand, record_destination
-from database.vector_db import delete_action_item_vectors_batch, delete_vector
+from database.vector_db import delete_action_item_vectors_batch, delete_transcript_chunk_vectors, delete_vector
 from models.audio_file import AudioFile
 from models.conversation import Conversation
 from models.conversation_enums import ConversationStatus
@@ -63,6 +63,7 @@ from utils.speech_profile_deletion import delete_voice_samples_taught_from
 from utils.cloud_tasks import is_audio_merge_dispatch_enabled, is_conversation_batch_purge_dispatch_configured
 from utils.other.audio_framed_projection import upload_projection
 from utils.other.audio_outbox import AudioReceipt, copy_framed_capture
+from utils.other import storage as audio_storage
 from utils.other.storage import (
     compute_audio_files_fingerprint,
     delete_conversation_audio_files,
@@ -279,6 +280,7 @@ def perform_merge_async(
     merge_lease_epoch: int = 0,
     merge_target_id: str | None = None,
     enforce_audio: bool = False,
+    empty_donors: Optional[Set[str]] = None,
 ) -> bool | None:
     """
     Background task to perform conversation merge.
@@ -628,6 +630,10 @@ def perform_merge_async(
             target = conversations_db.get_conversation(uid, new_conversation_id)
             seal['expected_claims'] = media_disclosure.projected_merge_claims(uid, target, merged_stub, fresh)
         checkpoint('source_retraction')
+        if empty_donors:
+            if not audio_storage.bridge_audio_absent(uid, empty_donors):
+                raise RuntimeError('Bridge donor audio appeared during merge')
+            seal['checked_empty'] = empty_donors
         if step(
             transfer,
             uid,
@@ -668,6 +674,16 @@ def perform_merge_async(
                 start_effect()
             except Exception as e:
                 logger.error(f"Error starting a held effect for merged conversation {new_conversation_id}: {e}")
+
+        if visibility in ('shared', 'public'):
+            for register in (
+                lambda: redis_db.store_conversation_to_uid(new_conversation_id, uid),
+                lambda: redis_db.add_public_conversation(new_conversation_id),
+            ):
+                try:
+                    register()
+                except Exception as error:
+                    logger.warning('Merged conversation share registration failed (%s)', type(error).__name__)
 
         # 9. Delete ALL source conversations and their related data.
         # One history pass for the whole merge: the per-source scan would
@@ -798,8 +814,15 @@ def _merge_transcript_segments_with_placements(conversations: List[Dict]) -> Tup
             allocator.hydrate_receipt(conv.get('manual_speaker_assignments'))
             allocator.hydrate(conv.get('transcript_segments') or [])
 
+    seen_segment_ids: set[str] = set()
+
     def copy_segment(segment, source):
         copied = copy.deepcopy(segment)
+        seg_id = copied.get('id')
+        if seg_id:
+            if seg_id in seen_segment_ids:
+                copied['id'] = str(uuid.uuid4())
+            seen_segment_ids.add(copied['id'])
         speaker_id = copied.get('speaker_id')
         if (
             isinstance(speaker_id, (int, str))
@@ -1285,12 +1308,12 @@ def _keep_touched_tasks(uid: str, source_id: str, target_id: str, *, removing: b
     from utils.conversations.action_item_refresh import carry_touched
 
     copies, rest = carry_touched(uid, source_id, target_id, removing=removing)
-    _forget_deleted_tasks(uid, target_id, copies)
+    _forget_deleted_tasks(uid, target_id, copies, already_removed=True)
     return rest
 
 
 def _delete_conversation_tasks(uid: str, conversation_id: str, merged_into: Optional[str] = None) -> None:
-    """Delete a conversation's tasks with their reminders and vectors. Raises only if a task may still be there.
+    """Delete a conversation's tasks with their reminders and vectors.
 
     A merge source first gives the tasks its owner touched to the merged conversation.
     """
@@ -1299,15 +1322,18 @@ def _delete_conversation_tasks(uid: str, conversation_id: str, merged_into: Opti
 
     if merged_into:
         _forget_deleted_tasks(
-            uid, conversation_id, _keep_touched_tasks(uid, conversation_id, merged_into, removing=True)
+            uid,
+            conversation_id,
+            _keep_touched_tasks(uid, conversation_id, merged_into, removing=True),
+            already_removed=True,
         )
         return
     # Read them first: a deleted row can still own a client-scheduled reminder, and the client only cancels
     # it on the deletion data message (#5085), so the merge has to send one per open dated task, like the
     # conversation delete path does.
     items = action_items_db.get_action_items_by_conversation(uid, conversation_id)
-    action_items_db.delete_action_items_for_conversation(uid, conversation_id)
     _forget_deleted_tasks(uid, conversation_id, items)
+    action_items_db.delete_action_items_for_conversation(uid, conversation_id)
 
 
 def _cancel_kept_task_reminders(uid: str, conversation_id: str) -> None:
@@ -1320,19 +1346,19 @@ def _cancel_kept_task_reminders(uid: str, conversation_id: str) -> None:
         logger.error(f"Error cancelling task reminders for {conversation_id}: {e}")
 
 
-def _forget_deleted_tasks(uid: str, conversation_id: str, items: List[Dict]) -> None:
+def _forget_deleted_tasks(uid: str, conversation_id: str, items: List[Dict], *, already_removed: bool = False) -> None:
     try:
         _cancel_open_dated_task_reminders(uid, items)
     except Exception as e:
         logger.error(f"Error cancelling task reminders for {conversation_id}: {e}")
-    # The rows are gone from Firestore but their Pinecone vectors would survive as ghosts:
-    # find_similar_action_items feeds the extraction prompt so the LLM can suppress duplicate
-    # tasks, and a deleted task's vector makes a real new task look like a duplicate.
+    # carry_touched decides and removes rows atomically. Only a pre-delete failure can replay these IDs.
     try:
         if items:
             delete_action_item_vectors_batch(uid, [item['id'] for item in items])
     except Exception as e:
-        logger.error(f"Error deleting task vectors for {conversation_id}: {e}")
+        if not already_removed:
+            raise
+        logger.error("Error deleting task vectors for %s: %s", conversation_id, type(e).__name__)
 
 
 def _says_deleted_words(uid: str, merged_id: str, source_ids: Sequence[str]) -> Callable[[Dict], Optional[bool]]:
@@ -1368,7 +1394,9 @@ def retract_sync_bridge_source(uid: str, source_id: str) -> None:
 
 def copy_sync_bridge_audio(uid: str, source_id: str, target_id: str) -> None:
     """Copy retained donor audio strictly; never checkpoint a failed copy."""
-    _copy_audio_chunks_for_merge(uid, [{'id': source_id}], target_id, strict=True, skip_existing=True)
+    bucket = _get_storage_client().bucket(private_cloud_sync_bucket)
+    with audio_storage.sync_audio_writer(uid, target_id, bucket, bridge=True):
+        _copy_audio_chunks_for_merge(uid, [{'id': source_id}], target_id, strict=True, skip_existing=True)
 
 
 def _purge_rederive_priors(uid: str, conversation_ids: list) -> None:
@@ -1574,21 +1602,18 @@ def _delete_conversation_and_related_data(
         raise
 
     owner_source = not purge_sync_sources and not merged_into and not retain_capture
-    try:
-        if keep_tasks:
-            _cancel_kept_task_reminders(uid, conversation_id)
-        else:
-            _delete_conversation_tasks(uid, conversation_id, merged_into)
-    except Exception as e:
-        logger.error(f"Error deleting action items for {conversation_id}: {e}")
-        if retain_capture or merged_into or owner_source:
-            raise
+    if keep_tasks:
+        _cancel_kept_task_reminders(uid, conversation_id)
+    else:
+        _delete_conversation_tasks(uid, conversation_id, merged_into)
 
+    delete_vector(uid, conversation_id)
+    delete_transcript_chunk_vectors(uid, conversation_id, raise_on_failure=True)
     if retain_capture:
+        redis_db.clear_conversation_share_keys(conversation_id, uid=uid)
         # Sync bridges retain redirect tombstones and original audio: another
         # in-flight worker may still be uploading to that immutable source ID.
         # Propagate errors so the durable ancestry can replay cleanup on retry.
-        delete_vector(uid, conversation_id)
         delete_for("merge", conversations_db._delete_conversation_search_index, uid, conversation_id)
         return
 
@@ -1621,14 +1646,6 @@ def _delete_conversation_and_related_data(
         logger.error(f"Error deleting audio files for {conversation_id}: {e}")
 
     try:
-        # Delete vector embedding
-        delete_vector(uid, conversation_id)
-    except Exception as e:
-        if owner_source:
-            raise
-        logger.error(f"Error deleting vector for {conversation_id}: {e}")
-
-    try:
         # Purge retained bridge sources only for a real source/user deletion.
         # Rollback of a newly created merge target still uses raw DB deletion.
         if purge_sync_sources:
@@ -1644,6 +1661,7 @@ def _delete_conversation_and_related_data(
                 delete_conversation_with_sync_sources(uid, conversation_id)
         else:
             _delete_document(uid, conversation_id, merged_into)
+        redis_db.clear_conversation_share_keys(conversation_id, uid=uid)
     except Exception as e:
         if merged_into or owner_source:
             raise
@@ -1704,8 +1722,10 @@ def cleanup_failed_merge_target(
             logger.error(f"Error deleting merged conversation audio for {merged_conversation_id}: {e}")
     try:
         delete_vector(uid, merged_conversation_id)
+        delete_transcript_chunk_vectors(uid, merged_conversation_id, raise_on_failure=True)
     except Exception as e:
-        logger.error(f"Error deleting merged conversation vector for {merged_conversation_id}: {e}")
+        logger.error("Error deleting merged conversation vectors for %s: %s", merged_conversation_id, type(e).__name__)
+        return False
     try:
         conversations_db.delete_conversation(
             uid, merged_conversation_id, **({'merge_claim': claim} if claim else _erase_later())
@@ -1713,6 +1733,7 @@ def cleanup_failed_merge_target(
     except Exception as e:
         logger.error(f"Error deleting merged conversation {merged_conversation_id}: {e}")
         return False
+    redis_db.clear_conversation_share_keys(merged_conversation_id, uid=uid)
     return True
 
 

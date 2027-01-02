@@ -1462,7 +1462,7 @@
           }
         }
       ],
-      "title": "Response bytes by Backend Name",
+      "title": "Response bytes by Client Country",
       "type": "timeseries"
     },
     {
@@ -1578,7 +1578,7 @@
           }
         }
       ],
-      "title": "Response bytes by Backend Name",
+      "title": "Response bytes by Matched URL Path Rule",
       "type": "timeseries"
     },
     {

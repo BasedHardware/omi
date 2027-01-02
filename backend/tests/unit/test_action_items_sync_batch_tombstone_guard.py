@@ -261,3 +261,38 @@ class TestDatabasePendingSyncTombstoneGuard:
         synced_ids = [item["id"] for item in result["synced_items"]]
         assert "synced-live" in synced_ids
         assert "synced-deleted" not in synced_ids
+
+
+def test_stale_base_skips_completion():
+    from datetime import datetime, timezone, timedelta
+    from routers import action_items as router
+
+    now = datetime.now(timezone.utc)
+    with patch.object(router, 'action_items_db') as db:
+        db.get_action_item.return_value = {'updated_at': now}
+        db.batch_sync_update_action_items.return_value = BatchMutationResult()
+        result = sync_batch_update(
+            SyncBatchRequest(
+                items=[SyncBatchItem(id='live', completed=True, base_updated_at=now - timedelta(seconds=1))]
+            ),
+            uid=UID,
+        )
+        db.batch_sync_update_action_items.assert_called_once_with(UID, [])
+        assert result['noop_ids'] == ['live']
+
+
+def test_identical_echo_never_writes_or_advances_updated_at():
+    from datetime import datetime, timezone, timedelta
+    from database.action_items import FirestoreActionItems
+
+    now = datetime.now(timezone.utc)
+    store = FirestoreActionItems(UID, firestore_client=MagicMock())
+    with patch.object(store, '_read') as read, patch.object(store, '_document_write') as write:
+        read.return_value.to_dict.return_value = {
+            'description': 'Keep',
+            'created_at': now - timedelta(days=1),
+            'updated_at': now,
+        }
+        result = store.sync_update_documents([{'id': 'live', 'data': {'description': 'Keep'}}])
+        assert result.noop_ids == ['live']
+        write.assert_not_called()

@@ -349,3 +349,38 @@ def test_unchecked_ready_summary_and_digest_are_never_injected(monkeypatch, read
             assert reads[0] == [outcome]
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    'failure',
+    [TimeoutError(), context.ExecutorSaturatedError('synthetic saturation'), PermissionError('synthetic revoke')],
+)
+def test_failed_summary_load_discards_ready_digest(monkeypatch, reads, failure):
+    async def run():
+        summary, digest = asyncio.Event(), asyncio.Event()
+        install_reads(monkeypatch, summary, digest, failure=failure)
+        summary.set()
+        digest.set()
+        async with context.preparation_scope('u', 's', ['m']):
+            await settle()
+            assert await context.take_prepared('u', 's') == {'summary': '', 'digest': ''}
+
+    asyncio.run(run())
+
+
+def test_refresh_is_bounded_and_dedupes_identity(monkeypatch):
+    started = []
+    monkeypatch.setattr(context, '_REFRESHING', set())
+
+    def start(coroutine, *, name):
+        coroutine.close()
+        started.append(name)
+        return SimpleNamespace(add_done_callback=lambda callback: None)
+
+    monkeypatch.setattr(context, 'start_background_task', start)
+    assert context.REFRESH_CONCURRENCY == 8
+    admitted = [('u', str(index)) for index in range(context.REFRESH_CONCURRENCY)]
+    for identity in [admitted[0], *admitted, ('u', 'over-cap')]:
+        context.schedule_refresh(*identity, ['m'])
+    assert context._REFRESHING == set(admitted)
+    assert len(started) == context.REFRESH_CONCURRENCY

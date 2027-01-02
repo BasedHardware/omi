@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Release CI only: writes app/.env safely and rejects missing build secrets; the app is unchanged."
+}

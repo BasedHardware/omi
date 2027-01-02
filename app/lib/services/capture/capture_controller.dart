@@ -7,6 +7,7 @@
 // ownership reducer lives in capture_coordinator.dart; this controller executes
 // (OWNERSHIP.md).
 import 'package:crypto/crypto.dart' show sha256;
+import 'package:omi/services/experiments/default_on_flags.dart';
 import 'package:omi/services/experiments/locked_uplink_park_gate.dart';
 import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
@@ -106,6 +107,7 @@ import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/sockets/pure_socket.dart' show ListenProgress;
+import 'package:omi/services/sockets/transcript_payload.dart';
 import 'package:omi/services/sockets/transcription_service.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/capture/capture_ingress_health.dart';
@@ -325,11 +327,6 @@ class CaptureController extends ChangeNotifier
     return !phone.isFrameDurable(positioned);
   }
 
-  /// Account cleanup discards the WAL tail. Preserve suppressed, not-yet-durable
-  /// frames in the old owner's batch journal for later sync.
-  bool _preserveSuppressedForAccountChange(List<HeldPendantFrame> frames) =>
-      _localPreview.preserveForAccountChange(frames, _mobileStandardBatch, activeRecordingId,
-          microphone: _capture.readModel.phoneOwnsCapture);
   LivePreviewController? get livePreview => _localPreview.preview;
   bool get localPreviewAdmitted => _localPreview.admitted;
   bool get liveWordsFallbackActive => _localPreview.fallbackActive;
@@ -378,7 +375,7 @@ class CaptureController extends ChangeNotifier
   String? _unansweredEndWindow;
   static const _endResendWindow = Duration(minutes: 2);
 
-  /// Reliability experiment end_open_conversation: the longest an End's request waits for the file queue.
+  /// Default-on flag end_open_conversation: the longest an End's request waits for the file queue.
   @visibleForTesting
   static Duration endDiskWait = const Duration(seconds: 2);
 
@@ -2855,18 +2852,19 @@ class CaptureController extends ChangeNotifier
   /// conversation's audio.
   void _sendEndCheckpointFrame(EndCheckpoint end, [WalFrame? positioned]) {
     if (identical(_pendingEnd, end)) _pendingEnd = null;
-    final socket = _socket;
-    if (socket == null || socket.state != SocketServiceState.connected) {
-      _completeEndBoundary(end, _unconfirmedEndLane(end));
-      return;
-    }
+    _completeEndBoundary(end, sendEndCheckpoint(_socket, end, _unconfirmedEndLane(end), positioned));
+  }
+
+  @visibleForTesting
+  static EndLane sendEndCheckpoint(TranscriptSegmentSocketService? socket, EndCheckpoint end, EndLane unconfirmed,
+      [WalFrame? positioned]) {
     try {
-      socket.sendText(jsonEncode(
+      final sent = socket?.trySendControl(jsonEncode(
           end.socketFrame(captureRoot: positioned?.captureRoot, sourceFrame: positioned?.sourceFramePosition)));
-      _completeEndBoundary(end, EndLane.live);
+      return sent == true ? EndLane.live : unconfirmed;
     } catch (e) {
       Logger.debug('end_checkpoint send failed: $e');
-      _completeEndBoundary(end, _unconfirmedEndLane(end));
+      return unconfirmed;
     }
   }
 
@@ -3389,7 +3387,9 @@ class CaptureController extends ChangeNotifier
     notifyListeners();
   }
 
-  Future<bool> clearUserData({bool accountDeleted = false}) async {
+  Future<bool> clearUserData({bool accountDeleted = false, String? ownerUid}) async {
+    final retiringOwner = ownerUid ?? _liveSocketIdentity?.uid ?? _preferences.uid;
+    final recording = activeRecordingId;
     liveWordsRoute.begin();
     LocalSttCustody.accountChanged();
     _micIntent++;
@@ -3411,12 +3411,10 @@ class CaptureController extends ChangeNotifier
     final retiring = microphone && _captureInstance != null ? _dispatchWithResumeFence(edge) : null;
     if (retiring == null && _captureInstance != null) unawaited(_dispatchLogged(edge));
     _mobileStandardBatch?.authorize(false);
-    if (microphone) {
-      // Every held phone packet is already in the retiring account's journal.
-      _localPreview.end();
-    } else {
-      _localPreview.end(send: _openSocketSender, preserveForAccountChange: _preserveSuppressedForAccountChange);
-    }
+    // Phone packets already have their own retirement path. Never retry deleted audio.
+    final preserve = !microphone && !accountDeleted;
+    final pending = _localPreview.end(send: preserve && _socketRouteCurrent ? _openSocketSender : null);
+    final preview = preserve && pending.isNotEmpty ? _preservePreview(pending, retiringOwner, recording) : null;
     _captureEvidenceIdentity.reset();
     segments = [];
     photos = [];
@@ -3432,7 +3430,7 @@ class CaptureController extends ChangeNotifier
     // The caller must distinguish indexed custody from an owner-private retry.
     final stopped = retiring == null || !(await retiring).failed;
     if (accountDeleted) await batch?.buffer.pending;
-    return stopped;
+    return stopped && (preview == null || await preview);
   }
 
   /// Ends the fences [clearUserData] set for a deleted account the server says is active again.
@@ -4068,29 +4066,7 @@ class CaptureController extends ChangeNotifier
     if (messages == null || messages.isEmpty) return;
     Logger.debug('Draining ${messages.length} native BLE transcript messages');
 
-    for (final message in messages) {
-      await _handleNativeBleTranscriptMessage(message);
-    }
-  }
-
-  Future<void> _handleNativeBleTranscriptMessage(String message) async {
-    dynamic jsonEvent;
-    try {
-      jsonEvent = jsonDecode(message);
-    } catch (e) {
-      Logger.debug('Failed to decode native BLE transcript message: $e');
-      return;
-    }
-
-    if (jsonEvent is List) {
-      final newSegments = jsonEvent.map((e) => TranscriptSegment.fromJson(e)).toList();
-      await _processNewSegmentReceived(newSegments);
-      return;
-    }
-
-    if (jsonEvent is Map && jsonEvent.containsKey('type')) {
-      onMessageEventReceived(MessageEvent.fromJson(Map<String, dynamic>.from(jsonEvent)));
-    }
+    await processNativeTranscriptMessages(messages, _processNewSegmentReceived, onMessageEventReceived);
   }
 
   /// Hermetic test seam for the in-progress snapshot fetch
@@ -4427,10 +4403,9 @@ class CaptureController extends ChangeNotifier
     // its closing pendant packet has left this phone, then name the End and its lane so the server
     // finalizes only once that audio is transcribed. It also stamps the End time below.
     final checkpoint = ReliabilityExperiments.enabled('end_checkpoint');
-    // Reliability experiment end_open_conversation: the End happened now, not when the request leaves
-    // (it waits for the disk below). Seal the speech file still being written so the audio up to this
-    // moment is published, and send the moment with the request. Off: neither happens.
-    var endedAt = checkpoint || ReliabilityExperiments.enabled('end_open_conversation') ? endedAtNow : null;
+    // The End happened now, not when the request leaves (it waits for the disk below). Seal the speech file
+    // still being written, so the audio up to now is published, and send the moment. Off: neither happens.
+    var endedAt = checkpoint || EndOpenConversation.enabled ? endedAtNow : null;
     EndCheckpoint? retry;
     if (endedAt != null && (checkpoint || ExperimentalDesign.enabled)) {
       final unanswered = _unansweredEndAt;
@@ -4511,7 +4486,7 @@ class CaptureController extends ChangeNotifier
       actions.addProcessingConversation(placeholder);
       _finalizeGate.markFinalized();
       externalActions.onLiveFinalized();
-      // Reliability experiment end_open_conversation: the cut is already taken and the server keeps the End
+      // Default-on flag end_open_conversation: the cut is already taken and the server keeps the End
       // at its instant, so the request leaves after [endDiskWait] even while the file queue is held. A
       // drain that fails later is reported by the close's own stamp.
       await (endedAt == null ? close.snapshot : close.snapshot.timeout(endDiskWait, onTimeout: () => null));

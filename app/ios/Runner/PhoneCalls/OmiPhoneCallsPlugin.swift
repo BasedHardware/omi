@@ -229,6 +229,9 @@ class OmiPhoneCallsPlugin: NSObject, FlutterPlugin {
                         print("OmiPhoneCallsPlugin: Twilio connect returned nil")
                         self.sendErrorEvent(.twilioError(code: -1, message: "Connect returned nil"))
                         self.sendCallStateEvent("failed")
+                        // No delegate callback follows, so release the session here.
+                        self.callCoordinator.reportCallEnded(uuid: uuid, failed: true)
+                        self.cleanup()
                         result(false)
                     }
                 }

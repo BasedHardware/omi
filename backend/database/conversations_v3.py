@@ -16,6 +16,7 @@ from itertools import islice
 from typing import Any
 
 from google.api_core.exceptions import DeadlineExceeded, InvalidArgument
+from database.batch_privacy_attempt import omit_unchanged_conversation_authority
 from database.conversation_tombstones import DELETE_SCOPE, NOT_BY_PERSON, deletion_metadata, scope_fields
 from database.conversation_queue_flow import stage_conversation_flow
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
@@ -106,7 +107,6 @@ from config.record_wal_duplicate import (
     holds_original,
 )
 from config.refactor_modes import pipeline_ledger_enabled
-from config.reliability_experiments import TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY, enabled as experiment
 from config.conversations_v3 import (
     bounded_pending_enabled,
     boundary_seconds,
@@ -1243,11 +1243,11 @@ class PendingPage:
         return self.snapshots[:count] if self.complete or len(self.snapshots) >= count else None
 
 
-def clear_terminal_pending(uid, token, *, lease_row=None, firestore_client=None):
-    """Clear terminal markers and return the page limit to use for the remaining backlog.
+def clear_terminal_pending(uid, token, *, lease_row, firestore_client=None):
+    """Clear terminal markers and return ``(page limit, PendingPage)``: the limit to use for the remaining
+    backlog and the pending page this scan read.
 
-    ``lease_row`` (experiment lean_builder_pass) is the lease document the pass's own claim just wrote. With
-    it the answer is ``(page limit, PendingPage)``, the pending page this scan read. And with no terminal
+    ``lease_row`` is the lease document the pass's own claim just wrote. With no terminal
     marker on that page there is nothing to clear, so the fenced transaction (a read of the lease and of the
     deletion marker) is not run: the limit comes from ``lease_row``, and the projection commit still checks
     the lease and the deletion marker in its own transaction before it writes."""
@@ -1258,7 +1258,7 @@ def clear_terminal_pending(uid, token, *, lease_row=None, firestore_client=None)
     page = list(_oldest_pending(coll, TERMINAL_PENDING_SCAN_LIMIT).stream())
     candidates = {doc.id: doc.update_time for doc in page if _is_discarded_or_deleted(doc.to_dict() or {})}
     complete = len(page) < TERMINAL_PENDING_SCAN_LIMIT
-    if lease_row is not None and not candidates:
+    if not candidates:
         remembered = lease_row.get('v3_bounded_pending_limit')
         return (remembered if remembered in (1, 8) and len(page) >= remembered else None), PendingPage(page, complete)
     cleared: set[str] = set()
@@ -1299,8 +1299,6 @@ def clear_terminal_pending(uid, token, *, lease_row=None, firestore_client=None)
         return remembered if remembered in (1, 8) and len(page) - len(matching) >= remembered else None
 
     remembered = run_preloaded_transaction_with_contention_retry(client, clear)
-    if lease_row is None:
-        return remembered
     return remembered, PendingPage([doc for doc in page if doc.id not in cleared], complete)
 
 
@@ -1631,7 +1629,7 @@ def load(
 ):
     """Load the pass's recording rows, the conversations they feed and the stored outlines.
 
-    ``lease_state``, ``pending_page`` and ``batch_gets`` are experiment lean_builder_pass: the builder lease
+    ``lease_state``, ``pending_page`` and ``batch_gets`` come from the live builder pass: the builder lease
     document and the pending page this pass already read are used instead of reading them again, and the
     source rows of a closure round are fetched in one batched read instead of one read each. All three
     change how the same documents are fetched, never which."""
@@ -2177,14 +2175,14 @@ def _live_cut(row, now):
 
 
 def _capture_landed(uid, cid, row, firestore_client):
-    """A closed batch capture can carry no more speech: proven silent, or every unit of its latest seal projected.
+    """A closed batch capture can carry no more speech: silent, without audio, or every unit of its seal projected.
 
-    Projection stamps the second durably, with the sibling completion (capture_end.units_landed). A seal completed
+    Projection stamps the last durably, with the sibling completion (capture_end.units_landed). A seal completed
     before that stamp existed can still show it through the capture ledger's best-effort transcribed transition
     (capture_end.seal_proof: one read with a short timeout, once per successor per load). A first projected unit
     proves nothing, nor does a unit held for recovery: it may still owe speech.
     """
-    if empty_transcription.terminal(row) or capture_end.units_landed(row):
+    if empty_transcription.terminal(row) or empty_transcription.no_audio(row) or capture_end.units_landed(row):
         return True
     if (
         row.get(capture_end.UNITS_LANDED_FIELD)  # the stamp of an older seal: this one's units are still owed
@@ -2235,7 +2233,7 @@ SUCCESSOR_FIELDS = [
     'v3_manual_end_requested',
     policy.FINISH_STAMP_FIELD,
     capture_end.UNITS_LANDED_FIELD,
-    # empty_transcription.terminal and capture_end.seal_proof
+    # empty_transcription.terminal, empty_transcription.no_audio and capture_end.seal_proof
     'record_transcription_empty',
     'episode_transcription_pending_at',
     'record_upload_sessions',
@@ -2784,7 +2782,6 @@ def commit_projection(
     batch_reads = os.getenv('CONVERSATIONS_V3_BATCH_COMMIT_READS', 'on').strip().lower() != 'off'
     settle_enabled = terminal_settled.serving(uid)
     skip_unchanged = skip_unchanged_writes_enabled()
-    written_only = key == 'builder' and experiment(TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY, uid)
     photo_marker = new_row_photo_marker_enabled()
     written_rows, skipped_rows = set(), set()
     stopped = set()  # Only committed batches. The final transaction verifies their targets again.
@@ -2977,8 +2974,8 @@ def commit_projection(
             conflict = Conflict('source_changed')
             conflict.deleted_sources = deleted_sources
             raise conflict
-        if not written_only:
-            refuse_deleted([*(row['id'] for row in batch_rows), *patched, *deleting])
+        # Check every planned row before deciding which unchanged writes to skip.
+        refuse_deleted([*(row['id'] for row in batch_rows), *patched, *deleting])
         removed_parts = []
         if deleting:
             part_writes = sum(
@@ -3056,19 +3053,6 @@ def commit_projection(
                 and write_equality.or_write(write_equality.same_conversation, uid, observed[row['id']], row)
             )
 
-        # Experiment tombstone_check_written_rows: a planned row that is left unwritten (it equals what is
-        # stored) is not looked up among the tombstones. Decided once here, with every read still ahead of
-        # every write, and the loop below writes exactly the rows this decision did not skip.
-        unchanged = {}
-        if written_only:
-            parts = set()
-            for raw, prepared_row in zip(batch_rows, batch_prepared):
-                if not raw.get('deleted'):
-                    row, candidate = staged_row(prepared_row)
-                    unchanged[row['id']] = stored_already(row)
-                    if candidate is not None:
-                        parts.add(row['id'])  # its transcript parts are written even when the row is not
-            refuse_deleted([*(cid for cid, same in unchanged.items() if not same or cid in parts), *patched, *deleting])
         staged['omitted'] = omitted
         excluded = stopped | omitted
         live = [dict(row) for row in rows if row['id'] not in excluded] if excluded else rows
@@ -3088,7 +3072,6 @@ def commit_projection(
                     prepared_row = prepare(raw)
                     if transcript_multipart.STAGED_FIELD not in prepared_row:
                         filter_processing_write(tx, user, prepared_row)
-                    unchanged.pop(cid, None)
                 reprepared.append(prepared_row)
             batch_prepared = reprepared
         staged['visibility'] = {row['id']: row.get('home_hidden') for row in live if row['id'] in visibility_changed}
@@ -3147,7 +3130,7 @@ def commit_projection(
                     # A digest names immutable encoded bytes. Repeating the same
                     # write can safely reuse a part from an earlier revision.
                     tx.set(parts_ref.document(part_id), {'blob': payload})
-            if unchanged[cid] if cid in unchanged else stored_already(row):
+            if stored_already(row):
                 skipped_ids.add(cid)
                 continue
             # Every staged row, after its stamps and lineage, within Firestore's hard limits before it is sent.
@@ -3246,6 +3229,7 @@ def commit_projection(
                     update.update(
                         _source_quarantine_patch(recording, observed[rid], update['claims'], rows_by_id, existing)
                     )
+                omit_unchanged_conversation_authority(update, observed[rid])
                 conversation_headroom.make_space(tx, coll.document(rid), uid, observed[rid], update, lane=key)
                 staged['recordings'][rid] = (observed[rid], update)
                 stood_aside += guard_patch(observed[rid], update, f'users/{uid}/conversations/{rid}')
@@ -3274,9 +3258,8 @@ def commit_projection(
             update = {
                 **hold_patch,
                 'claims': claims,
-                # A backfill conversion hides its donor as a recording in the first batch; until the
-                # final batch commits, it keeps a durable obligation so an interrupted run is rebuilt
-                # by the ordinary builder (backfill's loader skips recordings).
+                # Backfill hides donors as recordings. Keep them pending until the final batch
+                # so the ordinary builder can recover an interrupted conversion.
                 'v3_pending': (
                     rid in wakes
                     if final and clear_pending
@@ -3303,9 +3286,8 @@ def commit_projection(
                 # claims: it never arms or cancels an audio purge, so undo can restore every row it touched.
                 update = {'claims': claims}
             elif recording.get(SIZE_HELD):
-                # Held for size (freeze_size_held): the plan saw only its claimed lines, so it cannot say the
-                # recording is done. It stays owed with its stored pending and purge fields, and its claims change
-                # only as the rows it already feeds change. Unchanged claims write nothing to the full document.
+                # Held for size: only claimed lines were loaded. Preserve pending and purge state
+                # and write only changed claims for the rows this recording already feeds.
                 update = {'claims': claims}
             if stopped_ids and not recording.get(SIZE_HELD):
                 # Preserve custody. Only living windows may replace their own claims.
@@ -3316,13 +3298,13 @@ def commit_projection(
                     update['v3_target_deleted'] = stopped_ids
             elif not recording.get('_v3_rederive_live'):
                 update.update(_source_quarantine_patch(recording, observed.get(rid), claims, rows_by_id, existing))
+            omit_unchanged_conversation_authority(update, observed[rid])
             conversation_headroom.make_space(tx, coll.document(rid), uid, observed[rid], update, lane=key)
             staged['recordings'][rid] = (observed.get(rid) or {}, update)
             stood_aside += guard_patch(observed[rid], update, f'users/{uid}/conversations/{rid}')
             update_if_changed(coll.document(rid), observed[rid], update)
         if stood_aside:
-            # Sources Firestore already stores over the size estimate (#27655): their claim updates go to
-            # Firestore to judge instead of parking the owner on the estimate. Counted per attempt.
+            # Let Firestore judge claim updates on sources over the estimate (#27655). Count per attempt.
             record_fallback(
                 component='conversations_v3',
                 from_mode='size_estimate',

@@ -55,6 +55,20 @@ def empty(**overrides):
     return row
 
 
+def test_a_receipt_replaces_the_marker_of_a_recording_closed_without_audio():
+    # Late audio reopened a recording that workerd had closed with the boolean marker.
+    row = empty()
+    receipt = row['record_transcription_empty']
+    row['record_transcription_empty'] = True
+    span = {
+        'start': receipt['spans'][0]['start'],
+        'end': receipt['spans'][0]['end'],
+        'terminal_empty_outcome': 'silence',
+    }
+    empty_transcription.stamp(row, row, span)
+    assert row['record_transcription_empty'] == receipt and empty_transcription.terminal(row)
+
+
 def old_awaiting(row):
     """b78ea0112d82 home_member_fallback.dart:43-55, list/detail optional fields omitted."""
     return (

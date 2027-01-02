@@ -10,6 +10,7 @@ import (
 )
 
 func TestVendorSettlementKeepsPointWordsWithoutAddingVoiceTime(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	store, _, _, q := openSessionHTTPTestStores(t)
 	store.KeepStagedAudio = true

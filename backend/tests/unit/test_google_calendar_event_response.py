@@ -25,6 +25,7 @@ async def events_client(monkeypatch):
     integration = {'connected': True, 'access_token': 'old-token', 'refresh_token': 'test-refresh-token'}
     monkeypatch.setattr(google_calendar.users_db, 'get_integration', Mock(return_value=integration))
     monkeypatch.setattr(google_calendar.users_db, 'set_integration', Mock())
+    monkeypatch.setattr(google_calendar.users_db, 'update_integration_tokens', Mock(return_value=True))
     monkeypatch.setattr(calendar_tools, 'read_ids', AsyncMock(return_value=['primary']))
     monkeypatch.setenv('GOOGLE_CLIENT_ID', 'test-client-id')
     monkeypatch.setenv('GOOGLE_CLIENT_SECRET', 'test-client-secret')

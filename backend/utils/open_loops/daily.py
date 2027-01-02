@@ -54,6 +54,7 @@ import database.daily_summaries as daily_summaries_db
 import database.open_loops as open_loops_db
 from utils.action_item_visibility import TASK_SOURCE_FIELDS, visible_action_items
 from utils.conversations.factory import deserialize_conversations
+from utils.conversations import generation_disclosure
 from utils.conversations.media_consumers import eligible_conversations
 from utils.conversations.render import conversations_to_string
 from utils.llm.clients import get_llm
@@ -435,7 +436,7 @@ def run_daily_pass(
     rows = (
         conversations_db.get_conversations(uid, start_date=start_utc, end_date=end_utc, date_field='started_at') or []
     )
-    rows = eligible_day_rows(uid, rows)
+    rows = eligible_day_rows(uid, generation_disclosure.context(uid, rows))
     extraction_entries = day_extractions(uid, rows)
 
     loops = open_loops_db.get_loops(uid, firestore_client=firestore_client)

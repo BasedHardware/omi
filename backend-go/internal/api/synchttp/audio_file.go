@@ -298,7 +298,7 @@ func OriginalBlocked(row fields) bool {
 	if mixedAudio(row) || row["pre_pairing_quarantined"] == true || row["home_hidden_reason"] == "pre_account_untrusted_capture" || ruleDiscard(row) || row["status"] == "failed" || row["status"] == "merging" {
 		return true
 	}
-	for _, key := range []string{"merge_job_id", "deleted", "deleted_spans", "v3_backfill_deleted_copies", "is_locked", "discarded", "v3_audio_purge_pending", "record_audio_removal_pending", "v3_claims_transferred_to", "sync_merged_into", "dream_duplicate_of"} {
+	for _, key := range []string{"merge_job_id", "deleted", "deleted_spans", "send_blocked_spans", "v3_backfill_deleted_copies", "is_locked", "discarded", "v3_audio_purge_pending", "record_audio_removal_pending", "v3_claims_transferred_to", "sync_merged_into", "dream_duplicate_of"} {
 		if heldOrigin(row[key]) {
 			return true
 		}

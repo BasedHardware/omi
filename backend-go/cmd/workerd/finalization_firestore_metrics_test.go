@@ -7,6 +7,7 @@ import (
 )
 
 func TestFinalizationFirestoreCountEstimateIsSeparate(t *testing.T) {
+	t.Parallel()
 	registry := prometheus.NewRegistry()
 	accounting := newFinalizationFirestoreAccounting(registry)
 	if accounting.ReadEstimate == nil {

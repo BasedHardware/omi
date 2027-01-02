@@ -69,6 +69,7 @@ func (f *recordFixture) markRetained(id string) {
 }
 
 func TestRetentionSeedCarriesOldWorkerRecordingToSummary(t *testing.T) {
+	t.Parallel()
 	f := admitAsOldWorker(t)
 	ctx := t.Context()
 	before := f.traceR.Load()
@@ -115,6 +116,7 @@ func TestRetentionSeedCarriesOldWorkerRecordingToSummary(t *testing.T) {
 }
 
 func TestRetentionSeedKeepsRetainedRecordingBlocked(t *testing.T) {
+	t.Parallel()
 	f := admitAsOldWorker(t)
 	f.markRetained("recording")
 	f.seedPass()
@@ -134,6 +136,7 @@ func TestRetentionSeedKeepsRetainedRecordingBlocked(t *testing.T) {
 // Missing and deleted conversations sort first and get no row. They do not
 // hold back the next recording and are not read again on the next pass.
 func TestRetentionSeedRefusesMissingAndDeletedConversations(t *testing.T) {
+	t.Parallel()
 	f := admitAsOldWorker(t)
 	ctx := t.Context()
 	if _, err := f.db.Raw.Doc("users/"+f.uid+"/conversations/deleted").Set(ctx, map[string]any{"deleted": true}); err != nil {
@@ -158,6 +161,7 @@ func TestRetentionSeedRefusesMissingAndDeletedConversations(t *testing.T) {
 }
 
 func TestRetentionSeedLosesToMarker(t *testing.T) {
+	t.Parallel()
 	f := admitAsOldWorker(t)
 	ctx := t.Context()
 	snap, err := f.db.Raw.Doc("users/" + f.uid + "/conversations/recording").Get(ctx)
@@ -180,6 +184,7 @@ func TestRetentionSeedLosesToMarker(t *testing.T) {
 }
 
 func TestRetentionSeedConcurrentPassesCreateOneRow(t *testing.T) {
+	t.Parallel()
 	f := admitAsOldWorker(t)
 	id := f.sidOf(t)
 	seeds := make([]sessionstore.RetentionSeed, 4)
@@ -213,6 +218,7 @@ func (f *recordFixture) sidOf(t *testing.T) string {
 }
 
 func TestRetentionSeedLosesToPurge(t *testing.T) {
+	t.Parallel()
 	f := admitAsOldWorker(t)
 	if err := f.privacy.EnqueueConversation(t.Context(), f.uid, "recording"); err != nil {
 		t.Fatal(err)
@@ -227,6 +233,7 @@ func TestRetentionSeedLosesToPurge(t *testing.T) {
 // The newest recording comes first, so one that just finished does not wait
 // behind an old backlog. The cursor continues with the older ones.
 func TestUnseededRecordingsNewestFirst(t *testing.T) {
+	t.Parallel()
 	f := admitAsOldWorker(t)
 	ctx := t.Context()
 	if _, err := f.pool.Exec(ctx, `INSERT INTO sessions

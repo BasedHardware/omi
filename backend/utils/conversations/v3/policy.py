@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from config import historical_tier
 from config.recorded_time_tolerances import CONTINUE_GAP_SECONDS
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from utils.batch_pipeline import empty_transcription
 from utils.conversations.fragment_visibility import BATCH_RECORD_OWNERS
 from utils.conversations.v3 import OWNER_DELETED
 from utils.conversations.v3.finish_stamp import FINISH_STAMP_FIELD
@@ -439,7 +440,8 @@ def awaiting_batch_transcript(row):
     """A sealed batch recording whose transcript has not landed: its audio may hold speech.
 
     The batch projection receipt (``record_projection_revision``) marks a landed transcript, empty or
-    not; a provisional (fast-finish) transcript shows as segments. Failure receipts end the wait.
+    not; a provisional (fast-finish) transcript shows as segments. Failure receipts end the wait, and so
+    does a recording closed without any audio (``empty_transcription.no_audio``).
     """
     return bool(
         flag(row, 'recording')
@@ -448,6 +450,7 @@ def awaiting_batch_transcript(row):
         and not field(row, 'record_projection_revision')
         and not field(row, 'transcript_segments')
         and not transcription_failed(row)
+        and not empty_transcription.no_audio({key: field(row, key) for key in empty_transcription.NO_AUDIO_FIELDS})
         and not any(field(row, key) for key in ('deleted', 'discarded', 'sync_merged_into'))
         and field(row, 'data_protection_level') != 'private'
     )

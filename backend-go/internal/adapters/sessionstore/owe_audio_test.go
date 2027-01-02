@@ -6,6 +6,7 @@ import (
 )
 
 func TestOweAudioPlanAndSplit(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	ctx := t.Context()
 	c, err := s.pool.Acquire(ctx)
@@ -32,9 +33,24 @@ func TestOweAudioPlanAndSplit(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := AudioRepair{Conn: conn}
-	for _, undo := range []bool{false, true} {
-		if err = a.CheckPlans(ctx, !undo, undo, func(p AudioPlanCheck) error { t.Logf("%+v", p); return nil }); err != nil {
+	// PostgreSQL may use either age index. The covering one is enough once a later release drops the old one.
+	for _, drop := range []string{"", "DROP INDEX session_audio_age"} {
+		if _, err = conn.Exec(ctx, drop); err != nil {
 			t.Fatal(err)
+		}
+		for _, undo := range []bool{false, true} {
+			var index string
+			if err = a.CheckPlans(ctx, !undo, undo, func(p AudioPlanCheck) error {
+				if p.Step == "inventory" {
+					index = p.Index
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if !undo && !isAudioAge(index) || !undo && drop != "" && index != "session_audio_age_cover" {
+				t.Fatalf("after %q the inventory reads %q", drop, index)
+			}
 		}
 	}
 	now := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
@@ -56,7 +72,7 @@ func TestOweAudioPlanAndSplit(t *testing.T) {
 	if err = a.Read(ctx, now, time.Time{}, time.Minute, false); err == nil || a.Report.Total.Pieces != 0 || !a.Report.Next.Equal(edge) {
 		t.Fatal("unsplittable tie advanced checkpoint")
 	}
-	if _, err = conn.Exec(ctx, "DROP INDEX session_audio_age; DROP INDEX session_audio_retry"); err != nil {
+	if _, err = conn.Exec(ctx, "DROP INDEX session_audio_age_cover; DROP INDEX session_audio_retry"); err != nil {
 		t.Fatal(err)
 	}
 	for _, undo := range []bool{false, true} {
@@ -67,6 +83,7 @@ func TestOweAudioPlanAndSplit(t *testing.T) {
 }
 
 func TestOweAudioCutover(t *testing.T) {
+	t.Parallel()
 	day := 24 * time.Hour
 	cut := time.Date(2027, 1, 11, 18, 0, 0, 0, time.UTC)
 	if !oldestAudio(cut.Add(-time.Second)).Equal(cut.Add(-14*day-time.Second)) || !oldestAudio(cut).Equal(cut.Add(-7*day)) {

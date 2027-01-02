@@ -3,6 +3,7 @@
 import logging
 import math
 import os
+import re
 from urllib.parse import urlsplit
 
 from config.policy.batch import cohort_bucket
@@ -221,3 +222,10 @@ def record_wal_route_enabled() -> bool:
 def declared_server_batch_native_record_enabled() -> bool:
     """Opt in to new declared Record claims. Existing claims settle independently."""
     return os.getenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED') == 'true'
+
+
+def record_parity_sample_percent() -> int:
+    """``shadow:N`` (1-100) on the same switch compares N% of recordings read-only. Only ``true`` can commit."""
+    raw = os.getenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', '')
+    match = re.fullmatch(r'shadow:([1-9][0-9]?|100)', raw)
+    return int(match[1]) if match else 0

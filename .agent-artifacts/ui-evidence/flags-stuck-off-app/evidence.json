@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-home-flags-unread-before.png",
+      "platform": "mobile-ios",
+      "description": "Home with the flags off, as an app that could not read them showed it: the ended row has a pen until its summary is stored.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-home-flags-unread-after.png",
+      "platform": "mobile-ios",
+      "description": "The same Home with this change and no flag answer: the ended row already shows its emoji.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

@@ -95,6 +95,7 @@ def test_disconnecting_gmail_deletes_the_google_grant(monkeypatch):
         deleted.append(app_key)
         return True
 
+    monkeypatch.setattr(integrations_router.users_db, 'get_integration', lambda *_: {})
     monkeypatch.setattr(integrations_router.users_db, 'delete_integration', fake_delete)
 
     integrations_router.delete_integration('gmail', uid='u1')

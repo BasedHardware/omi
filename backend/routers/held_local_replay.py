@@ -1,6 +1,6 @@
 """Owner-authenticated HTTP routes for local replay of allowance-held batch audio.
 
-Mounts ``GET /v2/sync-local-files/held-audio``, ``GET /v2/sync-local-files/held-audio/{segment_id}/audio``,
+Mounts ``GET /v2/sync-local-files/held-audio/{segment_id}/audio``
 and ``POST /v2/sync-local-files/held-audio/commit``. All routes require Firebase owner authentication,
 strictly enforce per-account isolation, preserve server bytes until transcript commit succeeds,
 and offload all Firestore/GCS work to bounded executors.
@@ -9,13 +9,11 @@ and offload all Firestore/GCS work to bounded executors.
 from __future__ import annotations
 
 import logging
-import re
 from datetime import datetime
 from time import monotonic
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from prometheus_client import Counter
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from database.batch_pipeline_shadow_hook import shadow_from_env
@@ -30,56 +28,17 @@ from utils.sync.held_local_replay import (
     HeldUnitValidationError,
     MAX_COMMIT_SEGMENTS,
     MAX_COMMIT_UNITS,
-    MAX_LIST_LIMIT,
     commit_held_local_transcript,
     fetch_held_unit_audio,
-    list_held_units,
 )
 from utils.sync.stage import InvalidSyncStage, current_stage
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-_HELD_FAILURES = Counter(
-    'omi_held_replay_failures_total', 'Best-effort phone replay failures since the previous manifest', ['reason']
-)
-
-# Fixed wire order. Pre-bind every label so no incoming value can select a series.
-_FAILURE_COUNTERS = (
-    _HELD_FAILURES.labels(reason='empty'),
-    _HELD_FAILURES.labels(reason='invalid'),
-    _HELD_FAILURES.labels(reason='quarantined'),
-    _HELD_FAILURES.labels(reason='interrupted'),
-)
-
-
-def _record_failures(raw: str | None) -> None:
-    # Reject the entire malformed sample without failing the manifest request.
-    if raw and re.fullmatch(r'[0-9]{1,4}(?:,[0-9]{1,4}){3}', raw):
-        for counter, count in zip(_FAILURE_COUNTERS, raw.split(',')):
-            if int(count):
-                counter.inc(int(count))
-
-
 held_replay_uid = auth.with_rate_limit(
     auth.get_current_user_uid_no_byok_validation, 'sync:held_local_replay', fail_closed=True
 )
-
-
-class HeldLocalUnit(BaseModel):
-    segment_id: str
-    capture_at: float
-    duration_seconds: float
-    source_role: str
-    record_origin: bool
-    target_conversation_id: str | None = None
-    job_id: str | None = None
-    language: str = 'en'
-
-
-class HeldLocalListResponse(BaseModel):
-    units: list[HeldLocalUnit]
-    next_cursor: str | None = None
 
 
 class HeldLocalSegmentInput(BaseModel):
@@ -133,10 +92,6 @@ def _artifacts(store: Any) -> Any:
     return artifacts_for(store)
 
 
-def _run_list(uid: str, namespace: str, cursor: str | None, limit: int) -> dict[str, Any]:
-    return list_held_units(uid, store=_store(namespace), cursor=cursor, limit=limit)
-
-
 def _run_download(uid: str, namespace: str, segment_id: str) -> bytes:
     started = monotonic()
     store = _store(namespace)
@@ -175,22 +130,6 @@ def _run_commit(uid: str, namespace: str, body: HeldLocalCommitRequest) -> HeldL
         home_visible=res.home_visible,
         segment_count=res.segment_count,
     )
-
-
-@router.get('/v2/sync-local-files/held-audio', response_model=HeldLocalListResponse, tags=['v2'])
-async def list_held_audio_endpoint(
-    request: Request,
-    cursor: str | None = Query(default=None),
-    limit: int = Query(default=50, ge=1, le=MAX_LIST_LIMIT),
-    uid: str = Depends(held_replay_uid),
-):
-    namespace = _namespace()
-    if cursor is None:
-        _record_failures(request.headers.get('X-Omi-Held-Failures'))
-    try:
-        return await run_blocking(db_executor, _run_list, uid, namespace, cursor, limit)
-    except HeldUnitValidationError as error:
-        raise HTTPException(status_code=400, detail=error.code) from error
 
 
 @router.get(

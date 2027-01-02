@@ -1,11 +1,44 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
+
+import 'package:omi/services/capture/capture_controller.dart';
+import 'package:omi/services/capture/end_checkpoint.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/sockets/pure_socket.dart';
 import 'package:omi/services/sockets/transcription_service.dart';
+
+class _ThrowingSink implements WebSocketSink {
+  _ThrowingSink(this.failAt);
+  final int failAt;
+  int attempts = 0;
+  bool closed = false;
+
+  @override
+  void add(dynamic data) {
+    if (++attempts == failAt) throw StateError('closed');
+  }
+
+  @override
+  Future<void> close([int? closeCode, String? closeReason]) async {
+    closed = true;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Channel implements WebSocketChannel {
+  _Channel(int failAt) : sink = _ThrowingSink(failAt);
+  @override
+  final _ThrowingSink sink;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 class _FakeSocket implements IPureSocket {
   @override
@@ -48,10 +81,51 @@ class _FakeSocket implements IPureSocket {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  TranscriptSegmentSocketService serviceFor(_FakeSocket socket) =>
+  TranscriptSegmentSocketService serviceFor(IPureSocket socket) =>
       TranscriptSegmentSocketService.withSocket(16000, BleAudioCodec.opus, 'en', socket);
 
   group('TranscriptSegmentSocketService binary byte counting', () {
+    for (final failAt in [1, 2]) {
+      test('a closed sink on evidence write $failAt retires the socket without counting audio', () {
+        final channel = _Channel(failAt);
+        final service = serviceFor(PureSocket('ws://localhost')..attachChannelForTesting(channel));
+        service.sendEvidenceFrame(WalFrame(
+          payload: [1, 2, 3],
+          syncKey: FrameSyncKey([1]),
+          captureRoot: '12345678-1234-4234-8234-123456789abc',
+          sourceFramePosition: 7,
+          sourceClockEpoch: 2,
+        ));
+        expect(channel.sink.attempts, failAt);
+        expect(channel.sink.closed, isTrue);
+        expect(service.state, SocketServiceState.disconnected);
+        expect(service.binaryAudioBytesSent, 0);
+      });
+    }
+
+    test('ordinary audio, text and initial client state tolerate a closed sink', () async {
+      TranscriptSegmentSocketService closedSink() =>
+          serviceFor(PureSocket('ws://localhost')..attachChannelForTesting(_Channel(1)));
+      final audio = closedSink();
+      await audio.send(<int>[1, 2]);
+      expect(audio.binaryAudioBytesSent, 0);
+      expect(audio.state, SocketServiceState.disconnected);
+      final text = closedSink();
+      await text.sendText('control');
+      expect(text.state, SocketServiceState.disconnected);
+      final client = closedSink();
+      client.onConnected();
+      expect(client.state, SocketServiceState.disconnected);
+    });
+
+    test('End stays pending when the live write fails and confirms an accepted write', () {
+      final service = serviceFor(PureSocket('ws://localhost')..attachChannelForTesting(_Channel(1)));
+      final end = EndCheckpoint(endedAt: DateTime.utc(2027), targetPacket: 3);
+      expect(CaptureController.sendEndCheckpoint(service, end, EndLane.pending), EndLane.pending);
+      expect(service.state, SocketServiceState.disconnected);
+      expect(CaptureController.sendEndCheckpoint(serviceFor(_FakeSocket()), end, EndLane.pending), EndLane.live);
+    });
+
     test('counts List<int> frames sent while connected', () async {
       final socket = _FakeSocket();
       final service = serviceFor(socket);

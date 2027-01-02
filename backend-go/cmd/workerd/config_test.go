@@ -247,6 +247,7 @@ func TestPostFenceStallCannotBeSetOutsideTheDevProject(t *testing.T) {
 }
 
 func TestRecordingKillSwitches(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		shadow, coldline, seal        string
 		observe, copyAudio, sealAudio bool

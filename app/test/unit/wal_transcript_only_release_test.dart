@@ -281,7 +281,7 @@ void main() {
     });
   }
 
-  for (final receipt in ['conversation_deleted', 'unproved', 'missing']) {
+  for (final receipt in ['conversation_deleted', 'unproved', 'missing', 'future']) {
     test('empty completed job resolves local file for $receipt', () async {
       newInstall();
       final ledger = LocalWalSyncImpl(CustodyListener(),
@@ -293,7 +293,7 @@ void main() {
                 'status': 'completed',
                 'total_files': 1,
                 if (receipt == 'conversation_deleted') 'reason_code': receipt,
-                if (receipt == 'unproved') 'audio_disposition': receipt,
+                if (receipt == 'unproved' || receipt == 'future') 'audio_disposition': receipt,
                 'result': {'new_memories': [], 'updated_memories': []},
               })));
       await ledger.loadForOnDeviceWorker();
@@ -304,7 +304,8 @@ void main() {
       ledger.testWals = [wal];
       await ledger.reconcileUploadedWals();
       expect(fileOf(wal).existsSync(), isTrue);
-      expect(wal.status, WalStatus.synced);
+      // An unknown value is no receipt: the file also stays queued for a fresh upload.
+      expect(wal.status, receipt == 'future' ? WalStatus.miss : WalStatus.synced);
       expect(wal.audioEvidence, isNull);
     });
   }

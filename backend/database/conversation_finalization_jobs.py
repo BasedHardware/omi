@@ -481,7 +481,12 @@ def recovery_admission_refusal(
     if conversation.get(TERMINAL_NO_DERIVED_EFFECTS_FIELD) and not closed_batch:
         return 'terminal_no_derived'
     source = getattr(conversation.get('source'), 'value', conversation.get('source'))
-    if source != 'omi' and not (source == 'phone' and (closed_batch or quiet_finalization_enabled())):
+    # Only a quiet check stamps the timeout, so older desktop rows stay out of the self-heal sweeps.
+    quiet_desktop = source == 'desktop' and conversation.get('listen_quiet_timeout_seconds') is not None
+    if source != 'omi' and not (
+        (source == 'phone' and (closed_batch or quiet_finalization_enabled()))
+        or (quiet_desktop and quiet_finalization_enabled())
+    ):
         return 'source'
     if structured_has_protected_content(conversation.get('structured'), conversation.get('user_title')) and not (
         (closed_batch and server_batch.has_audio(conversation))

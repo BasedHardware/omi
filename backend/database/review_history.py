@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from google.api_core.exceptions import Aborted, FailedPrecondition, NotFound
 from google.cloud import firestore
 
+from database._client import transactional
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database.go_conversation_purge import ERASED_WITH, MAX_MERGE_HOPS, UNLISTED
 from database import legal_holds, review_history_budget, review_store, rpc_deadline
@@ -111,7 +112,7 @@ def _page_owners(client, user, owners, keys, remaining, take):
     return claimed, undecided.union(pending)
 
 
-@firestore.transactional
+@transactional
 def _clear_page(transaction, client, uid, pending, job, transfers):
     kind = 'explicit_memory_deletion'
     token = legal_holds.current_destructive_operation_token(uid, kind=kind)

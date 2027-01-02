@@ -431,3 +431,20 @@ def test_top_promotion_uses_deterministic_merged_first_item(monkeypatch):
     )
 
     assert router.promote_staged_task(uid='user-1')['promoted_task']['id'] == 'first'
+
+
+def test_locked_staged_task_teasers_match_action_items_for_legacy_deduplication(monkeypatch):
+    monkeypatch.setattr(router, 'load_compatibility_candidates', lambda *args: [])
+    rows = [
+        {'id': 'long', 'is_locked': True, 'description': 'a' * 70 + 'hidden'},
+        {'id': 'exact', 'is_locked': True, 'description': 'b' * 70},
+        {'id': 'open', 'description': 'c' * 70 + 'visible'},
+    ]
+    monkeypatch.setattr(staged_tasks_db, 'get_active_staged_tasks_for_compatibility', lambda uid: rows)
+
+    response = router.get_staged_tasks(uid='owner', limit=10, offset=0)
+    assert {item['id']: item['description'] for item in response['items']} == {
+        'long': 'a' * 70 + '...',
+        'exact': 'b' * 70,
+        'open': 'c' * 70 + 'visible',
+    }

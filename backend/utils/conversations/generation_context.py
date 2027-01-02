@@ -17,10 +17,7 @@ def released(uid, ids, *, tasks, fields, budget=None):
     if len(ids) >= 10 and budget is None:
         try:
             blocked = flagged(uid, client=client, tasks=tasks)
-            if blocked is not None and not any(
-                recording_intervals.probe(uid, field, 2.0, client=client, limit=1)
-                for field in recording_intervals.PROBE_FIELDS
-            ):
+            if blocked is not None and not recording_intervals.has_cuts(uid, client):
                 return set(ids) - blocked, []
         except recording_intervals.READ_ERRORS:
             outage = True

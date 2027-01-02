@@ -13,12 +13,14 @@ import (
 )
 
 func TestAppPersonasPython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "app-personas"), func(_ *testing.T, e env) apix.Unit {
 		return appscatalog.PersonaUnit(appsstore.New(e.Docs, e.Redis, e.Clock))
 	})
 }
 
 func TestAppKeysPython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "app-keys"), func(_ *testing.T, e env) apix.Unit {
 		var entropy [26]byte
 		for i := range entropy {
@@ -28,19 +30,20 @@ func TestAppKeysPython(t *testing.T) {
 	})
 }
 func TestAppRemovalPython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "app-removal"), func(_ *testing.T, e env) apix.Unit {
 		return appscatalog.RemovalUnit(appsstore.New(e.Docs, e.Redis, e.Clock))
 	})
 }
 
-func reserveCatalogKeys(t *testing.T, db *redisx.Client) []string {
-	t.Helper()
+func catalogKeys() []string {
 	keys := []string{"cache:public_approved_apps:v3:zlib"}
 	for _, name := range []string{"get_public_approved_apps_data:v2", "get_popular_apps_data:v2"} {
 		keys = append(keys, "cache:"+base64.StdEncoding.EncodeToString([]byte(name)))
 	}
-	return reserveAppKeys(t, db, keys)
+	return keys
 }
+
 func reserveAppKeys(t *testing.T, db *redisx.Client, keys []string) []string {
 	t.Helper()
 	exists, err := db.Do(t.Context(), append([]string{"EXISTS"}, keys...)...)

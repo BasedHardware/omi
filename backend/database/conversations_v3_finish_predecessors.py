@@ -29,6 +29,11 @@ FINISH_PREDECESSOR_FIELDS = [
     'record_projection_revision',
     'record_upload_failed',
     'record_sealed_at',
+    # empty_transcription.no_audio
+    'record_transcription_empty',
+    'record_audio_closed',
+    'record_upload_sessions',
+    'record_audio_partial',
     'finalization_status',
     'external_data.recording_origin_id',
     'external_data.recording_session_id',

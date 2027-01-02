@@ -1543,7 +1543,7 @@
     "@searchingForDevices": {
         "description": "Status text while scanning for Bluetooth devices"
     },
-    "devicesFoundNearby": "{count} {count, plural, =1{DEVICE} other{DEVICES}} FOUND NEARBY",
+    "devicesFoundNearby": "{count} {count, plural, =1{சாதனம்} other{சாதனங்கள்}} அருகில் உள்ளன",
     "@devicesFoundNearby": {
         "placeholders": {
             "count": {
@@ -1551,7 +1551,7 @@
             }
         }
     },
-    "pairingSuccessful": "ஜோடியாக்கம் வெற்றிகரமாக முடிந்துவிட்டது",
+    "pairingSuccessful": "இணைக்கப்பட்டீர்கள்!",
     "errorConnectingAppleWatch": "Apple Watch க்கு இணைக்கப் பிழை: {error}",
     "@errorConnectingAppleWatch": {
         "placeholders": {
@@ -1592,7 +1592,7 @@
     "@backgroundActivity": {
         "description": "Title for background activity permission"
     },
-    "backgroundActivityDesc": "திரை அணைந்திருந்தாலும் அல்லது ஆப்ஸ் மாற்றினாலும் Omi தொடர்ந்து பதிவு செய்ய.",
+    "backgroundActivityDesc": "திரை அணைந்திருக்கும்போது அல்லது நீங்கள் வேறு ஆப் பயன்படுத்தும்போது Omi பதிவு செய்வதைத் தொடரலாம்.",
     "@backgroundActivityDesc": {
         "description": "Description for background activity permission"
     },
@@ -1731,7 +1731,7 @@
     "@enterYourName": {
         "description": "Hint text for name input field"
     },
-    "speakTranscribeSummarize": "பேசவும். தட்டச்சு. சுருக்கியுங்கள்.",
+    "speakTranscribeSummarize": "நீங்கள் பேசுங்கள். Omi குறிப்புகள் எடுக்கும்.",
     "@speakTranscribeSummarize": {
         "description": "Tagline or slogan on the welcome/auth screen"
     },
@@ -1763,23 +1763,23 @@
     "@appleWatchSetup": {
         "description": "Title for Apple Watch setup page"
     },
-    "permissionRequestedExclaim": "அனுமதி கோரப்பட்டுள்ளது!",
+    "permissionRequestedExclaim": "உங்கள் Apple Watch-க்குத் திரும்பவும்",
     "@permissionRequestedExclaim": {
         "description": "Title when permission has been requested"
     },
-    "microphonePermission": "மைக்ரோபோன் அனுமதி",
+    "microphonePermission": "Omi உங்களைக் கேட்க அனுமதியுங்கள்",
     "@microphonePermission": {
         "description": "Title for microphone permission section"
     },
-    "permissionGrantedNow": "அனுமதி வழங்கப்பட்டுள்ளது! இப்போது:\n\nஉங்கள் கடிகாரத்தில் Omi பயன்பாட்டை திறந்து கீழே \"தொடரவும்\" ஐ தட்டவும்",
+    "permissionGrantedNow": "உங்கள் Apple Watch-இல் Omi-ஐத் திறந்து, பிறகு இங்கே தொடரவும் என்பதைத் தட்டவும்.",
     "@permissionGrantedNow": {
         "description": "Instructions after permission is granted"
     },
-    "needMicrophonePermission": "நங்கள் மைக்ரோபோன் அனுமதி தேவை.\n\n1. \"அனுமதி வழங்குங்கள்\" தட்டவும்\n2. உங்கள் iPhone இல் அனுமதி அளிக்கவும்\n3. கடிகார பயன்பாடு மூடும்\n4. மீண்டும் திறந்து \"தொடரவும்\" ஐ தட்டவும்",
+    "needMicrophonePermission": "உரையாடல்களைப் பதிவு செய்ய Omi-க்கு மைக்ரோஃபோன் அணுகல் தேவை. தொடரவும் என்பதைத் தட்டவும், பிறகு உங்கள் iPhone-இல் அணுகலை அனுமதிக்க வேண்டுமா என்று தேர்ந்தெடுங்கள். Omi உங்கள் வாட்சில் மூடப்பட்டால், அதை மீண்டும் திறக்கவும்.",
     "@needMicrophonePermission": {
         "description": "Instructions for granting microphone permission"
     },
-    "grantPermissionButton": "அனுமதி வழங்குங்கள்",
+    "grantPermissionButton": "தொடரவும்",
     "@grantPermissionButton": {
         "description": "Button to request permission"
     },
@@ -1787,7 +1787,7 @@
     "@needHelp": {
         "description": "Link to help dialog"
     },
-    "troubleshootingSteps": "சிக்கலைத் தீர்க்க:\n\n1. Omi உங்கள் கடிகாரத்தில் நிறுவப்பட்டுள்ளதை உறுதிசெய்யவும்\n2. உங்கள் கடிகாரத்தில் Omi பயன்பாட்டை திறக்கவும்\n3. அனுமதி பாப்அப்பைத் தேடவும்\n4. பணிக்குறிப்பு செய்யப்பட்டு \"அனுமதி\" ஐ தட்டவும்\n5. உங்கள் கடிகாரத்தில் பயன்பாடு மூடும் - மீண்டும் திறக்கவும்\n6. உங்கள் iPhone இல் திரும்பி \"தொடரவும்\" ஐ தட்டவும்",
+    "troubleshootingSteps": "உங்கள் வாட்சில் Omi-ஐ நிறுவித் திறக்கவும். பதிவு செய்ய விரும்பினால் மைக்ரோஃபோன் அணுகலை அனுமதிக்கவும். ஆப் மூடப்பட்டால் அதை மீண்டும் திறக்கவும். பிறகு உங்கள் iPhone-இல் தொடரவும் என்பதைத் தட்டவும்.",
     "@troubleshootingSteps": {
         "description": "Troubleshooting instructions for watch setup"
     },
@@ -1798,11 +1798,11 @@
     "@recordingStartedSuccessfully": {
         "description": "Success message"
     },
-    "permissionNotGrantedYet": "அனுமதி இன்னும் வழங்கப்படவில்லை. உங்கள் கடிகாரத்தில் மைக்ரோபோன் அணுகல் அனுமதி செய்தீர்கள் என்பதை உறுதிசெய்து மீண்டும் திறந்துவிட்டீர்கள்.",
+    "permissionNotGrantedYet": "Omi-க்கு இன்னும் மைக்ரோஃபோன் அணுகல் தேவை. உங்கள் அமைப்புகளைச் சரிபார்த்து, பிறகு உங்கள் வாட்சில் Omi-ஐ மீண்டும் திறக்கவும்.",
     "@permissionNotGrantedYet": {
         "description": "Error message when permission is missing"
     },
-    "errorRequestingPermission": "அனுமதி கோரும்போது பிழை: {error}",
+    "errorRequestingPermission": "மைக்ரோஃபோன் அணுகலைக் கோர முடியவில்லை. மீண்டும் முயலுங்கள்.",
     "@errorRequestingPermission": {
         "description": "Error message for permission request failure",
         "placeholders": {
@@ -1811,7 +1811,7 @@
             }
         }
     },
-    "errorStartingRecording": "பதிவைத் தொடங்கும்போது பிழை: {error}",
+    "errorStartingRecording": "உங்கள் Apple Watch இணைப்பைச் சரிபார்க்க முடியவில்லை. மீண்டும் முயலுங்கள்.",
     "@errorStartingRecording": {
         "description": "Error message for recording start failure",
         "placeholders": {
@@ -1824,7 +1824,7 @@
     "@selectPrimaryLanguage": {
         "description": "Title for language selection dialog"
     },
-    "languageBenefits": "இந்த மொழியை எழுத்தாக்கம், சுருக்கங்கள் மற்றும் நினைவுகளுக்கு Omi பயன்படுத்துகிறது.",
+    "languageBenefits": "நீங்கள் சொல்வதை Omi எழுதி, இந்த மொழியில் சுருக்கங்களையும் நினைவுகளையும் உருவாக்கும்.",
     "@languageBenefits": {
         "description": "Explanation of why language selection matters"
     },
@@ -5829,7 +5829,7 @@
     "@iveInstalledAndOpenedTheApp": {
         "description": "Button text confirming user has installed and opened the app"
     },
-    "unableToOpenWatchApp": "Apple Watch பயன்பாட்டைத் திறக்க முடியவில்லை. உங்கள் Apple Watch இல் Watch பயன்பாட்டை கைமுறையாக திறந்து \"Available Apps\" பிரிவிலிருந்து Omi ஐ நிறுவவும்.",
+    "unableToOpenWatchApp": "உங்கள் iPhone-இல் Watch ஆப்பைத் திறக்கவும். கிடைக்கும் ஆப்களில் Omi-ஐக் கண்டறிந்து நிறுவு என்பதைத் தட்டவும்.",
     "@unableToOpenWatchApp": {
         "description": "Error message when Watch app cannot be opened automatically"
     },
@@ -5837,7 +5837,7 @@
     "@appleWatchConnectedSuccessfully": {
         "description": "Success message when Apple Watch connects"
     },
-    "appleWatchNotReachable": "Apple Watch இன்னும் அடையாளவாக இல்லை. Omi பயன்பாடு உங்கள் கடிகாரத்தில் திறந்திருக்கிறதா என்பதை உறுதிப்படுத்தவும்।",
+    "appleWatchNotReachable": "உங்கள் Apple Watch-உடன் இணைக்க முடியவில்லை. உங்கள் வாட்சில் Omi-ஐத் திறந்து மீண்டும் முயலுங்கள்.",
     "@appleWatchNotReachable": {
         "description": "Error message when Apple Watch is not reachable"
     },
@@ -10325,7 +10325,7 @@
     "deviceTutorial": "Omi ஐ எவ்வாறு பயன்படுத்துவது",
     "deviceOnboardingAskQuestionTitle": "Omi-யிடம் ஒரு கேள்வி கேளுங்கள்",
     "deviceOnboardingAskQuestionSubtitle": "பொத்தானை ஒருமுறை அழுத்தி, உங்கள் கேள்வியைச் சொல்லி, முடிந்ததும் மீண்டும் அழுத்துங்கள்",
-    "deviceOnboardingProcessingQuestion": "உங்கள் கேள்வி செயலாக்கப்படுகிறது…",
+    "deviceOnboardingProcessingQuestion": "சிந்திக்கிறது…",
     "deviceOnboardingListening": "கேட்கிறது…",
     "deviceOnboardingTurnOffTitle": "அணைக்கவும்",
     "deviceOnboardingTurnOnTitle": "இயக்கவும்",
@@ -10339,7 +10339,7 @@
     "deviceRecordingAfterSetup": "அமைத்த பிறகு பதிவைத் தொடங்க Omi பொத்தானை இருமுறை அழுத்தவும்.",
     "deviceRecordingAutomatic": "எப்போதும் இயங்கும்",
     "deviceRecordingAutomaticHint": "Omi தானாகப் பதிவு செய்யும்.",
-    "deviceRecordingChoiceFailed": "பதிவின் நிலையை உறுதிப்படுத்த முடியவில்லை. இணைப்பைச் சரிபார்த்து மீண்டும் முயலவும்.",
+    "deviceRecordingChoiceFailed": "Omi பதிவு செய்கிறதா என்பதை உறுதிப்படுத்த முடியவில்லை. உங்கள் இணைப்பைச் சரிபார்த்து மீண்டும் முயலுங்கள்.",
     "deviceRecordingChoiceTitle": "Omi எப்போது பதிவு செய்ய வேண்டும்?",
     "deviceRecordingOnDemand": "தேவைப்படும்போது",
     "deviceRecordingOnDemandHint": "ஃபோன் இணைந்திருக்கும்போது, பதிவைத் தொடங்க அல்லது இடைநிறுத்த Omi பொத்தானை இருமுறை அழுத்தவும்.",
@@ -11091,7 +11091,7 @@
     "speakerLabelEarlierMatches": "{count, plural, =1{முந்தைய 1 உரையாடலில் கண்டறியப்பட்டது} other{முந்தைய {count} உரையாடல்களில் கண்டறியப்பட்டது}}",
     "speakerLabelText": "{part, select, likely{சாத்தியம்} soundsLike{{name} போல ஒலிக்கிறது} notPerson{{name} இல்லை} alsoTitle{இதுவும் {name} தானா?} alsoBody{முந்தைய உரையாடல்களில் Omi இதே குரலைக் கண்டறிந்தது.} confirmed{இந்த லேபிளை உறுதிப்படுத்தினீர்கள்} other{மதிப்பாய்வு}}",
     "speakerLabelTalkTime": "இந்தக் குரலின் {duration}",
-    "findDeviceNoneTitle": "Omi எதுவும் கிடைக்கவில்லை",
+    "findDeviceNoneTitle": "உங்கள் Omi-ஐக் கண்டறிய முடியவில்லை",
     "findDeviceNoneMessage": "அதை இயக்கி, உங்கள் ஃபோனுக்கு அருகில் வைத்திருங்கள்.",
     "startupFailedDetails": "விவரங்கள்",
     "couldNotLoadApiKeys": "API விசைகளை ஏற்ற முடியவில்லை.",
@@ -11409,7 +11409,7 @@
     "pairingBluetoothPermission": "Allow Bluetooth access for Omi in Settings, then try again.",
     "pairingNearbyPermission": "Allow Nearby devices access for Omi in Settings, then try again.",
     "pairingLocationPermission": "Allow location access for Omi in Settings so this phone can find your device, then try again.",
-    "pairingNotFoundOrDropped": "Couldn't reach your Omi. Make sure it's charged, close to your phone, and its light is blinking, then try again.",
+    "pairingNotFoundOrDropped": "உங்கள் Omi சார்ஜ் செய்யப்பட்டுள்ளதா, அதன் லைட் சிவப்பாக உள்ளதா எனச் சரிபார்க்கவும். அதை உங்கள் ஃபோனுக்கு அருகில் வைத்து மீண்டும் முயலுங்கள்.",
     "pairingBondRecovery": "Forget Omi in your phone’s Bluetooth settings, then try pairing again.",
     "pairingHowTo": "How to pair",
     "firstCaptureWatchInstructions": "Open Omi on your Apple Watch and tap Record. Allow microphone access if asked. Your capture will sync to Omi on this phone.",
@@ -11743,7 +11743,7 @@
     "trialUpsellRenewalTerms": "{days} நாட்களுக்குப் பிறகு, முன்பே ரத்து செய்யாவிட்டால் கீழே உள்ள விலையில் கட்டணத் திட்டம் தொடங்கும். அமைப்புகள் > திட்டம் & பயன்பாடு பகுதியில் ரத்து செய்யவும்.",
     "trialUpsellClaim": "{days} நாள் சோதனையைப் பெறுங்கள்",
     "settingsUpgradeTrialSubtitle": "{days} நாள் இலவச சோதனையைத் தொடங்குங்கள்",
-    "pairingPowerOnTitle": "உங்கள் Omi-ஐ ஆன் செய்யுங்கள்",
+    "pairingPowerOnTitle": "உங்கள் Omi-ஐ இயக்கவும்",
     "pairingPowerOnSubtitle": "பொத்தானை ஒருமுறை அழுத்தி, ஃபோனுக்கு அருகில் வைத்திருங்கள்.",
     "walkthroughBackgroundRecordingNote": "அவ்வளவுதான். Omi பின்னணியில் உங்கள் உரையாடல்களைப் பதிவு செய்து கொண்டே இருக்கும்.",
     "noThanks": "வேண்டாம், நன்றி",
@@ -12301,7 +12301,7 @@
     "pairingClosedCheckLight": "விளக்கு இல்லையா? இயக்க பொத்தானை ஒருமுறை அழுத்துங்கள்.",
     "pairingClosedCheckCharge": "இன்னும் விளக்கு இல்லையா? சில நிமிடங்கள் சார்ஜ் செய்யுங்கள்.",
     "pairingClosedCheckNear": "உங்கள் சாதனத்தை ஃபோனுக்கு அருகில் வைத்து மீண்டும் முயலுங்கள்.",
-    "pairingPickerClosed": "இணைத்தல் சாளரம் மூடப்பட்டது.",
+    "pairingPickerClosed": "எந்தச் சாதனமும் தேர்ந்தெடுக்கப்படவில்லை.",
     "syncCardNoNewRecordings": "ஒத்திசைக்க புதிய பதிவுகள் இல்லை",
     "localAudioKeepRecentConfirmTitle": "கடந்த 7 நாட்களை மட்டும் வைத்திருக்கவா?",
     "pairingSetupFailed": "அமைப்பை முடிக்க முடியவில்லை. சாதனத்தை ஃபோனுக்கு அருகில் வைத்து மீண்டும் முயற்சிக்கவும்.",
@@ -12334,7 +12334,7 @@
     "speakerClipStop": "கிளிப்பை நிறுத்து",
     "localAudioKeepAlwaysSubtitle": "ஒவ்வொரு பதிவும் இந்த ஃபோனில் இருக்கும்.",
     "firstMemoryTranscriptPlaceholder": "நீங்கள் பேசும்போது உங்கள் வார்த்தைகள் இங்கே தோன்றும்.",
-    "pairingPickerUnavailable": "இணைத்தல் சாளரத்தைத் திறக்க முடியவில்லை. சிறிது நேரத்தில் மீண்டும் முயற்சிக்கவும்.",
+    "pairingPickerUnavailable": "இணைப்பைத் தொடங்க முடியவில்லை. சற்று நேரத்தில் மீண்டும் முயலுங்கள்.",
     "pairingLookingForDevice": "உங்கள் சாதனத்தைத் தேடுகிறது…",
     "localAudioKeepRecentConfirmAction": "பழைய ஆடியோவை அகற்று",
     "firstMemoryMicrophoneNeeded": "உங்களைக் கேட்க Omi-க்கு மைக்ரோஃபோன் தேவை.",
@@ -12362,7 +12362,7 @@
     "pairingWakeStepClose": "அதை உங்கள் ஃபோனுக்கு அருகில் வைத்து, பிறகு தொடரவும் என்பதைத் தட்டவும்.",
     "pairingChooseDifferentDevice": "வேறு சாதனத்தைத் தேர்ந்தெடுக்கவும்",
     "pairingStillConnecting": "இன்னும் இணைக்கப்படுகிறது… அதன் விளக்கு சிவப்பாகவும், அது உங்கள் ஃபோனுக்கு மிக அருகிலும் இருப்பதை உறுதிப்படுத்தவும்.",
-    "pairingSwitchingDevice": "இந்தச் சாதனத்தை நிறுத்துகிறது…",
+    "pairingSwitchingDevice": "இந்த இணைப்பை முடிக்கிறது…",
     "pairingHelpTitle": "இணைப்பதற்கான உதவி",
     "pairingHelpLightTitle": "விளக்கின் அர்த்தம்",
     "pairingHelpLightRed": "சிவப்பு: இயக்கத்தில் உள்ளது, இணைக்கத் தயார்",
@@ -12415,7 +12415,7 @@
     "pairingRemoveDevice": "Omi-இலிருந்து அகற்று",
     "pairingRemoveDeviceFailed": "இந்தச் சாதனத்தை அகற்ற முடியவில்லை. மீண்டும் முயலுங்கள் அல்லது அமைப்புகள் > Omi > துணைக்கருவிகள் என்பதில் அகற்றுங்கள்.",
     "pairingPairNewDevice": "புதிய சாதனத்தை இணைக்கவும்",
-    "pairingNewDeviceHint": "இந்த ஃபோனில் ஏற்கனவே அமைக்கப்பட்ட சாதனங்கள் மேலே பட்டியலிடப்பட்டுள்ளன, புதிய சாதனத்தை இணைக்கும்போது அவை தோன்றாது. பட்டியலில் இல்லையா? அதை இயக்கி, உங்கள் ஃபோனுக்கு அருகில் பிடித்திருந்து, பின்னர் அதை இணைக்கவும்.",
+    "pairingNewDeviceHint": "முன்பு ஏற்கனவே இணைத்தீர்களா? மேலே அதைத் தேர்ந்தெடுங்கள். புதிய சாதனமானால், அதை இயக்கி உங்கள் ஃபோனுக்கு அருகில் வைத்திருங்கள்.",
     "voiceSetupTitle": "குரல்களை அடையாளம் காண Omi-க்குப் பயிற்சி அளிக்கவும்",
     "voiceSetupProgress": "{done}/{total} முடிந்தது",
     "voiceSetupReadyTitle": "குரல் அடையாளம் இயக்கத்தில் உள்ளது",
@@ -12912,11 +12912,11 @@
     "freshSamplePlace": "Sam உடன் காபி",
     "freshSamplePlaceDetail": "நகர மையம் · காலை 10:30",
     "freshNotificationsOffTitle": "அறிவிப்புகள் முடக்கப்பட்டுள்ளன",
-    "freshNotificationsOffBody": "சுருக்கம் அல்லது பணி தயாரானது உங்களுக்குத் தெரியாது.",
+    "freshNotificationsOffBody": "சுருக்கங்கள் அல்லது பணிகள் தயாரானால் அறிவிப்புகள் கிடைக்காது.",
     "freshLocationOffTitle": "இருப்பிடம் முடக்கப்பட்டுள்ளது",
     "freshLocationOffBody": "உரையாடல்கள் எங்கே நடந்தன என்பது காட்டப்படாது.",
     "freshTurnOnInSettings": "அமைப்புகளில் இயக்கவும்",
-    "freshContinueWithout": "இது இல்லாமல் தொடரவும்",
+    "freshContinueWithout": "ஆனாலும் தொடரவும்",
     "freshMoreLanguages": "மேலும் மொழிகள்",
     "freshRedLightReady": "சிவப்பு விளக்கு எரிந்தால் இணைக்கத் தயார் என்று அர்த்தம்.",
     "freshKickerTour": "அறிமுகம்",
@@ -12930,9 +12930,9 @@
     "freshVoiceHeadphonesDetail": "தனிப்பட்டது, உங்கள் காதுகளுக்கு மட்டும்",
     "freshVoiceAlwaysDetail": "ஹெட்ஃபோன்கள் இல்லாதபோது ஃபோன் ஸ்பீக்கர்",
     "freshKickerPower": "ஆன் / ஆஃப்",
-    "freshTurnOffTitle": "உங்கள் Omi-ஐ அணைப்பது எப்படி என்று பார்ப்போம்",
+    "freshTurnOffTitle": "உங்கள் Omi-ஐ அணைக்கவும்",
     "freshTurnOffDetail": "விளக்கு அணைந்து Omi நின்றுவிடும்",
-    "freshTurnOnTitle": "உங்கள் Omi-ஐ இயக்குவது எப்படி என்று பார்ப்போம்",
+    "freshTurnOnTitle": "உங்கள் Omi-ஐ மீண்டும் இயக்கவும்",
     "freshTurnOnPress": "பொத்தானை ஒருமுறை அழுத்துங்கள்",
     "freshTurnOnDetail": "Omi அதிர்ந்து மீண்டும் பதிவைத் தொடங்கும்",
     "freshLightBlue": "நீலம்",
@@ -13043,5 +13043,7 @@
     "pairingLocationSettings": "அமைப்புகளில் அனுமதிகளைத் தட்டி, பயன்பாட்டைப் பயன்படுத்தும்போது Omi-க்கு இருப்பிட அனுமதியை வழங்கவும்.",
     "pairingBluetoothOffTitle": "புளூட்டூத்தை இயக்கவும்",
     "pairingBluetoothWaitingTitle": "புளூட்டூத்திற்காகக் காத்திருக்கிறது",
-    "pairingBluetoothUnavailableTitle": "புளூட்டூத் கிடைக்கவில்லை"
+    "pairingBluetoothUnavailableTitle": "புளூட்டூத் கிடைக்கவில்லை",
+    "setupGetOmiDevice": "Omi வாங்கவும்",
+    "pairingErrorTryAgain": "இணைக்க முடியவில்லை. மீண்டும் முயற்சிப்போம்."
 }

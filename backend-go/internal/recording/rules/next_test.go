@@ -33,6 +33,22 @@ func TestEveryCheckpoint(t *testing.T) {
 	}
 }
 
+// Workerd records why it deferred a due row. Any newer checkpoint makes the row active again.
+func TestEveryNewCheckpointClearsADeferral(t *testing.T) {
+	for _, from := range []State{Open, Sealed, WordsSaved} {
+		for _, to := range []State{Open, Sealed, WordsSaved} {
+			if from == WordsSaved && to != WordsSaved {
+				continue // Published words outrank both.
+			}
+			r := Next(Row{}, Fact{State: from, Engine: "go", At: time.Unix(1, 0), WordsRev: 1})
+			r.Reason, r.DeadlineAt = "held_6h", time.Unix(30000, 0)
+			if got := Next(r, Fact{State: to, Engine: "go", At: time.Unix(2, 0), WordsRev: 2}); got.Reason != "" || !got.DeadlineAt.Equal(time.Unix(602, 0)) {
+				t.Errorf("%s -> %s kept %q until %v", from, to, got.Reason, got.DeadlineAt)
+			}
+		}
+	}
+}
+
 func fold(facts []Fact) Row {
 	r := Row{Owner: "owner", Span: "span", Origin: "span", Conversation: "span", Engine: "python"}
 	for _, f := range facts {

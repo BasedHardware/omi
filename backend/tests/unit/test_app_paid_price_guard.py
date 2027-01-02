@@ -1,18 +1,13 @@
-"""Regression: a paid-app update with a missing or non-numeric price must not 500.
-
-routers.apps.update_app passes the raw request price straight into
-utils.apps.upsert_app_payment_link, which does int(price * 100) to build a Stripe recurring
-price. A null price (is_paid toggled on without a price) or a non-numeric value used to raise
-TypeError/ValueError. The guard treats any non-positive or non-numeric price like the existing
-price==0 case: it skips link creation and returns without crashing.
-"""
+"""Paid app price validation, replacement ordering and PATCH retries."""
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import ANY, MagicMock
 
 import pytest
+from fastapi import HTTPException
 
 import utils.apps as apps_mod
+from routers import apps as apps_router
 from utils.apps import upsert_app_payment_link
 
 
@@ -101,3 +96,67 @@ def test_no_price_in_the_common_range_is_underbilled(stripe_mock):
         if stripe_mock.create_app_monthly_recurring_price.call_args[0][1] != round(price * 100):
             wrong.append(price)
     assert wrong == []
+
+
+def test_same_price_missing_link_is_repaired(stripe_mock):
+    app = upsert_app_payment_link('app1', True, 5.0, 'monthly_recurring', 'u1', previous_price=5.0)
+    assert app.payment_link == 'https://pay/x'
+
+
+def test_replacement_persists_before_best_effort_retirement(stripe_mock, monkeypatch):
+    row = _app_data(payment_link='https://pay/old', payment_link_id='old')
+    monkeypatch.setattr(apps_mod, 'get_app_by_id_db', lambda app_id: row.copy())
+    monkeypatch.setattr(apps_mod, 'update_app_in_db', row.update)
+
+    observed = []
+
+    def retire(link_id):
+        observed.append(row.get('payment_link_id'))
+        raise RuntimeError('Stripe unavailable')
+
+    stripe_mock.deactivate_app_payment_link.side_effect = retire
+    upsert_app_payment_link('app1', True, 6.0, 'monthly_recurring', 'u1', previous_price=5.0)
+    stripe_mock.deactivate_app_payment_link.assert_called_once_with('old')
+    assert observed == ['link_1']
+    assert row['payment_link'] == 'https://pay/x'
+
+
+@pytest.mark.parametrize('missing_account', [False, True])
+def test_failed_price_change_is_retryable(stripe_mock, monkeypatch, missing_account):
+    row = _app_data(payment_link='https://pay/old', payment_link_id='old')
+    monkeypatch.setattr(apps_mod, 'get_app_by_id_db', lambda app_id: row.copy())
+    monkeypatch.setattr(apps_router, 'get_available_app_by_id', lambda app_id, uid: row.copy())
+    monkeypatch.setattr(apps_router, 'update_app_in_db', row.update)
+    monkeypatch.setattr(apps_router, '_invalidate_catalog_update', MagicMock())
+    if missing_account:
+        monkeypatch.setattr(apps_mod, 'get_stripe_connect_account_id', lambda uid: '')
+    else:
+        stripe_mock.create_app_payment_link.side_effect = RuntimeError('Stripe unavailable')
+    with pytest.raises(HTTPException if missing_account else RuntimeError):
+        apps_router.update_app('app1', '{"price":6}', None, 'u1')
+    assert row['price'] == 5 and row['payment_link_id'] == 'old'
+    stripe_mock.deactivate_app_payment_link.assert_not_called()
+
+    monkeypatch.setattr(apps_mod, 'get_stripe_connect_account_id', lambda uid: 'acct_1')
+    stripe_mock.create_app_payment_link.side_effect = None
+    observed = []
+    stripe_mock.deactivate_app_payment_link.side_effect = lambda old: observed.append((old, row.copy()))
+    apps_router.update_app('app1', '{"price":6}', None, 'u1')
+    assert observed == [('old', row)]
+    assert row['price'] == 6 and row['payment_link_id'] == 'link_1' and row['payment_link'] == 'https://pay/x'
+
+
+def test_missing_connect_account_skips_stripe(stripe_mock, monkeypatch):
+    monkeypatch.setattr(apps_mod, 'get_stripe_connect_account_id', lambda uid: '')
+    upsert_app_payment_link('app1', True, 5.0, 'monthly_recurring', 'u1')
+    assert not stripe_mock.method_calls
+
+
+def test_update_preserves_omitted_paid_fields(monkeypatch):
+    monkeypatch.setattr(apps_router, 'get_available_app_by_id', lambda app_id, uid: _app_data())
+    monkeypatch.setattr(apps_router, 'update_app_in_db', MagicMock())
+    monkeypatch.setattr(apps_router, '_invalidate_catalog_update', MagicMock())
+    upsert = MagicMock()
+    monkeypatch.setattr(apps_router, 'upsert_app_payment_link', upsert)
+    apps_router.update_app('app1', '{"description":"new"}', None, 'u1')
+    upsert.assert_called_once_with('app1', True, 5.0, 'monthly_recurring', 'u1', previous_price=5.0, pending_patch=ANY)

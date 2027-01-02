@@ -27,10 +27,12 @@ from database import (
     recording_cuts,
     legal_holds,
     listen_audio_writers as writers,
+    merge_bridge_retry as bridge_retry,
     merge_cleanup,
     raw_live_routes,
 )
 from database.conversation_merge_policy import TARGET_JOB, UploadPending, source_has_merge_receipt, unsafe_speech
+from database.go_conversation_purge import GO_SESSION_BINDING, follow_merge
 from utils.conversations import terminal_settled
 
 COLLECTION = 'conversation_finalization_jobs'
@@ -87,6 +89,130 @@ def merged_away(uid: str, conversation_id: str, *, firestore_client: Any = None)
     return merged and not tombstone.get(timeout=10).exists
 
 
+MERGE_COPIES = 'sync_bridge_copy_versions'
+_COPY_FIELDS = [
+    'deleted',
+    'sync_merged_into',
+    'sync_content_revision',
+    'sync_bridge_cleaned_revision',
+    'sync_bridge_audio_target',
+    GO_SESSION_BINDING,
+    'merge_job_id',
+    'transcript_corrections_moved_to',
+    'smart_merge.role',
+    *bridge_retry.FIELDS,
+]
+
+
+def bridge_copy_versions(
+    conversations, transaction, sources, retained, *, handoff=None, missing=None
+) -> dict[str, dict[str, datetime]] | None:
+    """Pin each copy and, at transfer, collect only the redirects this source owns."""
+    copies: dict[str, dict[str, datetime]] = {}
+    for cid, source in sources.items():
+        if cid in retained:
+            # WAL publication validates and moves this entire lineage instead of erasing it.
+            continue
+        try:
+            donors = conversation_tombstones.source_list(source.get('sync_merged_from'))
+        except conversation_tombstones.ConversationDeleteTargetChanged:
+            return None
+        lineage = {}
+        for donor_id in dict.fromkeys(donors):
+            snapshot = conversations.document(donor_id).get(transaction=transaction, field_paths=_COPY_FIELDS)
+            donor = snapshot.to_dict() or {}
+            revision = donor.get('sync_content_revision')
+            # A manual merge copied this Go recording itself. delete_document keeps
+            # a redirect with the transfer markers but no automatic bridge receipt.
+            manual = (
+                donor.get(GO_SESSION_BINDING)
+                and donor.get('merge_job_id')
+                and donor['merge_job_id'] == source.get(TARGET_JOB)
+                and donor.get('transcript_corrections_moved_to') == cid
+                and donor.get('sync_merged_into') == cid
+                and not donor.get('smart_merge')
+                and 'sync_bridge_cleaned_revision' not in donor
+                and 'sync_bridge_audio_target' not in donor
+            )
+            copied = (
+                type(donor.get('sync_bridge_cleaned_revision')) is int
+                and donor['sync_bridge_cleaned_revision'] == revision
+                and donor.get('sync_bridge_audio_target') == cid
+            )
+            pending = missing is not None and not (manual or copied) and bridge_retry.candidate(source, donor, cid)
+            if pending and missing is not None:
+                if donor_id in missing or (
+                    handoff is None
+                    and conversations.parent.collection('deleted_conversations')
+                    .document(donor_id)
+                    .get(transaction=transaction)
+                    .exists
+                ):
+                    return None
+                missing[donor_id] = (cid, donor.get('private_cloud_sync_enabled'))
+            if (
+                not donor.get('deleted')
+                or type(revision) is not int
+                or revision <= 0
+                or not bridge_retry.uploads_drained(donor)
+                or not (manual or copied or pending)
+                or snapshot.update_time is None
+            ):
+                return None
+            lineage[donor_id] = donor
+            # A late append can clear and restore the same target at the same content revision.
+            copies.setdefault(cid, {})[donor_id] = snapshot.update_time
+        for donor_id, donor in lineage.items():
+            try:
+                end, _ = follow_merge(donor_id, donor, lambda key: lineage.get(key, {}), stop=cid)
+            except conversation_tombstones.MergeDepthExceeded:
+                return None
+            if end != cid:
+                return None
+            if handoff is not None:
+                if (
+                    conversations.parent.collection('deleted_conversations')
+                    .document(donor_id)
+                    .get(transaction=transaction)
+                    .exists
+                ):
+                    return None
+                handoff[donor_id] = donor
+    return copies
+
+
+def replay_allowed(client, uid, retry, donor_id):
+    """A previous donor's inventory or copy can take time. Recheck before each replay."""
+    owner = client.collection('users').document(uid)
+    conversations = owner.collection('conversations')
+    action = retry.actions[donor_id]
+    cid = action['survivor']
+
+    @firestore.transactional
+    def check(tx):
+        donor = conversations.document(donor_id).get(transaction=tx, field_paths=_COPY_FIELDS)
+        source = conversations.document(cid).get(transaction=tx).to_dict() or {}
+        if (
+            not donor.exists
+            or donor.update_time != retry.versions[cid][donor_id]
+            or source.get('status') != 'completed'
+            or source.get('deleted')
+            or source.get('is_locked')
+            or source.get('merge_job_id')
+            or donor_id not in (source.get('sync_merged_from') or [])
+            or not bridge_retry.drained(source)
+            or any(
+                owner.collection('deleted_conversations').document(key).get(transaction=tx).exists
+                for key in (cid, donor_id)
+            )
+        ):
+            return False
+        missing = {donor_id: (cid, donor.to_dict().get('private_cloud_sync_enabled'))}
+        return bridge_retry.plan(owner, tx, client, missing, {cid: source}, verified=False) == {donor_id: action}
+
+    return check(client.transaction())
+
+
 def recordings_intact(owner, transaction, rows, expected_claims=None):
     """Bind the backing documents and their markers to the same commit as admission or transfer."""
     recordings = {}
@@ -129,7 +255,9 @@ def recordings_intact(owner, transaction, rows, expected_claims=None):
     return expected_claims is None or recordings.keys() == expected_claims.keys()
 
 
-def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_client: Any = None) -> dict | None:
+def admit(
+    uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_client: Any = None, resolve_bridge=None
+) -> dict | None:
     if not 2 <= len(conversation_ids) <= 100 or len(set(conversation_ids)) != len(conversation_ids):
         raise ValueError('merge requires 2 to 100 distinct sources')
     client = client_for(firestore_client)
@@ -139,7 +267,7 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
     refs = [_source(client, uid, cid) for cid in conversation_ids]
 
     @track_queue_transaction(firestore.transactional)
-    def commit(transaction: Any) -> dict | None:
+    def commit(transaction: Any, checked=None) -> dict | bridge_retry.Retry | None:
         deleting = client.collection('account_deletions').document(uid).get(transaction=transaction)
         rows = [ref.get(transaction=transaction).to_dict() or {} for ref in refs]
         if account_deletion_marker_blocks_access(
@@ -152,6 +280,7 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
             or row.get('deleted')
             or row.get('is_locked')
             or row.get('merge_job_id')
+            or not bridge_retry.uploads_drained(row)
             or unsafe_speech(row)
             or source_has_merge_receipt(row)
             for cid, row in zip(conversation_ids, rows)
@@ -167,6 +296,30 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
         if not recordings_intact(refs[0].parent.parent, transaction, inputs):
             return None
         retained = plan_retention(inputs)
+        missing = {} if resolve_bridge is not None else None
+        bridge_copies = bridge_copy_versions(refs[0].parent, transaction, inputs, retained, missing=missing)
+        if bridge_copies is None:
+            return None
+        actions = {}
+        if missing:
+            actions = bridge_retry.plan(
+                refs[0].parent.parent, transaction, client, missing, inputs, verified=enforce_audio
+            )
+            if not actions:
+                return None
+            if checked is None:
+                return bridge_retry.Retry(bridge_copies, actions)
+        if checked is not None and not checked.matches(bridge_copies, actions, inputs):
+            return None
+        # Publishing a copy changes its update_time. Claim in a fresh transaction
+        # to pin the committed versions, including any concurrent invalidation.
+        if any(action['copy'] for action in actions.values()):
+            for donor_id, action in actions.items():
+                if action['copy']:
+                    transaction.update(
+                        refs[0].parent.document(donor_id), {'sync_bridge_audio_target': action['survivor']}
+                    )
+            return checked
         now = _now()
         job: dict[str, Any] = dict(
             kind=KIND,
@@ -187,8 +340,13 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
         # Already attached writers may settle, but no reconnect can join a claimed source.
         if enforce_audio:
             job[writers.REVISIONS] = {ref.id: row.get(writers.REVISION, 0) for ref, row in zip(refs, rows)}
+        job[bridge_retry.UPLOAD_PINS] = {cid: row.get(bridge_retry.UPLOAD_REVISION, 0) for cid, row in inputs.items()}
         if retained:
             job[MERGE_PLAN_FIELD] = retained
+        if actions:
+            job[bridge_retry.EMPTY] = actions
+        if bridge_copies:
+            job[MERGE_COPIES] = bridge_copies
         stage_queue_rows(transaction, 'conversation_finalization', 'in')
         transaction.create(job_ref, job)
         for ref in refs:
@@ -197,6 +355,22 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
 
     try:
         job = commit(client.transaction())
+        if isinstance(job, bridge_retry.Retry):
+            try:
+                if resolve_bridge is None or not resolve_bridge(client, uid, job):
+                    return None
+            except Exception as error:
+                logger.warning('event=conversation_merge outcome=bridge_deferred cause=%s', type(error).__name__)
+                return None
+            publication = client.transaction()
+            job = commit(publication, job)
+            if isinstance(job, bridge_retry.Retry):
+                published = job.after_copy(publication.write_results)
+                if published is None:
+                    return None
+                job = commit(client.transaction(), published)
+                if isinstance(job, bridge_retry.Retry):
+                    return None
     except RetainedMergeDeferred:
         logger.info('event=conversation_merge outcome=deferred reason=wal_retained_lineage')
         return None

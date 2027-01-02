@@ -170,6 +170,8 @@ def send_app_notification_to_user(
         raise RuntimeError('external app notification dispatch did not return rate-limit metadata')
     headers = outcome.rate_limit.headers()
 
+    if outcome.status == NotificationDispatchStatus.FAILED:
+        return JSONResponse(status_code=503, headers=headers, content={'detail': 'Notification delivery failed'})
     if outcome.status == NotificationDispatchStatus.SUPPRESSED:
         return JSONResponse(
             status_code=429,

@@ -234,11 +234,19 @@ func (s *Service) prepareNoteActions(ctx context.Context, run *queue.Run, claim 
 	}
 	return run.Guard(ctx, func(ctx context.Context, g queue.Guarded) error {
 		actions, err := validator.ValidateActions(ctx, g, claim, snapshot, payload.Actions)
-		if err == nil {
-			notes.ActionItems = &actions
+		if err != nil {
+			return classifyNoteActionError(err)
 		}
-		return err
+		notes.ActionItems = &actions
+		return nil
 	})
+}
+
+func classifyNoteActionError(err error) error {
+	if errors.Is(err, ErrInvalid) {
+		return queue.Classify(err, queue.Fail(CauseInvalid))
+	}
+	return err
 }
 
 func (s *Service) deferNotes(ctx context.Context, run *queue.Run, claim Claim, revision int64, changed error) error {
