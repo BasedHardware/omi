@@ -5571,5 +5571,6 @@
     "pairingBluetoothWaitingTitle": "Laukiama Bluetooth",
     "pairingBluetoothUnavailableTitle": "Bluetooth neprieinamas",
     "setupGetOmiDevice": "Įsigykite Omi",
-    "pairingErrorTryAgain": "Nepavyko prisijungti. Bandykime dar kartą."
+    "pairingErrorTryAgain": "Nepavyko prisijungti. Bandykime dar kartą.",
+    "singleTap": "Vienas bakstelėjimas"
 }

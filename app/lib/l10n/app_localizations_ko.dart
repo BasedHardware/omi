@@ -18136,6 +18136,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get freshTrialReminder => '체험 기간이 끝나기 전에 알려드릴게요.';
 
   @override
+  String get singleTap => '한 번 탭';
+
+  @override
   String get doubleTapAskOmi => 'Omi에게 질문 (한 번 탭 비활성화)';
 
   @override

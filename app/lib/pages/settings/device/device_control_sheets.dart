@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'package:omi/services/capture/pendant_button_mapping.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
@@ -46,6 +47,33 @@ Future<int?> showDoubleTapActionSheet(BuildContext context, {required int curren
               showChevron: false,
               trailing: i == current ? Icon(Icons.check, color: OmiColors.textPrimary, size: 20) : null,
               onTap: () => Navigator.of(sheetContext).pop(i),
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
+/// Lets the reader turn the device's single tap off. Resolves to [PendantButtonAction.askOmi] or
+/// [PendantButtonAction.none], or null when dismissed.
+Future<PendantButtonAction?> showSingleTapActionSheet(BuildContext context, {required PendantButtonAction current}) {
+  final l10n = context.l10n;
+  final options = {PendantButtonAction.askOmi: l10n.askOmi, PendantButtonAction.none: l10n.off};
+  return showOmiSheet<PendantButtonAction>(
+    context: context,
+    title: l10n.singleTap,
+    padding: const EdgeInsets.only(bottom: OmiSpacing.md),
+    builder: (sheetContext) => Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final MapEntry(key: action, value: label) in options.entries)
+          Semantics(
+            selected: action == current,
+            child: OmiSettingsRow(
+              title: label,
+              showChevron: false,
+              trailing: action == current ? Icon(Icons.check, color: OmiColors.textPrimary, size: 20) : null,
+              onTap: () => Navigator.of(sheetContext).pop(action),
             ),
           ),
       ],

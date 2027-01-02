@@ -5571,5 +5571,6 @@
     "pairingBluetoothWaitingTitle": "Gaida Bluetooth",
     "pairingBluetoothUnavailableTitle": "Bluetooth nav pieejams",
     "setupGetOmiDevice": "Iegādājieties Omi",
-    "pairingErrorTryAgain": "Neizdevās savienoties. Mēģināsim vēlreiz."
+    "pairingErrorTryAgain": "Neizdevās savienoties. Mēģināsim vēlreiz.",
+    "singleTap": "Vienreizēja nospiešana"
 }

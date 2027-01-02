@@ -18420,6 +18420,9 @@ class AppLocalizationsFi extends AppLocalizations {
   String get freshTrialReminder => 'Muistutamme sinua ennen kokeilujakson päättymistä.';
 
   @override
+  String get singleTap => 'Yksittäisnapautus';
+
+  @override
   String get doubleTapAskOmi => 'Kysy Omilta (yksittäisnapautus pois käytöstä)';
 
   @override

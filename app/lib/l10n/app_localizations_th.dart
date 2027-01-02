@@ -18312,6 +18312,9 @@ class AppLocalizationsTh extends AppLocalizations {
   String get freshTrialReminder => 'เราจะเตือนคุณก่อนช่วงทดลองใช้จะสิ้นสุด';
 
   @override
+  String get singleTap => 'การแตะครั้งเดียว';
+
+  @override
   String get doubleTapAskOmi => 'ถาม Omi (ปิดการแตะครั้งเดียว)';
 
   @override

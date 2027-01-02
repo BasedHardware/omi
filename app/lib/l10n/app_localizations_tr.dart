@@ -18420,6 +18420,9 @@ class AppLocalizationsTr extends AppLocalizations {
   String get freshTrialReminder => 'Deneme süren bitmeden sana hatırlatacağız.';
 
   @override
+  String get singleTap => 'Tek Basış';
+
+  @override
   String get doubleTapAskOmi => 'Omi\'ye sor (tek dokunuş kapalı)';
 
   @override

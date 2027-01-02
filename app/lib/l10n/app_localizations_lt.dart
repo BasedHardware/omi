@@ -18434,6 +18434,9 @@ class AppLocalizationsLt extends AppLocalizations {
   String get freshTrialReminder => 'Priminsime prieš baigiantis bandomajam laikotarpiui.';
 
   @override
+  String get singleTap => 'Vienas bakstelėjimas';
+
+  @override
   String get doubleTapAskOmi => 'Klausti Omi (vienas bakstelėjimas išjungtas)';
 
   @override

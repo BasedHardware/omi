@@ -125,6 +125,14 @@ class PendantButtonMapping {
     return PendantButtonMapping.standard(doubleTap: action);
   }
 
+  /// Applies a Double Tap picker choice (`0..3`), keeping a Single Tap the user turned off on its own.
+  PendantButtonMapping withDoubleTapPreset(int code) {
+    final next = PendantButtonMapping.fromDoubleTapPreset(code);
+    final singleTurnedOff = singleTap == PendantButtonAction.none && doubleTap != PendantButtonAction.askOmi;
+    if (!singleTurnedOff || next.doubleTap == PendantButtonAction.askOmi) return next;
+    return PendantButtonMapping(singleTap: PendantButtonAction.none, doubleTap: next.doubleTap);
+  }
+
   PendantButtonAction actionFor(PendantButtonGesture gesture) => switch (gesture) {
         PendantButtonGesture.singleTap => singleTap,
         PendantButtonGesture.doubleTap => doubleTap,
