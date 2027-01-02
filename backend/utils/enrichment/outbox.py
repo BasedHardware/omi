@@ -43,6 +43,14 @@ from config.summary_guarantee import (
 )
 from config.policy import FirstSummaryPolicy, resolve_stage_policy
 from config.sync_reprocess import settle_seconds
+from config.outbox_custody import (
+    LIVE_DEFER_SECONDS as LIVE_DEFER_SECONDS,
+    STUCK_DEFER_GRACE_SECONDS as STUCK_DEFER_GRACE_SECONDS,
+    STUCK_DEFER_POLL_SECONDS as STUCK_DEFER_POLL_SECONDS,
+    STUCK_DEFER_REASONS as STUCK_DEFER_REASONS,
+    custody_defer_until as custody_defer_until,
+    custody_deferred_since as custody_deferred_since,
+)
 from utils.enrichment import age_gate, late_words, tail_refresh
 from utils.enrichment.row_cas import COLLECTION as COLLECTION, ResultT, Row, compare_and_swap as _cas
 from utils.enrichment.retry_reason import FirstSummaryCallbackPending as FirstSummaryCallbackPending
@@ -69,15 +77,7 @@ FIRST_SUMMARY_LEASE_SECONDS = 120
 FIRST_SUMMARY_HEARTBEAT_SECONDS = 30
 REPAIR_SECONDS = 1800
 WAKE_CHECK_SECONDS = 300
-LIVE_DEFER_SECONDS = 120
 OWNERSHIP_PROBE_SECONDS = 3600
-# Custody deferrals whose cause can outlive the obligation: a merge redirect that
-# never resolves or a missing row. Past the grace a reason's episode
-# (``deferred_since``) polls hourly. Live captures are not polled: they wake their
-# waiters on completion and end at one deadline (``utils/sync/capture_deadline``).
-STUCK_DEFER_REASONS = frozenset({'redirect_unresolved', 'conversation_missing'})
-STUCK_DEFER_GRACE_SECONDS = 6 * 3600
-STUCK_DEFER_POLL_SECONDS = 3600
 # Both bindings stay valid so rows created before the C3 switch drain on their stored handler.
 HANDLER_PATHS = ('/v2/sync-jobs/run', '/v2/enrichment/run')
 COALESCED = Counter('sync_reprocess_coalesced_total', 'Sync updates folded into an existing enrichment obligation')
@@ -98,27 +98,6 @@ TRANSCRIPT_UNREADABLE_REASON = 'transcript_unreadable'
 # the newest bytes are classified. ``HELD_DOCUMENT_SIZE_LIMIT`` keeps its existing
 # rollover semantics and is deliberately not listed here.
 TERMINAL_HOLD_REASONS = frozenset({TRANSCRIPT_UNREADABLE_REASON, ConsumerReason.SUMMARY_CLAIM_TOO_LARGE.value})
-
-
-def custody_deferred_since(row: Row, reason: str, now: float) -> float:
-    """Start of the row's current, uninterrupted deferral for ``reason``.
-
-    A different reason, or a completed callback, starts a new episode. It can
-    never predate the obligation's own acceptance, so a reopened dormant row
-    does not inherit an old episode.
-    """
-    since = row.get('deferred_since') if row.get('deferred_reason') == reason else None
-    if not isinstance(since, (int, float)):
-        return now
-    first = row.get('first_pending_at')
-    return max(since, first) if isinstance(first, (int, float)) else since
-
-
-def custody_defer_until(context: Row, deferred_since: float, now: float) -> float:
-    """Next wake for a callback custody deferral; long-stuck causes back off, never before ``defer_until``."""
-    due, reason = context.get('defer_until', now + LIVE_DEFER_SECONDS), context.get('defer_reason')
-    stuck = reason in STUCK_DEFER_REASONS and now - deferred_since >= STUCK_DEFER_GRACE_SECONDS
-    return max(due, now + STUCK_DEFER_POLL_SECONDS) if stuck else due
 
 
 def _is_document_size_limit(error: BaseException) -> bool:
