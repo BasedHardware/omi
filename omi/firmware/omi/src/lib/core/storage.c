@@ -133,6 +133,7 @@ bool storage_is_on = false;
 
 struct storage_cmd {
     uint32_t epoch;
+    uint32_t read_generation;
     uint8_t len;
     uint8_t data[17];
 };
@@ -149,7 +150,10 @@ K_MSGQ_DEFINE(live_mark_msgq, sizeof(struct live_mark), STORAGE_MARK_QUEUE_MSGS,
 
 static uint8_t info_requested;
 static uint8_t read_request_pending;
-static atomic_t stop_requested = ATOMIC_INIT(0);
+/* STOP bypasses the command queue. Only READs submitted after the latest
+ * STOP may start, including when the worker was waiting for the card. */
+static atomic_t read_generation = ATOMIC_INIT(0);
+static uint32_t worker_read_generation;
 
 /* Given whenever there is new work for the storage worker. Never give it while
  * holding a spinlock. */
@@ -550,10 +554,14 @@ static void stop_transfer_for_epoch(uint32_t bound_epoch)
 
 static bool consume_stop_request(uint32_t bound_epoch)
 {
-    if (!atomic_cas(&stop_requested, 1, 0)) {
+    uint32_t generation = (uint32_t) atomic_get(&read_generation);
+    if (generation == worker_read_generation) {
         return false;
     }
 
+    worker_read_generation = generation;
+    read_request_pending = 0;
+    read_deadline = 0;
     stop_transfer_for_epoch(bound_epoch);
     return true;
 }
@@ -621,6 +629,10 @@ static void storage_exec_cmd(const struct storage_cmd *cmd, uint32_t bound_epoch
         break;
 
     case CMD_RING_READ:
+        consume_stop_request(bound_epoch);
+        if (cmd->read_generation != worker_read_generation) {
+            break;
+        }
         if (transfer_active || read_request_pending) {
             struct bt_conn *conn = storage_get_bound_conn(bound_epoch);
             if (conn) {
@@ -950,7 +962,7 @@ static uint8_t parse_storage_command(void *buf, uint16_t len, uint32_t epoch)
         expected = 17;
         break;
     case CMD_STOP_SYNC:
-        atomic_set(&stop_requested, 1);
+        atomic_inc(&read_generation);
         k_sem_give(&storage_wake_sem);
         return 0;
     default:
@@ -963,6 +975,7 @@ static uint8_t parse_storage_command(void *buf, uint16_t len, uint32_t epoch)
 
     struct storage_cmd cmd = {0};
     cmd.epoch = epoch;
+    cmd.read_generation = (uint32_t) atomic_get(&read_generation);
     cmd.len = (uint8_t) MIN(len, (uint16_t) sizeof(cmd.data));
     memcpy(cmd.data, bytes, MIN(len, (uint16_t) sizeof(cmd.data)));
 
@@ -1028,7 +1041,7 @@ static void storage_iteration(void)
     if (epoch != worker_seen_epoch) {
         worker_seen_epoch = epoch;
         reset_transfer_state(NULL);
-        atomic_set(&stop_requested, 0);
+        worker_read_generation = (uint32_t) atomic_get(&read_generation);
         info_requested = 0;
         read_request_pending = 0;
         info_deadline = 0;
@@ -1076,7 +1089,7 @@ static void storage_iteration(void)
         }
     }
 
-    if (read_request_pending) {
+    if (read_request_pending && !consume_stop_request(epoch)) {
         if (!has_conn || epoch != (uint32_t) atomic_get(&custody_epoch)) {
             read_request_pending = 0;
             read_deadline = 0;
