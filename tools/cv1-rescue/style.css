@@ -1,0 +1,56 @@
+body {
+  background: #f2f5f4;
+  color: #162d2a;
+  font: 17px/1.5 system-ui;
+  margin: 0;
+}
+main {
+  max-width: 640px;
+  margin: 5vh auto;
+  background: white;
+  padding: clamp(20px, 4vw, 48px);
+  border-radius: 22px;
+}
+header {
+  font: bold 13px monospace;
+  letter-spacing: 1px;
+  color: #17665a;
+}
+h1 {
+  font-size: clamp(27px, 4vw, 38px);
+  line-height: 1.1;
+  letter-spacing: -1px;
+}
+aside {
+  padding: 18px;
+  background: #fff3db;
+  border-radius: 12px;
+  color: #68380a;
+}
+aside p {
+  margin: 6px 0 0;
+}
+button {
+  margin: 20px 4px 0 0;
+  background: #126156;
+  color: white;
+  border: 0;
+  padding: 12px 16px;
+  font: bold 15px system-ui;
+  border-radius: 9px;
+  cursor: pointer;
+}
+button:disabled {
+  color: #566463;
+  background: #e7ecea;
+  cursor: default;
+}
+output,
+small {
+  display: block;
+  margin-top: 16px;
+  overflow-wrap: anywhere;
+}
+output {
+  font-weight: 600;
+}
