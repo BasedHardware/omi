@@ -288,15 +288,13 @@ class FriendManager {
 
 extension FriendManager: BluetoothScannerDelegate {
     func deviceFound(device: CBPeripheral) {
-        if device.name == "Friend" || device.name == "Friend DevKit 2" || device.name == "Omi DevKit 2" {
-            print("found friend device")
-            try? WearableDeviceRegistry.shared.registerDevice(wearable: Friend.self)
-            self.bleManager = BLEManager(deviceRegistry: WearableDeviceRegistry.shared)
-            self.bleManager?.delegate = self
-            let friend_device = Friend(bleManager: bleManager!, name: "Friend")
-            friend_device.id = device.identifier
-            self.deviceCompletion?(friend_device, nil)
-        }
+        print("found friend device")
+        try? WearableDeviceRegistry.shared.registerDevice(wearable: Friend.self)
+        self.bleManager = BLEManager(deviceRegistry: WearableDeviceRegistry.shared)
+        self.bleManager?.delegate = self
+        let friend_device = Friend(bleManager: bleManager!, name: "Friend")
+        friend_device.id = device.identifier
+        self.deviceCompletion?(friend_device, nil)
     }
     
     func connectToDevice(device: Friend) {
@@ -379,8 +377,15 @@ class BluetoothScanner: NSObject, CBCentralManagerDelegate {
 
     // This is called when a new peripheral (device) is discovered during scanning
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String: Any], rssi RSSI: NSNumber) {
-        if let name = peripheral.name, name == "Friend" || name == "Friend DevKit 2" || name == "Omi DevKit 2" {
+        if Self.isOmiDevice(name: peripheral.name, advertisementData: advertisementData) {
             self.delegate?.deviceFound(device: peripheral)
         }
+    }
+
+    static func isOmiDevice(name: String?, advertisementData: [String: Any]) -> Bool {
+        guard let name else { return false }
+        let services = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
+        return services.contains(Friend.deviceConfiguration.scanServiceUUID)
+            || ["Friend", "Friend DevKit 2", "Omi DevKit 2"].contains(name)
     }
 }
