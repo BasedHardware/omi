@@ -16,7 +16,7 @@ omi
 |-- chat
 |-- auth           login | logout | status | whoami | refresh
 |-- config         show | path | set | profile {list, use, delete}
-|-- memory         list | get | create | update | delete
+|-- memory         list | get | create | create-batch | update | delete
 |-- conversation   list | get | create | from-segments | update | delete
 |-- action-item    list | get | create | update | complete | delete
 |-- goal           list | get | create | update | progress | history | delete
@@ -60,6 +60,7 @@ omi
 | `omi memory list` | List memories. |
 | `omi memory get` | Fetch a single memory by ID. |
 | `omi memory create` | Create a new memory. |
+| `omi memory create-batch` | Create up to 25 memories from a JSON file. |
 | `omi memory update` | Update an existing memory. |
 | `omi memory delete` | Delete a memory by ID. |
 
@@ -179,6 +180,7 @@ hand. The refresh token rotates if Firebase decides to.
 | `omi memory list [--limit N --offset N --categories CSV]` | `GET /v1/dev/user/memories`                |
 | `omi memory get ID`                            | client-side scan (no direct GET in the dev API)       |
 | `omi memory create CONTENT [--category C --visibility V --tag T...]` | `POST /v1/dev/user/memories`                |
+| `omi memory create-batch FILE.json`            | `POST /v1/dev/user/memories/batch`                    |
 | `omi memory update ID [--content ... --category ... --visibility ... --tag ...]` | `PATCH /v1/dev/user/memories/{id}` |
 | `omi memory delete ID [-y]`                    | `DELETE /v1/dev/user/memories/{id}`                   |
 
