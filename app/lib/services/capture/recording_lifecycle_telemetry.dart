@@ -193,6 +193,9 @@ class RecordingLifecycleTelemetry {
   void observeCustomLiveAudioStall(LimitlessRealtimeHealthOutcome outcome) =>
       _milestone('custom_live_audio_stall_${outcome.name}');
 
+  /// The pendant stores sound that does not reach the phone, and asking for it again did not help.
+  void pendantAudioMissing() => _milestone('pendant_audio_missing');
+
   void captureGap({required String reason, required String phase}) => _emit('Capture Gap Detected', {
         'recording_id': _recordingId,
         'recording_source': _source,
