@@ -121,11 +121,11 @@ env:
   - name: SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT
     value: "1"
   - name: GO_RECORDING_STATE_READS
-    value: "true"
+    value: "false"
   - name: GO_OWNER_RETRY
-    value: "true"
+    value: "false"
   - name: GO_RECORD_SEAL
-    value: "true"
+    value: "false"
   - name: GO_RECORD_SEAL_OWNER_ENABLED
     value: "false"
   - name: GO_RECORD_SEAL_OWNER_PERCENT

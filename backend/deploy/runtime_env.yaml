@@ -3270,13 +3270,13 @@ environments:
         - memory.canonical.mutate
         env:
           GO_RECORDING_STATE_READS:
-            value: 'true'
+            value: 'false'
             category: ops_kill
           GO_OWNER_RETRY:
-            value: 'true'
+            value: 'false'
             category: ops_kill
           GO_RECORD_SEAL:
-            value: 'true'
+            value: 'false'
             category: ops_kill
           GO_RECORD_SEAL_OWNER_ENABLED: {value: 'false', category: rollout}
           GO_RECORD_SEAL_OWNER_PERCENT: {value: '0', category: rollout}
@@ -3927,13 +3927,13 @@ environments:
         values_file: backend/charts/pusher/prod_omi_pusher_values.yaml
         env:
           GO_RECORDING_STATE_READS:
-            value: 'true'
+            value: 'false'
             category: ops_kill
           GO_OWNER_RETRY:
-            value: 'true'
+            value: 'false'
             category: ops_kill
           GO_RECORD_SEAL:
-            value: 'true'
+            value: 'false'
             category: ops_kill
           GO_RECORDING_SHADOW:
             value: 'true'
@@ -4347,13 +4347,13 @@ environments:
     desktop_backend:
       env:
         GO_RECORDING_STATE_READS:
-          value: 'true'
+          value: 'false'
           category: ops_kill
         GO_OWNER_RETRY:
-          value: 'true'
+          value: 'false'
           category: ops_kill
         GO_RECORD_SEAL:
-          value: 'true'
+          value: 'false'
           category: ops_kill
         GO_RECORDING_SHADOW:
           value: 'true'
@@ -4630,13 +4630,13 @@ environments:
               version: latest
           env:
             GO_RECORDING_STATE_READS:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             GO_OWNER_RETRY:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             GO_RECORD_SEAL:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'true'
@@ -5428,13 +5428,13 @@ environments:
               version: latest
           env:
             GO_RECORDING_STATE_READS:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             GO_OWNER_RETRY:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             GO_RECORD_SEAL:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'true'
@@ -6218,13 +6218,13 @@ environments:
               version: latest
           env:
             GO_RECORDING_STATE_READS:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             GO_OWNER_RETRY:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             GO_RECORD_SEAL:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'true'
@@ -6947,13 +6947,13 @@ environments:
               version: '1'
           env:
             GO_RECORDING_STATE_READS:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             GO_OWNER_RETRY:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             GO_RECORD_SEAL:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'true'
@@ -7675,13 +7675,13 @@ environments:
               version: latest
           env:
             GO_RECORDING_STATE_READS:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             GO_OWNER_RETRY:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             GO_RECORD_SEAL:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'true'
@@ -7808,13 +7808,13 @@ environments:
               version: latest
           env:
             GO_RECORDING_STATE_READS:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             GO_OWNER_RETRY:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             GO_RECORD_SEAL:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'true'
@@ -7900,13 +7900,13 @@ environments:
               version: latest
           env:
             GO_RECORDING_STATE_READS:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             GO_OWNER_RETRY:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             GO_RECORD_SEAL:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'true'
@@ -7993,13 +7993,13 @@ environments:
               version: latest
           env:
             GO_RECORDING_STATE_READS:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             GO_OWNER_RETRY:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             GO_RECORD_SEAL:
-              value: 'true'
+              value: 'false'
               category: ops_kill
             GO_RECORDING_SHADOW:
               value: 'true'

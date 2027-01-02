@@ -1127,13 +1127,22 @@ class WorkflowContractTests(unittest.TestCase):
                 ({"name": "GO_OWNER_RETRY_UNKNOWN", "value": "1"}, False),
                 ({"name": "GO_ALLOWANCE_COLDLINE_COPY_ENABLED", "value": "false"}, True),
                 ({"name": "GO_RECORD_SEAL", "value": "false"}, True),
-                ({"name": "GO_RECORD_SEAL", "value": "true"}, True),
+                ({"name": "GO_RECORD_SEAL", "value": "true"}, False),
             ):
                 changed = json.loads(json.dumps(live).replace(digest, target))
                 changed["spec"]["template"]["spec"]["containers"][0]["env"].append(env_entry)
                 (root / "target").write_text(json.dumps(changed))
                 result = run(preflight)
                 self.assertEqual(result.returncode == 0, ok, result.stderr)
+            # Rollback from live GO_RECORD_SEAL=true to target GO_RECORD_SEAL=false is admitted.
+            live_seal = json.loads(json.dumps(live))
+            live_seal["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": "GO_RECORD_SEAL", "value": "true"})
+            target_unseal = json.loads(json.dumps(live).replace(digest, target))
+            target_unseal["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": "GO_RECORD_SEAL", "value": "false"})
+            (root / "live").write_text(json.dumps(live_seal))
+            (root / "target").write_text(json.dumps(target_unseal))
+            self.assertEqual(run(preflight).returncode, 0)
+            (root / "live").write_text(json.dumps(live))
             for port in ("ERASE_PORT", "INTAKE_PORT"):
                 changed = json.loads(json.dumps(live).replace(digest, target))
                 changed["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": port, "value": "9443"})

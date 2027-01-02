@@ -1,8 +1,11 @@
-GO_RECORDING_STATE_READS: "true"
-GO_OWNER_RETRY: "true"
+GO_RECORDING_STATE_READS: "false"
+GO_OWNER_RETRY: "false"
 GO_OWNER_RETRY_DAILY_HOURS: "1"
 GO_ALLOWANCE_COLDLINE_COPY_ENABLED: "false"
-GO_RECORD_SEAL: "true"
+GO_RECORD_SEAL: "false"
+# Keep the inert producer-pods Role/RoleBinding rendered on rollback (automountServiceAccountToken stays false)
+# because omi-ci-deployer-prod may create but not update/delete Roles in prod-omi-backend (SCA-11601).
+keepProducerPodsRole: true
 GO_RECORDING_SHADOW: "true"
 SYNC_PART_CUSTODY: "false"
 SYNC_PART_TRANSCRIBE: "false"

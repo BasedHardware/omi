@@ -63,9 +63,9 @@ overlay:
     backend-listen:
       env:
         TRANSLATION_ONDEMAND_DEADLINE_SECONDS: {value: '10', category: rollout}
-        GO_RECORDING_STATE_READS: {value: 'true', category: ops_kill}
-        GO_OWNER_RETRY: {value: 'true', category: ops_kill}
-        GO_RECORD_SEAL: {value: 'true', category: ops_kill}
+        GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
+        GO_OWNER_RETRY: {value: 'false', category: ops_kill}
+        GO_RECORD_SEAL: {value: 'false', category: ops_kill}
         GO_RECORD_SEAL_OWNER_ENABLED: {value: 'false', category: rollout}
         GO_RECORD_SEAL_OWNER_PERCENT: {value: '0', category: rollout}
         GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
@@ -384,9 +384,9 @@ overlay:
           category: rollout
     pusher:
       env:
-        GO_RECORDING_STATE_READS: {value: 'true', category: ops_kill}
-        GO_OWNER_RETRY: {value: 'true', category: ops_kill}
-        GO_RECORD_SEAL: {value: 'true', category: ops_kill}
+        GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
+        GO_OWNER_RETRY: {value: 'false', category: ops_kill}
+        GO_RECORD_SEAL: {value: 'false', category: ops_kill}
         GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
         SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
         SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
@@ -645,9 +645,9 @@ overlay:
       name: prod-omi-backend-config
   desktop_backend:
     env:
-      GO_RECORDING_STATE_READS: {value: 'true', category: ops_kill}
-      GO_OWNER_RETRY: {value: 'true', category: ops_kill}
-      GO_RECORD_SEAL: {value: 'true', category: ops_kill}
+      GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
+      GO_OWNER_RETRY: {value: 'false', category: ops_kill}
+      GO_RECORD_SEAL: {value: 'false', category: ops_kill}
       GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
       SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
       SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
@@ -814,9 +814,9 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
-          GO_RECORDING_STATE_READS: {value: 'true', category: ops_kill}
-          GO_OWNER_RETRY: {value: 'true', category: ops_kill}
-          GO_RECORD_SEAL: {value: 'true', category: ops_kill}
+          GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
+          GO_OWNER_RETRY: {value: 'false', category: ops_kill}
+          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
@@ -1432,9 +1432,9 @@ overlay:
             secret: OMI_PLUGIN_TRANSPORT_JSON
             version: latest
         env:
-          GO_RECORDING_STATE_READS: {value: 'true', category: ops_kill}
-          GO_OWNER_RETRY: {value: 'true', category: ops_kill}
-          GO_RECORD_SEAL: {value: 'true', category: ops_kill}
+          GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
+          GO_OWNER_RETRY: {value: 'false', category: ops_kill}
+          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
@@ -2043,9 +2043,9 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
-          GO_RECORDING_STATE_READS: {value: 'true', category: ops_kill}
-          GO_OWNER_RETRY: {value: 'true', category: ops_kill}
-          GO_RECORD_SEAL: {value: 'true', category: ops_kill}
+          GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
+          GO_OWNER_RETRY: {value: 'false', category: ops_kill}
+          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
@@ -2536,9 +2536,9 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
-          GO_RECORDING_STATE_READS: {value: 'true', category: ops_kill}
-          GO_OWNER_RETRY: {value: 'true', category: ops_kill}
-          GO_RECORD_SEAL: {value: 'true', category: ops_kill}
+          GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
+          GO_OWNER_RETRY: {value: 'false', category: ops_kill}
+          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
@@ -3024,9 +3024,9 @@ overlay:
             secret: REDIS_DB_PASSWORD
             version: latest
         env:
-          GO_RECORDING_STATE_READS: {value: 'true', category: ops_kill}
-          GO_OWNER_RETRY: {value: 'true', category: ops_kill}
-          GO_RECORD_SEAL: {value: 'true', category: ops_kill}
+          GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
+          GO_OWNER_RETRY: {value: 'false', category: ops_kill}
+          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
@@ -3086,9 +3086,9 @@ overlay:
         flags:
           --service-account: backend-runtime@based-hardware.iam.gserviceaccount.com
         env:
-          GO_RECORDING_STATE_READS: {value: 'true', category: ops_kill}
-          GO_OWNER_RETRY: {value: 'true', category: ops_kill}
-          GO_RECORD_SEAL: {value: 'true', category: ops_kill}
+          GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
+          GO_OWNER_RETRY: {value: 'false', category: ops_kill}
+          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
@@ -3112,9 +3112,9 @@ overlay:
             secret: SERVICE_ACCOUNT_JSON
             version: latest
         env:
-          GO_RECORDING_STATE_READS: {value: 'true', category: ops_kill}
-          GO_OWNER_RETRY: {value: 'true', category: ops_kill}
-          GO_RECORD_SEAL: {value: 'true', category: ops_kill}
+          GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
+          GO_OWNER_RETRY: {value: 'false', category: ops_kill}
+          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
@@ -3130,9 +3130,9 @@ overlay:
         flags:
           --service-account: backend-jobs-runtime@based-hardware.iam.gserviceaccount.com
         env:
-          GO_RECORDING_STATE_READS: {value: 'true', category: ops_kill}
-          GO_OWNER_RETRY: {value: 'true', category: ops_kill}
-          GO_RECORD_SEAL: {value: 'true', category: ops_kill}
+          GO_RECORDING_STATE_READS: {value: 'false', category: ops_kill}
+          GO_OWNER_RETRY: {value: 'false', category: ops_kill}
+          GO_RECORD_SEAL: {value: 'false', category: ops_kill}
           GO_RECORDING_SHADOW: {value: 'true', category: ops_kill}
           SYNC_PART_CUSTODY: {value: 'false', category: ops_kill}
           SYNC_PART_TRANSCRIBE: {value: 'false', category: ops_kill}
