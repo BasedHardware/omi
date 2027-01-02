@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-desktop-windows-rename-cancelled.png",
+      "platform": "desktop-windows",
+      "description": "Escape cancels the draft and returns focus to Rename in chat history.",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "002-desktop-windows-history-dismissed.png",
+      "platform": "desktop-windows",
+      "description": "Escape in the history search field closes history, leaving the chat open and the history trigger focused.",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Escape now cancels a chat rename or closes the history or assistant picker without also closing the chat panel."
+  ]
+}
