@@ -6,7 +6,8 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from utils import apps, http_client as http, mcp_client, webhook_delivery
+from models.app import App, ExternalIntegration
+from utils import app_integrations, apps, http_client as http, mcp_client, webhook_delivery
 
 URL = 'https://plugin.example/rpc'
 
@@ -59,12 +60,22 @@ def test_sync_limit():
         http.read_bounded_sync(httpx.Response(200, headers={'content-length': '5'}, stream=declared_oversize), 4)
     assert declared_oversize.closed
 
+    head_resp = httpx.Response(
+        200,
+        headers={'content-length': '100000'},
+        request=httpx.Request('HEAD', URL),
+        stream=Chunks(),
+    )
+    assert http.read_bounded_sync(head_resp, 4) == b''
+
+    bad_gzip = Chunks(b'not-valid-gzip')
+    with pytest.raises(httpx.DecodingError):
+        http.read_bounded_sync(httpx.Response(200, headers={'content-encoding': 'gzip'}, stream=bad_gzip), 64)
+    assert bad_gzip.closed
+
 
 @pytest.mark.asyncio
 async def test_realtime_oversize_finishes_ownership_effect(monkeypatch):
-    from models.app import App, ExternalIntegration
-    from utils import app_integrations
-
     events = []
 
     class Ownership:

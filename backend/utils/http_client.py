@@ -46,6 +46,9 @@ def _response_encoding(response: httpx.Response) -> str:
 
 
 def _exceeds_declared_length(response: httpx.Response, limit: int) -> bool:
+    req = getattr(response, '_request', None)
+    if req is not None and req.method.upper() == 'HEAD':
+        return False
     encoding = _response_encoding(response)
     if encoding and encoding != 'identity':
         return False
@@ -83,12 +86,15 @@ class _BoundedBodyDecoder:
             return
         try:
             decoded = self._decompressor.decompress(raw_chunk, remaining + 1)
-        except zlib.error:
+        except zlib.error as exc:
             if self._mode == 'deflate' and not self._body:
                 self._decompressor = zlib.decompressobj(-zlib.MAX_WBITS)
-                decoded = self._decompressor.decompress(raw_chunk, remaining + 1)
+                try:
+                    decoded = self._decompressor.decompress(raw_chunk, remaining + 1)
+                except zlib.error as retry_exc:
+                    raise httpx.DecodingError(str(retry_exc)) from retry_exc
             else:
-                raise
+                raise httpx.DecodingError(str(exc)) from exc
         if len(decoded) > remaining or self._decompressor.unconsumed_tail:
             raise ResponseTooLarge(self._status_code)
         self._body.extend(decoded)
@@ -115,7 +121,7 @@ async def read_bounded(response: httpx.Response, limit: int) -> bytes:
             async for raw_chunk in response.aiter_raw():
                 decoder.feed(raw_chunk)
             return decoder.finish()
-        except ResponseTooLarge:
+        except (ResponseTooLarge, httpx.DecodingError):
             await response.aclose()
             raise
     body = bytearray()
@@ -143,7 +149,7 @@ def read_bounded_sync(response: httpx.Response, limit: int) -> bytes:
             for raw_chunk in response.iter_raw():
                 decoder.feed(raw_chunk)
             return decoder.finish()
-        except ResponseTooLarge:
+        except (ResponseTooLarge, httpx.DecodingError):
             response.close()
             raise
     body = bytearray()
@@ -182,12 +188,15 @@ async def iter_decoded_text(response: httpx.Response, chunk_limit: int = 16 * 10
             while pending:
                 try:
                     decoded = decompressor.decompress(pending, chunk_limit)
-                except zlib.error:
+                except zlib.error as exc:
                     if encoding == 'deflate' and not saw_bytes:
                         decompressor = zlib.decompressobj(-zlib.MAX_WBITS)
-                        decoded = decompressor.decompress(pending, chunk_limit)
+                        try:
+                            decoded = decompressor.decompress(pending, chunk_limit)
+                        except zlib.error as retry_exc:
+                            raise httpx.DecodingError(str(retry_exc)) from retry_exc
                     else:
-                        raise
+                        raise httpx.DecodingError(str(exc)) from exc
                 saw_bytes = True
                 if decoded:
                     yield utf8.decode(decoded)
