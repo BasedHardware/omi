@@ -446,6 +446,7 @@
   },
   "backend/database/record_resume_reads.py:collection": {
     "policy": "storage",
+    "disclosure": "storage_metadata_only",
     "reason": "Check the authenticated owner's nearby recording IDs, times, upload and hold metadata in the retry transaction. An ambiguous interval keeps audio on the phone. No conversation content is returned."
   },
   "backend/database/record_seal_worker.py:collection": {
