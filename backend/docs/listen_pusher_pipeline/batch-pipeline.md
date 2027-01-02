@@ -445,19 +445,13 @@ keeps its retry behavior.
 
 ### Sync upload tail GPU priority
 
-The server-only Omi flag `sync_upload_tail_gpu_priority` chooses a stable
-owner cohort at admission. `BATCH_PIPELINE_TAIL_PRIORITY_MODE` defaults to
-`serve`, so the rule decides who receives the promotion. Set the mode to
-`off` to stop new promotions. Eligible work records its arm on the admitted
-job. A promoted unit keeps its RECENT admission priority and returns to that
-class on ordinary retry or allowance release. See the
-[Release readout](changes/2026-11-30-end-unit-priority.md).
-
-At most one unit per original fresh-lane sync upload moves from RECENT to
-FRESH. The latest decoded capture end must be within 600 seconds at admission
-and no later than the server received the upload. Admission requires the
-existing device-bound capture proof and excludes clock repairs and recovery.
-The GPU scheduler uses the existing strict classes and per-owner FIFO.
+Sync admission records at most one eligible RECENT tail per original fresh-lane
+upload as `control` for metrics. Its decoded capture end must be within 600 seconds
+of admission and no later than receipt, with device-bound capture proof and no
+clock repair or recovery. This marker does not change the scheduling class or
+per-owner FIFO. Repeated admission, retries and recovery preserve the stored
+priority and arm of earlier jobs, including previously promoted tails. See the
+[batch scheduling change](changes/2027-01-02-batch-scheduling.md).
 
 ### Dark batch projection follow-ups
 

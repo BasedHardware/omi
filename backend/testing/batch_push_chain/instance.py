@@ -14,9 +14,7 @@ Harness-only additions, none of them in the product's path:
 - ``backoff_base``: the first step of the follow-up scan's per-process row backoff when a test compresses
   time (a constant in the product, 60 s);
 - ``lease_ttl``: the life of the two serving maintenance leases when a test compresses time (60 s in the
-  product, where ``_serving_for_stage`` builds them), and ``time_scale``: the divisor a compressed world
-  applies to the durations of the follow-up scan's read of recent commits and of the follow-up pushes,
-  which are constants in the product (90 s, 900 s, 10 s, 60 s; 30 s, 600 s, 3 s);
+  product, where ``_serving_for_stage`` builds them),
 - ``GET /harness/state`` and ``/harness/metrics`` for the driver;
 - ``pass_clock``: the driver advances the stock-pacing clock and releases one serving pass at each
   instant. Removing the clock file resumes automatic passes from the last scripted instant;
@@ -28,9 +26,7 @@ Harness-only additions, none of them in the product's path:
 - ``stall_in_claim`` (a file that lists unit ids as JSON): a follow-up attempt of this process on a listed
   unit stops right after it has taken the unit's claim, at its first read, and stays there holding the
   claim, so that a kill finds the process inside the attempt;
-- ``claim_lease``: the life of the advisory claim and, with it, the wait before a row that met a claim is
-  offered again by the read of recent commits (half the lease), when a test compresses time (300 s and
-  150 s in the product, constants);
+- ``claim_lease``: the life of the advisory claim in compressed time, normally 300 s,
 - observation only: the claims this process holds (Redis key and token, ``ClaimLedger``) in
   ``/harness/state``, and ``GET /harness/attempts``: every follow-up attempt of a planned unit this
   process started, with its source and outcome.
@@ -64,9 +60,7 @@ from testing.batch_push_chain.common import PAYLOAD, connect, metrics_snapshot, 
 from testing.batch_push_chain.stack import read_json
 from utils.batch_pipeline import (
     commit_wake,
-    followup_push,
     projection_followup,
-    projection_followup_recent,
     serving as serving_module,
 )
 from utils.batch_pipeline.leader import QUEUE_METRICS, SERVING_LEGACY_METRICS, SERVING_MAINTENANCE, LeaderLease
@@ -297,29 +291,9 @@ def build(config: dict):
         # Compressed time: the follow-up scan's first backoff step (60 s) has no setting, so it is set here.
         projection_followup.BACKOFF_BASE_SECONDS = float(faults['backoff_base'])
     if faults.get('claim_lease'):
-        # Compressed time: the advisory claim's lease (300 s) and the re-offer of a row that met a claim
-        # (half of it) are constants in the product. Redis takes the lease as whole seconds.
+        # Redis takes the lease as whole seconds.
         lease = max(1, int(float(faults['claim_lease'])))
         claims.LEASE_SECONDS = lease
-        projection_followup_recent.CLAIM_BUSY_REOFFER_SECONDS = lease / 2
-    if faults.get('time_scale'):
-        # Compressed time: the recent-commits read and the follow-up pushes keep their proportions.
-        scale = float(faults['time_scale'])
-        for module, names in (
-            (
-                projection_followup_recent,
-                (
-                    'RECENT_MIN_AGE_SECONDS',
-                    'RECENT_MAX_AGE_SECONDS',
-                    'RECENT_READ_SPACING_SECONDS',
-                    'LEAD_FRESH_SECONDS',
-                    'OFFERED_SLACK_SECONDS',
-                ),
-            ),
-            (followup_push, ('SOURCE_GAP_SECONDS', 'SOURCE_WINDOW_SECONDS', 'CLAIM_BUSY_WALK_DELAY_SECONDS')),
-        ):
-            for name in names:
-                setattr(module, name, getattr(module, name) / scale)
     return env, service, projector
 
 
@@ -349,11 +323,7 @@ def state(service, projector, passes: dict, newest: dict, held: dict, closings: 
             {} if ledger is None else {key: token for key, token in dict(ledger.held).items() if ':followup:' in key}
         ),
         'stalled_in_claim': {sid: dict(entry) for sid, entry in dict(stalled).items()},
-        # The follow-up scan's read of recent commits: does this process lead, and what it holds.
-        'leads': service.recent_lead.current(),
-        'recent_queued': 0 if followups is None else len(followups.recent_pending),
-        'recent_offered': 0 if followups is None else len(followups.recent.offered),
-        'push_awaited': len(followup_push._awaited),
+        'leads': service.legacy_metrics_leader.is_current_holder(),
         # A waiting row has an entry and, while it waits, a timer: count the rows once.
         'closing_retries': 0 if retries is None else len(set(retries.rows) | set(retries.timers)),
         'closings_failed': len(closings['first_failures']),

@@ -925,7 +925,6 @@ tests/unit/test_conversation_features_prompt_cache.py	2.9
 tests/unit/test_live_session_transcript_outcome.py	2.8
 tests/unit/test_firestore_attribution_charts.py	2.8
 tests/unit/test_reliability_experiment_live_words_cascade.py	2.8
-tests/unit/test_batch_pipeline_followup_recent.py	2.8
 tests/unit/test_llm_gateway_idempotency.py	2.8
 tests/unit/test_memory_replace_policy.py	2.8
 tests/unit/test_daily_summary_paged.py	2.8
@@ -1287,7 +1286,6 @@ tests/unit/test_dream_judge.py	2.1
 tests/unit/test_jobstore_index_selection.py	2.1
 tests/unit/test_legacy_memory_surface_inventory.py	2.1
 tests/unit/test_fair_use_async.py	2.1
-tests/unit/test_batch_pipeline_followup_push.py	2.1
 tests/unit/test_batch_pipeline_validation_disposition.py	2.1
 tests/unit/test_memory_outbox_worker.py	2.1
 tests/unit/test_direct_transcript_search.py	2.1

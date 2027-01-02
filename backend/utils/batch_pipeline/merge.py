@@ -20,7 +20,7 @@ from config.batch_pipeline import (
     provider_merge_membership_enabled,
     recovered_merge_release_enabled,
 )
-from config import batch_pipeline_ambient as ambient, reliability_experiments
+from config import batch_pipeline_ambient as ambient
 from config.policy.kill_switches import kill_switch
 from config.record_drain import capture_age_priority
 from config.record_latency import record_fresh_merge_enabled
@@ -1526,25 +1526,11 @@ class OrderedMerge:
                 entry = self.store.run(lambda tx: commit(tx, allow_aged_gpu=True))
             except BatchPrivacyBlocked:
                 return None
-        if (
-            entry is None
-            and (
-                strict_queued
-                or strict_held_backlog
-                and wait > 0
-                and reliability_experiments.enabled(reliability_experiments.GPU_PAST_HELD_HEAD_FLAG_KEY, owner_id)
-            )
-            and fresh_query
-            and fresh_probe_succeeded
-        ):
-            # Rule gpu_past_held_head: a ready head held as provider backlog lets a GPU result that
-            # has waited the head wait pass it, through the same in-transaction prefix check as a
-            # dead head. Fresh discovery must clear the way; depth, siblings and privacy still decide.
-            # A piece an account's release left held is such a head too, with or without the rule: before the release
-            # it left in plain order, and nothing waited behind it. There a recording whose own earlier part stays
-            # held is stepped over as well.
+        if entry is None and strict_queued and fresh_query and fresh_probe_succeeded:
+            # An account release can leave a recording part queued indefinitely. Only this
+            # case may pass a held head, after checking fresh work and sibling order.
             try:
-                ready_gpu = later_gpu(strict_queued)
+                ready_gpu = later_gpu(parts=True)
             except GoogleAPICallError as error:
                 logger.warning(
                     'event=batch_merge outcome=held_gpu_probe_retry source=%s exception_type=%s count=1',

@@ -39,11 +39,11 @@ from utils.batch_pipeline.contracts import (
     Priority,
     ProjectionBinding,
     TAIL_PRIORITY_ARM,
-    TAIL_PRIORITY_SERVED,
+    TAIL_PRIORITY_CONTROL,
     WorkItem,
     WorkResult,
 )
-from utils.batch_pipeline.end_priority import tail_arm, tail_to_promote
+from utils.batch_pipeline.end_priority import candidate_tail
 from utils.batch_pipeline.fresh_class import ended_inside_bar
 from utils.batch_pipeline.input_retention import sync_input_age_deleted
 from config.batch_pipeline_vendor_overflow import thresholds as overflow_thresholds
@@ -131,13 +131,11 @@ def admit(
     serialized_binding = asdict(binding)
     sync_lane = (intake or {}).get('lane')
     sync_gpu = enqueue is None and not binding.native_record and sync_lane in ('fresh', 'backfill')
-    tail_candidate, arm = None, None
+    tail_candidate = None
     if sync_gpu and sync_lane == 'fresh' and tail_capture_received_at is not None:
-        tail_candidate = tail_to_promote(
+        tail_candidate = candidate_tail(
             items, received_at=tail_capture_received_at, now=now, source_aliases=source_aliases
         )
-        if tail_candidate is not None:
-            arm = tail_arm(binding.owner_id)
     # Ordinary work must remain readable by pre-partial projection hosts
     # throughout the roll. Only partial work requires the new field/readers.
     if not binding.partial_record:
@@ -353,9 +351,8 @@ def admit(
         for item in items:
             silence = silent_results.get(item.segment_id)
             candidate = item.segment_id == tail_candidate and not park_allowance
-            promoted = candidate and arm == TAIL_PRIORITY_SERVED
             by_end = bool(fresh_units) and ended_inside_bar(item, now)
-            item_ring = fresh_units if by_end else ring
+            unit_ring = fresh_units if by_end else ring
             if require_artifacts:
                 key = artifact_id(item.segment_id, item.audio_uri)
                 artifact = tx.get('artifacts', key)
@@ -385,7 +382,6 @@ def admit(
             proposal = (source_aliases or {}).get(item.segment_id)
             unit_enqueue = unit_enqueues.get(item.segment_id)
             ring_unit = enqueue is None and proposal is None and unit_enqueue is None and silence is None
-            unit_ring: dict[str, Any] = {'service_priority': Priority.FRESH} if promoted else item_ring
             if proposal is not None:
                 from database.batch_pipeline_source_reuse import enqueue_alias, attach_alias_artifacts
 
@@ -401,7 +397,7 @@ def admit(
                     created = unit_enqueue(tx, item, now, policy=admission)
                 elif park_allowance:
                     created = Scheduler.enqueue_in_transaction(
-                        tx, item, now, policy=admission, park_allowance=True, **item_ring
+                        tx, item, now, policy=admission, park_allowance=True, **unit_ring
                     )
                 else:
                     if native_reservation and enqueue is None:
@@ -424,7 +420,7 @@ def admit(
                 overlap_samples += sum(end - start for start, end in zip(ranges[::2], ranges[1::2]))
             job = tx.get('jobs', item.segment_id)
             if created and sync_gpu and ring_unit:
-                rule = 'unit_end' if promoted or (by_end and not park_allowance) else 'lane_start'
+                rule = 'unit_end' if by_end and not park_allowance else 'lane_start'
                 served_ring = ring if park_allowance else unit_ring
                 override = served_ring.get('service_priority')
                 assigned = Priority(min(int(item.priority), int(override)) if override is not None else item.priority)
@@ -437,7 +433,7 @@ def admit(
                 job['silence_arm'] = context_fields(intake)['silence_arm']
                 job['silence_admitted_at'] = now
             if created and candidate:
-                job[TAIL_PRIORITY_ARM] = arm
+                job[TAIL_PRIORITY_ARM] = TAIL_PRIORITY_CONTROL
             if park_allowance and created and job.get('state') == allowance_hold.STATE:
                 parked += 1
             previous_binding = dict(job.get('projection_binding') or {})
@@ -590,7 +586,7 @@ def admit(
     for (rule, priority), count in outcome.pop('_priority_assignments', {}).items():
         upload_metrics.PRIORITY_ASSIGNED.labels(rule, priority).inc(count)
     if outcome.pop('_created_tail_candidate', False):
-        upload_metrics.TAIL_PRIORITY_CANDIDATES.labels(arm).inc()
+        upload_metrics.TAIL_PRIORITY_CANDIDATES.labels(TAIL_PRIORITY_CONTROL).inc()
     parked = outcome.pop('_allowance_parked', 0)
     if parked:
         record_decision(DispatchPath.BATCH_INTAKE, False, DispatchReason.ALLOWANCE_EXHAUSTED)

@@ -488,7 +488,7 @@ class Projector:
                 raise ProjectionBlocked('projection assignment claim busy')
             return self._assign(segment_id, job, entry, binding, finish=False, hint=hint)
 
-    async def start_followups(self, priority=(), *, discover=True, include_walk=False, recent=False):
+    async def start_followups(self, priority=(), *, discover=True, include_walk=False):
         # Imported lazily: the synchronous worker seam remains lightweight.
         from utils.batch_pipeline.projection_followup import ProjectionFollowups
 
@@ -500,7 +500,7 @@ class Projector:
             )
         if not discover and include_walk:
             priority, tail = (*priority, *tail), ()
-        await self.followups.schedule(priority, tail=tail, discover=discover, **({'recent': True} if recent else {}))
+        await self.followups.schedule(priority, tail=tail, discover=discover)
 
     def project(self, segment_id: str) -> dict | None:
         return self._project_read(segment_id, *self.store.read(segment_id))

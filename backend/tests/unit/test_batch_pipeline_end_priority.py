@@ -9,10 +9,9 @@ from config.batch_pipeline import priority_for
 from database.batch_pipeline_intake import admit
 from database.batch_pipeline_upload_metrics import PRIORITY_ASSIGNED, TAIL_PRIORITY_CANDIDATES
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, item
-from utils import omi_flags
 from utils.batch_pipeline import tail_priority_metrics
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, TAIL_PRIORITY_ARM
-from utils.batch_pipeline.end_priority import TAIL_PRIORITY_FLAG_KEY, TAIL_PRIORITY_MODE_ENV, tail_arm, tail_to_promote
+from utils.batch_pipeline.end_priority import candidate_tail
 from utils.batch_pipeline.scheduler import Scheduler
 
 NOW = 1_800_000_000
@@ -28,7 +27,7 @@ def unit(segment, start_age, duration, **changes):
 
 
 @pytest.mark.parametrize(
-    'start_age,duration,admission_delay,promoted',
+    'start_age,duration,admission_delay,expected',
     [
         (1850, 1800, 0, 'tail'),
         (2400, 1800, 0, 'tail'),
@@ -38,46 +37,25 @@ def unit(segment, start_age, duration, **changes):
         (2350, 1800, 51, None),
     ],
 )
-def test_only_a_recent_decoded_end_at_or_before_receipt_qualifies(start_age, duration, admission_delay, promoted):
-    assert tail_to_promote([unit('tail', start_age, duration)], received_at=NOW, now=NOW + admission_delay) == promoted
+def test_only_a_recent_decoded_end_at_or_before_receipt_qualifies(start_age, duration, admission_delay, expected):
+    assert candidate_tail([unit('tail', start_age, duration)], received_at=NOW, now=NOW + admission_delay) == expected
 
 
-def test_untrusted_or_already_covered_latest_unit_does_not_promote_a_sibling():
+def test_untrusted_or_already_covered_latest_unit_does_not_count_a_sibling():
     earlier = unit('earlier', 650, 350)
     tail = unit('tail', 750, 700)
-    assert tail_to_promote([tail, earlier], received_at=NOW, now=NOW) == 'tail'
+    assert candidate_tail([tail, earlier], received_at=NOW, now=NOW) == 'tail'
     for unavailable in (
         replace(tail, capture_time_trust='untrusted'),
         replace(tail, priority=Priority.DEEP),
         replace(tail, priority=Priority.FRESH),
     ):
-        assert tail_to_promote([earlier, unavailable], received_at=NOW, now=NOW) is None
-    assert tail_to_promote([earlier, tail], received_at=NOW, now=NOW, source_aliases={'tail': True}) is None
-
-
-def set_rule(monkeypatch, *, percent=0, allowed=()):
-    rule = omi_flags.FlagRule(
-        TAIL_PRIORITY_FLAG_KEY, active=True, rollout_percentage=percent, allow_uids=frozenset(allowed)
-    )
-    monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(1, {TAIL_PRIORITY_FLAG_KEY: rule}))
-    return rule
-
-
-def test_cohort_uses_the_same_stable_owner_split_as_the_flag_store(monkeypatch):
-    monkeypatch.delenv(TAIL_PRIORITY_MODE_ENV, raising=False)
-    rule = set_rule(monkeypatch, percent=50)
-    owners = [f'owner-{i}' for i in range(20)]
-    assignments = {uid: tail_arm(uid) for uid in owners}
-    assert set(assignments.values()) == {'control', 'served'}
-    for uid in owners:
-        assert (assignments[uid] == 'served') == omi_flags.evaluate(rule, uid).enabled
-        assert tail_arm(uid) == assignments[uid]
+        assert candidate_tail([earlier, unavailable], received_at=NOW, now=NOW) is None
+    assert candidate_tail([earlier, tail], received_at=NOW, now=NOW, source_aliases={'tail': True}) is None
 
 
 @pytest.fixture
 def queue(monkeypatch):
-    monkeypatch.delenv(TAIL_PRIORITY_MODE_ENV, raising=False)
-    set_rule(monkeypatch, allowed=['heavy'])
     monkeypatch.setenv('BATCH_PIPELINE_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_UID_ALLOWLIST', 'heavy')
     monkeypatch.setenv('BATCH_PIPELINE_PERCENT', '0')
@@ -104,7 +82,7 @@ def test_without_qualified_request_provenance_queue_keeps_original_priority(queu
     assert queue.pull(NOW, 1)[0].item.priority == baseline
 
 
-def test_mixed_upload_respects_strict_lease_order_and_counts_a_tail_once(queue):
+def test_mixed_upload_keeps_class_and_fifo_order(queue):
     queue.enqueue(item('ordinary-fresh', capture=NOW - 60, priority=Priority.FRESH), NOW - 1)
     queue.enqueue(item('deep', capture=NOW - 60, priority=Priority.DEEP), NOW - 1)
     old, also_recent_end, tail = unit('old', 5000, 1800), unit('near', 1950, 1800), unit('tail', 150, 120)
@@ -113,21 +91,20 @@ def test_mixed_upload_respects_strict_lease_order_and_counts_a_tail_once(queue):
     fresh_before, recent_before = fresh._value.get(), recent._value.get()
 
     submit(queue, [old, also_recent_end, tail])
-    submit(queue, [old, also_recent_end, tail], received_at=None)  # re-ACK after kill
-    assert fresh._value.get() - fresh_before == 1
-    assert recent._value.get() - recent_before == 1
+    submit(queue, [old, also_recent_end, tail], received_at=None)  # re-ACK
+    assert fresh._value.get() == fresh_before
+    assert recent._value.get() - recent_before == 2
     assert queue.store.rows['jobs', 'old']['priority'] == Priority.DEEP
     assert [queue.pull(NOW, 1)[0].item.segment_id for _ in range(5)] == [
         'ordinary-fresh',
-        'tail',
         'near',
+        'tail',
         'deep',
         'old',
     ]
 
 
-def test_kill_switch_stops_new_promotions(queue, monkeypatch):
-    monkeypatch.setenv(TAIL_PRIORITY_MODE_ENV, 'off')
+def test_new_candidate_keeps_recent_priority(queue):
     submit(queue, [unit('tail', 1850, 1800)])
     row = queue.store.rows['jobs', 'tail']
     assert row['priority'] == Priority.RECENT
@@ -135,7 +112,19 @@ def test_kill_switch_stops_new_promotions(queue, monkeypatch):
 
 
 def test_retry_preserves_served_tail_and_preserves_its_arm_and_admission_class(queue):
-    submit(queue, [unit('tail', 1850, 1800)])
+    # Recreate an already admitted job with the original FRESH ring entry.
+    tail = unit('tail', 1850, 1800)
+    admit(
+        queue.store,
+        [tail],
+        ProjectionBinding('heavy', 'job', 'content', ('tail',)),
+        NOW,
+        namespace='test',
+        intake={'lane': 'fresh'},
+        service_priority=Priority.FRESH,
+    )
+    queue.store.rows['jobs', 'tail'][TAIL_PRIORITY_ARM] = 'served'
+    submit(queue, [tail])  # A repeated admission must not rewrite the persisted arm.
     [lease] = queue.pull(NOW, 1)
     assert lease.item.priority == Priority.FRESH
     assert queue.fail('tail', lease.token, NOW + 1)
@@ -147,20 +136,16 @@ def test_retry_preserves_served_tail_and_preserves_its_arm_and_admission_class(q
     assert queue.pull(NOW + 551, 1)[0].item.priority == Priority.FRESH
 
 
-@pytest.mark.parametrize('served', [True, False])
-def test_admission_stamps_and_counts_only_the_candidate_tail(queue, monkeypatch, served):
-    set_rule(monkeypatch, percent=100 if served else 0)
-    arm = 'served' if served else 'control'
-    counter = TAIL_PRIORITY_CANDIDATES.labels(arm)
+def test_admission_stamps_and_counts_only_the_candidate_tail(queue):
+    counter = TAIL_PRIORITY_CANDIDATES.labels('control')
     before = counter._value.get()
     units = [unit('earlier', 2000, 30), unit('tail', 1850, 1800)]
     submit(queue, units)
-    set_rule(monkeypatch, percent=0 if served else 100)
     submit(queue, units)
     assert counter._value.get() - before == 1
     tail, earlier = (queue.store.rows['jobs', segment] for segment in ('tail', 'earlier'))
-    assert tail[TAIL_PRIORITY_ARM] == arm
-    assert tail['priority'] == (Priority.FRESH if served else Priority.RECENT)
+    assert tail[TAIL_PRIORITY_ARM] == 'control'
+    assert tail['priority'] == Priority.RECENT
     assert TAIL_PRIORITY_ARM not in earlier
 
 

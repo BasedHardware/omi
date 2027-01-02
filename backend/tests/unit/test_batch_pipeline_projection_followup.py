@@ -984,6 +984,8 @@ async def test_tail_handoff_waits_behind_discovery_and_reaches_complete_content(
     monkeypatch.setattr(projection_followup, 'MAX_FOLLOWUPS', 1)
     for receipt in f.receipts.values():
         receipt['state'] = 'ready'
+    # Count the ordinary cursor page without the two one-row startup probes.
+    f.runner.seeded = f.runner.discovery.seeded = True
     f.projector.followups = f.runner
     f.projector.store.store.projection_pending.return_value = ['head']
     f.projector.owe_followups(['later'])
@@ -993,6 +995,7 @@ async def test_tail_handoff_waits_behind_discovery_and_reaches_complete_content(
     while f.runner.tasks:
         await asyncio.wait_for(asyncio.gather(*list(f.runner.tasks.values())), 2)
     assert [call.args[0] for call in f.projector.complete_content.call_args_list] == ['head', 'later']
+    f.projector.store.store.projection_pending.assert_called_once()
     assert not f.runner.owed and not f.projector.chain_followups
 
 
