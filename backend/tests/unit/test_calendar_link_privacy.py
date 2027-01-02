@@ -52,21 +52,52 @@ async def test_append_share_link(monkeypatch, google, visibility):
     [
         (LINK, ''),
         (f'Agenda\n\n{LINK}', 'Agenda'),
-        (f'Agenda\n\n{LINK}\n\nNotes', 'Agenda\nNotes'),
+        (f'Agenda\n\n{LINK}\n\nNotes', 'Agenda\n\nNotes'),
+        (f'Agenda\n\n{LINK}\n\nNotes\n', 'Agenda\n\nNotes\n'),
+        (f'{LINK}\n\nNotes', 'Notes'),
         (f'Agenda\n\n{LINK}2', None),
         ('Agenda', None),
     ],
 )
 async def test_remove_only_the_link_line(google, description, expected):
-    calendar.get_google_calendar_event.return_value = {'description': description}
+    calendar.get_google_calendar_event.return_value = {'description': description, 'etag': '"e1"'}
     await calendar.remove_conversation_link_from_calendar_event(*ARGS)
     calendar.get_google_calendar_event.assert_awaited_once_with('token', 'event')
     if expected is None:
         calendar.update_google_calendar_event.assert_not_awaited()
     else:
         calendar.update_google_calendar_event.assert_awaited_once_with(
-            access_token='token', event_id='event', description=expected
+            access_token='token', event_id='event', description=expected, if_match='"e1"'
         )
+
+
+@pytest.mark.asyncio
+async def test_removal_retries_once_on_412_and_preserves_concurrent_edit(google):
+    class _PreconditionError(Exception):
+        status_code = 412
+
+    calendar.get_google_calendar_event.side_effect = [
+        {'description': f'Agenda\n\n{LINK}', 'etag': '"v1"'},
+        {'description': f'Agenda\n\n{LINK}\n\nUser edit', 'etag': '"v2"'},
+    ]
+    calendar.update_google_calendar_event.side_effect = [_PreconditionError('412'), {'id': 'event'}]
+
+    await calendar.remove_conversation_link_from_calendar_event(*ARGS)
+
+    assert calendar.get_google_calendar_event.await_count == 2
+    assert calendar.update_google_calendar_event.await_count == 2
+    assert calendar.update_google_calendar_event.await_args_list[0].kwargs == {
+        'access_token': 'token',
+        'event_id': 'event',
+        'description': 'Agenda',
+        'if_match': '"v1"',
+    }
+    assert calendar.update_google_calendar_event.await_args_list[1].kwargs == {
+        'access_token': 'token',
+        'event_id': 'event',
+        'description': 'Agenda\n\nUser edit',
+        'if_match': '"v2"',
+    }
 
 
 @pytest.mark.asyncio

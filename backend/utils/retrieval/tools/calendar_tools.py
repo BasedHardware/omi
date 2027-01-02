@@ -399,6 +399,7 @@ async def update_google_calendar_event(
     description: Optional[str] = None,
     location: Optional[str] = None,
     attendees: Optional[List[Dict[str, Any]]] = None,
+    if_match: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Update an existing calendar event.
@@ -468,6 +469,7 @@ async def update_google_calendar_event(
         event_path(event_id),
         access_token,
         body=event_body,
+        headers={"If-Match": if_match} if if_match else None,
     )
     updated['id'] = event_id
     return updated

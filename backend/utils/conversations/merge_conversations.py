@@ -676,11 +676,14 @@ def perform_merge_async(
                 logger.error(f"Error starting a held effect for merged conversation {new_conversation_id}: {e}")
 
         if visibility in ('shared', 'public'):
-            try:
-                redis_db.store_conversation_to_uid(new_conversation_id, uid)
-                redis_db.add_public_conversation(new_conversation_id)
-            except Exception as error:
-                logger.warning('Merged conversation share registration failed (%s)', type(error).__name__)
+            for register in (
+                lambda: redis_db.store_conversation_to_uid(new_conversation_id, uid),
+                lambda: redis_db.add_public_conversation(new_conversation_id),
+            ):
+                try:
+                    register()
+                except Exception as error:
+                    logger.warning('Merged conversation share registration failed (%s)', type(error).__name__)
 
         # 9. Delete ALL source conversations and their related data.
         # One history pass for the whole merge: the per-source scan would
@@ -1607,7 +1610,7 @@ def _delete_conversation_and_related_data(
             raise
 
     if retain_capture:
-        redis_db.clear_conversation_share_keys(conversation_id)
+        redis_db.clear_conversation_share_keys(conversation_id, uid=uid)
         # Sync bridges retain redirect tombstones and original audio: another
         # in-flight worker may still be uploading to that immutable source ID.
         # Propagate errors so the durable ancestry can replay cleanup on retry.
@@ -1667,7 +1670,7 @@ def _delete_conversation_and_related_data(
                 delete_conversation_with_sync_sources(uid, conversation_id)
         else:
             _delete_document(uid, conversation_id, merged_into)
-        redis_db.clear_conversation_share_keys(conversation_id)
+        redis_db.clear_conversation_share_keys(conversation_id, uid=uid)
     except Exception as e:
         if merged_into or owner_source:
             raise
@@ -1737,7 +1740,7 @@ def cleanup_failed_merge_target(
     except Exception as e:
         logger.error(f"Error deleting merged conversation {merged_conversation_id}: {e}")
         return False
-    redis_db.clear_conversation_share_keys(merged_conversation_id)
+    redis_db.clear_conversation_share_keys(merged_conversation_id, uid=uid)
     return True
 
 

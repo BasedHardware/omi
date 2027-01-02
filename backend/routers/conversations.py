@@ -2953,11 +2953,13 @@ def delete_conversation(
         )
         # A missing row can be acknowledged for any ID. Only evict an observed owner's share.
         if observed_row is not None:
-            redis_db.clear_conversation_share_keys(conversation_id)
+            redis_db.clear_conversation_share_keys(conversation_id, uid=uid)
         if wider:
             wider_delete.accept_sources(uid, conversation_id, everything)
         return response
     except conversation_tombstones.DeleteAlreadyAccepted:
+        if observed_row is not None:
+            redis_db.clear_conversation_share_keys(conversation_id, uid=uid)
         if cascade and observed_row is None:
             wider_delete.finish_history(uid, conversation_id, everything)
         return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})

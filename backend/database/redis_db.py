@@ -796,8 +796,31 @@ def remove_public_conversation(conversation_id: str) -> None:
     r.srem('public-memories', conversation_id)
 
 
-def clear_conversation_share_keys(conversation_id: str) -> None:
-    """Cache cleanup must never interrupt an accepted deletion."""
+_CLEAR_OWNED_SHARE_KEYS_LUA = """
+local owner = redis.call('GET', KEYS[1])
+if owner and owner ~= ARGV[1] then
+    return 0
+end
+redis.call('DEL', KEYS[1])
+return redis.call('SREM', KEYS[2], ARGV[2])
+"""
+
+
+def clear_conversation_share_keys(conversation_id: str, uid: Optional[str] = None) -> None:
+    """Cache cleanup must never interrupt an accepted deletion or evict another tenant's share."""
+    if uid:
+        try:
+            r.eval(
+                _CLEAR_OWNED_SHARE_KEYS_LUA,
+                2,
+                f'memories-visibility:{conversation_id}',
+                'public-memories',
+                uid,
+                conversation_id,
+            )
+        except Exception as error:
+            logger.warning('Conversation share cleanup failed (%s)', type(error).__name__)
+        return
     for remove in (remove_conversation_to_uid, remove_public_conversation):
         try:
             remove(conversation_id)

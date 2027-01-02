@@ -31,6 +31,7 @@ def shares(monkeypatch):
         'add_public_conversation',
         'remove_conversation_to_uid',
         'remove_public_conversation',
+        'clear_conversation_share_keys',
     ):
         monkeypatch.setattr(redis_db, name, getattr(calls, name))
     return calls
@@ -63,7 +64,7 @@ def test_merge_updates_share_keys_after_seal(monkeypatch, no_regional_merge_rout
     monkeypatch.setattr(merge.conversations_db, 'delete_conversation_photos', Mock())
     monkeypatch.setattr(notification_dispatch, 'dispatch_merge_completed', Mock())
     if visibility == 'public':
-        shares.add_public_conversation.side_effect = ConnectionError()
+        shares.store_conversation_to_uid.side_effect = ConnectionError()
 
     merge.perform_merge_async('u', ['a', 'b'], reprocess=False, merge_target_id='target')
 
@@ -77,17 +78,48 @@ def test_merge_updates_share_keys_after_seal(monkeypatch, no_regional_merge_rout
         assert shares.mock_calls[0][0] == 'seal'
         shares.store_conversation_to_uid.assert_called_once_with('target', 'u')
         shares.add_public_conversation.assert_called_once_with('target')
-    assert shares.remove_conversation_to_uid.call_args_list == [call('a'), call('b')]
-    assert shares.remove_public_conversation.call_args_list == [call('a'), call('b')]
+    assert shares.clear_conversation_share_keys.call_args_list == [call('a', uid='u'), call('b', uid='u')]
 
 
 @pytest.mark.parametrize('status', [202, 204])
-def test_delete_clears_both_keys_even_if_redis_fails(monkeypatch, shares, status):
+def test_delete_clears_share_keys_with_owner(monkeypatch, shares, status):
     monkeypatch.setattr(router.conversation_tombstones, 'is_deleted', Mock(return_value=False))
     monkeypatch.setattr(router.conversations_db, 'get_conversation_raw_snapshot', Mock(return_value={'id': 'a'}))
     monkeypatch.setattr(router, '_delete_observed_conversation', Mock(return_value=Response(status_code=status)))
-    shares.remove_conversation_to_uid.side_effect = ConnectionError()
     response = router.delete_conversation('a', BackgroundTasks(), cascade=False, uid='u')
     assert response.status_code == status
-    shares.remove_conversation_to_uid.assert_called_once_with('a')
-    shares.remove_public_conversation.assert_called_once_with('a')
+    shares.clear_conversation_share_keys.assert_called_once_with('a', uid='u')
+
+
+def test_replayed_accepted_delete_still_clears_share_keys(monkeypatch, shares):
+    monkeypatch.setattr(router.conversation_tombstones, 'is_deleted', Mock(return_value=True))
+    monkeypatch.setattr(router.conversations_db, 'get_conversation_raw_snapshot', Mock(return_value={'id': 'a'}))
+    monkeypatch.setattr(
+        router,
+        '_delete_observed_conversation',
+        Mock(side_effect=router.conversation_tombstones.DeleteAlreadyAccepted),
+    )
+    response = router.delete_conversation('a', BackgroundTasks(), cascade=False, uid='u')
+    assert response.status_code == 204
+    shares.clear_conversation_share_keys.assert_called_once_with('a', uid='u')
+
+
+def test_clear_conversation_share_keys_checks_owner_in_lua(monkeypatch):
+    fake_redis = Mock()
+    monkeypatch.setattr(redis_db, 'r', fake_redis)
+    redis_db.clear_conversation_share_keys('cid-1', uid='u-owner')
+    fake_redis.eval.assert_called_once_with(
+        redis_db._CLEAR_OWNED_SHARE_KEYS_LUA,
+        2,
+        'memories-visibility:cid-1',
+        'public-memories',
+        'u-owner',
+        'cid-1',
+    )
+
+
+def test_clear_conversation_share_keys_swallows_redis_errors(monkeypatch):
+    fake_redis = Mock()
+    fake_redis.eval.side_effect = ConnectionError('down')
+    monkeypatch.setattr(redis_db, 'r', fake_redis)
+    redis_db.clear_conversation_share_keys('cid-1', uid='u-owner')
