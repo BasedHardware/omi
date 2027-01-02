@@ -63,6 +63,7 @@ const _weekdayToken = '(?:monday|tuesday|wednesday|thursday|friday|saturday|sund
 const _maxDaysAgo = 3660;
 // "on"/"in" immediately before a date phrase, e.g. "meetings in march".
 final _qualifierRe = RegExp(r'(?:^|\s)(on|in)\s+$', caseSensitive: false);
+final _datePrefixRe = RegExp(r'(?:^|\s)(?:(?:on|in)(?:\s+the)?|the)\s+$', caseSensitive: false);
 
 DateTime? _validDay(int year, int month, int day) {
   if (year <= 0) return null;
@@ -128,14 +129,16 @@ ConversationDateQuery parseConversationDateQuery(String input, {DateTime? now}) 
     final delta = (today.weekday - target) % DateTime.daysPerWeek;
     return _dayRangeAt(DateTime(today.year, today.month, today.day - delta));
   });
-  scan(RegExp('(?<!\\w)($_monthToken)\\s*(\\d{1,2})(?:\\s*,?\\s*(\\d{4}))?(?!\\w)', caseSensitive: false), (m) {
+  scan(
+      RegExp('(?<!\\w)($_monthToken)\\s*(\\d{1,2})(?:st|nd|rd|th)?(?:\\s*,?\\s*(\\d{4}))?(?!\\w)',
+          caseSensitive: false), (m) {
     final month = _months[m.group(1)!.toLowerCase()]!;
     final day = int.parse(m.group(2)!);
     final year = m.group(3) != null ? int.parse(m.group(3)!) : today.year;
     return _dayRange(year, month, day);
   });
   scan(
-      RegExp('(?<!\\w)(\\d{1,2})(?:st|nd|rd|th)?\\s*($_monthToken)(?:\\s*,?\\s*(\\d{4}))?(?!\\w)',
+      RegExp('(?<!\\w)(\\d{1,2})(?:(?:st|nd|rd|th)(?:\\s+of)?)?\\s*($_monthToken)(?:\\s*,?\\s*(\\d{4}))?(?!\\w)',
           caseSensitive: false), (m) {
     final day = int.parse(m.group(1)!);
     final month = _months[m.group(2)!.toLowerCase()]!;
@@ -177,7 +180,7 @@ ConversationDateQuery parseConversationDateQuery(String input, {DateTime? now}) 
   final match = candidates.first;
   var cutStart = match.start;
   final prefix = input.substring(0, match.start);
-  final qualifier = _qualifierRe.firstMatch(prefix);
+  final qualifier = _datePrefixRe.firstMatch(prefix);
   if (qualifier != null) cutStart = qualifier.start;
   final stripped = _normalize(input.substring(0, cutStart) + input.substring(match.end));
   return ConversationDateQuery(

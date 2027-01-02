@@ -97,6 +97,35 @@ void main() {
     _expectDay(_parse('12 sept 2025'), 2025, 9, 12);
   });
 
+  test('an ordinal day parses on either side of the month', () {
+    final result = _parse('call with sam on september 12th');
+    _expectDay(result, 2026, 9, 12);
+    expect(result.query, 'call with sam');
+    _expectDay(_parse('sept 1st'), 2026, 9, 1);
+    _expectDay(_parse('march 3rd, 2025'), 2025, 3, 3);
+    _expectDay(_parse('12th september'), 2026, 9, 12);
+    _expectDay(_parse('12th of september'), 2026, 9, 12);
+    expect(_parse('sept 32nd').hasDateFilter, isFalse);
+
+    final withArticle = _parse('call with sam on the 12th of september');
+    _expectDay(withArticle, 2026, 9, 12);
+    expect(withArticle.query, 'call with sam');
+    expect(_parse('the 4th of july').query, isEmpty);
+  });
+
+  test('a month that is not part of a date stays plain text', () {
+    for (final text in [
+      'week 3 of march',
+      'part 2 of march review',
+      'top 12 of march madness',
+      'walked in the march for science',
+    ]) {
+      final result = _parse(text);
+      expect(result.hasDateFilter, isFalse, reason: text);
+      expect(result.query, text);
+    }
+  });
+
   test('numeric US month/day parses with and without a year', () {
     _expectDay(_parse('9/12'), 2026, 9, 12);
     _expectDay(_parse('9/12/2025'), 2025, 9, 12);
