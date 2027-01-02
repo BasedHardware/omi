@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-desktop-macos-signed-out-notice.png",
+      "platform": "desktop-macos",
+      "description": "The notice in Notification Center after the login ended while Omi records",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

@@ -269,6 +269,8 @@ enum FloatingBarNotificationAction: Equatable {
   /// Place-bound reminder: Done marks it complete, Remind me tomorrow snoozes
   /// until the next calendar day. Bound to the frontmost app/document, not a time.
   case contextReminder(reminderID: String)
+  /// Open the main window, which asks for a new sign-in while the session is over.
+  case openSignIn
 }
 
 enum NotificationInteraction: String {
