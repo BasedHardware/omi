@@ -29,7 +29,7 @@ only after ``REMENTION_COOLDOWN_DAYS`` without signal.
 from __future__ import annotations
 
 import hashlib
-import re
+import unicodedata
 from datetime import date, datetime, timezone
 from typing import Any, Iterable, Mapping, Optional, Sequence
 
@@ -92,7 +92,6 @@ MODEL_LOOPS_CAP = 40
 LOOP_TEXT_MAX_CHARS = 160
 DUE_MAX_CHARS = 40
 
-_WORD_RE = re.compile(r'[a-z0-9]+')
 _FUNCTION_WORDS = frozenset(
     {
         'the',
@@ -122,8 +121,11 @@ _FUNCTION_WORDS = frozenset(
 
 
 def normalize_text(value: Any) -> str:
-    """Lowercased word tokens joined by one space; punctuation dropped."""
-    return ' '.join(_WORD_RE.findall(str(value or '').lower()))
+    """Lowercased word tokens, in any script, joined by one space; punctuation dropped."""
+    text = unicodedata.normalize('NFC', str(value or '').lower())
+    # Marks (M) count too: Hindi and Thai vowel signs are not letters. U+FE0F is the mark inside an emoji.
+    words = ''.join(c if unicodedata.category(c)[0] in 'LMN' and c != '\ufe0f' else ' ' for c in text).split()
+    return ' '.join(word for word in words if any(c.isalnum() for c in word))
 
 
 def stable_key(kind: Any, who: Any, what: Any) -> str:

@@ -7,6 +7,8 @@ cards doc are one protected JSON blob each — never plaintext in Firestore).
 
 from datetime import date, datetime, timedelta, timezone
 
+import pytest
+
 import database.open_loops as open_loops_db
 from tests.support.open_loops_store_fake import FakeFirestore
 from utils.open_loops import store
@@ -41,6 +43,37 @@ def test_stable_key_ignores_case_and_punctuation():
         'owed_to_user', 'maya', 'send the  vendor write-up'
     )
     assert store.stable_key('owed_to_user', 'Maya', 'a') != store.stable_key('own_commitment', 'Maya', 'a')
+
+
+@pytest.mark.parametrize(
+    'first, second',
+    [
+        (('Иван', 'отправить подписанный договор'), ('Мария', 'забронировать отель в Берлине')),
+        (('田中さん', '契約書を送る'), ('佐藤さん', 'ホテルを予約する')),
+        (('राहुल', 'अनुबंध भेजना'), ('प्रिया', 'होटल बुक करना')),
+    ],
+)
+def test_follow_ups_in_any_script_keep_their_own_identity(first, second):
+    key = store.stable_key('owed_to_user', *first)
+    assert key != store.stable_key('owed_to_user', *second)
+    assert key == store.stable_key('owed_to_user', first[0], f'{first[1]}!')
+    dropped = _loop(
+        id=key,
+        stable_key=key,
+        who=first[0],
+        what=first[1],
+        status='dropped',
+        history=[{'date': TODAY.isoformat(), 'status': 'dropped', 'evidence': ''}],
+    )
+    assert store.remention_blocked([dropped], kind='owed_to_user', who=first[0], what=first[1], today=TODAY)
+    assert not store.remention_blocked([dropped], kind='owed_to_user', who=second[0], what=second[1], today=TODAY)
+    assert store.text_names_task(f'{first[1]} (your task from Monday)?', first[1])
+    assert not store.text_names_task(second[1], first[1])
+
+
+@pytest.mark.parametrize('who', ['Mom', 'Mom ❤️', '❤️Mom', 'Mom 👩🏽‍⚕️'])
+def test_an_emoji_does_not_change_who_a_follow_up_is_about(who):
+    assert store.normalize_text(who) == 'mom'
 
 
 def test_find_task_match_links_paraphrase_and_containment():
