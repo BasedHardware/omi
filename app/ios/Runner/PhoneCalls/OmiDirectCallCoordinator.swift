@@ -12,6 +12,13 @@ final class OmiDirectCallCoordinator: OmiCallCoordinatorProtocol {
     var onSystemToggleMute: ((Bool) -> Void)?
     var onProviderReset: (() -> Void)?
 
+    // Without CallKit nothing else reports Siri, alarm or system-call interruptions.
+    private var interruptionObserver: NSObjectProtocol?
+
+    deinit {
+        removeInterruptionObserver()
+    }
+
     func startCall(uuid: UUID, phoneNumber: String, contactName: String?,
                    completion: @escaping (Result<Void, Error>) -> Void) {
         print("OmiDirectCallCoordinator: starting call to \(phoneNumber) (no CallKit)")
@@ -34,6 +41,7 @@ final class OmiDirectCallCoordinator: OmiCallCoordinatorProtocol {
         }
 
         print("OmiDirectCallCoordinator: audio session activated")
+        observeInterruptions()
         completion(.success(()))
 
         DispatchQueue.main.async { [weak self] in
@@ -43,6 +51,7 @@ final class OmiDirectCallCoordinator: OmiCallCoordinatorProtocol {
 
     func endCall(uuid: UUID, completion: @escaping (Result<Void, Error>) -> Void) {
         print("OmiDirectCallCoordinator: ending call (no CallKit)")
+        removeInterruptionObserver()
 
         do {
             try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -62,6 +71,50 @@ final class OmiDirectCallCoordinator: OmiCallCoordinatorProtocol {
     }
 
     func reportCallEnded(uuid: UUID, failed: Bool) {
-        // No-op: no system to report to without CallKit
+        // No system to report to without CallKit. A remote hang-up never reaches
+        // endCall, so stop observing here too.
+        removeInterruptionObserver()
+    }
+
+    // MARK: - Interruptions
+
+    private func observeInterruptions() {
+        removeInterruptionObserver()
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] notification in
+            self?.handleInterruption(notification)
+        }
+    }
+
+    private func removeInterruptionObserver() {
+        guard let observer = interruptionObserver else { return }
+        NotificationCenter.default.removeObserver(observer)
+        interruptionObserver = nil
+    }
+
+    private func handleInterruption(_ notification: Notification) {
+        guard let rawType = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
+
+        switch type {
+        case .began:
+            // Same as CallKit's didDeactivate: stops the audio unit, keeps the call.
+            onAudioSessionDeactivated?()
+        case .ended:
+            let rawOptions = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            guard AVAudioSession.InterruptionOptions(rawValue: rawOptions).contains(.shouldResume) else { return }
+            do {
+                try AVAudioSession.sharedInstance().setActive(true)
+            } catch {
+                print("OmiDirectCallCoordinator: reactivation after interruption failed: \(error)")
+                return
+            }
+            onAudioSessionActivated?()
+        @unknown default:
+            break
+        }
     }
 }
