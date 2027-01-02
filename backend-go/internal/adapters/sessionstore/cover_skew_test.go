@@ -9,6 +9,7 @@ import (
 
 // A drained seal and many expired chunks used to cause a full owner scan per chunk.
 func TestCoverDueSkew(t *testing.T) {
+	t.Parallel()
 	s, _ := testStore(t)
 	ctx := t.Context()
 	_, err := s.pool.Exec(ctx, `

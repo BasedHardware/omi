@@ -1626,7 +1626,6 @@ void main() {
     });
 
     test('F3: End stamps endedAt before awaiting parkedTail', () async {
-      ReliabilityExperiments.overrideForTesting({'end_open_conversation'});
       await lockAndPark();
       final upload = Completer<void>();
       DateTime? capturedEndedAt;

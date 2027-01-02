@@ -24,6 +24,7 @@ func (refusingWriter) Flush(context.Context, queue.Admitting, session.Session, [
 
 // A failed flush reports what it tried to publish, so a stuck session can be sized without its identity.
 func TestFailedFlushReportsItsSize(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	const uid = "flush-size"

@@ -124,6 +124,10 @@ env:
     value: "true"
   - name: GO_RECORD_SEAL
     value: "true"
+  - name: GO_RECORD_SEAL_OWNER_ENABLED
+    value: "false"
+  - name: GO_RECORD_SEAL_OWNER_PERCENT
+    value: "0"
   - name: GO_RECORDING_SHADOW
     value: "true"
   - name: LISTEN_DRAIN_JITTER_SECONDS
@@ -846,7 +850,7 @@ env:
   - name: TRANSLATION_ONDEMAND_MAX_CHARS
     value: "12000"
   - name: TRANSLATION_ONDEMAND_DEADLINE_SECONDS
-    value: "3"
+    value: "10"
   - name: TRANSLATION_ONDEMAND_MAX_OUTPUT_TOKENS
     value: "4096"
   - name: TRANSLATION_ONDEMAND_UID_DAILY_CHARS

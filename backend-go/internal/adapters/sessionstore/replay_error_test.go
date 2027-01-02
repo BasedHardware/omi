@@ -9,6 +9,7 @@ import (
 )
 
 func TestReplayPastBrokenReceipt(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {

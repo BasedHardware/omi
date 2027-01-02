@@ -192,6 +192,10 @@ spec:
             {{- if not (has . (list "on" "off")) }}{{ fail "intake.repeatCheck must be on, off or empty" }}{{ end }}
             - {name: GO_BATCH_REPEAT_CHECK_ENABLED, value: {{ . | quote }}}
             {{- end }}
+            {{- with .Values.intake.chunkRetention }}
+            {{- if not (has . (list "true" "false")) }}{{ fail "intake.chunkRetention must be the string true or false, or empty" }}{{ end }}
+            - {name: GO_SESSION_CHUNKS_RETENTION_ENABLED, value: {{ . | quote }}}
+            {{- end }}
             {{- range $key := list "MODULATE_API_KEY" "SONIOX_API_KEY" }}
             - name: {{ $key }}
               valueFrom:

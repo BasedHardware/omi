@@ -17,6 +17,7 @@ from config.server_batch import (
     no_live_audio_evidence,
     owned as server_batch_owned,
 )
+from config.record_seal_owner import go_unsealed
 from database import recording_facts
 from database._client import get_firestore_client, run_transactional, is_retryable_firestore_transaction_error
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
@@ -192,7 +193,8 @@ def close_missing_window(uid, conversation_id, job_id, generation, epoch, *, go_
         if not row.get('server_batch_audio_closed'):
             transaction.update(ref, {'server_batch_audio_closed': True})
             # Closing the archive window proves neither silence nor zero bytes.
-            recording_facts.emit(transaction, ref, 'words_saved' if row.get('transcript_segments') else 'sealed')
+            if not go_unsealed(row):
+                recording_facts.emit(transaction, ref, 'words_saved' if row.get('transcript_segments') else 'sealed')
         return True
 
     with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.SERVER_BATCH_AUDIO_CLOSE):

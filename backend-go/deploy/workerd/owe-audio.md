@@ -7,11 +7,14 @@ playability. Never shorten the staging window on this evidence alone. See the
 
 ## Before starting
 
-Use one Job at a time. Confirm migration 026 and the privacy tables are present.
-Record the read budget and check database headroom. This walks only the
-`session_audio_age` partial index, oldest first. It covers complete pieces with
+Use one Job at a time. Confirm migrations 026 and 030 and the privacy tables are present.
+Record the read budget and check database headroom. This walks one partial
+index, oldest first. PostgreSQL may choose `session_audio_age_cover` or the older
+`session_audio_age` until a later migration drops the old one, and the plan check
+accepts and prints either. The old index also holds pieces that the query then
+filters out, so its walk can read more. Both give the same pieces: complete ones with
 a result, a staged object reference and a potentially outstanding playback state.
-Saved and erased copies, other states outside that index and older copies
+Saved and erased copies, copies scheduled for a purge, refused phone retries, other states outside that index and older copies
 outside the staging window are **not measured**. Do not report them as zero.
 Before 2026-12-23T04:29:00Z settlement removed the temporary copy but left its
 URI. Indexed pieces settled before that instant count as `copy_not_kept`.

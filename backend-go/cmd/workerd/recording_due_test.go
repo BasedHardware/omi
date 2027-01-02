@@ -3,7 +3,6 @@ package main
 import (
 	"io"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +14,7 @@ import (
 )
 
 func TestProducerPodList(t *testing.T) {
+	t.Parallel()
 	const valid = `{"kind":"PodList","apiVersion":"v1","metadata":{"resourceVersion":"5"},"items":[{"metadata":{"name":"worker","namespace":"prod"}}]}`
 	for _, x := range []struct {
 		code int
@@ -34,6 +34,7 @@ func TestProducerPodList(t *testing.T) {
 }
 
 func TestRecordingImportRestart(t *testing.T) {
+	t.Parallel()
 	b := docstoretest.Open(t)
 	ctx := t.Context()
 	put := func(path string, f recordingDoc) {
@@ -77,6 +78,7 @@ func TestRecordingImportRestart(t *testing.T) {
 }
 
 func TestRepair10783Twice(t *testing.T) {
+	t.Parallel()
 	b := docstoretest.Open(t)
 	ctx := t.Context()
 	dsn := pgtest.New(t)
@@ -106,7 +108,7 @@ func TestRepair10783Twice(t *testing.T) {
 	put("users/u/conversations/card", recordingDoc{"started_at": start, "finished_at": end, "v3_recording_ids": []string{"r"}, "v3_derived": true, "v3_process_failed": true, "v3_process_failure_reason": "transcription"})
 	env := map[string]string{
 		"OMI_ENV_STAGE": "dev", "FIRESTORE_PROJECT": strings.Split(b.Raw.Doc("users/u").Path, "/")[1],
-		"FIRESTORE_EMULATOR_HOST": os.Getenv(docstoretest.HostEnv), "DATABASE_URL": dsn,
+		"FIRESTORE_EMULATOR_HOST": docstoretest.Host(), "DATABASE_URL": dsn,
 		"GO_RECORD_SEAL": "true", "GO_RECORDING_SHADOW": "true",
 	}
 	updated := func(path string) time.Time {

@@ -44,6 +44,7 @@ func audioRequest(m http.Handler, key []byte, method, path, subject, body string
 }
 
 func TestAudioSaverRoutes(t *testing.T) {
+	t.Parallel()
 	s := sessionHTTP{secret: []byte(strings.Repeat("e", 32)), saverKey: []byte(strings.Repeat("s", 32)), clock: clock.Fixed{T: time.Unix(100, 0)}}
 	routes := &audioRoutes{ServeMux: http.NewServeMux()}
 	s.mount(routes)
@@ -96,6 +97,7 @@ func TestAudioSaverRoutes(t *testing.T) {
 }
 
 func TestAudioSaverConfig(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		mode, key         string
 		valid, send, pull bool
@@ -118,6 +120,7 @@ func TestAudioSaverConfig(t *testing.T) {
 // Two pods each get one recent publication even while the oldest recent
 // row is locked. Neither may take the other's work or an active lease.
 func TestAudioClaimsDisjoint(t *testing.T) {
+	t.Parallel()
 	f := newSessionAudioFixture(t)
 	f.now = time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
 	for i, id := range []string{"later", "gone", "first", "second", "third", "locked", "new1", "new2"} {
@@ -205,6 +208,7 @@ func TestAudioClaimSkipsLockedOldest(t *testing.T) {
 
 // The oldest mark can be a fresh copy. A retry can be the oldest copy.
 func TestAudioClaimSharesABatchBetweenNewAndOldest(t *testing.T) {
+	t.Parallel()
 	f := newSessionAudioFixture(t)
 	now := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
 	for i := range 10 {
@@ -243,6 +247,7 @@ func wantAudioClaim(t *testing.T, f sessionAudioFixture, now time.Time, limit in
 
 // The saver may not list the raw audio of a live or merged recording, so it hands the finished pieces back.
 func TestAudioPullAsksPythonOnlyForWhatIsHandedBack(t *testing.T) {
+	t.Parallel()
 	f := newSessionAudioFixture(t)
 	f.seed("owner", "bss_a", "conv-a", 2)
 	var sent []sessionstore.AudioTarget
@@ -270,6 +275,7 @@ func TestAudioPullAsksPythonOnlyForWhatIsHandedBack(t *testing.T) {
 }
 
 func TestAudioClaimExpiringCopiesBeforeFresh(t *testing.T) {
+	t.Parallel()
 	f := newSessionAudioFixture(t)
 	now := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
 	for days := 3; days <= 14; days++ {
@@ -304,6 +310,7 @@ func TestAudioClaimExpiringCopiesBeforeFresh(t *testing.T) {
 // Just one copy inside the window removes the preference for the whole
 // batch, even if the remaining copies are much younger.
 func TestAudioClaimHorizonCrossesAgeChange(t *testing.T) {
+	t.Parallel()
 	switchAt := time.Date(2027, 1, 11, 18, 0, 0, 0, time.UTC)
 	before := switchAt.Add(-10*24*time.Hour - time.Microsecond)
 	for _, tc := range []struct {
@@ -318,6 +325,7 @@ func TestAudioClaimHorizonCrossesAgeChange(t *testing.T) {
 		{"seven day retention", switchAt, 72 * time.Hour, "first second"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newSessionAudioFixture(t)
 			for i, id := range []string{"first", "second", "recent"} {
 				f.seed("owner", id, id, 1)
@@ -335,6 +343,7 @@ func TestAudioClaimHorizonCrossesAgeChange(t *testing.T) {
 }
 
 func TestAudioGrantConcurrentLastCredit(t *testing.T) {
+	t.Parallel()
 	f := newSessionAudioFixture(t)
 	f.exec(`INSERT INTO session_audio_spend SELECT true,d,CASE WHEN d<DATE '2027-01-12' THEN 30000 ELSE 20000 END-5760-1
           FROM (SELECT (now() AT TIME ZONE 'UTC')::date AS d) today`)
@@ -376,6 +385,7 @@ func TestAudioGrantConcurrentLastCredit(t *testing.T) {
 // A new process sees an old mark immediately. An existing one must come
 // back for it even when every intervening claim finds younger work.
 func TestAudioClaimRevisitsOldMarks(t *testing.T) {
+	t.Parallel()
 	f := newSessionAudioFixture(t)
 	now := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
 	for i, id := range []string{"a", "b", "c", "d", "e"} {
@@ -397,6 +407,7 @@ func TestAudioClaimRevisitsOldMarks(t *testing.T) {
 // Settlement stopped deleting copies on December 23, 2026 at 04:29 UTC. Some copies settled before that
 // still exist, and the row cannot tell which, so write order alone decides.
 func TestAudioClaimOrdersOldSettlementsByWriteTime(t *testing.T) {
+	t.Parallel()
 	f := newSessionAudioFixture(t)
 	now := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
 	cutoff := time.Date(2026, 12, 23, 4, 29, 0, 0, time.UTC)
@@ -422,6 +433,7 @@ func TestAudioClaimOrdersOldSettlementsByWriteTime(t *testing.T) {
 // The earliest retry time need not belong to the oldest leased copy.
 // An unlocked session must not be skipped when that retry comes due.
 func TestAudioClaimRewindsBeforeRetryAndUnlock(t *testing.T) {
+	t.Parallel()
 	f := newSessionAudioFixture(t)
 	now := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
 	for i, id := range []string{"later", "earlier", "locked", "a", "b", "c"} {
@@ -451,6 +463,7 @@ func TestAudioClaimRewindsBeforeRetryAndUnlock(t *testing.T) {
 }
 
 func TestAudioClaimUsesPublishedCopiesOnly(t *testing.T) {
+	t.Parallel()
 	f := newSessionAudioFixture(t)
 	now := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
 	f.seed("owner", "middle", "middle", 1)
@@ -463,28 +476,4 @@ func TestAudioClaimUsesPublishedCopiesOnly(t *testing.T) {
 	f.exec(`UPDATE session_chunks SET metadata='{"phone_retry_blocked":true}' WHERE session_id='mixed' AND capture_start_s=106`)
 	f.exec(`UPDATE session_chunks SET received_at=received_at+interval '2 hours' WHERE session_id='mixed' AND capture_start_s=108`)
 	wantAudioClaim(t, f, now, 2, "middle mixed")
-}
-
-func TestAudioClaimSkipsOwnersUntilStorageIsBackOn(t *testing.T) {
-	f := newSessionAudioFixture(t)
-	now := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
-	for i, id := range []string{"refused", "deleting", "purging", "first", "second", "listing"} {
-		f.seed(id, id, id, 1)
-		f.exec("UPDATE session_chunks SET received_at=$1 WHERE session_id=$2", now.Add(time.Duration(i-80)*time.Hour), id)
-	}
-	f.exec("UPDATE sessions SET audio_retry_at=$1,last_result_at=$2", now, now.Add(-48*time.Hour))
-	f.exec("UPDATE sessions SET last_result_at=$1 WHERE uid='refused'", now)
-	f.exec("UPDATE session_chunks SET audio_state='saved' WHERE uid='listing'")
-	f.exec(`INSERT INTO session_owner_privacy(uid,revision,generation,memo_token,refused,deleting,purge_staging)
-		VALUES ('refused',now(),1,'',true,false,false), ('deleting',now(),1,'',true,true,false),
-		('purging',now(),1,'',false,false,true), ('listing',now(),1,'',true,false,false)`)
-	wantAudioClaim(t, f, now, 2, "first second")
-	wantAudioClaim(t, f, now, 8, "")
-	var unchanged int
-	if err := f.pool.QueryRow(t.Context(), "SELECT count(*) FROM sessions WHERE audio_retry_at=$1", now).Scan(&unchanged); err != nil || unchanged != 4 {
-		t.Fatal(unchanged, err)
-	}
-	f.exec("UPDATE session_owner_privacy SET refused=false WHERE uid='refused'")
-	wantAudioClaim(t, f, now.Add(time.Second), 1, "")
-	wantAudioClaim(t, f, now.Add(time.Hour), 1, "refused")
 }

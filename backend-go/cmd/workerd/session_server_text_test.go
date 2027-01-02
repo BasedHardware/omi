@@ -43,8 +43,10 @@ func (f *handoverFixture) pull() []batchLeaseWire {
 // The list stops our own model and both vendors. The chunk keeps its audio and its attempts
 // through more passes than its attempt cap, and is transcribed once its owner leaves the list.
 func TestServerTextOffHoldsEveryRecogniser(t *testing.T) {
+	t.Parallel()
 	for _, route := range []session.Route{session.GPU, session.Modulate, session.Soniox} {
 		t.Run(string(route), func(t *testing.T) {
+			t.Parallel()
 			f := newHandoverFixture(t)
 			reg := prometheus.NewRegistry()
 			f.gpu.store.ObserveServerText = newServerTextMetrics(reg)
@@ -85,8 +87,10 @@ func TestServerTextOffHoldsEveryRecogniser(t *testing.T) {
 
 // Not knowing whether the owner is listed is not a yes, but it parks nobody for an hour.
 func TestUnreadableServerTextListSendsNothing(t *testing.T) {
+	t.Parallel()
 	for _, route := range []session.Route{session.GPU, session.Modulate} {
 		t.Run(string(route), func(t *testing.T) {
+			t.Parallel()
 			f := newHandoverFixture(t)
 			vendor := &countingVendor{words: heardWords()}
 			if route == session.GPU {
@@ -139,8 +143,10 @@ func TestServerTextCheckOutlivesTheWorkersWait(t *testing.T) {
 
 // The owner is listed between the grant and the send, or while the vendor listens.
 func TestServerTextOffDuringAVendorCall(t *testing.T) {
+	t.Parallel()
 	for _, when := range []string{"before_post", "after_post"} {
 		t.Run(when, func(t *testing.T) {
+			t.Parallel()
 			f := newHandoverFixture(t)
 			f.admitVendor(session.Soniox)
 			f.exec("UPDATE sessions SET conversation_id='bound'")

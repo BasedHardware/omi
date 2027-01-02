@@ -71,6 +71,9 @@ func loadHit(tx *docstore.Tx, uid string, h Hit, q devtail.Search, now time.Time
 		return doc{}, nil
 	}
 	if q.Conversations {
+		if playback.Withdrawn(d) {
+			return doc{}, nil
+		}
 		return card(tx, uid, h.ID, d, q)
 	}
 	if !eligible(d) || d["uid"] != uid || d["memory_id"] != h.ID || text(d["content"]) == "" {

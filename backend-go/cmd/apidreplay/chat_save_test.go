@@ -21,6 +21,7 @@ import (
 const saveSecret = "test-encryption-secret-for-e2e-testing-32chars!"
 
 func TestChatSave(t *testing.T) {
+	t.Parallel()
 	records := pythonRecords(t)
 	dir := unpackCases(t, "chat-save")
 	replay(t, dir, func(t *testing.T, e env) apix.Unit {

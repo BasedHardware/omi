@@ -15,6 +15,7 @@ import (
 )
 
 func TestRecordingConcurrentDeliveryAndCascade(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	at := time.Unix(100, 0)
@@ -82,6 +83,7 @@ func TestRecordingConcurrentDeliveryAndCascade(t *testing.T) {
 }
 
 func TestPreservedChunkEvidence(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	exe := func(query string) {
@@ -129,6 +131,7 @@ func TestPreservedChunkEvidence(t *testing.T) {
 }
 
 func TestDueLateFrameReopens(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {

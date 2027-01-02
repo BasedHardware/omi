@@ -19,7 +19,7 @@ import (
 
 func TestAppNotificationPython(t *testing.T) {
 	auth := make(apix.Authenticators)
-	replay(t, unpackCases(t, "app-notification"), func(t *testing.T, e env) apix.Unit {
+	replaySerial(t, unpackCases(t, "app-notification"), func(t *testing.T, e env) apix.Unit {
 		t.Helper()
 		store := appsstore.New(e.Docs, e.Redis, e.Clock)
 		auth[apix.AuthDevAPIKey] = appsstore.AppAuth{Store: store}

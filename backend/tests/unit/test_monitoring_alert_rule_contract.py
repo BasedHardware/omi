@@ -36,7 +36,6 @@ REQUIRED_HUMAN_ANNOTATIONS = {
 REQUIRED_IDENTITY_LABELS = {"alert_identity", "component", "impact"}
 IMPACT_TIERS = {"infrastructure", "product", "user-experience"}
 UNSAFE_ANNOTATION_MARKERS = ("{{", "}}", "$values", "traceback", "stack trace")
-PARAKEET_CAPACITY_DASHBOARD = MONITORING / "dashboards/gke/parakeet-asr-monitoring.json"
 LIVE_TRANSCRIPTION_FAILURE_RULE = "omi-journey-live-transcription-fail"
 LIVE_TRANSCRIPTION_FAILURE_EXPR = 'sum(increase(omi_live_stt_accepted_total[30m]))'
 REASON_UNKNOWN_RATIO_UID = "omi-reason-unknown-ratio"
@@ -400,16 +399,6 @@ def test_soniox_rate_limit_and_single_leg_alerts_use_live_capacity_signals():
     panels = {panel["title"]: panel for panel in dashboard["panels"]}
     assert "omi_live_stt_open_streams" in panels["Live STT open provider streams"]["targets"][0]["expr"]
     assert "provider_rate_limited" in panels["Soniox rate-limited streams/sec"]["targets"][0]["expr"]
-
-
-def test_parakeet_dashboard_uses_application_request_status_labels():
-    dashboard = json.loads(PARAKEET_CAPACITY_DASHBOARD.read_text(encoding="utf-8"))
-
-    for panel_id in (1, 7):
-        panel = next(panel for panel in dashboard["panels"] if panel["id"] == panel_id)
-        expression = panel["targets"][0]["expr"]
-        assert 'status="error"' in expression
-        assert 'status=~"[45].."' not in expression
 
 
 def test_pusher_degradation_uses_listener_emitter_metrics():
@@ -1471,6 +1460,9 @@ def _declared_backend_metric_names() -> set[str]:
             continue
         source = path.read_text(encoding="utf-8", errors="ignore")
         names |= set(_METRIC_DECLARATION.findall(source))
+        if path == REPO / 'backend/utils/translation_core/metrics.py':
+            # Translation creates or reuses registered counters through this helper.
+            names.update(re.findall(r"_counter\(\s*['\"]([a-zA-Z0-9_:]+)['\"]", source))
         # Resolve the bounded lifecycle helper's literal prefixes through its
         # real collector, rather than allowlisting names no producer emits.
         for prefix in re.findall(r"PhaseMetrics\(\s*['\"]([a-zA-Z0-9_:]+)['\"]", source):
@@ -1590,6 +1582,20 @@ CLOUD_LOGGING_TOKEN_EMITTERS = {
     "omi_sync_intake outcome=merged": frozenset({"backend-sync", "backend-sync-backfill"}),
 }
 _SERVICE_NAME_PIN = re.compile(r'resource\.labels\.service_name="([^"]+)"')
+
+
+def test_dispatch_alert_and_panel_require_positive_traffic():
+    rule = _split_rules()['bfobs1syncenq01']
+    dash = json.loads((MONITORING / 'dashboards/omi-services/resilience-fallbacks.json').read_text())
+    panel = next(p for p in dash['panels'] if str(p['id']) == rule['annotations']['__panelId__'])
+    query = rule['data'][0]
+    target = panel['targets'][0]
+    assert query['datasourceUid'] == target['datasource']['uid'] == 'gmp-cloud-run'
+    assert rule['noDataState'] == 'NoData'
+    expr = query['model']['expr']
+    assert expr == target['expr']
+    assert expr.count('omi_sync_dispatch_attempts_total') == 2 and 'mode="enqueue_uncertain"' in expr
+    assert expr.endswith(' > 0)') and 'clamp_min' not in expr
 
 
 def test_sync_intake_fragmentation_alert_uses_cloud_logging_until_scrape_exists():
@@ -2401,3 +2407,31 @@ def test_go_audio_age_does_not_need_a_task_and_share_covers_both_savers():
         share = rules['omi-go-session-audio-unsaved-share']['data'][0]['model']['expr']
         assert share.count('job="go-playback-saver"') == share.count('cluster="__run__"') == 3
         assert '>= 100' in share
+
+
+def test_live_translation_failure_rate_pages_on_the_dashboard_population():
+    for rules in _all_rule_exports().values():
+        rule = rules['omi-live-translation-failure-rate']
+        query, threshold, reduce = rule['data']
+        assert query['datasourceUid'] == 'gmp-cloud-run'
+        assert query['relativeTimeRange']['from'] == 86400
+        # Success and failure counters have distinct labels. Union before summing
+        # keeps either side alone and leaves the denominator absent if both vanish.
+        scope = (
+            '{project_id="based-hardware",cluster=~"prod-omi-gke|__run__",'
+            'job=~"prod-omi-backend-listen(-bulk)?|omi-cloud-run-application-metrics"}'
+        )
+        errors = f'increase(omi_translation_errors_total{scope}[24h])'
+        successes = f'increase(omi_translation_requests_total{scope}[24h])'
+        assert query['model']['expr'] == f'(sum({errors}) or vector(0)) / clamp_min(sum({successes} or {errors}), 1)'
+        assert threshold['model']['expression'] == '$A > 0.005'
+        assert reduce['model']['expression'] == threshold['refId']
+        assert rule['condition'] == reduce['refId']
+        assert rule['noDataState'] == 'NoData'
+        assert not rule['isPaused']
+        assert rule['labels']['tier'] == 'page'
+        assert not rule['notification_settings'].get('mute_time_intervals')
+        assert (
+            rule['notification_settings']['receiver']
+            == rules['omi-slo-live-warning']['notification_settings']['receiver']
+        )

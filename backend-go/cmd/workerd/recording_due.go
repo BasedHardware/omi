@@ -19,11 +19,14 @@ func (s *sessionRuntime) recordingDue(ctx context.Context) error {
 	var failure error
 	for _, r := range rows {
 		chase := r.State == "words_saved"
-		if !chase && !proof.Fresh(time.Now()) {
+		// Saved words can hide reopened audio, whose seal needs the proof. A chase does not.
+		if !proof.Fresh(time.Now()) {
 			proof, err = producerPods(ctx)
 			if err != nil {
-				failure = err
-				continue
+				failure = errors.Join(failure, err)
+				if !chase {
+					continue
+				}
 			}
 		}
 		err = s.processDue(ctx, r, proof, chase)

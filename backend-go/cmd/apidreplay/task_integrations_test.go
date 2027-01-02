@@ -21,18 +21,21 @@ import (
 )
 
 func TestTaskOAuthPython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "task-oauth"), func(_ *testing.T, e env) apix.Unit {
 		return taskintegrations.OAuthUnit(taskintegrationsstore.OAuthStates{Redis: e.Redis}, e.Clock, func(k string) string { return e.Variables[k] })
 	})
 }
 
 func TestTaskSettingsPython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "task-settings"), func(_ *testing.T, e env) apix.Unit {
 		return taskintegrations.SettingsUnit(taskintegrationsstore.New(e.Docs, nil, nil, nil), e.Clock)
 	})
 }
 
 func TestXAccountPython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "x-account"), func(_ *testing.T, e env) apix.Unit {
 		store := integrationstailstore.Store{Docs: e.Docs, Redis: e.Redis}
 		if e.Variables["X_OAUTH_CLIENT_SECRET"] != "" {
@@ -47,6 +50,7 @@ func TestXAccountPython(t *testing.T) {
 }
 
 func TestIntegrationWritesPython(t *testing.T) {
+	t.Parallel()
 	replay(t, unpackCases(t, "integration-writes"), func(t *testing.T, e env) apix.Unit {
 		t.Helper()
 		store, err := integrationsstore.New(e.Docs, e.Redis)

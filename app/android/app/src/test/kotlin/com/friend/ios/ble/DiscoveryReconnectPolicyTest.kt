@@ -7,6 +7,19 @@ import org.junit.Test
 class DiscoveryReconnectPolicyTest {
 
     @Test
+    fun `ordinary retries back off without arming or advancing discovery retirement`() {
+        val p = DiscoveryReconnectPolicy()
+        val attempts = listOf(1, 2, 3, 4, 5, 6, 7, 40)
+        assertEquals(
+            listOf(3_000L, 3_000L, 4_000L, 8_000L, 16_000L, 32_000L, 60_000L, 60_000L),
+            attempts.map(p::ordinaryDelayMs),
+        )
+        assertNull(p.consumeRetirementBackoffMs("A"))
+        p.onDiscoveryRetirement("A")
+        assertEquals(1_000L, p.consumeRetirementBackoffMs("A"))
+    }
+
+    @Test
     fun `consecutive discovery failures back off exponentially to a 60 s long tail`() {
         val p = DiscoveryReconnectPolicy()
         listOf(1_000L, 2_000L, 4_000L, 8_000L, 16_000L, 32_000L, 60_000L).forEach { expected ->
