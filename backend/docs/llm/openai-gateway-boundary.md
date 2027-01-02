@@ -17,7 +17,6 @@ still require separate runtime verification.
 | Surface | Current path and reason for the exception |
 | --- | --- |
 | Desktop realtime session mint | `routers/desktop_realtime.py` mints OpenAI client secrets for released desktop clients. The gateway has no realtime client-secret surface. The router uses the shared platform credential. |
-| Legacy desktop TTS | `routers/desktop_tts_updates.py` retains OpenAI speech as a rollback provider behind the legacy TTS selector. The gateway has no speech synthesis surface. This path can use BYOK or the shared platform credential. |
 | Omni realtime relay | `routers/omni_relay.py` uses the provider WebSocket when gateway feature mode is off or the direct exception override is enabled. It can use BYOK or the shared platform credential. |
 | File chat | `utils/other/chat_file.py` directly manages OpenAI file objects for existing chat sessions. Its completions use the gateway when enabled, with a direct fallback for missing gateway lanes and for disabled or invalid feature mode. Any credential move must account for stored OpenAI file IDs and their owning project. |
 | Shared LLM transports | `utils/llm/clients.py`, `providers.py`, and `summary_embeddings.py` retain local/legacy provider constructors, BYOK and OpenAI-compatible providers. Company-paid `get_llm` uses the gateway. Embeddings and direct agentic chat still depend on their production routing settings. |

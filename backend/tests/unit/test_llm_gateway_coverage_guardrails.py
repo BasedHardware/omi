@@ -61,7 +61,6 @@ DIRECT_PROVIDER_ALLOWLIST = {
     DirectUse('routers/desktop_proxy.py', 'GEMINI_API_KEY'),
     DirectUse('routers/desktop_realtime.py', 'GEMINI_API_KEY'),
     DirectUse('routers/desktop_realtime.py', 'OPENAI_API_KEY'),
-    DirectUse('routers/desktop_tts_updates.py', 'OPENAI_API_KEY'),
     # utils/llm/providers.py ChatGoogleGenerativeAI and utils/llm/clients.py
     # AsyncAnthropic / ChatAnthropic constructions moved behind lazy SDK
     # materializers inside the same gateway seam files (deferred heavy imports),
@@ -360,7 +359,8 @@ def test_required_user_surfaces_are_named():
     assert REQUIRED_USER_SURFACES <= names
 
 
-_ACCESSOR_PROBE_SOURCE = textwrap.dedent("""
+_ACCESSOR_PROBE_SOURCE = textwrap.dedent(
+    """
     import openai
     from openai import AsyncOpenAI
 
@@ -381,7 +381,8 @@ _ACCESSOR_PROBE_SOURCE = textwrap.dedent("""
     async def ask():
         await _get_async_openai().chat.completions.create(model='m', messages=[])
         _get_sync_openai().files.create(file=None, purpose='assistants')
-    """)
+    """
+)
 
 
 def test_direct_provider_scan_sees_through_a_provider_accessor():
@@ -424,7 +425,8 @@ def test_direct_provider_scan_reports_the_file_chat_direct_fallback():
     assert 'openai.chat.completions' in uses
 
 
-_REST_HOST_PROBE_SOURCE = textwrap.dedent("""
+_REST_HOST_PROBE_SOURCE = textwrap.dedent(
+    """
     import httpx
 
     _OPENAI_CLIENT_SECRETS_URL = 'https://api.openai.com/v1/realtime/client_secrets'
@@ -434,7 +436,8 @@ _REST_HOST_PROBE_SOURCE = textwrap.dedent("""
     async def mint():
         await httpx.AsyncClient().post(_OPENAI_CLIENT_SECRETS_URL, json={})
         await httpx.AsyncClient().post(_GEMINI_AUTH_TOKENS_URL, params={'key': 'k'})
-    """)
+    """
+)
 
 
 def test_managed_site_scan_sees_rest_hosts_not_just_sdk_names():
@@ -447,7 +450,8 @@ def test_managed_site_scan_sees_rest_hosts_not_just_sdk_names():
     assert 'host:generativelanguage.googleapis.com' in sites
 
 
-_HOST_CONTEXT_PROBE_SOURCE = textwrap.dedent("""
+_HOST_CONTEXT_PROBE_SOURCE = textwrap.dedent(
+    """
     import httpx
 
     _DOCS_URL = 'https://api.openai.com/docs'
@@ -461,7 +465,8 @@ _HOST_CONTEXT_PROBE_SOURCE = textwrap.dedent("""
         # vendor-reachable: bound as the client's default base_url
         async with httpx.AsyncClient(base_url='https://api.anthropic.com/v1') as client:
             await client.post('/messages', json={})
-    """)
+    """
+)
 
 
 def test_managed_host_scan_ignores_non_call_host_mentions():

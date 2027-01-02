@@ -27,7 +27,6 @@ from utils.http_client import get_tts_client, get_tts_semaphore
 
 logger = logging.getLogger(__name__)
 
-TtsProvider = Literal['gemini', 'legacy']
 TtsClient = Literal['mobile', 'desktop']
 
 GEMINI_TTS_MODEL = 'gemini-3.8-flash-lite-tts'
@@ -67,7 +66,7 @@ class TtsError(Exception):
 
 
 class TtsConfigurationError(TtsError):
-    """The selected TTS provider is not configured."""
+    """The TTS provider is not configured."""
 
 
 class TtsUnavailableError(TtsError):
@@ -116,15 +115,6 @@ class TtsRequestLog:
             first_byte_ms,
             outcome,
         )
-
-
-def get_tts_provider() -> TtsProvider:
-    """Read the mutable rollback switch at request time."""
-
-    provider = os.getenv('TTS_PROVIDER', 'gemini').strip().lower()
-    if provider not in {'gemini', 'legacy'}:
-        raise TtsConfigurationError('TTS_PROVIDER must be gemini or legacy')
-    return provider  # type: ignore[return-value]
 
 
 def map_gemini_voice(voice_id: str, client: TtsClient) -> str:

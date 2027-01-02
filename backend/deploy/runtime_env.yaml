@@ -228,15 +228,10 @@ environments:
               key: TWILIO_TWIML_APP_SID
           USE_VERTEX_AI:
             value: 'true'
-          TTS_PROVIDER: {value: gemini, category: rollout}
           GEMINI_API_KEY:
             secret:
               name: dev-omi-backend-secrets
               key: GEMINI_API_KEY
-          ELEVENLABS_API_KEY:
-            secret:
-              name: dev-omi-backend-secrets
-              key: ELEVENLABS_API_KEY
           STT_PRERECORDED_MODEL:
             value: parakeet,modulate-velma-2
             category: stt_policy
@@ -970,7 +965,6 @@ environments:
         CLOUD_SCREEN_VECTORS_EMBED_REFUSAL_ENABLED: {value: 'true', category: rollout}
         USE_VERTEX_AI:
           value: 'true'
-        TTS_PROVIDER: {value: gemini, category: rollout}
         GOOGLE_CLOUD_PROJECT:
           value: based-hardware-dev
         DEMAND_PROCESSING_ENABLED: {value: 'false', category: rollout}
@@ -3441,15 +3435,10 @@ environments:
               key: TWILIO_TWIML_APP_SID
           USE_VERTEX_AI:
             value: 'true'
-          TTS_PROVIDER: {value: gemini, category: rollout}
           GEMINI_API_KEY:
             secret:
               name: prod-omi-backend-secrets
               key: GEMINI_API_KEY
-          ELEVENLABS_API_KEY:
-            secret:
-              name: prod-omi-backend-secrets
-              key: ELEVENLABS_API_KEY
           STT_PRERECORDED_MODEL:
             value: parakeet,modulate-velma-2
             category: stt_policy
@@ -4363,7 +4352,6 @@ environments:
         CLOUD_SCREEN_VECTORS_EMBED_REFUSAL_ENABLED: {value: 'true', category: rollout}
         USE_VERTEX_AI:
           value: 'true'
-        TTS_PROVIDER: {value: gemini, category: rollout}
         GOOGLE_CLOUD_PROJECT:
           value: based-hardware
         DEMAND_PROCESSING_ENABLED: {value: 'false', category: rollout}

@@ -8,7 +8,7 @@ from config.assistant_voices import (
     normalize_assistant_voice,
 )
 from database import voice_preferences
-from models.tts import DEFAULT_VOICE_ID, TtsSynthesizeRequest
+from models.tts import TtsSynthesizeRequest
 from routers import desktop_tts_updates as desktop_router
 from routers import tts as tts_router
 from tests.support.direct_account_writes import direct_account_writes  # noqa: F401
@@ -240,7 +240,6 @@ async def test_mobile_omitted_voice_resolves_stored_preference(monkeypatch):
         return _audio_chunks()
 
     monkeypatch.setattr(tts_router, 'run_blocking', _allow_all_blocking)
-    monkeypatch.setattr(tts_router, 'get_tts_provider', lambda: 'gemini')
     monkeypatch.setattr(tts_router, 'open_gemini_mp3_stream', open_stream)
 
     await tts_router.tts_synthesize(TtsSynthesizeRequest(text='hello'), uid='u')
@@ -263,68 +262,12 @@ async def test_mobile_explicit_voice_does_not_read_preference(monkeypatch):
         return 0, None
 
     monkeypatch.setattr(tts_router, 'run_blocking', run_blocking)
-    monkeypatch.setattr(tts_router, 'get_tts_provider', lambda: 'gemini')
     monkeypatch.setattr(tts_router, 'open_gemini_mp3_stream', open_stream)
 
     await tts_router.tts_synthesize(TtsSynthesizeRequest(text='hello', voice_id='Kore'), uid='u')
 
     assert calls == [{'text': 'hello', 'voice_id': 'Kore', 'client': 'mobile'}]
     assert voice_preferences.get_assistant_voice not in read_calls
-
-
-class _LegacyUpstreamResponse:
-    status_code = 400
-
-    async def aread(self):
-        return b'err'
-
-
-class _LegacyStreamContext:
-    async def __aenter__(self):
-        return _LegacyUpstreamResponse()
-
-    async def __aexit__(self, *_args):
-        return None
-
-
-def _legacy_client(captured):
-    class _FakeClient:
-        def stream(self, method, url, **kwargs):
-            captured['url'] = url
-            return _LegacyStreamContext()
-
-    return _FakeClient()
-
-
-def _monkeypatch_mobile_legacy(monkeypatch, captured):
-    monkeypatch.setattr(tts_router, 'run_blocking', _allow_all_blocking)
-    monkeypatch.setenv('TTS_PROVIDER', 'legacy')
-    monkeypatch.setenv('ELEVENLABS_API_KEY', 'el-key')
-    monkeypatch.setattr(tts_router, 'get_tts_client', lambda: _legacy_client(captured))
-    monkeypatch.setattr(tts_router, 'get_tts_semaphore', lambda: __import__('asyncio').Semaphore(1))
-
-
-@pytest.mark.asyncio
-async def test_mobile_legacy_maps_gemini_voice_to_released_default(monkeypatch):
-    captured = {}
-    _monkeypatch_mobile_legacy(monkeypatch, captured)
-
-    with pytest.raises(HTTPException) as exc_info:
-        await tts_router.tts_synthesize(TtsSynthesizeRequest(text='hello', voice_id='Kore'), uid='u')
-
-    assert exc_info.value.status_code == 400
-    assert captured['url'] == f'https://api.elevenlabs.io/v1/text-to-speech/{DEFAULT_VOICE_ID}'
-
-
-@pytest.mark.asyncio
-async def test_mobile_legacy_maps_unknown_voice_to_released_default(monkeypatch):
-    captured = {}
-    _monkeypatch_mobile_legacy(monkeypatch, captured)
-
-    with pytest.raises(HTTPException):
-        await tts_router.tts_synthesize(TtsSynthesizeRequest(text='hello', voice_id='elevenLabsVoice9'), uid='u')
-
-    assert captured['url'] == f'https://api.elevenlabs.io/v1/text-to-speech/{DEFAULT_VOICE_ID}'
 
 
 @pytest.mark.asyncio
@@ -341,8 +284,6 @@ async def test_desktop_omitted_voice_resolves_stored_preference(monkeypatch):
         return 0, None
 
     monkeypatch.setattr(desktop_router, 'run_blocking', run_blocking)
-    monkeypatch.setattr(desktop_router, 'get_byok_key', lambda _provider: None)
-    monkeypatch.setattr(desktop_router, 'get_tts_provider', lambda: 'gemini')
     monkeypatch.setattr(desktop_router, 'open_gemini_mp3_stream', open_stream)
 
     await desktop_router.tts_synthesize(desktop_router.TtsSynthesizeRequest(text='hello'), uid='u')
@@ -350,55 +291,10 @@ async def test_desktop_omitted_voice_resolves_stored_preference(monkeypatch):
     assert calls == [{'text': 'hello', 'voice_id': 'Kore', 'client': 'desktop', 'style': None}]
 
 
-def _desktop_legacy_mocks(monkeypatch, payloads):
-    class _FakeUpstream:
-        is_error = False
-        status_code = 200
-        content = b'mp3'
-
-    async def fake_openai(payload, _api_key):
-        payloads.append(payload)
-        return _FakeUpstream()
-
-    async def run_blocking(_executor, function, *_args, **_kwargs):
-        return 0, None
-
-    monkeypatch.setattr(desktop_router, 'run_blocking', run_blocking)
-    monkeypatch.setattr(desktop_router, 'get_byok_key', lambda _provider: None)
-    monkeypatch.setattr(desktop_router, '_openai_tts', fake_openai)
-    monkeypatch.setenv('TTS_PROVIDER', 'legacy')
-    monkeypatch.setenv('OPENAI_API_KEY', 'sk-test')
-
-
 @pytest.mark.asyncio
-async def test_desktop_legacy_maps_gemini_voice_to_fixed_openai_default(monkeypatch):
-    payloads = []
-    _desktop_legacy_mocks(monkeypatch, payloads)
-
-    response = await desktop_router.tts_synthesize(
-        desktop_router.TtsSynthesizeRequest(text='hello', voice_id='Kore'), uid='u'
-    )
-
-    assert response.status_code == 200
-    assert payloads[0]['voice'] == 'cedar'
-
-
-@pytest.mark.asyncio
-async def test_desktop_legacy_keeps_allowed_openai_voice(monkeypatch):
-    payloads = []
-    _desktop_legacy_mocks(monkeypatch, payloads)
-
-    await desktop_router.tts_synthesize(desktop_router.TtsSynthesizeRequest(text='hello', voice_id='nova'), uid='u')
-
-    assert payloads[0]['voice'] == 'nova'
-
-
-@pytest.mark.asyncio
-async def test_desktop_rejects_invalid_voice_name_on_both_providers(monkeypatch):
-    for provider in ('gemini', 'legacy'):
-        monkeypatch.setenv('TTS_PROVIDER', provider)
-        with pytest.raises(HTTPException) as exc_info:
-            await desktop_router.tts_synthesize(
-                desktop_router.TtsSynthesizeRequest(text='hello', voice_id='../bad path'), uid='u'
-            )
-        assert exc_info.value.status_code == 400
+async def test_desktop_rejects_invalid_voice_name():
+    with pytest.raises(HTTPException) as exc_info:
+        await desktop_router.tts_synthesize(
+            desktop_router.TtsSynthesizeRequest(text='hello', voice_id='../bad path'), uid='u'
+        )
+    assert exc_info.value.status_code == 400
