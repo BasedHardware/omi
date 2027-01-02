@@ -19,6 +19,7 @@ import 'package:omi/models/sync_state.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
+import 'package:omi/services/experiments/legacy_pause_ring_drop_gate.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/wals/legacy_pause_filter.dart';
 import 'package:omi/services/wals/ring_dropped_baseline.dart';
@@ -1352,16 +1353,28 @@ class RingStorageSyncImpl implements RingStorageSync {
     // Old records need the pause filter on updated firmware too: the pendant's
     // own mute covers only what the new firmware recorded.
     final filterPauses = pass.legacyNoCaptureMute || legacyFramed != null;
+    int? deviceUtcNow;
     if (filterPauses) {
       await SharedPreferencesUtil.enqueueLegacyPauseUpdate(
         (prefs, _) =>
             LegacyPauseWindowStore.sealClosedSeqEnds(prefs, custodyDeviceId, writeSeq: pass.ringInfo.writeSeq),
       );
+      if (!stillEpoch()) return null;
+      if (rtcValid &&
+          LegacyPauseRingDropGate.enabled &&
+          (SharedPreferencesUtil.rawPreferences?.containsKey(LegacyPauseWindowStore.windowsPrefsKey) ?? false)) {
+        deviceUtcNow = connection is OmiDeviceConnection
+            ? await connection.readPauseClock()
+            : await LegacyPauseRingFilter.readDeviceUtcNow(connection);
+        if (!stillEpoch()) return null;
+      }
     }
     final legacyPauseFilter = LegacyPauseRingFilter.forRead(
       legacyNoCaptureMute: filterPauses,
       deviceId: custodyDeviceId,
       rtcValid: rtcValid,
+      deviceUtcNow: deviceUtcNow,
+      phoneNow: _clock().millisecondsSinceEpoch ~/ 1000,
       currentlyMuted: SharedPreferencesUtil().capturePolicy.muted,
       prefs: SharedPreferencesUtil.rawPreferences,
     );

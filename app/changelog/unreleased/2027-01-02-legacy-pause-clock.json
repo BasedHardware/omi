@@ -1,0 +1,3 @@
+{
+  "change": "Fixed a bug that could skip recordings when an older Omi device’s clock was out of sync with your phone."
+}

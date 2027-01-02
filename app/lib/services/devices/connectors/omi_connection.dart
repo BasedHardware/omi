@@ -35,6 +35,7 @@ class OmiDeviceConnection extends DeviceConnection {
 
   RingInfo? _lastRingInfo;
   bool? _rtcValidAtConnect;
+  bool _pauseClockTrustedAtConnect = false;
   bool? _wasLocallyPairedBeforeConnect;
   bool _timeSyncedThisConnection = false;
   RingFleetObservations? fleetRing;
@@ -64,6 +65,11 @@ class OmiDeviceConnection extends DeviceConnection {
 
   @override
   bool? get rtcValidAtConnect => _rtcValidAtConnect;
+
+  Future<int?> readPauseClock() async {
+    if (!_pauseClockTrustedAtConnect) return null;
+    return LegacyPauseRingFilter.readDeviceUtcNow(this);
+  }
 
   @override
   bool? get wasLocallyPairedBeforeConnect => _wasLocallyPairedBeforeConnect;
@@ -136,6 +142,7 @@ class OmiDeviceConnection extends DeviceConnection {
   void onPhysicalConnectionEstablished() {
     _lastRingInfo = null;
     _rtcValidAtConnect = null;
+    _pauseClockTrustedAtConnect = false;
     _wasLocallyPairedBeforeConnect = _readWasLocallyPairedBeforeConnect(device.id);
     _timeSyncedThisConnection = false;
     lastChargingStatus = null;
@@ -178,6 +185,7 @@ class OmiDeviceConnection extends DeviceConnection {
     _ringEffectiveCaps = 0;
     _lastRingInfo = null;
     _rtcValidAtConnect = null;
+    _pauseClockTrustedAtConnect = false;
     _wasLocallyPairedBeforeConnect = null;
     _timeSyncedThisConnection = false;
     _captureMuteEvidenceEpoch = null;
@@ -325,6 +333,16 @@ class OmiDeviceConnection extends DeviceConnection {
       if (!_isCurrentConnection(token)) return;
       if (!_timeSyncedThisConnection && status != null) {
         _rtcValidAtConnect = status.isRtcValid;
+        // connect() writes phone time after this probe. That correction
+        // cannot vouch for timestamps already stored in the ring.
+        if (info.unreadPackets == 0) {
+          _pauseClockTrustedAtConnect = true;
+        } else if (status.isRtcValid) {
+          final utc = await LegacyPauseRingFilter.readDeviceUtcNow(this);
+          if (!_isCurrentConnection(token)) return;
+          _pauseClockTrustedAtConnect = !_timeSyncedThisConnection &&
+              LegacyPauseRingFilter.clocksAgree(utc, DateTime.now().millisecondsSinceEpoch ~/ 1000);
+        }
       }
     }
 
