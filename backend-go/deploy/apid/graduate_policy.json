@@ -1,0 +1,33 @@
+{
+  "_comment": "Read by graduate.py. A route missing from tiers is Tier 2. An exclusion keeps its routes out of `next`. An entry with no routes is a kill whose routes are not recorded in this repository: add them here, or set `exclude` on the route in the evidence file.",
+  "tiers": {
+    "GET /v1/candidates/control": 1,
+    "GET /v1/static-map": 1
+  },
+  "exclusions": [
+    {
+      "id": "K-087",
+      "kind": "killed",
+      "reason": "sync upload experiment routed no traffic and was killed",
+      "routes": ["POST /v2/sync-local-files", "PUT /v2/sync-local-files"]
+    },
+    {"id": "K-015", "kind": "killed", "reason": "killed experiment", "routes": []},
+    {"id": "K-072", "kind": "killed", "reason": "killed experiment", "routes": []},
+    {
+      "id": "unequal-responses",
+      "kind": "unequal",
+      "reason": "Go and Python answers are not equal yet",
+      "routes": [
+        "GET /v2/chat-sessions",
+        "GET /v1/goals/{goal_id}/detail",
+        "GET /v1/goals/{goal_id}/history"
+      ]
+    },
+    {
+      "id": "status-poll",
+      "kind": "partial_slice",
+      "reason": "Go serves only bp_go_ handles and Python keeps every other job",
+      "routes": ["GET /v2/sync-local-files/{job_id}"]
+    }
+  ]
+}
