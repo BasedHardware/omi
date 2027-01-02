@@ -7,25 +7,30 @@ from unittest.mock import AsyncMock
 
 import httpx
 from langchain_core.messages import HumanMessage
-from openai import AsyncOpenAI
+from openai import APIStatusError, AsyncOpenAI
 from prometheus_client import REGISTRY
 import pytest
 from starlette.requests import Request
 
-from llm_gateway.gateway import executor, flex_admission
+from llm_gateway.gateway import executor, flex_admission, idempotency
 from llm_gateway.gateway.auth import ServiceCaller
 from llm_gateway.gateway.config_loader import load_gateway_config
 from llm_gateway.gateway.credentials import build_omi_managed_credential_context
-from llm_gateway.gateway.providers import FakeChatCompletionProvider, fake_success_response
+from llm_gateway.gateway.idempotency_store import IdempotencyError
+from llm_gateway.gateway.providers import FakeChatCompletionProvider, ProviderFailure, fake_success_response
 from llm_gateway.gateway.resolver import resolve_chat_completion_route
-from llm_gateway.routers import openai_compatible
+from llm_gateway.gateway.schemas import FailureClass
+from llm_gateway.main import app
+from llm_gateway.routers import dependencies, openai_compatible
 from utils.conversations.processing_trigger import ProcessingTrigger as Trigger
 from utils.conversations.v3 import models, pass_budget
-from utils.llm import background_flex, structure_flex
+from utils.llm import background_flex, flex_skip, structure_flex
+from utils.llm.finalization_notes_operation import finalization_notes_operation, notes_input_revision
 from utils.llm.shaped_notes_transport import isolated_notes_model
 from utils.llm.gateway_client import GatewayContextChatOpenAI
 from utils.llm.notes_agent import langchain_complete
 from utils.llm.notes_agent_policy import budget_for_words
+from utils.observability.reasons import FlexSkipReason
 from utils.other import request_deadline
 
 
@@ -218,3 +223,157 @@ async def test_summary_transport_reaches_gateway_with_the_full_budget(clock, mon
         model = models.notes_client()
         await models.within_notes_admission(invoke)
     assert requests == [('147000', 152)]
+
+
+def _skips(lane=executor.STRUCTURE_LANE):
+    return {r.value: flex_skip.SKIPS.labels(lane_id=lane, reason=r.value)._value.get() for r in FlexSkipReason}
+
+
+def _counted(before, lane=executor.STRUCTURE_LANE):
+    return {reason: n - before[reason] for reason, n in _skips(lane).items() if n != before[reason]}
+
+
+def test_structure_calls_count_why_they_have_no_budget(clock, monkeypatch):
+    now = datetime.now(timezone.utc)
+
+    def count(*, trigger=Trigger.SYNC_UPDATE, waited=False, closed_at=now, tools=False, t=0):
+        before = _skips()
+        clock.t = 0
+        with structure_flex.notes_scope('u', closed_at, trigger, outbox=True, waited=waited):
+            with structure_flex.agent_window(75) if tools else structure_flex.background_close(False):
+                clock.t = t
+                structure_flex.request_budget_ms(tools=tools)
+        return _counted(before)
+
+    assert count() == {}
+    assert count(waited=True) == {'waited': 1}
+    assert count(trigger=Trigger.CLIENT_FINALIZE) == {'waited': 1}
+    assert count(closed_at=None) == {'pass_budget_low': 1}
+    assert count(t=70) == {'pass_budget_low': 1}
+    assert count(tools=True, t=30) == {'tool_turn': 1}
+    token = request_deadline.set_request_deadline(165)
+    try:
+        assert count() == {'request_deadline': 1}
+    finally:
+        request_deadline.reset_request_deadline(token)
+    monkeypatch.setattr(structure_flex.demand_processing, 'enabled', lambda uid: True)
+    assert count() == {'waited': 1}
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', 'off')
+    assert count(waited=True) == {}
+
+
+class _NotesClaims:
+    """In-memory create-first claim with the NotesOperationStore contract."""
+
+    rows: dict = {}
+    gateway_daily_usage = False
+
+    def __init__(self, operation, **_):
+        self.id = operation.document_id
+
+    def claim_or_replay(self, canonical):
+        row = self.rows.get(self.id)
+        if row is None:
+            self.rows[self.id] = {'canonical': canonical, 'response': None, 'event': None}
+            return None
+        assert row['canonical'] == canonical
+        if row['response'] is None:
+            raise IdempotencyError(409, 'idempotency_indeterminate')
+        return row['response']
+
+    def finish(self, response, event=None):
+        self.rows[self.id].update(response=response, event=event)
+
+
+@pytest.fixture
+def keyed_gateway(clock, monkeypatch):
+    """Notes transport -> real keyed gateway route -> executor, with the provider and claim store faked."""
+    now = flex_admission.time.monotonic()
+    monkeypatch.setattr(flex_admission, 'gate', flex_admission.Gate(updated=now, healthy_since=now - 61))
+    monkeypatch.setenv('OMI_LLM_GATEWAY_SERVICE_TOKEN', 'test-gateway-service-token')
+    monkeypatch.setenv(idempotency.ENVIRONMENT_SETTING, 'local')
+    monkeypatch.delenv('LLM_GATEWAY_IDEMPOTENCY_ENABLED', raising=False)
+    monkeypatch.setattr(_NotesClaims, 'rows', {})
+    monkeypatch.setattr(idempotency, 'NotesOperationStore', _NotesClaims)
+    traces = []
+    monkeypatch.setattr(openai_compatible, 'schedule_attempt_trace', lambda _, trace: traces.append(trace))
+    provider = FakeChatCompletionProvider([])
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        dependencies.get_provider_registry,
+        lambda: executor.ProviderRegistry({'openai': provider}),
+    )
+    config = load_gateway_config(prod_mode=True)
+    monkeypatch.setitem(app.dependency_overrides, dependencies.get_gateway_config, lambda: config)
+    wire = []
+    gateway = httpx.ASGITransport(app=app)
+
+    async def forward(_transport, request):
+        wire.append(request)
+        return await gateway.handle_async_request(request)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, 'handle_async_request', forward)
+
+    async def notes(*, waited=False):
+        model = GatewayContextChatOpenAI(
+            api_key='test-gateway-service-token',
+            base_url='http://gateway.invalid/v1',
+            model=executor.STRUCTURE_LANE,
+            omi_gateway_feature='conv_structure',
+            timeout=60,
+            default_headers={'X-Omi-Service-Caller': 'backend', 'X-Omi-User-Uid': 'u'},
+        )
+        now = datetime.now(timezone.utc)
+        with finalization_notes_operation('job', 2, now), notes_input_revision(1), structure_flex.background_close(
+            True
+        ):
+            with structure_flex.notes_scope('u', now, Trigger.CAPTURE_END, outbox=False, waited=waited):
+                async with isolated_notes_model(model, finalization_notes=True) as isolated:
+                    return (await isolated.ainvoke([HumanMessage(content='Synthetic prompt')])).content
+
+    return SimpleNamespace(provider=provider, notes=notes, wire=wire, traces=traces, claims=_NotesClaims)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'failure',
+    [
+        None,
+        ProviderFailure(FailureClass.PROVIDER_429_OMI_PAID, upstream_http_status=429),
+        ProviderFailure(FailureClass.TIMEOUT_BEFORE_OUTPUT),
+    ],
+)
+async def test_keyed_background_notes_run_flex_then_standard_in_one_claim(keyed_gateway, failure):
+    if failure:
+        keyed_gateway.provider._outcomes.append(failure)
+    first = await keyed_gateway.notes()
+    tiers = [call.request.get('service_tier') for call in keyed_gateway.provider.calls]
+    assert tiers == (['flex', None] if failure else ['flex'])
+    # The redelivered job replays the receipt and buys nothing, even when it sends no budget.
+    assert await keyed_gateway.notes() == await keyed_gateway.notes(waited=True) == first
+    assert len(keyed_gateway.provider.calls) == len(tiers)
+    assert len({request.headers['Idempotency-Key'] for request in keyed_gateway.wire}) == 1
+    (row,) = keyed_gateway.claims.rows.values()
+    assert row['event'].outcome == 'success' and row['event'].retry_ordinal == len(tiers)
+    # The attempt that fell back keeps its own accounting row.
+    assert [[a.retry_ordinal for a in trace.attempts] for trace in keyed_gateway.traces] == ([[1]] if failure else [])
+
+
+@pytest.mark.asyncio
+async def test_keyed_notes_failure_after_fallback_is_never_dispatched_again(keyed_gateway):
+    keyed_gateway.provider._outcomes.extend(
+        [ProviderFailure(FailureClass.TIMEOUT_BEFORE_OUTPUT), ProviderFailure(FailureClass.PROVIDER_5XX_OMI_PAID)]
+    )
+    for _ in range(2):
+        with pytest.raises(APIStatusError):
+            await keyed_gateway.notes()
+    assert [call.request.get('service_tier') for call in keyed_gateway.provider.calls] == ['flex', None]
+
+
+@pytest.mark.asyncio
+async def test_waited_keyed_notes_stay_on_standard(keyed_gateway):
+    before = _skips()
+    await keyed_gateway.notes(waited=True)
+    assert [call.request.get('service_tier') for call in keyed_gateway.provider.calls] == [None]
+    assert background_flex.BUDGET_HEADER not in keyed_gateway.wire[0].headers
+    assert _counted(before) == {'waited': 1}

@@ -35,6 +35,7 @@ from utils.generated_compute import require_current_generated_compute
 from utils.conversations.v3 import metrics, pass_budget
 from utils.conversations.v3.outline import OUTLINE_CACHE_PREFIX, OUTLINE_CACHE_PREFIX_COMPACT
 from utils.llm.prompt_cache import EXPLICIT_CACHE_BREAKPOINT, EXPLICIT_CACHE_OPTIONS, prefix_cache_key
+from utils.observability.reasons import FlexSkipReason
 from utils.summary_quality import valid_title
 from utils.conversations.admission import blocks_personal_extraction
 from utils.llm.action_item_normalization import normalize_action_item_due_dates
@@ -311,7 +312,9 @@ async def summary_model_attempt():
         if background_flex.budget_ms(feature) <= 54_000:
             # A short positive header would truncate Standard without making
             # the lease preemptible. Keep the original pass cancellation instead.
-            with background_flex.background_flex(None, features=frozenset({feature})):
+            with background_flex.background_flex(
+                None, features=frozenset({feature}), declined=FlexSkipReason.PASS_BUDGET_LOW
+            ):
                 yield
             return
         await run_blocking(db_executor, leases.mark_llm_preemptible, uid, key, token, True)

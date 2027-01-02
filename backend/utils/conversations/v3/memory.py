@@ -26,6 +26,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from time import monotonic
+from typing import Any
 from uuid import uuid4
 
 from google.cloud.firestore_v1 import FieldFilter
@@ -42,6 +43,7 @@ from utils.conversations.process_conversation import extract_memories
 from utils.conversations.v3 import handoff, metrics, pass_budget, triggers
 from utils.executors import db_executor, postprocess_executor, run_blocking
 from utils.llm.background_flex import MAX_WORKER_SECONDS, MEMORY_FEATURES, background_flex
+from utils.observability.reasons import FlexSkipReason
 
 logger = logging.getLogger(__name__)
 
@@ -56,12 +58,13 @@ def flex_scope(closed_at):
     """Memory extraction may try Flex first only while the pass can still wait out the Flex budget plus the
     Standard reserve: the budget is capped at what is left of the pass, so it never outlives the pass.
     With less than ``_FLEX_PASS_SECONDS`` left it stays on Standard, as before."""
-    cap = {}
+    cap: dict[str, Any] = {}
     deadline = pass_budget.deadline()
     if deadline is not None:
         remaining = deadline - monotonic()
         if remaining < _FLEX_PASS_SECONDS:
             closed_at = None
+            cap['declined'] = FlexSkipReason.PASS_BUDGET_LOW
         cap['max_seconds'] = min(remaining - _PASS_RESERVE_SECONDS, MAX_WORKER_SECONDS)
     return background_flex(closed_at, features=MEMORY_FEATURES, after_deadline=True, **cap)
 

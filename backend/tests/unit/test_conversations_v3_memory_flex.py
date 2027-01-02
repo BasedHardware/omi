@@ -11,8 +11,9 @@ from types import SimpleNamespace  # noqa: E402
 
 import pytest  # noqa: E402
 
-from utils.conversations.v3 import memory, pass_budget  # noqa: E402
-from utils.llm import background_flex  # noqa: E402
+from llm_gateway.gateway import executor  # noqa: E402
+from utils.conversations.v3 import memory, metrics, pass_budget  # noqa: E402
+from utils.llm import background_flex, flex_skip  # noqa: E402
 
 
 @pytest.fixture
@@ -205,3 +206,58 @@ def test_external_text_extraction_waits_out_the_flex_budget_only_inside_a_scope(
     with memory.flex_scope(datetime.now(timezone.utc)):
         assert memories_llm._flex_deadline() == 60.0
     assert memories_llm._flex_deadline() is None
+
+
+def test_pass_windows_are_the_smallest_that_fit_flex_and_the_standard_reserve():
+    """A larger floor would drop eligible background passes to Standard; a smaller one could not fit both."""
+    attempt = executor.BACKGROUND_FLEX_MIN_ATTEMPT_MS
+    reserve = executor.BACKGROUND_FLEX_STANDARD_RESERVE_MS
+    memory_floor = (memory._FLEX_PASS_SECONDS - memory._PASS_RESERVE_SECONDS) * 1000
+    assert 0 <= memory_floor - (reserve['omi:auto:memory-l1'] + attempt) <= 3_000
+    assert reserve[executor.V3_SUMMARY_LANE] + attempt == 54_000  # v3.models summary admission
+
+
+def _counted(lane, call):
+    def read(reason):
+        return flex_skip.SKIPS.labels(lane_id=lane, reason=reason)._value.get()
+
+    reasons = ('single_dispatch', 'waited', 'request_deadline', 'pass_budget_low', 'admission_gate')
+    before = [read(reason) for reason in reasons]
+    call()
+    return [reason for reason, old in zip(reasons, before) if read(reason) != old]
+
+
+def test_memory_calls_count_why_they_have_no_budget(monkeypatch):
+    monkeypatch.delenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', raising=False)
+    now = datetime.now(timezone.utc)
+
+    def call(closed_at=now):
+        with memory.flex_scope(closed_at):
+            background_flex.request_budget_ms('memory_l1')
+
+    lane = 'omi:auto:memory-l1'
+    assert _counted(lane, call) == []
+    assert _counted(lane, lambda: call(None)) == ['waited']
+    assert _counted(lane, lambda: background_flex.request_budget_ms('memory_l1')) == ['waited']
+    with pass_budget.limit():
+        monkeypatch.setattr(pass_budget, 'deadline', lambda: memory.monotonic() + 30)
+        assert _counted(lane, call) == ['pass_budget_low']
+    monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_FLEX_RETRY', 'off')
+    assert _counted(lane, call) == []
+
+
+def test_builder_outlines_count_their_route_once():
+    lane = 'omi:auto:conversation-v3-outline'
+    expected = {
+        'flex': [],
+        'claim_refused': ['single_dispatch'],
+        'not_background': ['waited'],
+        'unfinished': ['waited'],
+        'manual_end': ['waited'],
+        'publication_deadline': ['pass_budget_low'],
+        'pass_window': ['pass_budget_low'],
+    }
+    assert set(expected) == set(metrics.OUTLINE_ROUTES)
+    for route, reasons in expected.items():
+        assert _counted(lane, lambda: metrics.outline_routed(route)) == reasons
+    assert _counted(lane, lambda: background_flex.request_budget_ms('conversation_v3_outline')) == []

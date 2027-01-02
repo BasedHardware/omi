@@ -30,6 +30,7 @@ class ReasonFamily(StrEnum):
     PROJECTION_TIMING_HOLD = 'projection_timing_hold'
     FALLBACK = 'fallback'
     GATEWAY_FLEX_FALLBACK = 'gateway_flex_fallback'
+    FLEX_SKIP = 'flex_skip'
     RETRY = 'retry'
     CONSUMER = 'consumer'
     PROVIDER_STT = 'provider_stt'

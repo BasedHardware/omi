@@ -137,7 +137,7 @@ class GatewayContextChatOpenAI(ChatOpenAI):
             budget = (
                 structure_flex.request_budget_ms(tools=bool(payload.get('tools')))
                 if self._omi_gateway_feature == structure_flex.FEATURE
-                else background_flex.budget_ms(self._omi_gateway_feature)
+                else background_flex.request_budget_ms(self._omi_gateway_feature)
             )
             if budget > 0:
                 if self._omi_gateway_feature == structure_flex.FEATURE:
