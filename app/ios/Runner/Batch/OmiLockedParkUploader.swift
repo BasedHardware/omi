@@ -90,12 +90,90 @@ final class OmiLockedParkUploader: NSObject, URLSessionDataDelegate, @unchecked 
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    static func receipt(status: Int, body: Data, sha256: String) -> [String: Any]? {
-        guard status == 202 || status == 200,
-              let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
-              json["status"] as? String != "kept_on_device", json["reason_code"] as? String != "keep_on_device",
-              let job = json["job_id"] as? String, !job.isEmpty else { return nil }
-        return ["syncJobId": job, "sha256": sha256, "uploadedAt": CheckedIntegerConversion.epochMs() / 1000]
+    /// Version 1 is shared with NativeBatchUploadState. Only job receipts carry the legacy poll keys.
+    static func receipt(status: Int, body: Data, sha256: String,
+                        nowMs: Int64 = CheckedIntegerConversion.epochMs()) -> [String: Any]? {
+        let parsed = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
+        let json = parsed ?? [:]
+        let detail = json["detail"] as? [String: Any]
+        let reason = (json["code"] ?? detail?["code"] ?? json["reason_code"]) as? String
+        let phase = json["status"] as? String
+        var value: [String: Any] = ["schema_version": 1, "sha256": sha256]
+        func answer(_ state: String, _ why: String? = nil) -> [String: Any] {
+            value["state"] = state
+            value["reason"] = why
+            return value
+        }
+        func waitFor(_ why: String, _ delay: Int64) -> [String: Any] {
+            value["next_attempt_at_ms"] = nowMs + delay
+            return answer("waitingServer", why)
+        }
+        let job = (json["job_id"] as? String).flatMap {
+            $0.range(of: #"^[a-zA-Z0-9_-]{1,256}\z"#, options: .regularExpression) == nil ? nil : $0
+        }
+        if status == 409 || phase == "privacy_blocked" {
+            if reason?.hasSuffix("_privacy_blocked") == true || reason == "privacy_blocked" || phase == "privacy_blocked" {
+                return answer("needsUser", "privacyBlocked")
+            }
+            switch reason {
+            case "sync_content_in_progress":
+                value["job_id"] = job
+                return waitFor("contentInProgress", min(30_000, max(1_000, json["poll_after_ms"] as? Int64 ?? 30_000)))
+            case "record_capture_conflict": return waitFor("recordCaptureConflict", 86_400_000)
+            case "record_capture_byok_conflict": return waitFor("byokConflict", 86_400_000)
+            default: return waitFor("unknownAnswer", 86_400_000)
+            }
+        }
+        if status == 503 && reason == "record_capture_pending" {
+            let seconds = json["retry_after_seconds"] as? Int64 ?? 30
+            return waitFor("recordCapturePending", (1...Int64(Int32.max)).contains(seconds) ? seconds * 1000 : 30_000)
+        }
+        guard parsed != nil, status == 200 || status == 202 else { return nil }
+        let result = json["result"] as? [String: Any]
+        let kept = ["keep_on_device", "kept_on_device"]
+        let codes = [phase, reason, json["reason_code"] as? String, result?["reason_code"] as? String]
+        if codes.compactMap({ $0 }).contains(where: kept.contains) {
+            return answer("phoneOnly", "keptForAllowance")
+        }
+        if status == 202 || phase == "processing" || (json.count == 1 && job != nil) {
+            guard let job else { return nil }
+            value["job_id"] = job
+            value["syncJobId"] = job
+            value["uploadedAt"] = nowMs / 1000
+            return answer("serverProcessing")
+        }
+        func clean(_ obj: [String: Any]) -> Bool {
+            if let field = obj["held_audio"], !(field is NSNull) {
+                guard let held = field as? NSNumber, CFGetTypeID(held) == CFBooleanGetTypeID(),
+                      !held.boolValue else { return false }
+            }
+            if let field = obj["failed_segments"] {
+                guard let failed = field as? NSNumber, CFGetTypeID(failed) != CFBooleanGetTypeID(),
+                      failed == 0 else { return false }
+            }
+            return (obj["error"] == nil || obj["error"] is NSNull) &&
+                (obj["errors"] == nil || (obj["errors"] as? [Any])?.isEmpty == true)
+        }
+        let completed = phase == "completed" || phase == "synced"
+        guard completed || json["status"] == nil, clean(json),
+              json["result"] == nil || json["result"] is NSNull || result != nil,
+              result.map(clean) ?? true else { return nil }
+        if json["reason_code"] as? String == "conversation_deleted" || result?["reason_code"] as? String == "conversation_deleted" {
+            return answer("settledUnproved", "conversationDeleted")
+        }
+        let outer = json["audio_disposition"], inner = result?["audio_disposition"]
+        if let outer, let inner, (outer as? NSObject)?.isEqual(inner) != true { return nil }
+        switch outer ?? inner {
+        case "stored" as String:
+            value["proof_digest"] = sha256
+            return answer("serverConfirmed")
+        case "covered" as String: return answer("settledUnproved", "covered")
+        case "silence_proved" as String: return answer("settledUnproved", "silenceProved")
+        case "unproved" as String, is NSNull: return answer("settledUnproved", "noDisposition")
+        case nil where completed || (json["new_memories"] is [Any] && json["updated_memories"] is [Any]):
+            return answer("settledUnproved", "noDisposition")
+        default: return nil
+        }
     }
 
     func enqueue(_ file: URL, config: [String: Any]) {
@@ -266,7 +344,10 @@ final class OmiLockedParkUploader: NSObject, URLSessionDataDelegate, @unchecked 
             failures = 0
             guard FileManager.default.fileExists(atPath: file.path) else { return giveUp(name, "file") }
             do {
-                try SafeJSON.data(withJSONObject: receipt).write(to: file.appendingPathExtension("uploaded.json"), options: .atomic)
+                guard Self.digest(try Data(contentsOf: file)) == parts[1] else { return giveUp(name, "bytes_changed") }
+                let suffix = receipt["syncJobId"] == nil ? "custody.json" : "uploaded.json"
+                try SafeJSON.data(withJSONObject: receipt).write(to: file.appendingPathExtension(suffix), options: .atomic)
+                if receipt["state"] as? String == "phoneOnly" { return giveUp(name, "kept_or_no_job") }
                 cuts[name] = nil
                 settled(name)
             } catch {

@@ -63,17 +63,13 @@ class OmiLockedParkUploader(context: Context, params: WorkerParameters) : Worker
         }
 
         internal fun saveReceipt(file: File, bytes: ByteArray, code: Int, body: String) {
-            if (code != 200 && code != 202) return
-            val response = JSONObject(body)
-            val job = response.opt("job_id") as? String ?: return
-            if (job.isBlank() || response.optString("status") == "kept_on_device" || response.optString("reason_code") == "keep_on_device") return
+            val response = runCatching { JSONObject(body) }.getOrNull()
             val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-            val receipt = JSONObject().put("syncJobId", job).put("sha256", digest)
-                .put("uploadedAt", System.currentTimeMillis() / 1000)
-            val target = File(file.path + ".uploaded.json")
-            val part = File(target.path + ".part")
-            part.writeText(receipt.toString())
-            check(part.renameTo(target))
+            val answer = NativeBatchUploadState.envelope(code, response, digest, System.currentTimeMillis()) ?: return
+            if (AndroidBackgroundBatchJournal.sha256(file) != digest) return
+            // Only job receipts are visible to the legacy park poller.
+            val suffix = if (answer.has("syncJobId")) ".uploaded.json" else ".custody.json"
+            AndroidBackgroundBatchJournal.persist(File(file.path + suffix), answer)
         }
     }
 
@@ -109,7 +105,7 @@ class OmiLockedParkUploader(context: Context, params: WorkerParameters) : Worker
             item.call = call
             if (!current()) return Result.success()
             call.execute().use { response ->
-                if (response.isSuccessful && item.file.exists()) {
+                if (current() && item.file.exists()) {
                     saveReceipt(item.file, bytes, response.code, response.body?.string().orEmpty())
                 }
             }

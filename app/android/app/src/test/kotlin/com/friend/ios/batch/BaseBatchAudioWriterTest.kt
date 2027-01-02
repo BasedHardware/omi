@@ -1,5 +1,7 @@
 package com.friend.ios.batch
 
+import android.content.SharedPreferences
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -7,6 +9,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.lang.reflect.Proxy
 
 class BaseBatchAudioWriterTest {
     @get:Rule val temporaryFolder = TemporaryFolder()
@@ -38,6 +41,31 @@ class BaseBatchAudioWriterTest {
         }
         fun append(vararg values: Byte) = synchronized(lock) { writeFramesLocked(listOf(values)) }
         fun failedBarrier() = synchronized(lock) { consumeCloseSyncFailureLocked() }
+    }
+
+    @Test fun `open failure leaves a distinct loss marker without claiming the recoverable part`() {
+        val dir = temporaryFolder.root
+        val prefs = Proxy.newProxyInstance(SharedPreferences::class.java.classLoader,
+            arrayOf(SharedPreferences::class.java)) { _, method, args ->
+            check(method.name == "getString" && args!![0] == "flutter.uid")
+            "owner"
+        } as SharedPreferences
+        val part = File(dir, "audio_test_1.bin.part").apply { writeText("preserved") }
+        val writer = object : BaseBatchAudioWriter(
+            "audio_test_", { prefs }, {}, { _, _ -> }, { throw IOException("injected open failure") },
+        ) {
+            fun open(now: Long) = synchronized(lock) { openLocked(dir.path, part.name, 1, now) }
+        }
+        assertFalse(writer.open(1000))
+        assertFalse(writer.open(1001))
+        assertEquals("preserved", part.readText())
+        val marker = JSONObject(dir.listFiles()!!.single { it.name.endsWith(".lost.json") }.readText())
+        assertEquals(1, marker.getInt("schema_version"))
+        assertEquals("lost", marker.getString("state"))
+        assertEquals("writer_open_failed", marker.getString("loss_code"))
+        assertEquals("fileMissing", marker.getString("reason"))
+        assertEquals("owner", marker.getString("owner_uid"))
+        assertEquals(1000L, marker.getLong("lost_at_ms"))
     }
 
     @Test fun `finalization preserves both recordings`() = checkPublication(restart = false)

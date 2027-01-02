@@ -86,40 +86,46 @@ class NativeBatchDispositionTest {
         assertEquals(NativeBatchUploadState.StartReceipt.Retry, state.receipt(job, 200))
     }
 
-    @Test fun everyConflictWaitsADayAcrossRestartAndOnlyDelaysThisFile() {
-        val now = 1_800_000_000_000L
-        for (code in listOf(200, 202, 404, 429, 503)) {
-            val file = JSONObject()
-            assertFalse(state.deferConflict(file, code, null, now))
-            assertFalse(state.deferred(file, now))
+    @Test fun versionedAnswersMatchSharedFixtureAcrossRestart() {
+        val fixture = AndroidBatchJournalHandoverFixtures.fixtureFile().parentFile!!.parentFile!!
+            .resolve("custody_sidecar_envelope_v1.json")
+        val data = JSONObject(fixture.readText())
+        val now = data.getLong("now_ms")
+        val digest = data.getString("sha256")
+        val cases = data.getJSONArray("cases")
+        for (i in 0 until cases.length()) {
+            val case = cases.getJSONObject(i)
+            if (!case.has("status")) continue
+            val name = case.getString("name")
+            val answer = state.envelope(case.getInt("status"), case.getJSONObject("body"), digest, now)
+            val expected = case.optJSONObject("envelope")
+            if (expected == null) {
+                assertNull(name, answer)
+                continue
+            }
+            assertTrue(name, expected.similar(answer))
+            val file = state.withJob(JSONObject(), "old", 42).put("upload_sha256", digest)
+            state.applyAnswer(file, answer!!, now)
+            val restored = JSONObject(file.toString())
+            assertTrue(name, expected.similar(restored.getJSONObject("custody")))
+            assertEquals(name, expected.optString("job_id"), state.persistedJob(restored))
+            val deadline = expected.optLong("next_attempt_at_ms")
+            assertEquals(name, deadline > now, state.deferred(restored, now))
+            if (deadline > now) {
+                assertTrue(name, state.deferred(restored, deadline - 1))
+                assertFalse(name, state.deferred(restored, deadline))
+            }
         }
-        val file = JSONObject()
-        assertTrue(state.deferConflict(file, 409, JSONObject().put("code", "record_capture_conflict"), now))
-        val restored = JSONObject(file.toString())
-        assertTrue(state.deferred(restored, now))
-        assertTrue(state.deferred(restored, now + 86_399_999))
-        assertFalse(state.deferred(JSONObject(), now))
-        // One try is due after a day; a second refusal starts another full day.
-        val nextTry = now + 86_400_000
-        assertFalse(state.deferred(restored, nextTry))
-        assertTrue(state.deferConflict(restored, 409, null, nextTry))
-        assertTrue(state.deferred(restored, nextTry + 86_399_999))
     }
 
-    @Test fun onlyInProgressConflictSkipsTheDayLongWait() {
+    @Test fun unreadableConflictStillDefersOnlyThisFileForOneDay() {
         val now = 1_800_000_000_000L
-        val inProgress = JSONObject("""{"code":"sync_content_in_progress","job_id":"bp_1","poll_after_ms":10000}""")
         val file = JSONObject()
-        assertFalse(state.deferConflict(file, 409, inProgress, now))
-        assertFalse(state.deferred(file, now))
-        assertEquals("", state.persistedJob(file))
-        for (body in listOf(JSONObject().put("code", "record_capture_conflict"),
-            JSONObject().put("code", "record_capture_byok_conflict"), JSONObject().put("code", "future"),
-            JSONObject(), null)) {
-            val refused = JSONObject()
-            assertTrue(state.deferConflict(refused, 409, body, now))
-            assertTrue(state.deferred(refused, now + 86_399_999))
-        }
+        state.applyAnswer(file, state.envelope(409, null, "a".repeat(64), now)!!, now)
+        assertTrue(state.deferred(file, now + 86_399_999))
+        assertFalse(state.deferred(file, now + 86_400_000))
+        assertFalse(state.deferred(JSONObject(), now))
+        assertTrue(state.deferred(JSONObject().put("conflict_retry_at_ms", now + 1000), now))
     }
 
     @Test fun polledKeepOnDeviceDropsTheJobAndNeverDeletesOrRetries() {
