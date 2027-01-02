@@ -66,6 +66,17 @@ def test_trigger_stream_key_is_pinned_only_in_prod(stage, tmp_path):
     assert refs == ([{'key': 'PUSHER_SHARED_SECRET', 'version': '1'}] if stage == 'prod' else [])
 
 
+def test_prod_app_excludes_service_account_keys(tmp_path):
+    resources, values = _render_backend_secrets('prod', tmp_path)
+    app = next(
+        doc
+        for doc in resources
+        if doc['kind'] == 'ExternalSecret' and doc['metadata']['name'] == values['externalSecret']['name']
+    )
+    keys = {item['secretKey'] for item in app['spec']['data']}
+    assert keys.isdisjoint({'SERVICE_ACCOUNT_JSON', 'GOOGLE_APPLICATION_CREDENTIALS'})
+
+
 def test_prod_go_batch_allowlist_matches_cloud_run_version(tmp_path):
     resources, values = _render_backend_secrets('prod', tmp_path)
     app = next(

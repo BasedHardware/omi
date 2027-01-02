@@ -7,4 +7,4 @@ workload identity. Not Owner.
 State backend is operator-supplied (`~/.hermes/opentofu/gha-wif-notifications/development.backend.hcl`).
 Do not declare the state bucket in this module.
 
-Prod input of the same workflow keeps `GCP_CREDENTIALS` until a later slice.
+The same workflow uses the separate `omi-gha-notif-prod` WIF pool for production.

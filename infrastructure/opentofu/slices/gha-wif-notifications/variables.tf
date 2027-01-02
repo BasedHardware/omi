@@ -73,10 +73,10 @@ variable "deploy_service_account_id" {
 variable "runtime_service_account_email" {
   type        = string
   description = "Live notifications-job runtime SA (actAs only on this email)."
-  default     = "1031333818730-compute@developer.gserviceaccount.com"
+  default     = "dev-backend-runtime@based-hardware-dev.iam.gserviceaccount.com"
 
   validation {
-    condition     = var.runtime_service_account_email == "1031333818730-compute@developer.gserviceaccount.com"
+    condition     = var.runtime_service_account_email == "dev-backend-runtime@based-hardware-dev.iam.gserviceaccount.com"
     error_message = "actAs must stay pinned to the live notifications-job runtime SA."
   }
 }

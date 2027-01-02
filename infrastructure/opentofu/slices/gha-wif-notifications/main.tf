@@ -92,13 +92,6 @@ resource "google_project_iam_member" "compute_network_viewer" {
   member  = "serviceAccount:${google_service_account.deploy.email}"
 }
 
-# Throwaway llm-gateway-vpc-probe-* jobs are created at deploy time.
-resource "google_project_iam_member" "run_developer" {
-  project = var.project_id
-  role    = "roles/run.developer"
-  member  = "serviceAccount:${google_service_account.deploy.email}"
-}
-
 # Probe job --network/--subnet attach.
 resource "google_project_iam_member" "compute_network_user" {
   project = var.project_id
