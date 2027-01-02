@@ -392,7 +392,7 @@ def test_deepgram_blocked_closestream_send_is_bounded():
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("status, attempts", [(401, 1), (402, 1), (429, 3), (503, 3)])
+@pytest.mark.parametrize("status, attempts", [(401, 1), (402, 1), (408, 3), (429, 3), (503, 3)])
 def test_deepgram_stops_only_when_the_request_itself_is_refused(status, attempts):
     async def _test():
         calls = 0
