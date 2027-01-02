@@ -41,7 +41,7 @@ def _fetch_review_config(platform: object) -> dict[str, Any]:
     except ListReadBudgetExhausted:
         raise
     except Exception as e:
-        logger.warning(f"Error fetching app_review_config for platform '{platform}': {e}")
+        logger.warning("Failed to fetch review config for platform %s: %s", platform, type(e).__name__)
         return {}
 
 
