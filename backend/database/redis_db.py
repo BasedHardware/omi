@@ -498,8 +498,8 @@ def get_specific_user_review(app_id: str, uid: str) -> Dict[str, Any]:
     return cast(Dict[str, Any], loaded.get(uid, {}))
 
 
-def set_user_paid_app(app_id: str, uid: str, ttl: int) -> None:
-    r.set(f'users:{uid}:paid_apps:{app_id}', app_id, ex=ttl)
+def set_user_paid_app(app_id: str, uid: str, expires_at: int) -> None:
+    r.set(f'users:{uid}:paid_apps:{app_id}', app_id, exat=expires_at)
 
 
 def get_user_paid_app(app_id: str, uid: str) -> Optional[str]:

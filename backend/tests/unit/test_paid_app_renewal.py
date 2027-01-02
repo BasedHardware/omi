@@ -1,12 +1,6 @@
 """A paid app's entitlement must follow the Stripe subscription, not a 30-day timer.
 
-`paid_app` writes `users:{uid}:paid_apps:{app_id}` with a fixed 30-day TTL, and the only
-writer was the `checkout.session.completed` branch, which fires once at purchase. Apps can
-be sold as monthly recurring subscriptions, so on day 31 the key expired while Stripe kept
-charging: the user lost access to the app, and `cancel_app_subscription` returned 404
-because it gated on that same key before asking Stripe, so they could not stop the billing
-either. The same happens to every buyer at once on a Redis eviction or failover.
-
+Renewals follow the Stripe period plus grace, with a fixed fallback window.
 These tests drive the real webhook handler and the real subscription routes with Stripe
 faked at the boundary.
 """
@@ -39,7 +33,7 @@ class _Request:
 
 
 def _invoice_event(event_type, subscription_id):
-    return {'type': event_type, 'data': {'object': {'subscription': subscription_id}}}
+    return {'type': event_type, 'created': int(time.time()), 'data': {'object': {'subscription': subscription_id}}}
 
 
 @pytest.fixture
@@ -55,7 +49,9 @@ def webhook(monkeypatch):
             staticmethod(lambda sub_id: {'id': sub_id, 'metadata': subscription_metadata}),
         )
         monkeypatch.setattr(
-            payment, 'paid_app', lambda app_id, uid, current_period_end=None: rearmed.append((app_id, uid))
+            payment,
+            'paid_app',
+            lambda app_id, uid, current_period_end=None, paid_at=None: rearmed.append((app_id, uid)),
         )
         return rearmed
 
@@ -108,10 +104,12 @@ def test_an_unreadable_subscription_retries_the_webhook(webhook, monkeypatch):
     assert rearmed == []
 
 
-def _record_entitlement_ttls(monkeypatch):
-    ttls = []
-    monkeypatch.setattr(apps_utils, 'set_user_paid_app', lambda app_id, uid, ttl: ttls.append((app_id, uid, ttl)))
-    return ttls
+def _record_entitlement_expiries(monkeypatch):
+    expiries = []
+    monkeypatch.setattr(
+        apps_utils, 'set_user_paid_app', lambda app_id, uid, expires_at: expiries.append((app_id, uid, expires_at))
+    )
+    return expiries
 
 
 def test_a_renewal_keeps_the_entitlement_through_a_31_day_period(monkeypatch):
@@ -130,12 +128,12 @@ def test_a_renewal_keeps_the_entitlement_through_a_31_day_period(monkeypatch):
             }
         ),
     )
-    ttls = _record_entitlement_ttls(monkeypatch)
+    expiries = _record_entitlement_expiries(monkeypatch)
 
     assert _run_webhook() == {"status": "success"}
-    [(app_id, uid, ttl)] = ttls
+    [(app_id, uid, expires_at)] = expiries
     assert (app_id, uid) == ('app-1', 'user-1')
-    assert 31 * _DAY < ttl <= 32 * _DAY
+    assert expires_at == period_end + _DAY
 
 
 def test_a_purchase_keeps_the_entitlement_through_a_31_day_first_period(monkeypatch):
@@ -159,20 +157,21 @@ def test_a_purchase_keeps_the_entitlement_through_a_31_day_first_period(monkeypa
     )
     monkeypatch.setattr(payment, 'set_user_app_sub_customer_id', lambda app_id, uid, customer_id: None)
     monkeypatch.setattr(payment.apps_db, 'record_paid_app_subscription_id', lambda uid, app_id, subscription_id: None)
-    ttls = _record_entitlement_ttls(monkeypatch)
+    expiries = _record_entitlement_expiries(monkeypatch)
 
     assert _run_webhook() == {"status": "success"}
-    [(app_id, uid, ttl)] = ttls
+    [(app_id, uid, expires_at)] = expiries
     assert (app_id, uid) == ('app-1', 'user-1')
-    assert 31 * _DAY < ttl <= 32 * _DAY
+    assert expires_at == period_end + _DAY
 
 
 def test_an_elapsed_period_still_gets_the_renewal_grace(monkeypatch):
-    ttls = _record_entitlement_ttls(monkeypatch)
+    expiries = _record_entitlement_expiries(monkeypatch)
 
-    apps_utils.paid_app('app-1', 'user-1', int(time.time()) - 2 * _DAY)
+    now = int(time.time())
+    apps_utils.paid_app('app-1', 'user-1', now - 2 * _DAY, paid_at=now)
 
-    assert ttls == [('app-1', 'user-1', apps_utils._PAID_APP_RENEWAL_GRACE_SECONDS)]
+    assert expiries == [('app-1', 'user-1', now + apps_utils._PAID_APP_RENEWAL_GRACE_SECONDS)]
 
 
 def test_a_live_subscription_can_be_cancelled_when_the_entitlement_cache_is_cold(monkeypatch):
@@ -243,3 +242,44 @@ def test_only_a_confirmed_missing_subscription_is_acknowledged(webhook, monkeypa
         assert error.value.status_code == 503
         assert error.value.detail == 'Invoice paid handling must be retried'
     assert 'private provider detail' not in caplog.text
+
+
+@pytest.mark.parametrize('kind', ['invoice.paid', 'invoice.payment_succeeded'])
+@pytest.mark.parametrize('period_offset,window', [(31 * _DAY, 32 * _DAY), (None, 30 * _DAY), (-1, _DAY)])
+def test_invoice_retry_preserves_expiry(monkeypatch, kind, period_offset, window):
+    from datetime import datetime
+    from types import SimpleNamespace
+
+    from database import redis_db
+
+    paid_at = 1900000000
+    event = _invoice_event(kind, 'sub_1')
+    event.update(id='evt_1', created=paid_at)
+    if kind == 'invoice.paid':
+        event['data']['object']['status_transitions'] = {'paid_at': paid_at}
+        event['created'] += 5
+    subscription = {'metadata': {'uid': 'user-1', 'app_id': 'app-1'}}
+    if period_offset is not None:
+        subscription['current_period_end'] = paid_at + period_offset
+    monkeypatch.setattr(payment.stripe_utils, 'parse_event', lambda payload, sig: event)
+    monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', staticmethod(lambda sub_id: subscription))
+    monkeypatch.setattr(payment, 'observe_verified_event', lambda event: asyncio.sleep(0))
+    monkeypatch.setattr(payment, '_deletion_webhook_blocks_entitlement', lambda *args: asyncio.sleep(0, result=False))
+    now = paid_at + 5
+    monkeypatch.setattr(apps_utils, 'datetime', SimpleNamespace(now=lambda tz: datetime.fromtimestamp(now, tz)))
+    writes = []
+
+    def store(key, value, **options):
+        writes.append((key, value, options))
+        if len(writes) == 1:
+            raise ConnectionError('lost acknowledgement')
+
+    monkeypatch.setattr(redis_db, 'r', SimpleNamespace(set=store))
+    with pytest.raises(HTTPException) as error:
+        _run_webhook()
+    assert error.value.status_code == 503
+    for delay in (60, 120, window):
+        now = paid_at + delay
+        assert _run_webhook() == {'status': 'success'}
+    # The delivery at expiry must leave any newer entitlement alone.
+    assert writes == [('users:user-1:paid_apps:app-1', 'app-1', {'exat': paid_at + window})] * 3
