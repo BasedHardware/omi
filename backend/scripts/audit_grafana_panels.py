@@ -265,7 +265,8 @@ class Grafana:
         self.failures, self.stopped, self.lock = 0, threading.Event(), threading.Lock()
 
     def redact(self, text):
-        text = re.sub(r'\{[^{}]*\}', '{…}', str(text).replace(self.token, '[token]'))
+        # Label sets can name a customer; a JSON error body, whose keys are quoted, is kept.
+        text = re.sub(r'\{\s*\w+\s*[=!:][^{}]*\}', '{…}', str(text).replace(self.token, '[token]'))
         return ' '.join(text.split())[:200]
 
     def send(self, method, path, data):

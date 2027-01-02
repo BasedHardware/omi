@@ -281,6 +281,11 @@ def test_reports_carry_no_token_value_or_label(monkeypatch, tmp_path, capsys):
     assert json.loads((tmp_path / 'out.json').read_text())['counts'] == {'LIVE': 1, 'ERROR': 1}
 
 
+def test_cloud_monitoring_error_text_survives_redaction():
+    text = 'query failed: { "error": { "code": 400, "message": "Request was missing field aggregation" } }'
+    assert FakeGrafana().redact(text) == text
+
+
 def test_baseline_accepts_a_known_failure_until_it_expires(monkeypatch, tmp_path):
     def entry(days, **change):
         expires = (date.today() + timedelta(days=days)).isoformat()
