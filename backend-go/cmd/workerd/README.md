@@ -57,6 +57,14 @@ Lane B needs to provide a bounded drain and fenced handback API before enabling 
 | `GO_BATCH_AUDIO_SAVER_KEY` | unset | Separate key of at least 32 bytes for the ownerless audio claim and the three owner-scoped audio routes only. Required for pull. |
 | `GO_BATCH_SAVE_SESSION_AUDIO` | `on` | `pull` leases up to 64 owed sessions at a time to the saver, and sends a task only for those it hands back. With `on`, a published session asks Python to save its playable audio, one save at a time, again 15 minutes after a save that never answered. `off` asks for nothing: sessions stay owed and are asked for once it is on again. `omi_go_batch_session_audio_unsaved` counts them either way |
 | `GO_BATCH_CHUNK_RECOVERY` | `off` | `retry` enables the extra try after two errors (10 h/24 h cap) without running the startup `CollectRecovery` full-table scan. `count` also counts older failures; a numeric recovery limit resends up to that many. `off` stops scheduling, reopening and granting it. |
+| `GO_SESSION_CHUNKS_RETENTION_ENABLED` | `false` | `true` or `false`. Walk `session_chunks` on one replica and delete settled rows that [nothing needs any more](../../internal/adapters/sessionstore/README.md#chunk-retention). The chart does not set it |
+| `GO_SESSION_CHUNKS_RETENTION_DRY_RUN` | `true` | `true` or `false`. Only count eligible rows. Deleting needs an explicit `false` |
+| `GO_SESSION_CHUNKS_RETENTION_DAYS` | 21 | 14–3650 days since the row last changed. Less than 14 stops the start |
+| `GO_SESSION_CHUNKS_RETENTION_BATCH_ROWS` | 500 | 1–1000 rows deleted in one transaction |
+| `GO_SESSION_CHUNKS_RETENTION_BATCHES` | 10 | 1–100 batches per pass. Each reads at most 8 MB of the table |
+| `GO_SESSION_CHUNKS_RETENTION_INTERVAL_SECONDS` | 60 | 10–86400 seconds between passes |
+| `GO_SESSION_CHUNKS_RETENTION_PAUSE_MS` | 250 | 0–60000 milliseconds between batches |
+| `GO_SESSION_CHUNKS_RETENTION_STATEMENT_TIMEOUT_MS` | 5000 | 100–30000 milliseconds. Lock waits stop after 500 ms |
 | `GO_BATCH_REPEAT_CHECK_ENABLED` | `on` | `on` or `off`. A metered iPhone file waits to be counted until its owner's live recordings can show it is a repeat; `off` counts new files at settlement. Files already waiting still resolve |
 
 Run `workerd migrate` with the migrator's Postgres URL before starting the worker against a
