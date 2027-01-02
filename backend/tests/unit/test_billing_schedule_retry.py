@@ -11,7 +11,7 @@ from tests.unit.test_subscription_ingestion_characterization import lane, event,
 @pytest.mark.parametrize('status', ['completed', 'canceled'])
 @pytest.mark.parametrize('enabled', [False, True])
 @pytest.mark.parametrize('failure', ['write', 'retrieve'])
-def test_failed_schedule_is_retryable_only_when_the_new_gate_is_on(lane, monkeypatch, status, enabled, failure):
+def test_failed_schedule_is_retryable_regardless_of_ledger_gate(lane, monkeypatch, status, enabled, failure):
     from routers import payment
 
     monkeypatch.setenv('BILLING_WEBHOOK_LEDGER_ENABLED', 'true' if enabled else 'false')
@@ -39,14 +39,13 @@ def test_failed_schedule_is_retryable_only_when_the_new_gate_is_on(lane, monkeyp
             raise RuntimeError('fixture Stripe read unavailable')
 
         monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', fail)
+    with pytest.raises(HTTPException) as error:
+        run(lane)
+    assert error.value.status_code == 503
     if enabled:
-        with pytest.raises(HTTPException) as error:
-            run(lane)
-        assert error.value.status_code == 503
         receipts = [value for path, value in db.rows.items() if path[0] == ledger.EVENT_COLLECTION]
         assert receipts[0]['outcome'] == 'failed'
     else:
-        assert run(lane) == {'status': 'success'}
         assert db.rows == {}
     assert lane.calls == []
 
