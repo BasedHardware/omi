@@ -790,7 +790,7 @@ WITNESSES: dict[str, CallerWitness] = {
             'database.conversations.get_conversations',
             'database.conversations.get_conversations',
             ('daily-summary-generation', 'daily-recap-inputs'),
-            1,
+            2,
             _run_recap_window_read,
         ),
         CallerWitness(

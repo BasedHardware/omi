@@ -298,7 +298,7 @@ def test_test_daily_summary_notifies_from_stored_recap_when_date_already_exists(
     assert sent['data']['navigate_to'] == '/daily-summary/existing-recap-id'
 
 
-def test_regenerate_releases_cooldown_on_post_generation_validation_failure(monkeypatch):
+def test_regenerate_keeps_cooldown_on_post_generation_validation_failure(monkeypatch):
     db = MagicMock()
     db.get_daily_summary.return_value = {'id': 's', 'date': '2026-08-20'}
     notification = MagicMock()
@@ -324,4 +324,4 @@ def test_regenerate_releases_cooldown_on_post_generation_validation_failure(monk
         with pytest.raises(HTTPException) as exc:
             users_router.regenerate_daily_summary('s', uid='u', x_app_platform='web')
     assert exc.value.status_code == 502
-    release.assert_called_once_with('daily_summary_regen:u:s', reserve.call_args.args[1])
+    release.assert_not_called()

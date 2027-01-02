@@ -2513,7 +2513,6 @@ def regenerate_daily_summary(
     try:
         validated = require_daily_summary({**summary_data, 'id': summary_id}, uid=uid, operation='regenerate_result')
     except DailySummaryUnavailable:
-        release_generic_cache(cooldown_key, attempt)
         raise HTTPException(status_code=502, detail='Daily recap generation returned invalid data') from None
     daily_summaries_db.update_daily_summary(uid, summary_id, summary_data)
 

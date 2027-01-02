@@ -136,7 +136,8 @@ def _paged_conversations(
     offset = 0
     seen_ids: set[str] = set()
     collected: List[Dict[str, Any]] = []
-    use_cursor_page = not metadata_only and _accepts_cursor_page(conversations_db.get_conversations)
+    read = conversations_db.get_conversations
+    use_cursor_page = not metadata_only and _accepts_cursor_page(read)
     while True:
         kwargs: Dict[str, Any] = dict(limit=MAX_ROWS, start_date=start, end_date=end, date_field='started_at')
         if metadata_only:
@@ -148,7 +149,7 @@ def _paged_conversations(
         page_state: Optional[Dict[str, Any]] = {} if use_cursor_page else None
         if page_state is not None:
             kwargs['cursor_page'] = page_state
-        page = conversations_db.get_conversations(uid, **kwargs) or []
+        page = read(uid, **kwargs) or []
         before = len(collected)
         for row in page:
             if row.get('id') is not None:
