@@ -4,6 +4,7 @@ import hashlib
 import math
 import os
 import secrets
+import time
 from collections import defaultdict
 from datetime import datetime, timezone
 from functools import partial
@@ -13,6 +14,8 @@ import httpx
 from fastapi import HTTPException
 from pydantic import ValidationError
 from database import redis_db as app_state
+from database.redis_claims import claim_key
+from utils.observability.fallback import record_fallback
 from models.app_access import permitted_app
 from database.cache import get_memory_cache, get_pubsub_manager
 from database.redis_db import delete_generic_cache
@@ -852,9 +855,44 @@ def set_app_review(app_id: str, uid: str, review: Dict[str, Any]) -> Dict[str, s
 # is unknown, not empty, so it is rebuilt from Firestore. An app with no reviews is cached
 # as {} too, so catalog builds do not re-read every review-less app.
 def _load_app_reviews(app_id: str) -> Dict[str, Any]:
-    reviews: Dict[str, Any] = get_app_reviews_from_db(app_id)
-    fill_app_reviews_cache(app_id, reviews)
-    return reviews
+    key = f'plugins:{app_id}:reviews:fill'
+    token = secrets.token_hex(16)
+    claimed = False
+    try:
+        try:
+            claimed = claim_key(app_state.request_deadline_redis_client(), key, 30, value=token)
+            # A previous holder may have filled and released since the caller's MGET.
+            deadline = time.monotonic() + 2.0
+            while True:
+                cached = get_app_reviews_or_none(app_id)
+                if cached is not None:
+                    return cached
+                remaining = deadline - time.monotonic()
+                if claimed or remaining <= 0:
+                    break
+                time.sleep(min(0.05, remaining))
+        except Exception:
+            record_fallback(
+                component='firestore_read',
+                from_mode='cached',
+                to_mode='uncached',
+                reason='unavailable',
+                outcome='degraded',
+                log=logger,
+            )
+
+        reviews: Dict[str, Any] = get_app_reviews_from_db(app_id)
+        try:
+            fill_app_reviews_cache(app_id, reviews)
+        except Exception:
+            logger.warning('Failed to cache app reviews', exc_info=True)
+        return reviews
+    finally:
+        if claimed:
+            try:
+                app_state.release_token_lock(key, token)
+            except Exception:
+                logger.warning('Failed to release app reviews fill claim', exc_info=True)
 
 
 def get_app_reviews(app_id: str) -> Dict[str, Any]:
