@@ -66,7 +66,7 @@ class OmiBackgroundAudioStreamerTest {
         fun closeCleanly(code: Int) = listener.onClosed(this, code, "")
     }
 
-    private class Harness {
+    private class Harness(unattendedCaptureEnabled: Boolean = UNATTENDED_CAPTURE_ENABLED) {
         val prefs = Preferences()
         val stateLock = Any()
         var foreground = false
@@ -75,7 +75,8 @@ class OmiBackgroundAudioStreamerTest {
         val renewals = mutableListOf<Pair<String, (String?) -> Unit>>()
         val streamer = OmiBackgroundAudioStreamer(prefs,
             { request, listener -> Socket(request, listener).also { sockets.add(it) } },
-            { foreground }, { time }, { _, _ -> }, { uid, onResult -> renewals.add(uid to onResult) }, stateLock)
+            { foreground }, { time }, { _, _ -> }, { uid, onResult -> renewals.add(uid to onResult) }, stateLock,
+            unattendedCaptureEnabled = unattendedCaptureEnabled)
         fun frame(value: Int = 1) = streamer.handleCharacteristic("device", "service", "audio", byteArrayOf(0, 0, 0, value.toByte()))
         // Like the real renewer: store the token where the streamer reads it, then report it.
         fun renewed(token: String) {
@@ -242,15 +243,48 @@ class OmiBackgroundAudioStreamerTest {
         assertEquals(listOf(1, 2), h.sockets.last().values())
     }
 
-    @Test fun `a pendant that returns after the engine died is heard and handed back`() {
+    @Test fun `by default adding the config writer to old settings preserves queued audio`() {
         val h = Harness()
+        h.frame(7)
+        val old = h.prefs.values["nativeBleStreamConfig"] as String
+        h.prefs.values["nativeBleStreamConfig"] = old.dropLast(1) + ",\"uid\":\"account-a\"}"
+        h.frame(8)
+        h.sockets.single().open()
+        assertEquals(listOf(7, 8), h.sockets.single().values())
+    }
+
+    @Test fun `by default an outage never requests release and a clean close retries immediately`() {
+        val h = Harness()
+        assertEquals(0, h.speak(65))
+        h.sockets.single().open()
+        h.sockets.single().closeCleanly(1011)
+        h.frame(7)
+        assertEquals(2, h.sockets.size)
+        h.sockets.last().open()
+        assertEquals(listOf(7), h.sockets.last().values())
+    }
+
+    @Test fun `by default a failure still waits for the original backoff if the clock moves back`() {
+        val h = Harness()
+        h.frame()
+        h.sockets.single().refuse(500)
+        h.time -= 1_000
+        h.frame()
+        assertEquals(1, h.sockets.size)
+        h.time += 4_000
+        h.frame()
+        assertEquals(2, h.sockets.size)
+    }
+
+    @Test fun `a pendant that returns after the engine died is heard and handed back`() {
+        val h = Harness(unattendedCaptureEnabled = true)
         // What a link drop leaves behind when the engine dies before the pendant is back.
         h.prefs.values["nativeBleStreamingEnabled"] = false
         h.prefs.values["backgroundModeEnabled"] = true
         h.prefs.values["nativeBleStreamConfig"] = """{"uid":"account-a","deviceId":"device","serviceUuid":"service","characteristicUuid":"audio","deviceType":"omi"}"""
         assertNull(h.streamer.configuredAudioTargetFor("device"))
 
-        UnattendedCapture(h.prefs, { h.foreground }, { null }) { h.prefs.values["nativeBleStreamingEnabled"] = it }
+        UnattendedCapture(h.prefs, { h.foreground }, { null }, enabled = true) { h.prefs.values["nativeBleStreamingEnabled"] = it }
             .reconcile(deliverable = true)
         assertEquals("service" to "audio", h.streamer.configuredAudioTargetFor("device"))
         h.frame(7)
@@ -279,7 +313,7 @@ class OmiBackgroundAudioStreamerTest {
     }
 
     @Test fun `audio that no socket takes is reported after every 30 seconds of it`() {
-        val h = Harness()
+        val h = Harness(unattendedCaptureEnabled = true)
         assertFalse("Nothing waits yet", h.streamer.undeliverable())
         assertEquals(0, h.speak(28))
         assertEquals(1, h.speak(3))
@@ -290,14 +324,14 @@ class OmiBackgroundAudioStreamerTest {
 
     @Test fun `short sentences in a quiet room add up`() {
         // Firmware 3.0.23 and newer sends nothing while the room is quiet.
-        val h = Harness()
+        val h = Harness(unattendedCaptureEnabled = true)
         val reports = (1..6).sumOf { h.speak(15).also { _ -> h.time += 30_000 } }
         assertTrue("90 seconds of speech, got $reports reports", reports in 2..3)
     }
 
     @Test fun `a server that closes each socket again takes nothing`() {
         for (closesAfterMs in listOf(0L, 12_000L, 40_000L)) {
-            val h = Harness()
+            val h = Harness(unattendedCaptureEnabled = true)
             var openedAt = 0L
             val reports = h.speak(90) {
                 val socket = h.sockets.last()
@@ -311,7 +345,7 @@ class OmiBackgroundAudioStreamerTest {
     }
 
     @Test fun `a socket that stayed open starts the count again and is replaced at once`() {
-        val h = Harness()
+        val h = Harness(unattendedCaptureEnabled = true)
         h.speak(25)
         h.sockets.single().open()
         h.speak(46)
@@ -327,7 +361,7 @@ class OmiBackgroundAudioStreamerTest {
     }
 
     @Test fun `quiet time after a socket opened counts as open time`() {
-        val h = Harness()
+        val h = Harness(unattendedCaptureEnabled = true)
         h.speak(25)
         h.sockets.single().open()
         h.time += 600_000
@@ -336,7 +370,7 @@ class OmiBackgroundAudioStreamerTest {
     }
 
     @Test fun `a clock set back neither stops the report nor makes an old socket look new`() {
-        val refused = Harness().apply { time = 10_000_000 }
+        val refused = Harness(unattendedCaptureEnabled = true).apply { time = 10_000_000 }
         refused.speak(10)
         refused.time -= 3_600_000
         assertEquals(1, refused.speak(25))
@@ -345,7 +379,7 @@ class OmiBackgroundAudioStreamerTest {
         refused.frame()
         assertEquals("The next socket does not wait for the clock", 2, refused.sockets.size)
 
-        val healthy = Harness().apply { time = 10_000_000 }
+        val healthy = Harness(unattendedCaptureEnabled = true).apply { time = 10_000_000 }
         healthy.speak(1)
         healthy.sockets.single().open()
         healthy.speak(46)

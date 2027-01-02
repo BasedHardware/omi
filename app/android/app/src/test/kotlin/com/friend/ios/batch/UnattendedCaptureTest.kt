@@ -17,7 +17,7 @@ class UnattendedCaptureTest {
         )
         var engine = false
         var firmware: String? = "3.0.23"
-        val capture = UnattendedCapture(this, { engine }, { firmware }) { values[SWITCH] = it }
+        val capture = UnattendedCapture(this, { engine }, { firmware }, enabled = true) { values[SWITCH] = it }
         val streaming get() = boolean(SWITCH)
         override fun contains(key: String) = key in values
         override fun string(key: String, defaultValue: String) = values[key] as? String ?: defaultValue
@@ -31,6 +31,17 @@ class UnattendedCaptureTest {
         fun config(uid: String = "account-a", type: String = "omi") =
             """{"uid":"$uid","deviceId":"device","serviceUuid":"service","characteristicUuid":"audio","deviceType":"$type"}"""
         fun policy(muted: Boolean) = """{"version":1,"revision":1,"muted":$muted}"""
+    }
+
+    @Test fun `by default only Dart changes the switch even after engine death and an outage`() {
+        for (initial in listOf(false, true)) {
+            val phone = Phone(SWITCH to initial)
+            val capture = UnattendedCapture(phone, { false }, { "3.0.24" }) { error("unexpected switch write") }
+            assertNull(capture.reconcile(deliverable = true, engineEnded = true))
+            assertNull(capture.reconcile(deliverable = false))
+            assertNull(capture.reconcile(deliverable = true))
+            assertEquals(initial, phone.streaming)
+        }
     }
 
     @Test fun `a link drop before the engine died no longer leaves the pendant unheard`() {
@@ -59,7 +70,7 @@ class UnattendedCaptureTest {
             assertNull(old, phone.capture.reconcile(deliverable = false))
             assertTrue(old, phone.streaming)
         }
-        for (storing in listOf("3.0.23", "3.0.26", "3.1.0", "4.0.0")) {
+        for (storing in listOf("3.0.23", "3.0.24", "3.0.26", "3.1.0", "4.0.0")) {
             val phone = Phone(SWITCH to true).apply { firmware = storing }
             assertEquals(storing, "device", phone.capture.reconcile(deliverable = false)?.deviceId)
             assertFalse(storing, phone.streaming)
