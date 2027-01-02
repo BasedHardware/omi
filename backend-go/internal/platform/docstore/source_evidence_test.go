@@ -25,6 +25,7 @@ func TestSourceStatesWithholdUntrustedCapturesFromBeforePairing(t *testing.T) {
 	}
 	rows := map[string]map[string]any{
 		"early": capture(early, nil), "late": capture(late, nil), "text": capture("2026-12-01T11:00:00Z", nil),
+		"late-text": capture("2026-12-01 12:50:00.5+01:00", nil), "no-time": capture("noon", nil),
 		"epoch": capture(paired.Unix(), nil), "undated": capture(nil, nil),
 		"trusted":     {"capture_time_trust": "trusted", "started_at": early},
 		"manual":      capture(early, map[string]any{"manual_end": true}),
@@ -35,8 +36,8 @@ func TestSourceStatesWithholdUntrustedCapturesFromBeforePairing(t *testing.T) {
 		"into-early":  {"deleted": true, "sync_merged_into": "early"},
 		"into-opened": {"deleted": true, "sync_merged_into": "opened"},
 	}
-	want := map[string]string{"late": "", "epoch": "", "trusted": "", "manual": "", "opened": "", "old-device": "", "into-opened": ""}
-	for _, id := range []string{"early", "text", "undated", "not-opened", "bad-device", "into-early"} {
+	want := map[string]string{"late": "", "late-text": "", "epoch": "", "trusted": "", "manual": "", "opened": "", "old-device": "", "into-opened": ""}
+	for _, id := range []string{"early", "text", "no-time", "undated", "not-opened", "bad-device", "into-early"} {
 		want[id] = withheldSource
 	}
 	b := open(t)

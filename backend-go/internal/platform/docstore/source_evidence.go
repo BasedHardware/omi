@@ -4,8 +4,6 @@ import (
 	"maps"
 	"slices"
 	"time"
-
-	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // This file mirrors read_card (backend/utils/conversations/media_disclosure.py) as
@@ -150,7 +148,7 @@ func (r *sourceReader) claimLives(id string) bool {
 		}
 		into, merged := row.Fields["sync_merged_into"].(string)
 		if !merged || into == "" {
-			return !pyvalue.Truthy(row.Fields["deleted"])
+			return !truthy(row.Fields["deleted"])
 		}
 		if !StorableID(into) {
 			return false
@@ -171,23 +169,23 @@ func (r *sourceReader) recording(id string) (map[string]any, bool, error) {
 			return nil, false, nil // A deletion marker leaves no row here either.
 		}
 		f := row.Fields
-		if stored, set := f["id"]; set && stored != id || !r.owned(f) || r.rule.Hidden(f) || pyvalue.Truthy(f["is_locked"]) {
+		if stored, set := f["id"]; set && stored != id || !r.owned(f) || r.rule.Hidden(f) || truthy(f["is_locked"]) {
 			return nil, false, nil
 		}
 		if allowed, err := r.pairingAllows(f); err != nil || !allowed {
 			return nil, false, err
 		}
-		if target := f["sync_merged_into"]; pyvalue.Truthy(target) {
+		if target := f["sync_merged_into"]; truthy(target) {
 			into, ok := target.(string)
 			claims, moved := f["v3_claims_transferred_to"]
-			if !ok || !StorableID(into) || !pyvalue.Truthy(f["deleted"]) || cutRow(f) || moved && claims != into {
+			if !ok || !StorableID(into) || !truthy(f["deleted"]) || cutRow(f) || moved && claims != into {
 				return nil, false, nil
 			}
 			seen = append(seen, id)
 			id = into
 			continue
 		}
-		usable := !pyvalue.Truthy(f["deleted"]) && !pyvalue.Truthy(f["v3_claims_transferred_to"]) && survives(f, seen)
+		usable := !truthy(f["deleted"]) && !truthy(f["v3_claims_transferred_to"]) && survives(f, seen)
 		return f, usable, nil
 	}
 	return nil, false, nil
@@ -222,7 +220,7 @@ func (r *sourceReader) removedTime(card string, recording map[string]any) ([]sou
 	for _, claim := range claims {
 		_, marked := r.marked[claim.conversation]
 		own := claim.conversation == card
-		if !own && !marked && (!pyvalue.Truthy(claim.fields["start"]) || !pyvalue.Truthy(claim.fields["end"])) {
+		if !own && !marked && (!truthy(claim.fields["start"]) || !truthy(claim.fields["end"])) {
 			continue // A live neighbour without bounds removes nothing.
 		}
 		span, parsed := readSpan(claim.fields)

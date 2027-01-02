@@ -4,8 +4,6 @@ import (
 	"errors"
 	"maps"
 	"slices"
-
-	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // SourceRule is the caller's rule for a conversation that no derived record may quote, such as a
@@ -123,7 +121,7 @@ func (s SourceStates) OwnerTask(row map[string]any) (map[string]any, bool) {
 	case linked && s.withheld[own]:
 		return nil, false
 	case linked:
-	case pyvalue.Truthy(row["candidate_id"]):
+	case truthy(row["candidate_id"]):
 		// Its first conversation is the source of the quote.
 		if len(sources) > 0 && s.Restricted(sources[0]) {
 			return nil, false

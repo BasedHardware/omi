@@ -3,8 +3,6 @@ package docstore
 import (
 	"errors"
 	"slices"
-
-	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // sourceCard is the state of one conversation without a marker. A record can outlive a
@@ -129,9 +127,9 @@ func (r *sourceReader) card(id string) (sourceCard, error) {
 			card.absent = len(seen) == 0
 			return card, nil
 		}
-		card.locked = card.locked || pyvalue.Truthy(row.Fields["is_locked"])
+		card.locked = card.locked || truthy(row.Fields["is_locked"])
 		target := row.Fields["sync_merged_into"]
-		if !pyvalue.Truthy(target) {
+		if !truthy(target) {
 			var err error
 			card.visible, err = r.direct(id, row.Fields)
 			return card, err
@@ -152,7 +150,7 @@ func (r *sourceReader) redirects(id string, row map[string]any) bool {
 }
 
 func (r *sourceReader) refused(row map[string]any) bool {
-	return !r.owned(row) || r.rule.Hidden(row) || pyvalue.Truthy(row["v3_claims_transferred_to"]) || cutRow(row)
+	return !r.owned(row) || r.rule.Hidden(row) || truthy(row["v3_claims_transferred_to"]) || cutRow(row)
 }
 
 func (r *sourceReader) owned(row map[string]any) bool {
@@ -162,19 +160,19 @@ func (r *sourceReader) owned(row map[string]any) bool {
 
 // cutRow reports whether part of the row's own time was deleted.
 func cutRow(row map[string]any) bool {
-	return pyvalue.Truthy(row["deleted_spans"]) || pyvalue.Truthy(row["send_blocked_spans"])
+	return truthy(row["deleted_spans"]) || truthy(row["send_blocked_spans"])
 }
 
 // direct reports whether a conversation that was not merged away is visible as a whole.
 func (r *sourceReader) direct(id string, row map[string]any) (bool, error) {
 	// A conversation may also have been deleted under the ID stored in it.
-	if stored := row["id"]; pyvalue.Truthy(stored) {
+	if stored := row["id"]; truthy(stored) {
 		alias, text := stored.(string)
 		if _, marked := r.marked[alias]; !text || !StorableID(alias) || marked {
 			return false, nil
 		}
 	}
-	if pyvalue.Truthy(row["deleted"]) || row["_recovery_transcript_decoded"] == false || r.refused(row) {
+	if truthy(row["deleted"]) || row["_recovery_transcript_decoded"] == false || r.refused(row) {
 		return false, nil
 	}
 	if allowed, err := r.pairingAllows(row); err != nil || !allowed {

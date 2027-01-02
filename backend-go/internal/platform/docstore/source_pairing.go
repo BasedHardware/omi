@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // pairingSkew is SKEW_MARGIN (backend/models/pre_pairing_quarantine.py).
@@ -25,7 +23,7 @@ func pairingFields() []string {
 // owner paired the device. Python's last resort for an owner without any date is Firebase Auth,
 // which this read does not reach, so the capture stays withheld.
 func (r *sourceReader) pairingAllows(row map[string]any) (bool, error) {
-	if row["capture_time_trust"] != "untrusted" || pyvalue.Truthy(row["manual_end"]) || row["early_recording_opened"] == true {
+	if row["capture_time_trust"] != "untrusted" || truthy(row["manual_end"]) || row["early_recording_opened"] == true {
 		return true, nil
 	}
 	captured, ok := earliestTime(row["started_at"], row["finished_at"])
@@ -104,8 +102,7 @@ func sourceTime(value any) (time.Time, bool) {
 	case time.Time:
 		return v.UTC().Truncate(time.Microsecond), !v.IsZero()
 	case string:
-		local, offset, _, ok := pyvalue.ISOFields(strings.TrimSpace(v))
-		return local.Add(-offset), ok
+		return isoTime(strings.TrimSpace(v))
 	case int64:
 		epoch = float64(v)
 	case float64:
@@ -116,4 +113,44 @@ func sourceTime(value any) (time.Time, bool) {
 	}
 	whole, fraction := math.Modf(epoch)
 	return time.Unix(int64(whole), int64(math.RoundToEven(fraction*1e6))*1000).UTC(), true
+}
+
+// isoTime reads the ISO 8601 forms that a stored time takes. Text without an offset is UTC. Any
+// other form is no time, which keeps the capture withheld. This package cannot use pyvalue: the
+// shadow worker imports it and allows no further package.
+func isoTime(text string) (time.Time, bool) {
+	if len(text) > len(time.DateOnly) && text[len(time.DateOnly)] == ' ' {
+		text = strings.Replace(text, " ", "T", 1)
+	}
+	for _, clock := range []string{"2006-01-02T15:04:05", "2006-01-02T15:04"} {
+		for _, zone := range []string{"Z07:00", "-0700", ""} {
+			if at, err := time.Parse(clock+zone, text); err == nil {
+				return at.UTC().Truncate(time.Microsecond), true
+			}
+		}
+	}
+	at, err := time.Parse(time.DateOnly, text)
+	return at, err == nil
+}
+
+// truthy is Python's bool() over the values that Firestore decodes.
+func truthy(value any) bool {
+	switch v := value.(type) {
+	case nil:
+		return false
+	case bool:
+		return v
+	case string:
+		return v != ""
+	case int64:
+		return v != 0
+	case float64:
+		return v != 0
+	case []any:
+		return len(v) != 0
+	case map[string]any:
+		return len(v) != 0
+	default:
+		return true
+	}
 }
