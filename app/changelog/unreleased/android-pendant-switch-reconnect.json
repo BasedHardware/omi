@@ -1,0 +1,4 @@
+{
+  "change": "After you switch pendants, Omi stops looking for the old one and reconnects to the one you selected when it comes back in range",
+  "platforms": ["android"]
+}
