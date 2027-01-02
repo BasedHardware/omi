@@ -351,6 +351,50 @@ def _latest_invoice_id(stripe_sub: dict) -> str | None:
     return _stripe_id(stripe_sub.get('latest_invoice'))
 
 
+async def _scheduled_plan(uid: str, subscription_id: str, fence: StripeSubscriptionWrite) -> Subscription | None:
+    live = (await run_blocking(stripe_executor, stripe.Subscription.retrieve, subscription_id)).to_dict()
+    metadata = live.get('metadata') or {}
+    customer = _stripe_id(live.get('customer'))
+    owner = metadata.get('uid')
+    end = live.get('current_period_end')
+    # Older subscriptions may lack metadata. In that case both stored IDs must match.
+    if (
+        live.get('id') != subscription_id
+        or metadata.get('app_id')
+        or not customer
+        or (fence.previous_customer and fence.previous_customer != customer)
+        or (owner and owner != uid)
+        or (
+            not owner
+            and (
+                fence.previous_customer != customer
+                or not fence.previous
+                or fence.previous.stripe_subscription_id != subscription_id
+            )
+        )
+        or live.get('status')
+        not in ('active', 'trialing', 'past_due', 'unpaid', 'canceled', 'incomplete', 'incomplete_expired', 'paused')
+        or type(end) is not int
+        or end <= 0
+    ):
+        logger.warning('Stripe schedule owner or subscription state could not be verified')
+        raise HTTPException(503, 'Cannot verify scheduled subscription')
+    grace = await _schedule_cancel_grace(live)
+    plan = _build_subscription_from_stripe_object(live, **grace)
+    if grace.get('kept_until') and plan and not is_paid_plan(plan.plan):
+        raise HTTPException(503, 'Cannot resolve paid schedule period')
+    return plan
+
+
+async def _save_schedule_plan(uid: str, subscription: Subscription, fence: StripeSubscriptionWrite) -> bool:
+    saved = await run_blocking(
+        db_executor, users_db.update_user_subscription, uid, subscription.model_dump(), stripe_write=fence
+    )
+    if saved == 'changed':
+        raise HTTPException(503, 'Subscription changed during schedule reconciliation')
+    return saved != 'deleting'
+
+
 async def _schedule_cancel_grace(stripe_sub: dict) -> dict:
     """Builder grace arguments for a schedule event's live sub, the same rule as subscription events.
 
@@ -2913,93 +2957,79 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
         if uid:
             if await _deletion_webhook_blocks_entitlement(uid, schedule_obj.get('subscription')):
                 return {"status": "success", "message": "Account deletion is in progress."}
+            # Released schedules no longer manage the subscription. They never project a plan.
+            subscription_id = _stripe_id(schedule_obj.get('subscription'))
+            if schedule_obj.get('status') not in ('completed', 'canceled') or not subscription_id:
+                return {"status": "success"}
+            try:
+                current, fields = await run_blocking(
+                    db_executor, users_db.get_existing_user_subscription_and_fields, uid, ('stripe_customer_id',)
+                )
+            except Exception as error:
+                raise HTTPException(503, 'Cannot verify schedule binding') from error
+            # A schedule only manages its own binding. A local end can precede the
+            # renewal webhook. Leaving it intact neither extends nor grants access.
+            if current and (
+                current.provider == 'play'
+                or (is_paid_plan(current.plan) and current.stripe_subscription_id != subscription_id)
+            ):
+                return {"status": "success"}
+            # A checkout can still win during the provider read. Compare the binding again at commit.
+            fence = StripeSubscriptionWrite(current, None, fields.get('stripe_customer_id'))
             if schedule_obj.get('status') == 'completed':
                 try:
-                    if schedule_obj.get('subscription'):
-                        new_subscription_id = schedule_obj['subscription']
-                        new_stripe_sub = await run_blocking(
-                            stripe_executor, lambda: stripe.Subscription.retrieve(new_subscription_id)
+                    new_subscription = await _scheduled_plan(uid, subscription_id, fence)
+                    if not new_subscription:
+                        logger.warning(
+                            f"Could not build subscription from scheduled upgrade for user {uid}, "
+                            f"subscription {subscription_id} — unknown price ID"
                         )
-                        new_stripe_obj = new_stripe_sub.to_dict()
-                        new_subscription = _build_subscription_from_stripe_object(
-                            new_stripe_obj, **await _schedule_cancel_grace(new_stripe_obj)
-                        )
-                        if not new_subscription:
-                            logger.warning(
-                                f"Could not build subscription from scheduled upgrade for user {uid}, "
-                                f"subscription {new_subscription_id} — unknown price ID"
-                            )
-                            return RetryableBillingSkip(status='success')
-                        else:
-                            decision = schedule_transition(event, new_subscription, int(time.time()))
-                            if decision.next_state is None:
-                                raise ValueError('Schedule transition requires a projected state')
-                            new_subscription = decision.next_state
-                            await run_blocking(
-                                db_executor, users_db.update_user_subscription, uid, new_subscription.model_dump()
-                            )
-                            await run_blocking(db_executor, set_credits_invalidation_signal, uid)
-                            if 'clear_fair_use' in decision.effects:
-                                await run_blocking(db_executor, clear_fair_use_on_upgrade, uid)
-                            logger.info(
-                                f"Scheduled upgrade completed for user {uid}. New subscription: {new_subscription_id}"
-                            )
+                        raise HTTPException(503, 'Unknown scheduled plan')
+                    else:
+                        decision = schedule_transition(event, new_subscription, int(time.time()))
+                        if decision.next_state is None:
+                            raise ValueError('Schedule transition requires a projected state')
+                        new_subscription = decision.next_state
+                        if not await _save_schedule_plan(uid, new_subscription, fence):
+                            return {"status": "success"}
+                        await run_blocking(db_executor, set_credits_invalidation_signal, uid)
+                        if 'clear_fair_use' in decision.effects:
+                            await run_blocking(db_executor, clear_fair_use_on_upgrade, uid)
+                        logger.info(f"Scheduled upgrade completed for user {uid}. New subscription: {subscription_id}")
                 except FirestoreNotFound:
                     logger.warning(
                         f"Stripe webhook: user {uid} not found in Firestore, " f"skipping scheduled upgrade update"
                     )
                 except HTTPException:
                     raise
-                except Exception as e:
-                    if isinstance(e, stripe.error.InvalidRequestError) and e.code == 'resource_missing':
-                        logger.warning('Schedule subscription no longer exists in Stripe')
-                        return {"status": "success"}
-                    logger.error(f"Error updating subscription after scheduled upgrade: {sanitize(str(e))}")
-                    if webhook_ledger_enabled():
-                        raise HTTPException(503, "Subscription schedule update must be retried") from None
+                except Exception as error:
+                    raise HTTPException(503, 'Subscription schedule update must be retried') from error
             elif schedule_obj.get('status') == 'canceled':
                 try:
-                    if schedule_obj.get('subscription'):
-                        subscription_id = schedule_obj['subscription']
-                        stripe_sub = await run_blocking(
-                            stripe_executor, lambda: stripe.Subscription.retrieve(subscription_id)
+                    new_subscription = await _scheduled_plan(uid, subscription_id, fence)
+                    if not new_subscription:
+                        logger.warning(
+                            f"Could not build subscription from schedule cancellation for user {uid}, "
+                            f"subscription {subscription_id} — unknown price ID"
                         )
-                        subscription_obj = stripe_sub.to_dict()
-
-                        new_subscription = _build_subscription_from_stripe_object(
-                            subscription_obj, **await _schedule_cancel_grace(subscription_obj)
-                        )
-                        if not new_subscription:
-                            logger.warning(
-                                f"Could not build subscription from schedule cancellation for user {uid}, "
-                                f"subscription {subscription_id} — unknown price ID"
-                            )
-                            return RetryableBillingSkip(status='success')
-                        else:
-                            decision = schedule_transition(event, new_subscription, int(time.time()))
-                            if decision.next_state is None:
-                                raise ValueError('Schedule transition requires a projected state')
-                            new_subscription = decision.next_state
-                            await run_blocking(
-                                db_executor, users_db.update_user_subscription, uid, new_subscription.model_dump()
-                            )
-                            await run_blocking(db_executor, set_credits_invalidation_signal, uid)
-                            logger.info(
-                                f"Subscription schedule canceled for user {uid}. Subscription: {subscription_id}"
-                            )
+                        raise HTTPException(503, 'Unknown scheduled plan')
+                    else:
+                        decision = schedule_transition(event, new_subscription, int(time.time()))
+                        if decision.next_state is None:
+                            raise ValueError('Schedule transition requires a projected state')
+                        new_subscription = decision.next_state
+                        if not await _save_schedule_plan(uid, new_subscription, fence):
+                            return {"status": "success"}
+                        await run_blocking(db_executor, set_credits_invalidation_signal, uid)
+                        logger.info(f"Subscription schedule canceled for user {uid}. Subscription: {subscription_id}")
                 except FirestoreNotFound:
                     logger.warning(
                         f"Stripe webhook: user {uid} not found in Firestore, " f"skipping schedule cancellation update"
                     )
                 except HTTPException:
                     raise
-                except Exception as e:
-                    if isinstance(e, stripe.error.InvalidRequestError) and e.code == 'resource_missing':
-                        logger.warning('Schedule subscription no longer exists in Stripe')
-                        return {"status": "success"}
-                    logger.error(f"Error updating subscription after schedule cancellation: {sanitize(str(e))}")
-                    if webhook_ledger_enabled():
-                        raise HTTPException(503, "Subscription schedule update must be retried") from None
+                except Exception as error:
+                    raise HTTPException(503, 'Subscription schedule update must be retried') from error
 
     if event['type'] in ('invoice.payment_failed', 'invoice.payment_action_required'):
         # Only a failed attempt can start the yearly-decline-step-down rule.
