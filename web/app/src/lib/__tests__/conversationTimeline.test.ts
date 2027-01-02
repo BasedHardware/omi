@@ -62,6 +62,10 @@ describe('dayLabel', () => {
   it('falls back to a weekday date for older days', () => {
     expect(dayLabel(new Date(2025, 0, 13), NOW)).toBe('Mon, Jan 13');
   });
+
+  it('adds the year to a day from another year', () => {
+    expect(dayLabel(new Date(2024, 2, 14), NOW)).toBe('Thu, Mar 14, 2024');
+  });
 });
 
 describe('conversationSignals', () => {

@@ -52,6 +52,7 @@ export function dayLabel(date: Date, now: Date): string {
     weekday: 'short',
     month: 'short',
     day: 'numeric',
+    year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric',
   });
 }
 
