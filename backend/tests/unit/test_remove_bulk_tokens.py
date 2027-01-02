@@ -158,3 +158,19 @@ def test_rotated_profile_does_not_block_sibling_cleanup(monkeypatch):
 
     assert notification_db.remove_bulk_tokens({'dead': 'NOT_FOUND'}) == 1
     tx.update.assert_called_once_with(refs['u-stale'], {'fcm_token': notification_db.DELETE_FIELD})
+
+
+def test_fresh_grace_survives_monkeypatched_datetime_subclass(monkeypatch):
+    now = datetime(2024, 1, 1, tzinfo=timezone.utc)
+
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+
+    monkeypatch.setattr(notification_db, 'datetime', Frozen)
+    doc = MagicMock(id='ios_device')
+    doc.to_dict.return_value = {'token': 'fresh', 'created_at': now - timedelta(seconds=599)}
+    db = _database(monkeypatch, doc)
+    assert notification_db.remove_bulk_tokens({'fresh': 'NOT_FOUND'}) == 0
+    assert db.batch.return_value.mock_calls == []

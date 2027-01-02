@@ -30,6 +30,7 @@ from .cache import get_memory_cache
 from .firestore_index_registry import DAILY_SUMMARY_RECIPIENTS_QUERY
 from .firestore_transaction_retry import run_with_transaction_contention_retry
 import logging
+import datetime as _dt
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterator, List, Mapping, NamedTuple, Optional, Tuple, Union, cast
 from utils.other.daily_summary_budget import DeferredTokens
@@ -489,11 +490,11 @@ def remove_bulk_tokens(refused: Mapping[str, str]) -> int:
             if not isinstance(token_val, str) or not token_val or token_val not in refused:
                 continue
             created_at = data.get('created_at')
-            if isinstance(created_at, datetime) and created_at.tzinfo is None:
+            if isinstance(created_at, _dt.datetime) and created_at.tzinfo is None:
                 created_at = created_at.replace(tzinfo=timezone.utc)
             if (
                 refused[token_val] in _NOT_REGISTERED_CODES
-                and isinstance(created_at, datetime)
+                and isinstance(created_at, _dt.datetime)
                 and created_at > fresh_since
             ):
                 platform = doc.id.split('_', 1)[0]
