@@ -547,12 +547,9 @@ class AddAppProvider extends ChangeNotifier {
     }
   }
 
-  /// No trigger and no action, which the server refuses for a new app. An app that already runs on
-  /// its chat tools alone can still be edited.
+  /// No trigger, no action and no chat tools, which the server refuses for a new app.
   bool get _integrationDoesNothing =>
-      triggerEvent == null &&
-      actions.isEmpty &&
-      (_originalApp == null || chatToolsManifestUrlController.text.trim().isEmpty);
+      triggerEvent == null && actions.isEmpty && chatToolsManifestUrlController.text.trim().isEmpty;
 
   bool validateForm() {
     if (formKey.currentState!.validate()) {

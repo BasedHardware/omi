@@ -52,6 +52,15 @@ void main() {
     expect(provider.validateForm(), isTrue);
   });
 
+  testWidgets('an integration that only has chat tools is complete', (tester) async {
+    final provider = await pump(tester, ['external_integration']);
+    provider.sourceCodeUrlController.text = 'https://example.com/source';
+    expect(provider.isFormValid(), isFalse);
+    provider.chatToolsManifestUrlController.text = 'https://example.com/omi-tools.json';
+    expect(provider.isFormValid(), isTrue);
+    expect(provider.validateForm(), isTrue);
+  });
+
   group('setup steps sent with an edit', () {
     final loaded = [
       AuthStep(name: 'Connect account', url: 'https://a'),

@@ -196,6 +196,7 @@ from utils.other import endpoints as auth
 from utils.product_metrics import record_product_event
 from utils.request_validation import (
     backfill_app_home_url_from_auth_steps,
+    is_web_url,
     normalize_required_webhook_url,
     parse_form_json,
 )
@@ -1152,8 +1153,9 @@ def create_app(app_data: str = Form(...), file: UploadFile = File(...), uid=Depe
                 raise HTTPException(status_code=422, detail='Payment plan is required')
 
     if external_integration := data.get('external_integration'):
-        if external_integration.get('triggers_on') is None and len(external_integration.get('actions', [])) == 0:
-            raise HTTPException(status_code=422, detail='Triggers on or actions is required')
+        tools_only = external_integration.get('triggers_on') is None and not external_integration.get('actions')
+        if tools_only and not external_integration.get('chat_tools_manifest_url'):
+            raise HTTPException(status_code=422, detail='A trigger, an action or a chat tools manifest is required')
         # Trigger on
         if external_integration.get('triggers_on'):
             normalize_required_webhook_url(external_integration)
@@ -1187,6 +1189,10 @@ def create_app(app_data: str = Form(...), file: UploadFile = File(...), uid=Depe
     # Fetch chat tools from manifest URL (only way to add chat tools)
     if external_integration := data.get('external_integration'):
         app_dict = _process_chat_tools_manifest(external_integration, app_dict)
+        if tools_only and not any(is_web_url(tool['endpoint']) for tool in app_dict.get('chat_tools') or []):
+            raise HTTPException(
+                status_code=422, detail='No usable chat tools were found. Check the manifest URL and the App Home URL.'
+            )
 
     if is_persona(app_dict):
         app_dict.update(_new_persona_sources(app_dict, requested_sources))
