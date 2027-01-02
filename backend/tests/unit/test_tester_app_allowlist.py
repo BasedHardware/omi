@@ -89,13 +89,13 @@ def _listed_apps(monkeypatch, db, uid):
 def test_allowlist_reads_only_string_ids_from_a_collection(db, stored, expected):
     if stored is not None:
         db.rows[('testers', 'someone')] = stored
-    assert apps._tester_allowed_app_ids_db('someone') == expected
+    assert apps.get_tester_allowed_app_ids_db('someone') == expected
     assert apps.can_tester_access_app_db('one', 'someone') is ('one' in expected)
     assert not apps.can_tester_access_app_db('', 'someone')
 
 
 def test_empty_uid_is_never_a_tester(db):
-    assert apps._tester_allowed_app_ids_db('') == set()
+    assert apps.get_tester_allowed_app_ids_db('') == set()
     assert not apps.can_tester_access_app_db('one', '')
 
 

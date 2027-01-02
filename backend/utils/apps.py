@@ -37,7 +37,7 @@ from database.apps import (
     remove_tester_db,
     is_tester_db,
     can_tester_access_app_db,
-    _tester_allowed_app_ids_db,
+    get_tester_allowed_app_ids_db,
     get_apps_for_tester_db,
     update_app_in_db,
     get_audio_apps_count,
@@ -345,7 +345,7 @@ def can_tester_access_app(uid: str, app_id: str) -> bool:
 
 
 def get_tester_allowed_app_ids(uid: str) -> Set[str]:
-    return _tester_allowed_app_ids_db(uid)
+    return get_tester_allowed_app_ids_db(uid)
 
 
 def _invalidate_tester_cache(uid: str) -> None:

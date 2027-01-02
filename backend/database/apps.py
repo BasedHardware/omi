@@ -343,7 +343,7 @@ def viewer_projections(apps: list[dict[str, Any]], uid: str) -> list[dict[str, A
     restricted = any(
         a.get('uid') != uid and (a.get('has_draft') or a.get('private') or a.get('approved') is not True) for a in apps
     )
-    allowed = _tester_allowed_app_ids_db(uid) if uid and restricted else set()
+    allowed = get_tester_allowed_app_ids_db(uid) if uid and restricted else set()
     return [
         view
         for app in apps
@@ -731,7 +731,7 @@ def remove_tester_db(uid: str) -> None:
     app_ref.delete()
 
 
-def _tester_allowed_app_ids_db(uid: str) -> set[str]:
+def get_tester_allowed_app_ids_db(uid: str) -> set[str]:
     if not uid:
         return set()
     doc = db.collection(testers_collection).document(uid).get()
