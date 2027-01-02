@@ -188,6 +188,15 @@ Plan holds, rate limits and day caps are excluded. Refusal causes come from the 
 answer attribution of `POST` and `PUT /v2/sync-local-files` and
 `POST /v2/capture-receipts/upload`. Held causes group job states in `HELD_CAUSES`.
 
+[`omi_sync_stuck_people_any_refusal_24h_168h{symptom="refused_upload"}`](../listen_pusher_pipeline/changes/2026-12-27-any-refusal-age.md)
+counts each person once if **any** tracked, unaccepted file was first refused at least 24
+but less than 168 hours ago and last refused within the past 24 hours (inclusive).
+An older refusal or held upload can put that person in an older bucket above. This
+gauge overlaps those buckets. Read it from the instance with the newest
+`omi_stuck_people_observed_at_seconds{symptom="refused_upload"}`. It shares the 24-hour
+warm-up and only a complete refusal pass can publish zero. A failed held pass has
+no effect on this gauge.
+
 - **Read the newest observation per symptom**, as the panel does. A failed measurement
   leaves the old observation to go stale; it never publishes zero.
 - **`refused_upload` is absent for the first 24 hours** after the recorder ships, and ages

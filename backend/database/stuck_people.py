@@ -15,7 +15,7 @@ from __future__ import annotations
 import hashlib
 import threading
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, NamedTuple
 
 from google.cloud.firestore_v1 import FieldFilter
 
@@ -26,7 +26,7 @@ DAY = 86400
 # A file nobody has retried for this long is forgotten; a phone that was off for
 # a weekend keeps its original first-refusal time.
 FORGET_SECONDS = 3 * DAY
-# Bounds one owner's hash. Counting people needs only their oldest file.
+# Bounds one owner's hash.
 MAX_FILES_PER_OWNER = 256
 _REDIS_TIMEOUT_SECONDS = 0.5
 _REFUSED = 'stuck_people:refused:v1:'
@@ -142,28 +142,42 @@ def refused_since(now: float) -> float:
     return float(_text(client.get(_SINCE)))
 
 
-def refused_people(now: float) -> dict[str, tuple[float, str]]:
-    """Owner -> (first refusal, cause) of the oldest file still being refused in the last day."""
+class Refusals(NamedTuple):
+    oldest: dict[str, tuple[float, str]]
+    any_24h_168h: int
+
+
+def refused_people(now: float) -> Refusals:
+    """Keep each owner's oldest active refusal and count owners with any file in the age window."""
     client = _redis()
     client.zremrangebyscore(_OWNERS, '-inf', int(now - FORGET_SECONDS))
     owners = [_text(owner) for owner in client.zrangebyscore(_OWNERS, int(now - DAY), '+inf')]
     people: dict[str, tuple[float, str]] = {}
+    any_24h_168h = 0
     for start in range(0, len(owners), 50):
         page = owners[start : start + 50]
         pipe = client.pipeline(transaction=False)
         for owner in page:
             pipe.hgetall(_REFUSED + owner)
-        for owner, files in zip(page, pipe.execute()):
+        for owner, files in zip(page, pipe.execute(), strict=True):
             forgotten = []
+            in_window = False
             for name, value in files.items():
                 first, last, cause = _text(value).split(':', 2)
-                if float(last) < now - FORGET_SECONDS:
+                last_at = float(last)
+                if last_at < now - FORGET_SECONDS:
                     forgotten.append(name)
-                elif float(last) >= now - DAY and (owner not in people or float(first) < people[owner][0]):
-                    people[owner] = (float(first), cause)
+                elif last_at >= now - DAY:
+                    first_at = float(first)
+                    if last_at <= now and DAY <= now - first_at < 7 * DAY:
+                        in_window = True
+                    if owner not in people or first_at < people[owner][0]:
+                        people[owner] = (first_at, cause)
+            if in_window:
+                any_24h_168h += 1
             if forgotten:
                 client.hdel(_REFUSED + owner, *forgotten)
-    return people
+    return Refusals(people, any_24h_168h)
 
 
 def next_held_job(
