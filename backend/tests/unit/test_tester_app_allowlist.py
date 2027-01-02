@@ -159,6 +159,7 @@ def test_mcp_callback_does_not_enable_a_disabled_app(monkeypatch):
         },
     }
     enable = Mock()
+    commit = Mock(return_value=True)
     tools = [SimpleNamespace(endpoint='https://mcp.test', name='t')]
     for name, stub in {
         'consume_mcp_oauth_state': lambda _state: ('one', 'owner'),
@@ -167,7 +168,7 @@ def test_mcp_callback_does_not_enable_a_disabled_app(monkeypatch):
         'exchange_oauth_code': AsyncMock(return_value={'access_token': 'access'}),
         'discover_mcp_tools': AsyncMock(return_value=tools),
         '_serialize_chat_tools_for_firestore': lambda _tools: [],
-        'complete_mcp_oauth_authorization': lambda *_args: True,
+        'complete_mcp_oauth_authorization': commit,
         'delete_app_cache_by_id': Mock(),
         'invalidate_approved_apps_cache': Mock(),
         'invalidate_popular_apps_cache': Mock(),
@@ -179,4 +180,5 @@ def test_mcp_callback_does_not_enable_a_disabled_app(monkeypatch):
 
     assert response.status_code == 400
     assert b'disabled' in response.body and b'&lt;b&gt;HTTP 500' in response.body
+    commit.assert_called_once()
     enable.assert_not_called()
