@@ -1,5 +1,6 @@
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'dart:async';
+import 'dart:math' show max, min;
 
 import 'package:omi/env/env.dart';
 import 'package:omi/services/conversation_merge_watch.dart';
@@ -1054,6 +1055,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         searchedConversations = searchedConversations.map(reconcileHeldRow).whereType<ServerConversation>().toList();
       }
       conversations.sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
+      _releaseRecordingsNextToDeleted();
 
       if (since == null && !hasActiveHomeFilter && conversations.isNotEmpty) {
         final cacheRows = List<ServerConversation>.of(conversations);
@@ -1303,6 +1305,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         if (!conversations.any((c) => c.id == row.id) && _matchesActiveConversationFilters(row)) conversations.add(row);
       }
       if (conversations.isNotEmpty) clearEmptyRecordingExplanation();
+      _releaseRecordingsNextToDeleted();
       if (!hasActiveSearch && searchedConversations.isEmpty) {
         searchedConversations = conversations;
       }
@@ -1724,6 +1727,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
           .where((conversation) => !existingIds.contains(conversation.id))
           .map(_withHomeProcessingProjection));
       conversations.sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
+      _releaseRecordingsNextToDeleted();
       _groupConversationsByDateWithoutNotify();
       final siriFetchIsUnfiltered = selectedFolderId == null &&
           selectedStartDate == null &&
@@ -2039,7 +2043,8 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
 
-    final persistDeletion = prefs.recordConfirmedConversationDelete(conversationId);
+    final persistDeletion = prefs.recordConfirmedConversationDelete(conversationId,
+        time: _deletedRecordingTime(memoriesToDelete[conversationId]));
     if (current()) {
       // Only a confirmed deletion changes the server cursor.
       if (wasLoadedFromServer && _conversationServerLoadedIds.remove(conversationId)) {
@@ -2067,6 +2072,47 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
     if (!current()) return;
     notifyListeners();
+  }
+
+  static const _omiSources = {
+    ConversationSource.omi,
+    ConversationSource.friend,
+    ConversationSource.openglass,
+    ConversationSource.sdcard,
+  };
+
+  static ({double start, double end})? _recordedTime(ServerConversation? row) {
+    final start = row?.startedAt, end = row?.finishedAt;
+    if (start == null || end == null || !_omiSources.contains(row?.source)) return null;
+    return (start: start.millisecondsSinceEpoch / 1000, end: end.millisecondsSinceEpoch / 1000);
+  }
+
+  /// A conversation can load after the one next to it was deleted. The recordings that reach it are then let go.
+  void _releaseRecordingsNextToDeleted() => unawaited(SharedPreferencesUtil().keepConversationsNextToDeleted({
+        for (final row in conversations)
+          if (_recordedTime(row) case final time?) row.id: time,
+      }));
+
+  /// When the pendant recorded [deleted], for the recordings that name no conversation. Null when that is unknown
+  /// or another pendant conversation lies inside it, as after a merge: those recordings are then sent as before.
+  DeletedConversationTime? _deletedRecordingTime(ServerConversation? deleted) {
+    final time = _recordedTime(deleted);
+    if (time == null) return null;
+    final (:start, :end) = time;
+    var after = 0.0, before = double.infinity;
+    for (final kept in [...conversations, ...processingConversations]) {
+      final other = _recordedTime(kept);
+      if (other == null || kept.id == deleted?.id) continue;
+      final (start: from, end: to) = other;
+      if (from <= start) {
+        after = max(after, to);
+      } else if (to >= end) {
+        before = min(before, from);
+      } else {
+        return null;
+      }
+    }
+    return (start: start, end: end, after: after, before: before);
   }
 
   /// The server answers a delete that overlaps another on the same account with 409, so server

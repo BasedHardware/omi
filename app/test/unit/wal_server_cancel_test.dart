@@ -100,6 +100,40 @@ void main() {
 
   setUpAll(() => Env.init(_TestEnvFields()));
 
+  for (final answer in [SyncJobCancelOutcome.cancelled, SyncJobCancelOutcome.retryLater]) {
+    test('rollback rewrite loses the source but cancellation targets only the second job: $answer', () async {
+      final store = _MemoryStore();
+      final calls = <String>[];
+      final sync = LocalWalSyncImpl(_Listener(),
+          now: () => now,
+          persistWals: (_) async {},
+          serverCancelStore: store,
+          serverCancel: (id) async {
+            calls.add(id);
+            return SyncJobCancelResult(answer);
+          });
+      addTearDown(sync.stop);
+      await sync.loadForOnDeviceWorker();
+      final first = await uploaded('first', jobId: 'bp_first')
+        ..recordingSessionId = 'original'
+        ..conversationId = 'first';
+      final second = await uploaded('second', jobId: 'bp_second', offset: 60)
+        ..recordingSessionId = 'rotated'
+        ..conversationId = 'second';
+      final split = Wal.fromJson({...second.toJson(), 'source_recording_session_id': 'original'});
+      // Old clients serialize the wire fields but drop the unknown source field.
+      final rewritten = Wal.fromJson(split.toJson()..remove('source_recording_session_id'));
+      expect((rewritten.recordingSessionId, rewritten.conversationId), ('rotated', 'second'));
+      sync.testWals = [first, rewritten];
+      expect((await sync.deleteWal(rewritten))?.outcome, answer);
+      expect(calls, ['bp_second']);
+      expect(store.rows.map((row) => row.jobId), [if (answer == SyncJobCancelOutcome.retryLater) 'bp_second']);
+      expect(sync.testWals.single, same(first));
+      expect(await File('${dir.path}/first.bin').readAsBytes(), [1, 2, 3, 4]);
+      expect(await File('${dir.path}/second.bin').exists(), isFalse);
+    });
+  }
+
   group('server answer mapping', () {
     test('every server answer maps to one phone action', () async {
       Future<SyncJobCancelResult> answer(int status, String body) => cancelSyncJob(

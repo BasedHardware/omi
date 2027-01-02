@@ -402,6 +402,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   // Weak identity reservations keep an unresolved close from being claimed
   // by the next conversation without retaining removed WALs indefinitely.
   var _conversationWalReservations = _ConversationWalReservations();
+  final _listenIntervals = <_ListenInterval>[];
+  late final Future<bool> Function(String, String) _settleDeletedAudio = _settleDeletedCard;
+  late final Future<void> Function(String) _releaseKeptAudio = _releaseKeptRecordings;
+
   // Snapshot the presence of the persisted hold at load, independently of
   // the mutable recovery label used to group and report uploads.
   final _journalRecoveredHolds = Expando<bool>();
@@ -450,6 +454,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final trimmed = recordingSessionId?.trim();
     final next = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
     if (next == _activeRecordingSessionId) return;
+    _listenIntervals.clear();
     _activeRecordingSessionId = next;
     _recordingOwner = next == null ? null : _currentWalOwnerUid();
   }
@@ -550,16 +555,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     if (_deletedOwners.contains(owner)) return false;
     // Native migration must resolve receipt ownership before any reader/drain sees it.
     if (walNeedsBatchOwner(wal)) return false;
-    return (owner ?? _ownerlessOwnerUid()) == _currentWalOwnerUid() || owner == 'legacy';
-  }
-
-  /// The one owner of every ownerless (pre-stamping) row: the account whose sign-out stamp
-  /// has not committed ([WalFileManager.pendingOwnerStamp]), else the signed-in one. Admission
-  /// (so display, playback and upload) and account purge both ask it, so no account sees,
-  /// uploads or deletes another's ownerless audio; it stays on disk until that stamp commits.
-  String _ownerlessOwnerUid() {
-    final pending = WalFileManager.pendingOwnerStamp;
-    return pending.isEmpty ? _currentWalOwnerUid() : pending;
+    return _walOwnedBy(wal, _currentWalOwnerUid());
   }
 
   /// Partitions a freshly-loaded disk index into current-session records and
@@ -662,6 +658,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     _frames = [];
     _pendingPhoneOnly = false;
     _frameSynced = [];
+    _listenIntervals.clear();
     _activeRecordingSessionId = null;
     _parkedWithoutSession = false;
     _recordingOwner = null;
@@ -1165,6 +1162,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     BleBridge.instance.addBatchRecordingFinalizedListener(
       _onNativeRecordingFinalized,
     );
+    SharedPreferencesUtil.settleDeletedConversationAudio = _settleDeletedAudio;
+    SharedPreferencesUtil.releaseKeptConversationAudio = _releaseKeptAudio;
     _runNativeIntake();
     _chunkingTimer = _periodic(
       const Duration(seconds: chunkSizeInSeconds + newFrameSyncDelaySeconds),
@@ -1520,6 +1519,12 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     BleBridge.instance.removeBatchRecordingFinalizedListener(
       _onNativeRecordingFinalized,
     );
+    if (identical(SharedPreferencesUtil.settleDeletedConversationAudio, _settleDeletedAudio)) {
+      SharedPreferencesUtil.settleDeletedConversationAudio = null;
+    }
+    if (identical(SharedPreferencesUtil.releaseKeptConversationAudio, _releaseKeptAudio)) {
+      SharedPreferencesUtil.releaseKeptConversationAudio = null;
+    }
     _chunkingTimer?.cancel();
     _orphanReclaimDue = null;
     _flushingTimer?.cancel();
@@ -4071,33 +4076,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     }
     if (captureRoot != _captureEvidenceRoot) {
       _captureEvidenceRoot = captureRoot;
-      // A restored WAL for the same root is the durable high-water mark.
-      // Never reuse an ordinal after an app restart or an index reload.
-      final prior = _wals
-          .where(
-            (wal) => wal.captureRoot == captureRoot && wal.sourceFrameStart != null,
-          )
-          .toList();
-      // Rows evicted to cold history keep their mark (wal_working_set.dart).
-      final evicted = captureRoot == null ? null : _evictedCaptureHighWater[captureRoot];
-      if (evicted != null) {
-        _sourceClockEpoch = max(evicted.epoch, prior.map((wal) => wal.sourceClockEpoch ?? 0).fold<int>(0, max));
-        _nextSourceFramePosition = max(
-            evicted.epoch == _sourceClockEpoch ? evicted.next : 0,
-            prior
-                .where((wal) => wal.sourceClockEpoch == _sourceClockEpoch)
-                .map((wal) => wal.sourceFrameStart! + wal.totalFrames)
-                .fold<int>(0, max));
-      } else if (captureRoot != null && prior.isNotEmpty) {
-        _sourceClockEpoch = prior.map((wal) => wal.sourceClockEpoch ?? 0).reduce(max);
-        _nextSourceFramePosition = prior
-            .where((wal) => wal.sourceClockEpoch == _sourceClockEpoch)
-            .map((wal) => wal.sourceFrameStart! + wal.totalFrames)
-            .reduce(max);
-      } else {
-        _nextSourceFramePosition = 0;
-        _sourceClockEpoch = 0;
-      }
+      final position = _sourceHighWater(captureRoot);
+      _sourceClockEpoch = position.$1;
+      _nextSourceFramePosition = position.$2;
     }
     int? liveOrdinal;
     int? liveEpoch;
@@ -4342,7 +4323,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     return rows.map((wal) => (
           path: wal.filePath!,
           conversationId: wal.conversationId!,
-          recordingSessionId: wal.recordingSessionId!,
+          recordingSessionId: wal.uploadSessionId!,
           askable: wal.timerStart > nowSeconds - serverSyncLookbackSeconds &&
               isAutoUploadEligible(wal, nowSeconds: nowSeconds) &&
               !_isDiscardedRecording(wal),
@@ -4848,11 +4829,19 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
             files,
             () => _uploadGate.upload(
               files,
-              sessionCurrent: () => current() && batchWals.every(_walAdmittedAtLoad),
-              onDispatch: () => _observePendantWals(batchWals),
+              sessionCurrent: () =>
+                  current() &&
+                  batchWals
+                      .every((w) => _walAdmittedAtLoad(w) && !_uploadTargetDeleted(w) && !_isDiscardedRecording(w)),
+              onDispatch: () {
+                for (final wal in batchWals) {
+                  wal.noteUploadStarted();
+                }
+                _observePendantWals(batchWals);
+              },
               conversationId: batchWals.first.conversationId,
               captureEvidence: captureEvidenceUploadHeader(batchWals, files),
-              recordingSessionId: batchWals.first.recordingSessionId,
+              recordingSessionId: batchWals.first.uploadSessionId,
               recordingGroup: recordingWaitGroupKey(batchWals.first),
               audioStartSeconds: audioBounds.start,
               audioEndSeconds: audioBounds.end,
@@ -5202,6 +5191,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       return null;
     }
     final walToSync = matches.first;
+    if (walToSync.awaitingSplitSave || _uploadTargetDeleted(walToSync)) return null;
     await syncWalCoverageReady();
     if (!_isCurrent(generation)) return null;
     if (!SyncRateLimiter.instance.isLimited && _isRecordingWaiting(walToSync)) throw const SyncRecordingWaitException();
@@ -5314,11 +5304,16 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           sessionCurrent: () =>
               _isCurrent(generation) &&
               session == SharedPreferencesUtil().accountSession &&
-              _walAdmittedAtLoad(walToSync),
-          onDispatch: () => _observePendantWals([walToSync]),
+              _walAdmittedAtLoad(walToSync) &&
+              !_uploadTargetDeleted(walToSync) &&
+              !_isDiscardedRecording(walToSync),
+          onDispatch: () {
+            walToSync.noteUploadStarted();
+            _observePendantWals([walToSync]);
+          },
           conversationId: walToSync.conversationId,
           captureEvidence: captureEvidenceUploadHeader([walToSync], [uploadFile]),
-          recordingSessionId: walToSync.recordingSessionId,
+          recordingSessionId: walToSync.uploadSessionId,
           recordingGroup: recordingWaitGroupKey(walToSync),
           audioStartSeconds: audioBounds.start,
           audioEndSeconds: audioBounds.end,

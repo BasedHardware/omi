@@ -22,13 +22,99 @@ extension _WalDiscard on LocalWalSyncImpl {
     });
   }
 
+  /// Runs before the deletion marker of card [id] is retired. The mark on its rows stays, so neither a
+  /// restart nor a failed job sends that audio again; the files stay too. False keeps the marker.
+  Future<bool> _settleDeletedCard(String owner, String id) async {
+    if (!_walReady.isCompleted) return false;
+    final generation = _sessionGeneration;
+    final times = SharedPreferencesUtil().deletedConversationTimes(owner), time = times[id];
+    bool ofCard(Wal wal) =>
+        _walOwnedBy(wal, owner) &&
+        (wal.conversationId == id || (time != null && _recordedDuring(_unnamedTime(wal), time, times.values)));
+    if (!_ledgerRows.any(ofCard)) return true;
+    try {
+      return await _enqueueBuffer(() async {
+        if (!_isCurrent(generation)) return false;
+        _ledgerRows.where(ofCard).toList().forEach(_markCardDeleted);
+        final saved = await _saveWalsToFile(generation);
+        _notifyUpdated(generation);
+        return saved;
+      });
+    } catch (error) {
+      Logger.debug('Deleted card mark failed: ${error.runtimeType}');
+      return false;
+    }
+  }
+
+  /// The first mark stays: a file the server took waits again when its job is gone, and must not look unsent then.
+  void _markCardDeleted(Wal wal) {
+    final waiting = wal.status == WalStatus.miss && !wal.isSyncing && wal.canAttemptCloudUpload;
+    if (!wal.ofDeletedConversation) {
+      wal.onDeviceUploadFailure =
+          waiting ? WalProcessingPolicy.conversationDeletedUnsent : WalProcessingPolicy.conversationDeleted;
+    }
+    if (!waiting) return;
+    wal.status = WalStatus.synced;
+    if (wal.syncedAt == 0) wal.syncedAt = _now().millisecondsSinceEpoch ~/ 1000;
+  }
+
+  /// Undoes [_markCardDeleted] on the files that a deletion held by its time alone, once a conversation next to it
+  /// has loaded. A file linked to a card, one the server took or was being sent, and one whose saved time is gone
+  /// keep the mark.
+  Future<void> _releaseKeptRecordings(String owner) async {
+    final generation = _sessionGeneration;
+    await _walReady.future;
+    if (!_isCurrent(generation)) return;
+    List<Wal> released() {
+      final times = SharedPreferencesUtil().deletedConversationTimes(owner).values;
+      bool kept(_FileTime? file) =>
+          times.any((time) => _sharesTime(file, time)) && !times.any((time) => _recordedDuring(file, time, times));
+      return [
+        for (final wal in _ledgerRows)
+          if (wal.onDeviceUploadFailure == WalProcessingPolicy.conversationDeletedUnsent &&
+              wal.status == WalStatus.synced &&
+              !wal.audioReclaimed &&
+              _walOwnedBy(wal, owner) &&
+              kept(_unnamedTime(wal)))
+            wal,
+      ];
+    }
+
+    if (released().isEmpty) return;
+    try {
+      await _enqueueBuffer(() async {
+        if (!_isCurrent(generation)) return;
+        for (final wal in released()) {
+          wal
+            ..onDeviceUploadFailure = null
+            ..status = WalStatus.miss
+            ..syncedAt = 0;
+        }
+        await _saveWalsToFile(generation);
+        _notifyUpdated(generation);
+      });
+    } catch (error) {
+      Logger.debug('Kept recording release failed: ${error.runtimeType}');
+    }
+  }
+
   bool _isDiscardedRecording(Wal wal) {
     final session = wal.recordingSessionId;
     return session != null && _discardedRecordingSessionIds.contains(session);
   }
 
-  /// Deletes what a discard had to leave because it was uploading, once that upload has settled.
+  /// Finishes what a discard or a card deletion had to leave because it was uploading, once that
+  /// upload has settled.
   Future<void> _dropDiscardedWals(int generation) async {
+    final deleted = _autoUploadCandidateWals()
+        .where((w) => w.status == WalStatus.miss && !w.isSyncing && w.canAttemptCloudUpload && _uploadTargetDeleted(w))
+        .toList();
+    if (deleted.isNotEmpty) {
+      await _enqueueBuffer(() async {
+        deleted.forEach(_markCardDeleted);
+        await _saveWalsToFile(generation);
+      });
+    }
     if (_discardedRecordingSessionIds.isEmpty) return;
     await _enqueueBuffer(() => _deleteDiscardedWals(generation));
   }

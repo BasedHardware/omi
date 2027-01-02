@@ -108,6 +108,7 @@ void main() {
   Future<UploadFilesResult> Function(List<File>)? uploadResponse;
   late List<List<String>> uploadAttempts;
   late List<bool> liveClaims;
+  final sentPairs = <(String?, String?)>[];
 
   setUp(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -130,6 +131,7 @@ void main() {
     uploadResponse = null;
     uploadAttempts = [];
     liveClaims = [];
+    sentPairs.clear();
     sync = LocalWalSyncImpl(
       listener,
       uploadGate: SyncUploadGate(
@@ -145,6 +147,7 @@ void main() {
             geolocation}) async {
           uploadAttempts.add(files.map((file) => file.uri.pathSegments.last).toList());
           liveClaims.add(claimLiveCapture);
+          sentPairs.add((recordingSessionId, conversationId));
           if (uploadResponse != null) return uploadResponse!(files);
           throw uploadFailure;
         },
@@ -246,6 +249,36 @@ void main() {
     expect(valid.jobId, 'valid');
     expect(uploadAttempts.where((files) => files.contains('unexpected.wav')), hasLength(1));
   });
+
+  for (final manual in [false, true]) {
+    test('split and uncertain files keep separate attempts on ${manual ? "single" : "batch"} upload', () async {
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final split = _makeWal(timerStart: now - 100, filePath: 'audio_2.bin')
+        ..recordingSessionId = 'source'
+        ..bindSplitUpload('second', 'rotated');
+      final prior = _makeWal(timerStart: now - 200, filePath: 'audio_1.bin')
+        ..recordingSessionId = 'source'
+        ..conversationId = 'second';
+      sync.testWals = [Wal.fromJson(prior.toJson()), Wal.fromJson(split.toJson())];
+      for (final wal in sync.testWals) {
+        await File('${tempDir.path}/${wal.filePath}').writeAsBytes([1, 0, 0, 0, 42]);
+      }
+      uploadResponse = (_) async => UploadFilesResult.queued('accepted-${uploadAttempts.length}');
+      if (manual) {
+        for (final wal in sync.testWals.toList()) {
+          await sync.syncWal(wal: wal);
+        }
+      } else {
+        await sync.syncAll();
+      }
+      expect(sentPairs, unorderedEquals([('source', 'second'), ('rotated', 'second')]));
+      expect(uploadAttempts, everyElement(hasLength(1)));
+      expect(sync.testWals.every((wal) => wal.jobId != null && wal.status == WalStatus.uploaded), isTrue);
+      for (final wal in sync.testWals) {
+        expect(await File('${tempDir.path}/${wal.filePath}').readAsBytes(), [1, 0, 0, 0, 42]);
+      }
+    });
+  }
 
   test('a timed-out file batch retains its WAL and the next recording uploads in the same drain', () async {
     final started = Completer<void>();

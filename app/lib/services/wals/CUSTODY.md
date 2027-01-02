@@ -258,8 +258,8 @@ deletion was interrupted. Purge failures emit `wal_coverage_purge_failed`.
 
 While the store is the index, the phone ledger holds only its working set in RAM: every
 resident row (`WalSqliteStore.residentRow`: anything not terminal, held for the user, on-device,
-a playback copy, a batch hold or unconfirmed) plus the newest 200 terminal rows
-(`walWarmTerminalRows`). Every older terminal row is *cold*: it stays in `wal_index.sqlite` only.
+a playback copy, a batch hold, held unsent by a conversation deletion or unconfirmed) plus the newest
+200 terminal rows (`walWarmTerminalRows`). Every older terminal row is *cold*: it stays in `wal_index.sqlite` only.
 The boundary is fixed per load (`WalFileManager.sqliteColdBefore`); the JSON index (kill switch)
 always loads every row. `wal_working_set.dart` owns it.
 
@@ -471,6 +471,56 @@ retention rules still decide whether a copy leaves Pending. Uncertain Process No
 unlinked and recoverable. `unit/conversation_wal_snapshot_test.dart` covers queue barriers,
 post-cut ingress, same-second cuts, owner changes and durable source coordinates; the capture
 architecture documents the per-conversation close lifecycle.
+
+When Listen splits one capture into several cards, each `conversation_session` event names a session
+and its card. A new file linked to that card is uploaded with that pair when it lies wholly inside the
+card and at least two seconds of frames from both edges. The card starts at its event or, when the
+event came late on the same connection, at the previous card's cut, and ends where the next named card
+starts. Listen usually names that card only after it closed this one, so until then the edge is this
+card's own cut and its last file gets no pair. Frames are counted, so a clock change does not move an
+edge. The owner and the source device must be the ones at the event. The row keeps the capture session
+in `source_recording_session_id` and stores the upload session in `recording_session_id`, so an earlier
+version retries the same pair. Both upload paths wait until the pair is on disk. Any other file (near or across an edge, event missing, order of the cards or
+start of the next card unknown, reloaded or already offered for upload) keeps the capture session with
+its card, and the server decides. A saved pair is never changed afterwards.
+
+A file with `parked_without_session` has no capture session, so it takes neither a pair nor a card. That
+park also ends the known pairs: files of the same card sealed before it, or before Listen names the card
+again, keep the capture session.
+
+## Recordings of a deleted conversation
+
+A confirmed conversation deletion leaves a marker in preferences until its cached copy is gone. Before the
+marker goes, each row linked to that conversation is saved with `on_device_upload_failure:
+conversation_deleted`. A waiting row becomes `synced` with `conversation_deleted_unsent` instead, because the
+server never took it. `conversation_deleted` alone does not say that the server took a file: a row that was
+not waiting because of a refusal, a limit or the choice to keep it on the phone gets it too, and its status
+stays. A row counts as the account's by the rule that admits it for upload (`_walOwnedBy`), so rows without an
+owner and `legacy` rows are marked too. If that write fails, the marker stays. Neither upload path sends such
+a row, including after a restart or when its accepted job later disappears. The mark and a discarded recording
+are checked again right before dispatch. The file stays and Offline Sync lists it until the user removes it,
+because the server never confirmed its audio. Automatic retention does not reclaim it.
+
+A park or background file without a capture session names no card, and the server would make a new card
+from it. So a deletion also saves when the pendant recorded the card (`deletedConversationTimes`), and
+such a file is held and marked the same way when it shares any time with it. A file that also reaches the
+card before or after it is sent, if at least 2 s of it on that side lie in no deleted card: starts are
+whole seconds, so less can be rounding. A file is also sent when a kept card is around the deleted one,
+when the card's time is unknown, when it was not recorded by a pendant, or when another pendant card lies
+inside it. The time outlives the marker, because an open or native file joins the ledger later.
+
+The card next to a deleted one may load only later, for example after a restart or from an older page. Then
+the saved time gets the edge it lacked (`keepConversationsNextToDeleted`), and a file held by its time alone
+becomes waiting again, once, by the same rule. A loaded card that shares 90 % of a deleted time can be the
+deleted card under a new id, so it changes nothing for that time. A file linked to the deleted card, a file
+inside the deleted time and a file the server took, also after its job is gone, are never released. The first
+mark on a row stays for that reason: a file that was being uploaded at the deletion and did not arrive keeps
+`conversation_deleted` and stays on the phone. A file whose saved time is gone stays too: only the newest 200
+deletions keep one.
+
+Not covered: a file the server took before the deletion, a deletion made on
+another device, and audio outside the time the card had when it was deleted. Guard:
+`unit/conversation_wal_snapshot_test.dart` and `providers/conversation_pending_delete_test.dart`.
 
 ## Server contract used
 

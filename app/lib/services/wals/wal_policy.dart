@@ -381,7 +381,9 @@ bool canClaimLiveCapture(List<Wal> batch, List<Wal> pendingForConversation, int 
 /// ([LocalWalSyncImpl.syncWal]) deliberately ignores this budget.
 bool isAutoUploadEligible(Wal wal, {int? nowSeconds}) =>
     // A manual refusal never releases user-held audio into a later auto drain.
+    !wal.awaitingSplitSave &&
     wal.canAttemptCloudUpload &&
+    !_uploadTargetDeleted(wal) &&
     ((wal.status == WalStatus.uploadRejected &&
             wal.refusalRetryDue(nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000)) ||
         (wal.status == WalStatus.miss &&
@@ -770,6 +772,19 @@ String _currentWalOwnerUid() {
   final uid = SharedPreferencesUtil().uid;
   return uid.isEmpty ? 'legacy' : uid;
 }
+
+/// The one owner of every ownerless (pre-stamping) row: the account whose sign-out stamp
+/// has not committed ([WalFileManager.pendingOwnerStamp]), else the signed-in one. Admission
+/// (so display, playback and upload) and account purge both ask it, so no account sees,
+/// uploads or deletes another's ownerless audio; it stays on disk until that stamp commits.
+String _ownerlessOwnerUid() {
+  final pending = WalFileManager.pendingOwnerStamp;
+  return pending.isEmpty ? _currentWalOwnerUid() : pending;
+}
+
+/// Whether [wal] is [uid]'s: stamped with it, from before stamping, or shared ('legacy'). Admission and
+/// conversation deletion both ask this, so every row an account may send is fenced by its deletions.
+bool _walOwnedBy(Wal wal, String uid) => (wal.ownerUid ?? _ownerlessOwnerUid()) == uid || wal.ownerUid == 'legacy';
 
 /// Only acknowledged jobs publish Home updates, after the ledger save succeeds.
 extension _WalConversationCompletion on LocalWalSyncImpl {

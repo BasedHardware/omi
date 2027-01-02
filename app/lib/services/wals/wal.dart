@@ -611,6 +611,48 @@ class Wal implements CustodyIndexRow {
   /// Only capture time can reconcile these files, even after an index reload.
   final bool parkedWithoutSession;
 
+  // Keep the original capture for receipt and discard checks. The legacy JSON
+  // session field holds the wire ID so a rollback retries exactly the same pair.
+  String? _splitSession;
+  String? get uploadSessionId => _splitSession ?? recordingSessionId;
+  bool _awaitingSplitSave = false;
+  bool get awaitingSplitSave => _awaitingSplitSave;
+  bool _uploadStarted = false;
+  void noteUploadStarted() => _uploadStarted = true;
+
+  void confirmSplitSave(Map<String, dynamic>? saved) {
+    if (_awaitingSplitSave &&
+        saved?['recording_session_id'] == _splitSession &&
+        saved?['conversation_id'] == conversationId &&
+        saved?['source_recording_session_id'] == recordingSessionId) {
+      _awaitingSplitSave = false;
+    }
+  }
+
+  /// Binds a file that was never offered for upload. False leaves the row as it was. A file without a
+  /// capture session is placed by its capture time, so it never takes a pair.
+  bool bindSplitUpload(String conversation, String session) {
+    if (recordingSessionId?.isNotEmpty != true ||
+        conversationId != null ||
+        isSyncing ||
+        _uploadStarted ||
+        jobId != null ||
+        uploadedAt != 0 ||
+        recordWaitCopy ||
+        retryCount != 0 ||
+        lastRetryAt != 0 ||
+        holdForUser ||
+        onDeviceOnly) {
+      return false;
+    }
+    _changing();
+    _conversationId = conversation;
+    _splitSession = session;
+    _awaitingSplitSave = true;
+    _changed();
+    return true;
+  }
+
   /// Client recording id (`activeRecordingId` / `external_data.recording_session_id`).
   /// Stamped when the WAL is created so a safety copy that misses
   /// ConversationProcessingStarted can still bind to the live conversation.
@@ -1469,7 +1511,7 @@ class Wal implements CustodyIndexRow {
   }
 
   factory Wal.fromJson(Map<String, dynamic> json) {
-    return Wal(
+    final wal = Wal(
       timerStart: json['timer_start'],
       codec: mapNameToCodec(json['codec']),
       channel: json['channel'] ?? 1,
@@ -1502,7 +1544,7 @@ class Wal implements CustodyIndexRow {
       originalStorage:
           json['original_storage'] != null ? WalStorage.values.asNameMap()[json['original_storage']] : null,
       conversationId: json['conversation_id'],
-      recordingSessionId: json['recording_session_id'],
+      recordingSessionId: json['source_recording_session_id'] ?? json['recording_session_id'],
       parkedWithoutSession: json['parked_without_session'] == true,
       ownerUid: json['owner_uid'],
       captureRoot: json['capture_root'],
@@ -1575,6 +1617,18 @@ class Wal implements CustodyIndexRow {
       .._audioReclaimed = json['audio_reclaimed'] == true && json['file_path'] == null
       ..frameSize = json['frame_size'] ?? mapNameToCodec(json['codec']).getFrameSize()
       ..repairLoadedCustody();
+    if (json['source_recording_session_id'] != null) {
+      wal._splitSession = json['recording_session_id'];
+      if (wal._splitSession?.isNotEmpty != true ||
+          wal.conversationId?.isNotEmpty != true ||
+          wal.recordingSessionId?.isNotEmpty != true) {
+        throw const FormatException('Incomplete Listen pair');
+      }
+    }
+    // Previous builds kept only a bounded, best-effort set of upload hints.
+    // A missing hint cannot prove this row was never submitted.
+    wal._uploadStarted = true;
+    return wal;
   }
 
   Map<String, dynamic> toJson() {
@@ -1608,7 +1662,8 @@ class Wal implements CustodyIndexRow {
       'synced_frame_offset': syncedFrameOffset,
       'original_storage': originalStorage?.name,
       'conversation_id': conversationId,
-      'recording_session_id': recordingSessionId,
+      'recording_session_id': uploadSessionId,
+      if (_splitSession != null) 'source_recording_session_id': recordingSessionId,
       if (parkedWithoutSession) 'parked_without_session': true,
       'owner_uid': ownerUid,
       if (captureRoot != null) 'capture_root': captureRoot,
@@ -1709,6 +1764,7 @@ class Wal implements CustodyIndexRow {
     h = _mixFingerprint(h, originalStorage?.index ?? -1);
     h = _mixFingerprint(h, conversationId?.hashCode ?? 0);
     h = _mixFingerprint(h, recordingSessionId?.hashCode ?? 0);
+    if (_splitSession != null) h = _mixFingerprint(h, _splitSession.hashCode);
     if (parkedWithoutSession) h = _mixFingerprint(h, 1);
     h = _mixFingerprint(h, ownerUid?.hashCode ?? 0);
     h = _mixFingerprint(h, captureRoot?.hashCode ?? 0);
