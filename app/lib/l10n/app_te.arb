@@ -13045,5 +13045,6 @@
     "pairingBluetoothWaitingTitle": "బ్లూటూత్ కోసం వేచి ఉంది",
     "pairingBluetoothUnavailableTitle": "బ్లూటూత్ అందుబాటులో లేదు",
     "setupGetOmiDevice": "ఒక Omi పొందండి",
-    "pairingErrorTryAgain": "కనెక్ట్ చేయలేకపోయాం. మళ్లీ ప్రయత్నిస్తాం."
+    "pairingErrorTryAgain": "కనెక్ట్ చేయలేకపోయాం. మళ్లీ ప్రయత్నిస్తాం.",
+    "singleTap": "Single Tap"
 }

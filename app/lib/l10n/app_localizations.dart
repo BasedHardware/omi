@@ -32127,6 +32127,12 @@ abstract class AppLocalizations {
   /// **'We\'ll remind you before your trial ends.'**
   String get freshTrialReminder;
 
+  /// Device settings row and sheet title: what a single press of the Omi device button does.
+  ///
+  /// In en, this message translates to:
+  /// **'Single Tap'**
+  String get singleTap;
+
   /// Double tap action in device settings and setup summary. Double tapping starts or stops a voice question and single taps are disabled.
   ///
   /// In en, this message translates to:

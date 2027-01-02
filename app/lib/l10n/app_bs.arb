@@ -13045,5 +13045,6 @@
     "pairingBluetoothWaitingTitle": "Čekanje na Bluetooth",
     "pairingBluetoothUnavailableTitle": "Bluetooth nedostupan",
     "setupGetOmiDevice": "Nabavite Omi",
-    "pairingErrorTryAgain": "Nismo se uspjeli povezati. Pokušajmo ponovo."
+    "pairingErrorTryAgain": "Nismo se uspjeli povezati. Pokušajmo ponovo.",
+    "singleTap": "Single Tap"
 }

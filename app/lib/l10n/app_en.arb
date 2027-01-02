@@ -22995,6 +22995,10 @@
     "@freshTrialReminder": {
         "description": "Connect-first onboarding, notifications page, for a reader who just started a free trial"
     },
+    "singleTap": "Single Tap",
+    "@singleTap": {
+        "description": "Device settings row and sheet title: what a single press of the Omi device button does."
+    },
     "doubleTapAskOmi": "Ask Omi (single tap off)",
     "@doubleTapAskOmi": {
         "description": "Double tap action in device settings and setup summary. Double tapping starts or stops a voice question and single taps are disabled."

@@ -18398,6 +18398,9 @@ class AppLocalizationsHi extends AppLocalizations {
   String get freshTrialReminder => 'आपका ट्रायल खत्म होने से पहले हम आपको याद दिलाएँगे।';
 
   @override
+  String get singleTap => 'Single Tap';
+
+  @override
   String get doubleTapAskOmi => 'Omi से पूछें (सिंगल टैप बंद)';
 
   @override

@@ -5664,5 +5664,6 @@
     "pairingBluetoothWaitingTitle": "Várakozás a Bluetoothra",
     "pairingBluetoothUnavailableTitle": "A Bluetooth nem érhető el",
     "setupGetOmiDevice": "Omi beszerzése",
-    "pairingErrorTryAgain": "Nem sikerült csatlakozni. Próbáljuk újra."
+    "pairingErrorTryAgain": "Nem sikerült csatlakozni. Próbáljuk újra.",
+    "singleTap": "Single Tap"
 }

@@ -18433,6 +18433,9 @@ class AppLocalizationsBs extends AppLocalizations {
   String get freshTrialReminder => 'Podsjetit ćemo vas prije isteka probnog perioda.';
 
   @override
+  String get singleTap => 'Single Tap';
+
+  @override
   String get doubleTapAskOmi => 'Pitaj Omi (jednostruki dodir isključen)';
 
   @override

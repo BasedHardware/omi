@@ -5606,5 +5606,6 @@
     "pairingBluetoothWaitingTitle": "Menunggu Bluetooth",
     "pairingBluetoothUnavailableTitle": "Bluetooth tidak tersedia",
     "setupGetOmiDevice": "Dapatkan Omi",
-    "pairingErrorTryAgain": "Kami tidak dapat terhubung. Mari coba lagi."
+    "pairingErrorTryAgain": "Kami tidak dapat terhubung. Mari coba lagi.",
+    "singleTap": "Single Tap"
 }

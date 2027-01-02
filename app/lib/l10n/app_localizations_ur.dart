@@ -18419,6 +18419,9 @@ class AppLocalizationsUr extends AppLocalizations {
   String get freshTrialReminder => 'آپ کا ٹرائل ختم ہونے سے پہلے ہم آپ کو یاد دلائیں گے۔';
 
   @override
+  String get singleTap => 'Single Tap';
+
+  @override
   String get doubleTapAskOmi => 'Omi سے پوچھیں (سنگل ٹیپ آف)';
 
   @override

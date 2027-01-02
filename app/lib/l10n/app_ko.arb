@@ -5571,5 +5571,6 @@
     "pairingBluetoothWaitingTitle": "블루투스 대기 중",
     "pairingBluetoothUnavailableTitle": "블루투스 사용 불가",
     "setupGetOmiDevice": "Omi 구매하기",
-    "pairingErrorTryAgain": "연결하지 못했습니다. 다시 시도해 보세요."
+    "pairingErrorTryAgain": "연결하지 못했습니다. 다시 시도해 보세요.",
+    "singleTap": "Single Tap"
 }

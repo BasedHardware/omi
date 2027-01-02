@@ -5606,5 +5606,6 @@
     "pairingBluetoothWaitingTitle": "Bluetooth bekleniyor",
     "pairingBluetoothUnavailableTitle": "Bluetooth kullanılamıyor",
     "setupGetOmiDevice": "Bir Omi Satın Alın",
-    "pairingErrorTryAgain": "Bağlanamadık. Tekrar deneyelim."
+    "pairingErrorTryAgain": "Bağlanamadık. Tekrar deneyelim.",
+    "singleTap": "Single Tap"
 }

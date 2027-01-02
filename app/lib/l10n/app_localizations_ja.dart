@@ -18118,6 +18118,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get freshTrialReminder => 'トライアルが終わる前にお知らせします。';
 
   @override
+  String get singleTap => 'Single Tap';
+
+  @override
   String get doubleTapAskOmi => 'Omiに質問（シングルタップ無効）';
 
   @override

@@ -5571,5 +5571,6 @@
     "pairingBluetoothWaitingTitle": "Изчакване на Bluetooth",
     "pairingBluetoothUnavailableTitle": "Bluetooth не е наличен",
     "setupGetOmiDevice": "Купете Omi",
-    "pairingErrorTryAgain": "Не успяхме да се свържем. Нека опитаме отново."
+    "pairingErrorTryAgain": "Не успяхме да се свържем. Нека опитаме отново.",
+    "singleTap": "Single Tap"
 }

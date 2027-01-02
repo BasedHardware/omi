@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-single-tap-row.png",
+      "platform": "mobile-ios",
+      "description": "Device Settings with the Single Tap row set to Off",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-single-tap-sheet.png",
+      "platform": "mobile-ios",
+      "description": "Single Tap sheet: Ask Omi or Off",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

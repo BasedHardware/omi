@@ -5571,5 +5571,6 @@
     "pairingBluetoothWaitingTitle": "Bluetoothを待っています",
     "pairingBluetoothUnavailableTitle": "Bluetoothを利用できません",
     "setupGetOmiDevice": "Omiを入手",
-    "pairingErrorTryAgain": "接続できませんでした。もう一度試しましょう。"
+    "pairingErrorTryAgain": "接続できませんでした。もう一度試しましょう。",
+    "singleTap": "Single Tap"
 }

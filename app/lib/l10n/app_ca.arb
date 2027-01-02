@@ -5571,5 +5571,6 @@
     "pairingBluetoothWaitingTitle": "Esperant el Bluetooth",
     "pairingBluetoothUnavailableTitle": "Bluetooth no disponible",
     "setupGetOmiDevice": "Aconseguiu un Omi",
-    "pairingErrorTryAgain": "No ens hem pogut connectar. Torneu-ho a provar."
+    "pairingErrorTryAgain": "No ens hem pogut connectar. Torneu-ho a provar.",
+    "singleTap": "Single Tap"
 }

@@ -5606,5 +5606,6 @@
     "pairingBluetoothWaitingTitle": "En attente du Bluetooth",
     "pairingBluetoothUnavailableTitle": "Bluetooth indisponible",
     "setupGetOmiDevice": "Obtenir un Omi",
-    "pairingErrorTryAgain": "Impossible de se connecter. Réessayons."
+    "pairingErrorTryAgain": "Impossible de se connecter. Réessayons.",
+    "singleTap": "Single Tap"
 }

@@ -5571,5 +5571,6 @@
     "pairingBluetoothWaitingTitle": "Đang chờ Bluetooth",
     "pairingBluetoothUnavailableTitle": "Bluetooth không khả dụng",
     "setupGetOmiDevice": "Mua Omi",
-    "pairingErrorTryAgain": "Không thể kết nối. Cùng thử lại nhé."
+    "pairingErrorTryAgain": "Không thể kết nối. Cùng thử lại nhé.",
+    "singleTap": "Single Tap"
 }

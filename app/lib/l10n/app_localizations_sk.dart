@@ -18398,6 +18398,9 @@ class AppLocalizationsSk extends AppLocalizations {
   String get freshTrialReminder => 'Pripomenieme vám to skôr, než sa skúšobné obdobie skončí.';
 
   @override
+  String get singleTap => 'Single Tap';
+
+  @override
   String get doubleTapAskOmi => 'Spýtať sa Omi (jedno ťuknutie vypnuté)';
 
   @override
