@@ -717,10 +717,10 @@ def find_app_subscription_by_customer_id(
 ) -> Optional[Dict[str, Any]]:
     """Find app subscription using customer ID (fast path)."""
     try:
-        subscriptions = stripe.Subscription.list(customer=customer_id, status=cast(Any, status_filter), limit=5)
+        subscriptions = stripe.Subscription.list(customer=customer_id, status=cast(Any, status_filter), limit=100)
         latest_subscription = None
 
-        for sub in subscriptions.data:
+        for sub in subscriptions.auto_paging_iter():
             sub_dict = sub.to_dict()  # type: ignore[reportDeprecated, reportUnknownVariableType]  # legacy stripe to_dict
             if sub_dict.get('metadata', {}).get('app_id') == app_id and sub_dict.get('metadata', {}).get('uid') == uid:
                 if latest_subscription is None or sub_dict.get('created', 0) > latest_subscription.get('created', 0):
@@ -735,11 +735,18 @@ def find_app_subscription_by_customer_id(
 def find_app_subscription_by_metadata(app_id: str, uid: str, status_filter: str = 'all') -> Optional[Dict[str, Any]]:
     """Find app subscription by searching metadata (slow path)."""
     try:
-        subscriptions = stripe.Subscription.list(limit=100, status=cast(Any, status_filter))
+        query = f"metadata['uid']:'{_search_escape(uid)}' AND metadata['app_id']:'{_search_escape(app_id)}'"
+        subscriptions = stripe.Subscription.search(query=query, limit=100)
         latest_subscription = None
 
-        for sub in subscriptions.data:
+        for sub in subscriptions.auto_paging_iter():
             sub_dict = sub.to_dict()  # type: ignore[reportDeprecated, reportUnknownVariableType]  # legacy stripe to_dict
+            sub_status = sub_dict.get('status')
+            if status_filter == 'ended':
+                if sub_status not in {'canceled', 'incomplete_expired'}:
+                    continue
+            elif status_filter != 'all' and sub_status != status_filter:
+                continue
             if sub_dict.get('metadata', {}).get('app_id') == app_id and sub_dict.get('metadata', {}).get('uid') == uid:
                 if latest_subscription is None or sub_dict.get('created', 0) > latest_subscription.get('created', 0):
                     latest_subscription = sub_dict
