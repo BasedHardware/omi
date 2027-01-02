@@ -286,7 +286,33 @@ void main() {
     final (_, connection) = await updateTo95(tester);
     connection.firmware = '2.3.9';
     connection.lost!();
-    await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
+    expect(find.text('Update Not Confirmed'), findsOneWidget);
+  });
+
+  testWidgets('reboot keeps retrying while the pre-reboot link still reports the old revision', (tester) async {
+    final (_, connection) = await updateTo95(tester);
+    connection.firmware = '2.3.2';
+    connection.report!(OmiGlassOtaStatus(otaStatusRebooting, 100));
+    await tester.pump(const Duration(seconds: 15));
+    expect(find.text('Update Not Confirmed'), findsNothing);
+    expect(find.text('Firmware Updated'), findsNothing);
+
+    connection.firmware = '2.4.0';
+    connection.lost!();
+    await tester.pump();
+    expect(find.text('Firmware Updated'), findsOneWidget);
+  });
+
+  testWidgets('a mismatched revision fails only after an actual disconnect during reboot', (tester) async {
+    final (_, connection) = await updateTo95(tester);
+    connection.firmware = '2.3.2';
+    connection.report!(OmiGlassOtaStatus(otaStatusRebooting, 100));
+    await tester.pump(const Duration(seconds: 6));
+    expect(find.text('Update Not Confirmed'), findsNothing);
+
+    connection.lost!();
+    await tester.pump();
     expect(find.text('Update Not Confirmed'), findsOneWidget);
   });
 

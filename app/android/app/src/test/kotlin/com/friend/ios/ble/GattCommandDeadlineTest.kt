@@ -1,5 +1,6 @@
 package com.friend.ios.ble
 
+import android.bluetooth.BluetoothGattCharacteristic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -9,6 +10,33 @@ import org.junit.Test
 import java.util.concurrent.ConcurrentHashMap
 
 class GattCommandDeadlineTest {
+    @Test
+    fun writeTypeDefaultsToNoResponseForDualModeAndHonorsRequireResponse() {
+        val dualMode = BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE
+        assertEquals(
+            BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE,
+            OmiBleManager.resolveWriteType(dualMode, requireResponse = false),
+        )
+        assertEquals(
+            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
+            OmiBleManager.resolveWriteType(dualMode, requireResponse = true),
+        )
+        assertEquals(
+            BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE,
+            OmiBleManager.resolveWriteType(
+                BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE,
+                requireResponse = true,
+            ),
+        )
+        assertEquals(
+            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT,
+            OmiBleManager.resolveWriteType(
+                BluetoothGattCharacteristic.PROPERTY_WRITE,
+                requireResponse = false,
+            ),
+        )
+    }
+
     @Test
     fun missingCallbackFailsCommandAndReleasesQueueAfterTenSeconds() {
         val fixture = Fixture()
