@@ -508,6 +508,19 @@ enum OmiWidgetReloadPolicy {
         )
     }
 
+    /// Clearing the device list also forgets the single-device battery keys, so the
+    /// widget cannot fall back to the signed-out account's device.
+    static func clearBatteryInfo(_ defaults: UserDefaults) -> Bool {
+        let stored = defaults.object(forKey: "widget_battery_level") != nil
+        for key in [
+            "widget_device_name", "widget_battery_level", "widget_device_type",
+            "widget_is_connected", "widget_last_updated", "widget_is_charging",
+        ] {
+            defaults.removeObject(forKey: key)
+        }
+        return stored
+    }
+
     static func shouldWrite(_ previous: BatteryInfo?, _ next: BatteryInfo) -> Bool {
         previous != next
     }
@@ -531,6 +544,21 @@ enum WatchSessionWakePolicy {
         if context["method"] != nil { return true }
         guard let previous else { return true }
         return !NSDictionary(dictionary: context).isEqual(previous)
+    }
+
+    /// Application context replaces the whole dictionary, so a later context
+    /// carries a queued recording command forward. A command queued for
+    /// another account is dropped.
+    static func accountContext(owner: String, method: String?, previous: [String: Any]?) -> [String: Any] {
+        var context: [String: Any] = ["omiOwnerUID": owner]
+        if let method { context["method"] = method }
+        let previousOwner = previous?["omiOwnerUID"] as? String ?? ""
+        if method != "startRecording", method != "stopRecording",
+           previousOwner.isEmpty || previousOwner == owner,
+           let queued = previous?["method"] as? String, queued == "startRecording" || queued == "stopRecording" {
+            context["method"] = queued
+        }
+        return context
     }
 
     /// An activated session with no paired watch app must not queue

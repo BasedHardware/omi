@@ -1,0 +1,1 @@
+{"change": "Fixed purchases and checkout getting stuck or carrying over to another account, signed-out links opening app pages or opening twice, Apple Watch recording commands getting lost, and Home Screen widgets showing deleted or old information", "platforms": ["ios", "android"]}

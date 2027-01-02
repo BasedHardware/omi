@@ -29,6 +29,10 @@ class PlayPurchaseResult {
 /// How long Play may take to say whether billing is available or to list the product's offers.
 const playQueryTimeout = Duration(seconds: 10);
 
+/// How long Play's sheet may stay silent before the purchase is given up. A later update still
+/// reaches the server.
+const playPurchaseTimeout = Duration(minutes: 2);
+
 /// One base plan as Play sells it to this Google account, in its own currency.
 @immutable
 class PlayPlanOffer {
@@ -103,7 +107,11 @@ class _PrefsPendingTokenStore implements PlayPendingTokenStore {
 typedef PlayVerifier = Future<PlayVerifyResult> Function(String purchaseToken, String productId);
 
 class PlayBilling {
-  PlayBilling({InAppPurchasePlatform Function()? platform, PlayVerifier? verify, PlayPendingTokenStore? store})
+  PlayBilling(
+      {InAppPurchasePlatform Function()? platform,
+      PlayVerifier? verify,
+      PlayPendingTokenStore? store,
+      this.purchaseTimeout = playPurchaseTimeout})
       : _platform = platform ?? androidPlayPlatform,
         _verify = verify ?? ((token, product) => verifyPlayPurchase(purchaseToken: token, productId: product)),
         _store = store ?? _PrefsPendingTokenStore();
@@ -132,9 +140,12 @@ class PlayBilling {
   final InAppPurchasePlatform Function() _platform;
   final PlayVerifier _verify;
   final PlayPendingTokenStore _store;
+  final Duration purchaseTimeout;
 
   StreamSubscription<List<PurchaseDetails>>? _subscription;
   Completer<PlayPurchaseResult>? _purchase;
+  String _purchaseProductId = '';
+  Timer? _purchaseTimer;
   final Set<Future<PlayPurchaseResult>> _deliveries = {};
   final Set<String> _delivering = {};
   String _accountId = '';
@@ -150,6 +161,7 @@ class PlayBilling {
   }
 
   void _finish(PlayPurchaseResult result) {
+    _purchaseTimer?.cancel();
     final active = _purchase;
     _purchase = null;
     if (active != null && !active.isCompleted) active.complete(result);
@@ -229,6 +241,8 @@ class PlayBilling {
     final details = withTrial && offer.trial != null ? offer.trial! : offer.base;
     final completer = Completer<PlayPurchaseResult>();
     _purchase = completer;
+    _purchaseProductId = details.id;
+    _purchaseTimer = Timer(purchaseTimeout, () => _finish(const PlayPurchaseResult(PlayPurchaseOutcome.failed)));
     try {
       final launched = await _platform().buyNonConsumable(
         purchaseParam: GooglePlayPurchaseParam(
@@ -239,6 +253,7 @@ class PlayBilling {
       );
       if (!launched) {
         // Play refuses to launch when this Google account already owns the subscription.
+        _purchaseTimer?.cancel();
         _purchase = null;
         final restored = await restore(obfuscatedAccountId: obfuscatedAccountId);
         return restored.outcome == PlayPurchaseOutcome.purchased
@@ -285,17 +300,21 @@ class PlayBilling {
     // Register the full batch before restore snapshots it. Serialize token-store mutations.
     Future<PlayPurchaseResult>? previous;
     for (final purchase in purchases) {
+      // Play's cancel and error updates usually name no product: they answer the open sheet.
+      final answersSheet = purchase.productID.isEmpty || purchase.productID == _purchaseProductId;
       switch (purchase.status) {
         case PurchaseStatus.pending:
           // Hand the token over now: the server records it (no access yet) and grants when Google clears
           // the payment, even if the app is never opened again.
           final token = purchase.verificationData.serverVerificationData;
           if (token.isNotEmpty) unawaited(_deliver(token, purchase.productID));
-          _finish(const PlayPurchaseResult(PlayPurchaseOutcome.pending));
+          if (answersSheet) _finish(const PlayPurchaseResult(PlayPurchaseOutcome.pending));
         case PurchaseStatus.canceled:
-          _finish(const PlayPurchaseResult(PlayPurchaseOutcome.cancelled));
+          if (answersSheet) _finish(const PlayPurchaseResult(PlayPurchaseOutcome.cancelled));
         case PurchaseStatus.error:
+          if (!answersSheet) break;
           if ((purchase.error?.message ?? '').contains('itemAlreadyOwned')) {
+            _purchaseTimer?.cancel();
             final completer = _purchase;
             _purchase = null;
             final restored = await restore(obfuscatedAccountId: _accountId);
@@ -311,7 +330,11 @@ class PlayBilling {
           final delivery = previous == null ? deliver() : previous.then((_) => deliver());
           previous = delivery;
           _deliveries.add(delivery);
-          if (purchase.status == PurchaseStatus.purchased) unawaited(delivery.then(_finish));
+          if (purchase.status == PurchaseStatus.purchased && answersSheet) {
+            // Play has answered; the server confirmation has its own request timeout.
+            _purchaseTimer?.cancel();
+            unawaited(delivery.then(_finish));
+          }
       }
     }
   }
@@ -366,6 +389,7 @@ class PlayBilling {
   Future<void> dispose() async {
     await _subscription?.cancel();
     _subscription = null;
+    _purchaseTimer?.cancel();
     _purchase = null;
   }
 }

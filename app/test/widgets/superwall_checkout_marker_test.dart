@@ -34,9 +34,18 @@ const _offer = PaywallOffer(
 class _Usage extends UsageProvider {
   final markers = <bool>[];
   bool catalogLoads = true;
+  Completer<void>? pendingCheckout;
+  int planReads = 0;
 
   @override
-  Future<void> fetchSubscription({bool fresh = false}) async {}
+  Future<void> fetchSubscription({bool fresh = false}) async => planReads++;
+
+  /// Another account takes over; it keeps the paid surface visible.
+  void switchAccount() {
+    final plan = subscription;
+    clearUserData();
+    debugSetSubscription(plan);
+  }
 
   @override
   Future<void> loadAvailablePlans() => catalogLoads ? Future.value() : Completer<void>().future;
@@ -50,6 +59,7 @@ class _Usage extends UsageProvider {
     bool superwallPaywall = false,
   }) async {
     markers.add(superwallPaywall);
+    await pendingCheckout?.future;
     return {'url': 'https://checkout.stripe.com/c/pay/cs_test_1', 'session_id': 'cs_test_1'};
   }
 }
@@ -321,6 +331,57 @@ void main() {
     expect(find.byType(PaymentWebViewPage), findsOneWidget);
     expect(usage.markers, [false]);
     await finishCheckout(tester, 'cancel');
+  });
+
+  Future<List<PaywallCheckoutOutcome>> startCheckout(WidgetTester tester, _Usage usage) async {
+    final outcomes = <PaywallCheckoutOutcome>[];
+    await tester.pumpWidget(
+      ChangeNotifierProvider<UsageProvider>.value(
+        value: usage,
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () async => outcomes.add(await PaywallCheckout.start(
+                  context,
+                  priceId: 'price_year',
+                  plan: 'unlimited_v2',
+                  interval: 'year',
+                  source: 'usage_page',
+                )),
+                child: const Text('Start checkout'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Start checkout'));
+    await _settle(tester);
+    return outcomes;
+  }
+
+  testWidgets('a checkout session answered after an account change never opens', (tester) async {
+    final usage = _usage()..pendingCheckout = Completer<void>();
+    final outcomes = await startCheckout(tester, usage);
+    usage.switchAccount();
+    usage.pendingCheckout!.complete();
+    await _settle(tester);
+    expect(find.byType(PaymentWebViewPage), findsNothing);
+    expect(outcomes, [PaywallCheckoutOutcome.failed]);
+  });
+
+  testWidgets('an open checkout closes on an account change and reports no purchase', (tester) async {
+    final usage = _usage();
+    final outcomes = await startCheckout(tester, usage);
+    expect(find.byType(PaymentWebViewPage), findsOneWidget);
+    usage.switchAccount();
+    await tester.pumpAndSettle();
+    expect(find.byType(PaymentWebViewPage), findsNothing);
+    expect(outcomes, [PaywallCheckoutOutcome.failed]);
+    expect(usage.planReads, 0);
   });
 
   test('the checkout request always says whether a Superwall paywall started it', () {

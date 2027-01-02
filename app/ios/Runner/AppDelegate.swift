@@ -887,7 +887,9 @@ final class QuickActionsIconPatcher: NSObject {
           return
         }
         let json = args["json"] as? String
-        if let defaults, !OmiWidgetReloadPolicy.shouldWriteDocument(stored: defaults.string(forKey: key), next: json) {
+        let droppedBattery = key == "widget_devices" && json == nil
+          && defaults.map(OmiWidgetReloadPolicy.clearBatteryInfo) == true
+        if !droppedBattery, let defaults, !OmiWidgetReloadPolicy.shouldWriteDocument(stored: defaults.string(forKey: key), next: json) {
           result(nil)
           return
         }

@@ -200,6 +200,64 @@ void main() {
     expect(failing.tokens.single['token'], 'purchase-token'); // sent once more on the next launch
   });
 
+  test('an update for another product leaves the open purchase alone', () async {
+    final offers = (await billing.loadOffers(playConfig))!;
+    final result = billing.purchase(offer: offers.monthly!, withTrial: false, obfuscatedAccountId: 'a');
+    platform.controller.add([
+      playPurchase(PurchaseStatus.canceled, product: 'other'),
+      playPurchase(PurchaseStatus.error, product: 'other'),
+      playPurchase(PurchaseStatus.purchased, token: 'old', product: 'other'),
+    ]);
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    expect(billing.busy, isTrue);
+    expect(server.received, ['other:old']);
+    platform.controller.add([playPurchase(PurchaseStatus.purchased)]);
+    expect((await result).outcome, PlayPurchaseOutcome.purchased);
+  });
+
+  test('a cancel that names no product ends the open purchase', () async {
+    final offers = (await billing.loadOffers(playConfig))!;
+    platform.onLaunch = [playPurchase(PurchaseStatus.canceled, product: '')];
+    final result = await billing.purchase(offer: offers.monthly!, withTrial: false, obfuscatedAccountId: 'a');
+    expect(result.outcome, PlayPurchaseOutcome.cancelled);
+  });
+
+  test('a silent Play sheet times out and the next purchase can start', () async {
+    billing = PlayBilling(
+        platform: () => platform, verify: server.call, store: store, purchaseTimeout: const Duration(milliseconds: 5));
+    final offers = (await billing.loadOffers(playConfig))!;
+    final silent = await billing.purchase(offer: offers.monthly!, withTrial: false, obfuscatedAccountId: 'a');
+    expect(silent.outcome, PlayPurchaseOutcome.failed);
+    expect(billing.busy, isFalse);
+    platform.onLaunch = [playPurchase(PurchaseStatus.purchased)];
+    final next = await billing.purchase(offer: offers.monthly!, withTrial: false, obfuscatedAccountId: 'a');
+    expect(next.outcome, PlayPurchaseOutcome.purchased);
+  });
+
+  test('the timeout does not cut off a server confirmation already under way', () async {
+    billing = PlayBilling(
+        platform: () => platform,
+        verify: (token, product) async {
+          await Future<void>.delayed(const Duration(milliseconds: 40));
+          return server.call(token, product);
+        },
+        store: store,
+        purchaseTimeout: const Duration(milliseconds: 10));
+    final offers = (await billing.loadOffers(playConfig))!;
+    platform.onLaunch = [playPurchase(PurchaseStatus.purchased)];
+    final result = await billing.purchase(offer: offers.monthly!, withTrial: false, obfuscatedAccountId: 'a');
+    expect(result.outcome, PlayPurchaseOutcome.purchased);
+  });
+
+  test('a purchase stream error fails the open purchase and clears it', () async {
+    final offers = (await billing.loadOffers(playConfig))!;
+    final result = billing.purchase(offer: offers.monthly!, withTrial: false, obfuscatedAccountId: 'a');
+    platform.controller.addError(StateError('stream'));
+    expect((await result).outcome, PlayPurchaseOutcome.failed);
+    expect(billing.busy, isFalse);
+  });
+
   test('manage subscription opens Play subscription center for omi_pro', () {
     expect(
       playManageSubscriptionUri('omi_pro').toString(),

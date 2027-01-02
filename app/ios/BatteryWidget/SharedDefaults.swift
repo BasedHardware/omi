@@ -108,10 +108,10 @@ enum SharedWidgetStore {
     }
 
     /// The wearables to show, the connected one first; falls back to the single device the battery
-    /// keys describe until the app publishes the list.
+    /// keys describe until the app publishes the list. A published empty list means no devices.
     static func devices() -> [WidgetDevice] {
-        if let list = read(WidgetDevices.self, key: HomeWidgetKeys.devices), !list.devices.isEmpty {
-            return list.devices
+        if defaults?.string(forKey: HomeWidgetKeys.devices) != nil {
+            return read(WidgetDevices.self, key: HomeWidgetKeys.devices)?.devices ?? []
         }
         let info = DeviceBatteryInfo.fromSharedDefaults()
         guard info.isConnected || info.lastUpdated != Date.distantPast else { return [] }
