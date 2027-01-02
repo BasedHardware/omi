@@ -84,6 +84,8 @@ func (m *Modulate) Close() {
 	}
 }
 
+// modulateTransport is the private upload transport, also used for Soniox. It bounds each
+// stage of a request, and the caller's context bounds the whole.
 func modulateTransport() *http.Transport {
 	return &http.Transport{
 		Proxy: nil,
