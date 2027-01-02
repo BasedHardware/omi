@@ -32,16 +32,17 @@ abstract final class DefaultOnFlags {
   static Future<ApiResult<List<GeneratedClientFlag>>> Function() _fetch = _fetchFlags;
   static Stream<int> Function() _sessionChanges = _authSessionChanges;
   static DateTime Function() _now = DateTime.now;
+  static bool? Function(String key) _cached = _analyticsAnswer;
 
   /// Never waits, throws or notifies, so a build may call it.
   static bool enabled(String key) {
     final override = _overrides[key];
     if (override != null) return override;
     final session = _answeredFor;
-    final answer = session != null && _isCurrent(session) ? _answers[key] : null;
-    if (answer != null) return answer;
+    // The store's own answer is final, so a key it leaves out is on whatever analytics cached earlier.
+    if (session != null && _isCurrent(session)) return _answers[key] ?? true;
     try {
-      return AnalyticsManager().resolvedCachedBoolean(key) ?? true;
+      return _cached(key) ?? true;
     } catch (_) {
       return true;
     }
@@ -119,6 +120,8 @@ abstract final class DefaultOnFlags {
 
   static Future<ApiResult<List<GeneratedClientFlag>>> _fetchFlags() => const OmiFlagsApi().getClientFlags();
 
+  static bool? _analyticsAnswer(String key) => AnalyticsManager().resolvedCachedBoolean(key);
+
   static Stream<int> _authSessionChanges() {
     if (Firebase.apps.isEmpty) return const Stream.empty();
     try {
@@ -147,6 +150,7 @@ abstract final class DefaultOnFlags {
     required Future<ApiResult<List<GeneratedClientFlag>>> Function() fetch,
     Stream<int> Function()? sessionChanges,
     DateTime Function()? now,
+    bool? Function(String key)? cached,
   }) {
     debugReset();
     _capture = session;
@@ -154,6 +158,7 @@ abstract final class DefaultOnFlags {
     _fetch = fetch;
     _sessionChanges = sessionChanges ?? () => const Stream.empty();
     _now = now ?? DateTime.now;
+    _cached = cached ?? _analyticsAnswer;
   }
 
   static void debugReset() {
@@ -165,6 +170,7 @@ abstract final class DefaultOnFlags {
     _fetch = _fetchFlags;
     _sessionChanges = _authSessionChanges;
     _now = DateTime.now;
+    _cached = _analyticsAnswer;
     _retire();
   }
 }

@@ -63,4 +63,46 @@ void main() {
     expect(NoLivePlayer.enabled, isFalse);
     expect(EarlyTitleIcon.enabled, isTrue);
   });
+
+  test('the store is asked again only once refreshEvery has passed', () async {
+    var now = DateTime.utc(2027);
+    var requests = 0;
+    DefaultOnFlags.debugConfigure(
+      session: () => const AuthSessionSnapshot(ownerUid: 'a', generation: 1),
+      isCurrent: (_) => true,
+      now: () => now,
+      fetch: () async {
+        requests++;
+        return ApiSuccess([GeneratedClientFlag(key: NoLivePlayer.enabledFlag, enabled: requests == 1)]);
+      },
+    );
+    Future<void> ask() async {
+      DefaultOnFlags.refreshIfDue();
+      await pumpEventQueue();
+    }
+
+    await ask();
+    now = now.add(DefaultOnFlags.refreshEvery - const Duration(seconds: 1));
+    await ask();
+    expect(requests, 1);
+    expect(NoLivePlayer.enabled, isTrue);
+
+    now = now.add(const Duration(seconds: 1));
+    await ask();
+    expect(requests, 2);
+    expect(NoLivePlayer.enabled, isFalse, reason: 'the kill switch lands on the next ask');
+  });
+
+  test('a cached false counts only until the store answers, even when the answer leaves the key out', () async {
+    DefaultOnFlags.debugConfigure(
+      session: () => const AuthSessionSnapshot(ownerUid: 'a', generation: 1),
+      isCurrent: (_) => true,
+      cached: (_) => false,
+      fetch: () async => const ApiSuccess([]),
+    );
+    expect(NoLivePlayer.enabled, isFalse);
+    DefaultOnFlags.refreshIfDue();
+    await pumpEventQueue();
+    expect(NoLivePlayer.enabled, isTrue);
+  });
 }

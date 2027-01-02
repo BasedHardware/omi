@@ -404,6 +404,7 @@ void main() {
 
     testWidgets('off: a phone whose speech arrives as files sees none', (tester) async {
       DefaultOnFlags.overrideForTesting(InstantLiveText.enabledFlag, false);
+      ReliabilityExperiments.overrideForTesting(const {});
       await open(tester, liveDevice: _phone);
       expect(find.textContaining('Server words', findRichText: true), findsWidgets);
       expect(tail, findsNothing);
