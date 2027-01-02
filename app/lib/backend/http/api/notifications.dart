@@ -18,6 +18,18 @@ Future<bool> syncUserTimeZoneServer({required String timeZone}) async {
   return response?.statusCode == 200;
 }
 
+/// Stops push delivery of [token] to the signed-in account.
+Future<bool> deleteFcmTokenServer(String token) async {
+  final response = await makeApiCall(
+    url: '${Env.apiBaseUrl}v1/users/fcm-token',
+    headers: {},
+    method: 'DELETE',
+    body: jsonEncode({'fcm_token': token}),
+    signOutOn401: false,
+  );
+  return response?.statusCode == 200;
+}
+
 Future<bool> saveFcmTokenServer({
   required String token,
   required String timeZone,
