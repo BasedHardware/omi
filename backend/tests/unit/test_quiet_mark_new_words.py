@@ -6,6 +6,7 @@ Real assignment and the real merge run over a strict in-memory Firestore; rows a
 import pytest
 
 from database import conversations as db
+from database.batch_privacy_attempt import CONVERSATION_AUTHORITY_FIELDS
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_conversation_smart_merge_flatten import world  # noqa: F401
 from tests.unit.test_sync_cross_job_assignment import chunk, conversations, intake, load_dependencies  # noqa: F401
@@ -78,3 +79,14 @@ def test_a_merge_of_two_conversations_takes_the_mark_off(world, marked):  # noqa
     world.finish('n')
     assert world.raw('n')['sync_merged_into'] == 'p'
     assert world.raw('p').get('v3_quiet_repair') is (False if marked else None)
+
+
+@pytest.mark.parametrize('replaces', [False, True])
+def test_sync_append_omits_unchanged_authority(replaces):
+    lane = {'record_lane_owner': 'batch_sync_v1'} if replaces else {}
+    store, row = quiet_conversation(is_locked=False, home_hidden_reason=None, **lane)
+    span = {'_batch_replace_live': {'start': 1010, 'end': 1020}} if replaces else {}
+    intake(store, words(1, data_protection_level='standard', **span), target_id=row['id'])
+    [patch] = [patch for path, patch in store.transactions[-1].updates if path[2] == 'conversations']
+    assert len(patch['transcript_segments']) == 2
+    assert not CONVERSATION_AUTHORITY_FIELDS.intersection(patch)

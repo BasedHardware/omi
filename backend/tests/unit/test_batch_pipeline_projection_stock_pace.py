@@ -1,18 +1,15 @@
-"""The first scan's reads of old stock can be paced; its read of the newest commits cannot.
+"""The first scan's reads of old stock are paced; its read of the newest commits is not.
 
-Rule ``batch_scan_pace`` (one switch for every account, ``utils.batch_pipeline.push_pace``) spaces
-the main cursor and the finish page of ``Projector.sweep``. These run the real sweep and discovery cursors on the
+``utils.batch_pipeline.push_pace`` spaces the main cursor and the finish page of ``Projector.sweep``. These run the real sweep and discovery cursors on the
 ``ResultLog`` contract model and check, pass by pass, which pages were read and that a freshly
-committed row is written by a paced pass exactly as by an unpaced one.
+committed row is written by a paced pass.
 """
 
 from contextlib import contextmanager
-import logging
 from unittest.mock import Mock
 
 import pytest
 
-from config import reliability_experiments
 from database.batch_pipeline_store import projection_page
 from tests.unit.test_batch_pipeline_followup_desync import ResultQuery
 from tests.unit.test_batch_pipeline_owner_chain_projection import ResultLog, projector_for
@@ -21,8 +18,7 @@ from utils.batch_pipeline import commit_to_text, projection, projection_discover
 from utils.batch_pipeline.metrics import PROJECTION_STOCK_PASSES
 from utils.batch_pipeline.projection_discovery import ProjectionDiscovery
 
-PACE = reliability_experiments.BATCH_SCAN_PACE_FLAG_KEY
-WAKE = reliability_experiments.COMMIT_WAKE_FLAG_KEY
+FOLLOWUP_INTERVAL = 'BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS'
 WINDOW = 'BATCH_PIPELINE_PROJECTION_RECENT_DISCOVERY_SECONDS'
 NOW = 10_000.0
 
@@ -35,13 +31,8 @@ def settings(monkeypatch):
 
     monkeypatch.setattr(projection, 'projection_claim', claim)
     monkeypatch.setattr(projection_followup, 'projection_claim', claim)
-    monkeypatch.delenv(reliability_experiments.ENV, raising=False)
-    monkeypatch.setattr(reliability_experiments, '_resolver', None)
-    monkeypatch.setattr(reliability_experiments, '_everyone', None)
-    monkeypatch.setattr(reliability_experiments, '_everyone_payload', None)
-    monkeypatch.setattr(push_pace, '_reported', [None])
     for name in (
-        'BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS',
+        FOLLOWUP_INTERVAL,
         WINDOW,
         'BATCH_PIPELINE_SWEEP_OWNER_CHAIN_ENABLED',
         'BATCH_PIPELINE_PROJECTION_PENDING_PAGE_ENABLED',
@@ -52,12 +43,6 @@ def settings(monkeypatch):
     monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_STRIPING_ENABLED', 'off')
     monkeypatch.setenv('BATCH_PIPELINE_OWNER_DRAIN_ENABLED', 'false')
     monkeypatch.setattr(projection_discovery.time, 'time', lambda: NOW)
-
-
-def pace_on(monkeypatch, payload=None):
-    """Rule batch_scan_pace on for every account, as the flag store answers it at 100 %, with its payload."""
-    monkeypatch.setattr(reliability_experiments, '_everyone', lambda name: name == PACE)
-    monkeypatch.setattr(reliability_experiments, '_everyone_payload', lambda name: payload if name == PACE else None)
 
 
 def passes(outcome):
@@ -111,23 +96,13 @@ MAIN = (('pending',), 100)
 FINISH = (('persisted', 'ready'), 100)
 
 
-def test_with_the_rule_off_every_pass_reads_all_three_pages(monkeypatch):
-    rig = Rig(monkeypatch)
-    paced, read = passes('paced'), passes('read')
-    for _ in range(3):
-        assert rig.sweep() == [NEWEST, MAIN, FINISH]
-    # The counter only moves while the pace is set, so an unset fleet adds no series.
-    assert (passes('paced'), passes('read')) == (paced, read)
-
-
 def test_a_paced_pass_reads_only_the_newest_commits_until_the_interval_ends(monkeypatch):
-    pace_on(monkeypatch)
     rig = Rig(monkeypatch)
     paced, read = passes('paced'), passes('read')
     assert rig.sweep() == [NEWEST, MAIN, FINISH]  # a new process reads the stock at once
     rig.clock += 60
     assert rig.sweep() == [NEWEST]
-    rig.clock += 239
+    rig.clock += 839
     assert rig.sweep() == [NEWEST]
     rig.clock += 1
     assert rig.sweep() == [NEWEST, MAIN, FINISH]
@@ -136,8 +111,7 @@ def test_a_paced_pass_reads_only_the_newest_commits_until_the_interval_ends(monk
     assert (passes('paced') - paced, passes('read') - read) == (3, 2)
 
 
-def test_a_paced_pass_writes_a_freshly_committed_row_like_an_unpaced_one(monkeypatch):
-    pace_on(monkeypatch)
+def test_a_paced_pass_writes_a_freshly_committed_row(monkeypatch):
     rig = Rig(monkeypatch)
     rig.sweep()
     rig.clock += 20
@@ -148,7 +122,6 @@ def test_a_paced_pass_writes_a_freshly_committed_row_like_an_unpaced_one(monkeyp
 
 
 def test_the_main_cursor_keeps_its_place_across_paced_passes(monkeypatch):
-    pace_on(monkeypatch)
     rig = Rig(monkeypatch)
     rig.sweep()
     place = rig.projector.assignment_discovery.after
@@ -156,13 +129,12 @@ def test_the_main_cursor_keeps_its_place_across_paced_passes(monkeypatch):
     rig.clock += 60
     rig.sweep()
     assert rig.projector.assignment_discovery.after == place
-    rig.clock += 300
+    rig.clock += 900
     rig.sweep()
     assert rig.projector.assignment_discovery.after is None  # the next stock read took the last 50 and wrapped
 
 
 def test_a_paced_pass_keeps_follow_ups_scheduled_as_the_last_stock_read_left_them(monkeypatch):
-    pace_on(monkeypatch)
     rig = Rig(monkeypatch, old_pending=0)
     rig.sweep()
     assert rig.projector.has_async_followups  # the finish page saw async receipts
@@ -177,7 +149,6 @@ def test_a_paced_pass_keeps_follow_ups_scheduled_as_the_last_stock_read_left_the
 
 
 def test_a_failed_newest_read_makes_the_paced_pass_read_a_whole_page(monkeypatch):
-    pace_on(monkeypatch)
     rig = Rig(monkeypatch)
     rig.sweep()
     rig.clock += 60
@@ -194,13 +165,12 @@ def test_a_failed_newest_read_makes_the_paced_pass_read_a_whole_page(monkeypatch
     monkeypatch.setattr(rig.log, 'projection_page', flaky)
     monkeypatch.setattr(projection_discovery, 'record_fallback', lambda **labels: None)
     pages = rig.sweep()
-    # The failed newest read, then the whole page of an unpaced pass (its own newest read included).
+    # The failed newest read, then the whole page of a stock pass (its own newest read included).
     assert pages == [NEWEST, NEWEST, (('pending',), 99), FINISH]  # the fresh row took one slot
     assert rig.state('fresh') != 'pending'
 
 
 def test_the_pace_is_ignored_where_the_newest_read_is_off(monkeypatch):
-    pace_on(monkeypatch)
     monkeypatch.setenv(WINDOW, '0')
     rig = Rig(monkeypatch)
     rig.sweep()
@@ -209,7 +179,6 @@ def test_the_pace_is_ignored_where_the_newest_read_is_off(monkeypatch):
 
 
 def test_the_pace_is_ignored_on_the_mixed_page(monkeypatch):
-    pace_on(monkeypatch)
     monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PENDING_PAGE_ENABLED', 'false')
     rig = Rig(monkeypatch)
     first = rig.sweep()
@@ -273,173 +242,20 @@ def test_newest_is_none_when_its_query_fails_and_recovers_on_the_next_pass(monke
     assert len(scan.newest(100)) == 6
 
 
-def test_the_pace_follows_its_own_rule_and_only_when_it_admits_everyone(monkeypatch):
-    assert push_pace.stock_interval_seconds() == 0 and push_pace.followup_interval_seconds() == 0
-    # The per-account rule, even for every account, paces nothing: the scans have their own switch.
-    monkeypatch.setattr(reliability_experiments, '_everyone', lambda name: name == WAKE)
-    monkeypatch.setattr(reliability_experiments, '_resolver', lambda name, uid: True)
-    assert push_pace.stock_interval_seconds() == 0 and push_pace.followup_interval_seconds() == 0
-    pace_on(monkeypatch)
-    assert push_pace.stock_interval_seconds() == push_pace.SCAN_PACE_SECONDS == 300
-    assert push_pace.followup_interval_seconds() == 300
-    # A read that fails is off, like every other switch.
-    monkeypatch.setattr(reliability_experiments, '_everyone', lambda name: 1 / 0)
-    assert push_pace.stock_interval_seconds() == 0
-
-
-def test_the_follow_up_setting_keeps_its_meaning_where_it_is_set(monkeypatch):
-    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', '60')
-    assert push_pace.followup_interval_seconds() == 60 and push_pace.stock_interval_seconds() == 0
-    pace_on(monkeypatch)
-    assert push_pace.followup_interval_seconds() == 60 and push_pace.stock_interval_seconds() == 300
-
-
-@pytest.mark.parametrize('explicit', ['0', '0.0', 'not-a-number', '901'])
-def test_an_explicit_zero_for_the_follow_up_setting_wins_over_the_rule(monkeypatch, explicit):
-    """The setting's own rollback ("set it to 0") must still read every pass with the rule on; a set value
-    that does not parse reads as 0, as it always has."""
-    pace_on(monkeypatch)
-    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', explicit)
-    assert push_pace.followup_interval_seconds() == 0
-    assert push_pace.stock_interval_seconds() == 300  # the sweep has no setting: the rule alone
-    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', ' ')
-    assert push_pace.followup_interval_seconds() == 300  # blank is unset
-
-
-def test_the_local_override_switches_the_pace_too(monkeypatch):
-    monkeypatch.setenv(reliability_experiments.ENV, PACE)
-    assert push_pace.stock_interval_seconds() == 300
-    monkeypatch.setenv(reliability_experiments.ENV, WAKE)
-    assert push_pace.stock_interval_seconds() == 0
-
-
-# --- the interval on the rule's payload ---------------------------------------------------------
-
-
-def interval(seconds):
-    return '{"interval_seconds": %s}' % seconds
+def test_both_scans_are_paced_at_900_s():
+    assert push_pace.stock_interval_seconds() == push_pace.followup_interval_seconds() == 900
 
 
 @pytest.mark.parametrize(
-    'payload, seconds',
-    [
-        (None, 300),
-        (interval(120), 120),
-        (interval(10), 10),
-        (interval(900), 900),
-        (interval(120.5), 120.5),
-        ('{"interval_seconds": 60, "note": "first step"}', 60),
-        # Outside the bounds, or not a number at all: the default, never 0 and never longer.
-        (interval(9.9), 300),
-        (interval(901), 300),
-        (interval(0), 300),
-        (interval(-120), 300),
-        (interval('"120"'), 300),
-        (interval('true'), 300),
-        (interval('null'), 300),
-        (interval('NaN'), 300),
-        (interval('Infinity'), 300),
-        (interval('1e400'), 300),
-        ('{}', 300),
-        ('120', 300),
-        ('[120]', 300),
-        ('"120"', 300),
-        ('not json', 300),
-        ('{"interval": 120}', 300),
-    ],
+    'value, seconds',
+    [('60', 60), ('0', 0), ('0.0', 0), ('not-a-number', 0), ('901', 0), (' ', 900)],
 )
-def test_the_rule_payload_carries_the_interval_within_its_bounds(monkeypatch, payload, seconds):
-    assert (push_pace.SCAN_PACE_MIN_SECONDS, push_pace.SCAN_PACE_MAX_SECONDS) == (10, 900)
-    pace_on(monkeypatch, payload)
-    assert push_pace.stock_interval_seconds() == seconds
+def test_the_follow_up_setting_wins_where_it_is_set(monkeypatch, value, seconds):
+    """An explicit 0 still reads every pass; a set value that does not parse reads as 0, as it always
+    has; blank is unset. The sweep has no setting."""
+    monkeypatch.setenv(FOLLOWUP_INTERVAL, value)
     assert push_pace.followup_interval_seconds() == seconds
-
-
-@pytest.mark.parametrize(
-    'payload',
-    ['{"interval_seconds": ' + '9' * 400 + '}', '[' * 100_000, '{"interval_seconds": {"deep": [1, 2, 3]}}'],
-    ids=['a number too large to compare', 'nested past the parser', 'an object for a number'],
-)
-def test_no_payload_text_can_raise_into_the_scan_that_asks(monkeypatch, payload):
-    pace_on(monkeypatch, payload)
-    assert push_pace.stock_interval_seconds() == 300 and push_pace.followup_interval_seconds() == 300
-
-
-def test_a_payload_changes_nothing_while_the_rule_is_off(monkeypatch):
-    monkeypatch.setattr(reliability_experiments, '_everyone', lambda name: False)
-    monkeypatch.setattr(reliability_experiments, '_everyone_payload', lambda name: interval(120))
-    assert push_pace.stock_interval_seconds() == 0 and push_pace.followup_interval_seconds() == 0
-
-
-def test_the_follow_up_setting_still_wins_over_a_payload(monkeypatch):
-    pace_on(monkeypatch, interval(120))
-    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', '60')
-    assert push_pace.followup_interval_seconds() == 60 and push_pace.stock_interval_seconds() == 120
-    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS', '0')
-    assert push_pace.followup_interval_seconds() == 0 and push_pace.stock_interval_seconds() == 120
-
-
-def test_a_payload_read_that_fails_keeps_the_default(monkeypatch):
-    pace_on(monkeypatch)
-    monkeypatch.setattr(reliability_experiments, '_everyone_payload', lambda name: 1 / 0)
-    assert push_pace.stock_interval_seconds() == 300
-
-
-def test_the_local_override_paces_at_the_default(monkeypatch):
-    monkeypatch.setenv(reliability_experiments.ENV, PACE)
-    assert push_pace.stock_interval_seconds() == 300
-    # Also where a flag store with a payload is reachable: the override never takes it.
-    monkeypatch.setattr(reliability_experiments, '_everyone_payload', lambda name: interval(120))
-    assert push_pace.stock_interval_seconds() == 300
-    monkeypatch.setenv(reliability_experiments.ENV, 'all')
-    assert push_pace.stock_interval_seconds() == 300
-
-
-def test_the_sweep_is_paced_at_the_payloads_interval(monkeypatch):
-    pace_on(monkeypatch, interval(120))
-    rig = Rig(monkeypatch)
-    assert rig.sweep() == [NEWEST, MAIN, FINISH]
-    rig.clock += 119
-    assert rig.sweep() == [NEWEST]
-    rig.clock += 1
-    assert rig.sweep() == [NEWEST, MAIN, FINISH]
-    # The rule is edited while the process runs: the next pass already follows it.
-    pace_on(monkeypatch, interval(30))
-    rig.clock += 29
-    assert rig.sweep() == [NEWEST]
-    rig.clock += 1
-    assert rig.sweep() == [NEWEST, MAIN, FINISH]
-
-
-def test_a_payload_is_reported_once_per_edit_and_never_echoed(monkeypatch, caplog):
-    caplog.set_level(logging.INFO, logger=push_pace.__name__)
-    pace_on(monkeypatch, interval(120))
-    for _ in range(3):
-        push_pace.stock_interval_seconds()
-    pace_on(monkeypatch, '{"interval_seconds": 5, "secret": "do-not-log"}')
-    for _ in range(3):
-        push_pace.stock_interval_seconds()
-    pace_on(monkeypatch, interval(120.5))
-    push_pace.stock_interval_seconds()
-    # The payload is taken off the rule: the return to the default is reported like an edit.
-    pace_on(monkeypatch)
-    for _ in range(3):
-        assert push_pace.stock_interval_seconds() == 300
-    lines = [(record.levelno, record.getMessage()) for record in caplog.records]
-    assert lines == [
-        (logging.INFO, 'event=batch_scan_pace outcome=payload interval_seconds=120'),
-        (logging.WARNING, 'event=batch_scan_pace outcome=payload_ignored interval_seconds=300'),
-        (logging.INFO, 'event=batch_scan_pace outcome=payload interval_seconds=120.5'),
-        (logging.INFO, 'event=batch_scan_pace outcome=default interval_seconds=300'),
-    ]
-
-
-def test_a_process_that_never_saw_a_payload_reports_nothing(monkeypatch, caplog):
-    caplog.set_level(logging.INFO, logger=push_pace.__name__)
-    pace_on(monkeypatch)
-    for _ in range(3):
-        push_pace.stock_interval_seconds()
-    assert caplog.records == []
+    assert push_pace.stock_interval_seconds() == 900
 
 
 # --- which read found a row the sweep wrote -----------------------------------------------------
@@ -462,7 +278,7 @@ class Written(list):
 
     def append(self, segment):
         super().append(segment)
-        commit_to_text.observe({'committed_at': NOW - 1.0}, {}, 'owner', NOW)
+        commit_to_text.observe({'committed_at': NOW - 1.0}, {}, NOW)
 
 
 def test_the_sweep_names_the_read_that_found_each_row_it_writes(monkeypatch):
@@ -503,7 +319,6 @@ def test_rows_the_sweep_writes_walking_an_owners_chain_keep_the_read_and_are_mar
 
 
 def test_a_paced_pass_writes_only_rows_the_newest_read_found(monkeypatch):
-    pace_on(monkeypatch)
     rig = Rig(monkeypatch, old_pending=0, old_persisted=0)
     rig.log.persist_order = Written()
     rig.sweep()
@@ -527,7 +342,7 @@ def test_a_page_read_without_pagination_forgets_the_last_newest_rows(monkeypatch
 
 def test_a_write_is_counted_only_inside_a_sweep_and_the_label_ends_with_it():
     before = sweep_writes()
-    row = ({'committed_at': NOW - 1.0}, {}, 'owner', NOW)
+    row = ({'committed_at': NOW - 1.0}, {}, NOW)
     commit_to_text.found_by('main')  # outside any walk: nothing is on path sweep
     commit_to_text.observe(*row)
     with commit_to_text.walk_origin('drain'):

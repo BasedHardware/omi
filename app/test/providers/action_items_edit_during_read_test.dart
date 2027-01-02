@@ -7,6 +7,8 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/schema.dart';
 import 'package:omi/providers/action_items_provider.dart';
 
+import '../helpers/fake_time.dart';
+
 /// What the person does to a task while a list read is in flight, or while the server is away, stays.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -88,7 +90,7 @@ void main() {
     });
   });
 
-  test('an order the server did not take survives a refresh and is sent again', () async {
+  testFakeTime('an order the server did not take survives a refresh and is sent again', () async {
     final p = provider();
     await p.ensureLoaded();
     batchSucceeds = false;
@@ -112,7 +114,7 @@ void main() {
     ]);
   });
 
-  test('an order saved during a list read is not undone by it', () async {
+  testFakeTime('an order saved during a list read is not undone by it', () async {
     final p = provider();
     await p.ensureLoaded();
     hold = true;
@@ -127,7 +129,7 @@ void main() {
     expect(row(p, 'a').sortOrder, 2000);
   });
 
-  test('more than 500 moved tasks go in batches the server accepts', () async {
+  testFakeTime('more than 500 moved tasks go in batches the server accepts', () async {
     final p = provider();
     await p.ensureLoaded();
     p.batchUpdateSortOrders({for (var i = 0; i < 501; i++) 'task-$i': i});
@@ -135,7 +137,7 @@ void main() {
     expect(batches.map((b) => b.length), [500, 1]);
   });
 
-  test('the order saved by an old version is dropped only once the server has it', () async {
+  testFakeTime('the order saved by an old version is dropped only once the server has it', () async {
     batchSucceeds = false;
     SharedPreferencesUtil().taskCategoryOrder = {
       'today': ['b', 'a']

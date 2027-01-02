@@ -154,3 +154,60 @@ func TestCreateOnly(t *testing.T) {
 		t.Fatal(f.rows)
 	}
 }
+
+func TestPublishReplacesOnlyAnIncompletePair(t *testing.T) {
+	ctx := t.Context()
+	short := []pb.Span{{File: "a", Length: 1}}
+	full := []pb.Span{{File: "a", Length: 1}, {File: "b", Wall: 5, Offset: 1, Length: 1}}
+	j, err := parse(task(t, v2, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := pb.Plan{Parts: []pb.Part{{File: doc{"id": "a"}}, {File: doc{"id": "b"}, Wall: 5}}}
+	b := &build{job: j, destination: "test", artifact: "hash", fingerprint: "hash", plan: plan}
+	c := apitest.CallForTest(t, "")
+	allow := func(apix.Call) error { return nil }
+	for _, orphan := range []bool{false, true} {
+		f := &bucket{rows: map[string]blob{}, t: t}
+		server := httptest.NewServer(f)
+		defer server.Close()
+		client, err := gcs.NewService(ctx, option.WithEndpoint(server.URL+"/"), option.WithHTTPClient(server.Client()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		o := objects{client.Objects}
+		raw, err := encodeSpans(short)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.next = 2
+		f.rows[b.key()+".manifest.json"] = blob{1, raw}
+		if !orphan {
+			f.rows[b.key()] = blob{2, []byte("short")}
+		}
+		// Interrupt before the manifest write. The pair must stay uncertified.
+		calls := 0
+		err = o.publish(ctx, c, b, []byte("full"), full, func(apix.Call) error {
+			if calls++; calls > 2 {
+				return errRetry
+			}
+			return nil
+		})
+		spans, _, readErr := o.cached(ctx, b)
+		if !errors.Is(err, errRetry) || readErr != nil || plan.Covers(spans) || string(f.rows[b.key()].data) != "full" {
+			t.Fatalf("interrupted replace = %v, spans %v, read %v", err, spans, readErr)
+		}
+		if err = o.publish(ctx, c, b, []byte("full"), full, allow); err != nil {
+			t.Fatal(err)
+		}
+		if spans, found, readErr := o.cached(ctx, b); readErr != nil || !found || !slices.Equal(spans, full) {
+			t.Fatal(spans, found, readErr)
+		}
+		// A complete rival with other bounds is never overwritten.
+		rival := slices.Clone(full)
+		rival[1].Length = 2
+		if err = o.publish(ctx, c, b, []byte("rival"), rival, allow); !errors.Is(err, errRetry) || string(f.rows[b.key()].data) != "full" {
+			t.Fatal("overwrote a complete file", err)
+		}
+	}
+}

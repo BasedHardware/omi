@@ -15,6 +15,7 @@ import (
 // SCA-10803 over the wire: the edge finds the held A+B chunk, then sends B as
 // an upload with no audio that covers it. Its receipt follows A+B.
 func TestSessionRepeatAdmitsAnUploadOfOnlyHeldAudio(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	store, privacy, pool, q := openSessionHTTPTestStores(t)
 	edge := sessionHTTP{queue: q, store: store, intake: session.Intake{Queue: q, Store: store, Objects: &memoryObjects{}},

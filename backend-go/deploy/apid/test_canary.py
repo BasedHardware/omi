@@ -237,6 +237,20 @@ def test_apid_install_pins_weight_zero_after_prod_values():
     assert f'[[ "$ready" == {replicas}/{replicas} ]]' in job
     assert "RELEASE: prod-omi-apid" in job and "NAMESPACE: prod-omi-backend" in job
 
+
+def test_apid_install_and_rollback_guard_use_candidate_route_dumps():
+    workflow = yaml.safe_load((HERE.parents[2] / ".github/workflows/gcp_backend.yml").read_text())
+    steps = workflow["jobs"]["apid-helm"]["steps"]
+    guard, = [s for s in steps if s.get("name") == "Refuse a release that would drop a routed unit"]
+    assert "if" not in guard
+    script = guard["run"]
+    assert script.index('get manifest "$RELEASE" --revision') < script.index('apid_image="$(python3 - "$RUNNER_TEMP/apid.yaml"')
+    assert '--entrypoint /apid "$apid_image" --dump-routes --mode=all > "$RUNNER_TEMP/go.json"' in script
+    assert 'OMI_ROLE=all backend/scripts/openapi_runner.sh "$GITHUB_WORKSPACE/backend-go/tools/routeburndown/python_routes.py" > "$RUNNER_TEMP/python.json"' in script
+    command = script.split('wave_plan.py" guard ', 1)[1].split(')"', 1)[0]
+    assert '--apid "$RUNNER_TEMP/go.json" --python "$RUNNER_TEMP/python.json"' in command
+
+
 # --- URL-map plan ----------------------------------------------------------------------------
 
 def snapshot(*rules, default=canary.INCUMBENT):

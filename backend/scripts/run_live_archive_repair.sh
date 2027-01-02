@@ -7,10 +7,15 @@ job=backend-sync-live-archive
 scope=(--project=based-hardware --region=us-central1 --quiet)
 case "$1" in
   find) [[ $# == 5 && $2 == --since && $3 =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ && $4 == --max-reads && $5 =~ ^[0-9]+$ ]] ;;
-  plan|apply|settle|undo|purge)
+  plan|apply|retry-summaries|settle|undo|purge)
     args=("$1")
     shift
-    [[ $1 == --pick ]]
+    if [[ ${1:-} == --reapply-undone ]]; then
+      [[ ${args[0]} == plan || ${args[0]} == apply ]]
+      args+=(--reapply-undone)
+      shift
+    fi
+    [[ ${1:-} == --pick ]]
     while [[ ${1:-} == --pick ]]; do
       [[ $2 =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z:[0-9a-f]{16}$ ]]
       # gcloud rejects repeated elements in its comma-separated --args list.

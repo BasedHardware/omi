@@ -28,7 +28,9 @@ def cards(
     budget: ListReadBudget | None = None,
     firestore_client: Any = None,
     checked: bool = True,
+    preserve_owner_title: bool = False,
     allow_all_unreadable: bool = False,
+    require_sources: bool = False,
     listed_sources: dict | None = None,
     unreadable: set[str] | None = None,
 ) -> list[dict[str, Any]]:
@@ -48,7 +50,7 @@ def cards(
                 view
                 for row in rows
                 if media_disclosure.is_visible(uid, row.get('id'), row, marked=False, anchors=anchors)
-                and (view := single(uid, row, budget=budget)) is not None
+                and (view := single(uid, row, budget=budget, preserve_owner_title=preserve_owner_title)) is not None
             ]
         views = media_disclosure.visible_cards(
             uid,
@@ -57,6 +59,8 @@ def cards(
             allow_claimed_sources=True,
             budget=budget,
             for_search=True,
+            require_sources=require_sources or preserve_owner_title,
+            allow_partial=preserve_owner_title,
             firestore_client=firestore_client,
             unreadable=unreadable,
             listed_sources=listed_sources,
@@ -64,7 +68,16 @@ def cards(
         )
         if unreadable and not views and checked and not allow_all_unreadable:
             raise media_disclosure.CardUnreadable
-        return [evidence(view) for view in views]
+        titles = {
+            row['id']: (row.get('structured') or {}).get('title', '')
+            for row in rows
+            if preserve_owner_title and row.get('is_locked')
+        }
+        result = [evidence(view) for view in views]
+        for view in result:
+            if view.get('is_locked') and view.get('id') in titles:
+                view['structured']['title'] = titles[view['id']]
+        return result
     except (media_disclosure.CardUnreadable, *media_disclosure.READ_ERRORS) as exc:
         raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
 
@@ -89,23 +102,33 @@ def recovery_candidates(
     return views
 
 
-def single(uid, row, *, budget=None):
+def single(uid, row, *, budget=None, preserve_owner_title=False):
     if row.get('is_locked'):
-        return media_disclosure.locked_search_view(row)
+        view = media_disclosure.locked_search_view(row)
+        if preserve_owner_title:
+            view['structured']['title'] = (row.get('structured') or {}).get('title', '')
+        return view
     card = media_disclosure.read_card(
         uid, row['id'], row, owner=True, allow_claimed_sources=True, budget=budget, for_search=True
     )
     return evidence(card.view)
 
 
-def whole(uid, cid, row, *, firestore_client=None, allow_locked=False):
+def whole(uid, cid, row, *, firestore_client=None, allow_locked=False, require_sources=False):
     """Writers must never build a derivative from a reduced or uncertain view."""
     if not row or row.get('recording') or (row.get('is_locked') and not allow_locked) or row.get('processing_deferred'):
         return False
     if not media_disclosure.is_visible(uid, cid, row, marked=False):
         return False
     card = media_disclosure.read_card(
-        uid, cid, row, owner=True, for_notes=True, for_search=True, firestore_client=firestore_client
+        uid,
+        cid,
+        row,
+        owner=True,
+        for_notes=True,
+        for_search=True,
+        firestore_client=firestore_client,
+        require_sources=require_sources,
     )
     return card.view is row and not card.cut and not card.holds_deleted and not card.releasing
 

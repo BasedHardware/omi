@@ -69,6 +69,7 @@ from models.client_processing import PROJECTION_FAMILY_FIELDS
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, python_owns_finalization
 from models.finalization_owner import HandedBackNotes, NotesHandbackUnavailable, current_handback
 from models.conversation_enums import ConversationStatus
+from database.conversation_disclosure import WITHDRAWAL_FIELDS, withdrawn
 from models.pre_pairing_quarantine import PAIRING_READ_FIELDS, is_pre_pairing_quarantined
 from utils.conversations.media_disclosure import PAIRING_FIELDS, pairing_allows, read_card
 from models.conversation_photo import ConversationPhoto
@@ -963,12 +964,38 @@ def prepare_conversation_for_read(
     return SnapshotRow.projected(conversation_data, projected)
 
 
-def prepare_listed_conversation(data, uid, **options) -> Optional[Dict[str, Any]]:
+def prepare_listed_conversation(data, uid, *, verify_source=False, **options) -> Optional[Dict[str, Any]]:
     """Leave a card with an unreadable part out of the page, as one whose transcript object is gone.
 
     It must not fail the other cards, nor look like a conversation without speech.
     """
     try:
+        if verify_source:
+            if (
+                data.get('owner_uid', uid) != uid
+                or data.get('sync_merged_into')
+                or data.get('v3_claims_transferred_to')
+                or data.get('_v3_unreadable')
+                or data.get('_recovery_transcript_decoded') is False
+            ):
+                return None
+            # Verify once before display fallbacks can substitute silence for an unreadable transcript.
+            try:
+                lines = decode_transcript_segments_blob(
+                    uid,
+                    data.get('transcript_segments'),
+                    bool(data.get('transcript_segments_compressed')),
+                    require_decryption=True,
+                )
+            except (
+                TranscriptSegmentsDecodeError,
+                transcript_pointer.TranscriptBlobAbsent,
+                transcript_pointer.TranscriptShredded,
+            ):
+                return None
+            if not all(isinstance(line, dict) for line in lines):
+                return None
+            data = SnapshotRow.projected(data, {**data, 'transcript_segments': lines})
         return prepare_conversation_for_read(data, uid, **options)
     except transcript_pointer.MultipartTranscriptUnreadable as error:
         transcript_omissions.record(error)
@@ -2058,6 +2085,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
                 write_data['record_lane_owner'] = existing['record_lane_owner']
             else:
                 write_data.pop('record_lane_owner', None)
+            write_data.pop('record_seal_engine', None)  # Chosen once, at creation.
             # The partial coordinator alone owns this receipt, including its
             # internal barrier fields omitted by the public response model.
             if existing.get('record_audio_partial'):
@@ -2132,7 +2160,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
                 transaction.update(conversation_ref, privacy_neutral_update(stamped, existing))
             else:
                 transaction.set(conversation_ref, stamped, merge=True)
-            recording_facts.summary(transaction, user_ref, conversation_data['id'], ledger_stages)
+            recording_facts.summary(transaction, user_ref, conversation_data['id'], ledger_stages, existing)
             return
 
         if idle_automatic:
@@ -2325,8 +2353,8 @@ def persist_processing_result_with_lifecycle(
         evidence_refresh = write_data.pop('_notes_evidence_reprocess', False)
         # Capture-group membership has one writer (database.capture_groups).
         write_data.pop(CAPTURE_GROUP_FIELD, None)
-        # A result is a pre-pass snapshot; the v3 writers own these fields (stale pending stranded rows at writing).
-        for field in ('tile_state', 'v3_process_pending', 'summary_covers_through'):
+        # A result is a pre-pass snapshot; v3 writers, and creation for the seal engine, own these fields.
+        for field in ('tile_state', 'v3_process_pending', 'summary_covers_through', 'record_seal_engine'):
             write_data.pop(field, None)
         existing_snapshot = conversation_ref.get(transaction=transaction)
         source_revision = pipeline_ledger.source_revision(existing_snapshot)
@@ -2673,7 +2701,7 @@ def persist_processing_result_with_lifecycle(
             transaction.update(conversation_ref, privacy_neutral_update(write_data, existing))
         else:
             transaction.set(conversation_ref, write_data, merge=True)
-        recording_facts.summary(transaction, user_ref, conversation_data['id'], ledger_stages)
+        recording_facts.summary(transaction, user_ref, conversation_data['id'], ledger_stages, existing)
         if notes_refresh_state_write is not None:
             state_document, state_update = notes_refresh_state_write
             transaction.set(state_document, state_update)
@@ -3050,8 +3078,7 @@ def get_public_shared_conversation_bounded(
                 'claims',
                 'deleted_spans',
                 'send_blocked_spans',
-                'v3_audio_erased',
-                'v3_audio_purge_pending',
+                *WITHDRAWAL_FIELDS,
                 'v3_derived',
                 'record_lane_owner',
                 'sync_content_revision',
@@ -3377,6 +3404,8 @@ def get_conversations_without_photos(
                 'user_corrections_compressed',
                 'deleted',
                 'recording',
+                *WITHDRAWAL_FIELDS,
+                *PAIRING_FIELDS,
                 'claims',
                 'deleted_spans',
                 'send_blocked_spans',
@@ -3994,7 +4023,7 @@ def iter_all_conversations(
             row = doc.to_dict() or {}
             if on_read is not None:
                 metadata = {**row, 'id': doc.id}
-                if doc.id in deleted:
+                if doc.id in deleted or withdrawn(row):
                     on_read({**metadata, 'deleted': True})
                     continue
                 on_read(metadata)

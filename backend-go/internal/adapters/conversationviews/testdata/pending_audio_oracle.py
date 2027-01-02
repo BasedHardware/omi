@@ -40,11 +40,10 @@ def test_record_pending_audio(monkeypatch):
     monkeypatch.setattr(routes, '_get_valid_conversation_by_id', missing)
     monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: True)
     monkeypatch.setattr(routes, 'v3_intake_held_out', lambda uid: False)
-    monkeypatch.setattr(audio, 'enabled', lambda uid: name != 'disabled')
     monkeypatch.setattr(audio, 'card', partial(audio.card, now=now, read_units=units, read_windows=lambda *a, **kw: []))
     cases = {}
     with TestClient(app, headers={'X-App-Platform': 'ios'}) as client:
-        for name in ('present', 'step_off', 'absent', 'disabled', 'read_failure', 'other_owner', 'ordinary'):
+        for name in ('present', 'step_off', 'absent', 'read_failure', 'other_owner', 'ordinary'):
             monkeypatch.setenv('HOME_STEP_PROJECTION', 'off' if name == 'step_off' else 'on')
             cid = {'other_owner': audio.card_id('another-owner'), 'ordinary': 'ordinary'}.get(name, identifier)
             response = client.get(f'/v1/conversations/{cid}')

@@ -72,13 +72,9 @@ def deleted(strict):
 
 
 @pytest.mark.parametrize('key', ['builder', 'backfill-builder'])
-@pytest.mark.parametrize('written_rows_only', [False, True])
 @pytest.mark.parametrize('batch_reads', ['on', 'off'])
-def test_a_deleted_recording_makes_no_conversation_and_leaves_the_queue(
-    strict, monkeypatch, batch_reads, written_rows_only, key
-):
+def test_a_deleted_recording_makes_no_conversation_and_leaves_the_queue(strict, monkeypatch, batch_reads, key):
     monkeypatch.setenv('CONVERSATIONS_V3_BATCH_COMMIT_READS', batch_reads)
-    monkeypatch.setattr(store, 'experiment', lambda flag, uid: written_rows_only)
     strict.rows[R] = dict(RECORDING)
     strict.rows[MARKER] = {'client_session_id': 's'}
     counted = metrics.SET_ASIDE.labels('source_deleted', 'set_aside')._value
@@ -261,11 +257,9 @@ def test_a_rebuild_takes_in_what_the_old_conversation_had(deleted, unlinked, how
     assert deleted.rows.get(CARD, {'deleted': True})['deleted'] and policy.OWNER_DELETED not in deleted.rows[R]
 
 
-@pytest.mark.parametrize('written_only', [False, True])
 @pytest.mark.parametrize('batch_reads', ['on', 'off'])
-def test_deleted_copy_cannot_pass_deleted_source_to_rebuild(deleted, unlinked, monkeypatch, written_only, batch_reads):
+def test_deleted_copy_cannot_pass_deleted_source_to_rebuild(deleted, unlinked, monkeypatch, batch_reads):
     monkeypatch.setenv('CONVERSATIONS_V3_BATCH_COMMIT_READS', batch_reads)
-    monkeypatch.setattr(store, 'experiment', lambda flag, uid: written_only)
     deleted.rows[CARD] = card(backfilled=True)
     deleted.rows[MARKER[:-1] + ('c',)] = {'client_session_id': 's'}
     with pytest.raises(Conflict, match='^target_deleted$'):

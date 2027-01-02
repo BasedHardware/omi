@@ -46,6 +46,9 @@ from utils.executors import (
 )
 from utils.webhook_delivery import DeliveryBlocked, DeliveryCheckUnavailable, check_delivery
 from utils.http_client import (
+    WEBHOOK_BODY_CAP,
+    ResponseTooLarge,
+    send_bounded,
     UnsafeWebhookURLError,
     get_pinned_delivery_client,
     get_webhook_semaphore,
@@ -152,6 +155,8 @@ from utils.apps import (
     reviews_for_viewer,
     add_tester,
     is_tester,
+    can_tester_access_app,
+    disabled_app_install_detail,
     add_app_access_for_tester,
     remove_app_access_for_tester,
     upsert_app_payment_link,
@@ -2695,6 +2700,13 @@ async def mcp_oauth_callback(code: str, state: str):
     await run_blocking(db_executor, invalidate_approved_apps_cache)
     await run_blocking(db_executor, invalidate_popular_apps_cache)
 
+    latest_app = await run_blocking(db_executor, get_app_by_id_db, app_id) or app_data
+    disabled_record = latest_app if latest_app.get('disabled') else app_data
+    if disabled_record.get('disabled'):
+        app = _safe_app_from_dict(disabled_record)
+        detail = disabled_app_install_detail(app, uid) if app else 'This app is disabled.'
+        return HTMLResponse(f'<html><body><h1>App disabled</h1><p>{escape(detail)}</p></body></html>', status_code=400)
+
     # Auto-enable the app for the user
     await run_blocking(db_executor, enable_app, uid, app_id, access=requested_access(app_data))
 
@@ -2923,24 +2935,6 @@ def _setup_completed_from_response(res: httpx.Response) -> bool:
     return isinstance(payload, dict) and bool(payload.get('is_setup_completed', False))
 
 
-def _disabled_app_install_detail(app: App, uid: str) -> str:
-    """Explain a blocked install truthfully.
-
-    The previous copy claimed a live connectivity problem and that the developer
-    had been notified. Neither is checked here: `disabled` is a stored flag set
-    up to months earlier, and the notification went out then. Owners chased
-    their own healthy servers looking for a request that is never sent.
-    """
-    when = f' on {app.disabled_at[:10]}' if app.disabled_at else ''
-    if app.uid == uid:
-        cause = f' Last error: {app.disabled_error}.' if app.disabled_error else ''
-        return (
-            f'This app was automatically disabled{when} after its webhook endpoint failed for 72 hours.'
-            f'{cause} Fix the endpoint, then press Re-enable on the app page.'
-        )
-    return f'This app was disabled{when} because its endpoint stopped responding. Its developer has to re-enable it.'
-
-
 @router.post('/v1/apps/enable', response_model=AppMutationResponse)
 async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(auth.get_current_user_uid)):
     app = await run_blocking(db_executor, get_available_app_by_id, app_id, uid, fresh=True)
@@ -2950,9 +2944,9 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
         raise HTTPException(status_code=404, detail='App not found')
     if app.disabled:
         logger.warning('app_install_failure class=disabled')
-        raise HTTPException(status_code=400, detail=_disabled_app_install_detail(app, uid))
+        raise HTTPException(status_code=400, detail=disabled_app_install_detail(app, uid))
     if app.private is not None:
-        if app.private and app.uid != uid and not await run_blocking(db_executor, is_tester, uid):
+        if app.private and app.uid != uid and not await run_blocking(db_executor, can_tester_access_app, uid, app_id):
             logger.warning('app_install_failure class=private_access')
             raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
     # Check payment status
@@ -3003,8 +2997,11 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
                 try:
                     async with get_webhook_semaphore():
                         await check_delivery(uid, event_type='app_setup')
-                        res = await client.get(
+                        res = await send_bounded(
+                            client,
+                            'GET',
                             pinned_url,
+                            max_bytes=WEBHOOK_BODY_CAP,
                             headers=pin_kwargs['headers'],
                             extensions=pin_kwargs['extensions'],
                             follow_redirects=False,
@@ -3014,6 +3011,9 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
                     raise HTTPException(
                         status_code=503, detail='App setup is temporarily unavailable. Please try again shortly.'
                     ) from None
+                except ResponseTooLarge:
+                    # A response arrived, but cannot establish completed setup.
+                    break
                 except (UnsafeWebhookURLError, httpx.InvalidURL):
                     # InvalidURL: a malformed developer URL that survived pinning (e.g. illegal
                     # characters in the path) must not 500 — it is an app misconfiguration,
@@ -3032,21 +3032,20 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
                         f'app setup probe: pinned address unreachable reason={type(exc).__name__}; '
                         'trying next resolved address'
                     )
-                    res = None
                     continue
-            if res is None:
+            else:
                 logger.warning('app_install_failure class=setup_unavailable')
                 raise HTTPException(
                     status_code=503,
                     detail='Unable to verify app setup. Try again, or contact the app developer if this continues.',
                 )
-            if res.status_code != 200:
+            if res is not None and res.status_code != 200:
                 logger.warning(f'app_install_failure class=setup_unavailable status={res.status_code}')
                 raise HTTPException(
                     status_code=503,
                     detail='Unable to verify app setup. Try again, or contact the app developer if this continues.',
                 )
-            if not _setup_completed_from_response(res):
+            if res is None or not _setup_completed_from_response(res):
                 logger.warning('app_install_failure class=setup_incomplete')
                 integration = app.external_integration
                 has_setup_ui = bool(
@@ -3063,7 +3062,10 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
                 )
 
     counted = bool(
-        app.approved and not app.private and app.uid != uid and not await run_blocking(db_executor, is_tester, uid)
+        app.approved
+        and not app.private
+        and app.uid != uid
+        and not await run_blocking(db_executor, can_tester_access_app, uid, app_id)
     )
     access = requested_access(app.model_dump(mode='json'))
     review = request.headers.get('X-App-Access-Review')

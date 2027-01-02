@@ -26,6 +26,12 @@ class _TestEnv implements EnvFields {
 /// never surface output that arrives afterwards. Transport is synthetic; no live provider.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('voice replies share the 180-second typed stream deadline', () {
+    expect(MessageProvider.voiceReplyBudget, const Duration(seconds: 180));
+    expect(MessageProvider.voiceReplyBudget, ApiClient.streamTotalTimeout);
+  });
+
   setUpAll(() async {
     Env.init(_TestEnv());
     SharedPreferences.setMockInitialValues({'deviceIdHash': 'synthetic-device'});

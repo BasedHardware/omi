@@ -124,6 +124,51 @@ void main() {
     });
   });
 
+  test('30 locked minutes of unchanged flag refreshes send no PostHog property writes', () async {
+    SharedPreferences.setMockInitialValues({});
+    final writes = <MethodCall>[];
+    const channel = MethodChannel('posthog_flutter');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'register' || call.method == 'unregister') writes.add(call);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    var now = DateTime.utc(2026, 12, 24);
+    var variant = 'a';
+    final adapter = PostHogAnalyticsAdapter(
+      apiKey: 'test',
+      clock: () => now,
+      exposedFlags: const {'arm', 'off', 'absent'},
+      omiFlags: () async => {
+        'arm': (enabled: true, variant: variant, payloadJson: null),
+        'off': (enabled: false, variant: null, payloadJson: null),
+      },
+    );
+    await adapter.init();
+    Future<void> refresh() async {
+      expect(await adapter.reloadFeatureFlags(), isTrue);
+      await adapter.deliver(eventName: 'Test', properties: {});
+    }
+
+    writes.clear();
+    await refresh();
+    expect(writes, hasLength(3));
+    writes.clear();
+    for (var tick = 0; tick < 3; tick++) {
+      now = now.add(const Duration(minutes: 10));
+      await refresh();
+    }
+    expect(writes, isEmpty);
+    variant = 'b';
+    await refresh();
+    expect(writes.single.arguments['value'], 'b');
+    writes.clear();
+    adapter.reset();
+    await refresh();
+    expect(writes.where((c) => c.method == 'register'), hasLength(2));
+  });
+
   test('failed refresh keeps same-account answers; successful empty refresh removes them', () async {
     Map<String, OmiFlag>? flags = {'k': (enabled: true, variant: null, payloadJson: null)};
     final adapter = PostHogAnalyticsAdapter(apiKey: 'test', omiFlags: () async => flags);

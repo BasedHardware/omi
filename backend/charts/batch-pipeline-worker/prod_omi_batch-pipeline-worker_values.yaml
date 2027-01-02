@@ -4,6 +4,7 @@ GO_RECORD_SEAL: "false"
 GO_RECORDING_SHADOW: "true"
 SYNC_PART_CUSTODY: "false"
 SYNC_PART_TRANSCRIBE: "false"
+SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT: "1"
 enabled: true
 firstWeekSummaryGuaranteeEnabled: false
 podLabels:
@@ -230,7 +231,7 @@ worker:
   ioConcurrency: 3
   shadowRecoveryApiUrl: "https://backend-integration-hhibjajaja-uc.a.run.app"
   # Same flag store as the serving roles (deploy/runtime_env/prod.overlay.yaml), so a
-  # commit_wake rule admits an owner on the worker and on the serving backend alike.
+  # per-owner rule admits an owner on the worker and on the serving backend alike.
   # No rule admits anyone until one is written; rollback of a rule is deactivating it.
   flagStoreProject: based-hardware
   flagStoreDatabase: omi-flags

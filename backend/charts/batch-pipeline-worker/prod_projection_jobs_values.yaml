@@ -4,6 +4,7 @@ GO_RECORD_SEAL: "false"
 GO_RECORDING_SHADOW: "true"
 SYNC_PART_CUSTODY: "false"
 SYNC_PART_TRANSCRIBE: "false"
+SYNC_PART_CUSTODY_SHADOW_SAMPLE_PCT: "1"
 # Scope this overlay to the projection jobs packet. The chart renderer is
 # filtered to jobs and monitoring before the operator receives manifests.
 autoscaling:

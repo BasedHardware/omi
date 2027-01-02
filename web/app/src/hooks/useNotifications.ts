@@ -33,7 +33,7 @@ const MAX_NOTIFICATIONS = 100;
 /**
  * Convert FCM payload to OmiNotification
  */
-function payloadToNotification(payload: MessagePayload): OmiNotification {
+export function payloadToNotification(payload: MessagePayload): OmiNotification {
   const data = payload.data || {};
   const notification = payload.notification || {};
 
@@ -41,7 +41,7 @@ function payloadToNotification(payload: MessagePayload): OmiNotification {
     id: data.notification_id || `notif-${Date.now()}`,
     type: (data.notification_type as NotificationType) || 'announcement',
     title: notification.title || data.title || 'Omi',
-    body: notification.body || data.body || '',
+    body: notification.body || data.body || data.text || data.description || '',
     timestamp: new Date().toISOString(),
     read: false,
     navigate_to: data.navigate_to,

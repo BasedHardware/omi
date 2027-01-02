@@ -70,8 +70,7 @@ def validate_listen_control_admission(text: str) -> list[str]:
     steps = re.split(r"(?m)^      - ", helm_job.partition("\n    steps:\n")[2])[1:]
     # Accept the same exact checkout action pin that the real-step inventory admits.
     if len(steps) >= 2:
-        steps[1] = re.sub(r'(?m)^        uses: actions/checkout@' + CHECKOUT_PIN + r'(?: # v7)?$',
-                          '        uses: actions/checkout@v7', steps[1])
+        steps[1] = normalize_checkout(steps[1])
     checkout = (
         "name: Checkout\n"
         "        uses: actions/checkout@v7\n"
@@ -188,7 +187,14 @@ def validate_gateway_break_glass_hatch(text: str) -> list[str]:
 
 # Closed recognition only: the rollout lead approved this exact checkout pin.
 CHECKOUT_PIN = "9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0"
-CHECKOUT_ACTIONS = {"actions/checkout@v7", "actions/checkout@" + CHECKOUT_PIN}
+# The commit `v7` resolves to, which privileged jobs must name (check_action_pins.py).
+CHECKOUT_V7 = "3d3c42e5aac5ba805825da76410c181273ba90b1"
+CHECKOUT_ACTIONS = {"actions/checkout@v7", "actions/checkout@" + CHECKOUT_PIN, "actions/checkout@" + CHECKOUT_V7}
+
+
+def normalize_checkout(text: str) -> str:
+    """Spell every approved checkout pin as the alias the text guards below look for."""
+    return re.sub(rf'actions/checkout@(?:{CHECKOUT_PIN}|{CHECKOUT_V7})(?: # v7)?(?=\n|$)', 'actions/checkout@v7', text)
 
 
 @lru_cache(maxsize=8)
@@ -245,7 +251,7 @@ def checkout_inventory(text: str) -> tuple[str, int, bool]:
     checkouts = [step['uses'] for step in steps if re.search(r'(?:^|/)checkout(?:@|$)', step.get('uses', '').lower())]
     # Normalization is only for retained legacy text guards; counts and
     # exemptions below derive exclusively from actual YAML step mappings.
-    normalized = text.replace('actions/checkout@' + CHECKOUT_PIN, 'actions/checkout@v7')
+    normalized = normalize_checkout(text)
     return normalized, len(checkouts), any(value not in CHECKOUT_ACTIONS for value in checkouts)
 
 

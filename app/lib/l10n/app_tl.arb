@@ -1543,7 +1543,7 @@
     "@searchingForDevices": {
         "description": "Status text while scanning for Bluetooth devices"
     },
-    "devicesFoundNearby": "{count} {count, plural, =1{DEVICE} other{DEVICES}} NAHANAP SA MALAPIT",
+    "devicesFoundNearby": "May {count} {count, plural, =1{device} other{device}} sa malapit",
     "@devicesFoundNearby": {
         "placeholders": {
             "count": {
@@ -1551,7 +1551,7 @@
             }
         }
     },
-    "pairingSuccessful": "SUCCESSFUL NA PAIRING",
+    "pairingSuccessful": "Nakakonekta ka na!",
     "errorConnectingAppleWatch": "Error sa pag-konekta sa Apple Watch: {error}",
     "@errorConnectingAppleWatch": {
         "placeholders": {
@@ -1592,7 +1592,7 @@
     "@backgroundActivity": {
         "description": "Title for background activity permission"
     },
-    "backgroundActivityDesc": "Para patuloy na mag-record ang Omi kapag naka-off ang screen o lumipat ka ng app.",
+    "backgroundActivityDesc": "Maaaring magpatuloy ang Omi sa pag-record kahit naka-off ang screen mo o gumagamit ka ng ibang app.",
     "@backgroundActivityDesc": {
         "description": "Description for background activity permission"
     },
@@ -1731,7 +1731,7 @@
     "@enterYourName": {
         "description": "Hint text for name input field"
     },
-    "speakTranscribeSummarize": "Magsalita. Mag-transcribe. Bumuod.",
+    "speakTranscribeSummarize": "Ikaw ang magsasalita. Ang Omi ang magtatala.",
     "@speakTranscribeSummarize": {
         "description": "Tagline or slogan on the welcome/auth screen"
     },
@@ -1763,23 +1763,23 @@
     "@appleWatchSetup": {
         "description": "Title for Apple Watch setup page"
     },
-    "permissionRequestedExclaim": "Ang Pahintulot ay Hiniling!",
+    "permissionRequestedExclaim": "Bumalik sa Apple Watch mo",
     "@permissionRequestedExclaim": {
         "description": "Title when permission has been requested"
     },
-    "microphonePermission": "Microphone Permission",
+    "microphonePermission": "Pakinggan ka ng Omi",
     "@microphonePermission": {
         "description": "Title for microphone permission section"
     },
-    "permissionGrantedNow": "Ang pahintulot ay nabigyan na! Ngayon:\n\nBuksan ang Omi app sa iyong watch at tapin ang \"Continue\" sa ibaba",
+    "permissionGrantedNow": "Buksan ang Omi sa Apple Watch mo, tapos i-tap ang Magpatuloy dito.",
     "@permissionGrantedNow": {
         "description": "Instructions after permission is granted"
     },
-    "needMicrophonePermission": "Kailangan namin ng microphone permission.\n\n1. Tapin ang \"Grant Permission\"\n2. Payagan sa iyong iPhone\n3. Ang watch app ay magsasara\n4. Muling buksan at tapin ang \"Continue\"",
+    "needMicrophonePermission": "Kailangan ng Omi ng access sa microphone para ma-record nito ang mga pag-uusap. I-tap ang Magpatuloy, tapos piliin kung papayagan ang access sa iPhone mo. Kapag nagsara ang Omi sa watch mo, buksan ito muli.",
     "@needMicrophonePermission": {
         "description": "Instructions for granting microphone permission"
     },
-    "grantPermissionButton": "Bigyan ng Permission",
+    "grantPermissionButton": "Magpatuloy",
     "@grantPermissionButton": {
         "description": "Button to request permission"
     },
@@ -1787,7 +1787,7 @@
     "@needHelp": {
         "description": "Link to help dialog"
     },
-    "troubleshootingSteps": "Troubleshooting:\n\n1. Masiguro na ang Omi ay naka-install sa iyong watch\n2. Buksan ang Omi app sa iyong watch\n3. Hanapin ang permission popup\n4. Tapin ang \"Allow\" kapag hiniling\n5. Ang app sa iyong watch ay magsasara - buksan ito muli\n6. Bumalik at tapin ang \"Continue\" sa iyong iPhone",
+    "troubleshootingSteps": "I-install at buksan ang Omi sa watch mo. Payagan ang access sa microphone kung gusto mong mag-record. Kapag nagsara ang app, buksan ito ulit. Pagkatapos, i-tap ang Magpatuloy sa iPhone mo.",
     "@troubleshootingSteps": {
         "description": "Troubleshooting instructions for watch setup"
     },
@@ -1798,11 +1798,11 @@
     "@recordingStartedSuccessfully": {
         "description": "Success message"
     },
-    "permissionNotGrantedYet": "Ang pahintulot ay hindi pa nabigyan. Mangyaring masiguro na pinahintulutan mo ang microphone access at muling binuksan ang app sa iyong watch.",
+    "permissionNotGrantedYet": "Kailangan pa rin ng Omi ng access sa microphone. Tingnan ang mga setting mo, tapos buksan muli ang Omi sa watch mo.",
     "@permissionNotGrantedYet": {
         "description": "Error message when permission is missing"
     },
-    "errorRequestingPermission": "Error sa hinihiling ng pahintulot: {error}",
+    "errorRequestingPermission": "Hindi namin mahingi ang access sa microphone. Subukan ulit.",
     "@errorRequestingPermission": {
         "description": "Error message for permission request failure",
         "placeholders": {
@@ -1811,7 +1811,7 @@
             }
         }
     },
-    "errorStartingRecording": "Error sa pagsisimula ng recording: {error}",
+    "errorStartingRecording": "Hindi namin ma-check ang koneksyon ng Apple Watch mo. Subukan ulit.",
     "@errorStartingRecording": {
         "description": "Error message for recording start failure",
         "placeholders": {
@@ -1824,7 +1824,7 @@
     "@selectPrimaryLanguage": {
         "description": "Title for language selection dialog"
     },
-    "languageBenefits": "Ginagamit ng Omi ang wikang ito para sa transcription, buod, at alaala.",
+    "languageBenefits": "Itatala ng Omi ang mga sinasabi mo at gagawa ng mga buod at mga alaala sa wikang ito.",
     "@languageBenefits": {
         "description": "Explanation of why language selection matters"
     },
@@ -5829,7 +5829,7 @@
     "@iveInstalledAndOpenedTheApp": {
         "description": "Button text confirming user has installed and opened the app"
     },
-    "unableToOpenWatchApp": "Hindi maaaring buksan ang Apple Watch app. Mangyaring manu-manong buksan ang Watch app sa iyong Apple Watch at i-install ang Omi mula sa \"Available Apps\" section.",
+    "unableToOpenWatchApp": "Buksan ang Watch app sa iPhone mo. Hanapin ang Omi sa ilalim ng Available Apps at i-tap ang Install.",
     "@unableToOpenWatchApp": {
         "description": "Error message when Watch app cannot be opened automatically"
     },
@@ -5837,7 +5837,7 @@
     "@appleWatchConnectedSuccessfully": {
         "description": "Success message when Apple Watch connects"
     },
-    "appleWatchNotReachable": "Apple Watch ay hindi pa rin reachable. Mangyaring tiyakin na ang Omi app ay bukas sa iyong watch.",
+    "appleWatchNotReachable": "Hindi nakakonekta sa Apple Watch mo. Buksan ang Omi sa watch mo at subukan ulit.",
     "@appleWatchNotReachable": {
         "description": "Error message when Apple Watch is not reachable"
     },
@@ -10325,7 +10325,7 @@
     "deviceTutorial": "Paano Gamitin ang Omi",
     "deviceOnboardingAskQuestionTitle": "Magtanong sa Omi",
     "deviceOnboardingAskQuestionSubtitle": "Pindutin ang button nang isang beses, sabihin ang iyong tanong, pagkatapos ay pindutin muli kapag tapos na",
-    "deviceOnboardingProcessingQuestion": "Pinoproseso ang iyong tanong…",
+    "deviceOnboardingProcessingQuestion": "Nag-iisip…",
     "deviceOnboardingListening": "Nakikinig…",
     "deviceOnboardingTurnOffTitle": "Patayin",
     "deviceOnboardingTurnOnTitle": "Buksan",
@@ -10339,7 +10339,7 @@
     "deviceRecordingAfterSetup": "Pagkatapos ng setup, pindutin nang dalawang beses ang button ng Omi para mag-record.",
     "deviceRecordingAutomatic": "Laging naka-on",
     "deviceRecordingAutomaticHint": "Awtomatikong nagre-record ang Omi.",
-    "deviceRecordingChoiceFailed": "Hindi makumpirma ang status ng pag-record. Tingnan ang koneksyon at subukan ulit.",
+    "deviceRecordingChoiceFailed": "Hindi namin makumpirma kung nagma-record ang Omi. Suriin ang koneksyon mo at subukan ulit.",
     "deviceRecordingChoiceTitle": "Kailan magre-record ang Omi?",
     "deviceRecordingOnDemand": "Kapag kailangan",
     "deviceRecordingOnDemandHint": "Kapag nakakonekta ang telepono, pindutin nang dalawang beses ang button ng Omi para simulan o i-pause ang pag-record.",
@@ -11091,7 +11091,7 @@
     "speakerLabelEarlierMatches": "{count, plural, =1{Nakita sa 1 naunang usapan} other{Nakita sa {count} naunang usapan}}",
     "speakerLabelText": "{part, select, likely{Posible} soundsLike{Parang si {name}} notPerson{Hindi si {name}} alsoTitle{Si {name} rin ba ito?} alsoBody{Nahanap ni Omi ang parehong boses sa mga naunang usapan.} confirmed{Kinumpirma mo ang label na ito} other{Suriin}}",
     "speakerLabelTalkTime": "{duration} ng boses na ito",
-    "findDeviceNoneTitle": "Walang Nahanap na Omi",
+    "findDeviceNoneTitle": "Hindi namin mahanap ang Omi mo",
     "findDeviceNoneMessage": "I-on ito at hawakan malapit sa iyong telepono.",
     "startupFailedDetails": "Mga Detalye",
     "couldNotLoadApiKeys": "Hindi ma-load ang mga API key.",
@@ -11409,7 +11409,7 @@
     "pairingBluetoothPermission": "Allow Bluetooth access for Omi in Settings, then try again.",
     "pairingNearbyPermission": "Allow Nearby devices access for Omi in Settings, then try again.",
     "pairingLocationPermission": "Allow location access for Omi in Settings so this phone can find your device, then try again.",
-    "pairingNotFoundOrDropped": "Couldn't reach your Omi. Make sure it's charged, close to your phone, and its light is blinking, then try again.",
+    "pairingNotFoundOrDropped": "Tiyaking may charge ang Omi mo at pula ang ilaw nito. Hawakan ito malapit sa telepono mo at subukan ulit.",
     "pairingBondRecovery": "Forget Omi in your phone’s Bluetooth settings, then try pairing again.",
     "pairingHowTo": "How to pair",
     "firstCaptureWatchInstructions": "Open Omi on your Apple Watch and tap Record. Allow microphone access if asked. Your capture will sync to Omi on this phone.",
@@ -12301,7 +12301,7 @@
     "pairingClosedCheckLight": "Walang ilaw? Pindutin nang isang beses ang button para buksan ito.",
     "pairingClosedCheckCharge": "Wala pa ring ilaw? I-charge ito nang ilang minuto.",
     "pairingClosedCheckNear": "Ilapit ang iyong device sa telepono, pagkatapos ay subukan muli.",
-    "pairingPickerClosed": "Isinara ang window ng pagpapares.",
+    "pairingPickerClosed": "Walang napiling device.",
     "syncCardNoNewRecordings": "Walang bagong recording na isi-sync",
     "localAudioKeepRecentConfirmTitle": "Huling 7 araw lang ang itago?",
     "pairingSetupFailed": "Hindi natapos ang setup. Ilapit ang device mo sa phone at subukan ulit.",
@@ -12334,7 +12334,7 @@
     "speakerClipStop": "Ihinto ang clip",
     "localAudioKeepAlwaysSubtitle": "Nananatili sa phone na ito ang bawat recording.",
     "firstMemoryTranscriptPlaceholder": "Lalabas dito ang mga sinasabi mo habang nagsasalita ka.",
-    "pairingPickerUnavailable": "Hindi mabuksan ang window ng pagpapares. Subukan ulit pagkalipas ng ilang sandali.",
+    "pairingPickerUnavailable": "Hindi namin nasimulan ang pagkonekta. Subukan ulit mamaya.",
     "pairingLookingForDevice": "Hinahanap ang device mo…",
     "localAudioKeepRecentConfirmAction": "Alisin ang lumang audio",
     "firstMemoryMicrophoneNeeded": "Kailangan ng Omi ang mikropono mo para marinig ka.",
@@ -12362,7 +12362,7 @@
     "pairingWakeStepClose": "Ilagay ito sa tabi ng iyong telepono, pagkatapos ay i-tap ang Magpatuloy.",
     "pairingChooseDifferentDevice": "Pumili ng ibang device",
     "pairingStillConnecting": "Kumokonekta pa rin… Tiyaking pula ang ilaw nito at nasa tabi mismo ito ng iyong telepono.",
-    "pairingSwitchingDevice": "Ihihinto ang device na ito…",
+    "pairingSwitchingDevice": "Tinatapos ang koneksyong ito…",
     "pairingHelpTitle": "Tulong sa pagpapares",
     "pairingHelpLightTitle": "Kahulugan ng ilaw",
     "pairingHelpLightRed": "Pula: naka-on at handa nang ipares",
@@ -12415,7 +12415,7 @@
     "pairingRemoveDevice": "Alisin sa Omi",
     "pairingRemoveDeviceFailed": "Hindi maalis ang device na ito. Subukan ulit, o alisin ito sa Mga Setting > Omi > Mga Accessory.",
     "pairingPairNewDevice": "Magpares ng Bagong Device",
-    "pairingNewDeviceHint": "Ang mga device na naka-set up na sa teleponong ito ay nakalista sa itaas at hindi lalabas kapag magpa-pair ka ng bago. Wala sa listahan? I-on ito, hawakan nang malapit sa iyong telepono, tapos i-pair.",
+    "pairingNewDeviceHint": "Nakakonekta na dati? Piliin ito sa itaas. Para sa bagong device, i-on ito at hawakan malapit sa telepono mo.",
     "voiceSetupTitle": "Turuan si Omi na kumilala ng mga boses",
     "voiceSetupProgress": "{done}/{total} tapos na",
     "voiceSetupReadyTitle": "Naka-on ang pagkilala sa boses",
@@ -12912,11 +12912,11 @@
     "freshSamplePlace": "Kape kasama si Sam",
     "freshSamplePlaceDetail": "Downtown · 10:30 AM",
     "freshNotificationsOffTitle": "Naka-off ang mga notipikasyon",
-    "freshNotificationsOffBody": "Hindi mo malalaman kapag handa na ang buod o gawain.",
+    "freshNotificationsOffBody": "Hindi ka makakatanggap ng abiso kapag handa na ang mga buod o gawain.",
     "freshLocationOffTitle": "Naka-off ang lokasyon",
     "freshLocationOffBody": "Hindi makikita kung saan naganap ang mga usapan mo.",
     "freshTurnOnInSettings": "I-on sa Settings",
-    "freshContinueWithout": "Magpatuloy nang wala ito",
+    "freshContinueWithout": "Magpatuloy pa rin",
     "freshMoreLanguages": "Iba pang wika",
     "freshRedLightReady": "Ang pulang ilaw ay nangangahulugang handa na itong ikonekta.",
     "freshKickerTour": "Tour",
@@ -12930,9 +12930,9 @@
     "freshVoiceHeadphonesDetail": "Pribado, ikaw lang ang makakarinig",
     "freshVoiceAlwaysDetail": "Speaker ng telepono kapag walang headphones",
     "freshKickerPower": "Pag-on at pag-off",
-    "freshTurnOffTitle": "Alamin natin kung paano i-off ang Omi mo",
+    "freshTurnOffTitle": "I-off ang Omi mo",
     "freshTurnOffDetail": "Mamamatay ang ilaw at mag-o-off ang Omi",
-    "freshTurnOnTitle": "Alamin natin kung paano i-on ang Omi mo",
+    "freshTurnOnTitle": "I-on muli ang Omi mo",
     "freshTurnOnPress": "Pindutin ang button nang isang beses",
     "freshTurnOnDetail": "Magva-vibrate ang Omi at magre-record ulit",
     "freshLightBlue": "Asul",
@@ -13043,5 +13043,7 @@
     "pairingLocationSettings": "Sa Mga Setting, i-tap ang Permissions at payagan ang Location para sa Omi habang ginagamit ang app.",
     "pairingBluetoothOffTitle": "I-on ang Bluetooth",
     "pairingBluetoothWaitingTitle": "Naghihintay sa Bluetooth",
-    "pairingBluetoothUnavailableTitle": "Hindi available ang Bluetooth"
+    "pairingBluetoothUnavailableTitle": "Hindi available ang Bluetooth",
+    "setupGetOmiDevice": "Kumuha ng Omi",
+    "pairingErrorTryAgain": "Hindi nakakonekta. Subukan natin ulit."
 }

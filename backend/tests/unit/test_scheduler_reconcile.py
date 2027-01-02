@@ -160,12 +160,12 @@ def test_manifest_declares_both_projects_and_frame_retention_jobs_without_retire
         "conversations-v3-parts-sweep",
     }
     sweep = prod_jobs["conversations-v3-sweep"]
-    assert sweep["state"] == "ENABLED"
+    assert sweep["state"] == "PAUSED"
     assert prod_jobs["conversations-v3-parts-sweep"] == {
         **sweep,
         "name": "conversations-v3-parts-sweep",
         "schedule": "8-28/5,38-58/5 * * * *",
-        "state": "PAUSED",
+        "state": "ENABLED",
         "attempt_deadline": "120s",
         "target": {**sweep["target"], "uri": sweep["target"]["uri"] + "-transcript-parts"},
     }

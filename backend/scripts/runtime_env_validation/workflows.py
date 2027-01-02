@@ -693,7 +693,7 @@ def _validate_firestore_readiness_workflow_contract(
     if 'secrets.GCP_CREDENTIALS' in serialized_readiness_job:
         errors.append(ValidationError(scope, 'Firestore readiness must not receive backend deployment credentials'))
     resolved_workflow_root = workflow_root or ROOT
-    checkout_steps = [step for step in parsed_steps if step.get('uses') == 'actions/checkout@v7']
+    checkout_steps = [step for step in parsed_steps if str(step.get('uses', '')).startswith('actions/checkout@')]
     admitted_readiness_ref = (
         '${{ steps.admitted_source.outputs.admitted_sha }}'
         if is_manual_deploy
@@ -702,7 +702,7 @@ def _validate_firestore_readiness_workflow_contract(
     admission_checkouts = [
         step
         for step in (_as_config_list(source_job.get('steps')) or [])
-        if isinstance(step, dict) and step.get('uses') == 'actions/checkout@v7'
+        if isinstance(step, dict) and str(step.get('uses', '')).startswith('actions/checkout@')
     ]
     admission_checkout_name = (
         'Checkout current main for source admission'
@@ -850,7 +850,7 @@ def _validate_firestore_readiness_composite(
         run = step.get('run')
         if isinstance(run, str) and has_direct_firestore_mutation(run):
             errors.append(ValidationError(scope, 'Firestore readiness composite must stay read-only (--check-only)'))
-    auth_steps = [step for step in parsed_steps if step.get('uses') == 'google-github-actions/auth@v3']
+    auth_steps = [step for step in parsed_steps if str(step.get('uses', '')).startswith('google-github-actions/auth@')]
     auth_with = _as_config_dict(auth_steps[0].get('with')) or {} if auth_steps else {}
     if (
         len(auth_steps) != 1
@@ -905,7 +905,9 @@ def _validate_firestore_readiness_composite(
         errors.append(ValidationError(scope, 'proposal validation must bind the failed gate path, target, and outcome'))
 
     upload_steps = [
-        (index, step) for index, step in enumerate(parsed_steps) if step.get('uses') == 'actions/upload-artifact@v7'
+        (index, step)
+        for index, step in enumerate(parsed_steps)
+        if str(step.get('uses', '')).startswith('actions/upload-artifact@')
     ]
     expected_upload_if = (
         "${{ failure() && steps.firestore_readiness.outcome == 'failure' "

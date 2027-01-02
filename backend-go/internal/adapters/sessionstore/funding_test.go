@@ -65,6 +65,7 @@ func ownerUsage(t *testing.T, s *Store) (seconds float64, calls int64) {
 // by the keyless dispatch check, and is not charged to the owner's platform
 // usage. Platform chunks in the same session keep today's hold and metering.
 func TestBYOKChunksBypassEntitlementHoldAndMetering(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	holdEntitlement(t, s, true)
@@ -129,6 +130,7 @@ func TestBYOKChunksBypassEntitlementHoldAndMetering(t *testing.T) {
 // TestBYOKVendorAndExpiredGrantsAreNotMetered covers the other two paths that
 // charge owner_usage: a vendor settlement and an abandoned paid reservation.
 func TestBYOKVendorAndExpiredGrantsAreNotMetered(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
@@ -177,6 +179,7 @@ func TestBYOKVendorAndExpiredGrantsAreNotMetered(t *testing.T) {
 }
 
 func TestParkedUploadReleasesOnlyOnChoice(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	if err := q.HoldCondition(ctx, "owner", queue.Entitlement, 1); err != nil {
@@ -241,6 +244,7 @@ func TestParkedUploadReleasesOnlyOnChoice(t *testing.T) {
 // Parked audio lives only in session staging, which the bucket deletes at 7 days:
 // the park expires first, fails the chunk and stops offering it as processable.
 func TestParkedUploadExpiresBeforeStagingLifecycle(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	if err := q.HoldCondition(ctx, "owner", queue.Entitlement, 1); err != nil {
@@ -284,6 +288,7 @@ func TestParkedUploadExpiresBeforeStagingLifecycle(t *testing.T) {
 }
 
 func TestParkDeadlineFollowsAnOlderStagedObject(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	if err := q.HoldCondition(ctx, "owner", queue.Entitlement, 1); err != nil {
@@ -315,6 +320,7 @@ func TestParkDeadlineFollowsAnOlderStagedObject(t *testing.T) {
 }
 
 func TestLifecycleMixedTerminalUpload(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
@@ -350,6 +356,7 @@ func TestLifecycleMixedTerminalUpload(t *testing.T) {
 }
 
 func TestLifecycleSpeechWithoutText(t *testing.T) {
+	t.Parallel()
 	s, q := testStore(t)
 	ctx := t.Context()
 	err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {

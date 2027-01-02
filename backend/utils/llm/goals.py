@@ -3,6 +3,7 @@ LLM utilities for goal tracking.
 Handles AI-powered goal suggestions, advice generation, and progress extraction.
 """
 
+from utils.conversations import generation_disclosure
 from utils.generated_compute import generated_compute_allowed
 
 import json
@@ -45,7 +46,7 @@ def _get_goal_context(uid: str, goal_title: str) -> Dict[str, str]:
         relevant_ids = vector_search(query=goal_title, uid=uid, k=10)
         if relevant_ids:
             relevant_convs = conversations_db.get_conversations_by_id(uid, relevant_ids)
-            for conv in [c for c in relevant_convs if not c.get('is_locked')][:5]:
+            for conv in generation_disclosure.context(uid, relevant_convs)[:5]:
                 conv_id = conv.get('id')
                 if conv_id and conv_id not in seen_ids:
                     seen_ids.add(conv_id)
@@ -61,7 +62,7 @@ def _get_goal_context(uid: str, goal_title: str) -> Dict[str, str]:
         recent_convs = conversations_db.get_conversations(
             uid=uid, limit=20, statuses=['completed'], include_discarded=False
         )
-        for conv in [c for c in recent_convs if not c.get('is_locked')]:
+        for conv in generation_disclosure.context(uid, recent_convs):
             conv_id = conv.get('id')
             created = conv.get('created_at')
             if conv_id and conv_id not in seen_ids:
@@ -97,7 +98,9 @@ def _get_goal_context(uid: str, goal_title: str) -> Dict[str, str]:
     # 4. User memories/facts
     memory_context = ""
     try:
-        memories = [m.dict() for m in MemoryService(db_client=firestore_db).read(uid, limit=30, offset=0)]
+        memories = generation_disclosure.sourced(
+            uid, [m.dict() for m in MemoryService(db_client=firestore_db).read(uid, limit=30, offset=0)]
+        )
         memory_texts = [
             m.get('content', '')[:150] for m in memories[:15] if m.get('content') and not m.get('is_locked')
         ]
@@ -110,6 +113,30 @@ def _get_goal_context(uid: str, goal_title: str) -> Dict[str, str]:
         'chat_context': chat_context,
         'memory_context': memory_context,
     }
+
+
+def _response_text(response: Any) -> str:
+    """Extract the text of an LLM response whose content is a string or a list of blocks."""
+    content: Any = response.content
+    if not isinstance(content, list):
+        return content if isinstance(content, str) else ''
+    parts: List[str] = []
+    for block in cast(List[Any], content):
+        text: Any = (block.get('text') or block.get('content')) if isinstance(block, dict) else block
+        if isinstance(text, str):
+            parts.append(text)
+    return ''.join(parts)
+
+
+def _as_utc(value: Any) -> Optional[datetime]:
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    if not isinstance(value, datetime):
+        return None
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
 def _safe_float(val: Any, default: float) -> float:
@@ -152,7 +179,9 @@ def suggest_goal(uid: str) -> Dict[str, Any]:
     """Generate an AI-suggested goal based on user's memories and conversations."""
     try:
         # Get user's memories for context
-        memories = [m.dict() for m in MemoryService(db_client=firestore_db).read(uid, limit=100, offset=0)]
+        memories = generation_disclosure.sourced(
+            uid, [m.dict() for m in MemoryService(db_client=firestore_db).read(uid, limit=100, offset=0)]
+        )
 
         # Prepare memory context for AI — exclude locked memories
         memory_texts = [
@@ -197,7 +226,7 @@ Choose a goal type:
 Make the goal specific, measurable, and relevant to their interests."""
 
         with track_usage(uid, Features.GOALS):
-            response = cast(str, cast(Any, get_llm('goals').invoke(prompt)).content)
+            response = _response_text(get_llm('goals').invoke(prompt))
 
         # Find JSON in response
         json_match = re.search(r'\{[^{}]*\}', response, re.DOTALL)
@@ -301,7 +330,7 @@ Give ONE specific action in 1-2 sentences. Be concise but complete. No generic a
 
         # Use the better model for high-quality advice
         with track_usage(uid, Features.GOALS):
-            advice = cast(str, cast(Any, get_llm('goals_advice').invoke(prompt)).content)
+            advice = _response_text(get_llm('goals_advice').invoke(prompt))
 
         # Clean up quotes but keep full text
         advice = advice.strip().strip('"').strip("'")
@@ -313,6 +342,10 @@ Give ONE specific action in 1-2 sentences. Be concise but complete. No generic a
         return 'Focus on the next small step toward your goal.'
 
 
+# A message keeps its end, where the newest total usually is.
+_PROGRESS_TEXT_MAX_CHARS = 8000
+
+
 def extract_and_update_goal_progress(
     uid: str,
     text: str,
@@ -320,13 +353,20 @@ def extract_and_update_goal_progress(
     idempotency_key_prefix: Optional[str] = None,
     account_generation: Optional[int] = None,
     effect_source: ConversationEffectSource | None = None,
+    allow_decrease: bool = True,
+    source_time: Optional[datetime] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     Extract goal progress from text and update if found.
     Checks all active goals in a SINGLE LLM call. Returns dict with update info if successful, None otherwise.
+
+    The status is ``partial`` when some goals were written and a later write failed. ``truncated`` is set
+    when only the end of the text was read. With ``allow_decrease=False`` a lower value is written only
+    when ``source_time`` is newer than the goal's last update.
     """
     if not generated_compute_allowed(uid, 'goals'):
         return None
+    truncated = {"truncated": True} if text and len(text) > _PROGRESS_TEXT_MAX_CHARS else {}
     try:
         goals = goals_db.get_user_goals(uid, limit=100)
         if not goals or not text or len(text) < 5:
@@ -366,7 +406,7 @@ def extract_and_update_goal_progress(
 Goals:
 {goals_text}
 
-User Message: "{text[:500]}"
+User Message: "{text[-_PROGRESS_TEXT_MAX_CHARS:]}"
 
 For each goal where the message mentions a NEW absolute progress value, extract it.
 Convert shorthand to numbers: "1k" → 1000, "500k" → 500000, "1.5 million" → 1500000.
@@ -380,19 +420,24 @@ Example output: [{{"goal_id": "goal_abc123", "found": true, "value": 2500, "reas
 Only include a goal if you're confident the message is about that SPECIFIC goal."""
 
         with track_usage(uid, Features.GOALS):
-            response = cast(str, cast(Any, get_llm('goals').invoke(prompt)).content)
+            response = _response_text(get_llm('goals').invoke(prompt))
 
         # Parse JSON array from response using non-greedy extraction
         results = _parse_json_array(response)
         if results is None:
-            return {"status": "no_update", "message": "No relevant progress mentioned or extracted."}
+            return {"status": "no_update", "message": "No relevant progress mentioned or extracted.", **truncated}
 
-        updates: List[Dict[str, Any]] = []
+        source_at = _as_utc(source_time)
+        pending: List[Dict[str, Any]] = []
         seen_goal_ids: Set[str] = set()
         for result in results:
             result_dict = cast(Dict[str, Any], result)
             try:
-                if not isinstance(result, dict) or not result_dict.get('found') or result_dict.get('value') is None:
+                if (
+                    not isinstance(result, dict)
+                    or result_dict.get('found') is False
+                    or result_dict.get('value') is None
+                ):
                     continue
                 goal_id = cast(str, result_dict.get('goal_id', ''))
                 if not goal_id or goal_id in seen_goal_ids:
@@ -413,38 +458,68 @@ Only include a goal if you're confident the message is about that SPECIFIC goal.
                     continue
                 new_value = parsed_val
                 old_value = _safe_optional_float(goal.get('current_value'))
-                if old_value is None or new_value != old_value:
-                    progress_kwargs = {}
-                    if effect_source is not None:
-                        progress_kwargs['effect_source'] = effect_source
-                    if idempotency_key_prefix is not None:
-                        progress_kwargs.update(
-                            idempotency_key=f'{idempotency_key_prefix}:{goal_id}',
-                            account_generation=account_generation,
-                        )
-                    goals_db.update_goal_progress(uid, goal_id, new_value, **progress_kwargs)
-                    goal_title = goal.get('title', '')
-                    logger.info(f"[GOAL-AUTO] Updated goal {goal_id}")
-                    updates.append(
-                        {
-                            "goal_id": goal_id,
-                            "goal_title": goal_title,
-                            "old_value": old_value,
-                            "new_value": new_value,
-                            "reasoning": str(result_dict.get('reasoning') or ''),
-                        }
-                    )
+                if old_value is not None:
+                    if new_value == old_value:
+                        continue
+                    if not allow_decrease and new_value < old_value:
+                        last_source = _as_utc(goal.get('progress_source_at') or goal.get('updated_at'))
+                        if source_at is None or last_source is None or source_at <= last_source:
+                            continue
+                pending.append(
+                    {
+                        "goal_id": goal_id,
+                        "goal_title": goal.get('title', ''),
+                        "old_value": old_value,
+                        "new_value": new_value,
+                        "reasoning": str(result_dict.get('reasoning') or ''),
+                    }
+                )
             except (ValueError, TypeError, KeyError):
                 continue
 
+        updates: List[Dict[str, Any]] = []
+        failure: Optional[Exception] = None
+        for update in pending:
+            goal_id = update["goal_id"]
+            progress_kwargs: Dict[str, Any] = {}
+            if effect_source is not None:
+                progress_kwargs['effect_source'] = effect_source
+            if idempotency_key_prefix is not None:
+                progress_kwargs.update(
+                    idempotency_key=f'{idempotency_key_prefix}:{goal_id}',
+                    account_generation=account_generation,
+                )
+            if not allow_decrease:
+                progress_kwargs.update(allow_decrease=False, source_time=source_at)
+            try:
+                written = goals_db.update_goal_progress(uid, goal_id, update["new_value"], **progress_kwargs)
+            except ConversationEffectFenced:
+                raise
+            except (ValueError, TypeError, KeyError) as e:
+                # This goal was refused; the others can still be written.
+                failure = e
+                continue
+            except Exception as e:
+                if not updates:
+                    raise
+                failure = e
+                break
+            if not allow_decrease and written is None:
+                continue
+            logger.info(f"[GOAL-AUTO] Updated goal {goal_id}")
+            updates.append(update)
+
+        if updates and failure is not None:
+            logger.error(f"[GOAL-AUTO] Some goals were not updated: {error_type(failure)}")
+            return {"status": "partial", "updates": updates, "message": error_type(failure), **truncated}
         if updates:
-            return {"status": "updated", "updates": updates}
-        return {"status": "no_update", "message": "No relevant progress mentioned or extracted."}
+            return {"status": "updated", "updates": updates, **truncated}
+        return {"status": "no_update", "message": "No relevant progress mentioned or extracted.", **truncated}
     except ConversationEffectFenced:
         raise
     except Exception as e:
         logger.error(f"Error in extract_and_update_goal_progress: {error_type(e)}")
-        return {"status": "error", "message": str(e)}
+        return {"status": "error", "message": str(e), **truncated}
 
 
 def _parse_json_array(text: str) -> Optional[List[Any]]:

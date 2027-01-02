@@ -11,6 +11,8 @@ from typing import Annotated, Optional, List
 from datetime import datetime, timezone
 
 import database.action_items as action_items_db
+from utils.conversations import search_disclosure
+from utils.conversations.retry_unreadable import retry_if_unreadable
 from utils.action_item_visibility import (
     MARKER_RESERVE_SECONDS,
     TASK_SOURCE_FIELDS,
@@ -154,15 +156,20 @@ def _without_provenance(rows: List[dict]) -> List[dict]:
     return [{**row, 'provenance': []} if row.get('provenance') else row for row in rows]
 
 
+def _owner_teaser(item):
+    if isinstance(item, dict) and item.get('is_locked'):
+        description = item.get('description') or ''
+        if isinstance(description, str):
+            return {**item, 'description': description[:70] + '...' if len(description) > 70 else description}
+    return item
+
+
 def _safe_action_item_responses(items, *, uid: str = '', context: str = '') -> List[ActionItemResponse]:
     """Build ActionItemResponse objects from raw records, skipping any that fail
     validation so one malformed or legacy item cannot 500 a whole list endpoint."""
     responses: List[ActionItemResponse] = []
     for item in items:
-        if isinstance(item, dict) and item.get('is_locked', False):
-            description = item.get('description') or ''
-            if isinstance(description, str):
-                item = {**item, 'description': description[:70] + '...' if len(description) > 70 else description}
+        item = _owner_teaser(item)
         try:
             responses.append(ActionItemResponse(**item))
         except ValidationError:
@@ -195,12 +202,14 @@ def _schedule_action_item_reminder(
 
 def _get_valid_action_item(uid: str, action_item_id: str) -> dict:
     action_item = action_items_db.get_action_item(uid, action_item_id)
-    if not action_item:
+    if not action_item or action_item.get('deleted'):
         raise HTTPException(status_code=404, detail="Action item not found")
 
-    if action_item.get('deleted', False) or not visible_action_items(uid, [action_item]):
+    shown = visible_action_items(uid, [action_item], owner=True)
+    if not shown:
         raise HTTPException(status_code=404, detail="Action item not found")
 
+    action_item = shown[0]
     if action_item.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this action item.")
 
@@ -564,7 +573,8 @@ def _serve_action_items_list_from_cache(
         return None
     body = entry['body']
     rows = body['action_items']
-    visible = _without_provenance(visible_action_items(uid, rows, budget=budget))
+    projected = visible_action_items(uid, rows, budget=budget, owner=True)
+    visible = [_owner_teaser(row) for row in _without_provenance(projected)]
     if budget is not None and budget.truncated:
         # A partial recheck cannot validate the cached ETag, even for If-None-Match: *.
         partial = JSONResponse(
@@ -575,8 +585,8 @@ def _serve_action_items_list_from_cache(
         return partial
     etag = entry['etag']
     body = {**body, 'action_items': visible}
-    if len(visible) != len(rows):
-        # A deletion marker can precede the task write that bumps the cache version.
+    if visible != _without_provenance(rows):
+        # A source lock or deletion can precede the task write that bumps the cache version.
         etag = compute_etag(body)
     inm = request.headers.get('if-none-match') if request is not None else None
     if if_none_match_matches(inm, etag):
@@ -699,7 +709,7 @@ def get_action_items(
         )
 
     has_lookahead = len(action_items) > limit
-    action_items = visible_action_items(uid, action_items[:limit], budget=budget)
+    action_items = visible_action_items(uid, action_items[:limit], budget=budget, owner=True)
     truncated = budget.truncated
     # A lookahead-derived has_more cannot report complete when the budget ended
     # the aggregate scan before the lookahead resolved.
@@ -759,7 +769,7 @@ def search_action_items(
 
     action_items = action_items_db.get_action_items_by_ids(uid, action_item_ids)
     action_items = [item for item in action_items if not item.get('is_locked', False)]
-    action_items = visible_action_items(uid, action_items)
+    action_items = visible_action_items(uid, action_items, owner=True)
     return {"action_items": _safe_action_item_responses(action_items, uid=uid)}
 
 
@@ -798,7 +808,7 @@ def list_action_item_ids(
             uid, completed=completed, budget=budget, extra_fields=TASK_SOURCE_FIELDS
         )
         if not budget.truncated:
-            refs = visible_action_items(uid, refs, budget=budget)
+            refs = visible_action_items(uid, refs, budget=budget, owner=True)
         result = {"ids": [ref['id'] for ref in refs], "completed_scope": completed}
     finish_list_budget(response, budget)
     if budget.truncated:
@@ -1009,6 +1019,10 @@ def _require_action_item_conversation(uid: str, conversation_id: str) -> None:
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
+
+    with retry_if_unreadable('card_sources'):
+        if not search_disclosure.whole(uid, conversation_id, conversation, require_sources=True):
+            raise HTTPException(status_code=404, detail="Conversation not found")
 
 
 @router.get(

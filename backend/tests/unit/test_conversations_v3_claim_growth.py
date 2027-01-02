@@ -119,7 +119,7 @@ async def run_pass(strict, monkeypatch, sources):
 
     async def blocking(pool, fn, *args, **kwargs):
         if fn is store.clear_terminal_pending:
-            return None
+            return None, None
         if fn is original_load:
             return deepcopy(recordings), deepcopy(existing), []
         if fn is store.adoptable:
@@ -286,7 +286,9 @@ async def test_blocked_live_pass_still_drains_committed_notes(monkeypatch):
     async def blocking(pool, fn, *args, **kwargs):
         if fn is service._quarantine_park:
             return {}
-        if fn is store.backoff_state:
+        if fn is leases.acquire_observed:
+            return 'token', {}, None
+        if fn in (store.clear_terminal_pending, store.backoff_state):
             return None, None
         if fn is leases.acquire:
             return 'token'
@@ -314,7 +316,9 @@ async def test_blocked_pass_skips_drain_for_deletion_and_open(monkeypatch, reaso
     async def blocking(pool, fn, *args, **kwargs):
         if fn is service._quarantine_park:
             return {}
-        if fn is store.backoff_state:
+        if fn is leases.acquire_observed:
+            return 'token', {}, None
+        if fn in (store.clear_terminal_pending, store.backoff_state):
             return None, None
         if fn is leases.acquire:
             return 'token'
@@ -339,7 +343,9 @@ async def test_deletion_conflict_only_schedules_backoff_for_pending_wipe(monkeyp
     async def blocking(pool, fn, *args, **kwargs):
         if fn is service._quarantine_park:
             return {}
-        if fn is store.backoff_state:
+        if fn is leases.acquire_observed:
+            return 'token', {}, None
+        if fn in (store.clear_terminal_pending, store.backoff_state):
             return None, None
         if fn is leases.acquire:
             return 'token'
@@ -380,8 +386,9 @@ async def test_backoff_pass_drains_committed_notes_except_for_deletion(monkeypat
     drained = []
 
     async def blocking(pool, fn, *args, **kwargs):
-        if fn is store.backoff_state:
-            return datetime.now(timezone.utc) + timedelta(minutes=30), parked
+        if fn is leases.acquire_observed:
+            row = {'v3_backoff_until': datetime.now(timezone.utc) + timedelta(minutes=30), 'v3_blocked_reason': parked}
+            return None, {**row, 'v3_bounded_pending_attempted': True}, 'backoff'
         raise AssertionError('a parked owner takes no lease and loads nothing')
 
     async def drain(uid):
@@ -437,7 +444,9 @@ async def test_blocked_log_names_cause_and_owner_hash_without_ids(monkeypatch, c
     async def blocking(pool, fn, *args, **kwargs):
         if fn is service._quarantine_park:
             return {}
-        if fn is store.backoff_state:
+        if fn is leases.acquire_observed:
+            return 'token', {}, None
+        if fn in (store.clear_terminal_pending, store.backoff_state):
             return None, None
         if fn is leases.acquire:
             return 'token'

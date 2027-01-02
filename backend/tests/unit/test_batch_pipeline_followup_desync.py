@@ -7,7 +7,6 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from config import reliability_experiments
 from config.batch_pipeline import projection_followup_backoff_seconds, projection_followup_slots
 from database.batch_pipeline_store import FirestoreStore, PROJECTION_FINISH_STATES, projection_page
 from utils.batch_pipeline import projection_followup
@@ -514,14 +513,13 @@ def test_discovery_interval_knob_parsing(monkeypatch, raw, expected):
     assert projection_followup_discovery_interval_seconds() == expected
 
 
-def pace_300(monkeypatch, how):
-    """A follow-up read paced at 300 s: by the team's setting, or by rule batch_scan_pace (every account)."""
+def paced(monkeypatch, how):
+    """The seconds of a paced follow-up read: 300 by the setting, or the permanent pace without it."""
     if how == 'setting':
         monkeypatch.setenv(INTERVAL_KNOB, '300')
-    else:
-        monkeypatch.delenv(INTERVAL_KNOB, raising=False)
-        key = reliability_experiments.BATCH_SCAN_PACE_FLAG_KEY
-        monkeypatch.setattr(reliability_experiments, '_everyone', lambda name: name == key)
+        return 300.0
+    monkeypatch.delenv(INTERVAL_KNOB, raising=False)
+    return 900.0
 
 
 def _paced_runner(monkeypatch, clock_box):
@@ -573,38 +571,24 @@ def _owed_runner(monkeypatch, clock_box, discovered=()):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('how', ['setting', 'rule'])
-async def test_the_read_is_paced_at_300_s_by_the_setting_or_by_the_rule(monkeypatch, how):
-    pace_300(monkeypatch, how)
+@pytest.mark.parametrize('how', ['setting', 'default'])
+async def test_the_read_is_paced_by_the_setting_or_by_default(monkeypatch, how):
+    interval = paced(monkeypatch, how)
     clock_box = [1000.0]
     followups, reads = _paced_runner(monkeypatch, clock_box)
     await followups.schedule()
-    clock_box[0] = 1299.0
+    clock_box[0] = 1000.0 + interval - 1
     await followups.schedule()
     assert reads == [1000.0]
-    clock_box[0] = 1300.0
+    clock_box[0] = 1000.0 + interval
     await followups.schedule()
-    assert reads == [1000.0, 1300.0]
+    assert reads == [1000.0, 1000.0 + interval]
 
 
 @pytest.mark.asyncio
-async def test_the_per_account_rule_does_not_pace_the_read(monkeypatch):
-    monkeypatch.delenv(INTERVAL_KNOB, raising=False)
-    key = reliability_experiments.COMMIT_WAKE_FLAG_KEY
-    monkeypatch.setattr(reliability_experiments, '_everyone', lambda name: name == key)
-    monkeypatch.setattr(reliability_experiments, '_resolver', lambda name, uid: True)
-    clock_box = [1000.0]
-    followups, reads = _paced_runner(monkeypatch, clock_box)
-    await followups.schedule()
-    clock_box[0] = 1001.0
-    await followups.schedule()
-    assert reads == [1000.0, 1001.0]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('how', ['setting', 'rule'])
+@pytest.mark.parametrize('how', ['setting', 'default'])
 async def test_a_paced_pass_launches_owed_rows_without_a_discovery_read(monkeypatch, how):
-    pace_300(monkeypatch, how)
+    paced(monkeypatch, how)
     clock_box = [1000.0]
     followups, reads, started, release = _owed_runner(monkeypatch, clock_box)
     await followups.schedule()
@@ -632,9 +616,9 @@ async def test_without_pacing_owed_rows_still_join_behind_the_discovered_page(mo
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('how', ['setting', 'rule'])
+@pytest.mark.parametrize('how', ['setting', 'default'])
 async def test_queued_owed_rows_do_not_postpone_a_due_discovery_read(monkeypatch, how):
-    pace_300(monkeypatch, how)
+    interval = paced(monkeypatch, how)
     monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_SLOTS', '1')
     clock_box = [1000.0]
     followups, reads, started, release = _owed_runner(monkeypatch, clock_box)
@@ -646,9 +630,9 @@ async def test_queued_owed_rows_do_not_postpone_a_due_discovery_read(monkeypatch
     clock_box[0] = 1200.0
     await followups.schedule()
     assert reads == [1000.0]  # not due yet, queue untouched
-    clock_box[0] = 1300.0
+    clock_box[0] = 1000.0 + interval
     await followups.schedule()
-    assert reads == [1000.0, 1300.0]  # due: the read runs although owed rows are still queued
+    assert reads == [1000.0, 1000.0 + interval]  # due: the read runs although owed rows are still queued
     assert list(followups.pending) == ['owed-b', 'owed-c']
     release.set()
     for _ in range(4):

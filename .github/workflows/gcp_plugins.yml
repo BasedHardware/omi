@@ -37,6 +37,7 @@ env:
   GIT_HTTP_LOW_SPEED_TIME: "60"
   SERVICE: plugins
   REGION: us-central1
+  PYTHON_BASE_IMAGE: gcr.io/based-hardware-dev/python:3.11-slim-forky@sha256:c03d17c563e917ae01d419ee176cafcd15768b5b2c08f114707018401d8f97c7
 
 # Serialize writes to the selected Cloud Run service environment.
 concurrency:
@@ -70,7 +71,7 @@ jobs:
       - name: Checkout production workflow helpers
         id: workflow-helpers
         if: github.event.inputs.environment == 'prod'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
@@ -98,13 +99,29 @@ jobs:
 
       - name: Checkout development source
         if: github.event.inputs.environment == 'development'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event.inputs.branch }}
+          path: plugins-source
+          persist-credentials: false
+
+      # The branch is only a Docker build context. Scripts that run on this runner, which can mint the
+      # deployer identity, come from the reviewed workflow commit.
+      - name: Checkout trusted development controls
+        if: github.event.inputs.environment == 'development'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .trusted
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            backend
+            plugins
 
       - name: Checkout production source
         if: github.event.inputs.environment == 'prod'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.source_sha }}
           path: plugins-source
@@ -129,7 +146,7 @@ jobs:
       - name: Google Auth (prod WIF)
         id: auth-wif
         if: github.event.inputs.environment == 'prod'
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
           service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
@@ -137,7 +154,7 @@ jobs:
       - name: Google Auth
         id: auth
         if: github.event.inputs.environment != 'prod'
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           # Development: GitHub WIF as the dev deployer, no JSON key (credential hygiene WS-D).
           workload_identity_provider: projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github
@@ -146,22 +163,36 @@ jobs:
       - run: gcloud auth configure-docker
 
       - name: Build and Push Docker image (development)
+        id: plugins-dev-image
         if: github.event.inputs.environment == 'development'
+        shell: bash
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
         run: |
-          docker build -t gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }} -f plugins/Dockerfile .
-          python3 backend/scripts/runtime_image_contracts.py smoke \
+          repository="gcr.io/${GCP_PROJECT_ID}/plugins"
+          short_sha="$(git -C plugins-source rev-parse --short=7 HEAD)"
+          image="$repository:$short_sha"
+          docker build --build-arg "PYTHON_BASE_IMAGE=$PYTHON_BASE_IMAGE" \
+            -t "$image" -f plugins-source/plugins/Dockerfile plugins-source
+          python3 .trusted/backend/scripts/runtime_image_contracts.py smoke \
             --dockerfile plugins/Dockerfile \
-            --image gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}
-          docker push gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}
+            --image "$image"
+          docker push "$image"
+          image_digest="$(gcloud container images describe "$image" --format='value(image_summary.digest)')"
+          if [[ ! "$image_digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "::error::Registry returned no digest for $image."
+            exit 1
+          fi
+          echo "image=$repository@$image_digest" >> "$GITHUB_OUTPUT"
 
       - name: Deploy to Cloud Run (development)
         id: deploy
         if: github.event.inputs.environment == 'development'
-        uses: google-github-actions/deploy-cloudrun@v3
+        uses: google-github-actions/deploy-cloudrun@2028e2d7d30a78c6910e0632e48dd561b064884d # v3
         with:
           service: ${{ env.SERVICE }}
           region: ${{ env.REGION }}
-          image: gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}
+          image: ${{ steps.plugins-dev-image.outputs.image }}
 
       # If required, use the Cloud Run url output in later steps
       - name: Show Output
@@ -179,7 +210,7 @@ jobs:
         run: |
           repository="gcr.io/$GCP_PROJECT_ID/$SERVICE"
           image="$repository:$SOURCE_SHA"
-          docker build --label "org.opencontainers.image.revision=$SOURCE_SHA" -t "$image" -f plugins/Dockerfile .
+          docker build --build-arg "PYTHON_BASE_IMAGE=$PYTHON_BASE_IMAGE" --label "org.opencontainers.image.revision=$SOURCE_SHA" -t "$image" -f plugins/Dockerfile .
           python3 backend/scripts/runtime_image_contracts.py smoke --dockerfile plugins/Dockerfile --image "$image"
 
           docker push "$image" | tee "$RUNNER_TEMP/plugins-push.log"

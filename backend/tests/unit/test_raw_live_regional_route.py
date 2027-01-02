@@ -10,11 +10,15 @@ import yaml
 import pytest
 from google.api_core.exceptions import NotFound
 
-from database import raw_live_route_writes, raw_live_routes
+from database import conversation_merge_jobs, raw_live_route_writes, raw_live_routes
+from database.conversation_merge_policy import UploadPending
+from tests.unit.fixtures.listen_merge_routes import CID, UID, route, world as world
 from tests.unit.test_audio_custody_frames import frame
+from tests.unit.test_live_audio_hold import host, quick as quick, second, settled, speak
 from tests.unit.test_audio_durable_outbox import Blob, Bucket, remote
 from utils import audio_index
-from utils.other import audio_frame_table, audio_outbox, raw_audio_read, storage
+from utils.conversations.merge_conversations_job import regional_pack_paths
+from utils.other import audio_frame_table, audio_outbox, live_audio_archive, raw_audio_read, storage
 
 
 def test_shared_wal_destination_does_not_enable_raw_live_discovery_or_reservations(monkeypatch):
@@ -27,6 +31,57 @@ def test_shared_wal_destination_does_not_enable_raw_live_discovery_or_reservatio
     assert new_record_wal_route('owner') == 'regional'
     assert raw_live_regional_bucket() == ''
     assert new_raw_live_route('owner') is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('framed', [True, False])
+@pytest.mark.parametrize('protection', ['standard', 'enhanced'])
+async def test_rejected_regional_pack_survives_hold_without_publication(world, quick, monkeypatch, framed, protection):
+    monkeypatch.setattr(storage.users_db, 'get_data_protection_level', lambda uid: protection)
+    quick(HOLD_SECONDS=0.25)
+    monkeypatch.setenv('AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED', 'false')
+    monkeypatch.setattr(live_audio_archive, 'framed_pack', lambda uid: framed)
+    monkeypatch.setattr(conversation_merge_jobs, 'merged_away', lambda *args: False)
+    attempts = []
+
+    def commit(*args, **kwargs):
+        attempts.append(args)
+        return audio_outbox.commit_capture(*args, **kwargs)
+
+    monkeypatch.setattr(live_audio_archive, 'commit_capture', commit)
+    socket = host()
+    archive = live_audio_archive.LiveAudioArchive(socket)
+    await speak(archive, 0, 2, CID)
+    # Simulate a bad frozen table after the arrival clock has already been normalized.
+    archive.frames[id(archive.packs[0])][1]['start'] = 1000
+    await archive.leave()
+    monkeypatch.setenv('AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT', '0')
+    await settled(archive)
+
+    assert len(attempts) >= 2 and not archive.uncommitted
+    assert not socket.events
+    row = route(world)
+    assert row['pending_for'] == CID and 'receipt' not in row and 'published_for' not in row
+    assert row['bucket'] == world.regional.name
+    assert not world.private.list_blobs('')
+    (original,) = world.regional.list_blobs('')
+    assert original.name == row['path']
+    payload = original.data
+    if protection == 'enhanced':
+        assert original.name.endswith('.enc')
+        payload = storage.encryption.decrypt_audio_chunk(payload, UID)[0]
+    assert payload == second(0) + second(1)
+    with pytest.raises(UploadPending):
+        regional_pack_paths(UID, CID, before_copy=True)
+    assert raw_audio_read.list_packs(world.private, UID, CID, fresh=True, strict=True) == []
+
+    original_bytes = original.data
+    with pytest.raises(ValueError, match='capture frames overlap'):
+        audio_outbox.commit_capture(*attempts[0])
+    assert world.regional.blob(row['path']).data == original_bytes
+    world.db.document(f'users/{UID}/deleted_conversations/{CID}').create({})
+    with pytest.raises(ValueError, match='conversation deletion'):
+        audio_outbox.commit_capture(*attempts[0])
 
 
 @pytest.mark.parametrize('framed', [True, False])

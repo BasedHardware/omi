@@ -94,6 +94,7 @@ const (
 	producerPendingBudget   = 6
 	closeRetryMax           = 60 * time.Second
 	closeMetadataDeadline   = 30 * time.Second
+	commitDeadline          = 30 * time.Second // one window's fence checks and storage calls together
 	shadowRenewalRetry      = 300 * time.Second
 	heldWindowRetryPause    = 50 * time.Millisecond
 	maxCloseBackoffExponent = 6

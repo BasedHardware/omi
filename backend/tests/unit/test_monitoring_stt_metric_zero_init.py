@@ -29,7 +29,6 @@ DECLARED_SPARSE = {
     'llm_gateway_accounted_attempts_total': (
         'Lane/model/status/traffic-tier children appear only after a persisted accounting event.'
     ),
-    'omi_sync_dispatch_attempts_total': 'Dispatch lane/outcome children appear only on sync dispatch.',
     'omi_live_stt_terminal_failures_total': 'Provider/phase failure children appear only on live-STT failure.',
     'omi_live_stt_accepted_total': 'Provider/platform/environment children appear only on accepted STT traffic.',
     'omi_live_stt_terminal_total': 'Provider/outcome/phase children appear only at live-STT termination.',

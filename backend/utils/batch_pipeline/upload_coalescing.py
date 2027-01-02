@@ -29,7 +29,7 @@ from utils.batch_pipeline.go_transport import AdmissionFailure
 from config.request_clock import context_fields
 from utils.batch_pipeline.capture_decode import decode_units
 from utils.batch_pipeline.scheduler import owner_key
-from utils.executors import run_blocking, db_executor, storage_executor, sync_executor
+from utils.executors import batch_serving_executor, db_executor, run_blocking, storage_executor, sync_executor
 from utils.observability.fallback import record_fallback
 from utils.sync import capture_receipt_telemetry, designed_refusal
 
@@ -349,7 +349,7 @@ async def drain_group(store, artifacts, group_id, *, admit_upload=None, now=None
             body = await run_blocking(storage_executor, artifacts.fetch_audio, item)
             destination = Path(directory.name) / str(index)
             await run_blocking(storage_executor, destination.mkdir)
-            arguments, paths = await run_blocking(sync_executor, _unpack, body, destination)
+            arguments, paths = await run_blocking(batch_serving_executor(), _unpack, body, destination)
             uploads.append((arguments, paths))
         admitted = []
         batches = [uploads] if group['mode'] == 'merged' else [[upload] for upload in uploads]
@@ -357,7 +357,7 @@ async def drain_group(store, artifacts, group_id, *, admit_upload=None, now=None
             args = dict(batch[0][0])
             args['paths'] = [path for _, paths in batch for path in paths]
             if group['mode'] == 'merged':
-                content = await run_blocking(sync_executor, digest, [group['id'], 'merged'])
+                content = await run_blocking(batch_serving_executor(), digest, [group['id'], 'merged'])
                 args.update(job_id=content, content_id=content)
                 arms = {(original.get('intake_context') or {}).get('silence_arm') for original, _ in batch}
                 args['intake_context'] = {

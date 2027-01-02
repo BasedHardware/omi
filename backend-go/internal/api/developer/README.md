@@ -83,10 +83,11 @@ Redis state. Neither side uses PostgreSQL.
   plain 500 for contradictory merged bounds and malformed stored criteria.
 * Six more requests are in `developer-goals-blocked.tar.gz`. To reproduce,
   substitute that archive for the normal archive in a disposable checkout
-  and run the same strict test. All five cold credentials require one extra
-  marker read to fence the credential stamp. The shared JSON check also
-  rejects malformed input without Content-Type before the rate bucket,
-  whereas Python charges it and reports a model error. These block rollout.
+  and run the same strict test. All five cold credentials read the marker once more in
+  the replay, which has no marker cache to share the gate's read (apid does).
+  The shared JSON check also rejects malformed input without Content-Type
+  before the rate bucket, whereas Python charges it and reports a model
+  error. That blocks rollout.
 * Keep polling negative caching, daily caps, directory routing and cutover
   enforcement off for this comparison. Credential lookup needs the hashed_key
   index. Grant only the existing credential lookup and stamp, marker and user

@@ -55,8 +55,10 @@ func (f *recordFixture) checkNotDeleted() {
 }
 
 func TestLostEmptyCleanupIsNotADeletion(t *testing.T) {
+	t.Parallel()
 	for _, late := range []string{"after the retry", "before the retry"} {
 		t.Run(late, func(t *testing.T) {
+			t.Parallel()
 			f, wire := loseDiscard(t, false)
 			if late == "after the retry" {
 				for range 3 {
@@ -82,11 +84,13 @@ func TestLostEmptyCleanupIsNotADeletion(t *testing.T) {
 
 // Every trace a real deletion leaves still ends the session, also inside that window.
 func TestLostEmptyCleanupNeverRestoresADeletion(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		trace  string
 		speech bool
 	}{{"tombstone", true}, {"undelivered notice", true}, {"delivered notice", true}, {"tombstone", false}, {"delivered notice", false}} {
 		t.Run(fmt.Sprintf("%s/speech=%t", tc.trace, tc.speech), func(t *testing.T) {
+			t.Parallel()
 			f, wire := loseDiscard(t, false)
 			if tc.speech {
 				f.resend(wire)
@@ -104,7 +108,9 @@ func TestLostEmptyCleanupNeverRestoresADeletion(t *testing.T) {
 
 // Go's cleanup also clears the link between an upload and the recording it matched.
 func TestLostEmptyCleanupKeepsTheMatchedRecording(t *testing.T) {
+	t.Parallel()
 	t.Run("speech joins it", func(t *testing.T) {
+		t.Parallel()
 		f, wire := loseDiscard(t, true)
 		f.resend(wire)
 		for range 4 {
@@ -121,6 +127,7 @@ func TestLostEmptyCleanupKeepsTheMatchedRecording(t *testing.T) {
 	// The purge names the recording, so a session that lost it must keep that name.
 	for _, speech := range []bool{false, true} {
 		t.Run(fmt.Sprintf("deleted before the retry/speech=%t", speech), func(t *testing.T) {
+			t.Parallel()
 			f, wire := loseDiscard(t, true)
 			if speech {
 				f.resend(wire)
@@ -144,6 +151,7 @@ func TestLostEmptyCleanupKeepsTheMatchedRecording(t *testing.T) {
 		})
 	}
 	t.Run("deleted after the retry", func(t *testing.T) {
+		t.Parallel()
 		f, wire := loseDiscard(t, true)
 		f.resend(wire)
 		if err := f.publishExternal(f.runtime.writer); err != nil {
@@ -161,6 +169,7 @@ func TestLostEmptyCleanupKeepsTheMatchedRecording(t *testing.T) {
 
 // A pass that cannot read a deletion's records waits. It neither ends the session nor creates for it.
 func TestUnreadableDeletionRecordsWait(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		path string
 		code codes.Code
@@ -171,6 +180,7 @@ func TestUnreadableDeletionRecordsWait(t *testing.T) {
 		"notice timed out":    {"/conversation_batch_purge_jobs/", codes.DeadlineExceeded},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f, wire := loseDiscard(t, false)
 			f.resend(wire)
 			f.expireInitialize()

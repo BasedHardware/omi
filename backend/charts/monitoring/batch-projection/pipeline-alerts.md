@@ -80,7 +80,7 @@ There is no epoch or rolling 24h predicate. Even a stock larger than a scan page
 empty stocks reset to zero. Valid held stock stops at its first row; invalid clocks require
 additional reads, using existing query/index shapes. Sample errors preserve the last values and freshness. Freshness is checked on the
 same producer series before max-by-leg aggregation; missing/stale samples are owned by the existing
-`omi-batch-timeliness-sample-stale` warning. The 24h-capped `omi_batch_record_pending_new_oldest_age_seconds` is
+`omi-batch-timeliness-sample-stale` page. The 24h-capped `omi_batch_record_pending_new_oldest_age_seconds` is
 not a source. Existing new-cohort 2h delivery semantics remain unchanged. The fourth indexed oldest-row read exports
 `omi_batch_projection_drain_oldest_age_seconds` for pending/persisted/ready only, so held-only stock never
 enables the stalled-drain warning. It shares timeliness sample freshness (1200 seconds) and the newest-source identity join.

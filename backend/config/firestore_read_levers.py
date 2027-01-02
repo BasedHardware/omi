@@ -1,7 +1,7 @@
 """Rollout gates for Firestore read-reduction levers; levers default off unless listed in DEFAULT_PERCENTAGES.
 
 One runtime_env key, ``FIRESTORE_READ_LEVERS``, carries a JSON object mapping lever
-name to a 0-100 rollout percentage, e.g. ``{"singleton_loops": 100, "listen_poll": 5}``.
+name to a 0-100 rollout percentage, e.g. ``{"singleton_loops": 100, "disclosure_memo": 5}``.
 A lever is on for a key (uid, pod name) when a stable hash of ``lever:key`` falls
 below its percentage. Missing values use DEFAULT_PERCENTAGES (otherwise off); invalid explicit percentages mean off.
 """
@@ -26,17 +26,16 @@ KNOWN_LEVERS = frozenset(
         'batch_timeliness_leader',  # ship-on election and capped backlog counts; 0 restores legacy sampling
         'batch_metrics_oldest_leader',  # ship-on queue sample election; 0 restores per-instance reads
         'singleton_loops',
-        'listen_poll',
-        'listen_credit_backoff',
         'subscription_cache',
         'deletion_marker_cache',
+        'disclosure_memo_shadow',
+        'disclosure_memo',
         'usage_month_cache',
         'usage_month_total',
         'request_read_dedupe',
         'serving_config_cache',
         'candidates_page',
         'action_items_page',
-        'conversation_page',
         'backfill_task_reads',
         'historical_scan_memo',
         'ledger_purge_coalesce',

@@ -42,6 +42,7 @@ from database.conversation_effect_fence import (
 )
 from models.knowledge_ledger_policy import is_prompt_memory_eligible, is_prompt_memory_visible
 from models.memories import MemoryDB
+from utils.conversations import generation_disclosure
 from utils.executors import postprocess_executor, submit_with_context
 from utils.generated_compute import generated_compute_allowed
 from utils.llm import ai_user_profile as profile_llm
@@ -143,7 +144,7 @@ def _memories(uid: str) -> list[tuple[str, str]]:
     rows = MemoryService(db_client=get_firestore_client()).read(uid, limit=MEMORY_LINES)
     admit = _profile_memory_eligible if _strict_memory_gate_enabled() else is_prompt_memory_visible
     lines = []
-    for memory in rows or []:
+    for memory in generation_disclosure.sourced(uid, rows or []):
         if not memory.content.strip() or not admit(memory):
             continue
         category = getattr(memory.category, 'value', memory.category)
@@ -155,7 +156,7 @@ def _tasks(uid: str) -> list[str]:
     items = action_items_db.get_action_items(uid, limit=TASK_LIMIT) or []
     return [
         f"[{'done' if item.get('completed') else 'todo'}/{item.get('priority') or 'medium'}] {item.get('description')}"
-        for item in items
+        for item in generation_disclosure.sourced(uid, items, tasks=True, released=True)
         if item.get('description')
     ]
 
@@ -186,7 +187,7 @@ def _conversations(uid: str, now: datetime) -> tuple[list[str], tuple[ProfileCon
     lines = []
     inputs = []
     strict = _strict_memory_gate_enabled()
-    for row in rows:
+    for row in generation_disclosure.context(uid, rows):
         if strict and _historical_backfill(row.get('arrival_at'), row.get('finished_at')):
             continue
         structured = (row or {}).get('structured') or {}

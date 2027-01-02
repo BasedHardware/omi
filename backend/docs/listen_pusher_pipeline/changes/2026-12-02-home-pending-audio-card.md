@@ -71,6 +71,6 @@ Flag-store rule `pending_audio_card`, per account, default off:
     python scripts/omi_flags.py --project <project> set pending_audio_card --active --allow <uid> --reason "..."
 
 then `--rollout` for a percentage. Watch `GET /v1/conversations` latency and 5xx,
-`omi_fallback_total{from_mode="pending_audio_card"}` and the daily share of automatic conversations of
+`omi_fallback_total{from_mode="waiting_audio_card"}` and the daily share of automatic conversations of
 two minutes or more whose row was created within five minutes of `finished_at`. Rollback: deactivate the
 rule. The app drops the row the next time it reads it.

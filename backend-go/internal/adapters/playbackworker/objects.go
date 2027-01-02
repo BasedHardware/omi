@@ -2,6 +2,7 @@ package playbackworker
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -97,6 +98,16 @@ func (o objects) cached(ctx context.Context, b *build) ([]pb.Span, bool, error) 
 	return spans, version > 0 && err == nil, err
 }
 
+// A build that skipped a missing part may have left a short file unstamped.
+// Treat it as absent, so that it is rendered again instead of stamped.
+func (w *Worker) reusable(ctx context.Context, b *build) ([]pb.Span, bool, error) {
+	spans, found, err := w.blobs.cached(ctx, b)
+	if found && b.Version == 2 && !b.stamped() {
+		found = b.plan.Covers(spans)
+	}
+	return spans, found, err
+}
+
 // create never overwrites a rival. If the fence moves, roll back only our generation.
 func (o objects) create(ctx context.Context, c apix.Call, bucket string, item *gcs.Object, data []byte, expected int64, guard func(apix.Call) error) (bool, error) {
 	if err := guard(c); err != nil {
@@ -126,10 +137,17 @@ func (o objects) publish(ctx context.Context, c apix.Call, b *build, data []byte
 	bucket, key := b.destination, b.key()
 	media := &gcs.Object{Name: key, ContentType: "audio/mpeg"}
 	if b.Version == 2 {
+		media.Metadata = map[string]string{"playback_manifest": "v1"}
+		existing, version, err := o.manifest(ctx, bucket, key+".manifest.json")
+		if err != nil && !errors.Is(err, pb.ErrInvalid) {
+			return err
+		}
+		if err == nil && version > 0 && !slices.Equal(existing, spans) && !b.plan.Covers(existing) {
+			return o.replace(ctx, c, bucket, media, data, spans, version, guard)
+		}
 		if err := o.sidecar(ctx, c, bucket, key, spans, guard); err != nil {
 			return err
 		}
-		media.Metadata = map[string]string{"playback_manifest": "v1"}
 	}
 	created, err := o.create(ctx, c, bucket, media, data, 0, guard)
 	if err != nil || created {
@@ -141,6 +159,36 @@ func (o objects) publish(ctx context.Context, c apix.Call, b *build, data []byte
 		return errRetry
 	}
 	return guard(c)
+}
+
+// replace swaps out a file whose manifest misses a part. The audio goes first:
+// if the manifest write is lost, the old one still fails coverage and the next
+// attempt repairs the pair. The other order could certify the short file.
+func (o objects) replace(ctx context.Context, c apix.Call, bucket string, media *gcs.Object, data []byte, spans []pb.Span, version int64, guard func(apix.Call) error) error {
+	raw, err := encodeSpans(spans)
+	if err != nil {
+		return err
+	}
+	gen, err := o.lookup(ctx, bucket, media.Name)
+	if err != nil {
+		return err
+	}
+	if created, err := o.create(ctx, c, bucket, media, data, gen, guard); err != nil || !created {
+		return cmp.Or(err, errRetry)
+	}
+	sidecar := &gcs.Object{Name: media.Name + ".manifest.json", ContentType: "application/json"}
+	if created, err := o.create(ctx, c, bucket, sidecar, raw, version, guard); err != nil || !created {
+		return cmp.Or(err, errRetry)
+	}
+	return nil
+}
+
+func encodeSpans(spans []pb.Span) ([]byte, error) {
+	raw, err := json.Marshal(spans)
+	if err != nil || !valid(spans) || len(raw) > 1<<20 {
+		return nil, pb.ErrInvalid
+	}
+	return raw, nil
 }
 
 func (o objects) mark(ctx context.Context, c apix.Call, b *build, reason string, guard func(apix.Call) error) error {
@@ -184,12 +232,9 @@ func parseSpans(raw []byte) []pb.Span {
 }
 
 func (o objects) sidecar(ctx context.Context, c apix.Call, bucket, key string, spans []pb.Span, guard func(apix.Call) error) error {
-	if !valid(spans) {
-		return pb.ErrInvalid
-	}
-	raw, err := json.Marshal(spans)
-	if err != nil || len(raw) > 1<<20 {
-		return pb.ErrInvalid
+	raw, err := encodeSpans(spans)
+	if err != nil {
+		return err
 	}
 	sidecar := &gcs.Object{Name: key + ".manifest.json", ContentType: "application/json"}
 	created, err := o.create(ctx, c, bucket, sidecar, raw, 0, guard)

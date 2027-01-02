@@ -1,9 +1,11 @@
 """Recording and merge erasures with local object versions and a loopback database."""
 
-from datetime import timedelta
+from datetime import timedelta, datetime, timezone
 from unittest.mock import Mock
 
 import pytest
+
+from database import recording_purge_proof as release_proof
 from google.cloud.firestore_v1 import document, query
 
 from database import conversation_merge_jobs as merges, conversation_tombstones as marks
@@ -278,3 +280,16 @@ def test_go_custody_before_the_first_commit(plane, bucket, sent, monkeypatch, fi
         source.set(before)
         service.purge_audio(plane.uid, 'survivor')
         assert not audio.exists() and not root.get().get('v3_audio_purge_pending')
+
+
+@pytest.mark.parametrize('field', merged_sources.LISTS)
+def test_controlled_proof_includes_all_root_listings(plane, recording, field, monkeypatch):
+    monkeypatch.delenv('GO_BATCH_WORKERD_URL', raising=False)
+    end = datetime.now(timezone.utc)
+    recording.update({'deleted_spans': [dict(start=end - timedelta(seconds=5), end=end, conversation_id='card')]})
+    other = _row(plane, 'live')
+    other.set({'deleted': False})
+    other.update({field: ['rec']})
+    with pytest.raises(release_proof.Refused, match='listing'):
+        release_proof.precheck(plane.client, plane.uid, 'rec')
+    assert not mark_of(plane, 'rec').get().exists

@@ -39,7 +39,7 @@ class _NotFound(Exception):
 for _p in ["google", "google.cloud", "google.api_core", "database"]:
     _pkg(_p)
 _mod("google.api_core.exceptions", NotFound=_NotFound)
-_mod("database._client", db=MagicMock())
+_mod("database._client", db=MagicMock(), run_in_transaction=MagicMock())
 
 
 def _load():

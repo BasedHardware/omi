@@ -55,3 +55,26 @@ func TestATaskWithTheMarkIsNotThere(t *testing.T) {
 		}
 	}
 }
+
+// A withdrawn conversation is neither found by search nor open to an edit.
+func TestAWithdrawnConversationIsNotThere(t *testing.T) {
+	f := openFixture(t)
+	now := f.s.Clock.Now()
+	for id, value := range map[string]any{"flag": true, "stamp": now, "unset": false} {
+		f.seed(t, "conversations/"+id, doc{
+			"id": id, "created_at": now, "started_at": now, "finished_at": now, "status": "completed", "discarded": false,
+			"v3_owner_deleted": value, "structured": doc{"title": id},
+		})
+	}
+	f.results = Results{Keyword: true, Hits: []Hit{{ID: "flag"}, {ID: "stamp"}, {ID: "unset"}}}
+	rows, ok := f.request(t, http.MethodGet, conversations+"/search?query=x", "", 200)["conversations"].([]any)
+	if !ok || len(rows) != 1 {
+		t.Fatal(rows)
+	}
+	if row, ok := rows[0].(doc); !ok || row["id"] != "unset" {
+		t.Fatal(rows)
+	}
+	for id, status := range map[string]int{"flag": 404, "stamp": 404, "unset": 200} {
+		f.request(t, http.MethodPatch, conversations+"/"+id, `{"title":"new"}`, status)
+	}
+}

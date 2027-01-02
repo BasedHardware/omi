@@ -143,6 +143,7 @@ def test_integration_gmp_profile_preserves_revision_and_adds_batch_dispatch_coun
     assert shared['spec']['targetLabels']['metadata'] == ['service', 'revision']
     keep = shared['spec']['endpoints'][0]['metricRelabeling'][0]
     keep['regex'] = (
+        'omi_integration_event_loop_(lag_seconds_(bucket|sum|count)|stalls_total)|'
         'omi_mcp_get_conversations_(results|read_failures)_total|'
         'list_read_(requests_total|documents_total|seconds_(bucket|sum|count))|'
         # Only Integration trials the opt-in CPU sampler; the sync profiles drop it.
@@ -208,7 +209,7 @@ def test_gmp_preflight_precedes_revision_mutations_without_secret_create(contrac
     mutations = [
         i
         for i, step in enumerate(steps)
-        if step.get('uses') == 'google-github-actions/deploy-cloudrun@v3'
+        if step.get('uses') == 'google-github-actions/deploy-cloudrun@2028e2d7d30a78c6910e0632e48dd561b064884d'
         or step['name']
         in (
             'Migrate legacy public Cloud Run bindings',

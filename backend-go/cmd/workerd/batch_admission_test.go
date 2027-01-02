@@ -12,6 +12,7 @@ import (
 )
 
 func TestBatchAdmission(t *testing.T) {
+	t.Parallel()
 	// The stable bucket for this synthetic owner is 428 basis points.
 	for _, bp := range []int{-1, 0, 428, 429, 500, 501, 10000} {
 		b := batchEnrichment{basisPoints: bp, resolve: batchFixtureProfile}
@@ -30,6 +31,7 @@ func TestBatchAdmission(t *testing.T) {
 }
 
 func TestBatchCandidates(t *testing.T) {
+	t.Parallel()
 	registry := prometheus.NewRegistry()
 	observe := registerBatchCandidates(registry)
 	s := session.Session{ID: "fixture-session", Revision: 1}
@@ -59,6 +61,7 @@ func TestBatchCandidates(t *testing.T) {
 }
 
 func TestBatchAdmissionReadback(t *testing.T) {
+	t.Parallel()
 	for _, bp := range []int{0, 500, 501} {
 		reg := prometheus.NewRegistry()
 		b := &batchEnrichment{resolve: batchFixtureProfile, basisPoints: bp}

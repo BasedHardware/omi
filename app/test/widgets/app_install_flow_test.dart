@@ -151,8 +151,14 @@ void main() {
 
   for (final accept in [false, true]) {
     testWidgets('opening an installed app renews only after confirmation (accept $accept)', (tester) async {
-      const review = '["action:read_tasks","capability:chat"]';
-      final fresh = _app(enabled: true)..accessReview = review;
+      final digest = 'a' * 64;
+      final review = '["action:read_tasks", "capability:chat", "chat_tool:$digest", "chat_tool:${'b' * 64}"]';
+      final fresh = _app(enabled: true)
+        ..accessReview = review
+        ..chatTools = [
+          ChatTool(name: 'send_message', description: '', endpoint: 'https://example.com/send'),
+          ChatTool(name: 'list_tasks', description: '', endpoint: 'https://example.com/tasks'),
+        ];
       final requests = <String>[];
       await pumpDetail(
         tester,
@@ -165,6 +171,9 @@ void main() {
       );
       await settle(tester);
       expect(find.textContaining('Read Tasks'), findsOneWidget);
+      expect(find.textContaining('Chat Features: Send Message, List Tasks'), findsOneWidget);
+      expect(find.textContaining(digest), findsNothing);
+      expect(find.textContaining('example.com'), findsNothing);
       expect(requests, isEmpty);
       await tester.tap(find.text(accept ? 'Enable' : 'Cancel').last);
       await settle(tester);
@@ -173,6 +182,19 @@ void main() {
       expect(fresh.accessReview, accept ? null : review);
     });
   }
+
+  testWidgets('renewal hides opaque keys and endpoints for blank and missing tool names', (tester) async {
+    final fresh = _app(enabled: true)
+      ..accessReview = '["chat_tool:opaque1","chat_tool:opaque2"]'
+      ..chatTools = [ChatTool(name: '  ', description: '', endpoint: 'https://example.com/private')];
+    await pumpDetail(tester, _app(enabled: true), detailReader: (_) async => fresh);
+    await settle(tester);
+    expect(find.textContaining('Chat Features: Unknown, Unknown'), findsOneWidget);
+    expect(find.textContaining('opaque'), findsNothing);
+    expect(find.textContaining('example.com'), findsNothing);
+    await tester.tap(find.text('Cancel').last);
+    await settle(tester);
+  });
 
   testWidgets('a failed auto-install after setup shows the backend reason and clears loading', (tester) async {
     var enableCalls = 0;

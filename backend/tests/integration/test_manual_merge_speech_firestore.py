@@ -7,10 +7,16 @@ from unittest.mock import Mock
 import pytest
 from fastapi import BackgroundTasks, HTTPException
 
-from database import conversation_merge_jobs as jobs, conversation_tombstones, conversations
+from database import conversation_merge_jobs as jobs, conversation_tombstones, conversations, review_transcript_changes
+from database import conversations_v3
 from database._client import get_firestore_client
 from models.conversation import MergeConversationsRequest
 from routers import conversations as routes
+from tests.integration.test_generation_ownership_emulator import (
+    outputs as outputs,
+    prepare as prepare_sources,
+    run as run_with_notes,
+)
 from tests.integration.test_merge_own_audio_firestore import world as world
 from tests.integration.test_recording_intervals_emulator import client_for, exported
 from tests.unit.test_merge_own_audio import AT
@@ -47,6 +53,26 @@ def run_merge(w, ids):
     assert all(not w.documents.document(cid).get().exists for cid in ids)
     assert job.merged_conversation_id
     return job.merged_conversation_id
+
+
+@pytest.mark.parametrize('kind', ['plain', 'mixed', 'both'])
+@pytest.mark.parametrize('side', ['first', 'second'])
+def test_merge_preserves_owner_correction_and_task(world, outputs, monkeypatch, kind, side):
+    monkeypatch.setenv('REVIEW_SURFACE_MODE', 'on')
+    monkeypatch.setattr(review_transcript_changes, 'sync_conversations', Mock())
+    monkeypatch.setattr(review_transcript_changes, 'sync_transcript_chunks', Mock())
+    prepare_sources(world, kind)
+    sent, tasks, _, _ = outputs
+    correction = 'Corrected by the owner.'
+    assert review_transcript_changes.edit_user_segment(world.uid, side, f'{side}-line', correction) == 'ok'
+
+    target, outcome = run_with_notes(world)
+    assert outcome == 'completed'
+    expected = [correction if key == side else f'Synthetic line {key}.' for key in ('first', 'second')]
+    assert sent == [expected]
+    row = conversations.get_conversation(world.uid, target)
+    assert [line['text'] for line in row['transcript_segments']] == expected
+    assert [(item['conversation_id'], item['description']) for item in tasks] == [(target, 'Send the report')]
 
 
 @pytest.mark.parametrize('ids', ORDERS)
@@ -530,8 +556,35 @@ def test_late_v3_pending_on_backing_recording_rolls_back_before_transfer(world, 
     assert world.stored('rec') and world.stored('plain')
 
 
+def test_held_task_accepts_only_recordings_appended_by_claim_transfer(world, outputs, monkeypatch):
+    prepare_sources(world, 'mixed')
+    _, tasks, delayed, controls = outputs
+    controls['later'] = True
+    transfer = conversations_v3.transfer_claims
+    remove = worker._delete_conversation_and_related_data
+
+    def move(uid, sources, target):
+        # A sync reader discovered another recording after the job took its snapshots.
+        extra = world.documents.document('right').get().to_dict()
+        world.documents.document('extra').set(dict(extra, id='extra'))
+        world.documents.document('second').update({'v3_recording_ids': ['right', 'extra']})
+        return transfer(uid, sources, target)
+
+    def cleanup(*args, **kwargs):
+        # Run the held worker after the transaction, while the pending verifier is still active.
+        while delayed:
+            delayed.pop(0)()
+        return remove(*args, **kwargs)
+
+    monkeypatch.setattr(worker, '_delete_conversation_and_related_data', cleanup)
+    monkeypatch.setattr(conversations_v3, 'transfer_claims', move)
+    cid, outcome = run_with_notes(world)
+    assert outcome == 'completed'
+    assert world.documents.document(cid).get().get('v3_recording_ids') == ['right', 'extra']
+    assert [task['description'] for task in tasks] == ['Send the report']
+
+
 def test_transfer_claims_refuses_v3_pending_recording(world):
-    from database import conversations_v3
 
     seed(world)
     card = world.documents.document('card').get().to_dict()

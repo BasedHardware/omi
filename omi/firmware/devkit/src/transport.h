@@ -24,5 +24,7 @@ struct bt_conn *get_current_connection();
 int bt_on();
 int bt_off();
 
+extern struct k_mutex write_sdcard_mutex;
+void storage_reset_pending_append(void);
 void accel_off();
 #endif

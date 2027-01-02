@@ -281,7 +281,7 @@ extension _CaptureUplinkPolicy on CaptureController {
     final onProgress = _queueRingCustodyCheck;
     void onLiveChanged(String deviceId) {
       // A silent reconnect can restore custody without a mark. Only proof progress can retry native handoff.
-      if (!_lockedPark.parked && LockedParkV2.enabled) onProgress(deviceId);
+      if (!_lockedPark.parked) onProgress(deviceId);
     }
 
     custody.addProgressListener(onProgress);
@@ -375,11 +375,10 @@ extension _CaptureUplinkPolicy on CaptureController {
     bool current() =>
         _captureSessionIsCurrent(token) &&
         _lockedPark.parked &&
-        (!LockedParkV2.enabled ||
-            (_lockedPark.interval == interval &&
-                _recordingDevice?.id == device.id &&
-                eligible() &&
-                !PhoneFirst.knownOutOfMinutes(_now())));
+        _lockedPark.interval == interval &&
+        _recordingDevice?.id == device.id &&
+        eligible() &&
+        !PhoneFirst.knownOutOfMinutes(_now());
     bool refusedForNow(String stage, {Duration spacing = LockedUplinkPark.nativeRetrySpacing}) => _nativeParkRefused(
         stage,
         (uid: uid, recording: recording, device: device.id, token: token, stage: stage, after: _now().add(spacing)));
@@ -405,7 +404,7 @@ extension _CaptureUplinkPolicy on CaptureController {
       await phone.sealForRouteChange();
       if (!current()) return _nativeParkRefused('session');
       await custody.flush();
-      if (!current() || (!LockedParkV2.enabled && !eligible())) {
+      if (!current()) {
         return _nativeParkRefused('session');
       }
       if (!custody.canHandLiveToNativePark(device.id, provedThrough: cut)) return refusedForNow('proof');
@@ -450,7 +449,7 @@ extension _CaptureUplinkPolicy on CaptureController {
               const ApiFallbackEvent(reason: ApiFallbackReason.error, outcome: ApiFallbackOutcome.recovered));
           return refusedForNow('error');
         }
-        if (!current() || (!LockedParkV2.enabled && !eligible())) {
+        if (!current()) {
           try {
             await _exitNativePark();
           } catch (_) {}
@@ -503,7 +502,7 @@ extension _CaptureUplinkPolicy on CaptureController {
   }
 
   LockedUplinkParkInputs _lockedUplinkParkInputs() {
-    final experiment = ReliabilityExperiments.enabled(LockedUplinkPark.experiment);
+    final experiment = LockedUplinkParkGate.enabled();
     LocalWalSyncImpl? phone;
     if (experiment) {
       final sync = _wal.getSyncs().phone;

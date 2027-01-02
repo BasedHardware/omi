@@ -141,7 +141,7 @@ class _ConnectDevicePageState extends State<ConnectDevicePage> {
                   labelStyle: OmiType.callout.copyWith(
                       fontWeight: FontWeight.w600, fontFamily: Theme.of(context).textTheme.labelLarge?.fontFamily),
                   key: const Key('get_omi_device_button'),
-                  label: context.l10n.getOmiDevice,
+                  label: context.l10n.setupGetOmiDevice,
                   maxLines: null,
                   onPressed: () => openOmiStoreFor(context, source: GetOmiDeviceClickedSource.connectDevice),
                 ),

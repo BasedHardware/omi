@@ -35,6 +35,50 @@
   },
   "budgets": [
     {
+      "collection": "recording_purge_receipts",
+      "owner": "Goal: Margin",
+      "unit": "one controlled recording attempt including proof and delayed checks",
+      "reads_per_unit_budget": 80,
+      "reads_per_day_budget": 56000,
+      "basis": "planning-bound",
+      "source": "Recording purge runbook. Receipt reads are independent of object count. Allow 80 reads for proof, settlement, retries and readbacks. Allow 100 attempts plus 48000 reads for planning and idle ticks per day.",
+      "retention": "Retained under the owner for reconciliation until recursive account wipe.",
+      "reviewed": "2027-01-01"
+    },
+    {
+      "collection": "rollout_controls",
+      "owner": "Goal: Margin",
+      "unit": "one controlled recording attempt including proof and delayed checks",
+      "reads_per_unit_budget": 208,
+      "reads_per_day_budget": 68800,
+      "basis": "planning-bound",
+      "source": "Recording purge runbook. One control read per version for 128 versions plus 80 for proof, settlement, retries and readbacks. Allow 100 attempts plus 48000 reads for planning and idle ticks per day.",
+      "retention": "Single overwritten aggregate control with persistent ceilings and failure history.",
+      "reviewed": "2027-01-01"
+    },
+    {
+      "collection": "batch_pipeline_prod_intakes",
+      "owner": "Goal: Margin",
+      "unit": "one controlled recording attempt including proof and delayed checks",
+      "reads_per_unit_budget": 4320,
+      "reads_per_day_budget": 480000,
+      "basis": "planning-bound",
+      "source": "Recording purge runbook. Up to 9 subjects per proof, 6 intake reads each, 80 proofs per recording independent of object count for selection, retries, claim, settlement and readbacks. Allow 100 attempts plus 48000 planning reads per day.",
+      "retention": "Existing intake lifecycle and account wipe. This proof creates no intake.",
+      "reviewed": "2027-01-01"
+    },
+    {
+      "collection": "batch_pipeline_dev_intakes",
+      "owner": "Goal: Margin",
+      "unit": "one controlled recording attempt including proof and delayed checks",
+      "reads_per_unit_budget": 4320,
+      "reads_per_day_budget": 480000,
+      "basis": "planning-bound",
+      "source": "Recording purge runbook. Up to 9 subjects per proof, 6 intake reads each, 80 proofs per recording independent of object count for selection, retries, claim, settlement and readbacks. Allow 100 attempts plus 48000 planning reads per day.",
+      "retention": "Existing intake lifecycle and account wipe. This proof creates no intake.",
+      "reviewed": "2027-01-01"
+    },
+    {
       "collection": "memory_search_attempts",
       "owner": "Memory",
       "unit": "one keyword refresh pass",
@@ -119,13 +163,13 @@
     },
     {
       "collection": "maintenance",
-      "owner": "SCA-4790 first-week closeout + SCA-4806 forced close",
+      "owner": "SCA-4790 first-week closeout",
       "unit": "one scheduled two-minute closeout tick",
-      "reads_per_unit_budget": 434,
-      "reads_per_day_budget": 312489,
+      "reads_per_unit_budget": 410,
+      "reads_per_day_budget": 295209,
       "basis": "planning-bound",
-      "source": "backend/services/first_week_summary_closeout.py, backend/services/first_week_forced_close.py and backend/deploy/scheduler/jobs.yaml: the enabled sync-backfill-uid-sequencer sweep runs every two minutes (720/day). The close-out reads at most 25 query rows, one lease document in each of claim/release transactions (2 x 3 SDK retry attempts), and at most 25 outcome transactions; each transaction reads the conversation, outbox and count document (25 x 3 reads x 3 SDK retry attempts): 256 reads/tick. When FIRST_WEEK_FORCED_CLOSE_ENABLED is on, the forced phase adds at most 178 reads/tick: one cursor document (3 retry attempts), one reserve page of 25 rows, and one conversation plus one outbox read for every examined row (25 x 2 reads x 3 SDK retry attempts) - a page that reaches the rotation end wraps inside the same tick, so it still examines at most 25 rows. 434 reads/tick, or 312480/day, plus at most 9 reads for one bounded post-cohort durable-count readback/day. Flag off leaves the close-out 256 only. Rebudget if the schedule, page cap, admission cap, retry bound or readback frequency increases. Production feature flags remain false until the census and owner activation decision.",
-      "reviewed": "2026-11-28"
+      "source": "backend/services/first_week_summary_closeout.py and backend/deploy/scheduler/jobs.yaml: the enabled enrichment-maintenance sweep runs every two minutes (720/day). The close-out reads at most 25 query rows, one lease document in each of claim/release transactions (2 x 5 SDK default attempts), and at most 25 outcome transactions; each transaction reads the conversation, outbox and count document (25 x 3 reads x 5 SDK default attempts): 410 reads/tick, or 295200/day, plus at most 9 reads for one bounded post-cohort durable-count readback/day. Rebudget if the schedule, page cap, retry bound or readback frequency increases. FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED turns the close-out on per service (backend/deploy/runtime_env.yaml).",
+      "reviewed": "2027-01-01"
     },
     {
       "collection": "speaker_evidence_verification_runs",

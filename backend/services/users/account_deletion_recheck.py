@@ -26,6 +26,7 @@ from database.account_deletion_plugin_holdback import (
 from database.account_deletion_transitions import reopen_user_deletion_wipe
 from database import vector_db
 from database._client import get_data_plane_firestore_client
+from database.batch_go_privacy import account_session_erased, in_privacy_scope, legacy_projection_enabled
 from database.batch_pipeline_privacy import privacy_owner_key
 from database.owner_data_registry import remaining_owner_records
 from database.pinecone_partition_state import PartitionKey
@@ -198,7 +199,13 @@ def verify_account_deletion(
         redis_keys = _check_redis(uid)
     except Exception as exc:
         errors.append(f'redis:{type(exc).__name__}')
-    residual = bool(root_exists or subcollections or buckets or vectors or indexes or redis_keys)
+    go_session_residual = False
+    try:
+        if legacy_projection_enabled() and in_privacy_scope(uid, client=client):
+            go_session_residual = account_session_erased(uid, require_configured=True) is False
+    except Exception as exc:
+        errors.append(f'go_session:{type(exc).__name__}')
+    residual = bool(root_exists or subcollections or buckets or vectors or indexes or redis_keys or go_session_residual)
     return {
         'checked_at': now or datetime.now(timezone.utc),
         'clean': not residual and not errors,
@@ -210,6 +217,7 @@ def verify_account_deletion(
         'vector_nonempty_namespaces': vectors,
         'search_nonempty_indexes': indexes,
         'redis_keys': redis_keys,
+        'go_session_residual': go_session_residual,
         'probe_errors': errors,
     }
 

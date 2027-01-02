@@ -109,7 +109,6 @@ AUDIO_SCENARIOS = [
     'speaker_owner_absent',
     'speaker_owner_and_person_finish',
     'speaker_partial_final_pass_keeps_voices',
-    'stt_route_declared_unsupported_language_gpu_refused',
     'stt_route_declared_unsupported_language_vendor',
 ]
 SPEAKER_SCENARIOS = [

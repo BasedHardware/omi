@@ -7,7 +7,8 @@
 // ownership reducer lives in capture_coordinator.dart; this controller executes
 // (OWNERSHIP.md).
 import 'package:crypto/crypto.dart' show sha256;
-import 'package:omi/services/experiments/locked_park_v2.dart';
+import 'package:omi/services/experiments/default_on_flags.dart';
+import 'package:omi/services/experiments/locked_uplink_park_gate.dart';
 import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'package:omi/services/capture/capture_speaker_assignment.dart';
@@ -325,11 +326,6 @@ class CaptureController extends ChangeNotifier
     return !phone.isFrameDurable(positioned);
   }
 
-  /// Account cleanup discards the WAL tail. Preserve suppressed, not-yet-durable
-  /// frames in the old owner's batch journal for later sync.
-  bool _preserveSuppressedForAccountChange(List<HeldPendantFrame> frames) =>
-      _localPreview.preserveForAccountChange(frames, _mobileStandardBatch, activeRecordingId,
-          microphone: _capture.readModel.phoneOwnsCapture);
   LivePreviewController? get livePreview => _localPreview.preview;
   bool get localPreviewAdmitted => _localPreview.admitted;
   bool get liveWordsFallbackActive => _localPreview.fallbackActive;
@@ -378,7 +374,7 @@ class CaptureController extends ChangeNotifier
   String? _unansweredEndWindow;
   static const _endResendWindow = Duration(minutes: 2);
 
-  /// Reliability experiment end_open_conversation: the longest an End's request waits for the file queue.
+  /// Default-on flag end_open_conversation: the longest an End's request waits for the file queue.
   @visibleForTesting
   static Duration endDiskWait = const Duration(seconds: 2);
 
@@ -846,10 +842,8 @@ class CaptureController extends ChangeNotifier
     if (state == AppLifecycleState.paused) _lockedPark.appPaused();
     if (!_appSuspended) {
       _appSuspended = true;
-      if (LockedParkV2.enabled) {
-        _metrics.setAppActive(false);
-        if (_recordingDevice != null) _syncContinuityWatch();
-      }
+      _metrics.setAppActive(false);
+      if (_recordingDevice != null) _syncContinuityWatch();
       _syncCalendarGapTimer();
       _deferInProgressConversationRefresh();
     }
@@ -863,6 +857,7 @@ class CaptureController extends ChangeNotifier
       if (_recordingDevice != null) _syncContinuityWatch();
     }
     _lockedPark.appResumed();
+    LockedUplinkParkGate.refreshIfDue();
     _syncCalendarGapTimer();
     _resumeInProgressConversationRefresh();
     unawaited(_resumeSilenceLogged());
@@ -2250,7 +2245,7 @@ class CaptureController extends ChangeNotifier
     _localPreview.language = language;
 
     // A connect admitted in front can outlive the debounce while STT or preview flags load.
-    if (_fenceUplinkForSync() || (LockedParkV2.enabled && _lockedPark.holdsUplink())) return null;
+    if (_fenceUplinkForSync() || _lockedPark.holdsUplink()) return null;
     final socket = await openConversationSocket(
       codec: codec,
       sampleRate: sampleRate,
@@ -3390,7 +3385,9 @@ class CaptureController extends ChangeNotifier
     notifyListeners();
   }
 
-  Future<bool> clearUserData({bool accountDeleted = false}) async {
+  Future<bool> clearUserData({bool accountDeleted = false, String? ownerUid}) async {
+    final retiringOwner = ownerUid ?? _liveSocketIdentity?.uid ?? _preferences.uid;
+    final recording = activeRecordingId;
     liveWordsRoute.begin();
     LocalSttCustody.accountChanged();
     _micIntent++;
@@ -3412,12 +3409,10 @@ class CaptureController extends ChangeNotifier
     final retiring = microphone && _captureInstance != null ? _dispatchWithResumeFence(edge) : null;
     if (retiring == null && _captureInstance != null) unawaited(_dispatchLogged(edge));
     _mobileStandardBatch?.authorize(false);
-    if (microphone) {
-      // Every held phone packet is already in the retiring account's journal.
-      _localPreview.end();
-    } else {
-      _localPreview.end(send: _openSocketSender, preserveForAccountChange: _preserveSuppressedForAccountChange);
-    }
+    // Phone packets already have their own retirement path. Never retry deleted audio.
+    final preserve = !microphone && !accountDeleted;
+    final pending = _localPreview.end(send: preserve && _socketRouteCurrent ? _openSocketSender : null);
+    final preview = preserve && pending.isNotEmpty ? _preservePreview(pending, retiringOwner, recording) : null;
     _captureEvidenceIdentity.reset();
     segments = [];
     photos = [];
@@ -3433,7 +3428,7 @@ class CaptureController extends ChangeNotifier
     // The caller must distinguish indexed custody from an owner-private retry.
     final stopped = retiring == null || !(await retiring).failed;
     if (accountDeleted) await batch?.buffer.pending;
-    return stopped;
+    return stopped && (preview == null || await preview);
   }
 
   /// Ends the fences [clearUserData] set for a deleted account the server says is active again.
@@ -4428,10 +4423,9 @@ class CaptureController extends ChangeNotifier
     // its closing pendant packet has left this phone, then name the End and its lane so the server
     // finalizes only once that audio is transcribed. It also stamps the End time below.
     final checkpoint = ReliabilityExperiments.enabled('end_checkpoint');
-    // Reliability experiment end_open_conversation: the End happened now, not when the request leaves
-    // (it waits for the disk below). Seal the speech file still being written so the audio up to this
-    // moment is published, and send the moment with the request. Off: neither happens.
-    var endedAt = checkpoint || ReliabilityExperiments.enabled('end_open_conversation') ? endedAtNow : null;
+    // The End happened now, not when the request leaves (it waits for the disk below). Seal the speech file
+    // still being written, so the audio up to now is published, and send the moment. Off: neither happens.
+    var endedAt = checkpoint || EndOpenConversation.enabled ? endedAtNow : null;
     EndCheckpoint? retry;
     if (endedAt != null && (checkpoint || ExperimentalDesign.enabled)) {
       final unanswered = _unansweredEndAt;
@@ -4512,7 +4506,7 @@ class CaptureController extends ChangeNotifier
       actions.addProcessingConversation(placeholder);
       _finalizeGate.markFinalized();
       externalActions.onLiveFinalized();
-      // Reliability experiment end_open_conversation: the cut is already taken and the server keeps the End
+      // Default-on flag end_open_conversation: the cut is already taken and the server keeps the End
       // at its instant, so the request leaves after [endDiskWait] even while the file queue is held. A
       // drain that fails later is reported by the close's own stamp.
       await (endedAt == null ? close.snapshot : close.snapshot.timeout(endDiskWait, onTimeout: () => null));

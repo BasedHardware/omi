@@ -80,6 +80,8 @@ from database.firestore_cache import CachePolicy, get_or_fetch, invalidate
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database.batch_privacy_masked_writes import masked_writes_enabled
 from database.batch_go_privacy import (
+    account_session_erased,
+    in_privacy_scope,
     legacy_projection_enabled,
     push_owner_privacy,
 )
@@ -680,8 +682,19 @@ def mark_user_deletion_wipe_started(uid: str, wipe_job_id: str) -> bool:
 @cache_writer('deletion_marker_cache')
 def mark_user_deletion_wipe_completed(uid: str) -> bool:
     """Complete the wipe only if no provider cleanup remains outstanding."""
-    operation_id = uuid.uuid4().hex
     client = account_deletion_firestore_client()
+    pending = False
+    try:
+        if legacy_projection_enabled() and in_privacy_scope(uid, client=client):
+            push_owner_privacy(client, uid, require_deleting_ack=True)
+            pending = account_session_erased(uid, require_configured=True) is False
+    except Exception as error:
+        logger.warning('Go session wipe verification failed (%s)', type(error).__name__)
+        pending = True
+    if pending:
+        mark_user_deletion_wipe_failed(uid)
+        return False
+    operation_id = uuid.uuid4().hex
     return _mark_user_deletion_wipe_completed_txn(
         client.transaction(), account_deletion_document(uid, firestore_client=client), operation_id=operation_id
     )
@@ -2659,8 +2672,9 @@ def _read_user_subscription_and_promo_uncached(
     uid: str, *, firestore_client: Any | None = None, read_only: bool = False
 ) -> tuple[Subscription, Optional[dict]]:
     """Read subscription and normalized promotional fallback in one user snapshot."""
-    user_ref = (firestore_client or db).collection('users').document(uid)
-    user_doc = user_snapshot(uid, firestore_client or db, ['subscription', STRIPE_RENEWAL_FIELD, PROMO_FIELD])
+    client = firestore_client or db
+    user_ref = client.collection('users').document(uid)
+    user_doc = user_snapshot(uid, client, ['subscription', STRIPE_RENEWAL_FIELD, PROMO_FIELD])
     if user_doc.exists:
         user_data = user_doc.to_dict()
         promo = normalize_subscription_promo(user_data.get(PROMO_FIELD))
@@ -2680,8 +2694,29 @@ def _read_user_subscription_and_promo_uncached(
             subscription = parse_snapshot_strict(Subscription, user_doc, payload_from_snapshot=subscription_payload)
             # Handle migration for old 'free' plan identifier after validating the normalized payload.
             if legacy_free_plan and not read_only:
-                sub_data['plan'] = PlanType.basic.value
-                update_user_subscription(uid, sub_data)
+
+                @transactional
+                def _migrate_legacy_free(transaction) -> bool:
+                    try:
+                        require_active_account(transaction, client, uid)
+                    except ConversationEffectFenced:
+                        return False
+                    existing = user_ref.get(field_paths=['subscription'], transaction=transaction)
+                    if not existing.exists:
+                        return False
+                    existing_sub = (existing.to_dict() or {}).get('subscription')
+                    if not isinstance(existing_sub, dict) or existing_sub.get('plan') != 'free':
+                        return False
+                    updated = dict(existing_sub)
+                    updated['plan'] = PlanType.basic.value
+                    transaction.update(user_ref, {'subscription': updated})
+                    return True
+
+                with writing('subscription_cache', uid):
+                    written = run_transactional(client, _migrate_legacy_free, transient=True)
+                if written:
+                    observe_subscription(uid, subscription)
+                return subscription, promo
             observe_subscription(uid, subscription)
             return subscription, promo
     else:
@@ -2700,7 +2735,6 @@ def _read_user_subscription_and_promo_uncached(
     sub_to_store = default_subscription.model_dump()
     sub_to_store.pop('features', None)
     sub_to_store.pop('limits', None)
-    client = firestore_client or db
 
     @transactional
     def _provision_default(transaction) -> bool:

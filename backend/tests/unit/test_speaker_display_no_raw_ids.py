@@ -129,10 +129,11 @@ def test_every_transcript_boundary_rejects_high_raw_ids(monkeypatch):
     )
     monkeypatch.setattr(llm, 'get_user_name', lambda *_a, **_kw: 'David')
     monkeypatch.setattr(render, 'get_user_name', lambda *_a, **_kw: 'David')
+    monkeypatch.setattr(review.conversation_markers, 'deleted_ids', lambda *args, **kwargs: set())
     monkeypatch.setattr(
         review.conversations,
         'get_conversation',
-        lambda *_a: {'transcript_segments': rows, 'started_at': datetime(2026, 10, 1, tzinfo=timezone.utc)},
+        lambda *_a, **_kw: {'transcript_segments': rows, 'started_at': datetime(2026, 10, 1, tzinfo=timezone.utc)},
     )
     monkeypatch.setattr(review.conversations, 'is_visible_conversation', lambda *_a: True)
     prompt = NS(

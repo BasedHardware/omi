@@ -126,6 +126,18 @@ def is_sync(segment: Mapping[str, Any], recording: Optional[Mapping[str, Any]] =
     return False
 
 
+def has_sync(recording: Mapping[str, Any]) -> bool:
+    """Classify the batch lane once. A live target can require scanning every line to decide it."""
+    batch = False
+    for segment in recording['transcript_segments']:
+        if isinstance(segment, dict):
+            scope = _scope(segment)
+            if scope.startswith(SYNC_SCOPE):
+                return True
+            batch = batch or _is_batch_unit_scope(scope)
+    return batch and _is_batch_sync_recording(recording)
+
+
 def covers(segment: Mapping[str, Any], recording: Optional[Mapping[str, Any]] = None) -> bool:
     return not is_sync(segment, recording) and not _scope(segment).startswith(NOT_COVERING)
 

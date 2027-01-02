@@ -380,64 +380,49 @@ JAPANESE_USER = {
     'transcription_preferences': {'single_language_mode': False},
     'live_stt_language_sessions_v2': [{'en': 4, 'ja': 21}, {'ja': 33}, {'en': 17, 'ja': 30}],
 }
-DECLARED_ROUTE = {'OMI_RELIABILITY_EXPERIMENTS': 'declared_unsupported_language_route'}
 
 
-def without_legacy(user, conversation, env, answer):
-    with routing.patched_environ({**LEGACY, **env}):
+def without_legacy(user, conversation, answer):
+    with routing.patched_environ(LEGACY):
         return decide(user, conversation, PCM, lid=answer, legacy_sync='dark')
 
 
-def test_declared_japanese_of_a_profile_user_is_refused_on_the_gpu_until_the_experiment_keeps_it():
-    # Off (main): the declaration is dropped, the upload is 'multi' on the GPU, one probe hears Japanese and
-    # the worker refuses the unit; a vendor transcribes it only after the recovery sweep.
+def test_declared_japanese_of_a_profile_user_goes_to_the_vendor_at_admission():
+    # The vendor has the upload from admission; nothing is probed or refused.
     probe = lid('ja')
-    off = without_legacy(JAPANESE_USER, {}, {}, probe)
-    assert (off.route, off.reason) == ('multilingual', 'gpu_refused:unsupported_language')
-    assert off.gpu_refused is True and off.lid_probes == 1 and len(probe.calls) == 1
-    assert off.admission_language == 'multi' and off.lid_language == 'ja'
-    # On: the declaration is kept, the vendor has the upload from admission, nothing is probed or refused.
-    probe = lid('ja')
-    on = without_legacy(JAPANESE_USER, {}, DECLARED_ROUTE, probe)
-    assert (on.route, on.reason) == ('multilingual', 'vendor:unsupported_language')
-    assert on.gpu_refused is False and on.lid_probes == 0 and probe.calls == []
-    assert on.admission_language == 'ja' and on.language == 'ja'
-    assert on.summary()['gpu_refused'] is False and off.summary()['gpu_refused'] is True
+    route = without_legacy(JAPANESE_USER, {}, probe)
+    assert (route.route, route.reason) == ('multilingual', 'vendor:unsupported_language')
+    assert route.gpu_refused is False and route.lid_probes == 0 and probe.calls == []
+    assert route.admission_language == 'ja' and route.language == 'ja'
+    assert route.summary()['gpu_refused'] is False
 
 
-@pytest.mark.parametrize('env', [{}, DECLARED_ROUTE])
-def test_without_legacy_every_other_upload_routes_the_same_with_and_without_the_experiment(env):
+def test_without_legacy_every_other_upload_keeps_its_route():
     # A supported conversation pin over the Japanese preference (PR 26431's case): classified on audio.
-    pinned = without_legacy(JAPANESE_USER, {'language': 'en'}, env, lid('ja'))
+    pinned = without_legacy(JAPANESE_USER, {'language': 'en'}, lid('ja'))
     assert (pinned.reason, pinned.lid_probes, pinned.gpu_refused) == ('gpu_refused:unsupported_language', 1, True)
-    spoke_english = without_legacy(JAPANESE_USER, {'language': 'en'}, env, lid('en'))
+    spoke_english = without_legacy(JAPANESE_USER, {'language': 'en'}, lid('en'))
     assert (spoke_english.route, spoke_english.reason) == ('parakeet', 'gpu:probed')
     assert spoke_english.gpu_refused is False and spoke_english.language == 'en'
     # No profile hits: the declaration was never dropped, so the vendor already had this upload.
     plain = {**JAPANESE_USER, 'live_stt_language_sessions_v2': []}
     probe = lid('ja')
-    assert without_legacy(plain, {}, env, probe).reason == 'vendor:unsupported_language' and probe.calls == []
+    assert without_legacy(plain, {}, probe).reason == 'vendor:unsupported_language' and probe.calls == []
     # An English speaker with an English pin keeps Parakeet without a probe.
     english = {'language': 'en', 'transcription_preferences': {'single_language_mode': False}}
     probe = lid('en')
-    route = without_legacy(english, {'language': 'en'}, env, probe)
+    route = without_legacy(english, {'language': 'en'}, probe)
     assert (route.route, route.reason, route.lid_probes) == ('parakeet', 'gpu:pinned', 0) and probe.calls == []
     # An uncertain probe is frozen 'und': the worker's barrier holds, so it is a refusal too.
-    unsure = without_legacy(JAPANESE_USER, {'language': 'en'}, env, lid('en', confidence=0.5))
+    unsure = without_legacy(JAPANESE_USER, {'language': 'en'}, lid('en', confidence=0.5))
     assert unsure.reason == 'gpu_refused:unsupported_language'
 
 
-def test_legacy_on_is_untouched_by_the_experiment(speech):
+def test_legacy_on_sends_a_declared_unsupported_language_to_legacy(speech):
     # With legacy sync on the upload never reaches the declaration: the admission exclusion sends it to legacy.
-    for env in ({}, DECLARED_ROUTE):
-        with routing.patched_environ({**LEGACY, **env}):
-            route = decide(JAPANESE_USER, {}, PCM, lid=lid('ja'), self_lid=self_lid('ja'))
-        assert route.reason == 'legacy:known_unsupported_language' and route.gpu_refused is None
-
-
-def test_an_ambient_experiment_never_stands_in_for_the_arm(monkeypatch):
-    monkeypatch.setenv('OMI_RELIABILITY_EXPERIMENTS', 'declared_unsupported_language_route')
-    assert without_legacy(JAPANESE_USER, {}, {}, lid('ja')).reason == 'gpu_refused:unsupported_language'
+    with routing.patched_environ(LEGACY):
+        route = decide(JAPANESE_USER, {}, PCM, lid=lid('ja'), self_lid=self_lid('ja'))
+    assert route.reason == 'legacy:known_unsupported_language' and route.gpu_refused is None
 
 
 def test_inputs_carry_the_legacy_mode(tmp_path):

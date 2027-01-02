@@ -123,7 +123,7 @@ func startRecordedShadow(t *testing.T, ctx context.Context, rt runtime) (<-chan 
 	started, ended := make(chan struct{}), make(chan struct{})
 	var activeErr error
 	go func() {
-		activeErr = rt.runActive(active, started)
+		activeErr = rt.runActive(active, t.Context(), started)
 		close(ended)
 	}()
 	stop := sync.OnceFunc(func() {

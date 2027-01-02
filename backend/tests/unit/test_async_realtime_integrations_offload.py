@@ -20,6 +20,8 @@ from unittest.mock import MagicMock, AsyncMock, patch
 
 import pytest
 
+from testing.bounded_http import mock_post
+
 os.environ.setdefault(
     "ENCRYPTION_SECRET",
     "omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv",
@@ -225,6 +227,7 @@ sys.modules["utils.llm.clients"].generate_embedding = MagicMock(return_value=[0]
 sys.modules["utils.llm.clients"].get_llm = MagicMock()
 sys.modules["utils.log_sanitizer"].sanitize = MagicMock(side_effect=lambda x: x)
 sys.modules["utils.log_sanitizer"].sanitize_pii = MagicMock(side_effect=lambda x: x)
+sys.modules["utils.log_sanitizer"].hash_log_identifier = MagicMock(return_value="test-hash")
 
 # Stub proactive_notification named imports
 _proactive_mod = sys.modules["utils.llm.proactive_notification"]
@@ -260,8 +263,11 @@ import asyncio as _asyncio
 
 _http_mod = sys.modules.get("utils.http_client")
 if _http_mod is not None and not hasattr(_http_mod, '__file__'):
-    _http_mod.get_webhook_client = MagicMock()
     _http_mod.get_pinned_delivery_client = MagicMock()
+    _http_mod.WEBHOOK_BODY_CAP = 65536
+    _http_mod.TOOL_BODY_CAP = 512 * 1024
+    _http_mod.ResponseTooLarge = RuntimeError
+    _http_mod.send_bounded = mock_post
     _http_mod.get_maps_client = MagicMock()
     _http_mod.get_maps_semaphore = MagicMock(return_value=_asyncio.Semaphore(8))
     _mock_cb = MagicMock()
@@ -375,7 +381,7 @@ class TestRealtimeIntegrationsOffload:
 
         with patch.object(app_integrations, "run_blocking", tracking), patch.object(
             app_integrations, "get_available_apps", MagicMock(return_value=[app1])
-        ), patch.object(app_integrations, "get_webhook_client", return_value=mock_client), patch.object(
+        ), patch.object(app_integrations, "get_pinned_delivery_client", return_value=mock_client), patch.object(
             app_integrations, "record_app_usage", record_usage
         ):
             await app_integrations.trigger_realtime_integrations("uid-1", [{"text": "hi"}], "conv-1")

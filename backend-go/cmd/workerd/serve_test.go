@@ -19,7 +19,7 @@ import (
 
 func TestServeReturnsCleanlyAfterContextCancellation(t *testing.T) {
 	t.Parallel()
-	h := queuetest.Open(t, queuetest.Policy(), testKind())
+	h := queuetest.OpenCopy(t, queueSchema, queuetest.Policy(), testKind())
 	workers := h.Start(nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -59,7 +59,7 @@ func TestServeReturnsCleanlyAfterContextCancellation(t *testing.T) {
 
 func TestServeReturnsListenerFailure(t *testing.T) {
 	t.Parallel()
-	h := queuetest.Open(t, queuetest.Policy(), testKind())
+	h := queuetest.OpenCopy(t, queueSchema, queuetest.Policy(), testKind())
 	workers := h.Start(nil)
 	var listenConfig net.ListenConfig
 	occupied, err := listenConfig.Listen(t.Context(), "tcp", ":0")
@@ -193,7 +193,7 @@ func (blockingHandler) Exhausted(context.Context, *queue.Reconcile) queue.Resolu
 func TestServeDrainRefundsLiveLease(t *testing.T) {
 	t.Parallel()
 	kind := testKind()
-	h := queuetest.Open(t, queuetest.Policy(), kind)
+	h := queuetest.OpenCopy(t, queueSchema, queuetest.Policy(), kind)
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	workers := h.Start(map[string]queue.Handler{kind.Name: blockingHandler{entered: entered, release: release}})
@@ -261,7 +261,7 @@ func TestServeDrainRefundsLiveLease(t *testing.T) {
 
 func TestServeKeepsStoreOpenForActiveHTTPHandler(t *testing.T) {
 	t.Parallel()
-	h := queuetest.Open(t, queuetest.Policy(), testKind())
+	h := queuetest.OpenCopy(t, queueSchema, queuetest.Policy(), testKind())
 	workers := h.Start(nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

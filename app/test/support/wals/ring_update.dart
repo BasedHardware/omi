@@ -199,6 +199,16 @@ class RingPendant implements DeviceConnection {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+/// The waits `RingBulkPacing.finish` asks for between two reads: 100 or 200 ms, doubled up to four times.
+const _pacingWaits = {100, 200, 400, 800, 1600, 3200};
+
+/// Takes those pauses without really waiting. They give a radio time to recover; this pendant has none and the
+/// app's clock stands still, so the next read is the same. Every other timer of the reader keeps its real time.
+final _noPacingWait = ZoneSpecification(
+  createTimer: (self, parent, zone, delay, callback) =>
+      parent.createTimer(zone, _pacingWaits.contains(delay.inMilliseconds) ? Duration.zero : delay, callback),
+);
+
 /// One app process: the real reader and the real release checks.
 class RingApp {
   RingApp(this.pendant, {this.window = 120, DateTime Function()? clock}) {
@@ -237,7 +247,7 @@ class RingApp {
         device: 'pendant-1',
         storageTotalBytes: unread * 444);
     sync.testWals = [wal];
-    await sync.syncAll();
+    await runZoned(sync.syncAll, zoneSpecification: _noPacingWait);
     return wal.status == WalStatus.synced;
   }
 

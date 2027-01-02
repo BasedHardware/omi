@@ -43,8 +43,9 @@ requires unbound speakers, direct citations and segment offsets. Unknown
 owners remain review candidates. The recorded clock, captured timezone and
 speaker evidence are part of the retry fingerprint.
 
-The ordinary action validator drops invalid items independently, filters
-citations against stored IDs, and normalizes due dates with the captured user
+The ordinary action validator rejects the entire list on any invalid item.
+Reminder policy can still filter individual reminders. The validator filters
+citations against stored IDs and normalizes due dates with the captured user
 timezone and extraction clock. The provider cannot supply completion state.
 The Go session receipt combines Python's successful record and ack for the
 current first-summary lease. A newer version under the same lease gets a

@@ -283,6 +283,8 @@ def budgeted_product_search(monkeypatch):
         paths = [reference.path for reference in refs]
         if not paths:
             return []
+        if paths == ['users/u1/conversations/conv1']:
+            return rpc('source snapshot', [snapshot(paths[0])])(**kwargs)
         if paths == ['users/u1/deleted_conversations/conv1']:
             assert kwargs.pop('field_paths') == ['id']
             return rpc('source check', [snapshot(paths[0])], control=True)(**kwargs)
@@ -297,6 +299,7 @@ def budgeted_product_search(monkeypatch):
 
     query.document.side_effect = lambda name: document(f'users/u1/memories/{name}')
     markers = SimpleNamespace(document=lambda name: document(f'users/u1/deleted_conversations/{name}'))
+    sources = SimpleNamespace(document=lambda name: document(f'users/u1/conversations/{name}'))
     db = SimpleNamespace(
         document=document,
         collection=lambda path: (
@@ -304,7 +307,9 @@ def budgeted_product_search(monkeypatch):
             if path == canonical_path
             else SimpleNamespace(
                 document=lambda uid: SimpleNamespace(
-                    collection=lambda name: markers if name == 'deleted_conversations' else query
+                    collection=lambda name: (
+                        markers if name == 'deleted_conversations' else sources if name == 'conversations' else query
+                    )
                 )
             )
         ),
@@ -394,6 +399,7 @@ def test_product_search_budget_reaches_all_reads_and_preserves_released_page(bud
         'suppression batch',
         'hydrate',
         'source check',
+        'source snapshot',
     ]
     body = response.json()
     assert [item['memory_id'] for item in body['items']] == ['canonical-a', 'canonical-b']

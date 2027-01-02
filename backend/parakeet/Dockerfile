@@ -7,7 +7,7 @@
 # Build (from omi repo root):
 #   docker build -f backend/parakeet/Dockerfile -t parakeet-batch .
 
-FROM nvcr.io/nvidia/nemo:26.02
+FROM nvcr.io/nvidia/nemo:26.02@sha256:5852a213751955315a5dd54ce50eff69ac87d474f33968135fc88f1cdbb1dd06
 
 WORKDIR /app
 

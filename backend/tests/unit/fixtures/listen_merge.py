@@ -49,6 +49,21 @@ def attempt(recording, monkeypatch):
     )
 
     def remove(uid, cid, *, merged_into, merge_claim=None, **kwargs):
+        # The target already has stored audio before either source can go.
+        chunks = storage.list_audio_chunks(uid, merged_into)
+        assert chunks
+        if getattr(recording, 'expected_pcm', None):
+            assert (
+                storage.download_audio_chunks_and_merge(
+                    uid,
+                    merged_into,
+                    [chunk['timestamp'] for chunk in chunks],
+                    fill_gaps=False,
+                    sample_rate=16000,
+                    listed_chunks=chunks,
+                )
+                == recording.expected_pcm
+            )
         # Keep the real audio and document fences without purging any objects.
         assert not fence_record_audio_removal(uid, cid, firestore_client=db, merge_claim=merge_claim)
         source = db.rows[conversations.document(cid).path]
@@ -79,6 +94,7 @@ def attempt(recording, monkeypatch):
                 merge_lease_epoch=claimed['lease_epoch'],
                 merge_target_id=target,
                 enforce_audio=coordinator.enforces_audio(claimed),
+                empty_donors=set(claimed.get(jobs.bridge_retry.EMPTY, {})),
             )
         except UploadPending:
             assert not recording.listed
@@ -88,6 +104,9 @@ def attempt(recording, monkeypatch):
                 job['job_id'], claimed['lease_epoch'], delay=coordinator.AUDIO_WAIT_STEP, limit=coordinator.AUDIO_WAIT
             )
             return 'wait'
+        if result is False:
+            assert all(conversations.document(cid).get().exists for cid in SOURCES)
+            return 'stopped'
         assert result and all(not conversations.document(cid).get().exists for cid in SOURCES)
         assert conversations.document(target).get().to_dict()['audio_files']
         assert storage.list_audio_chunks(UID, target)

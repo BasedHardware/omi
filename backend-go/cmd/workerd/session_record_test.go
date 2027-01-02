@@ -167,6 +167,7 @@ func recordAdmission(audio []byte, record sessionRecordWire) sessionAdmissionWir
 }
 
 func TestSessionAdmissionRefusesRecordKindsWhileOffAndKeepsExternalUploads(t *testing.T) {
+	t.Parallel()
 	off := openRecordBench(t, false)
 	audio := speechSessionWAV(1)
 	ranges := []session.RecordRange{{Start: recordCapture, End: recordCapture + 60, Revision: 1}}
@@ -230,6 +231,7 @@ func TestSessionAdmissionRefusesRecordKindsWhileOffAndKeepsExternalUploads(t *te
 }
 
 func TestPythonNativeRecordAdmission(t *testing.T) {
+	t.Parallel()
 	b := openRecordBench(t, true)
 	if _, err := b.pool.Exec(t.Context(), `INSERT INTO queue_tenants(uid) VALUES ('owner') ON CONFLICT DO NOTHING;
  INSERT INTO session_record_retention(uid,conversation_id,blocked) VALUES ('owner','recording',false)`); err != nil {
@@ -257,6 +259,7 @@ func TestPythonNativeRecordAdmission(t *testing.T) {
 }
 
 func TestRecordManifestRefusedBeforeStaging(t *testing.T) {
+	t.Parallel()
 	b := openRecordBench(t, true)
 	objects := &memoryObjects{}
 	b.edge.intake.Objects = objects
@@ -290,6 +293,7 @@ func TestRecordManifestRefusedBeforeStaging(t *testing.T) {
 }
 
 func TestCrashAfterStagePreservesSharedGeneration(t *testing.T) {
+	t.Parallel()
 	b := openRecordBench(t, true)
 	ctx := t.Context()
 	objects := &memoryObjects{}

@@ -428,8 +428,13 @@ func checkDevices(t *testing.T, fs docstoretest.Bench, b goldenBatch) {
 	}
 	if b.Legacy != "" {
 		profile, getErr := parent.Get(t.Context())
-		if getErr != nil || profile.Data()["fcm_token"] != b.Legacy {
-			t.Errorf("legacy token changed: %v", getErr)
+		if getErr != nil {
+			t.Fatal(getErr)
+		}
+		legacy, present := profile.Data()["fcm_token"]
+		wantPresent := !slices.Contains(b.Removed, b.Legacy)
+		if present != wantPresent || (present && legacy != b.Legacy) {
+			t.Errorf("legacy token = %v, Python removed %v", legacy, b.Removed)
 		}
 	}
 }

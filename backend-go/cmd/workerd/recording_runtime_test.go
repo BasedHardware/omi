@@ -10,7 +10,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/recordingfacts"
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
@@ -19,21 +18,16 @@ import (
 )
 
 func TestTwoDrainsDeleteOnlyCommittedFacts(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	b := docstoretest.Open(t)
-	h := queuetest.Open(t, queuetest.Policy())
+	h := queuetest.OpenCopy(t, sessionSchema, queuetest.Policy())
 	pool, err := pgxpool.New(ctx, h.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer pool.Close()
 	s := sessionstore.New(pool, h.Store)
-	if err = s.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err = sessionprivacy.New(pool).Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
 	path := "users/owner/recording_facts/id"
 	if _, err = b.Raw.Doc(path).Create(ctx, map[string]any{"state": "sealed", "conversation_id": "c", "engine": "python", "expires_at": time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
@@ -55,6 +49,7 @@ func TestTwoDrainsDeleteOnlyCommittedFacts(t *testing.T) {
 }
 
 func TestReplayOnlyPrintsClosedValues(t *testing.T) {
+	t.Parallel()
 	var output bytes.Buffer
 	lookup := func(string) (string, bool) { return "", false }
 	r := rules.Row{State: rules.Open, Owner: "private-owner", Span: "private-span"}

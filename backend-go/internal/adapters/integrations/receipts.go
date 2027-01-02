@@ -11,6 +11,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/integrationfanout"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
@@ -28,7 +29,7 @@ func (s Receipts) ConversationDeleted(ctx context.Context, g queue.Guarded, id s
 		if err != nil {
 			return err
 		}
-		deleted = !pair[0].Exists || pair[1].Exists || docstore.ConversationDeletionFlag(pair[0].Fields)
+		deleted = !pair[0].Exists || pair[1].Exists || docstore.ConversationDeletionFlag(pair[0].Fields) || playback.Withdrawn(pair[0].Fields)
 		return nil
 	})
 	if err == nil || errors.Is(err, queue.ErrLease) || errors.Is(err, context.Canceled) {

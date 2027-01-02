@@ -35,7 +35,8 @@ type android struct {
 }
 
 type androidTag struct {
-	Tag string `json:"tag"`
+	Tag       string `json:"tag"`
+	ChannelID string `json:"channel_id"`
 }
 
 type apns struct {
@@ -74,7 +75,7 @@ func newMessage(token, tag, title, body string) envelope {
 	return envelope{Message: message{
 		Token:        token,
 		Notification: notification{Title: title, Body: body},
-		Android:      android{CollapseKey: tag, Priority: "normal", Notification: androidTag{Tag: tag}},
+		Android:      android{CollapseKey: tag, Priority: "normal", Notification: androidTag{Tag: tag, ChannelID: "channel"}},
 		APNS:         apns{Headers: apnsHeaders{CollapseID: tag}},
 		Webpush: webpush{
 			Headers:      webpushHeaders{Topic: tag, Urgency: "high"},
@@ -125,6 +126,9 @@ func reminderMessage(token, key string, data map[string]string) map[string]any {
 			"headers": map[string]string{"apns-collapse-id": key, "apns-priority": "5", "apns-push-type": "background", "apns-topic": "com.friend-app-with-wearable.ios12"},
 			"payload": map[string]any{"aps": map[string]int{"content-available": 1}},
 		},
-		"webpush": map[string]any{"headers": webpushHeaders{Topic: key, Urgency: "high"}, "notification": map[string]string{"icon": "/logo.png"}},
+		"webpush": map[string]any{
+			"headers":      webpushHeaders{Topic: key, Urgency: "high"},
+			"notification": map[string]string{"icon": "/logo.png"},
+		},
 	}}
 }

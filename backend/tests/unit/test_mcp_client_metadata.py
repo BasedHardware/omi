@@ -341,21 +341,31 @@ def test_dns_failure_returns_unknown_client(monkeypatch):
     assert cimd.get_url_client(CLIENT_ID) is None
 
 
-def test_dns_past_deadline_returns_unknown_client(monkeypatch):
+@pytest.fixture
+def short_deadline(monkeypatch):
+    """Shrink the shared fetch deadline for peers that spend all of it in real time."""
+    monkeypatch.setattr(cimd, "CIMD_FETCH_TIMEOUT_SECONDS", 0.75)
+
+
+def test_dns_past_deadline_returns_unknown_client(monkeypatch, short_deadline):
     """A resolver that never answers is abandoned at the shared deadline —
     the DNS pool thread may keep running, the caller does not wait on it."""
     dial = _Dial(_json_response(_metadata_body()))
     monkeypatch.setattr(cimd, "_dial_tls", dial)
+    release = threading.Event()
 
     def slow_dns(hostname, port, *args, **kwargs):
-        time.sleep(10)
+        release.wait(10)
         return [(2, 1, 6, "", ("93.184.216.34", 443))]
 
     monkeypatch.setattr(cimd.socket, "getaddrinfo", slow_dns)
-    start = time.monotonic()
-    assert cimd.get_url_client(CLIENT_ID) is None
-    assert time.monotonic() - start < cimd.CIMD_FETCH_TIMEOUT_SECONDS + 1.5
-    assert dial.calls == []
+    try:
+        start = time.monotonic()
+        assert cimd.get_url_client(CLIENT_ID) is None
+        assert time.monotonic() - start < cimd.CIMD_FETCH_TIMEOUT_SECONDS + 1.5
+        assert dial.calls == []
+    finally:
+        release.set()  # Otherwise interpreter exit joins the pool thread for the rest of the 10s.
 
 
 def test_fetch_pins_validated_ip_and_preserves_hostname(monkeypatch):
@@ -395,7 +405,7 @@ def test_falls_through_to_next_validated_address(monkeypatch):
     assert [call[0] for call in dial.calls] == ["8.8.8.8", "93.184.216.34"]
 
 
-def test_address_iteration_stops_at_the_shared_deadline(monkeypatch):
+def test_address_iteration_stops_at_the_shared_deadline(monkeypatch, short_deadline):
     """Each attempt gets only the remaining budget — once it is spent, later
     validated addresses are never dialed."""
     monkeypatch.setattr(
@@ -473,7 +483,7 @@ def test_fetch_reads_iteratively_under_the_deadline(monkeypatch):
     assert all(0 < t <= cimd.CIMD_FETCH_TIMEOUT_SECONDS for t in sock.timeouts)
 
 
-def test_slow_drip_socket_cannot_hold_worker_past_deadline(monkeypatch):
+def test_slow_drip_socket_cannot_hold_worker_past_deadline(monkeypatch, short_deadline):
     """REAL loopback socket through the explicit test-only hooks: a peer
     dripping one byte at a time is cut at the shared 3s deadline. Production
     callers never pass ``_resolver``/``_dial``, so loopback stays rejected
@@ -481,6 +491,8 @@ def test_slow_drip_socket_cannot_hold_worker_past_deadline(monkeypatch):
     # The autouse default-deny fixture replaced create_connection globally —
     # restore the real one for this explicit test-only socket.
     monkeypatch.setattr(pysocket, "create_connection", _REAL_CREATE_CONNECTION)
+    # create_connection resolves even a literal IP; the default-deny stub would refuse the dial.
+    monkeypatch.setattr(pysocket, "getaddrinfo", _REAL_GETADDRINFO)
     listener = pysocket.socket(pysocket.AF_INET, pysocket.SOCK_STREAM)
     listener.setsockopt(pysocket.SOL_SOCKET, pysocket.SO_REUSEADDR, 1)
     listener.bind(("127.0.0.1", 0))
@@ -523,13 +535,15 @@ def test_slow_drip_socket_cannot_hold_worker_past_deadline(monkeypatch):
     assert elapsed < cimd.CIMD_FETCH_TIMEOUT_SECONDS + 1.5
 
 
-def test_stalled_tls_handshake_cannot_hold_worker_past_deadline(monkeypatch):
+def test_stalled_tls_handshake_cannot_hold_worker_past_deadline(monkeypatch, short_deadline):
     """REAL TLS handshake through the test-only hooks: a peer that accepts
     TCP but never answers the ClientHello is cut at the shared 3s deadline —
     ``_dial_tls`` re-anchors the socket timeout to the remaining budget right
     before ``wrap_socket``. The real verifying TLS context runs; only
     ``create_connection`` is redirected to the local listener, and only
     inside the ``_dial`` hook."""
+    # create_connection resolves even a literal IP; the default-deny stub would refuse the dial.
+    monkeypatch.setattr(pysocket, "getaddrinfo", _REAL_GETADDRINFO)
     listener = pysocket.socket(pysocket.AF_INET, pysocket.SOCK_STREAM)
     listener.setsockopt(pysocket.SOL_SOCKET, pysocket.SO_REUSEADDR, 1)
     listener.bind(("127.0.0.1", 0))

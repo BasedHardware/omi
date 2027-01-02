@@ -577,6 +577,30 @@ async def day_summary_webhook(uid, summary: str, summary_json: Optional[dict] = 
         cb = get_webhook_circuit_breaker(webhook_url)
         if not cb.allow_request():
             logger.info(f'day_summary_webhook: circuit breaker open for {_redact_webhook_url(webhook_url)[:80]}')
+            summary_id = summary_json.get('id') if isinstance(summary_json, dict) else None
+            try:
+                await _authorize_unsent_dispatch()
+                if isinstance(summary_json, dict) and summary_json:
+                    await run_blocking(db_executor, _check_summary_source, uid, summary_json)
+                await _check_before_queueing(uid, 'dev_day_summary')
+            except Exception as e:
+                if not (
+                    _is_privacy_blocked(e) or isinstance(e, (ConversationMarkersUnavailable, DeliveryCheckUnavailable))
+                ):
+                    raise
+                logger.info(f'day_summary_webhook: skipped open-circuit DLQ ({type(e).__name__})')
+                return
+            await run_blocking(
+                db_executor,
+                enqueue_dev_webhook_dlq,
+                webhook_name='day_summary_webhook',
+                webhook_url=webhook_url,
+                status_code=0,
+                error='circuit_open',
+                idempotency_key=str(uuid.uuid4()),
+                uid=uid,
+                payload={'id': summary_id} if summary_id else None,
+            )
             return
         try:
             response = await _post_dev_webhook(
@@ -619,7 +643,14 @@ async def day_summary_webhook(uid, summary: str, summary_json: Optional[dict] = 
         return
 
 
-async def realtime_transcript_webhook(uid, segments: List[dict], *, client_kind: ClientKind = 'unknown'):
+async def realtime_transcript_webhook(
+    uid,
+    segments: List[dict],
+    *,
+    client_kind: ClientKind = 'unknown',
+    conversation_id: Optional[str] = None,
+    live_check=None,
+):
     logger.debug(f"realtime_transcript_webhook {uid}")
     toggled = await run_blocking(db_executor, user_webhook_status_db, uid, WebhookType.realtime_transcript)
 
@@ -627,6 +658,9 @@ async def realtime_transcript_webhook(uid, segments: List[dict], *, client_kind:
         webhook_url = await run_blocking(db_executor, get_user_webhook_db, uid, WebhookType.realtime_transcript)
         if not webhook_url:
             return
+        if live_check is not None and not await live_check():
+            return
+
         webhook_url = _append_query_params(webhook_url, {'uid': uid})
         journey_attempt = ClientJourneyAttempt('app_webhook_delivery', bounded_client_kind(client_kind))
         cb = get_webhook_circuit_breaker(webhook_url)
@@ -636,11 +670,15 @@ async def realtime_transcript_webhook(uid, segments: List[dict], *, client_kind:
                 f'realtime_transcript_webhook: circuit breaker open for {_redact_webhook_url(webhook_url)[:80]}'
             )
             return
+
+        def payload():
+            return {'segments': [transcript_segment_for_client(s) for s in segments], 'session_id': uid}
+
         try:
             response = await _post_dev_webhook(
                 'realtime_transcript_webhook',
                 webhook_url,
-                json={'segments': [transcript_segment_for_client(s) for s in segments], 'session_id': uid},
+                **({'build_json': payload} if conversation_id is not None else {'json': payload()}),
                 headers={'Content-Type': 'application/json'},
                 dlq_uid=uid,
                 live=True,

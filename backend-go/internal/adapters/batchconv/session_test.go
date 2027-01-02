@@ -1,6 +1,7 @@
 package batchconv
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -358,6 +359,9 @@ func TestUntrustedPrePairingCaptureQuarantinesAcrossInitializeFlushAndDiscardEmp
 		t.Fatalf("unexpected legal hold on unheld row: %#v", created[quarantineHoldField])
 	}
 
+	db.Store.OnPrivacyCommits(func(context.Context, []string, time.Time) {
+		t.Error("unchanged quarantine and protection fields rotated the privacy token on flush")
+	})
 	// FirstFlush=true must NOT take readless flushPlaceholder fast path; must preserve quarantine and zero ambient observations.
 	row.ConversationID = target.ID
 	row.ConversationVersion = target.Version
@@ -368,6 +372,7 @@ func TestUntrustedPrePairingCaptureQuarantinesAcrossInitializeFlushAndDiscardEmp
 	if err = writer.Flush(ctx, a, row, []session.Chunk{chunk}); err != nil {
 		t.Fatal(err)
 	}
+	db.Store.OnPrivacyCommits(nil)
 	if len(observed) != 0 {
 		t.Fatalf("quarantined capture emitted ambient observations: %v", observed)
 	}

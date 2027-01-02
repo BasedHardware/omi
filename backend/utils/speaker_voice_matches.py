@@ -15,6 +15,7 @@ from database import users as users_db
 from database import voice_profiles as voice_profiles_db
 from models.speaker_labels import VoiceMatch, VoiceMatchesResponse
 from models.transcript_segment import legacy_conversation_segment_id
+from utils.conversations import generation_disclosure
 from utils.conversations.speaker_resolution import decode_cache
 from utils.executors import db_executor, run_blocking, storage_executor
 from utils.manual_speaker_assignments import manual_rejected_speakers
@@ -75,7 +76,7 @@ def _recent_conversations(uid: str, now: datetime) -> list[dict]:
         and now - LOOKBACK <= started <= now
     ]
     eligible.sort(key=lambda conversation: _started_at(conversation) or now, reverse=True)
-    return eligible
+    return generation_disclosure.context(uid, eligible)
 
 
 def _conversation_matches(

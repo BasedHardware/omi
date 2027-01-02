@@ -15,7 +15,9 @@ def deserialize_conversation(data: Union[Conversation, Mapping[str, Any]]) -> Co
     """
     if not isinstance(data, Mapping):
         return data
-    return Conversation(**data)
+    result = Conversation(**data)
+    result.bind_speech_snapshot(data)
+    return result
 
 
 def deserialize_conversations(

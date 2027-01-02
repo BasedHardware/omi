@@ -49,7 +49,9 @@ def _drive(monkeypatch, overview):
         'generate_comprehensive_daily_summary',
         lambda *a, **k: {'overview': overview, 'headline': 'H', 'day_emoji': 'X'},
     )
-    monkeypatch.setattr(notif.daily_summaries_db, 'create_daily_summary', lambda *a, **k: 'sid')
+    monkeypatch.setattr(
+        notif.daily_summaries_db, 'create_daily_summary_if_absent', lambda uid, data: ('sid', True, data)
+    )
     monkeypatch.setattr(notif.postprocess_executor, 'submit', lambda *a, **k: None)
     monkeypatch.setattr(notif, 'day_summary_webhook', lambda *a, **k: None)
     # The scheduled send now selects the day's learned memories for the review

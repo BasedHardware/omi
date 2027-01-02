@@ -23,6 +23,8 @@ type Response struct {
 	Micros       int64  `json:"-"`
 }
 
+const maxDifferences = 100
+
 // Compare reports differences at JSON pointers without recording payload values.
 func Compare(a, b Response) []string {
 	var diffs []string
@@ -109,7 +111,7 @@ func field(m map[string]any, k string) any {
 }
 
 func walk(out *[]string, path string, a, b any) {
-	if len(*out) >= 100 {
+	if len(*out) >= maxDifferences {
 		return
 	}
 	switch x := a.(type) {

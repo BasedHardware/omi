@@ -42,6 +42,16 @@ def clear_prompt_data_cache(uid: Optional[str] = None) -> None:
 def get_prompt_memories(uid: str) -> Tuple[Any, str]:
     user_name, baseline_memories, user_made_memories, generated_memories = get_prompt_data(uid)
     all_memories = baseline_memories + user_made_memories + generated_memories
+    # Cached memories can outlive their source. Recheck the whole page before rendering either format.
+    from utils.conversations import generation_disclosure
+
+    visible = generation_disclosure.sourced(uid, all_memories, released=True)
+    if len(visible) != len(all_memories):
+        allowed = {id(row) for row in visible}
+        baseline_memories = [row for row in baseline_memories if id(row) in allowed]
+        user_made_memories = [row for row in user_made_memories if id(row) in allowed]
+        generated_memories = [row for row in generated_memories if id(row) in allowed]
+        all_memories = visible
     ledger_memories = [memory for memory in all_memories if memory.ledger_schema_version == LEDGER_SCHEMA_VERSION]
     if ledger_memories:
         ledger_context = _render_ledger_prompt_context(user_name, ledger_memories)

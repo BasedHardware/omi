@@ -39,6 +39,7 @@ import 'package:omi/services/on_device/on_device_engine.dart';
 import 'package:omi/services/on_device/on_device_runner.dart';
 import 'package:omi/services/on_device/on_device_settings.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
+import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/native_recording_intake.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
@@ -202,6 +203,9 @@ void main() {
       final marker = overflow ? 'omibatchoverflow' : 'omibatchphoneauto';
       final flow = switchAccounts ? 'A to B to A' : 'A to A';
       testWidgets('Sign Out before intake, $marker, $flow', (tester) async {
+        final visibility = ListenClientState.instance;
+        final wasForeground = visibility.value.foreground;
+        addTearDown(() => visibility.resetForTest(foreground: wasForeground));
         final firebase = _Firebase();
         final sqliteOverride = walSqliteStoreOverride;
         final uploaded = <String>[];
@@ -272,6 +276,12 @@ void main() {
         Future<void> signInAndProcess(String uid) async {
           firebase.signIn(uid);
           await configureNativeRecordingDirectory();
+          if (defaultTargetPlatform == TargetPlatform.iOS) {
+            visibility.onLifecycle(AppLifecycleState.paused);
+            await view.refresh();
+            expect(await phone.getAllWals(), isEmpty, reason: 'locked refresh must defer native intake');
+            visibility.onLifecycle(AppLifecycleState.resumed);
+          }
           await view.refresh();
           await sync.refreshWals();
           final rows = await phone.getAllWals();

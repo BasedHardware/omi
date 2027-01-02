@@ -4,9 +4,11 @@ import asyncio
 import hashlib
 import json
 import math
+import os
 import time
 import uuid
 from datetime import datetime
+from urllib.parse import quote
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union, cast
 from config.action_item_reminder_policy import should_schedule_action_item_reminder
 from firebase_admin import messaging, auth
@@ -74,7 +76,7 @@ def _build_android_config(tag: str, priority: str = 'normal', is_data_only: bool
     }
     # Only add notification config if not data-only (Android shows empty notification otherwise)
     if not is_data_only:
-        config_kwargs['notification'] = messaging.AndroidNotification(tag=tag)
+        config_kwargs['notification'] = messaging.AndroidNotification(tag=tag, channel_id='channel')
     return messaging.AndroidConfig(**config_kwargs)
 
 
@@ -144,14 +146,22 @@ def _build_webpush_config(
             'Topic': tag,  # For deduplication
             'Urgency': 'high',
         },
-        'notification': messaging.WebpushNotification(
-            title=title,
-            body=body,
-            icon='/logo.png',
-        ),
+        'notification': messaging.WebpushNotification(title=title, body=body, icon='/logo.png'),
     }
 
-    # Only include fcm_options if link is a valid HTTPS URL
+    if link and link.startswith('/') and not link.startswith('//'):
+        # Firebase can open this link directly, bypassing the service worker's route translation.
+        route, _, tail = link[1:].partition('/')
+        if route in ('daily-summary', 'recaps'):
+            link = f'/conversations?recap={quote(tail, safe="")}' if tail else '/conversations'
+        elif route == 'tasks':
+            link = f'/tasks?highlight={quote(tail, safe="")}' if tail else '/tasks'
+        elif route == 'apps':
+            link = f'/apps?id={quote(tail, safe="")}' if tail else '/apps'
+        elif route == 'chat':
+            link = f'/home?chatApp={quote(tail, safe="")}' if tail else '/home'
+        origin = os.getenv('WEB_APP_ORIGIN', 'https://app.omi.me').rstrip('/')
+        link = f'{origin}{link}'
     if link and link.startswith('https://'):
         config_kwargs['fcm_options'] = messaging.WebpushFCMOptions(link=link)
 

@@ -14,5 +14,5 @@
     "git_sha",
     "build_number"
   ],
-  "zero_policy": "Zero is expected while the home-sample-conversation flag is off, before this build, and for accounts that already have a conversation."
+  "zero_policy": "Zero is expected before this build and for accounts that already have a conversation."
 }

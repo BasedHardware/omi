@@ -24,7 +24,7 @@ from database.batch_pipeline_store import (
     PROJECTION_DISCOVERY_STATES,
     projection_page,
 )
-from utils.batch_pipeline import projection, projection_followup
+from utils.batch_pipeline import projection, projection_followup, push_pace
 from utils.batch_pipeline.scheduler import owner_key
 from utils.batch_pipeline.serving import Serving
 from tests.unit.test_batch_pipeline_owner_chain_projection import BURST, ResultLog, chain, projector_for
@@ -246,6 +246,7 @@ def test_continuation_stops_at_predecessor_fence_and_privacy_block(monkeypatch):
     assert log.persist_order == ids[:3]
     assert all(log.results[sid]['projection_state'] == 'pending' for sid in ids[3:])
     log.session = real
+    monkeypatch.setattr(push_pace, 'SCAN_PACE_SECONDS', 0.0)  # the next pass whose stock read is due
     projector.sweep()
     assert log.persist_order == ids
 

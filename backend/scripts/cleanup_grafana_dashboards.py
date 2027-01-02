@@ -13,6 +13,13 @@ FOLDER = 'Incident / Drill-down'
 DELETE = {
     'fedizdcosu1oga': 'Deepgram self-hosted',
     'your_custom_uid_X0dfg': 'K8s Node Metrics / Multi Clusters (Node Exporter, Prometheus, Grafana11, 2025, EN)',
+    '8709ff88-b089-4e34-9ddb-999a11440fdb': 'Pusher',
+    '57c2a5ea-c310-4401-ac72-54dbc6da4c7e': 'Backend API Monitoring',
+    '72cfe240-ae8c-4076-845e-c58e28f12d87': 'VAD',
+    '303b7396-ce6e-48ee-be24-9c157a710adf': 'Diarizer',
+    '07e4c65f-ae79-414d-bf05-99468267d199': 'Parakeet ASR Monitoring',
+    '3714dbfa-114b-47a0-99ca-1a26354e792a': 'Omi Kubernetes Events',
+    'e736ab7d-d3e8-444f-a743-369b054def9e': 'Plugins',
 }
 GENERAL = {
     'omi-core-features': 'Omi Core Features',
@@ -22,20 +29,15 @@ DRILL_DOWN = {
     '5be48038-a72b-4938-99ed-7a8747655294': 'Backend-integration',
     '8bf7bd3f-8dbc-4f86-a532-557bfac0d7ac': 'Backend-sync',
     '0253019b-c68a-4aef-a27d-6bb3408727fb': 'Backend',
-    'e736ab7d-d3e8-444f-a743-369b054def9e': 'Plugins',
     '3e7c5f57-a1be-4175-81e6-1f0c7c28b9dd': 'Backend API Monitoring',
     'omi-batch-stuck-census': 'Pipeline queues',
     '855b2e16-c098-407a-85dc-dc9ce87698a9': 'Backend-listen',
-    '303b7396-ce6e-48ee-be24-9c157a710adf': 'Diarizer',
-    '07e4c65f-ae79-414d-bf05-99468267d199': 'Parakeet ASR Monitoring',
     'c758b698-01a0-4b5c-b58c-e81e4ff33ccd': 'Pusher',
-    '72cfe240-ae8c-4076-845e-c58e28f12d87': 'VAD',
     '5feac510-b391-48fc-9c4b-1b8dde4ab32a': 'Cloud Armor denied requests',
     'd2d782ef-f537-46b8-969d-f73561ec7d07': 'Cloud Run Services - Logs',
     'omi-fleet-telemetry': 'Fleet telemetry',
     '59aa0de7-15c6-413f-acba-b7e99296ad75': 'Global External ALB',
     '42c46538-7de5-4bd5-a948-9713131330c0': 'GPU Capacity & Health',
-    '3714dbfa-114b-47a0-99ca-1a26354e792a': 'Omi Kubernetes Events',
     'omi-llm-gateway-prod': 'LLM Gateway — Production',
     '6d3d0897-c5a8-4f7b-b034-a3718c52a63b': 'Omi Services Overview',
     'omi-translation-pipeline': 'Omi Translation Pipeline',
@@ -60,6 +62,29 @@ def validate(uid, entry):
         raise ValueError(f'{uid}: missing folder UID')
 
 
+def snapshot(uid, entry):
+    board = entry['dashboard']
+    if uid in TITLES:
+        validate(uid, entry)
+    if board['uid'] != uid:
+        raise ValueError('search UID mismatch')
+    return {
+        'dashboard': board,
+        'meta': {'folderUid': entry['meta']['folderUid'], 'provisioned': entry['meta']['provisioned']},
+    }
+
+
+def read_unlisted(api, uid):
+    """Read a board that search left out. Search hides boards the token cannot read, so only a 404 means absent."""
+    try:
+        entry = api.request(dashboard_path(uid))
+    except ValueError as error:
+        if str(error).endswith(': HTTP 404'):
+            return None
+        raise ValueError(f'{uid}: cannot prove {TITLES[uid]!r} is absent ({error})') from None
+    return snapshot(uid, entry)
+
+
 def capture(api, deleting):
     check_org(api)
     boards = {}
@@ -74,21 +99,16 @@ def capture(api, deleting):
             uid = hit['uid']
             if uid in boards:
                 raise ValueError('unstable dashboard pagination')
-            entry = api.request(dashboard_path(uid))
-            if uid in TITLES:
-                validate(uid, entry)
-            board = entry['dashboard']
-            if board['uid'] != uid:
-                raise ValueError('search UID mismatch')
-            boards[uid] = {
-                'dashboard': board,
-                'meta': {'folderUid': entry['meta']['folderUid'], 'provisioned': entry['meta']['provisioned']},
-            }
+            boards[uid] = snapshot(uid, api.request(dashboard_path(uid)))
         page += 1
     missing = DESTINATIONS.keys() - boards.keys()
     if missing:
         raise ValueError(f'missing move targets: {sorted(missing)}')
     if deleting:
+        for uid in DELETE.keys() - boards.keys():
+            board = read_unlisted(api, uid)
+            if board is not None:
+                boards[uid] = board
         rules = json.dumps(api.rules())
         for uid in DELETE.keys() & boards.keys():
             if uid in rules:
@@ -126,11 +146,12 @@ def changes(current, original=None):
         for uid, entry in original.items():
             validate(uid, entry)
             dest = entry['meta']['folderUid']
+            folder = current[uid]['meta']['folderUid'] if uid in current else None
             if uid not in current:
                 board = dict(entry['dashboard'], id=None, version=0)
-            elif uid in DELETE or current[uid]['meta']['folderUid'] == dest:
+            elif folder == dest or (uid in DELETE and folder != INCIDENT):
                 continue
-            elif current[uid]['meta']['folderUid'] != DESTINATIONS[uid]:
+            elif folder != DESTINATIONS.get(uid, INCIDENT):  # an earlier apply moved some boards now in DELETE
                 raise ValueError(f'{uid}: folder changed since apply')
             else:
                 # Preserve subsequent dashboard edits and use optimistic version checks.

@@ -53,6 +53,10 @@ type requestCase struct {
 	Query   map[string]string `json:"query"`
 	Headers map[string]string `json:"headers"`
 	route   int
+
+	// Only shared-state mode sets these.
+	media   string
+	payload []byte
 }
 
 func load(file string, stdin io.Reader) ([]byte, error) {
@@ -67,11 +71,13 @@ func load(file string, stdin io.Reader) ([]byte, error) {
 	return data, errors.Join(readErr, root.Close())
 }
 
-func parseCases(data []byte) ([]requestCase, error) {
+// parseCases reads a JSON array or JSONL. An unknown field is an error, so a shared-state case
+// is refused in the default mode.
+func parseCases[C any](data []byte) ([]C, error) {
 	data = bytes.TrimSpace(data)
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
-	var cases []requestCase
+	var cases []C
 	if bytes.HasPrefix(data, []byte("[")) {
 		if err := d.Decode(&cases); err != nil {
 			return nil, err
@@ -81,7 +87,7 @@ func parseCases(data []byte) ([]requestCase, error) {
 		}
 	} else {
 		for {
-			var c requestCase
+			var c C
 			err := d.Decode(&c)
 			if errors.Is(err, io.EOF) {
 				break
@@ -116,7 +122,14 @@ func register(mux *http.ServeMux, pattern string) (err error) {
 }
 
 func validate(routes []apiddiff.Route, cases []requestCase) error {
-	matchers := map[string]*http.ServeMux{http.MethodGet: http.NewServeMux(), http.MethodHead: http.NewServeMux()}
+	return match(routes, cases, []string{http.MethodGet, http.MethodHead}, apiddiff.Route.Eligible)
+}
+
+func match(routes []apiddiff.Route, cases []requestCase, methods []string, eligible func(apiddiff.Route) bool) error {
+	matchers := map[string]*http.ServeMux{}
+	for _, method := range methods {
+		matchers[method] = http.NewServeMux()
+	}
 	index := map[string]int{}
 	for i, r := range routes {
 		if mux := matchers[r.Method]; mux != nil {
@@ -137,7 +150,7 @@ func validate(routes []apiddiff.Route, cases []requestCase) error {
 		}
 		_, pattern := mux.Handler(&http.Request{Method: c.Method, URL: &url.URL{Path: c.Path}})
 		j, ok := index[c.Method+pattern]
-		if !ok || !routes[j].Eligible() {
+		if !ok || !eligible(routes[j]) {
 			return fmt.Errorf("case %d: no eligible route", i+1)
 		}
 		cases[i].route = j
