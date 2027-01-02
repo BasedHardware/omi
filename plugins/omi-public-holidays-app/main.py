@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field, field_validator
 
 NAGER_BASE_URL = "https://date.nager.at/api/v3"
 REQUEST_TIMEOUT_SECONDS = 10
-MAX_ITEMS = 20
+MAX_ITEMS = 50
 
 
 def _current_utc_year() -> int:
