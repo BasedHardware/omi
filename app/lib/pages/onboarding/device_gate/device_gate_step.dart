@@ -115,6 +115,7 @@ class _DeviceGateStepState extends State<DeviceGateStep> with WidgetsBindingObse
       }));
     }
     if (_view == _GateView.waiting) _track(OnboardingWaitingRoomAction.shown);
+    unawaited(syncWaitingRoom(_uid, change: _wait == DeviceWait.ordered ? _wait : null));
     WidgetsBinding.instance.addObserver(this);
     unawaited(_readStanding());
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -130,6 +131,7 @@ class _DeviceGateStepState extends State<DeviceGateStep> with WidgetsBindingObse
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed || _done) return;
+    unawaited(syncWaitingRoom(_uid));
     _unansweredReads = 0;
     // Omi for Mac may have made a newcomer a customer meanwhile.
     if (_standing == DeviceGateStanding.newcomer) _standing = DeviceGateStanding.unknown;
@@ -217,6 +219,7 @@ class _DeviceGateStepState extends State<DeviceGateStep> with WidgetsBindingObse
     if (connected && _view != _GateView.accessory) unawaited(OmiHaptics.success());
     _uncover();
     if (connected && _wait != DeviceWait.none) _track(OnboardingWaitingRoomAction.connected);
+    if (connected && _wait != DeviceWait.none) unawaited(syncWaitingRoom(_uid, change: DeviceWait.none));
     unawaited(DeviceWait.none.save(_uid));
     widget.onDone(connected);
   }
@@ -235,6 +238,7 @@ class _DeviceGateStepState extends State<DeviceGateStep> with WidgetsBindingObse
   void _setWait(DeviceWait wait) {
     _wait = wait;
     unawaited(wait.save(_uid));
+    unawaited(syncWaitingRoom(_uid, change: wait));
   }
 
   void _openWaitingRoom() {

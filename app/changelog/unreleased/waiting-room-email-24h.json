@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Account-scoped Waiting Room signals only. The app shows the same screens and the email experiment is disabled."
+}

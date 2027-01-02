@@ -50,6 +50,7 @@ def _client():
 def test_every_declared_store_is_erased_and_verified_without_touching_another_owner():
     client = _client()
     declared = {collection for collection, _, _ in registry.owner_stores()}
+    assert 'experiments/waiting_room_email_24h/assignments' in declared
     assert {'testers', 'dream_users', 'analytics', 'csat_ratings', 'import_jobs', 'x_connector_users'} <= declared
     assert {f'client_telemetry_{name}' for name in ('attempts', 'dedup', 'observations', 'rate')} <= declared
     uid, other = f'gone-{uuid4().hex[:8]}', f'stays-{uuid4().hex[:8]}'

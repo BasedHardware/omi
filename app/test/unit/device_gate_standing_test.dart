@@ -39,6 +39,7 @@ void main() {
   /// The server ran out of time on the list and says so.
   late bool cutShort;
   late List<Uri> requests;
+  late List<Object?> visits;
 
   setUp(() async {
     final auth = DeveloperWebhookAuthFixture();
@@ -51,9 +52,13 @@ void main() {
     answers = {};
     cutShort = false;
     requests = [];
+    visits = [];
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
-      await request.drain<void>();
+      final body = await utf8.decoder.bind(request).join();
+      if (request.uri.path == '/v1/users/waiting-room' && request.method == 'POST') {
+        visits.add(jsonDecode(body));
+      }
       requests.add(request.uri);
       final answer = answers[request.uri.path];
       if (cutShort) request.response.headers.set('X-Omi-List-Truncated', 'true');
@@ -70,6 +75,23 @@ void main() {
     Env.clearApiBaseUrlOverrideForTesting();
     HttpOverrides.global = previousOverrides;
     await server.close(force: true);
+  });
+
+  test('only the current account records entry and retries pending owner signals', () async {
+    final uid = SharedPreferencesUtil().uid;
+    expect(await syncWaitingRoom('other', change: DeviceWait.browsing), isFalse);
+    await syncWaitingRoom(uid, change: DeviceWait.browsing);
+    expect(await syncWaitingRoom(uid, change: DeviceWait.ordered), isFalse);
+    answers['/v1/users/waiting-room'] = {'status': 'ok'};
+    await syncWaitingRoom(uid, change: DeviceWait.browsing);
+    await syncWaitingRoom(uid);
+    expect(await syncWaitingRoom(uid, change: DeviceWait.none), isTrue);
+    expect(visits, [
+      {'action': 'entered'},
+      {'action': 'ordered'},
+      {'action': 'ordered'},
+      {'action': 'have_omi'},
+    ]);
   });
 
   for (final (name, says, standing) in <(String, Map<String, Object>, DeviceGateStanding)>[

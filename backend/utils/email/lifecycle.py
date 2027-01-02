@@ -226,6 +226,7 @@ def send_lifecycle_email(
     to_email: str,
     subject: str,
     html: str,
+    text: str | None = None,
     firestore_client: Any | None = None,
 ) -> Dict[str, Any]:
     """Send one lifecycle message, re-checking consent at the last moment.
@@ -253,6 +254,8 @@ def send_lifecycle_email(
             'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
         },
     }
+    if text is not None:
+        payload['text'] = text
     # One dispatch per (uid, campaign) even if a retry outruns the Firestore
     # claim — Resend dedupes on this key independently of our own ledger.
     idempotency_key = hashlib.sha256(f'lifecycle:{campaign}:{uid}'.encode()).hexdigest()
