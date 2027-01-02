@@ -26,7 +26,7 @@ import time
 import wave
 
 import pytest
-import websockets
+import websockets.legacy.client
 from websockets.exceptions import ConnectionClosed, InvalidStatusCode
 
 # Backend services (separate processes in production)
@@ -135,7 +135,7 @@ class TestListenAuth:
     async def test_no_auth_header_rejects(self):
         """Missing authorization header should reject with 403 at HTTP upgrade."""
         with pytest.raises((InvalidStatusCode, ConnectionClosed)) as exc_info:
-            async with websockets.connect(
+            async with websockets.legacy.client.connect(
                 f"{LISTEN_URL}?language=en&sample_rate=8000&codec=pcm8",
                 extra_headers={},
                 close_timeout=5,
@@ -150,7 +150,7 @@ class TestListenAuth:
     async def test_invalid_token_rejects(self):
         """Invalid Firebase token should reject with 403."""
         with pytest.raises((InvalidStatusCode, ConnectionClosed)) as exc_info:
-            async with websockets.connect(
+            async with websockets.legacy.client.connect(
                 f"{LISTEN_URL}?language=en&sample_rate=8000&codec=pcm8",
                 extra_headers={"authorization": "invalid-token-abc123"},
                 close_timeout=5,
@@ -163,7 +163,7 @@ class TestListenAuth:
     async def test_flaw_empty_token_rejects(self):
         """FLAW TEST: Empty authorization header should also reject."""
         with pytest.raises((InvalidStatusCode, ConnectionClosed)) as exc_info:
-            async with websockets.connect(
+            async with websockets.legacy.client.connect(
                 f"{LISTEN_URL}?language=en&sample_rate=8000&codec=pcm8",
                 extra_headers={"authorization": ""},
                 close_timeout=5,
@@ -192,7 +192,7 @@ class TestPusherWs:
     @pytest.mark.asyncio
     async def test_pusher_connects_successfully(self):
         """Pusher WS should accept the initial connection (uid as query param, no auth)."""
-        ws = await websockets.connect(
+        ws = await websockets.legacy.client.connect(
             f"{PUSHER_URL}?uid=test-user-kelvin&sample_rate=8000",
             close_timeout=5,
         )
@@ -217,7 +217,7 @@ class TestPusherWs:
         that crash the connection. This means a rogue/invalid uid in the
         query string causes an unhandled crash rather than a clean rejection.
         """
-        ws = await websockets.connect(
+        ws = await websockets.legacy.client.connect(
             f"{PUSHER_URL}?uid=definitely-nonexistent-user&sample_rate=8000",
             close_timeout=5,
         )
@@ -232,7 +232,7 @@ class TestPusherWs:
     @pytest.mark.asyncio
     async def test_pusher_rapid_send_before_crash(self):
         """Send messages as fast as possible before server-side user lookup crashes."""
-        ws = await websockets.connect(
+        ws = await websockets.legacy.client.connect(
             f"{PUSHER_URL}?uid=rapid-test-user&sample_rate=8000",
             close_timeout=5,
         )
@@ -252,7 +252,7 @@ class TestPusherWs:
     @pytest.mark.asyncio
     async def test_flaw_pusher_truncated_message(self):
         """FLAW TEST: Message shorter than 4 bytes should not crash server."""
-        ws = await websockets.connect(
+        ws = await websockets.legacy.client.connect(
             f"{PUSHER_URL}?uid=truncated-test-user&sample_rate=8000",
             close_timeout=5,
         )
@@ -268,7 +268,7 @@ class TestPusherWs:
     @pytest.mark.asyncio
     async def test_flaw_pusher_invalid_json_102(self):
         """FLAW TEST: Invalid JSON in header 102 should not crash server process."""
-        ws = await websockets.connect(
+        ws = await websockets.legacy.client.connect(
             f"{PUSHER_URL}?uid=json-error-test-user&sample_rate=8000",
             close_timeout=5,
         )
@@ -302,7 +302,7 @@ class TestConcurrentConnections:
         """
         connections = []
         for i in range(3):
-            ws = await websockets.connect(
+            ws = await websockets.legacy.client.connect(
                 f"{PUSHER_URL}?uid=concurrent-user-{i}&sample_rate=8000",
                 close_timeout=5,
             )
@@ -338,11 +338,11 @@ class TestConcurrentConnections:
         Neither connection displaces the other (no deduplication), but both crash
         due to the non-existent user Firestore lookup.
         """
-        ws1 = await websockets.connect(
+        ws1 = await websockets.legacy.client.connect(
             f"{PUSHER_URL}?uid=same-uid-test&sample_rate=8000",
             close_timeout=5,
         )
-        ws2 = await websockets.connect(
+        ws2 = await websockets.legacy.client.connect(
             f"{PUSHER_URL}?uid=same-uid-test&sample_rate=8000",
             close_timeout=5,
         )
@@ -382,7 +382,7 @@ class TestListenHappyPath:
     @pytest.mark.asyncio
     async def test_connect_with_valid_auth(self):
         """Valid auth token should accept WebSocket and keep connection open."""
-        ws = await websockets.connect(
+        ws = await websockets.legacy.client.connect(
             f"{LISTEN_URL}?language=en&sample_rate=16000&codec=pcm8",
             extra_headers=DEV_AUTH_HEADER,
             close_timeout=5,
@@ -393,7 +393,7 @@ class TestListenHappyPath:
     @pytest.mark.asyncio
     async def test_status_events_sequence(self):
         """Server should send status events: initiating → in_progress → stt_initiating → ready."""
-        ws = await websockets.connect(
+        ws = await websockets.legacy.client.connect(
             f"{LISTEN_URL}?language=en&sample_rate=16000&codec=pcm8",
             extra_headers=DEV_AUTH_HEADER,
             close_timeout=10,
@@ -427,7 +427,7 @@ class TestListenHappyPath:
     @pytest.mark.asyncio
     async def test_heartbeat_ping_received(self):
         """Server should send periodic 'ping' text messages for keepalive."""
-        ws = await websockets.connect(
+        ws = await websockets.legacy.client.connect(
             f"{LISTEN_URL}?language=en&sample_rate=16000&codec=pcm8",
             extra_headers=DEV_AUTH_HEADER,
             close_timeout=5,
@@ -450,7 +450,7 @@ class TestListenHappyPath:
     @pytest.mark.asyncio
     async def test_send_audio_accepted(self):
         """Server should accept binary audio data without error after reaching ready state."""
-        ws = await websockets.connect(
+        ws = await websockets.legacy.client.connect(
             f"{LISTEN_URL}?language=en&sample_rate=16000&codec=pcm8",
             extra_headers=DEV_AUTH_HEADER,
             close_timeout=10,
@@ -494,7 +494,7 @@ class TestTranscriptionPipeline:
             pytest.skip("Test WAV file not found")
         pcm_data, sample_rate = audio
 
-        ws = await websockets.connect(
+        ws = await websockets.legacy.client.connect(
             f"{LISTEN_URL}?language=en&sample_rate={sample_rate}&codec=pcm8",
             extra_headers=DEV_AUTH_HEADER,
             close_timeout=10,
@@ -546,7 +546,7 @@ class TestTranscriptionPipeline:
             pytest.skip("Test WAV file not found")
         pcm_data, sample_rate = audio
 
-        ws = await websockets.connect(
+        ws = await websockets.legacy.client.connect(
             f"{LISTEN_URL}?language=en&sample_rate={sample_rate}&codec=pcm8",
             extra_headers=DEV_AUTH_HEADER,
             close_timeout=10,
@@ -622,7 +622,7 @@ class TestFirestoreConversation:
             before.add(doc.id)
 
         # Connect and wait for ready (conversation stub created during init)
-        ws = await websockets.connect(
+        ws = await websockets.legacy.client.connect(
             f"{LISTEN_URL}?language=en&sample_rate=16000&codec=pcm8",
             extra_headers=DEV_AUTH_HEADER,
             close_timeout=10,
@@ -660,7 +660,7 @@ class TestFirestoreConversation:
         db = firestore.client()
         uid = '123'
 
-        ws = await websockets.connect(
+        ws = await websockets.legacy.client.connect(
             f"{LISTEN_URL}?language=en&sample_rate=16000&codec=pcm8",
             extra_headers=DEV_AUTH_HEADER,
             close_timeout=10,
@@ -706,7 +706,7 @@ class TestFirestoreConversation:
         db = firestore.client()
         uid = '123'
 
-        ws = await websockets.connect(
+        ws = await websockets.legacy.client.connect(
             f"{LISTEN_URL}?language=en&sample_rate={sample_rate}&codec=pcm8",
             extra_headers=DEV_AUTH_HEADER,
             close_timeout=10,
@@ -779,7 +779,7 @@ class TestBackendPusherComm:
         We verify this by connecting to /v4/listen and checking that the server
         reaches 'ready' state (Pusher connection is required for 'ready').
         """
-        ws = await websockets.connect(
+        ws = await websockets.legacy.client.connect(
             f"{LISTEN_URL}?language=en&sample_rate=16000&codec=pcm8",
             extra_headers=DEV_AUTH_HEADER,
             close_timeout=10,
@@ -794,7 +794,7 @@ class TestBackendPusherComm:
     @pytest.mark.asyncio
     async def test_pusher_wire_protocol_heartbeat(self):
         """Send a valid heartbeat (header 100) directly to Pusher and verify it stays alive."""
-        ws = await websockets.connect(
+        ws = await websockets.legacy.client.connect(
             f"{PUSHER_URL}?uid=123&sample_rate=8000",
             close_timeout=5,
         )
@@ -816,7 +816,7 @@ class TestBackendPusherComm:
     @pytest.mark.asyncio
     async def test_pusher_accepts_transcript_message(self):
         """Send a valid transcript message (header 102) directly to Pusher."""
-        ws = await websockets.connect(
+        ws = await websockets.legacy.client.connect(
             f"{PUSHER_URL}?uid=123&sample_rate=8000",
             close_timeout=5,
         )
@@ -852,7 +852,7 @@ class TestBackendPusherComm:
     @pytest.mark.asyncio
     async def test_pusher_accepts_audio_bytes(self):
         """Send a valid audio bytes message (header 101) directly to Pusher."""
-        ws = await websockets.connect(
+        ws = await websockets.legacy.client.connect(
             f"{PUSHER_URL}?uid=123&sample_rate=8000",
             close_timeout=5,
         )
@@ -874,7 +874,7 @@ class TestBackendPusherComm:
     @pytest.mark.asyncio
     async def test_pusher_accepts_conversation_id(self):
         """Send a valid conversation ID message (header 103) directly to Pusher."""
-        ws = await websockets.connect(
+        ws = await websockets.legacy.client.connect(
             f"{PUSHER_URL}?uid=123&sample_rate=8000",
             close_timeout=5,
         )

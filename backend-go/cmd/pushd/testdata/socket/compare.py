@@ -13,7 +13,8 @@ from urllib.request import urlopen
 
 import psycopg
 import uvicorn
-import websockets
+from websockets.exceptions import ConnectionClosed, InvalidStatusCode
+from websockets.legacy.client import connect
 
 from parity.port_goldens.snapshot import Emulator
 
@@ -62,7 +63,7 @@ async def tracked(scope, receive, send):
 async def probe(addr, query):
     replies = []
     try:
-        async with websockets.connect(addr + '/v1/trigger/listen?uid=123' + query, compression=None) as ws:
+        async with connect(addr + '/v1/trigger/listen?uid=123' + query, compression=None) as ws:
             await ws.send(struct.pack('<I', 104) + b'{"conversation_id":"r","record_close_only":true,"request_id":"probe","phase":"prepare","watermark":0}')
             while True:
                 data = await ws.recv()
@@ -71,9 +72,9 @@ async def probe(addr, query):
                     break
             await ws.close()
             return ws.close_code, ws.close_reason, replies
-    except websockets.ConnectionClosed as exc:
+    except ConnectionClosed as exc:
         return exc.code, exc.reason, replies
-    except websockets.InvalidStatusCode as exc:
+    except InvalidStatusCode as exc:
         return exc.status_code, '', replies
 
 

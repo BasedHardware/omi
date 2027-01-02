@@ -15,9 +15,11 @@ from config.backend_sync_workers import staging_telemetry_enabled
 from config.chat_first_e2e_fixture import is_chat_first_e2e_harness_runtime
 from config.listen_quiet_finalization import enabled as quiet_finalization_enabled
 from config.request_timeouts import sync_jobs_path_timeouts
+from utils.websocket_write_lock import serialize_websocket_drains
 
 load_backend_env()  # No-op if no env files exist (production); stage + local overrides otherwise
 install_google_adc_guard()
+serialize_websocket_drains()
 
 # Text keeps the INFO-to-stdout / WARNING+-to-stderr split (so GKE does not store
 # routine lines as ERROR) and the textPayload that log metrics match, until each

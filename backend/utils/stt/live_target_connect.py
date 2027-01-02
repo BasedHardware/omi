@@ -8,7 +8,7 @@ import asyncio
 import os
 from urllib.parse import urlencode
 
-import websockets
+import websockets.legacy.client as websockets
 
 from utils.stt.live_router import connecting_target
 from utils.stt.modulate_terms import send_modulate_config

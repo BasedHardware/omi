@@ -12,9 +12,10 @@ import logging
 from types import SimpleNamespace
 
 import pytest
-import websockets
 from websockets.exceptions import ConnectionClosedError
 from websockets.frames import Close
+from websockets.legacy.client import connect
+from websockets.legacy.server import serve
 
 from utils.stt import provider_stream_end as pse
 from utils.stt import soniox, streaming
@@ -382,9 +383,9 @@ def test_soniox_vendor_close_frame_and_handshake_request_id_over_a_real_websocke
         async def provider(ws):
             await ws.close(code=1011, reason='private_provider_body')
 
-        async with websockets.serve(provider, '127.0.0.1', 0, extra_headers={'X-Request-Id': 'snx-42'}) as server:
+        async with serve(provider, '127.0.0.1', 0, extra_headers={'X-Request-Id': 'snx-42'}) as server:
             port = server.sockets[0].getsockname()[1]
-            async with websockets.connect(f'ws://127.0.0.1:{port}') as ws:
+            async with connect(f'ws://127.0.0.1:{port}') as ws:
                 socket = soniox.SafeSonioxSocket(ws, lambda _: None, asyncio.get_running_loop())
                 try:
                     await asyncio.wait_for(socket._recv_task, timeout=3)
@@ -474,9 +475,9 @@ def test_soniox_error_frame_keeps_the_vendor_close_code_over_a_real_websocket(ca
             await ws.send(json.dumps({'error_code': 503, 'error_type': 'unavailable', 'error_message': 'private'}))
             await ws.close(code=1011, reason='private_provider_body')
 
-        async with websockets.serve(provider, '127.0.0.1', 0) as server:
+        async with serve(provider, '127.0.0.1', 0) as server:
             port = server.sockets[0].getsockname()[1]
-            async with websockets.connect(f'ws://127.0.0.1:{port}') as ws:
+            async with connect(f'ws://127.0.0.1:{port}') as ws:
                 await ws.send('{}')
                 socket = soniox.SafeSonioxSocket(ws, lambda _: None, asyncio.get_running_loop())
                 await asyncio.wait_for(socket._recv_task, timeout=3)

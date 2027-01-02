@@ -308,13 +308,14 @@ async def test_base_probe_rejects_unattributed_candidate_even_with_full_durable_
 @pytest.mark.asyncio
 async def test_base_probe_reports_terminal_stt_socket_death_before_readback_timeout(monkeypatch, probe, tmp_path):
     """A 1011 listen failure cannot masquerade as a finalization timeout."""
+    from websockets.exceptions import ConnectionClosedError
     from websockets.frames import Close
 
     monkeypatch.setattr(probe, '_read_token', lambda *_: 'token')
 
     async def failed_listen(*_args, **_kwargs):
         await asyncio.sleep(0)
-        raise probe.websockets.exceptions.ConnectionClosedError(Close(1011, 'provider details'), None)
+        raise ConnectionClosedError(Close(1011, 'provider details'), None)
 
     async def waiting_readback(*_args, **_kwargs):
         await asyncio.sleep(3600)

@@ -11,7 +11,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-import websockets
+import websockets.legacy.client as websockets
 import yaml
 from websockets.legacy.server import serve
 

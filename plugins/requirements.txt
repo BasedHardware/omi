@@ -2,7 +2,8 @@
 # Vulnerable pkgs floored to patched for #7327; the jupyter + langchain
 # CVE-fix closure floats as required. Unrelated heavy deps pinned to
 # their original versions to avoid unnecessary major churn (redis,
-# websockets, starlette, protobuf, psutil, posthog, fastapi, uvicorn).
+# starlette, protobuf, psutil, posthog, fastapi, uvicorn). websockets
+# follows the backend pin.
 # openai bumped 1.x->2.x + langchain-openai->1.1.14 (#7327): closes the
 # langchain-openai SSRF advisory; openai 2.x retains all API surfaces in use.
 ./omi-plugin-sdk
@@ -210,7 +211,7 @@ wcwidth==0.7.0
 webcolors==25.10.0
 webencodings==0.5.1
 websocket-client==1.9.0
-websockets==12.0
+websockets==17.4
 widgetsnbextension==4.0.15
 xxhash==3.7.0
 yarl==1.25.1

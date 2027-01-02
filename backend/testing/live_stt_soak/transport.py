@@ -7,7 +7,8 @@ import json
 from typing import Any
 from urllib.parse import urlsplit
 
-import websockets
+import websockets.legacy.client as websockets
+from websockets.exceptions import ConnectionClosed
 from websockets.legacy.server import serve
 
 
@@ -96,7 +97,7 @@ async def fake_provider(ws: Any, path: str) -> None:
                     },
                 }
             await ws.send(json.dumps(msg))
-    except websockets.exceptions.ConnectionClosed:
+    except ConnectionClosed:
         pass
 
 

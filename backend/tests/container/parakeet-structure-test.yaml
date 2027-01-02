@@ -146,4 +146,4 @@ metadataTest:
     - key: "NVIDIA_DRIVER_CAPABILITIES"
       value: "compute,utility"
   exposedPorts: ["8080"]
-  cmd: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080", "--loop", "uvloop"]
+  cmd: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080", "--loop", "uvloop", "--ws", "websockets"]

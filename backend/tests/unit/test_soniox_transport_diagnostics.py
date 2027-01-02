@@ -6,10 +6,11 @@ import logging
 from types import SimpleNamespace
 
 import pytest
-import websockets
 from websockets.exceptions import ConnectionClosedError
 from websockets.frames import Close
+from websockets.legacy.client import connect
 from websockets.legacy.protocol import CloseCode, State, WebSocketCommonProtocol
+from websockets.legacy.server import serve
 
 from utils.stt import soniox
 from utils.stt.failure_diagnostics import CONNECTION_LOSS_CAUSES, connection_loss_cause, transport_failure_fields
@@ -107,9 +108,9 @@ def test_real_provider_websocket_close_is_logged_once_without_private_reason(cap
         async def provider(ws):
             await ws.close(code=1011, reason='private_provider_body')
 
-        async with websockets.serve(provider, '127.0.0.1', 0) as server:
+        async with serve(provider, '127.0.0.1', 0) as server:
             port = server.sockets[0].getsockname()[1]
-            async with websockets.connect(f'ws://127.0.0.1:{port}') as ws:
+            async with connect(f'ws://127.0.0.1:{port}') as ws:
                 socket = soniox.SafeSonioxSocket(ws, lambda _: None, asyncio.get_running_loop())
                 try:
                     await asyncio.wait_for(socket._recv_task, timeout=3)

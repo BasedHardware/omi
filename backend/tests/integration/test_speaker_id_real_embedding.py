@@ -31,7 +31,7 @@ from datetime import datetime, timezone
 import numpy as np
 import pytest
 import httpx
-import websockets
+import websockets.legacy.client
 
 # Service endpoints
 BACKEND_HOST = "localhost"
@@ -155,7 +155,7 @@ def ensure_private_cloud_sync(uid, enabled=True):
 
 async def connect_listen(extra_params="", timeout=15):
     url = f"{LISTEN_URL}?uid={DEV_UID}&language=en&sample_rate=16000&codec=pcm8{extra_params}"
-    ws = await websockets.connect(url, extra_headers=DEV_AUTH_HEADER)
+    ws = await websockets.legacy.client.connect(url, extra_headers=DEV_AUTH_HEADER)
     start = time.time()
     while time.time() - start < timeout:
         try:

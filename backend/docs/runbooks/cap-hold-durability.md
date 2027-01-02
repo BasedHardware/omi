@@ -415,7 +415,7 @@ flush/seal barrier. A server-initiated close in `ListenSession._teardown_compone
 can occur later, after receiver/drain work and usage persistence.
 
 The Docker entrypoint uses uvicorn's automatic WebSocket protocol selection.
-The locked uvicorn 0.30.5 / websockets 12 implementation handles Close control
+The locked uvicorn 0.30.5 / websockets 17.4 (legacy server) implementation handles Close control
 frames in `WebSocketCommonProtocol.read_data_frame` and echoes the Close before
 ASGI's `websocket.disconnect`; wsproto's `handle_close` likewise responds before
 queuing the ASGI disconnect. Once the protocol reader reaches a **client Close frame**, it can acknowledge

@@ -20,7 +20,7 @@ import time
 import wave
 
 import redis
-import websockets
+import websockets.legacy.client
 
 BACKEND_PORT = int(os.getenv('BACKEND_PORT', '10260'))
 BACKEND_URL = f'ws://localhost:{BACKEND_PORT}/v4/listen'
@@ -69,7 +69,7 @@ def cleanup_redis(r, uid):
 
 async def connect_and_wait_ready(url, timeout=30):
     """Connect to WebSocket and wait for 'ready' or 'stt_initiating' status."""
-    ws = await websockets.connect(
+    ws = await websockets.legacy.client.connect(
         url,
         extra_headers={'authorization': 'Bearer dev-token'},
         close_timeout=5,

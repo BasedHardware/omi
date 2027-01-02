@@ -24,7 +24,7 @@ from unittest.mock import AsyncMock, patch
 warnings.filterwarnings("ignore", message="Couldn't find ffmpeg or avconv", category=RuntimeWarning)
 
 import lc3
-import websockets
+import websockets.legacy.server as websockets
 
 from routers.listen.contracts import ListenRequest
 from routers.listen.runtime import ListenSessionRuntime

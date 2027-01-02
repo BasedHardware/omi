@@ -132,7 +132,7 @@ def session_teardown_closer(host: Any) -> str:
 
 
 def _headers(source: Any) -> Optional[Mapping[str, Any]]:
-    # websockets 12 legacy client: ``response_headers``; asyncio client: ``response.headers``;
+    # websockets legacy client: ``response_headers``; asyncio client: ``response.headers``;
     # handshake rejections: ``headers`` or ``response.headers``.
     for candidate in (
         getattr(source, 'response_headers', None),

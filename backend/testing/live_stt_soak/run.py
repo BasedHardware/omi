@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-import websockets
+import websockets.legacy.client as websockets
 from prometheus_client.parser import text_string_to_metric_families
 
 from testing.live_stt_soak.safety import (

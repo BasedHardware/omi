@@ -45,7 +45,7 @@ import threading
 
 import numpy as np
 import pytest
-import websockets
+import websockets.legacy.client
 
 # Backend services
 BACKEND_HOST = "localhost"
@@ -259,7 +259,7 @@ def get_people_from_firestore(uid):
 async def connect_listen(extra_params="", timeout=15):
     """Connect to /v4/listen and wait for ready state."""
     url = f"{LISTEN_URL}?uid={DEV_UID}&language=en&sample_rate=16000&codec=pcm8{extra_params}"
-    ws = await websockets.connect(url, extra_headers=DEV_AUTH_HEADER)
+    ws = await websockets.legacy.client.connect(url, extra_headers=DEV_AUTH_HEADER)
 
     # Wait for ready
     start = time.time()

@@ -19,7 +19,7 @@ from types import SimpleNamespace
 from typing import Any, Iterator
 from unittest.mock import AsyncMock, patch
 
-import websockets
+import websockets.legacy.server as websockets
 
 from routers.listen import receiver as listen_receiver_module
 from routers.listen.receiver import ListenReceiver

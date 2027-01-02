@@ -86,7 +86,9 @@ from utils.executors import shutdown_executors
 from utils.other.local_storage import create_storage_client
 from utils.rollout_cohorts import configure_rollout_runtime
 from utils.rollout.runtime_percent import register_runtime_percent
+from utils.websocket_write_lock import serialize_websocket_drains
 
+serialize_websocket_drains()
 logger = logging.getLogger(__name__)
 
 

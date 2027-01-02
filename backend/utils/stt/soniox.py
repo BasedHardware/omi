@@ -15,7 +15,8 @@ import threading
 import time
 from typing import Any, Callable, Dict, Final, List, Optional
 
-import websockets
+import websockets.legacy.client as websockets
+from websockets.exceptions import ConnectionClosed
 
 from config.stt_provider_policy import normalized_stt_language, soniox_accepts_language_hint
 from utils.metrics import OMI_LIVE_STT_MISALIGNED_FRAMES_TOTAL
@@ -680,7 +681,7 @@ class SafeSonioxSocket(STTSocket):
             self._mark_dead('live audio delivery expired', typed_reason=LOCAL_DELIVERY_EXPIRED)
         except RecoveryWriteStalled:
             self._mark_dead('recovery write stalled', typed_reason=LOCAL_DELIVERY_REPLAY_SEND_STALLED)
-        except websockets.exceptions.ConnectionClosed as e:
+        except ConnectionClosed as e:
             self._mark_dead(
                 f'ws send closed: {e}',
                 transport_error=e,
@@ -783,7 +784,7 @@ class SafeSonioxSocket(STTSocket):
                     break
             if not (self._closed or self._finishing or self._done_event.is_set()):
                 self.stream_end.record(self._ws, closer=VENDOR, reason='clean_eof')
-        except websockets.exceptions.ConnectionClosed as e:
+        except ConnectionClosed as e:
             self._mark_dead(
                 f'ws recv closed: {e}',
                 transport_error=e,

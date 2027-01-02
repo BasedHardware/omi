@@ -13,9 +13,12 @@ os.environ.update(HOSTED_PUSHER_API_URL='', SUBSCRIPTION_LAUNCH_DATE='2020-01-01
                   STT_SERVICE_MODELS='soniox', SONIOX_API_KEY='unused', LIVE_CAPTURE_WINDOW_MERGE_UNION='true',
                   END_CHECKPOINT_ENABLED='true')
 from admission import (changed_documents, Emulator, loopback_emulator_host, app, cid, compact, here, project, transcribe,
-                       uvicorn, mobile, web, websockets, LISTEN_DRAIN)
+                       uvicorn, mobile, web, LISTEN_DRAIN)
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
+from websockets.exceptions import ConnectionClosed
+from websockets.legacy.client import connect as dial
+from websockets.legacy.server import serve
 from database import conversations, redis_db
 from utils.encryption import decrypt
 from utils.stt import soniox
@@ -155,15 +158,15 @@ async def record(db, url, uid, mode, controls):
         finally:
             done.set()
 
-    async with websockets.serve(provider, '127.0.0.1', 0) as stub:
+    async with serve(provider, '127.0.0.1', 0) as stub:
         async def connect(*args, **kwargs):
-            return await websockets.connect('ws://127.0.0.1:' + str(stub.sockets[0].getsockname()[1]))
+            return await dial('ws://127.0.0.1:' + str(stub.sockets[0].getsockname()[1]))
 
         with patch.object(soniox, 'connect_soniox', connect), patch.object(transcribe, 'run_listen_session', observe):
             token = os.environ['ADMIN_KEY'] + uid
             browser = web in url
             headers = {} if browser else {'Authorization': 'Bearer ' + token}
-            async with websockets.connect(url, extra_headers=headers, compression=None, max_queue=1, close_timeout=1) as ws:
+            async with dial(url, extra_headers=headers, compression=None, max_queue=1, close_timeout=1) as ws:
                 if browser:
                     await ws.send(json.dumps(dict(type='auth', token=token)))
                 if mode == 'slow':
@@ -172,7 +175,7 @@ async def record(db, url, uid, mode, controls):
                 while True:
                     try:
                         raw = await asyncio.wait_for(ws.recv(), 8)
-                    except websockets.ConnectionClosed:
+                    except ConnectionClosed:
                         break
                     assert isinstance(raw, str)
                     frames.append(raw if raw == 'ping' else json.loads(raw))
@@ -182,7 +185,7 @@ async def record(db, url, uid, mode, controls):
                         if mode in ('oversize', 'single'):
                             try:
                                 await ws.send(bytes((16 << 20) + 1) if mode == 'single' else [bytes(16 << 20), bytes(1)])
-                            except websockets.ConnectionClosed as exc:
+                            except ConnectionClosed as exc:
                                 assert exc.code == 1009
                                 break
                             continue

@@ -621,6 +621,7 @@
         "backend/utils/wal_source_positions.py",
         "backend/utils/webhook_delivery.py",
         "backend/utils/webhooks.py",
+        "backend/utils/websocket_write_lock.py",
         "backend/utils/ws_drain.py"
       ]
     },
@@ -1041,7 +1042,8 @@
         "backend/utils/voice_inbox.py",
         "backend/utils/wal_source_positions.py",
         "backend/utils/webhook_delivery.py",
-        "backend/utils/webhooks.py"
+        "backend/utils/webhooks.py",
+        "backend/utils/websocket_write_lock.py"
       ]
     },
     "diarizer": {
@@ -1085,7 +1087,8 @@
         "backend/omi_logging.py",
         "backend/parakeet",
         "backend/utils/logging_config.py",
-        "backend/utils/speakers/policy.py"
+        "backend/utils/speakers/policy.py",
+        "backend/utils/websocket_write_lock.py"
       ]
     },
     "vad": {
@@ -2118,7 +2121,8 @@
       "dependency_probe_smoke": true,
       "dependency_probe_exclusions": {
         "utils.logging_config": "The parakeet checkout shim omi_logging_config.py re-exports this module. The image overwrites that shim with logging_config.py because the NeMo image already binds the name utils, and the -I probe cannot see /app.",
-        "utils.speakers.policy": "The parakeet checkout shim omi_speaker_policy.py re-exports this module. The image overwrites that shim with utils/speakers/policy.py (Dockerfile COPY) because the NeMo image already binds the name utils, and the -I probe cannot see /app."
+        "utils.speakers.policy": "The parakeet checkout shim omi_speaker_policy.py re-exports this module. The image overwrites that shim with utils/speakers/policy.py (Dockerfile COPY) because the NeMo image already binds the name utils, and the -I probe cannot see /app.",
+        "utils.websocket_write_lock": "The parakeet checkout shim omi_websocket_write_lock.py re-exports this module. The image overwrites that shim with utils/websocket_write_lock.py (Dockerfile COPY) because the NeMo image already binds the name utils, and the -I probe cannot see /app."
       },
       "pull_request_smoke": false
     },

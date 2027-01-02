@@ -18,8 +18,10 @@ from utils.firebase_admin_runtime import (
     install_firebase_auth_mutation_guard,
     install_google_adc_guard,
 )
+from utils.websocket_write_lock import serialize_websocket_drains
 
 install_google_adc_guard()
+serialize_websocket_drains()
 
 from database.google_credentials import prepare_google_credentials
 from routers import (
