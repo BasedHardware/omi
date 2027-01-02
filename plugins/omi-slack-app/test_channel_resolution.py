@@ -87,6 +87,11 @@ class ResolveChannelTests(unittest.TestCase):
         channels = [{"id": "C2", "name": "dev-ops"}, {"id": "C3", "name": "frontend-dev"}]
         self.assertEqual(self.extract("CHANNEL: ops\nMESSAGE: Build is green", channels), ("C2", "dev-ops", "Build is green"))
 
+    def test_extraction_failure_returns_no_message(self):
+        self.client.chat.completions.create = AsyncMock(side_effect=RuntimeError("rate limited"))
+        result = asyncio.run(self.detector.ai_extract_message_and_channel("to hr private saying I resign", [{"id": "C1", "name": "general"}]))
+        self.assertEqual(result, (None, None, None))
+
 
 class NamedChannelNeverFallsBackTests(unittest.TestCase):
     """process_segments must not post to the default channel when the user
