@@ -175,10 +175,9 @@ class TestEnqueueAudioMergeJob:
         ct = _load_cloud_tasks()
         merge_url = BACKFILL_CLONE_ENV['AUDIO_MERGE_HANDLER_URL']
         claims = {'email': BACKFILL_CLONE_ENV['SYNC_TASKS_INVOKER_SA'], 'email_verified': True}
-        with (
-            patch.dict(os.environ, BACKFILL_CLONE_ENV),
-            patch.object(ct.id_token, 'verify_oauth2_token', return_value=claims) as verify,
-        ):
+        with patch.dict(os.environ, BACKFILL_CLONE_ENV), patch.object(
+            ct.id_token, 'verify_oauth2_token', return_value=claims
+        ) as verify:
             assert ct.verify_audio_merge_cloud_tasks_oidc(_request_with({'authorization': 'Bearer t'})) == 0
         assert verify.call_args.kwargs['audience'] == merge_url
         assert verify.call_args.kwargs['audience'] != BACKFILL_CLONE_ENV['SYNC_TASKS_OIDC_AUDIENCE']
@@ -197,11 +196,9 @@ class TestEnqueueAudioMergeJob:
             'SYNC_TASKS_OIDC_AUDIENCE': base,
         }
         payload = {'conversation_id': 'conv1', 'audio_file_id': 'file1', 'uid': 'owner'}
-        with (
-            patch.dict(os.environ, env),
-            patch.object(ct, 'enqueue_named_task') as enqueue,
-            patch.object(ct, 'verify_configured_cloud_tasks_oidc') as verify,
-        ):
+        with patch.dict(os.environ, env), patch.object(ct, 'enqueue_named_task') as enqueue, patch.object(
+            ct, 'verify_configured_cloud_tasks_oidc'
+        ) as verify:
             ct.enqueue_audio_merge_job(payload)
             ct.enqueue_audio_merge_job_deferred(payload, 10)
             ct.verify_audio_merge_cloud_tasks_oidc(_request_with({'authorization': 'Bearer t'}))
@@ -230,11 +227,9 @@ class TestEnqueueAudioMergeJob:
             'AUDIO_ARCHIVE_PERCENT': '100',
         }
         claims = {'email': AUDIO_ENV['SYNC_TASKS_INVOKER_SA'], 'email_verified': True}
-        with (
-            patch.dict(os.environ, retired_env),
-            patch.object(ct, 'enqueue_named_task') as enqueue,
-            patch.object(ct.id_token, 'verify_oauth2_token', return_value=claims) as verify,
-        ):
+        with patch.dict(os.environ, retired_env), patch.object(ct, 'enqueue_named_task') as enqueue, patch.object(
+            ct.id_token, 'verify_oauth2_token', return_value=claims
+        ) as verify:
             assert audio_archive.admitted('owner', 'SEPARATE_MERGE') is False
             assert ct._audio_merge_handler_url() == merge_url
             ct.enqueue_audio_merge_job({'conversation_id': 'conv1', 'audio_file_id': 'file1', 'uid': 'owner'})
@@ -263,9 +258,8 @@ class TestEnqueueAudioMergeJob:
                 raise ValueError("Audience doesn't match")
             return {'email': AUDIO_ENV['SYNC_TASKS_INVOKER_SA'], 'email_verified': True}
 
-        with (
-            patch.dict(os.environ, {**AUDIO_ENV, 'AUDIO_MERGE_WORKER_URL': worker_url}),
-            patch.object(ct.id_token, 'verify_oauth2_token', side_effect=verify_stub),
+        with patch.dict(os.environ, {**AUDIO_ENV, 'AUDIO_MERGE_WORKER_URL': worker_url}), patch.object(
+            ct.id_token, 'verify_oauth2_token', side_effect=verify_stub
         ):
             accepted = ct.verify_audio_merge_cloud_tasks_oidc(_request_with({'authorization': 'Bearer handler-token'}))
             with pytest.raises(HTTPException) as refused:
@@ -531,7 +525,8 @@ class TestMergeCoordinatorsRunOnPostprocessExecutor:
         payload = {'uid': 'u1', 'conversation_id': 'c1', 'audio_file_id': 'af1', 'timestamps': [100.0]}
         request = MagicMock()
         request.json = AsyncMock(return_value=payload)
-        with (
+        upload = MagicMock()
+        patches = (
             patch.object(routers_sync, 'account_deletion_blocks_user_work', return_value=False),
             patch.object(routers_sync, 'playback_on_demand', return_value=False),
             patch.object(routers_sync, 'try_acquire_job_run_lock', return_value='tok'),
@@ -540,8 +535,11 @@ class TestMergeCoordinatorsRunOnPostprocessExecutor:
             patch.object(routers_sync.conversations_db, 'get_conversation', return_value={'audio_files': []}),
             patch.object(routers_sync, 'get_playback_artifact_signed_url', return_value=None),
             patch.object(routers_sync.sync_playback, 'build_playback_artifact', side_effect=build),
-            patch.object(routers_sync, 'upload_playback_artifact') as upload,
-        ):
+            patch.object(routers_sync, 'upload_playback_artifact', upload),
+        )
+        with ExitStack() as stack:
+            for patcher in patches:
+                stack.enter_context(patcher)
             response = await routers_sync._handle_audio_merge_job(request, 0)
 
         assert response.status_code == 200
