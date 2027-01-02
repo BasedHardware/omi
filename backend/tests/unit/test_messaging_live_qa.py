@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 from testing.messaging.adapter_fakes import FixtureLedger, FixtureTransport, no_sleep
 from testing.messaging.store import MemoryStore
+import pytest
 from utils.messaging.adapters.telegram import TelegramAdapter
 from utils.messaging.contracts import ChannelMessage
 from utils.messaging.gateway import Gateway
@@ -288,6 +289,54 @@ def test_reminder_tool_runs_from_channel_projection_and_emits_task_receipt(monke
     assert 'reply_markup' not in final[0]
     assert 'Synthetic dinner task' in final[1]['text'] and 'due' in final[1]['text']
     assert final[1]['reply_markup']['inline_keyboard'][0][0]['callback_data'] == 'undo:' + 'c' * 32
+
+
+@pytest.mark.parametrize(
+    ('tz', 'due_at', 'shown'),
+    [
+        ('America/Los_Angeles', '2099-01-05T18:00:00-08:00', 'due Jan 05, 18:00 -0800'),
+        ('Asia/Kolkata', '2099-01-05T09:00:00+05:30', 'due Jan 05, 09:00 +0530'),
+    ],
+)
+def test_task_receipt_shows_the_due_time_in_the_users_zone(monkeypatch, tz, due_at, shown):
+    from utils.retrieval.tools import action_item_tools
+    from utils.messaging import undo
+    from utils.messaging.contracts import Principal
+    from utils.messaging.projection import SurfaceRuntime, surface_runtime
+
+    tasks = {}
+
+    def create(uid, data):
+        # Firestore returns timestamps in UTC.
+        tasks['task-id'] = dict(data, id='task-id', due_at=data['due_at'].astimezone(timezone.utc))
+        return 'task-id'
+
+    monkeypatch.setattr(action_item_tools.action_items_db, 'create_action_item', create)
+    monkeypatch.setattr(action_item_tools.action_items_db, 'get_action_item', lambda uid, task_id: tasks[task_id])
+    monkeypatch.setattr(action_item_tools, 'send_action_item_data_message', lambda **kwargs: None)
+    monkeypatch.setattr(action_item_tools, 'send_action_item_created_notification', lambda *args: None)
+    monkeypatch.setattr(
+        undo.UndoStore, 'record', lambda manager, uid, session, *args: undo.action_receipt('c' * 32, *args)
+    )
+    runtime = SurfaceRuntime(
+        'channel:test',
+        '',
+        Principal('test'),
+        session_id='session',
+        request_at=datetime.now(timezone.utc),
+        action_receipts=[],
+    )
+    token = surface_runtime.set(runtime)
+    try:
+        action_item_tools.create_action_item_tool.func(
+            description='Call the bank',
+            due_at=due_at,
+            config={'configurable': {'user_id': 'test', 'user_timezone': tz}},
+        )
+    finally:
+        surface_runtime.reset(token)
+
+    assert shown in runtime.action_receipts[0].text
 
 
 def test_undo_failure_sends_error_and_next_message_runs(monkeypatch):

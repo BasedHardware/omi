@@ -363,7 +363,7 @@ def action_receipt(receipt_id, kind, object_id, before, after):
         block = TaskCardSpec(type='taskCard', task_id=object_id).model_dump()
         text = ('Task added: ' if before is None else 'Task updated: ') + after.get('description', 'Task')
         if after.get('due_at'):
-            due = _date(after['due_at'])
+            due = _date(after.get('_channel_due_at') or after['due_at'])
             text += ' — due ' + due.strftime('%b %d, %H:%M %z')
         if after.get('_channel_reminder_confirmation'):
             text += '. ' + after['_channel_reminder_confirmation']

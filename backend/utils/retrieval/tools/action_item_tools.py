@@ -7,6 +7,7 @@ from utils.conversations.layer import read_product as read_product_conversation
 from datetime import datetime, timedelta, timezone
 import re
 from typing import Any, Dict, List, Optional, Tuple, cast
+from zoneinfo import ZoneInfo
 import contextvars
 
 from langchain_core.tools import tool  # type: ignore[reportUnknownVariableType]  # langchain @tool decorator partially typed
@@ -581,6 +582,7 @@ def create_action_item_tool(
             confirmation = phone_reminder_confirmation(created_item['due_at'], display_tz, reminder_state)
             result += '. ' + confirmation
             receipt_data['_channel_reminder_confirmation'] = confirmation
+            receipt_data['_channel_due_at'] = created_item['due_at'].astimezone(ZoneInfo(display_tz))
         result += record_write(uid, 'task', action_item_id, None, receipt_data)
 
         # Send immediate notification that task was created
