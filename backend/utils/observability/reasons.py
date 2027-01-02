@@ -958,6 +958,7 @@ class LocalPreviewOutcome(StrEnum):
     FIRST_RUN_VOICE = 'first_run_voice'
     PHONE_CALL = 'phone_call'
     PRIVATE_SYNC_OFF = 'private_sync_off'
+    REALTIME_AUDIO_CONSUMER = 'realtime_audio_consumer'
     NOT_BATCH_LANE = 'not_batch_lane'
     POLICY_ERROR = 'policy_error'
 
