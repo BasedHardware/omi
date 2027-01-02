@@ -464,12 +464,13 @@ async def update_google_calendar_event(
 
     logger.info(f"📅 Updating event with fields: {list(event_body.keys())}")
 
+    extra_kwargs: Dict[str, Any] = {"headers": {"If-Match": if_match}} if if_match else {}
     updated = await google_api_request(
         "PATCH",
         event_path(event_id),
         access_token,
         body=event_body,
-        headers={"If-Match": if_match} if if_match else None,
+        **extra_kwargs,
     )
     updated['id'] = event_id
     return updated
