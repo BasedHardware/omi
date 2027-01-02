@@ -32,7 +32,7 @@ def upload_projection(
             raise ValueError('framed projection differs from custody PCM')
         if verify_overlap is not None:
             verify_overlap(payload, frames, receipt=receipt)
-        suffix = 'enc' if protection == 'enhanced' else 'bin'
+        suffix = 'enc' if encryption.uses_at_rest_encryption(protection) else 'bin'
         path = f'chunks/{uid}/{conversation_id}/{frames[0]["start"]:.3f}-{frames[-1]["start"]:.3f}.batch.{suffix}'
         blob = bucket.blob(path)
         blob.metadata = {
@@ -40,7 +40,9 @@ def upload_projection(
             'record_sample_rate': str(rate),
             'pcm_sha256': digest,
         }
-        data = encryption.encrypt_audio_chunk(payload, uid) if protection == 'enhanced' else payload
+        data = (
+            encryption.encrypt_audio_chunk(payload, uid) if encryption.uses_at_rest_encryption(protection) else payload
+        )
         with write_gate(uid, bucket):
             try:
                 blob.upload_from_string(data, if_generation_match=0, timeout=10, retry=None)
@@ -48,7 +50,11 @@ def upload_projection(
                 blob.reload(timeout=10, retry=None)
                 # Read actual bytes: projection metadata alone never proves identity.
                 existing = blob.download_as_bytes(if_generation_match=int(blob.generation), timeout=10, retry=None)
-                existing = encryption.decrypt_audio_file(existing, uid) if protection == 'enhanced' else existing
+                existing = (
+                    encryption.decrypt_audio_file(existing, uid)
+                    if encryption.uses_at_rest_encryption(protection)
+                    else existing
+                )
                 if existing != payload or (blob.metadata or {}).get('framed_receipt') != json.dumps(
                     receipt, sort_keys=True, separators=(',', ':')
                 ):

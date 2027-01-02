@@ -903,7 +903,7 @@ def upload_audio_chunk(
     plain_sha256 = hashlib.sha256(upload_data).hexdigest()
 
     with owner_storage_write_gate(uid, bucket):
-        if protection_level == 'enhanced':
+        if encryption.uses_at_rest_encryption(protection_level):
             payload = encryption.encrypt_audio_chunk(upload_data, uid)
             path = f'chunks/{uid}/{conversation_id}/{formatted_timestamp}.opus.enc'
         else:
@@ -990,7 +990,7 @@ def _stored_chunk_generation(
         blob.reload(timeout=10, retry=None)
         generation = int(blob.generation)
         stored = blob.download_as_bytes(if_generation_match=generation)
-        if protection_level == 'enhanced':
+        if encryption.uses_at_rest_encryption(protection_level):
             stored = encryption.decrypt_audio_chunk(stored, uid)[0]
         if hashlib.sha256(stored).digest() != hashlib.sha256(plain_payload).digest():
             return None
@@ -1161,7 +1161,7 @@ def upload_audio_chunks_batch(
         last_ts = f'{sorted_chunks[-1]["timestamp"]:.3f}'
         batch_name = f'{first_ts}-{last_ts}' if len(sorted_chunks) > 1 else first_ts
 
-        if protection_level == 'enhanced':
+        if encryption.uses_at_rest_encryption(protection_level):
             path = f'chunks/{uid}/{conversation_id}/{batch_name}.batch.enc'
         else:
             path = f'chunks/{uid}/{conversation_id}/{batch_name}.batch.bin'
@@ -1193,7 +1193,7 @@ def upload_audio_chunks_batch(
                             existing_bytes = probe.download_as_bytes()
                             existing_plain = (
                                 encryption.decrypt_audio_file(existing_bytes, uid)
-                                if protection_level == 'enhanced'
+                                if encryption.uses_at_rest_encryption(protection_level)
                                 else existing_bytes
                             )
                             identical = hashlib.sha256(existing_plain).digest() == payload_digest.digest()
@@ -1218,7 +1218,7 @@ def upload_audio_chunks_batch(
                         'pcm_sha256': payload_digest.hexdigest(),
                     }
                 create_only = {'if_generation_match': 0} if span is not None else {}
-                if protection_level == 'enhanced':
+                if encryption.uses_at_rest_encryption(protection_level):
                     # Encrypt each chunk individually (length-prefixed), stream to GCS
                     with blob.open('wb', content_type='application/octet-stream', **create_only) as f:
                         for chunk in sorted_chunks:
@@ -2856,7 +2856,7 @@ def archive_capture_bytes(
         bucket = get_private_cloud_sync_bucket()
     protection = data_protection_level or users_db.get_data_protection_level(uid)
     digest = hashlib.sha256(raw).hexdigest()
-    encrypted = protection == 'enhanced'
+    encrypted = encryption.uses_at_rest_encryption(protection)
     payload = encryption.encrypt_audio_chunk(raw, uid) if encrypted else raw
     suffix = '.enc' if encrypted else ''
     if manifest_identity is not None and (prefix != 'audio-outbox' or len(manifest_identity) != 64):
@@ -2936,7 +2936,7 @@ def archive_record_wal_bytes(uid, conversation_id, raw, entry, protection):
         'wal_name': entry['name'],
         'wal_size': str(entry['size']),
         'codec': entry['codec'],
-        'encrypted': str(protection == 'enhanced').lower(),
+        'encrypted': str(encryption.uses_at_rest_encryption(protection)).lower(),
     }
     destination = entry.get('archive_bucket')
     if destination and destination not in (private_cloud_sync_bucket, canonical_regional_bucket()):
@@ -3021,15 +3021,20 @@ def _original_prefix(name: str) -> str:
 
 def _stored_originals(uid: str, paths: List[str]) -> Iterator[Tuple[bytes, bool, Any]]:
     """The bytes of each file, whether it is stored encrypted, and its stored object, or None if there is none."""
-    bucket, encrypted = get_private_cloud_sync_bucket(), users_db.get_data_protection_level(uid) == 'enhanced'
+    bucket, level = get_private_cloud_sync_bucket(), users_db.get_data_protection_level(uid)
+    # 'e2ee' originals stored before they were encrypted at rest keep the plain name.
+    forms = (True, False) if level == 'e2ee' else (encryption.uses_at_rest_encryption(level),)
     for path in paths:
-        raw, name = Path(path).read_bytes(), Path(path).name
-        digest, suffix = hashlib.sha256(raw).hexdigest(), '.enc' if encrypted else ''
-        blob = bucket.blob(f'{_original_prefix(name)}/{uid}/{name}/{digest}.bin{suffix}')
-        try:
-            blob.reload(timeout=10, retry=None)
-        except NotFound:
-            blob = None
+        raw, name, encrypted, blob = Path(path).read_bytes(), Path(path).name, forms[0], None
+        digest = hashlib.sha256(raw).hexdigest()
+        for encrypted in forms:
+            suffix = '.enc' if encrypted else ''
+            blob = bucket.blob(f'{_original_prefix(name)}/{uid}/{name}/{digest}.bin{suffix}')
+            try:
+                blob.reload(timeout=10, retry=None)
+                break
+            except NotFound:
+                blob = None
         yield raw, encrypted, blob
 
 
@@ -3156,7 +3161,7 @@ def archive_upload_originals(
         link_archive_captures(uid, [stored], links, pieces)
         blob = bucket.blob(stored)
         blob.reload(timeout=10, retry=None)
-        if not _is_original(blob, uid, raw, protection == 'enhanced'):
+        if not _is_original(blob, uid, raw, encryption.uses_at_rest_encryption(protection)):
             return False
     return True
 
