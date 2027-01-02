@@ -1164,9 +1164,9 @@ class HistoricalMemoryAdapter:
         return self._adapt(uid, raw)
 
     def searchable_record(
-        self, uid: str, raw: MemoryPayload, device_scope_request: Optional[DeviceScopeRequest], *, check_deleted: bool
+        self, uid: str, raw: MemoryPayload, device_scope_request: Optional[DeviceScopeRequest]
     ) -> Optional[HistoricalMemoryRecord]:
-        if check_deleted and (
+        if (
             any(raw.get(k) for k in ('deleted', 'is_deleted', 'deleted_at'))
             or raw.get('status') in {'tombstoned', 'deleted', 'purged', 'superseded'}
             or raw.get('source_state') in {'tombstoned', 'purged'}
@@ -1223,7 +1223,7 @@ class HistoricalMemoryAdapter:
             raise MemoryBackingStoreUnavailable("Historical memory unavailable", stream="historical") from exc
         by_id: Dict[str, HistoricalMemoryRecord] = {}
         for raw in rows:
-            record = self.searchable_record(uid, raw, device_scope_request, check_deleted=budget is not None)
+            record = self.searchable_record(uid, raw, device_scope_request)
             if record is None:
                 continue
             by_id.setdefault(record.memory.id, record)
@@ -3595,6 +3595,26 @@ class MemoryService:
             raise HTTPException(status_code=404, detail="Memory not found")
         return record.memory
 
+    def _unmasked_search_hits(
+        self,
+        uid: str,
+        candidates: List[MemorySearchMatch],
+        canonical: Dict[str, MemorySearchMatch],
+        budget: Optional[ListReadBudget],
+    ) -> List[MemorySearchMatch]:
+        pairs = {
+            m.memory.id: legacy_backfill_memory_id(uid=uid, legacy_memory_id=m.memory.id)
+            for m in candidates
+            if m.memory.id not in canonical
+        }
+        if not pairs:
+            return []
+        statuses = self._canonical_statuses_by_query(
+            uid, list(dict.fromkeys((*pairs, *pairs.values()))), budget=budget, search_receipts=True
+        )
+        masked = set(statuses).union(canonical)
+        return [m for m in candidates if m.memory.id not in masked and pairs[m.memory.id] not in masked]
+
     @resilient_memory_read
     def search(
         self,
@@ -3647,6 +3667,7 @@ class MemoryService:
             raise
         except Exception as exc:
             raise HTTPException(status_code=503, detail="Canonical memory search unavailable") from exc
+        # Only "on" selects legacy vectors. Both paths hydrate current rows and check both IDs and receipts.
         vector_history = os.getenv("MEMORY_HISTORICAL_SEARCH_ENABLED", "").strip().lower() == "on"
         history_eligible = ledger_kinds is None and (not vector_only or owner_summary)
         historical: List[MemorySearchMatch] = []
@@ -3660,22 +3681,10 @@ class MemoryService:
         by_id: Dict[str, MemorySearchMatch] = {}
         for match in canonical:
             by_id[match.memory.id] = match
-        historical_ids = [match.memory.id for match in historical if match.memory.id not in by_id]
-        historical_statuses = (
-            self.canonical_statuses(
-                uid, historical_ids, **({'budget': budget} if owner_summary and budget is not None else {})
-            )
-            if historical_ids
-            else {}
-        )
+        for match in self._unmasked_search_hits(uid, historical, by_id, budget or mcp_keyword_budget.get()):
+            by_id.setdefault(match.memory.id, match)
         if budget is not None:
             budget.check()
-        for match in historical:
-            if match.memory.id in by_id:
-                continue
-            if historical_statuses.get(match.memory.id) is not None:
-                continue
-            by_id[match.memory.id] = match
 
         results = [match for match in by_id.values() if result_filter is None or result_filter(match.memory)]
 
@@ -3721,20 +3730,14 @@ class MemoryService:
                     raw.get(key) == MemoryTier.archive for key in ('memory_tier', 'tier', 'layer')
                 ):
                     continue
-                record = self.history.searchable_record(uid, raw, device_scope_request, check_deleted=True)
+                record = self.history.searchable_record(uid, raw, device_scope_request)
                 if record is None or record.memory.id in by_id or (result_filter and not result_filter(record.memory)):
                     continue
                 content = record.memory.content.lower()
                 if matcher(content):
                     candidates.append(MemorySearchMatch(record.memory, float(phrase in content)))
             candidates = sorted(candidates, key=lambda match: -match.score)[:10]
-            ids = [match.memory.id for match in candidates]
-            pairs = {key: legacy_backfill_memory_id(uid=uid, legacy_memory_id=key) for key in ids}
-            statuses = self._canonical_statuses_by_query(
-                uid, list(dict.fromkeys((*pairs, *pairs.values()))), budget=budget, search_receipts=True
-            )
-            masked = set(statuses).union(by_id)
-            hits = [m for m in candidates if m.memory.id not in masked and pairs[m.memory.id] not in masked]
+            hits = self._unmasked_search_hits(uid, candidates, by_id, budget)
             canonical_count = len(results)
             if hits and hits[0].score and canonical_count == capped:
                 canonical_count -= 1

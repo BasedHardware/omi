@@ -220,7 +220,8 @@ def test_every_caller_preserves_visible_decisions(service_mod, monkeypatch, call
                 for path in paths
             )
     assert observed == [['visible-a', 'visible-b'], ['visible-a', 'visible-b']]
-    assert billed_reads == [16, 8]
+    # Search checks ten aliases and the two unmasked IDs for receipts, independent of the list lever.
+    assert billed_reads == ([20, 20] if caller == 'search' else [16, 8])
 
 
 @pytest.mark.parametrize('collection', ['memory_items', 'memory_historical_overrides'])
@@ -553,4 +554,43 @@ def test_exhausted_owner_summary_deadline_never_opens_history(service_mod, keywo
     bounded = ListReadBudget(deadline_monotonic=1, clock=lambda: ticks[0])
     with pytest.raises(ListReadBudgetExhausted):
         repo.search(UID, 'word', budget=bounded, owner_summary=True, single_attempt=True)
+    scan.stream.assert_not_called()
+
+
+@pytest.mark.parametrize('alias', [False, True])
+@pytest.mark.parametrize('bounded', [False, True])
+def test_vector_search_checks_current_rows_and_both_identities(
+    service_mod, keyword_search, monkeypatch, alias, bounded
+):
+    monkeypatch.setenv('MEMORY_HISTORICAL_SEARCH_ENABLED', 'on')
+    repo, store, scan, add, _ = keyword_search
+    del repo.history.search
+    keys = ['gone', 'deleted', 'purged', 'item', 'override', 'receipt', 'visible']
+    vectors = Mock(return_value=[{'memory_id': key, 'score': 0.8} for key in keys])
+    monkeypatch.setattr(service_mod.vector_db, 'find_similar_memories', vectors)
+    monkeypatch.setattr(service_mod.memories_db, 'get_memories_by_ids', service_mod._prod_get_memories_by_ids)
+    refs = store.collection('users').document(UID).collection('memories')
+    refs.document.side_effect = lambda key: store.document(f'users/{UID}/memories/{key}')
+    add('deleted', 'match', deleted_at=_sample_memory_dict()['created_at'])
+    add('purged', 'match', source_state='purged')
+    add('visible', 'match')
+    for key, collection in [
+        ('item', 'memory_items'),
+        ('override', 'memory_historical_overrides'),
+        ('receipt', 'memory_deletion_receipts'),
+    ]:
+        add(key, 'match')
+        identity = service_mod.legacy_backfill_memory_id(uid=UID, legacy_memory_id=key) if alias else key
+        if key == 'receipt':
+            identity = service_mod.privacy_deletion_receipt_id(UID, identity)
+        store.docs[f'users/{UID}/{collection}/{identity}'] = {
+            'status': 'tombstoned',
+            'uid': UID,
+            'receipt_id': identity,
+            'schema_version': 'memory_deletion_receipt.v2',
+        }
+
+    hits = repo.search(UID, 'match', limit=10, budget=budget() if bounded else None, owner_summary=bounded)
+    assert [hit.memory.id for hit in hits] == ['visible']
+    vectors.assert_called_once()
     scan.stream.assert_not_called()
